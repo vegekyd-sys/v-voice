@@ -67,7 +67,7 @@
 
 ## 通话照片
 
-键盘内的相机使用 WebKit 系统拍照入口。页面将选中的照片重绘为长边最多 1600 像素、最多 1 MiB 的 JPEG。只有 App 声明 `capabilities.photoUpload: 1` 且当前通话的画布返回 `referenceUpload: true` 时才显示入口。
+通话栏中与键盘并排的相机使用 WebKit 系统拍照入口。页面将选中的照片重绘为长边最多 1600 像素、最多 1 MiB 的 JPEG。只有 App 声明 `capabilities.photoUpload: 1` 且当前通话的画布返回 `referenceUpload: true` 时才显示入口。
 
 专用命令 `uploadReference` 接收 JPEG，原生端校验页面与通话归属，使用当前绑定向 `/api/reference-image` 上传。服务端检查权限和通话 ID。页面收到图片回执后，通过既有 `steer` 发送问题。首次支持此能力需要更新 App。
 

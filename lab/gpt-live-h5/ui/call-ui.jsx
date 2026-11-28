@@ -171,9 +171,11 @@ function Controls({state, actions, onHeight}) {
   // Mobile browsers and the App use the system camera. Desktops use a video-only preview.
   const systemCamera = state.nativeSettings || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const {open, enabled} = state.composer;
+  const canUsePhotos = state.referenceUpload && state.model !== 'gpt-live';
   async function addPhoto(file, ask = false) {
     if (!file || pendingPhoto.current || !input.current) return;
-    const field = input.current, draft = field.value;
+    const field = input.current, draft = open ? field.value : '';
     const upload = actions.uploadReference(file, ask ? draft.trim() || '这是什么？' : undefined);
     pendingPhoto.current = {upload, ask};
     setAdding(ask ? 'camera' : 'gallery');
@@ -199,7 +201,6 @@ function Controls({state, actions, onHeight}) {
     return () => observer.disconnect();
   }, [onHeight]);
   const active = ['connected', 'ending'].includes(state.call);
-  const {open, enabled} = state.composer;
   // iOS raises the keyboard only for focus() inside the tap itself, so the
   // field is shown synchronously and focused in the same handler.
   const toggleComposer = () => {
@@ -221,17 +222,12 @@ function Controls({state, actions, onHeight}) {
     <div className="controls" ref={box}>
       <form id="steerForm" className="composer" data-open={String(open && active)} onSubmit={submit}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); actions.compose(false); } }}>
-        {state.referenceUpload && state.model !== 'gpt-live' && <>
+        {canUsePhotos && (
           <label className="reference-picker" title="添加图片">
             <input aria-label="添加图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={!enabled || adding} onChange={pick(false)}/>
             <Icon><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-6 4 6"/></Icon>
           </label>
-          {systemCamera ? <label className="reference-picker" title="拍照提问">
-            <input aria-label="拍照提问" type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)}/>
-            {CAMERA_ICON}
-          </label> : <button type="button" className="reference-picker" aria-label="拍照提问" title="拍照提问" disabled={!enabled || adding} onClick={() => setCamera(true)}>{CAMERA_ICON}</button>}
-          {camera && open && enabled && <Camera onPhoto={photo => void addPhoto(photo, true)} onClose={() => setCamera(false)}/>}
-        </>}
+        )}
         <label className="sr-only" htmlFor="steerText">补充内容</label>
         <input id="steerText" ref={input} placeholder="补充给 V 的文字…" maxLength={2000} autoComplete="off" disabled={!enabled} />
         <button id="steer" type="submit" aria-label="发送补充内容" disabled={!enabled || adding === 'camera'}><Icon d="m3 3 19 8-9 3-3 9-7-20Zm9 10L22 3" /></button>
@@ -242,6 +238,13 @@ function Controls({state, actions, onHeight}) {
             <Icon><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 16h10" /></Icon>
           </button>
         )}
+        {active && canUsePhotos && (systemCamera
+          ? <label className="reference-picker" title="拍照提问">
+              <input aria-label="拍照提问" type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
+              {CAMERA_ICON}
+            </label>
+          : <button type="button" aria-label="拍照提问" title="拍照提问" disabled={!enabled || adding} onClick={() => setCamera(true)}>{CAMERA_ICON}</button>
+        )}
         {active && (
           <button id="mute" type="button" aria-pressed={state.muted} aria-label={state.muted ? '打开麦克风' : '静音麦克风'} onClick={() => actions.mute()}>
             <Icon><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v4m-4 0h8" />{state.muted && <path d="m3 3 18 18" />}</Icon>
@@ -249,6 +252,7 @@ function Controls({state, actions, onHeight}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
+      {camera && active && canUsePhotos && enabled && <Camera onPhoto={photo => void addPhoto(photo, true)} onClose={() => setCamera(false)} />}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );

@@ -248,9 +248,13 @@ import VVoiceCore
         web.frame = window.bounds
         defer { window.isHidden = true; previous?.makeKeyAndVisible(); host.dispose() }
         try await until { host.ready }
-        _ = try await web.evaluateJavaScript("document.querySelector('#textToggle').click()")
         try await until {
-            try await web.evaluateJavaScript("Boolean(document.querySelector('input[capture=environment]')?.offsetWidth)") as? Bool == true
+            try await web.evaluateJavaScript("""
+                document.querySelector('#textToggle')?.getAttribute('aria-expanded') === 'false' &&
+                Boolean(document.querySelector('#callPill input[capture=environment]:enabled')?.offsetWidth) &&
+                document.querySelectorAll('#steerForm input[type=file]').length === 1 &&
+                Boolean(document.querySelector('#steerForm input[aria-label="添加图片"]'))
+                """) as? Bool == true
         }
         // The Simulator has no rear camera. Deliver a still through WebKit's actual file input.
         _ = try await web.callAsyncJavaScript("""

@@ -231,7 +231,7 @@ export const VOICE_UPDATES = [
   {
     version:'voice-camera-question.20261128.1',date:'2026-11-28',
     title:'通话中拍照问 V',
-    items:['打开键盘，点相机拍照。V 会回答输入框里的问题，留空就问“这是什么？”。相册仍可从旁边的图片按钮打开。'],
+    items:['通话时直接点键盘旁的相机，拍下眼前的物品问 V“这是什么？”。想问得具体些，可以先在输入框写下问题。已有照片可用输入框里的图片按钮添加。'],
   },
   {
     version:'voice-tv-reply-audio.20261128.1',date:'2026-11-28',
