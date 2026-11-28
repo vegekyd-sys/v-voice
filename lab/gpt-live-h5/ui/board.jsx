@@ -727,7 +727,8 @@ function Draw({block, view}) {
     if (item.k === 'circle') return p[2] >= 7 ? [p[0], p[1] + 1.2] : [p[0], p[1] + p[2] + 4.2];
     if (item.k === 'ellipse') return p[3] >= 6 ? [p[0], p[1] + 1.2] : [p[0], p[1] + p[3] + 4.2];
     if (item.k === 'poly') { let x = 0, y = 0; for (let at = 0; at < p.length; at += 2) { x += p[at]; y += p[at + 1]; } return [x / (p.length / 2), y / (p.length / 2) + 1.2]; }
-    if (item.k === 'curve') { const middle = Math.floor(p.length / 4) * 2; return [p[middle], p[middle + 1] - 2.4]; }
+    // A curve is named at its end, as a graph is (the middle is where its peak and its marks go).
+    if (item.k === 'curve') { const x = p.at(-2), y = p.at(-1), rising = y <= p.at(-3); return x > 85 ? [x - 1.5, y + (rising ? 4.6 : -2.4), 'end'] : [x + 1.5, y + 1.2, 'start']; }
     if (item.k === 'arc' || item.k === 'sector') return arcAnchor(p, item.k === 'sector');
     if (item.k === 'text') return [p[0], p[1]];
     if (item.k === 'axes') return null;
