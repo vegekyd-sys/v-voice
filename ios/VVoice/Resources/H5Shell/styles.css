@@ -1819,6 +1819,8 @@ html[data-tv-overlay="true"]:not([data-tv-layout="full"]) #app {background:trans
 .board-draw-piece[data-tone="butter"] .board-draw-dot { color: #c99a00; }
 .board-draw-piece[data-tone="blush"] .board-draw-dot { color: var(--accent); }
 .board-draw-piece .board-draw-axis { stroke: #8b7f99; stroke-width: 1.4; }
+.board-draw-piece .board-draw-line.board-draw-guide { stroke: #8b7f99; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.board-draw-piece[data-dash] .board-draw-dot { stroke-dasharray: none; fill: currentColor; }
 .board-draw-piece text.board-draw-tick { font-family: var(--board-sans, system-ui, sans-serif); font-size: 3.1px; font-weight: 500; fill: #8b7f99; stroke-width: .8px; }
 .board-draw-piece text.board-draw-name { font-size: 3.6px; fill: #6d6080; }
 .board-draw-piece text { font-family: var(--hand); font-size: 4.2px; font-weight: 600; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #fbf8fd; stroke-width: 1.1px; stroke-linejoin: round; }

@@ -17,9 +17,11 @@ export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list
 // What a drawing is made of, and how many numbers each takes (0: a run of points, `poly` closed and
 // `curve` open and smooth, three to eight of them). `axes` and `plot` are a graph: a plot is a formula
 // or a few data points in the numbers of the axes before it (board-plot.mjs), not of the sheet.
-export const BOARD_SHAPES = Object.freeze({line: 4, arrow: 4, rect: 4, circle: 3, wave: 4, text: 2, poly: 0, curve: 0, arc: 5, sector: 5, ellipse: 4, axes: 4, plot: 0});
+// `dot`: a point; after axes, [x, y] in the axes' numbers (where two curves cross, a peak), with
+// `dash` its dashed guides to the two axes.
+export const BOARD_SHAPES = Object.freeze({line: 4, arrow: 4, rect: 4, circle: 3, wave: 4, text: 2, poly: 0, curve: 0, arc: 5, sector: 5, ellipse: 4, axes: 4, plot: 0, dot: 2});
 // Shapes drawn as a line that may be dashed (an orbit, a path not taken, a ray one cannot see).
-const DASHABLE = new Set(['line', 'arrow', 'rect', 'circle', 'wave', 'poly', 'curve', 'arc', 'ellipse']);
+const DASHABLE = new Set(['line', 'arrow', 'rect', 'circle', 'wave', 'poly', 'curve', 'arc', 'ellipse', 'dot']);
 // Where a graph sits when the writer did not say: most of the sheet, with room for the numbers.
 const GRAPH_BOX = Object.freeze([12, 4, 82, 48]);
 // How much of the page's width a block asks for; neighbours that ask stand side by side.
@@ -214,11 +216,18 @@ const BLOCKS = {
   // For what has to be seen to be understood (a triangle with a square on each side, two slits and a screen),
   // and for a graph: axes, then each curve on them (a formula, or a few data points).
   draw(raw) {
+    let seenAxes = false;
     const shapes = list(raw.items ?? raw.shapes, 14).map((item, index) => {
       if (!item || typeof item !== 'object' || !Object.hasOwn(BOARD_SHAPES, item.k)) return null;
+      if (item.k === 'axes' || item.k === 'plot') seenAxes = true;
       const base = {id: ident(item.id, `d${index + 1}`), k: item.k};
       const dressed = shape => quoted(optional(optional(optional(shape, 'h', text(item.h ?? item.label, 16)), 'tone', BOARD_TONES.includes(item.tone) ? item.tone : ''), 'dash', DASHABLE.has(item.k) && item.dash === true), item);
       if (item.k === 'axes' || item.k === 'plot') return graphPiece(item, base, dressed);
+      // A dot on a graph keeps its numbers as written (they are the graph's, settled once its axes are known).
+      if (item.k === 'dot' && seenAxes) {
+        const numbers = Array.isArray(item.p) ? item.p.slice(0, 2).map(Number) : [];
+        return numbers.length === 2 && numbers.every(Number.isFinite) ? dressed({...base, p: numbers.map(value => Number(value.toPrecision(8)))}) : null;
+      }
       const numbers = Array.isArray(item.p) ? item.p.map(Number) : [];
       if (!numbers.length || numbers.some(value => !Number.isFinite(value))) return null;
       const need = BOARD_SHAPES[item.k];

@@ -6,7 +6,7 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {edgeId, flowLayout, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
-import {arcAnchor, arcPath, axesLayout, compileFormula, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
+import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
 
@@ -711,6 +711,10 @@ function Draw({block, view}) {
     if (item.k === 'arc') return trace(arcPath(p));
     if (item.k === 'sector') return <path d={arcPath(p, true)} />;
     if (item.k === 'text') return null;
+    if (item.k === 'dot') {
+      const dot = axes ? dotLayout(p, axes) : {spot: p, guides: ''};
+      return <>{item.dash && dot.guides && <path className="board-draw-line board-draw-guide" d={dot.guides} />}<circle className="board-draw-dot" cx={dot.spot[0]} cy={dot.spot[1]} r="1.4" /></>;
+    }
     if (item.k === 'axes') {
       const layout = axesLayout(item);
       return (
@@ -748,6 +752,7 @@ function Draw({block, view}) {
     if (item.k === 'arc' || item.k === 'sector') return arcAnchor(p, item.k === 'sector');
     if (item.k === 'text') return [p[0], p[1]];
     if (item.k === 'axes') return null;
+    if (item.k === 'dot') { const spot = axes ? dotLayout(p, axes).spot : p; return [spot[0] + 2, spot[1] - 2, 'start']; }
     if (item.k === 'plot') { const anchor = axes && graphAnchor(item, axes); return anchor ? anchor.steep ? [anchor.spot[0] - 2.2, anchor.spot[1] + 1.2, 'end'] : [anchor.spot[0], anchor.spot[1] - 2.4] : null; }
     return [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2 - 2.4];
   };

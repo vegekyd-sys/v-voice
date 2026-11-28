@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {arcAnchor, arcPath, axesLayout, compileFormula, fitRange, formulaPath, graphAnchor, niceTicks, seriesPoints, smoothPath, tickLabel} from './board-plot.mjs';
+import {arcAnchor, arcPath, axesLayout, dotLayout, compileFormula, fitRange, formulaPath, graphAnchor, niceTicks, seriesPoints, smoothPath, tickLabel} from './board-plot.mjs';
 
 const near = (actual, expected, room = 1e-9) => assert.ok(Math.abs(actual - expected) <= room, `${actual} ≈ ${expected}`);
 
@@ -66,6 +66,13 @@ test('axes cross at zero, with ticks and their names', () => {
   const corner = axesLayout({p: [10, 5, 80, 50], x: [0, 40], y: [0, 15]});
   assert.match(corner.lines, /^M10 55 L93 55 /u, 'from the corner when 0 is at the edge');
   assert.ok(corner.labels.some(label => label.label === '0' && label.anchor === 'middle'));
+});
+
+test('a dot on a graph: where its numbers land, and guides to each axis', () => {
+  const axes = {p: [10, 5, 80, 50], x: [0, 10], y: [0, 10]};
+  assert.deepEqual(dotLayout([5, 5], axes), {spot: [50, 30], guides: 'M50 30 L50 55 M50 30 L10 30'});
+  // Off the graph: held at its edge.
+  assert.deepEqual(dotLayout([20, -3], axes).spot, [90, 55]);
 });
 
 test('where a graph is named: at the point asked for, beside it where the curve is steep', () => {

@@ -251,6 +251,10 @@ test('draw: curves, arcs, orbits and graphs from a formula', async () => {
   // With the ranges written out, a formula with nothing to show in them is left off.
   const off = normalizeOp({op: 'put', block: {id: 'h', t: 'draw', items: [{id: 'ax', k: 'axes', x: [0, 10], y: [0, 10]}, {id: 'a', k: 'plot', f: 'x'}, {id: 'b', k: 'plot', f: 'x-100'}]}});
   assert.deepEqual(off.block.items.map(item => item.id), ['ax', 'a']);
+  // A dot after the axes keeps the graph's numbers; one before any axes is on the sheet.
+  const dots = normalizeOp({op: 'put', block: {id: 'i', t: 'draw', items: [{id: 'a', k: 'dot', p: [500, 3]}, {id: 'ax', k: 'axes', x: [0, 1000], y: [0, 1000]}, {id: 'b', k: 'dot', p: [500, 500], h: '均衡价', dash: true}]}});
+  assert.deepEqual(dots.block.items.map(item => item.p), [[105, 3], [12, 4, 82, 48], [500, 500]]);
+  assert.equal(dots.block.items[2].dash, true);
 });
 
 test('draw: a plot without axes gets its own, shown when the plot is', async () => {

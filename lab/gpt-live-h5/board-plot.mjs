@@ -218,9 +218,23 @@ export function graphAnchor(item, axes, fn = item.f ? compileFormula(item.f) : n
  * where 0 is in range (otherwise along the bottom and the left), round ticks
  * with their numbers, and the axes' names at the far ends.
  */
+// Where the two axes lie on the sheet: through 0 where 0 is in range, otherwise along the bottom and the left.
+function axesBase(axes) {
+  const scale = axesScale(axes), [left, top, , height] = axes.p, [x0, x1] = axes.x, [y0, y1] = axes.y;
+  return {baseY: round(y0 <= 0 && y1 >= 0 ? scale.y(0) : top + height), baseX: round(x0 <= 0 && x1 >= 0 ? scale.x(0) : left)};
+}
+/**
+ * A point on a graph, [x, y] in the axes' numbers (an intersection, a peak, this year):
+ * where it lands, and with `guides` the dashed lines from it to each axis.
+ */
+export function dotLayout(p, axes) {
+  const scale = axesScale(axes), [left, top, width, height] = axes.p, {baseX, baseY} = axesBase(axes);
+  const x = round(Math.min(left + width, Math.max(left, scale.x(p[0])))), y = round(Math.min(top + height, Math.max(top, scale.y(p[1]))));
+  return {spot: [x, y], guides: `M${x} ${y} L${x} ${baseY} M${x} ${y} L${baseX} ${y}`};
+}
 export function axesLayout(axes) {
   const scale = axesScale(axes), [left, top, width, height] = axes.p, [x0, x1] = axes.x, [y0, y1] = axes.y;
-  const baseY = round(y0 <= 0 && y1 >= 0 ? scale.y(0) : top + height), baseX = round(x0 <= 0 && x1 >= 0 ? scale.x(0) : left);
+  const {baseY, baseX} = axesBase(axes);
   const right = round(left + width + 3), up = round(top - 3);
   const lines = [
     `M${round(left)} ${baseY} L${right} ${baseY} M${round(right - 2.2)} ${round(baseY - 1.3)} L${right} ${baseY} L${round(right - 2.2)} ${round(baseY + 1.3)}`,
