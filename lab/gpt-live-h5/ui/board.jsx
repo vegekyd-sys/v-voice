@@ -752,7 +752,8 @@ function Draw({block, view}) {
     if (item.k === 'arc' || item.k === 'sector') return arcAnchor(p, item.k === 'sector');
     if (item.k === 'text') return [p[0], p[1]];
     if (item.k === 'axes') return null;
-    if (item.k === 'dot') { const spot = axes ? dotLayout(p, axes).spot : p; return [spot[0] + 2, spot[1] - 2, 'start']; }
+    // A dot is named on its right, or on its left near the right edge.
+    if (item.k === 'dot') { const spot = axes ? dotLayout(p, axes).spot : p; return spot[0] > 78 ? [spot[0] - 2, spot[1] - 2, 'end'] : [spot[0] + 2, spot[1] - 2, 'start']; }
     if (item.k === 'plot') { const anchor = axes && graphAnchor(item, axes); return anchor ? anchor.steep ? [anchor.spot[0] - 2.2, anchor.spot[1] + 1.2, 'end'] : [anchor.spot[0], anchor.spot[1] - 2.4] : null; }
     return [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2 - 2.4];
   };
