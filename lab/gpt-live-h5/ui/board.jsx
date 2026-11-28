@@ -664,6 +664,22 @@ function Scale({block, view}) {
 // A plot is drawn on the axes before it; plots without a colour of their own
 // take the next of a few, so two curves on one pair of axes never look alike.
 const PLOT_TONES = [undefined, 'sky', 'lilac', 'butter'];
+// Words on a sketch are placed by the writer's shapes, and two shapes close together put their
+// words on top of each other. Words that would cover words already placed move up or down a
+// line (or two) to the nearest free place; where none is free they stay where they were asked.
+function settleWords([x, y, anchor], words, boxes) {
+  const width = [...String(words)].reduce((sum, glyph) => sum + (/[\u2E80-\uFFFF]/u.test(glyph) ? 4.3 : 2.4), 0), height = 4.6;
+  const box = top => { const left = anchor === 'end' ? x - width : anchor === 'start' ? x : x - width / 2; return {left, right: left + width, top, bottom: top + height}; };
+  const clear = candidate => boxes.every(other => candidate.right <= other.left || candidate.left >= other.right || candidate.bottom <= other.top || candidate.top >= other.bottom);
+  for (const shift of [0, -4.8, 4.8, -9.6, 9.6]) {
+    const top = y - 3.6 + shift;
+    if (top < -2 || top + height > 63) continue;
+    const candidate = box(top);
+    if (clear(candidate)) { boxes.push(candidate); return [x, y + shift, anchor]; }
+  }
+  boxes.push(box(y - 3.6));
+  return [x, y, anchor];
+}
 // A line the pen draws on when V gets to it. Its dashes are measured on screen
 // (the sheet's strokes keep one thickness at any size), so its length is read
 // from the page, and the stroke is drawn once, from start to end.
@@ -735,15 +751,25 @@ function Draw({block, view}) {
     if (item.k === 'plot') { const anchor = axes && graphAnchor(item, axes); return anchor ? anchor.steep ? [anchor.spot[0] - 2.2, anchor.spot[1] + 1.2, 'end'] : [anchor.spot[0], anchor.spot[1] - 2.4] : null; }
     return [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2 - 2.4];
   };
-  let axes = null, plotted = 0;
+  // Each piece's axes, and its words where they do not sit on words placed before them.
+  let axes = null;
+  const axesOf = new Map(), placed = new Map(), boxes = [];
+  for (const item of block.items) {
+    if (item.k === 'axes') axes = item;
+    axesOf.set(item.id, axes);
+    const at = item.h ? words(item, axes) : null;
+    if (at) placed.set(item.id, settleWords(at, item.h, boxes));
+  }
+  let plotted = 0;
   return (
     <>
       <Heading block={block} />
       <svg className="board-draw" viewBox="-2 -3 104 66" role="img" aria-label={block.h ?? '示意图'}>
         {block.items.map(item => {
-          if (item.k === 'axes') { axes = item; plotted = 0; }
+          const axes = axesOf.get(item.id);
+          if (item.k === 'axes') plotted = 0;
           const tone = item.tone ?? (item.k === 'plot' ? PLOT_TONES[plotted++ % PLOT_TONES.length] : undefined);
-          const state = itemState(view, block, item), at = item.h ? words(item, axes) : null;
+          const state = itemState(view, block, item), at = placed.get(item.id) ?? null;
           const spot = item.k === 'plot' && axes ? graphAnchor(item, axes) : null;
           return (
             <g key={item.id} className="board-draw-piece" data-k={item.k} data-tone={tone} data-dash={item.dash || undefined} {...state.props}>
