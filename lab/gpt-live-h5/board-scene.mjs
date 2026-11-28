@@ -3,6 +3,8 @@
 // Shared by the service (which validates what the director model wrote) and
 // the page (which applies and renders it). Pure data: no DOM, no network.
 
+import {compileFormula, fitRange, sampleFormula} from './board-plot.mjs';
+
 export const BOARD_LIMITS = Object.freeze({blocks: 6, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
 export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list', 'steps', 'compare', 'stats', 'bars', 'table', 'flow',
   // The diagram kit: shapes an explanation is built from (see BLOCKS below).
@@ -12,8 +14,14 @@ export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list
 
   // A pitch with names placed on it (VOICE_BOARD_CANVAS): a line-up by position.
   'stage']);
-// What a drawing is made of, and how many numbers each takes (`poly`: three to eight points).
-export const BOARD_SHAPES = Object.freeze({line: 4, arrow: 4, rect: 4, circle: 3, wave: 4, text: 2, poly: 0});
+// What a drawing is made of, and how many numbers each takes (0: a run of points, `poly` closed and
+// `curve` open and smooth, three to eight of them). `axes` and `plot` are a graph: a plot is a formula
+// or a few data points in the numbers of the axes before it (board-plot.mjs), not of the sheet.
+export const BOARD_SHAPES = Object.freeze({line: 4, arrow: 4, rect: 4, circle: 3, wave: 4, text: 2, poly: 0, curve: 0, arc: 5, sector: 5, ellipse: 4, axes: 4, plot: 0});
+// Shapes drawn as a line that may be dashed (an orbit, a path not taken, a ray one cannot see).
+const DASHABLE = new Set(['line', 'arrow', 'rect', 'circle', 'wave', 'poly', 'curve', 'arc', 'ellipse']);
+// Where a graph sits when the writer did not say: most of the sheet, with room for the numbers.
+const GRAPH_BOX = Object.freeze([12, 4, 82, 48]);
 // How much of the page's width a block asks for; neighbours that ask stand side by side.
 export const BOARD_WIDTHS = Object.freeze(['half', 'third']);
 // Paper colours a block may sit on, and the marks V's pen may leave on an item.
@@ -203,19 +211,26 @@ const BLOCKS = {
     return items.length >= 2 ? optional(optional({items}, 'h', text(raw.h, 40)), 'shape', raw.shape === 'pyramid' ? 'pyramid' : '') : null;
   },
   // A sketch: plain shapes on a 100 x 60 sheet, each drawn when V gets to it.
-  // For what has to be seen to be understood (a triangle with a square on each side, two slits and a screen).
+  // For what has to be seen to be understood (a triangle with a square on each side, two slits and a screen),
+  // and for a graph: axes, then each curve on them (a formula, or a few data points).
   draw(raw) {
-    const items = unique(list(raw.items ?? raw.shapes, 14).map((item, index) => {
+    const shapes = list(raw.items ?? raw.shapes, 14).map((item, index) => {
       if (!item || typeof item !== 'object' || !Object.hasOwn(BOARD_SHAPES, item.k)) return null;
+      const base = {id: ident(item.id, `d${index + 1}`), k: item.k};
+      const dressed = shape => quoted(optional(optional(optional(shape, 'h', text(item.h ?? item.label, 16)), 'tone', BOARD_TONES.includes(item.tone) ? item.tone : ''), 'dash', DASHABLE.has(item.k) && item.dash === true), item);
+      if (item.k === 'axes' || item.k === 'plot') return graphPiece(item, base, dressed);
       const numbers = Array.isArray(item.p) ? item.p.map(Number) : [];
       if (!numbers.length || numbers.some(value => !Number.isFinite(value))) return null;
       const need = BOARD_SHAPES[item.k];
-      if (need ? numbers.length < need : numbers.length < 6 || numbers.length % 2) return null;
-      const p = numbers.slice(0, need || 16).map((value, at) => Math.round(Math.max(-5, Math.min(at % 2 || item.k === 'circle' && at === 2 ? 65 : 105, value)) * 10) / 10);
-      const h = text(item.h ?? item.label, 16);
-      if (item.k === 'text' && !h) return null;
-      return quoted(optional(optional({id: ident(item.id, `d${index + 1}`), k: item.k, p}, 'h', h), 'tone', BOARD_TONES.includes(item.tone) ? item.tone : ''), item);
-    }).filter(Boolean), 'd');
+      if (need ? numbers.length < need : numbers.length < (item.k === 'curve' ? 4 : 6) || numbers.length % 2) return null;
+      // Positions stay near the sheet; a radius no larger than the sheet is tall; angles as written.
+      const limit = at => item.k === 'arc' || item.k === 'sector' ? (at > 2 ? null : at === 2 ? 65 : at % 2 ? 65 : 105) : at % 2 || item.k === 'circle' && at === 2 ? 65 : 105;
+      const p = numbers.slice(0, need || 16).map((value, at) => { const most = limit(at); return Math.round((most === null ? Math.max(-720, Math.min(720, value)) : Math.max(-5, Math.min(most, value))) * 10) / 10; });
+      const shape = dressed({...base, p});
+      if (item.k === 'text' && !shape.h) return null;
+      return shape;
+    }).filter(Boolean);
+    const items = unique(graphs(shapes), 'd');
     return items.length ? optional({items}, 'h', text(raw.h, 40)) : null;
   },
   // Something V made in this call, shown large: `asset` is its id on the call's shelf (board-assets.mjs),
@@ -328,6 +343,63 @@ export function galleryLayout(ratios, width, {height = 260, floor = 90, gap = 12
 
 /** Validate one operation written by the director model. Unknown or empty
  * operations return null; everything kept is bounded plain text. */
+// ---------- graphs in a sketch (board-plot.mjs) ----------
+const pair = value => Array.isArray(value) && value.length >= 2 && value.slice(0, 2).every(part => Number.isFinite(Number(part))) && Number(value[0]) < Number(value[1])
+  ? [Number(value[0]), Number(value[1])].map(part => Number(part.toPrecision(8))) : null;
+// One piece of a graph as written: axes (where, which ranges, the names of the two axes) or a plot.
+function graphPiece(item, base, dressed) {
+  if (item.k === 'axes') {
+    const numbers = Array.isArray(item.p) ? item.p.slice(0, 4).map(Number) : [];
+    const p = numbers.length === 4 && numbers.every(Number.isFinite) && numbers[2] >= 20 && numbers[3] >= 16
+      ? numbers.map((value, at) => Math.round(Math.max(0, Math.min(at % 2 ? 60 : 100, value)) * 10) / 10) : [...GRAPH_BOX];
+    const axes = optional(optional(optional(optional({...base, p}, 'x', pair(item.x)), 'y', pair(item.y)), 'xl', text(item.xl, 8)), 'yl', text(item.yl, 8));
+    return quoted(axes, item);
+  }
+  const formula = text(item.f, 80), fn = formula ? compileFormula(formula) : null;
+  let plot;
+  if (fn) plot = {...base, f: formula};
+  else {
+    const numbers = Array.isArray(item.p) ? item.p.slice(0, 24).map(Number) : [];
+    if (numbers.length < 4 || numbers.length % 2 || numbers.some(value => !Number.isFinite(value))) return null;
+    plot = {...base, p: numbers.map(value => Number(value.toPrecision(8)))};
+  }
+  if (Number.isFinite(Number(item.at)) && item.at !== null && item.at !== '') plot.at = Number(item.at);
+  // Ranges written on a plot itself are for axes drawn for it (when the writer drew none).
+  return Object.defineProperty(dressed(plot), 'ranges', {value: {x: pair(item.x), y: pair(item.y)}, enumerable: false});
+}
+// Each plot belongs to the axes before it; a plot with none gets axes of its own, shown with it.
+// Ranges the writer left out are fitted to what is plotted, once, so the page draws exactly these.
+function graphs(shapes) {
+  const out = [];
+  let axes = null;
+  for (const shape of shapes) {
+    if (shape.k === 'axes') { axes = {...shape}; out.push(axes); continue; }
+    if (shape.k !== 'plot') { out.push(shape); continue; }
+    if (!axes) {
+      axes = optional(optional({id: `ax${out.length + 1}`, k: 'axes', p: [...GRAPH_BOX]}, 'x', shape.ranges?.x), 'y', shape.ranges?.y);
+      quoted(axes, shape);
+      out.push(axes);
+    }
+    out.push({...shape, ax: axes.id});
+  }
+  // Fill in each axes' ranges from its plots; a formula that shows nothing in them is dropped.
+  return out.filter(shape => {
+    if (shape.k !== 'axes') return true;
+    const plots = out.filter(other => other.ax === shape.id);
+    if (!shape.x) {
+      const xs = plots.flatMap(plot => plot.p ? plot.p.filter((_, at) => at % 2 === 0) : []);
+      shape.x = xs.length ? fitRange(xs) : [-5, 5];
+    }
+    if (!shape.y) {
+      const ys = plots.flatMap(plot => plot.p ? plot.p.filter((_, at) => at % 2) : sampleFormula(compileFormula(plot.f), shape.x).map(([, y]) => y));
+      shape.y = fitRange(ys);
+    }
+    return true;
+  }).filter(shape => shape.k !== 'plot' || shape.p || sampleFormula(compileFormula(shape.f), out.find(other => other.id === shape.ax).x)
+    .some(([, y]) => { const range = out.find(other => other.id === shape.ax).y; return Number.isFinite(y) && y >= range[0] && y <= range[1]; }))
+    .map(shape => { if (shape.k !== 'plot') return shape; const {ax, ...plot} = shape; return plot; });
+}
+
 export function normalizeOp(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   switch (raw.op) {

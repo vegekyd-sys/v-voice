@@ -6,6 +6,7 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {edgeId, flowLayout, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
+import {arcAnchor, arcPath, axesLayout, compileFormula, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
 
@@ -658,15 +659,58 @@ function Scale({block, view}) {
   );
 }
 
-// A sketch on a 100 x 60 sheet: each shape is drawn when V gets to it.
+// A sketch on a 100 x 60 sheet: each shape is drawn when V gets to it. Lines
+// that bend (a curve, an arc, a graph) are drawn on with the pen as they come.
+// A plot is drawn on the axes before it; plots without a colour of their own
+// take the next of a few, so two curves on one pair of axes never look alike.
+const PLOT_TONES = [undefined, 'sky', 'lilac', 'butter'];
+// A line the pen draws on when V gets to it. Its dashes are measured on screen
+// (the sheet's strokes keep one thickness at any size), so its length is read
+// from the page, and the stroke is drawn once, from start to end.
+function Trace({d, ink}) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const path = ref.current;
+    if (!ink || !path?.animate || !path.getTotalLength) return undefined;
+    let length = 0;
+    try { length = path.getTotalLength() * (path.getScreenCTM()?.a || 1); } catch {}
+    if (!(length > 0)) return undefined;
+    const run = path.animate([{strokeDasharray: `${length} ${length}`, strokeDashoffset: length}, {strokeDasharray: `${length} ${length}`, strokeDashoffset: 0}],
+      {duration: Math.min(1400, 500 + length * 2), easing: 'ease-in-out'});
+    return () => run.cancel();
+  }, [ink, d]);
+  return <path ref={ref} className="board-draw-line board-draw-trace" d={d} />;
+}
 function Draw({block, view}) {
   const number = value => Math.round(value * 100) / 100;
-  const outline = item => {
+  const outline = (item, axes) => {
     const p = item.p;
+    const ink = !view.ahead.has(`${block.id}/${item.id}`);
+    const trace = d => item.dash ? <path className="board-draw-line" d={d} /> : <Trace d={d} ink={ink} />;
     if (item.k === 'rect') return <rect x={p[0]} y={p[1]} width={Math.max(.5, p[2])} height={Math.max(.5, p[3])} rx=".8" />;
     if (item.k === 'circle') return <circle cx={p[0]} cy={p[1]} r={Math.max(.8, p[2])} />;
+    if (item.k === 'ellipse') return <ellipse cx={p[0]} cy={p[1]} rx={Math.max(.8, p[2])} ry={Math.max(.8, p[3])} />;
     if (item.k === 'poly') return <polygon points={p.join(' ')} />;
+    if (item.k === 'curve') return trace(smoothPath(p));
+    if (item.k === 'arc') return trace(arcPath(p));
+    if (item.k === 'sector') return <path d={arcPath(p, true)} />;
     if (item.k === 'text') return null;
+    if (item.k === 'axes') {
+      const layout = axesLayout(item);
+      return (
+        <>
+          <path className="board-draw-line board-draw-axis" d={layout.lines + ' ' + layout.ticks} />
+          {layout.labels.map((tick, index) => <text key={index} className="board-draw-tick" x={tick.x} y={tick.y} style={{textAnchor: tick.anchor}}>{tick.label}</text>)}
+          {layout.names.map((name, index) => <text key={'n' + index} className="board-draw-name" x={name.x} y={name.y} style={{textAnchor: name.anchor}}>{name.label}</text>)}
+        </>
+      );
+    }
+    if (item.k === 'plot') {
+      if (!axes) return null;
+      if (item.f) { const fn = compileFormula(item.f); return fn ? trace(formulaPath(fn, axes)) : null; }
+      const points = seriesPoints(p, axes);
+      return <>{trace('M' + points.map(point => point.join(' ')).join(' L'))}{points.map((point, index) => <circle key={index} className="board-draw-dot" cx={point[0]} cy={point[1]} r=".9" />)}</>;
+    }
     const dx = p[2] - p[0], dy = p[3] - p[1], length = Math.hypot(dx, dy) || 1, ux = dx / length, uy = dy / length;
     if (item.k === 'wave') {
       const turns = Math.max(1.5, Math.round(length / 7) + .5), points = [];
@@ -676,25 +720,35 @@ function Draw({block, view}) {
     const head = item.k === 'arrow' ? ` M${number(p[2] - ux * 3 - uy * 1.6)} ${number(p[3] - uy * 3 + ux * 1.6)} L${p[2]} ${p[3]} L${number(p[2] - ux * 3 + uy * 1.6)} ${number(p[3] - uy * 3 - ux * 1.6)}` : '';
     return <path className="board-draw-line" d={`M${p[0]} ${p[1]} L${p[2]} ${p[3]}${head}`} />;
   };
-  // Where a shape's words go: inside a shape with room, above a small one, beside a line.
-  const words = item => {
+  // Where a shape's words go: inside a shape with room, above a small one, beside a line, by a curve's point.
+  const words = (item, axes) => {
     const p = item.p;
     if (item.k === 'rect') return p[2] >= 9 && p[3] >= 6 ? [p[0] + p[2] / 2, p[1] + p[3] / 2 + 1.2] : [p[0] + p[2] / 2, p[1] - 1.6];
     if (item.k === 'circle') return p[2] >= 7 ? [p[0], p[1] + 1.2] : [p[0], p[1] + p[2] + 4.2];
+    if (item.k === 'ellipse') return p[3] >= 6 ? [p[0], p[1] + 1.2] : [p[0], p[1] + p[3] + 4.2];
     if (item.k === 'poly') { let x = 0, y = 0; for (let at = 0; at < p.length; at += 2) { x += p[at]; y += p[at + 1]; } return [x / (p.length / 2), y / (p.length / 2) + 1.2]; }
+    if (item.k === 'curve') { const middle = Math.floor(p.length / 4) * 2; return [p[middle], p[middle + 1] - 2.4]; }
+    if (item.k === 'arc' || item.k === 'sector') return arcAnchor(p, item.k === 'sector');
     if (item.k === 'text') return [p[0], p[1]];
+    if (item.k === 'axes') return null;
+    if (item.k === 'plot') { const anchor = axes && graphAnchor(item, axes); return anchor ? anchor.steep ? [anchor.spot[0] - 2.2, anchor.spot[1] + 1.2, 'end'] : [anchor.spot[0], anchor.spot[1] - 2.4] : null; }
     return [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2 - 2.4];
   };
+  let axes = null, plotted = 0;
   return (
     <>
       <Heading block={block} />
       <svg className="board-draw" viewBox="-2 -3 104 66" role="img" aria-label={block.h ?? '示意图'}>
         {block.items.map(item => {
-          const state = itemState(view, block, item), at = item.h ? words(item) : null;
+          if (item.k === 'axes') { axes = item; plotted = 0; }
+          const tone = item.tone ?? (item.k === 'plot' ? PLOT_TONES[plotted++ % PLOT_TONES.length] : undefined);
+          const state = itemState(view, block, item), at = item.h ? words(item, axes) : null;
+          const spot = item.k === 'plot' && axes ? graphAnchor(item, axes) : null;
           return (
-            <g key={item.id} className="board-draw-piece" data-k={item.k} data-tone={item.tone} {...state.props}>
-              {outline(item)}
-              {at && <text x={number(Math.max(4, Math.min(96, at[0])))} y={number(Math.max(2, Math.min(60, at[1])))}>{item.h}</text>}
+            <g key={item.id} className="board-draw-piece" data-k={item.k} data-tone={tone} data-dash={item.dash || undefined} {...state.props}>
+              {outline(item, axes)}
+              {spot?.dot && <circle className="board-draw-dot" cx={spot.spot[0]} cy={spot.spot[1]} r="1.1" />}
+              {at && <text x={number(Math.max(4, Math.min(96, at[0])))} y={number(Math.max(2, Math.min(60, at[1])))} style={at[2] ? {textAnchor: at[2]} : undefined}>{item.h}</text>}
             </g>
           );
         })}

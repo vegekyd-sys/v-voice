@@ -148,6 +148,8 @@ test('a lesson in English: sentences keep their length and their spaces, and pie
 
 test('the writer is given the diagram kit, and a diagram\'s piece appears where the writer put it', () => {
   for (const type of ['tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale']) assert.match(LESSON_INSTRUCTIONS, new RegExp(`"t":"${type}"`, 'u'));
+  // Real curves: arcs, smooth curves and graphs on axes, each shape the sketch reader accepts.
+  for (const shape of ['ellipse', 'arc', 'sector', 'curve', '"k":"axes"', '"k":"plot"', '"dash":true']) assert.ok(LESSON_INSTRUCTIONS.includes(shape), shape);
   const lesson = parseLesson(JSON.stringify({title: '摆正方形', say: ['十二，我们用积木摆正方形。', '先拿四块积木，每边两块。', '十六块积木摆成正方形，每边四块。', '所以四乘四等于十六。'],
     blocks: [{id: 't', t: 'tiles', items: [{id: 'a', rows: 2, cols: 2, h: '积木', q: '先拿四块积木'}, {id: 'b', rows: 4, cols: 4, h: '16 块', q: '十六块积木'}]},
       {id: 'f', t: 'formula', items: [{id: 'x', h: '4', q: '所以四乘四'}, '×', {id: 'y', h: '4', q: '所以四乘四'}, '=', {id: 'r', h: '16', q: '等于十六'}]}]}));
