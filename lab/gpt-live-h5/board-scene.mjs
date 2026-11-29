@@ -349,6 +349,9 @@ export function normalizeOp(raw) {
       const q = text(raw.q, 40);
       return id && BOARD_MARKS.includes(raw.kind) && q ? {op: 'mark', id, kind: raw.kind, q} : null;
     }
+    // A photograph on the page that is not the thing (the caller or V said so): the next picture of its search
+    // takes its place (board-assets.mjs `swap`). By what it was searched for, as the page has it.
+    case 'swap': { const img = text(raw.img ?? raw.query, 60); return img ? {op: 'swap', img} : null; }
     // The places on one picture of the page (the picture as searched for), in place of those it had.
     case 'pin': { const img = text(raw.img, 60); return img ? {op: 'pin', img, items: list(raw.items, 8).map(pin).filter(Boolean)} : null; }
     case 'put': {

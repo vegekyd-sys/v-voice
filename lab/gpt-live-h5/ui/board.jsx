@@ -123,13 +123,15 @@ function Thumb({query, name, view, seed, onGone, onShape, open = false, onOpen =
   const [src, setSrc] = useState(null);
   const [gone, setGone] = useState(false);
   const [ratio, setRatio] = useState(0);
+  // (`version`: the service replaced this picture, it was not the thing: the new one is asked for.)
+  const version = view.loadPhoto?.version?.(query) ?? 0;
   useEffect(() => {
     let live = true;
     setSrc(null); setGone(false); setRatio(0);
     const lost = () => { if (live) { setGone(true); onGone?.(); } };
     Promise.resolve(view.loadPhoto?.(query)).then(url => { if (live) { if (url) setSrc(url); else lost(); } }, lost);
     return () => { live = false; };
-  }, [query]);
+  }, [query, version]);
   if (gone) return null;
   // (Picked by the caller: the one V takes "this one" to be.)
   const picked = Boolean(view.picked) && view.photos?.get?.(query)?.id === view.picked;
@@ -712,11 +714,14 @@ function Photo({block, loadPhoto, onMissing, enlarge, view = null}) {
   const [src, setSrc] = useState(null);
   const [ratio, setRatio] = useState(0);
   const pins = (view?.pins ?? []).filter(pin => pin.img === block.query);
+  // (`version`: the service replaced this picture, it was not the thing. The old one stays until the new one is in;
+  // with none, the print is taken away.)
+  const version = loadPhoto?.version?.(block.query) ?? 0;
   useEffect(() => {
     let live = true;
-    Promise.resolve(loadPhoto?.(block.query)).then(url => { if (!live) return; if (url) setSrc(url); else onMissing(); }, () => { if (live) onMissing(); });
+    Promise.resolve(loadPhoto?.(block.query)).then(url => { if (!live) return; if (url) { setSrc(url); setRatio(0); } else onMissing(); }, () => { if (live) onMissing(); });
     return () => { live = false; };
-  }, [block.query]);
+  }, [block.query, version]);
   return (
     <>
       <Tape />

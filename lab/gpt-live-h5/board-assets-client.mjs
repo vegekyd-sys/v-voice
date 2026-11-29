@@ -22,7 +22,8 @@ export function createAssetsClient({request, onChange = () => {}, onSync = () =>
   let assets = new Map(), photos = new Map(), picked = '', stamp = -1, busy = false, closed = false, timer = null, asking = false, again = false, changedAt = -Infinity, refusals = 0, had = false, call = '';
   let wantPick = null, visible = null, sentVisible = null;
   const seen = new Set(), told = new Set(), shapes = new Map();
-  // (`photos`: the photographs the board found, by what was searched for: {id, name}.)
+  // (`photos`: the photographs the board found, by what was searched for: {id, name, v?, gone?}. `v` counts the
+  // times the service replaced the picture as not the thing; `gone`: there was none right, it is off the board.)
   const view = () => ({assets, photos, picked});
   const schedule = wait => { if (closed || timer !== null) return; timer = setTimer(ask, wait); };
   async function ask() {
@@ -50,7 +51,7 @@ export function createAssetsClient({request, onChange = () => {}, onSync = () =>
       if (reply.stamp !== stamp || reply.picked !== picked) {
         stamp = reply.stamp; changedAt = now();
         assets = new Map(reply.assets.filter(item => item && typeof item.id === 'string').map(item => [item.id, item]));
-        photos = new Map((Array.isArray(reply.photos) ? reply.photos : []).filter(item => item && typeof item.query === 'string' && typeof item.id === 'string').map(item => [item.query, {id: item.id, name: item.name ?? ''}]));
+        photos = new Map((Array.isArray(reply.photos) ? reply.photos : []).filter(item => item && typeof item.query === 'string' && typeof item.id === 'string').map(item => [item.query, {id: item.id, name: item.name ?? '', ...(Number.isInteger(item.v) && item.v > 0 ? {v: item.v} : {}), ...(item.gone === true ? {gone: true} : {})}]));
         picked = typeof reply.picked === 'string' ? reply.picked : '';
         onChange(view());
       }
