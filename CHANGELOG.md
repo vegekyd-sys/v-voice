@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-30 — Lesson boards draw real curves (`voice-board-curves.20261130.1`)
+
+- The lesson's `draw` canvas had one bent line, `wave` (a fixed sine between two points), so rainbows, orbits and every function graph came out as wavy lines or triangles. New shapes: `curve` (open centripetal Catmull-Rom through 3–8 points), `arc` / `sector` (centre, radius, degrees), `ellipse`, and `"dash":true` on any line.
+- New `axes` / `plot` / `dot`: a plot is a formula (`1.1^x`, parsed by a small recursive-descent parser in `board-plot.mjs`, never `eval`) or data points, on the axes before it; the y range is fitted and written by the service when omitted; curves break at asymptotes; a dot is a point in the graph's numbers with optional dashed guides to the axes. Other shapes still draw on the same canvas.
+- Curves, arcs and plots are traced by the pen when V reaches them; plots on one pair of axes change colour; labels near each other step apart. The lesson KIT (shared by Doubao and GPT Live 1.1) and the script writer's hints describe the new shapes.
+
+## 2026-11-30 — Lesson photos found or said to be wrong are replaced (`voice-board-photo-swap.20261130.1`)
+
+- A photo the checker finds is not the thing is replaced by the next search result (checked first), at most 3 times a photo and 12 a call; none right and it is taken down. Only checked photos are kept on disk (14 days, was 365), and a wrong one is remembered so the same name never picks it again; sites whose photos are often wrong rank lower.
+- When the caller says a photo is wrong, the board director swaps it (`{"op":"swap"}`, bounded to this call's photos and to the caller's own words); the page fetches the new one at once.
+
 ## 2026-11-28 — 电视回复连续播放（voice-tv-reply-audio.20261128.1）
 
 - 在电视原生音频时钟上提前排入已收到的语音，减少 WebView 忙于更新讲解和聊天时的断音。
