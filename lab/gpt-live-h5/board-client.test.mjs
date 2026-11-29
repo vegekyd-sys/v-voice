@@ -262,3 +262,11 @@ test('a picture up before V spoke stays up when V\'s text, ahead of the voice, c
   assert.deepEqual(view(told, more, true, 10), {focus: 'g/a', ahead: ['g/c']}, 'the mark still follows the voice from one to the next');
   assert.deepEqual(view(told, more, true, Array.from(more).length).ahead, []);
 });
+
+test('a photograph said to be wrong changes nothing on the page yet: the page is only told, to ask the shelf again', async () => {
+  const h = harness(() => [{op: 'swap', img: '小狐 立绘'}, {op: 'done', reason: 'drawn', durationMs: 300, firstOpMs: 100}]);
+  h.client.update(snap([row('turn-1', 'user', '这张图不对')]));
+  await h.advance(400);
+  assert.deepEqual(h.scenes, []);
+  assert.deepEqual(h.events.map(event => event.type), ['requested', 'swap', 'done', 'finished']);
+});
