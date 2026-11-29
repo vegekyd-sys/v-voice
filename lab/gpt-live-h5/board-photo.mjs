@@ -11,7 +11,7 @@ import {asksOnlyToFind} from './board-assets.mjs';
 import {lookup as dnsLookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
 import {createHash} from 'node:crypto';
-import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 const WIKIMEDIA = /^(?:upload|thumb)\.wikimedia\.org$/u;
@@ -145,33 +145,93 @@ export function rankPicture(item, query) {
   if (item?.confidence && item.confidence !== 'high') score -= 1;
   return score;
 }
+// The site a result's picture is on: the page it was found on, as the search names it.
+const siteOf = item => { for (const value of [item?.url, item?.properties?.url]) { try { return new URL(value).hostname.toLowerCase().replace(/^www\./u, ''); } catch { /* next */ } } return String(item?.source ?? '').toLowerCase().replace(/^www\./u, '').slice(0, 80); };
 const urlsIn = value => { const seen = new Set(); for (const [, url] of JSON.stringify(value ?? '').matchAll(/"url"\s*:\s*"(https:\/\/[^"\\]+)"/gu)) seen.add(url); return [...seen]; };
 
 /**
  * `search(query)` is V's web search (any shape that carries result "url"s);
  * without it only Wikipedia is used. `observe` receives one line per lookup.
  */
-export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = '', braveGapMs = 1100, braveSettleMs = 300, pictureTimeoutMs = 3500, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), lookup = dnsLookup, now = Date.now, observe = () => {}, maxBytes = 1500000, timeoutMs = 9000, ttlMs = 30 * 60000, maxEntries = 96, directory = '', keepMs = 365 * 86400000,
+export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = '', braveGapMs = 1100, braveSettleMs = 300, pictureTimeoutMs = 3500, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), lookup = dnsLookup, now = Date.now, observe = () => {}, maxBytes = 1500000, timeoutMs = 9000, ttlMs = 30 * 60000, maxEntries = 96, directory = '',
+  // Two weeks on disk (it was a year): only pictures that were looked at and found to be the thing are kept now
+  // (`confirm`), and a wrong one that was kept a year came back on every call for a year (11/29). Two weeks still
+  // serves the same characters asked for call after call; after that the search, its ranking and what was learnt
+  // about its sources (`judged`) are asked again, at the cost of one lookup and one look per name a fortnight.
+  keepMs = 14 * 86400000,
+  // A picture is kept on disk only once it has been looked at and found right (`confirm`). Where nothing looks
+  // at the pictures (the service has no eye) `keepUnchecked` keeps each as it is found, as before.
+  keepUnchecked = false,
   // Wikimedia refuses data-centre clients whose agent names no contact page.
   languages = ['zh', 'en'], userAgent = 'VVoiceBoard/0.1 (https://github.com/vegekyd-sys/v-voice)'} = {}) {
   const cache = new Map(), flights = new Map(), prints = new Map();
   // Pictures already found are kept on disk when a directory is given: the
   // same few characters are asked for call after call, and a lookup from the
-  // server can take eight seconds. Only what a lookup returned is stored.
-  // ("r2": pictures chosen before results were ranked are not carried over.)
-  const fileOf = key => join(directory, createHash('sha256').update('r2:' + key).digest('hex').slice(0, 32));
+  // server can take eight seconds.
+  // ("r3": pictures kept before they were looked at (r2) are not carried over: 11/29 three of them were wrong.)
+  const fileOf = key => join(directory, createHash('sha256').update('r3:' + key).digest('hex').slice(0, 32));
   const kept = async key => {
     if (!directory) return null;
     try {
       const [meta, bytes] = await Promise.all([readFile(fileOf(key) + '.json', 'utf8'), readFile(fileOf(key) + '.bin')]);
-      const {type, title, source, at} = JSON.parse(meta);
-      return TYPES.has(type) && bytes.length <= maxBytes && now() - at < keepMs ? {bytes, type, title, source} : null;
+      const {type, title, source, host = '', from = [], at} = JSON.parse(meta);
+      const value = {bytes, type, title, source, host: String(host), from: Array.isArray(from) ? from.map(String).slice(0, 4) : []};
+      return TYPES.has(type) && bytes.length <= maxBytes && now() - at < keepMs && !refused(key, value) ? value : null;
     } catch { return null; }
   };
   const keep = (key, value) => {
     if (!directory) return;
     void mkdir(directory, {recursive: true, mode: 0o700}).then(() => Promise.all([writeFile(fileOf(key) + '.bin', value.bytes, {mode: 0o600}),
-      writeFile(fileOf(key) + '.json', JSON.stringify({query: key, type: value.type, title: value.title, source: value.source, at: now()}), {mode: 0o600})])).catch(() => {});
+      writeFile(fileOf(key) + '.json', JSON.stringify({query: key, type: value.type, title: value.title, source: value.source, host: value.host ?? '', from: value.from ?? [], at: now()}), {mode: 0o600})])).catch(() => {});
+  };
+  const unkeep = key => { if (directory) for (const end of ['.bin', '.json']) void rm(fileOf(key) + end, {force: true}).catch(() => {}); };
+  // Files of an older kind or past their time are taken away once, when the finder first keeps something.
+  let swept = !directory;
+  const sweep = () => {
+    if (swept) return; swept = true;
+    void readdir(directory).then(names => Promise.all(names.filter(name => /^[0-9a-f]{32}\.(?:bin|json)$/u.test(name)).map(async name => {
+      try { if (now() - (await stat(join(directory, name))).mtimeMs > keepMs) await rm(join(directory, name), {force: true}); } catch { /* next */ }
+    }))).catch(() => {});
+  };
+  // What looking at the pictures has taught (`reject`, `confirm`): for each name, the pictures found not to be the
+  // thing (by their bytes and by where they came from), never chosen for that name again; and for each site whose
+  // pictures were looked at, how many were wrong and how many right. A site whose pictures were more often wrong
+  // ranks lower for every name: in the call of 11/29 a game site's skill table was chosen for a Pokemon because its
+  // title named it, and nothing but a look could have told. Kept beside the pictures, for longer than they are.
+  const JUDGED_MS = 90 * 86400000;
+  let judged = null, judgedSave = null;
+  const printOf = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+  const loadJudged = async () => {
+    if (judged) return judged;
+    judged = {names: new Map(), hosts: new Map()};
+    if (directory) try {
+      const saved = JSON.parse(await readFile(join(directory, 'judged.json'), 'utf8'));
+      for (const [key, entry] of Object.entries(saved?.names ?? {})) if (now() - Number(entry?.at) < JUDGED_MS) judged.names.set(key, {prints: new Set((entry.prints ?? []).map(String)), urls: new Set((entry.urls ?? []).map(String)), at: Number(entry.at)});
+      for (const [host, entry] of Object.entries(saved?.hosts ?? {})) if (now() - Number(entry?.at) < JUDGED_MS) judged.hosts.set(host, {bad: Number(entry.bad) || 0, good: Number(entry.good) || 0, at: Number(entry.at)});
+    } catch { /* Nothing learnt yet. */ }
+    return judged;
+  };
+  const saveJudged = () => {
+    if (!directory || judgedSave) return;
+    judgedSave = Promise.resolve().then(async () => {
+      judgedSave = null;
+      const names = Object.fromEntries([...judged.names].slice(-300).map(([key, entry]) => [key, {prints: [...entry.prints].slice(-12), urls: [...entry.urls].slice(-24), at: entry.at}]));
+      const hosts = Object.fromEntries([...judged.hosts].slice(-400));
+      await mkdir(directory, {recursive: true, mode: 0o700});
+      await writeFile(join(directory, 'judged.json'), JSON.stringify({names, hosts}), {mode: 0o600});
+    }).catch(() => {});
+  };
+  // (Synchronous once loaded: `find` loads it first.)
+  const refused = (key, value) => { const entry = judged?.names.get(key); return Boolean(entry && value && (entry.prints.has(printOf(value.bytes)) || (value.from ?? []).some(url => entry.urls.has(url)))); };
+  const refusedUrl = (key, url) => Boolean(url && judged?.names.get(key)?.urls.has(url));
+  // How much lower a site's results rank: one for each picture of it more found wrong than right, three at most.
+  const demerit = host => { const entry = host && judged?.hosts.get(host); return entry ? Math.min(3, Math.max(0, entry.bad - entry.good)) : 0; };
+  const judge = (host, field) => {
+    if (!host) return;
+    const entry = judged.hosts.get(host) ?? {bad: 0, good: 0, at: 0};
+    entry[field]++; entry.at = now();
+    judged.hosts.delete(host); judged.hosts.set(host, entry);
+    while (judged.hosts.size > 400) judged.hosts.delete(judged.hosts.keys().next().value);
   };
   const get = async (url, signal, accept = '*/*') => {
     const response = await fetchImpl(url, {signal, headers: {'user-agent': userAgent, accept}, redirect: 'follow', credentials: 'omit'});
@@ -185,7 +245,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     const bytes = Buffer.from(await response.arrayBuffer());
     // Under a few kilobytes it is an icon, not a picture of anything.
     if (bytes.length < 4000 || bytes.length > maxBytes) return null;
-    return {bytes, type, title: String(title ?? '').slice(0, 80), source};
+    return {bytes, type, title: String(title ?? '').slice(0, 80), source, from: [url]};
   }
   // An image search, when a key is provisioned: the first result whose title
   // names the thing (else the first result), as the search's own thumbnail.
@@ -249,8 +309,10 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   // in the list only orders them (a good fourth result used to fall below the line, 11/20).
   // (Results it has nothing for or against are not taken: titled only with a site's name,
   // they were tables and adverts.)
+  // (Less what looking at a site's pictures has taught of it, `demerit`; never a picture found wrong for this name.)
   function worth(results, query) {
-    return results.map((item, index) => ({item, score: rankPicture(item, query), index})).filter(entry => entry.score > 0)
+    return results.filter(item => !refusedUrl(query, item.thumbnail?.src) && !refusedUrl(query, item.properties?.url))
+      .map((item, index) => ({item, score: rankPicture(item, query) - demerit(siteOf(item)), index})).filter(entry => entry.score > 0)
       .sort((a, b) => (b.score - b.index * .2) - (a.score - a.index * .2)).slice(0, 9);
   }
   // `{value}` with the picture, or `{value: null, why, transient}`: why nothing came, and whether that
@@ -286,12 +348,16 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
           const fetchOne = way => way.catch(error => { if (!(error?.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429)) unreachable++; return null; });
           const ways = [picture(thumbnail.href, signal, 'Brave 图片搜索', item.title), ...(original ? [picture(original.href, signal, item.source || original.hostname, item.title)] : [])].map(fetchOne);
           const found = await firstPicture(ways);
+          // (Where it is from: the page's site, for what looking at it teaches; both files, so a wrong one is known by either.)
+          if (found) { found.host = siteOf(item); found.from = [thumbnail.href, ...(original ? [original.href] : [])]; }
           return found ?? (unreachable === ways.length ? UNREACHABLE : null);
         })().catch(() => UNREACHABLE));
         for (const attempt of tried) {
           const found = await attempt;
           if (found === UNREACHABLE) { transient = true; continue; }
           if (!found) continue;
+          // (The same picture under another address: found wrong for this name before.)
+          if (refused(query, found)) { why = 'refused'; continue; }
           if (own(found, query)) return {value: found};
           // A picture another thing already has (a site's logo for two Pokemon, or one view of 广州塔
           // and 珠江 for both): not this thing's. The next results are other files, and each of them
@@ -329,7 +395,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       let source;
       try { source = new URL(page.thumbnail.source); } catch { continue; }
       if (source.protocol !== 'https:' || !WIKIMEDIA.test(source.hostname)) continue;
-      try { const found = await picture(source.href, signal, '维基百科', page.title); if (found) return found; } catch { failed = true; }
+      try { const found = await picture(source.href, signal, '维基百科', page.title); if (found && !refused(query, found)) return {...found, host: `${language}.wikipedia.org`}; } catch { failed = true; }
     }
     if (failed) throw Error('photo source unavailable');
     return null;
@@ -349,13 +415,14 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       const found = pagePicture((await response.text()).slice(0, 600000), address.href, query);
       const image = found && await publicHttps(found, {lookup});
       const result = image ? await picture(image.href, signal, address.hostname, query) : null;
-      return result && own(result, query) ? result : null;
+      return result && !refused(query, result) && own(result, query) ? {...result, host: address.hostname} : null;
     })().catch(() => null));
     for (const attempt of tried) { const found = await attempt; if (found) return found; }
     return null;
   }
   async function find(key, signal, searchNow, begin) {
     const started = now();
+    await loadJudged();
     let value = await kept(key), failed = false, why = '';
     if (value) { cache.set(key, {at: now(), value}); observe({type: 'board.photo', query: key, found: true, source: value.source, kept: true, bytes: value.bytes.length, durationMs: now() - started}); return value; }
     // A page of a dozen pictures would queue for the image search one a
@@ -376,12 +443,54 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     // (`why` and `settled`: why there is none, and whether that is the answer or only "not just now".)
     if (!value && failed && !why) why = signal.aborted ? 'timeout' : 'unavailable';
     observe({type: 'board.photo', query: key, found: Boolean(value), ...(!value ? {why: why || 'none', settled: !failed} : {}), source: value?.source ?? null, bytes: value?.bytes.length ?? 0, durationMs: now() - started});
-    // "No such picture" is worth remembering; "could not ask" is not.
-    if (value) keep(key, value);
+    // "No such picture" is worth remembering; "could not ask" is not. On disk only what was looked at (`confirm`).
+    if (value && keepUnchecked) { sweep(); keep(key, value); }
     if (value || !failed) { cache.delete(key); cache.set(key, {at: now(), value}); while (cache.size > maxEntries) cache.delete(cache.keys().next().value); }
     return value;
   }
-  return {
+  // The picture now held for a name, wherever it is (in memory, or kept on disk).
+  const held = async key => { await flights.get(key)?.catch(() => null); const hit = cache.get(key); return hit && now() - hit.at < ttlMs ? hit.value : await kept(key); };
+  const api = {
+    /**
+     * The picture held for this query was looked at and is the thing: it is kept on disk (for `keepMs`),
+     * and its site counts one picture right.
+     */
+    async confirm(query) {
+      const key = clean(query);
+      await loadJudged();
+      const hit = cache.get(key), value = hit?.value;
+      if (!value) return false;
+      judge(value.host, 'good'); saveJudged();
+      sweep(); keep(key, value);
+      observe({type: 'board.photo-judged', query: key, fits: true, host: value.host || null});
+      return true;
+    },
+    /**
+     * The picture held for this query is not the thing (it was looked at, or the caller said so): it is
+     * dropped from memory and disk and never chosen for this name again, its site counts one picture wrong,
+     * and the next result is looked for. Resolves the next picture, or null when there is none
+     * (then "none" is the answer for this name for a while, and the page takes the picture away).
+     * `why`: 'check' or 'asked', for the record. `look: false`: only dropped, nothing more is looked for.
+     */
+    async again(query, {signal, search: searchNow = search, why = 'check', look = true} = {}) {
+      const key = clean(query);
+      if (!key) return null;
+      await loadJudged();
+      const value = await held(key);
+      if (value) {
+        const entry = judged.names.get(key) ?? {prints: new Set(), urls: new Set(), at: 0};
+        entry.prints.add(printOf(value.bytes)); for (const url of value.from ?? []) entry.urls.add(url); entry.at = now();
+        judged.names.delete(key); judged.names.set(key, entry);
+        while (judged.names.size > 300) judged.names.delete(judged.names.keys().next().value);
+        judge(value.host, 'bad'); saveJudged();
+      }
+      cache.delete(key); unkeep(key);
+      observe({type: 'board.photo-judged', query: key, fits: false, why, host: value?.host || null, held: Boolean(value)});
+      const next = look ? await api.find(key, {signal, search: searchNow}) : null;
+      // (Nothing else could be found, or not just now: either way this name has no picture for a while.)
+      if (!next) { cache.delete(key); cache.set(key, {at: now(), value: null}); }
+      return next;
+    },
     /** Whether "no picture" for this query is an answer worth keeping, not a lookup that could
      * not be made (the image search refused or timed out): the page may ask again for those. */
     settled(query) { const hit = cache.get(clean(query)); return Boolean(hit && now() - hit.at < ttlMs); },
@@ -404,6 +513,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       return flights.get(key);
     },
   };
+  return api;
 }
 
 // For an explicit request to look at photographs, collect the image bytes

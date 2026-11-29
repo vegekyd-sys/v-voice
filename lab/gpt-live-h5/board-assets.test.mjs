@@ -569,3 +569,67 @@ test('the page outlives a gap in the connection and takes the next session\'s sh
   never.poke(); for (let times = 0; none.length && times < 9; times++) await none.shift()();
   assert.equal(none.length, 0);
 });
+
+test('a photograph found to be the wrong thing is replaced by the next one (looked at too), and the page is told to fetch it again', async () => {
+  // (Fictional names. The call of 11/29: a found picture was looked at and was another game's skill table; V said
+  // it was wrong, and the page and every later call kept showing it.)
+  const audit = [], asked = [], confirmed = [];
+  let held = 'table';
+  const pictures = {table: '一张别的游戏的技能表', art: '一只白色的小兔子宝可梦'};
+  const shelf = shelfOn(director(), {audit: event => audit.push(event), see: async ({bytes}) => {
+    const shows = pictures[bytes.toString()];
+    return {see: shows, fits: shows.includes('兔子')};
+  }});
+  shelf.picture = async () => ({bytes: Buffer.from(held), type: 'image/png'});
+  shelf.again = async (query, {why, look = true}) => { asked.push([query, why, look]); held = 'art'; return {bytes: Buffer.from(held), type: 'image/png'}; };
+  shelf.confirm = async query => { confirmed.push(query); };
+  shelf.found('call', {query: '绒绒兔 宝可梦', name: '绒绒兔'});
+  for (let tries = 0; tries < 50 && !audit.some(event => event.type === 'board.photo-swap'); tries++) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.deepEqual(asked, [['绒绒兔 宝可梦', 'check', true]]);
+  assert.deepEqual(confirmed, ['绒绒兔 宝可梦'], 'the replacement was looked at, found right and kept');
+  assert.deepEqual(shelf.page('call').photos, [{id: 'p1', query: '绒绒兔 宝可梦', name: '绒绒兔', v: 1}]);
+  assert.match(shelf.context('call'), /p1「绒绒兔」（已换过，现在图里是：一只白色的小兔子宝可梦）/u);
+  assert.deepEqual(audit.filter(event => event.type === 'board.photo-swap').map(({why, outcome, tries}) => [why, outcome, tries]), [['check', 'replaced', 1]]);
+  assert.deepEqual(shelf.names('call'), ['绒绒兔（搜到的照片）'], 'a picture to work from again');
+});
+
+test('when no next picture is right, the photograph is taken off the page and V is told so; a picture said to be wrong is replaced the same way', async () => {
+  const audit = [], asked = [];
+  const shelf = shelfOn(director(), {audit: event => audit.push(event), see: async () => ({see: '一只进化后的黑色大狐狸', fits: false})});
+  shelf.picture = async () => ({bytes: Buffer.from('fox'), type: 'image/png'});
+  let left = 2;
+  shelf.again = async (query, {why, look = true}) => { asked.push([why, look]); return look && left-- > 0 ? {bytes: Buffer.from('fox' + left), type: 'image/png'} : null; };
+  shelf.found('call', {query: '晨星狐 立绘', name: '晨星狐'});
+  for (let tries = 0; tries < 50 && !audit.some(event => event.type === 'board.photo-swap'); tries++) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.deepEqual(asked, [['check', true], ['check', true], ['check', true]], 'two more looked at, then none');
+  assert.deepEqual(shelf.page('call').photos, [{id: 'p1', query: '晨星狐 立绘', name: '晨星狐', v: 1, gone: true}]);
+  assert.match(shelf.context('call'), /p1「晨星狐」（搜错了，没找到对的，已撤下）/u);
+  assert.deepEqual(shelf.names('call'), []);
+  assert.equal(shelf.swap('call', '晨星狐 立绘'), false, 'already off the page');
+
+  // Looked at and judged right, but the caller says it is not: replaced through `swap` (the board's director heard it).
+  const said = createAssetShelf({director: director(), see: async ({bytes}) => ({see: bytes.toString() === 'kit' ? '一只小狐狸' : '一只大狐狸', fits: true})});
+  const why = [];
+  said.picture = async () => ({bytes: Buffer.from('big'), type: 'image/png'});
+  said.again = async (query, options) => { why.push(options.why); return {bytes: Buffer.from('kit'), type: 'image/png'}; };
+  said.found('call', {query: '小狐 立绘', name: '小狐'});
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(said.swap('call', '别的图'), false, 'only a photograph the shelf has');
+  assert.equal(said.swap('call', '小狐 立绘'), true);
+  assert.equal(said.swap('call', '小狐 立绘'), false, 'once at a time');
+  assert.match(said.context('call'), /正在换一张/u);
+  assert.equal(said.page('call').busy, true, 'the page keeps asking until the new one is in');
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual([why, said.page('call').photos[0].v, said.page('call').busy], [['asked'], 1, false]);
+  assert.match(said.context('call'), /已换过，现在图里是：一只小狐狸/u);
+});
+
+test('the page keeps how many times each photograph was replaced, and which were taken off', async () => {
+  const views = [];
+  const replies = [{assets: [], photos: [{id: 'p1', query: 'a', name: 'A'}], stamp: 1, picked: ''}, {assets: [], photos: [{id: 'p1', query: 'a', name: 'A', v: 1}, {id: 'p2', query: 'b', name: 'B', v: 2, gone: true}], stamp: 2, picked: ''}];
+  const client = createAssetsClient({request: async () => replies.shift(), onChange: view => views.push(view), setTimer: (fn) => { queueMicrotask(fn); return 1; }, clearTimer: () => {}});
+  client.poke();
+  for (let tries = 0; tries < 50 && views.length < 2; tries++) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.deepEqual(views.map(view => Object.fromEntries(view.photos)), [{a: {id: 'p1', name: 'A'}}, {a: {id: 'p1', name: 'A', v: 1}, b: {id: 'p2', name: 'B', v: 2, gone: true}}]);
+  client.dispose?.();
+});

@@ -44,7 +44,7 @@ const renderAssistant = (target, item) => {
 };
 if (document.querySelector) mountCallUi(document, view, {
   renderAssistant, onDocumentShown: callId => documentShown(callId),
-  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query)}),
+  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query)}),
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
   boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
   actions: {
@@ -582,6 +582,22 @@ function loadBoardPhoto(query) {
 }
 // Whether the service has said there is no picture for this query in this call.
 loadBoardPhoto.missing = query => Boolean(call?.boardPhotosMissing?.has(query));
+// How many times the service has replaced the picture for this query (it was not the thing): a print or a
+// thumbnail asks again when this changes (see `photosReplaced`).
+loadBoardPhoto.version = query => call?.boardPhotoVersions?.get(query) ?? 0;
+// The shelf says a picture was replaced (`v` went up) or taken off (`gone`): the one the page holds is let go,
+// so the next ask fetches the new one; a picture taken off is "none" at once.
+function photosReplaced(active, photos) {
+  active.boardPhotoVersions ??= new Map();
+  for (const [query, item] of photos ?? []) {
+    const v = item?.v ?? 0;
+    if (v <= (active.boardPhotoVersions.get(query) ?? 0)) continue;
+    active.boardPhotoVersions.set(query, v);
+    const held = active.boardPhotos?.get(query);
+    if (held) { active.boardPhotos.delete(query); void held.then(url => { if (url) setTimeout(() => URL.revokeObjectURL(url), 2000); }); }
+    if (item.gone) { active.boardPhotosMissing ??= new Set(); active.boardPhotosMissing.add(query); }
+  }
+}
 // The UI reports a document row once it is actually on screen.
 function documentShown(callId){
   const active=call;
@@ -917,6 +933,8 @@ async function startCall(options = {}) {
       // moment apart, a lesson showed whole for one frame before hiding.
       onScene: (scene, canvas) => { if (call === active) { view.set({ board: scene, boardCanvas: canvas ?? null, boardSpoken: active.boardFollow?.(scene) ?? view.get().boardSpoken }); active.boardAssets?.scene(scene); } },
       observe: event => {
+        // (A picture said to be wrong is being replaced: the shelf is asked until the new one is in.)
+        if (event.type === 'swap') active.boardAssets?.poke();
         const trace = JSON.parse(document.body.dataset.boardTimeline ?? '[]');
         trace.push({ ...event, at: Math.round(performance.now()) });
         document.body.dataset.boardTimeline = JSON.stringify(trace.slice(-80));
@@ -932,7 +950,7 @@ async function startCall(options = {}) {
     // and while anything is still being made. A service without one refuses, and the page stops asking.
     if (active.board) active.boardAssets = createAssetsClient({
       isCurrent: () => call === active, rev: () => active.board.scene.rev,
-      onChange: shelf => { if (call === active) view.set({ boardAssets: shelf }); },
+      onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf }); } },
       onSync: value => active.board.sync(value),
       request: async body => {
         const response = await fetch(apiUrl('board-assets'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...body }) });

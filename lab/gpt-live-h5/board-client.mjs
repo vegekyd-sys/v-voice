@@ -144,6 +144,8 @@ export function createBoardClient({request, onScene = () => {}, isCurrent = () =
   }
   function apply(value) {
     if (value?.op === 'done') { observe({type: 'done', reason: value.reason, durationMs: value.durationMs, firstOpMs: value.firstOpMs}); return; }
+    // (A photograph said to be wrong is being replaced on the call's shelf: nothing on the page changes until it is in.)
+    if (value?.op === 'swap') { observe({type: 'swap'}); return; }
     let next = scene;
     let pages = canvas;
     if (value?.op === 'sync') { next = normalizeScene(value.scene) ?? scene; pages = value.canvas ? normalizeCanvas(value.canvas) ?? canvas : null; }
