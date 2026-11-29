@@ -661,6 +661,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           row.swapped.set(op.img, row.turnNo ?? 0);
           if (row.swapped.size > 32) row.swapped.delete(row.swapped.keys().next().value);
           ops++; firstOpMs ??= now() - started; drawn.push(op);
+          // (The page is told, so it asks the shelf until the new picture is in: it may have stopped asking.)
+          onOp({op: 'swap', img: op.img});
           return;
         }
         if (stream && op.op === 'put' && op.block.t === 'versus' && row.scene.pending === null) {

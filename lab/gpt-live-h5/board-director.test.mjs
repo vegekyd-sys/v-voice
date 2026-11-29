@@ -574,7 +574,9 @@ test('the caller says a photograph on the page is wrong: the director swaps it, 
   await director.run({owner: 'c', trigger: 'user', turns: [{role: 'user', text: '小狐长什么样'}]});
   shelf.found('c', {query: '小狐 立绘', name: '小狐'});
   await new Promise(resolve => setTimeout(resolve, 5));
-  const result = await director.run({owner: 'c', trigger: 'user', turns: [{role: 'user', text: '小狐长什么样'}, {role: 'assistant', text: '这就是小狐。'}, {role: 'user', text: '这张不是小狐'}]});
+  const told = [];
+  const result = await director.run({owner: 'c', trigger: 'user', onOp: op => told.push(op), turns: [{role: 'user', text: '小狐长什么样'}, {role: 'assistant', text: '这就是小狐。'}, {role: 'user', text: '这张不是小狐'}]});
+  assert.deepEqual(told.filter(op => op.op === 'swap'), [{op: 'swap', img: '小狐 立绘'}], 'the page is told, once');
   assert.deepEqual(requests[1].photos, [{img: '小狐 立绘', see: '一只进化后的大狐狸'}], 'the director is told what is in each photograph of the page');
   assert.equal(result.ops, 1);
   await new Promise(resolve => setTimeout(resolve, 5));

@@ -604,7 +604,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       // (With the found photographs things were made from, so a frame can show what it is being made of.)
       const sources = pictures(value).filter(photo => photo.url && value.assets.some(asset => asset.from === photo.id || asset.refs?.includes(photo.id))).map(photo => ({id: photo.id, kind: 'image', state: 'ready', url: photo.url, name: photo.name, source: 'search', at: 0}));
       // (`photos`: every found photograph by what the board calls for it, so the page can say which one was tapped.)
-      return {call: String(owner).slice(0, 8), assets: [...sources, ...value.assets.map(card)], photos: value.photos.map(photo => ({id: photo.id, query: photo.query, name: photo.name, ...(photo.v ? {v: photo.v} : {}), ...(photo.gone ? {gone: true} : {})})), picked: value.picked, busy: value.assets.some(asset => asset.state === 'making'), stamp: value.stamp};
+      return {call: String(owner).slice(0, 8), assets: [...sources, ...value.assets.map(card)], photos: value.photos.map(photo => ({id: photo.id, query: photo.query, name: photo.name, ...(photo.v ? {v: photo.v} : {}), ...(photo.gone ? {gone: true} : {})})), picked: value.picked, busy: value.assets.some(asset => asset.state === 'making') || value.photos.some(photo => photo.replacing), stamp: value.stamp};
     },
     /** The caller tapped a thing: "this one" is that one until another is tapped. */
     pick(owner, id) {

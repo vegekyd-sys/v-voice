@@ -618,8 +618,9 @@ test('when no next picture is right, the photograph is taken off the page and V 
   assert.equal(said.swap('call', '小狐 立绘'), true);
   assert.equal(said.swap('call', '小狐 立绘'), false, 'once at a time');
   assert.match(said.context('call'), /正在换一张/u);
+  assert.equal(said.page('call').busy, true, 'the page keeps asking until the new one is in');
   await new Promise(resolve => setTimeout(resolve, 5));
-  assert.deepEqual([why, said.page('call').photos[0].v], [['asked'], 1]);
+  assert.deepEqual([why, said.page('call').photos[0].v, said.page('call').busy], [['asked'], 1, false]);
   assert.match(said.context('call'), /已换过，现在图里是：一只小狐狸/u);
 });
 

@@ -933,6 +933,8 @@ async function startCall(options = {}) {
       // moment apart, a lesson showed whole for one frame before hiding.
       onScene: (scene, canvas) => { if (call === active) { view.set({ board: scene, boardCanvas: canvas ?? null, boardSpoken: active.boardFollow?.(scene) ?? view.get().boardSpoken }); active.boardAssets?.scene(scene); } },
       observe: event => {
+        // (A picture said to be wrong is being replaced: the shelf is asked until the new one is in.)
+        if (event.type === 'swap') active.boardAssets?.poke();
         const trace = JSON.parse(document.body.dataset.boardTimeline ?? '[]');
         trace.push({ ...event, at: Math.round(performance.now()) });
         document.body.dataset.boardTimeline = JSON.stringify(trace.slice(-80));
