@@ -1,0 +1,38 @@
+{
+  "version": "voice-board-curves-photos.20261130.1",
+  "verifiedAt": "2026-11-30T00:37:02+08:00",
+  "sourceCommit": "151e5d68130926cde8a0cf2ffac7d535b3d0c6d1",
+  "mergePRs": [
+    297,
+    298
+  ],
+  "previousRunningCommit": "7e4e69016fc3df6850e4f63bc352d1add57f5c83",
+  "filesSha256": "ecb28f956864a23cd4265d58b805c0350620275e4c40f64d4984034937b697f1",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/46284188283",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "eb20f04bddffae6bbb72e77e6776d2568da466cf9b23775f477623d36e44add8",
+  "changes": [
+    "讲解示意图能画平滑曲线、圆弧、扇形、椭圆、虚线，以及坐标轴上的公式曲线和标注点；曲线由笔描出（#297）。",
+    "讲解配图检查不对会自动换下一张，来电者说图不对时画面导演换图，换不到就撤下；错图不再被缓存一年（#298）。"
+  ],
+  "acceptance": [
+    "正式网页个人入口，无头 Chrome 加合成麦克风，两通。",
+    "GPT Live 1.1 问“为什么复利增长那么快”：讲解画布画出坐标轴和复利曲线（axes + plot）。",
+    "豆包问三只宝可梦并配图，再说“呱头蛙那张图片不对，换一张”：画面导演换图（board.photo-swap why:asked），新图通过检查，页面换上新图。",
+    "上线前在合并候选 board-merge-20261129（同源 954a5711）合成验收：两个模型的复利、彩虹、供需都用新图形；两个模型说图不对都换图；普通讲解、打字查天气、上传图片后打字提问均无回退。"
+  ],
+  "notVerified": [
+    "真机（iPhone App、电视、真人说话）与讲解光标在曲线上的跟随手感；电视与设备节点只做了服务同步，没有实际通话。",
+    "已知小问题：曲线上点的名字有时压在曲线上；多条曲线时左上角短标签会挤；搜索词本身听错（瓜/呱）时检查器看不出。"
+  ]
+}
