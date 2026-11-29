@@ -1796,18 +1796,37 @@ html[data-tv-overlay="true"]:not([data-tv-layout="full"]) #app {background:trans
 
 /* a sketch: plain shapes, each drawn when V gets to it */
 .board-draw { display: block; width: 100%; max-height: 62vh; overflow: visible; }
-.board-draw-piece :is(rect, circle, polygon, path) { fill: #fffdfb; stroke: #4a3d57; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.board-draw-piece :is(rect, circle, ellipse, polygon, path) { fill: #fffdfb; stroke: #4a3d57; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .board-draw-piece .board-draw-line { fill: none; }
-.board-draw-piece[data-tone="butter"] :is(rect, circle, polygon) { fill: var(--butter); }
-.board-draw-piece[data-tone="peach"] :is(rect, circle, polygon) { fill: var(--peach); }
-.board-draw-piece[data-tone="sky"] :is(rect, circle, polygon) { fill: var(--sky); }
-.board-draw-piece[data-tone="lilac"] :is(rect, circle, polygon) { fill: var(--lilac); }
-.board-draw-piece[data-tone="blush"] :is(rect, circle, polygon) { fill: var(--blush); }
+.board-draw-piece[data-tone="butter"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--butter); }
+.board-draw-piece[data-tone="peach"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--peach); }
+.board-draw-piece[data-tone="sky"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--sky); }
+.board-draw-piece[data-tone="lilac"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--lilac); }
+.board-draw-piece[data-tone="blush"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--blush); }
 .board-draw-piece[data-tone] .board-draw-line { stroke: var(--pen); }
+/* curves, arcs and graphs (drawn on by the page as V gets to them); a graph's colours stay apart */
+.board-draw-piece[data-dash] :is(rect, circle, ellipse, polygon, path) { stroke-dasharray: 5 4; fill: none; }
+.board-draw-piece[data-k="plot"] .board-draw-line { stroke-width: 2.6; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="sky"] .board-draw-line { stroke: #3d78c9; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="peach"] .board-draw-line { stroke: #e06a3a; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="lilac"] .board-draw-line { stroke: #8a5fc8; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="butter"] .board-draw-line { stroke: #c99a00; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="blush"] .board-draw-line { stroke: var(--accent); }
+.board-draw-piece .board-draw-dot { fill: currentColor; stroke: #fbf8fd; stroke-width: 1; color: #4a3d57; }
+.board-draw-piece[data-tone="sky"] .board-draw-dot { color: #3d78c9; }
+.board-draw-piece[data-tone="peach"] .board-draw-dot { color: #e06a3a; }
+.board-draw-piece[data-tone="lilac"] .board-draw-dot { color: #8a5fc8; }
+.board-draw-piece[data-tone="butter"] .board-draw-dot { color: #c99a00; }
+.board-draw-piece[data-tone="blush"] .board-draw-dot { color: var(--accent); }
+.board-draw-piece .board-draw-axis { stroke: #8b7f99; stroke-width: 1.4; }
+.board-draw-piece .board-draw-line.board-draw-guide { stroke: #8b7f99; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.board-draw-piece[data-dash] .board-draw-dot { stroke-dasharray: none; fill: currentColor; }
+.board-draw-piece text.board-draw-tick { font-family: var(--board-sans, system-ui, sans-serif); font-size: 3.1px; font-weight: 500; fill: #8b7f99; stroke-width: .8px; }
+.board-draw-piece text.board-draw-name { font-size: 3.6px; fill: #6d6080; }
 .board-draw-piece text { font-family: var(--hand); font-size: 4.2px; font-weight: 600; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #fbf8fd; stroke-width: 1.1px; stroke-linejoin: round; }
 .board-draw-piece { transition: opacity .45s ease-out; }
 .board-draw-piece[data-ink="true"] { animation: board-in .5s ease-out both; }
-.board-draw-piece[data-now] :is(rect, circle, polygon, path) { stroke: var(--pen); stroke-width: 3; }
+.board-draw-piece[data-now] :is(rect, circle, ellipse, polygon, path):not(.board-draw-axis, .board-draw-dot) { stroke: var(--pen); stroke-width: 3; }
 .board-page[data-lesson] .board-draw-piece[data-ink="false"] { opacity: .22; }
 .board-draw-piece[data-ink="false"] { opacity: .28; }
 

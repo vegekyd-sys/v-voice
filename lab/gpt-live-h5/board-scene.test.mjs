@@ -228,6 +228,48 @@ test('draw: a sketch of plain shapes, each with its numbers checked', async () =
   assert.equal(op.block.items[1].tone, 'butter');
 });
 
+test('draw: curves, arcs, orbits and graphs from a formula', async () => {
+  const {normalizeOp} = await import('./board-scene.mjs');
+  const op = normalizeOp({op: 'put', block: {id: 'g', t: 'draw', h: '复利', items: [
+    {id: 'r', k: 'arc', p: [50, 58, 40, 0, 180], h: '红', tone: 'peach', q: '红在外'},
+    {id: 'o', k: 'ellipse', p: [50, 30, 40, 22], dash: true}, {id: 'm', k: 'sector', p: [16, 30, 6, -90, 90], dash: true},
+    {id: 'c', k: 'curve', p: [5, 15, 50, 45, 95, 15]}, {id: 'c2', k: 'curve', p: [5, 15, 50]},
+    {id: 'ax', k: 'axes', x: [0, 40], xl: '年', yl: '万元', q: '横着是年'},
+    {id: 's', k: 'plot', f: '1+0.07x', h: '单利', q: '单利'}, {id: 'k', k: 'plot', f: '1.07^x', at: 10, h: '复利', q: '复利'},
+    {id: 'bad', k: 'plot', f: 'require("fs")'}]}});
+  const byId = Object.fromEntries(op.block.items.map(item => [item.id, item]));
+  assert.deepEqual(op.block.items.map(item => item.id), ['r', 'o', 'm', 'c', 'ax', 's', 'k']);
+  // Angles are kept as written; only `dash` on a line that can be dashed (a wedge is a filled shape).
+  assert.deepEqual(byId.r.p, [50, 58, 40, 0, 180]);
+  assert.equal(byId.o.dash, true);
+  assert.equal(byId.m.dash, undefined);
+  // The writer left out the y range: fitted once, from what is plotted, and kept.
+  assert.deepEqual(byId.ax, {id: 'ax', k: 'axes', p: [12, 4, 82, 48], x: [0, 40], y: [0, 16], xl: '年', yl: '万元', q: '横着是年'});
+  assert.deepEqual(byId.k, {id: 'k', k: 'plot', f: '1.07^x', at: 10, h: '复利', q: '复利'});
+  // The same page again (as sent to the screen) is unchanged.
+  assert.deepEqual(normalizeOp({op: 'put', block: JSON.parse(JSON.stringify(op.block))}).block, op.block);
+  // With the ranges written out, a formula with nothing to show in them is left off.
+  const off = normalizeOp({op: 'put', block: {id: 'h', t: 'draw', items: [{id: 'ax', k: 'axes', x: [0, 10], y: [0, 10]}, {id: 'a', k: 'plot', f: 'x'}, {id: 'b', k: 'plot', f: 'x-100'}]}});
+  assert.deepEqual(off.block.items.map(item => item.id), ['ax', 'a']);
+  // A dot after the axes keeps the graph's numbers; one before any axes is on the sheet.
+  const dots = normalizeOp({op: 'put', block: {id: 'i', t: 'draw', items: [{id: 'a', k: 'dot', p: [500, 3]}, {id: 'ax', k: 'axes', x: [0, 1000], y: [0, 1000]}, {id: 'b', k: 'dot', p: [500, 500], h: '均衡价', dash: true}]}});
+  assert.deepEqual(dots.block.items.map(item => item.p), [[105, 3], [12, 4, 82, 48], [500, 500]]);
+  assert.equal(dots.block.items[2].dash, true);
+});
+
+test('draw: a plot without axes gets its own, shown when the plot is', async () => {
+  const {normalizeOp} = await import('./board-scene.mjs');
+  const op = normalizeOp({op: 'put', block: {id: 'g', t: 'draw', items: [
+    {id: 'p', k: 'plot', f: 'y = x²', x: [-3, 3], h: '抛物线', q: '平方'},
+    {id: 'd', k: 'plot', p: [1, 3, 2, 4, 3, 3.5, 4, 6], h: '销量', q: '销量'}]}});
+  const [axes, parabola, sales] = op.block.items;
+  assert.equal(axes.k, 'axes');
+  assert.deepEqual([axes.x, axes.y, axes.q], [[-3, 3], [0, 10], '平方']);
+  assert.equal(parabola.f, 'y = x²');
+  // Data points stay in the graph's own numbers, not the sheet's.
+  assert.deepEqual(sales.p, [1, 3, 2, 4, 3, 3.5, 4, 6]);
+});
+
 test('gallery pictures keep their shape in level rows that fit the room', () => {
   const room = {height: 380, floor: 150, gap: 14, label: 56};
   const flat = rows => rows.flat();
