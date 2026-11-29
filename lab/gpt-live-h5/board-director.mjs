@@ -655,14 +655,19 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
         // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
         if (op.op === 'swap') {
+          // (Only on what was said just now: the caller's last words, or V's reply being spoken. On the candidate
+          // the director swapped a picture again on a goodbye, the complaint a turn earlier still in the conversation.)
+          const latest = [...(turns ?? [])].reverse().find(turn => turn?.role === 'user')?.text ?? '';
+          const quoted = Array.from(loose(op.q)).length >= 2 && [latest, trigger === 'user' ? '' : said].some(words => loose(words).includes(loose(op.q)));
           const onCanvas = [row.scene, ...(row.zones ?? [])].some(zone => scenePictures(zone).has(op.img));
+          if (!quoted) return;
           row.swapped ??= new Map();
           if (!onCanvas || row.swapped.get(op.img) === (row.turnNo ?? 0) || !shelf?.swap?.(id, op.img, {why: 'asked'})) return;
           row.swapped.set(op.img, row.turnNo ?? 0);
           if (row.swapped.size > 32) row.swapped.delete(row.swapped.keys().next().value);
           ops++; firstOpMs ??= now() - started; drawn.push(op);
           // (The page is told, so it asks the shelf until the new picture is in: it may have stopped asking.)
-          onOp({op: 'swap', img: op.img});
+          onOp({op: 'swap', img: op.img, q: op.q});
           return;
         }
         if (stream && op.op === 'put' && op.block.t === 'versus' && row.scene.pending === null) {

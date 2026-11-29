@@ -564,7 +564,9 @@ test('the caller says a photograph on the page is wrong: the director swaps it, 
   const requests = [], again = [];
   const replies = [
     line({op: 'scene', title: '小狐'}) + line({op: 'put', block: {id: 'p', t: 'photo', query: '小狐 立绘', caption: '小狐'}}),
-    line({op: 'swap', img: '小狐 立绘'}) + line({op: 'swap', img: '小狐 立绘'}) + line({op: 'swap', img: '不在画面上'}),
+    line({op: 'swap', img: '小狐 立绘', q: '不是小狐'}) + line({op: 'swap', img: '小狐 立绘', q: '不是小狐'}) + line({op: 'swap', img: '不在画面上', q: '不是小狐'}),
+    // A goodbye a turn later: the complaint is still in the conversation, but not in what was said just now.
+    line({op: 'swap', img: '小狐 立绘', q: '不是小狐'}) + line({op: 'swap', img: '小狐 立绘'}),
   ];
   const director = createBoardDirector({stream: await cuePage(), complete: async function* ({messages}) { requests.push(JSON.parse(messages[1].content)); yield replies.shift() ?? line({op: 'none'}); }});
   const shelf = createAssetShelf({director, see: async ({bytes}) => ({see: bytes.toString() === 'kit' ? '一只小狐狸' : '一只进化后的大狐狸', fits: true})});
@@ -576,11 +578,14 @@ test('the caller says a photograph on the page is wrong: the director swaps it, 
   await new Promise(resolve => setTimeout(resolve, 5));
   const told = [];
   const result = await director.run({owner: 'c', trigger: 'user', onOp: op => told.push(op), turns: [{role: 'user', text: '小狐长什么样'}, {role: 'assistant', text: '这就是小狐。'}, {role: 'user', text: '这张不是小狐'}]});
-  assert.deepEqual(told.filter(op => op.op === 'swap'), [{op: 'swap', img: '小狐 立绘'}], 'the page is told, once');
+  assert.deepEqual(told.filter(op => op.op === 'swap'), [{op: 'swap', img: '小狐 立绘', q: '不是小狐'}], 'the page is told, once');
   assert.deepEqual(requests[1].photos, [{img: '小狐 立绘', see: '一只进化后的大狐狸'}], 'the director is told what is in each photograph of the page');
   assert.equal(result.ops, 1);
   await new Promise(resolve => setTimeout(resolve, 5));
   assert.deepEqual(again, [['小狐 立绘', 'asked']]);
   assert.equal(shelf.page('c').photos[0].v, 1);
   assert.deepEqual(director.scene('c').blocks.map(block => [block.t, block.query]), [['photo', '小狐 立绘']], 'the page itself is not drawn again');
+  const bye = await director.run({owner: 'c', trigger: 'user', turns: [{role: 'user', text: '这张不是小狐'}, {role: 'assistant', text: '换好了。'}, {role: 'user', text: '拜拜'}]});
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual([bye.ops, again.length], [0, 1], 'not swapped again on a goodbye');
 });
