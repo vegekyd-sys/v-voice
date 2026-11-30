@@ -4,9 +4,11 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
-import {clock, resolveStatus, splitTurns} from '../call-view.mjs';
+import {clock, resolveStatus, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
 import {Board} from './board.jsx';
+import {emptyScene} from '../board-scene.mjs';
+const liveOnlyScene = emptyScene();
 import {boardNowLine} from '../board-client.mjs';
 
 const Icon = ({d, children}) => <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">{d ? <path d={d} /> : children}</svg>;
@@ -15,6 +17,8 @@ const SPEAKER='M11 5 6 9H3v6h3l5 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14';
 const SPEAKER_OFF='M11 5 6 9H3v6h3l5 4V5Zm5 4 5 6m0-6-5 6';
 const HANG = 'M3 11.8c5.1-4.4 12.9-4.4 18 0v3.7l-4.5.5-.7-3.2a12.3 12.3 0 0 0-7.6 0l-.7 3.2-4.5-.5v-3.7Z';
 const SPARK = 'M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1';
+const GEAR = <Icon><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></Icon>;
+const WAVE = 'M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4';
 const ACTIVITY_ICON = {
   web: <Icon><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" /></Icon>,
   memory: <Icon d="M12 4.5c-1.6-1.4-4.4-1.2-5.6.7-1.7.2-2.9 1.9-2.4 3.6-1.2 1.2-1.1 3.3.3 4.3-.3 1.9 1.3 3.6 3.2 3.4.9 1.7 3.1 2.3 4.5 1.2m0-13.2c1.6-1.4 4.4-1.2 5.6.7 1.7.2 2.9 1.9 2.4 3.6 1.2 1.2 1.1 3.3-.3 4.3.3 1.9-1.3 3.6-3.2 3.4-.9 1.7-3.1 2.3-4.5 1.2m0-13.2v13.2" />,
@@ -66,9 +70,9 @@ const Portrait = memo(function Portrait() {
   );
 });
 
-function Avatar({onTap, tone, label}) {
+function Avatar({onTap, tone, label, hidden}) {
   return (
-    <div className="avatar" data-tone={tone ?? undefined} onClick={onTap} role={onTap ? 'button' : undefined}
+    <div className="avatar" hidden={hidden} data-tone={tone ?? undefined} onClick={onTap} role={onTap ? 'button' : undefined}
       aria-label={label} tabIndex={onTap ? 0 : undefined}
       onKeyDown={onTap ? event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onTap(); } } : undefined}>
       <span className="avatar-aura" aria-hidden="true" />
@@ -106,10 +110,13 @@ function Turn({row, options, quiet}) {
     else text.current.textContent = row.text;
   }, [row.text, row.complete, row.key]);
   useEffect(() => { if (row.document && !quiet) options.onDocumentShown?.(row.callId); }, [row.document, row.callId, quiet]);
-  const label = row.speaker + (row.listenOnly ? ' · 仅倾听' : '');
+  // A line V only listened to: side talk in a multi-speaker call, or a line the floor judge heard as
+  // not said to V (notForV). Web and the iOS app show both the same way.
+  const listenOnly = row.listenOnly || row.notForV;
+  const label = row.speaker + (listenOnly ? ' · 仅倾听' : '');
   return (
     <article className={`turn ${row.role}`} data-key={row.key} data-streaming={String(!row.complete)}
-      data-tone={row.speakerId ? row.speakerTone : undefined} data-listen-only={row.listenOnly ? 'true' : undefined}
+      data-tone={row.speakerId ? row.speakerTone : undefined} data-listen-only={listenOnly ? 'true' : undefined}
       data-document={row.document ? 'true' : undefined}>
       <span className="turn-who">{label}</span>
       <div className="turn-text" ref={text} />
@@ -136,7 +143,7 @@ function Conversation({state, options, history, setHistory, onOverflow, wide}) {
     const el = scroller.current;
     pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   };
-  if (!all.length) return <div className="conversation" />;
+  if (!all.length && !state.callerCaption) return <div className="conversation" />;
   return (
     <div className="conversation" data-history={String(history)}>
       {!wide && (all.length > turns.now.length || history)
@@ -147,8 +154,9 @@ function Conversation({state, options, history, setHistory, onOverflow, wide}) {
           {turns.earlier.slice(-3).map(row => <Turn key={row.key} row={row} options={options} quiet />)}
         </div>
       )}
-      <div ref={scroller} onScroll={onScroll} className={history ? 'turns all' : 'turns now'} role="log" aria-live="polite" aria-label={history ? '全部对话' : '当前这一轮'}>
+      <div ref={scroller} tabIndex={state.tvHost && state.tvLayout === 'full' ? 0 : undefined} onScroll={onScroll} className={history ? 'turns all' : 'turns now'} role="log" aria-live="polite" aria-label={history ? '全部对话' : '当前这一轮'}>
         {(history ? all : turns.now).map(row => <Turn key={row.key} row={row} options={options} />)}
+        {state.callerCaption && <article className="turn user" data-streaming="true"><span className="turn-who">你</span><div className="turn-text">{state.callerCaption}</div></article>}
       </div>
     </div>
   );
@@ -186,6 +194,11 @@ function Controls({state, actions, onHeight}) {
     <div className="controls" ref={box}>
       <form id="steerForm" className="composer" data-open={String(open && active)} onSubmit={submit}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); actions.compose(false); } }}>
+        {/* A picture to make things from goes with what is typed: it lands on the board as the caller's own. */}
+        {state.referenceUpload && state.model !== 'gpt-live' && <label className="reference-picker" title="添加图片">
+          <input aria-label="添加图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={!enabled} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void actions.uploadReference(file);}}/>
+          <Icon><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-6 4 6"/></Icon>
+        </label>}
         <label className="sr-only" htmlFor="steerText">补充内容</label>
         <input id="steerText" ref={input} placeholder="补充给 V 的文字…" maxLength={2000} autoComplete="off" disabled={!enabled} />
         <button id="steer" type="submit" aria-label="发送补充内容" disabled={!enabled}><Icon d="m3 3 19 8-9 3-3 9-7-20Zm9 10L22 3" /></button>
@@ -256,6 +269,58 @@ function GrokPicker({state, actions}) {
       {grok.listenAvailable && <a id="grokListen" className="grok-listen-link" href={grok.listenHref}>先听一组表达对比 →</a>}
     </label>
   );
+}
+
+// V's voice is half of its character, and only the listener can pick it: in Settings, the same place for
+// every model. (The home page does not say which one is on: nothing but V and the dial.)
+
+// Settings: the voice of the model chosen on the home page, and the way to the iPhone App.
+// A voice is fixed when a call is set up (both models take it in the session they open), so a
+// choice made here is for the next dial; during a call the list can be read, not changed.
+function SettingsSheet({state, actions, onClose}) {
+  const dialog = useRef(null), {model, voices, current} = voiceChoice(state);
+  const label = state.models.find(item => item.id === model)?.label, busy = state.call !== 'idle';
+  useEffect(() => { dialog.current?.showModal(); return () => dialog.current?.close(); }, []);
+  const move = event => {
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const rows = [...event.currentTarget.querySelectorAll('button:not(:disabled)')], index = rows.indexOf(document.activeElement);
+    rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
+  };
+  return createPortal(<dialog ref={dialog} id="settingsDialog" className="session-dialog access-dialog settings-dialog" aria-labelledby="settingsTitle" onCancel={onClose}>
+    <header><div><span className="session-eyebrow">V Voice</span><h2 id="settingsTitle">设置</h2></div><button type="button" aria-label="关闭" onClick={onClose}>×</button></header>
+    <div className="session-dialog-body">
+      <section className="settings-section" aria-labelledby="settingsVoiceTitle">
+        <h3 id="settingsVoiceTitle">V 的声音{label && <small>{label}</small>}</h3>
+        {voices.length > 1 ? <>
+          <div className="voice-options" role="radiogroup" aria-labelledby="settingsVoiceTitle" aria-describedby="settingsVoiceNote" onKeyDown={move}>
+            {voices.map(voice => {
+              const [name, ...trait] = voice.label.split(' · '), on = voice.id === current?.id;
+              return (
+                <button key={voice.id} type="button" role="radio" className="voice-option" aria-checked={on} disabled={busy} data-voice={voice.id}
+                  onClick={() => actions.chooseVoice(model, voice.id)}>
+                  <span className="voice-option-mark" aria-hidden="true" />
+                  <span className="voice-option-copy"><strong>{name}</strong>{trait.length > 0 && <small>{trait.join(' · ')}</small>}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p id="settingsVoiceNote" className="settings-note">{busy ? '通话中不能换声音，挂断后再选。' : '选好会记住，下次拨号起用这个声音。'}</p>
+        </> : <p className="settings-note settings-single">{
+          model === 'grok' ? 'Grok 是试用模型，候选女声在首页选择。'
+          : voices.length === 1 ? `${label ?? '这个模型'}目前只有「${voices[0].label}」这一种声音。`
+          : label ? `${label} 只有一种声音，不能更换。换一个模型可以选别的声音。` : '当前没有可以选择的声音。'}</p>}
+      </section>
+      <section className="settings-section" aria-labelledby="settingsDeviceTitle">
+        <h3 id="settingsDeviceTitle">设备</h3>
+        <div className="access-options">
+          <button className="access-option" type="button" disabled={!state.iosBindingAvailable || Boolean(state.confirmation) || busy} onClick={() => { onClose(); actions.openBinding(); }}>
+            <span>iOS 绑定<small>{state.iosBindingAvailable ? '把当前身份与会话带到 iPhone' : '这个入口暂不支持绑定 iPhone'}</small></span><span aria-hidden="true">↗</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  </dialog>, document.body);
 }
 
 function EntryNotice({entry}) {
@@ -400,23 +465,99 @@ function TvIsland({state,actions,status}) {
     if(state.call==='idle'&&state.homeNoteTone==='error')change('medium');
     else if(before!==state.call){if(state.call==='idle')change('compact');else if(before==='idle'&&layout==='compact')change('medium');}
   },[state.call,state.homeNoteTone]);
-  const expand=()=>{documentRequested.current=latestDocument;change('full');};
+  const expand=(openDocument=false)=>{documentRequested.current=openDocument===true;change('full');};
   useEffect(()=>{if(layout==='full'&&documentRequested.current){documentRequested.current=false;requestAnimationFrame(()=>[...document.querySelectorAll('.content-card')].at(-1)?.click());}},[layout]);
   useEffect(()=>{const id=requestAnimationFrame(()=>api.focusPrimary());return()=>cancelAnimationFrame(id);},[layout,state.call,state.dial.disabled]);
-  if(layout==='full')return state.reading?null:<button type="button" className="tv-return" data-tv-control="return" aria-label="收起到灵动岛" onClick={()=>change('medium')}><Icon d="m7 10 5 5 5-5"/><span>收起</span></button>;
-  if(layout==='compact')return <button type="button" className="tv-compact tv-avatar-action" data-tv-control="compact" data-tv-primary aria-label={!active?'和 V 直接通话':latestDocument?'查看本通话方案':`展开 V，${api.snapshot.label}`} onClick={()=>{if(!active){change('medium');actions.dial();}else if(latestDocument)expand();else change('medium');}}/>;
+  if(layout==='full')return state.reading?null:<button type="button" className="tv-return" data-tv-control="return"
+    data-tv-primary={active||undefined} aria-label="收起到桌面" onClick={()=>change('compact')}><Icon d="m7 10 5 5 5-5"/><span>收起</span></button>;
+  if(layout==='compact')return <button type="button" className="tv-compact tv-avatar-action" data-tv-control="compact" data-tv-primary aria-label={!active?'和 V 直接通话':`展开 V，${api.snapshot.label}`} onClick={()=>{if(!active){change('medium');actions.dial();}else expand();}}/>;
   const error=status&&['error','warn','action'].includes(status.kind)||state.homeNoteTone==='error';
   return <section className="tv-island tv-avatar-dock" aria-label="V 通话">
     {connected&&<TvWaveform orbit/>}
     <button type="button" className="tv-avatar-action tv-avatar-large" data-tv-control={active?'expand':'dial'} data-tv-primary={!active&&!error||undefined} aria-label={connected?'展开对话':state.dial.disabled?'正在准备连接':error?'重新呼叫 V':'和 V 直接通话'} disabled={active&&!connected||!active&&state.dial.disabled} onClick={connected?expand:actions.dial}/>
     {(active||latestDocument||error)&&<div className="tv-dock-actions">
+      {connected&&<button type="button" className="tv-round" data-tv-control="expand" data-tv-primary aria-label="进入全屏" onClick={()=>expand()}><Icon d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></button>}
       {connected&&<button type="button" className={`tv-round tv-speaker ${state.outputMuted?'is-muted':''}`} data-tv-control="speaker" aria-label={state.outputMuted?'恢复 V 的声音':'关闭 V 的声音'} aria-pressed={state.outputMuted} onClick={actions.speaker}><Icon d={state.outputMuted?SPEAKER_OFF:SPEAKER}/></button>}
-      {connected&&<button className="tv-round tv-call tv-end" type="button" data-tv-control="end" data-tv-primary aria-label="挂断通话" onClick={actions.hangup}><Icon d={HANG}/></button>}
+      {connected&&<button className="tv-round tv-call tv-end" type="button" data-tv-control="end" aria-label="挂断通话" onClick={actions.hangup}><Icon d={HANG}/></button>}
       {active&&!connected&&<button className="tv-text-action" type="button" data-tv-control="end" data-tv-primary onClick={actions.hangup}>取消呼叫</button>}
       {!active&&error&&<button className="tv-text-action" type="button" data-tv-control="dial" data-tv-primary disabled={state.dial.disabled} onClick={actions.dial}>重新呼叫</button>}
-      {!active&&latestDocument&&<button type="button" className="tv-expand" data-tv-control="expand" onClick={expand}><span>查看方案</span><Icon d="M8 5h11v11M19 5 5 19"/></button>}
+      {!active&&latestDocument&&<button type="button" className="tv-expand" data-tv-control="expand" onClick={()=>expand(true)}><span>查看方案</span><Icon d="M8 5h11v11M19 5 5 19"/></button>}
     </div>}
   </section>;
+}
+
+const mmss = seconds => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+// A live broadcast is one more work on the board: the same frame, sketch and caption as a
+// picture or a video being made, with REC on the picture and the shot that is playing under it.
+function ImprovStage({show, actions}) {
+  const video = useRef(null);
+  const [playing, setPlaying] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [waited, setWaited] = useState(0);
+  const [blocked, setBlocked] = useState(false);
+  const [caption, setCaption] = useState(null);
+  const [shape, setShape] = useState(16 / 9);
+  const nextCue = useRef(null);
+  useLayoutEffect(() => { nextCue.current = show.cue; }, [show.cue]);
+  // A cue's words can arrive after its frame (a host caption follows the receipt).
+  useEffect(() => { if (caption && show.cue?.version === caption.version && show.cue.text !== caption.text) setCaption(show.cue); }, [show.cue]);
+  useEffect(() => {
+    if (playing) return;
+    const since = Date.now(), timer = setInterval(() => setWaited(Math.floor((Date.now() - since) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [playing]);
+  useEffect(() => {
+    const element = video.current;
+    let active = true, frame, version = 0;
+    setPlaying(false); setBlocked(false);
+    element.srcObject = show.stream ?? null;
+    if (!show.stream) return;
+    // The embedded peer and this visible video share the RTP clock. A cue
+    // arriving between two paints stays hidden until its frame reaches here.
+    const present = (_now, metadata) => {
+      if (!active || !element.videoWidth) return;
+      setPlaying(true); setSeconds(Math.floor(metadata?.mediaTime ?? element.currentTime)); setBlocked(false); setShape(element.videoWidth / element.videoHeight);
+      const cue = nextCue.current;
+      if (cue && cue.version > version && (cue.rtp == null || metadata?.rtpTimestamp == null ||
+          ((metadata.rtpTimestamp - cue.rtp) >>> 0) < 0x80000000)) {
+        version = cue.version; setCaption(cue);
+      }
+    };
+    const tick = (time, metadata) => { present(time, metadata); if (active) frame = element.requestVideoFrameCallback(tick); };
+    const fallback = () => { if (element.readyState >= 2 && !element.paused) present(); };
+    if (element.requestVideoFrameCallback) frame = element.requestVideoFrameCallback(tick);
+    else element.addEventListener('timeupdate', fallback);
+    element.play().catch(() => { if (active) setBlocked(true); });
+    return () => {
+      active = false;
+      if (frame != null) element.cancelVideoFrameCallback(frame);
+      element.removeEventListener('timeupdate', fallback);
+      element.srcObject = null;
+    };
+  }, [show.stream]);
+  return <figure className="board-work improv-stage" data-kind="live" data-state={playing ? 'live' : 'making'} aria-label="即兴直播">
+    <div className="board-work-frame" style={{'--shape': shape}}>
+      {show.imageUrl && !playing && <img className="board-work-under" src={show.imageUrl} alt="" decoding="async"
+        onLoad={e => { if (!video.current?.videoWidth) setShape(e.target.naturalWidth / e.target.naturalHeight); }} />}
+      {!playing && <div className="board-work-sketch" data-over={show.imageUrl ? 'true' : undefined}>
+        <i /><i /><i />
+        {blocked ? <button type="button" className="board-report" onClick={() => video.current.play().catch(() => setBlocked(true))}>点一下开始播放</button>
+          : <p>{show.stream ? '第一幕马上到' : '正在连线直播'}<span> · {waited} 秒</span></p>}
+      </div>}
+      <video ref={video} id="improvVideo" className="board-work-print" data-loaded={playing || undefined} playsInline muted autoPlay />
+      {playing && <span className="improv-rec" role="timer" aria-label={'正在直播，已录制 ' + mmss(seconds)}><i />REC <time>{mmss(seconds)}</time></span>}
+      {playing && <button type="button" className="board-work-sound" data-quiet={show.muted || undefined} aria-pressed={!show.muted}
+        aria-label={show.muted ? '恢复直播声音' : '静音直播声音'} onClick={actions.toggleImprovSound}>
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />{show.muted ? <path d="m16 9.5 5 5M21 9.5l-5 5" /> : <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" />}</svg>
+      </button>}
+    </div>
+    <figcaption>
+      {show.name && <span className="board-work-name">{show.name}</span>}
+      <small>{playing ? 'V 主持的直播 · 说下一幕就能改' : '用这张开场'}</small>
+      <button type="button" className="improv-end" onClick={actions.endImprov}>收播</button>
+    </figcaption>
+    <p className="improv-cue" aria-live="polite" key={caption?.version ?? 0}>{playing && caption?.text ? caption.text : show.note || ''}</p>
+  </figure>;
 }
 
 function CallPage({view, actions, options}) {
@@ -430,6 +571,7 @@ function CallPage({view, actions, options}) {
   const [overflow, setOverflow] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [accessOpen,setAccessOpen]=useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [controlsHeight, setControlsHeight] = useState(0);
   // The caller can put one picture away; the next new picture comes back.
   const [boardHidden, setBoardHidden] = useState(null);
@@ -446,8 +588,10 @@ function CallPage({view, actions, options}) {
   const wide = viewport.width >= 701;
   const width = Math.min(viewport.width, 560), {height} = viewport;
   const compact = inCall && !wide && (overflow || height < 560 || state.composer.open && height < 700);
-  const scene = inCall && !state.tvHost && (state.board?.blocks.length || state.board?.title) ? state.board : null;
-  const board = scene && !boardHidden && !(history && !wide) ? scene : null;
+  const scene = inCall && (!state.tvHost || state.tvLayout === 'full') && (state.board?.blocks.length || state.board?.title) ? state.board : null;
+  const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
+  const board = !boardHidden && !(history && !wide) ? currentScene : null;
+  useEffect(() => { if (state.improv?.id) setBoardHidden(null); }, [state.improv?.id, state.improv?.focus]);
   // What V is saying in answer to the caller's latest words: shown on a page that has nothing on it yet.
   const replyRows = [...state.transcript.history, ...state.transcript.current].filter(row => !row.document && row.text?.trim()).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
   const lastUser = replyRows.findLastIndex(row => row.role === 'user');
@@ -484,7 +628,9 @@ function CallPage({view, actions, options}) {
       {state.tvHost&&<TvIsland state={state} actions={actions} status={status}/>}
       <SessionSheet state={state} actions={actions}/>
       {accessOpen&&!active&&<AccessSheet state={state} actions={actions} onClose={()=>setAccessOpen(false)}/>}
-      {!active&&!state.nativeSettings&&<button className="ios-binding-trigger" type="button" disabled={!state.iosBindingAvailable||Boolean(state.confirmation)} onClick={actions.openBinding}>iOS 绑定</button>}
+      {/* The iOS App has its own native settings (and dials natively): no page settings there. */}
+      {settingsOpen && !state.nativeSettings && <SettingsSheet state={state} actions={actions} onClose={() => setSettingsOpen(false)} />}
+      {!active && !state.nativeSettings && <button id="settingsOpen" className="settings-trigger" type="button" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>{GEAR}设置</button>}
       <button id="changelogOpen" className="changelog-trigger" type="button" aria-haspopup="dialog" aria-controls="changelogDialog" aria-expanded="false" hidden={active}>
         <Icon d={SPARK} />更新日志
       </button>
@@ -494,10 +640,10 @@ function CallPage({view, actions, options}) {
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
         <header className="topbar" aria-live="off">
           {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}
-          {scene && !board && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>看画面</button>}
+          {currentScene && !board && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>看画面</button>}
         </header>
         <section className="stage" aria-label="V">
-          <Avatar onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
+          <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
           {!inCall && (
             <div className="home">
               <a className="avatar-name" href={`./${window.location.search}`} aria-label="V 通话首页">V</a>
@@ -509,11 +655,12 @@ function CallPage({view, actions, options}) {
                 </>
               ) : state.entry&&!state.confirmation ? <EntryNotice entry={state.entry} /> : (
                 <>
-                  {state.confirmation?<InlineConfirmation value={state.confirmation} actions={actions}/>:<GrokPicker state={state} actions={actions} />}
+                  {state.confirmation?<InlineConfirmation value={state.confirmation} actions={actions}/>:<><GrokPicker state={state} actions={actions} /></>}
                   <button id="start" className={`dial${state.confirmation?' confirmation-dial':''}`} type="button" disabled={state.confirmation?state.confirmation.phase!=='failed':state.dial.disabled} aria-label={state.confirmation?(state.confirmation.phase==='failed'?'重试身份确认':'等待飞书确认'):state.dial.label} title={state.dial.label} onClick={state.confirmation?actions.connectIdentity:actions.dial}><Icon d={PHONE} /></button>
                   {state.confirmation?<div className="confirmation-actions"><button type="button" disabled={state.confirmation.phase==='cancelling'} onClick={actions.skipConfirmation}>访客通话</button></div>:<>
                   <ModelPicker state={state} actions={actions} />
-                  <span id="badge" className="home-badge" role="status">{state.badge}</span>
+                  {/* (Ready to dial is what the dial itself says: the line is kept for when something is not ready.) */}
+                  {state.badge !== '可以拨号' && <span id="badge" className="home-badge" role="status">{state.badge}</span>}
                   <IdentitySummary context={state.accessContext} onClick={state.nativeSettings?undefined:()=>setAccessOpen(true)}/>
                   {state.nativeSettings&&!state.accessContext&&state.entrySummary&&<span className="access-summary">{state.entrySummary}</span>}
                   {state.accountLoginHref&&!state.accountLabel&&(state.confirmationAvailable?<button type="button" className="home-note identity-connect" onClick={actions.connectIdentity}>连接飞书身份</button>:<a className="home-note" href={state.accountLoginHref}>连接飞书账号</a>)}
@@ -525,8 +672,8 @@ function CallPage({view, actions, options}) {
           )}
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
         </section>
-        {board && <Board scene={board} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
-          works={state.boardAssets ? {...state.boardAssets, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
+        {board && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
+          works={state.boardAssets ? {...state.boardAssets, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
             : options.boardWorks?.save ? {save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}
         {inCall && (

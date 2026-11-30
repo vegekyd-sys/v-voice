@@ -1,6 +1,8 @@
+import {warmTvOpus} from "./tv-opus.mjs";
+import {createImprovPlayer} from "./improv-player.mjs";
 import {phoneModelOptions} from "./model-options.mjs";
 import {installTvHost,tvDefaultModel} from "./tv-host.mjs";
-import {captureTvArray,hasTvArrayCapture,tvArraySupportsModel} from "./tv-array-capture.mjs";
+import {captureTvArray,hasTvArrayCapture,warmTvAudio,tvArraySupportsModel} from "./tv-array-capture.mjs";
 import {createFeishuConfirmation} from "./feishu-confirmation-client.mjs";
 import {browserDeviceActions,createBrowserDeviceAdapter} from "./device-location.mjs";
 import { createCallerContext } from "./caller-context.mjs";
@@ -10,11 +12,11 @@ import { createAvatarReactions } from "./avatar-reactions.mjs";
 import { createAvatarTelemetry } from "./avatar-telemetry.mjs";
 import { createBoardClient, createLessonGate, createSpokenCursor, readEventStream, spokenRate } from "./board-client.mjs";
 import { createAssetsClient } from "./board-assets-client.mjs";
-import { speaksOf, spokenProgress, unspoken } from "./board-scene.mjs";
+import { speaksOf, spokenProgress, unspoken, withCuesToCome } from "./board-scene.mjs";
 import { mountAvatar } from "./avatar.mjs";
 import { renderMarkdown } from "./markdown.mjs";
 import { createContentView } from "./content-view.mjs";
-import { createCallView } from "./call-view.mjs";
+import { createCallView, VOICE_SLOTS } from "./call-view.mjs";
 import { mountCallUi } from "./ui-bundle.mjs";
 import { createTranscriptPresentation } from "./transcript-presentation.mjs";
 import { createPageMicrophoneSession } from "./microphone-session.mjs";
@@ -30,20 +32,41 @@ const $ = (id) => document.getElementById(id);
 // app.js is the call engine; everything the page shows is written to this view
 // and rendered by the React UI. Audio elements and the reader stay in the HTML.
 const view = createCallView();
-const tvHost=installTvHost({view,window,actions:{dial:()=>startCall(),end:()=>stopCall(),mute:()=>setMuted(!view.get().muted),speaker:()=>setOutputMuted(!view.get().outputMuted)},onError:error=>setStatus(error.message,{tone:'error'})});
+const tvHost=installTvHost({view,window,actions:{dial:()=>startCall(),primeDial:primeTvDial,dialFromHome:id=>startCall({homeRequest:id}),end:()=>stopCall(),mute:()=>setMuted(!view.get().muted),speaker:()=>setOutputMuted(!view.get().outputMuted)},onError:error=>setStatus(error.message,{tone:'error'})});
+if (tvHost && hasTvArrayCapture()) void warmTvOpus();
+if(tvHost)warmTvAudio();
 const contentView = document.querySelector ? createContentView(document, window, { onReading: reading => view.set({ reading }) }) : null;
 const renderAssistant = (target, item) => {
   // With the call board on, a delivered document stays a card in the
   // conversation: the reader would cover the picture V is talking over.
-  if (contentView) contentView.render(target, item, { auto: item.document === true && !call?.board && (!tvHost || view.get().tvLayout==='full'), inline: !tvHost });
+  if (contentView) contentView.render(target, item, { auto: item.document === true && !call?.board && (!tvHost || view.get().tvLayout==='full'), inline: !tvHost || view.get().tvLayout === 'full' });
   else renderMarkdown(target, item.text, document);
 };
 if (document.querySelector) mountCallUi(document, view, {
   renderAssistant, onDocumentShown: callId => documentShown(callId),
-  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query)}),
+  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query)}),
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
-  boardWorks: {pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: id => call?.boardAssets?.shown(id), save: item => saveBoardPicture(item)},
+  boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
   actions: {
+    uploadReference: async file => {
+      const active=call;
+      if (!active?.voiceSessionId || !file) return;
+      if (file.size>8*1024*1024) return setStatus('请选择小于 8 MB 的图片',{tone:'problem'});
+      setStatus('正在添加参考图');
+      // (A message typed meanwhile waits for this: a question about the picture is asked once it is there.)
+      const upload=(async()=>{try {
+        const url=new URL(apiUrl('reference-image'),document.baseURI);
+        url.searchParams.set('call',active.voiceSessionId);
+        const response=await fetch(url,{method:'POST',body:file,headers:{'content-type':file.type}});
+        if (!response.ok) throw Error((await response.json()).error);
+        if(call===active){active.boardAssets?.poke?.();setStatus('参考图已放到画布上',{tone:'success'});}
+      } catch(error){if(call===active)setStatus(error.message||'添加参考图失败',{tone:'problem'});}})();
+      active.referenceUpload=upload;
+      await upload;
+      if(active.referenceUpload===upload)active.referenceUpload=null;
+    },
+    toggleImprovSound: () => call?.improv?.toggleSound(),
+    endImprov: () => call?.improv?.finish(),
     openBinding: () => void openIosBinding(),
     connectIdentity: () => { guestDialAllowed=false;void confirmation.start(); },
     skipConfirmation: () => void skipConfirmation(),
@@ -51,7 +74,7 @@ if (document.querySelector) mountCallUi(document, view, {
     copyBinding: () => void copyIosBinding(),
     revokeBinding: id => void revokeIosBinding(id),
     closeSessionSheet: () => { view.set({ sessionSheet:null }); const url=new URL(window.location.href);url.searchParams.delete('call');window.history.replaceState(null,'',url); },
-    dial: () => void startCall(), hangup: () => void stopCall(),
+    dial: () => { redials = 0; void startCall(); }, hangup: () => void stopCall(),
     redial: () => void stopCall().then(() => startCall()),
     resume: () => void recoverPlaybackGesture(),
     steer: text => sendSteer(text), cancelTasks: () => cancelTasks(),
@@ -62,6 +85,8 @@ if (document.querySelector) mountCallUi(document, view, {
     composerOpen: () => view.get().composer.open,
     chooseModel: id => { if (view.get().models.some(model => model.id === id && model.available)) view.set({ model: id }); },
     chooseGrokVoice: id => view.set(state => ({ grok: { ...state.grok, voice: id } })),
+    // The caller's voice for a model (Settings): kept in this browser, sent with the next dial.
+    chooseVoice: (model, id) => { const slot = VOICE_SLOTS[model]; if (!slot || !view.get()[slot.state].voices.some(voice => voice.id === id)) return; try { localStorage.setItem(slot.storage, id); } catch {} view.set(state => ({ [slot.state]: { ...state[slot.state], voice: id } })); },
   },
 });
 if (document.querySelector) mountChangelog(document, window);
@@ -70,11 +95,70 @@ let call = null;
 let starting = null;
 let avatarDiagnosticOwner = null;
 let liveReady = false;
-let boardAvailable = false;
+let boardAvailable = false, improvAvailable = false;
 let entryError = null;
 let callerEntry = "tianyi";
 let preferredPhoneInputPolicy = null;
-let webDialVersion = null;
+let webDialVersion = null, dialGreeting = false, standbyEnabled = false;
+let standbySocket, standbyRetry, desktopRequest, desktopDeviceActions, expiredDesktopId;
+const standbyStats={opens:0,closes:0,lastCode:0,prime:false};
+function callParameters(model, nativeDeviceActions) {
+  const state = view.get();
+  const params = {model, nativeDeviceActions};
+  if (improvAvailable && model !== 'gpt-live') params.improvLive = true;
+  if (model === 'seeduplex' && speakerCandidate()) {
+    const policy = new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy;
+    if (policy === 'native' || policy === 'speaker') params.inputPolicy = policy;
+  }
+  const settings = model === 'seeduplex' ? state.doubao : model === 'grok' ? state.grok : model === 'gpt-live-11' ? state.live11 : null;
+  if (settings?.voice) params.voice = settings.voice;
+  return params;
+}
+function dialEndpoint(params,resumed,greeting){
+      const endpoint=new URL('./api/dial',document.baseURI);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
+      endpoint.search=new URLSearchParams({...(phoneEntry?{phone:phoneEntry}:{}),model:params.model,dialVersion:'2',...(greeting?{greeting:'1'}:{}),...(params.improvLive?{improvLive:'1'}:{}),...(resumed?{resumed:JSON.stringify(resumed)}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:JSON.stringify(params.nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{})});
+      return endpoint;
+}
+function discardDesktopRequest(){
+  if(!desktopRequest)return;
+  clearTimeout(desktopRequest.timeout);
+  desktopRequest.connection.dispose();
+  desktopRequest=null;
+}
+function primeTvDial(id){
+  if(desktopRequest)return desktopRequest.id===id;
+  const state=view.get();
+  if(!liveReady||call||starting||state.confirmation||state.confirmOnDial||standbySocket?.readyState!==1||
+      !desktopDeviceActions||state.model!=='seeduplex'||webDialVersion!==2)return false;
+  // The permission-checked Home click owns this dial. Only the socket starts
+  // here. Recording and playback still belong to the foreground service.
+  const params = callParameters(state.model, desktopDeviceActions);
+  standbyStats.prime=true;
+  const connection=createDialConnection({url:dialEndpoint(params,null,dialGreeting),standby:takeTvTransport()});
+  desktopRequest={id,connection,timeout:setTimeout(()=>{expiredDesktopId=id;discardDesktopRequest();},8000)};
+  return true;
+}
+function warmTvTransport(){
+  if(!standbyEnabled||standbySocket||phoneEntry||location.protocol!=='https:')return;
+  clearTimeout(standbyRetry);
+  const url=new URL('./api/dial-standby',document.baseURI);
+  url.protocol='wss:';
+  const socket=standbySocket=new WebSocket(url);
+  socket.onopen=()=>{standbyStats.opens++;};
+  socket.onclose=event=>{
+    if(standbySocket!==socket)return;
+    standbyStats.closes++;standbyStats.lastCode=event.code;standbySocket=null;
+    standbyRetry=setTimeout(warmTvTransport,Math.min(60000,4000*2**Math.min(4,standbyStats.closes-1)));
+  };
+}
+function takeTvTransport(){
+  clearTimeout(standbyRetry);
+  const socket=standbySocket;
+  standbySocket=null;
+  if(socket?.readyState===1)return socket;
+  socket?.close();
+}
+window.addEventListener('pagehide',()=>{standbyEnabled=false;discardDesktopRequest();clearTimeout(standbyRetry);takeTvTransport()?.close();});
 const speakerCandidate=()=>document.body?.dataset?.speakerRouting==='true';
 function speakerEvent(value){
   if(!speakerCandidate())return;
@@ -115,11 +199,12 @@ function setMuted(muted) {
   if (!call?.stream) return;
   for (const track of call.stream.getAudioTracks()) track.enabled = !muted;
   document.body.dataset.microphoneMuted = String(muted);
-  view.set({ muted });
+  view.set({muted, ...(muted ? {callerCaption: ''} : {})});
 }
 function setOutputMuted(outputMuted) {
   if (!call) return;
   call.relay?.setOutputMuted(outputMuted);
+  call.improv?.setOutputMuted(outputMuted);
   $("remoteAudio").muted = outputMuted || Boolean(call.duplex?.snapshot().localPlaybackMuted);
   view.set({outputMuted});
 }
@@ -163,7 +248,7 @@ async function greetWhenReady(active) {
   if(active.fixture||active.speakerGate||active.callerContext?.pending)return;
   if (call !== active || active.greetingPending || active.greetingRequested || active.greetingSuppressed
     || active.greetingExpired || active.ending
-    || active.pc.connectionState !== "connected" || active.context?.state !== "running"
+    || active.pc?.connectionState !== "connected" || active.context?.state !== "running"
     || $("remoteAudio").paused || active.playbackNeedsGesture) return;
   // WebRTC may be connected before the backend's native sideband sees
   // session.started. Bound elapsed readiness time, not a handful of retries.
@@ -464,10 +549,12 @@ async function saveBoardPicture(item) {
 // A photograph on the board: fetched once per call through the Voice service
 // and handed to the page as a local object URL (null when there is none).
 // "There is none" (404) is kept for the call. A lookup that could not be made
-// (503: the image search refused or timed out; or the network) is tried once
-// more after a pause, and if it still fails it is not kept, so the next time
-// the page asks for it (a gallery drawn again) it is looked for again.
-const BOARD_PHOTO_RETRY_MS = 2500;
+// (503: the image search refused or timed out, or the picture's files did not
+// arrive in time; or the network) is tried again after a pause, twice, and if
+// it still fails it is not kept, so the next time the page asks for it (a
+// gallery drawn again) it is looked for again. (One more try after 2.5 s used
+// to give up while the picture would have come a few seconds later.)
+const BOARD_PHOTO_RETRY_MS = [2500, 6000];
 function loadBoardPhoto(query) {
   const active = call;
   if (!active?.board || typeof query !== 'string') return Promise.resolve(null);
@@ -478,8 +565,10 @@ function loadBoardPhoto(query) {
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, query }) })
       .then(async response => response.ok ? {url: URL.createObjectURL(await response.blob())} : {none: response.status === 404})
       .catch(() => ({none: false}));
+    const patient = (result, waits) => result.url || result.none || call !== active || !waits.length ? result
+      : new Promise(resolve => setTimeout(resolve, waits[0])).then(() => call === active ? ask().then(next => patient(next, waits.slice(1))) : result);
     const pending = ask()
-      .then(result => result.url || result.none || call !== active ? result : new Promise(resolve => setTimeout(resolve, BOARD_PHOTO_RETRY_MS)).then(() => call === active ? ask() : result))
+      .then(result => patient(result, BOARD_PHOTO_RETRY_MS))
       .then(result => {
         // (A photograph the page now has is on the call's shelf: the shelf is asked again so it can be picked and saved.)
         if (result.url) { active.boardAssets?.poke(); return result.url; }
@@ -493,6 +582,22 @@ function loadBoardPhoto(query) {
 }
 // Whether the service has said there is no picture for this query in this call.
 loadBoardPhoto.missing = query => Boolean(call?.boardPhotosMissing?.has(query));
+// How many times the service has replaced the picture for this query (it was not the thing): a print or a
+// thumbnail asks again when this changes (see `photosReplaced`).
+loadBoardPhoto.version = query => call?.boardPhotoVersions?.get(query) ?? 0;
+// The shelf says a picture was replaced (`v` went up) or taken off (`gone`): the one the page holds is let go,
+// so the next ask fetches the new one; a picture taken off is "none" at once.
+function photosReplaced(active, photos) {
+  active.boardPhotoVersions ??= new Map();
+  for (const [query, item] of photos ?? []) {
+    const v = item?.v ?? 0;
+    if (v <= (active.boardPhotoVersions.get(query) ?? 0)) continue;
+    active.boardPhotoVersions.set(query, v);
+    const held = active.boardPhotos?.get(query);
+    if (held) { active.boardPhotos.delete(query); void held.then(url => { if (url) setTimeout(() => URL.revokeObjectURL(url), 2000); }); }
+    if (item.gone) { active.boardPhotosMissing ??= new Set(); active.boardPhotosMissing.add(query); }
+  }
+}
 // The UI reports a document row once it is actually on screen.
 function documentShown(callId){
   const active=call;
@@ -539,6 +644,7 @@ function renderTranscript(snapshot) {
 }
 function resetTranscript() {
   contentView?.reset(); presentation.reset();
+  view.set({callerCaption: ''});
   if(speakerCandidate())delete document.body.dataset.speakerState;
   view.set({ speaker: { multi: false, people: [], lastSpeakerId: null, listenOnly: false, status: null }, thinkingAt: null });
   renderTranscript(presentation.snapshot());
@@ -638,8 +744,12 @@ function providerMessage(event) {
 }
 async function stopCall({failure}={}) {
   const active = call; call = null;
+  if (active && !failure && tvHost) {tvHost.landPortrait?.();warmTvAudio();warmTvTransport();}
   if (starting === active) starting = null;
   if (active) {
+    active.improv?.finish('call');
+    view.set({improv:null,recordings:[]});
+    for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
     active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
@@ -667,7 +777,7 @@ async function stopCall({failure}={}) {
   view.set(state => ({ dial: { ...state.dial, disabled: false }, stopLabel: "结束通话", badge: liveReady ? "可以拨号" : "暂未连接",
     composer: { enabled: false, open: false }, modelDisabled: false }));
   view.set({failureCode:failure?.code??null});
-  setStatus(failure?.message??"拨号后，直接说话。",{tone:failure?"error":"info"});
+  setStatus(failure?.message??"拨号后，直接说话。",{tone:failure&&failure.code!=='RELAY_REDIALING'?"error":"info"});
   if (active) {
     await active.context?.close().catch(() => {});
     if (active.voiceSessionId) await api("close", { voiceSessionId: active.voiceSessionId }).catch(() => {});
@@ -681,8 +791,29 @@ async function microphoneGranted() {
     return (await Promise.race([query,new Promise(resolve=>setTimeout(resolve,150))]))?.state==="granted";
   } catch { return false; }
 }
-async function startCall() {
+// A call whose connection is cut (neither side hung up) is dialled again by itself: the service keeps
+// its board for the next call, and V is told to take up where it stopped. Twice in a row at most;
+// a call that held for half a minute starts the count again. What the page saw goes with the dial.
+let redials = 0;
+async function redialLostCall(active, failure, closed = {}) {
+  const heldMs = active.readyAt == null ? 0 : Math.round(performance.now() - active.readyAt);
+  if (active.provider !== 'gpt-live-11' || heldMs < 3000 || view.get().confirmation) return stopCall({failure});
+  if (heldMs > 30000) redials = 0;
+  if (redials >= 2) return stopCall({failure});
+  redials++;
+  const lost = {code: closed.code ?? null, clean: closed.clean === true, quietMs: closed.quietMs ?? null, silentMs: closed.silentMs ?? null, heldMs, online: navigator.onLine !== false, hidden: document.hidden === true, net: String(navigator.connection?.effectiveType ?? '').slice(0, 12)};
+  // The audio context is kept: one made without a tap may never start on a phone.
+  const context = active.context; active.context = null;
+  // The lost call is not closed from here: the service saw its socket go, and an explicit close is a hang-up
+  // there (it lets the call's board go, which the call that follows is to carry on).
+  active.voiceSessionId = null;
+  await stopCall({failure: Object.assign(Error('连接断了一下，正在接回…'), {code: 'RELAY_REDIALING'})});
+  if (call || starting) { await context?.close().catch(() => {}); return; }
+  await startCall({context, resumed: lost});
+}
+async function startCall(options = {}) {
   if (starting || call || view.get().confirmation) return;
+  if(options.homeRequest&&options.homeRequest===expiredDesktopId){setStatus('拨号已超时，请重新拨号。',{tone:'error'});return;}
   if (view.get().confirmOnDial) { await confirmation.start(); return; }
   if(tvHost&&hasTvArrayCapture()&&!tvArraySupportsModel(view.get().model)){setStatus("当前电视阵列输入支持豆包和 Grok，请选择豆包。",{tone:"error"});return;}
   if (!liveReady) { setStatus(entryError ?? "当前页面仅作预览，真实通话还未连接 VLab 候选服务。"); return; }
@@ -690,13 +821,19 @@ async function startCall() {
     performance.clearMarks?.(name);
   markVoiceTiming("voice.dial.requested");
   view.set(state => ({ dial: { ...state.dial, disabled: true }, stopLabel: "取消拨号", badge: "连接中", modelDisabled: true }));
-  setCallState("dialing"); setStatus("正在连接 V…");
+  setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
   resetTranscript();view.set({failureCode:null});
-  const active = { pc: new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   const chosenModel = view.get().model;
-  if (speakerCandidate()||['seeduplex','grok'].includes(chosenModel)) {
+  const active = { pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
+  if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
+  if(desktopRequest&&desktopRequest.id===options.homeRequest){
+    clearTimeout(desktopRequest.timeout);
+    active.dialConnection=desktopRequest.connection;
+    desktopRequest=null;
+  }
+  if (speakerCandidate()||['seeduplex','grok','gpt-live-11'].includes(chosenModel)) {
     // Create/resume in the dial gesture, before microphone and network awaits.
-    active.context = new AudioContext({latencyHint:"interactive"});
+    active.context = options.context ?? new AudioContext({latencyHint:"interactive"});
     active.contextResume = active.context.resume();
   }
   // Each call owns its sound element; a late play() from an older call cannot
@@ -707,7 +844,7 @@ async function startCall() {
   // before this shared call starts its normal ring; no native call policy.
   try { window.VTVStartupCue?.finish?.(); } catch {}
   active.sounds = createCallSounds({ audioElement: active.soundElement, sharedContext: active.context });
-  void active.sounds.dial();
+  if (!options.resumed) void active.sounds.dial();
   // Activity metadata stays in this page's memory only. It contains no audio,
   // transcript, session identifiers or claim that the model was interrupted.
   active.duplexDiagnostics = { kind: "duplex-playback", schemaVersion: 2, closed: false,
@@ -753,20 +890,32 @@ async function startCall() {
     }
     if(call!==active)return;
     const withCapture=async pending=>captureReady?(await Promise.all([pending,captureReady]))[0]:pending;
-    const selectedModel = ['seeduplex','grok'].includes(chosenModel)?chosenModel:'gpt-live';
-    const inputPolicy = speakerCandidate() ? (new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy) : null;
-    const nativeDeviceActions=await browserDeviceActions();
-    const params={model:selectedModel,nativeDeviceActions,...selectedModel==='seeduplex'&&speakerCandidate()&&['native','speaker'].includes(inputPolicy)?{inputPolicy}:{},...(selectedModel==='grok'?{voice:view.get().grok.voice || undefined}:{})};
+    const selectedModel = ['seeduplex','grok','gpt-live-11'].includes(chosenModel)?chosenModel:'gpt-live';
+    const nativeDeviceActions=active.dialConnection?desktopDeviceActions:await browserDeviceActions();
+    const params = callParameters(selectedModel, nativeDeviceActions);
     let reservation;
-    if(webDialVersion===2&&phoneEntry&&['seeduplex','grok'].includes(selectedModel)){
-      const endpoint=new URL('./api/dial',document.baseURI);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
-      endpoint.search=new URLSearchParams({phone:phoneEntry,model:selectedModel,dialVersion:'2',...(nativeDeviceActions?{nativeDeviceActions:JSON.stringify(nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{})});
-      active.dialConnection=createDialConnection({url:endpoint,signal:active.captureAbort.signal});
+    if(webDialVersion===2&&(phoneEntry||tvHost&&location.protocol==='https:')&&['seeduplex','grok','gpt-live-11'].includes(selectedModel)){
+      if(!active.dialConnection){
+        const endpoint=dialEndpoint(params,options.resumed,tvHost&&dialGreeting&&!fixtureId);
+        active.dialConnection=createDialConnection({url:endpoint,standby:standbyEnabled?takeTvTransport():null,signal:active.captureAbort.signal});
+      }
       reservation=await withCapture(active.dialConnection.reservation);
-    }else reservation=await withCapture(api('session',params));
+    }else reservation=await withCapture(api('session',options.resumed?{...params,resumed:options.resumed}:params));
+    active.provider=reservation.provider;
     active.voiceSessionId = reservation.voiceSessionId; markVoiceTiming("voice.reservation.ready");
     if (call !== active) { await api("close", { voiceSessionId: active.voiceSessionId }); return; }
     if(captureError)throw captureError;
+    if (params.improvLive) active.improv = createImprovPlayer({context:active.context,
+      update: improv => { if (call === active) view.set({improv}); },
+      archive: clip => {
+        if(call!==active){if(clip.recording)URL.revokeObjectURL(clip.recording);return;}
+        active.recordings??=new Map();active.recordings.set(clip.id,clip);
+        view.set({recordings:[...active.recordings.values()]});
+      },
+      ended: (id,reason) => { void api('improv-end',{voiceSessionId:active.voiceSessionId,id,reason}).catch(()=>{}); },
+      stage: ({stage,ms,reason,status}) => { if (call === active) void api('improv-stage',{voiceSessionId:active.voiceSessionId,stage,ms,reason,status}).catch(()=>{}); },
+      notice: (text,failed) => { if (call === active) setStatus(text,{tone:failed?'problem':'success'}); }
+    });
     const diagnosticOwner=avatarDiagnosticOwner=Symbol('avatar-call');
     document.body.dataset.avatarReactionRequests='0';
     document.body.dataset.avatarReactionApplied='0';
@@ -784,6 +933,8 @@ async function startCall() {
       // moment apart, a lesson showed whole for one frame before hiding.
       onScene: (scene, canvas) => { if (call === active) { view.set({ board: scene, boardCanvas: canvas ?? null, boardSpoken: active.boardFollow?.(scene) ?? view.get().boardSpoken }); active.boardAssets?.scene(scene); } },
       observe: event => {
+        // (A picture said to be wrong is being replaced: the shelf is asked until the new one is in.)
+        if (event.type === 'swap') active.boardAssets?.poke();
         const trace = JSON.parse(document.body.dataset.boardTimeline ?? '[]');
         trace.push({ ...event, at: Math.round(performance.now()) });
         document.body.dataset.boardTimeline = JSON.stringify(trace.slice(-80));
@@ -799,7 +950,7 @@ async function startCall() {
     // and while anything is still being made. A service without one refuses, and the page stops asking.
     if (active.board) active.boardAssets = createAssetsClient({
       isCurrent: () => call === active, rev: () => active.board.scene.rev,
-      onChange: shelf => { if (call === active) view.set({ boardAssets: shelf }); },
+      onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf }); } },
       onSync: value => active.board.sync(value),
       request: async body => {
         const response = await fetch(apiUrl('board-assets'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...body }) });
@@ -822,7 +973,7 @@ async function startCall() {
             const stats = active.relay?.stats, textLength = Array.from(row.text).length;
             const index = stats ? cursor.index({ key: row.key, textLength, outputBytes: stats.outputBytes, queuedBytes: stats.queuedOutputBytes, charsPerSecond: spokenRate(row.text) }) : textLength;
             // (`said`: how far into this reply the voice is, for the line under a phone's page.)
-            return { ...spokenProgress(scene, row.text, index), said: index, reply: row.key };
+            return { ...spokenProgress(scene, scene.lesson && !row.complete ? withCuesToCome(scene, row.text) : row.text, index), said: index, reply: row.key };
           } });
         return spoken;
       };
@@ -860,15 +1011,23 @@ async function startCall() {
         subscribePcm:active.capture?.subscribePcm,bufferedOutput:Boolean(tvHost&&hasTvArrayCapture()),
         onAudioLevel:tvHost?value=>{if(call===active)tvHost.observeAudio(value);}:undefined,
         onError:error=>{if(call===active)void stopCall({failure:error});},
-        onClosed:()=>{if(call===active)void stopCall({failure:active.remoteEnding?undefined:Object.assign(Error("连接已中断，请重新呼叫"),{code:"RELAY_CLOSED"})});},
-        onPlaybackActivity:speaking=>{if(call===active){setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
+        onClosed:closed=>{if(call!==active)return;if(active.remoteEnding)void stopCall();else void redialLostCall(active,Object.assign(Error("连接已中断，请重新呼叫"),{code:"RELAY_CLOSED"}),closed);},
+        onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{
           if(call!==active)return;
+          if (value.type === 'input.caption') {
+            if (!reservation.speakerRouting && !view.get().muted && typeof value.text === 'string') view.set({callerCaption: value.text});
+            return;
+          }
           if(active.deviceAdapter?.handle(value))return;
-          if(value.type==='end.after-playback')active.remoteEnding=true;
+          if(value.type==='end.accepted'||value.type==='end.after-playback')active.remoteEnding=true;
           if(value.type==='end.cancelled')active.remoteEnding=false;
           // An interrupted native reply may never send its final transcript.
           // Its caption row must not be reused for the answer to the next turn.
+          if(value.type==='improv.notice'){setStatus(value.text,{tone:'problem'});return;}
+          if(value.type==='improv.live'){void active.improv?.receive(value);return;}
+          if(value.type==='input.speech.started')active.improv?.setCallerSpeaking(true);
+          if(value.type==='input.speech.stopped' || value.type==='input.speech.ignored' || (value.type==='transcript' && value.role==='user' && value.final))active.improv?.setCallerSpeaking(false);
           if(value.type==='input.speech.started'&&active.relayTurns?.assistant){
             // Close only the display row, preserving its received text in
             // history. This is not provider completion or playback proof.
@@ -892,15 +1051,17 @@ async function startCall() {
           if(value.type==='transcript'&&!(reservation.speakerRouting&&value.role==='user')) {
             active.relayTurns??={};
             const id=active.relayTurns[value.role]??=crypto.randomUUID();
-            renderTranscript(presentation.consume(value.final?{type:'turn.done',turn:{id,role:value.role,transcript:value.text}}:
+            renderTranscript(presentation.consume(value.final?{type:'turn.done',turn:{id,role:value.role,transcript:value.text,...(value.role==='user'&&typeof value.turnId==='string'?{sourceTurnId:value.turnId}:{})}}:
               {type:'output_transcript.delta',turn_id:id,delta:value.text}));
             if(value.final)delete active.relayTurns[value.role];
             if(value.final&&value.role==='user')view.thinking();
           }
+          // Side talk the floor judge heard as not said to V: its line quietly steps back.
+          if(value.type==='input.speech.ignored'&&value.reason==='not-addressed'&&!reservation.speakerRouting){renderTranscript(presentation.consume(value));view.set({thinkingAt:null});}
         }});
       await active.relay.start();if(call!==active)return;
       startPresentationRecovery(active);
-      setCallState('connected');view.set({badge:'通话中',stopLabel:'结束通话',composer:{enabled:true,open:false}});
+      active.readyAt=performance.now();setCallState('connected');view.set({badge:'通话中',stopLabel:'结束通话',composer:{enabled:true,open:false}});
       setStatus('V 正在听，直接说话就好');
       void active.sounds.connected();
       active.heartbeat=setInterval(()=>void api('heartbeat',{voiceSessionId:active.voiceSessionId}).catch(()=>{}),15000);
@@ -908,6 +1069,7 @@ async function startCall() {
     }
     if(reservation.speakerRouting){active.speakerGate=await createSpeakerGate({context:active.context,stream:active.stream,reservation:reservation.speakerRouting,channel:()=>active.channel,isCurrent:()=>call===active,onEvent:speakerEvent});}
     const outgoing=active.speakerGate?.stream??active.stream;
+    active.pc??=new RTCPeerConnection();
     for (const track of outgoing.getAudioTracks()) active.pc.addTrack(track, outgoing);
     active.channel = active.pc.createDataChannel("oai-events"); active.channel.onmessage = (event) => { if (call === active) providerMessage(event); };
     active.callerContext=createCallerContext({context:reservation.callerContext,voiceSessionId:active.voiceSessionId,channel:active.channel,tracks:outgoing.getAudioTracks(),isCurrent:()=>call===active,
@@ -1048,6 +1210,8 @@ async function sendSteer(value) {
   const text = String(value ?? "").trim(); if (!text || !call) return false;
   const active = call;
   try {
+    if (active.referenceUpload) await Promise.race([active.referenceUpload, new Promise(resolve => setTimeout(resolve, 15000))]);
+    if (call !== active) return false;
     const receipt = await api("steer", { voiceSessionId: active.voiceSessionId, text, mode: "steer" });
     if (call !== active) return false;
     view.set(state => ({ composer: { ...state.composer, open: false } }));
@@ -1114,19 +1278,35 @@ function applyEntryStatus(status) {
     view.set({returnToAccountHref:status.returnToAccountHref??null});
     preferredPhoneInputPolicy = status.phoneInputPolicy;
     webDialVersion = status.webDialVersion;
+    dialGreeting = status.dialGreeting===true;
+    standbyEnabled=Boolean(tvHost&&window.VTVArray&&status.tvDialStandby);
+    if(standbyEnabled){void browserDeviceActions().then(value=>{desktopDeviceActions=value;});warmTvTransport();}
     liveReady = status.ready === true;
-    boardAvailable = status.board === true && !tvHost;
+    improvAvailable = status.improvLive === true && !tvHost && typeof RTCPeerConnection === 'function';
+    view.set({referenceUpload:status.referenceUpload === true && !tvHost});
+    boardAvailable = status.board === true;
     const phoneOptions = phoneModelOptions(status, view.get().model);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));
     const model = tvHost ? tvDefaultModel(models).model : phoneOptions.model;
     if(tvHost&&!tvDefaultModel(models).available){liveReady=false;entryError='豆包暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
+    const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];
+    let liveVoice = null; try { liveVoice = localStorage.getItem('v.gptLive11.voice'); } catch {}
+    const doubao = status.models?.find(item => item.id === "seeduplex"), doubaoVoices = doubao?.voices ?? [];
+    let doubaoVoice = null; try { doubaoVoice = localStorage.getItem(VOICE_SLOTS.seeduplex.storage); } catch {}
     view.set({ models, model, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
       voices: grokVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: grokVoices.some(voice => voice.id === "iris") ? "iris" : grokVoices[0]?.id ?? null,
       hint: [grok?.speed && grok.speed !== 1 ? `${grok.speed}× 语速` : "", grok?.expressiveTags ? "自主表达试用" : ""].filter(Boolean).join(" · "),
       listenHref: `./compare${window.location.search}`, listenAvailable: status.comparisonAvailable === true,
+    }, live11: {
+      voices: liveVoices.map(voice => ({ id: voice.id, label: voice.label })),
+      voice: liveVoices.some(voice => voice.id === liveVoice) ? liveVoice : liveVoices.some(voice => voice.id === live11?.voice) ? live11.voice : liveVoices[0]?.id ?? null,
+    }, doubao: {
+      // (A service that lists no voices for Doubao gets none sent: the dial is the one it always was.)
+      voices: doubaoVoices.map(voice => ({ id: voice.id, label: voice.label })),
+      voice: doubaoVoices.some(voice => voice.id === doubaoVoice) ? doubaoVoice : doubaoVoices.some(voice => voice.id === doubao?.voice) ? doubao.voice : doubaoVoices[0]?.id ?? null,
     } });
     view.set(state => ({ badge: liveReady ? "可以拨号" : status.preview === false ? "后端重连中" : "页面预览", dial: { ...state.dial, disabled: !liveReady || Boolean(state.confirmation) } }));
     if (liveReady) {

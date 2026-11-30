@@ -97,16 +97,33 @@ function voiceStatus(state, now) {
   return {key: 'voice', tone: 'voice', text: '在听', full: 'V 在听，直接说话就好'};
 }
 
-/** Earlier turns stay quiet; the current turn starts at the latest caller words. */
+/**
+ * Earlier turns stay quiet; the current turn starts at the latest caller words
+ * said to V. Side talk V did not take up (notForV, listenOnly) stays inside V's turn, so a
+ * lesson keeps its place on screen instead of dropping into the quiet history.
+ */
 export function splitTurns(snapshot) {
   const rows = orderedTranscriptRows(snapshot);
-  let start = rows.findLastIndex(row => row.role === 'user');
+  let start = rows.findLastIndex(row => row.role === 'user' && !row.notForV && !row.listenOnly);
+  if (start < 0) start = rows.findLastIndex(row => row.role === 'user');
   if (start < 0) start = Math.max(0, rows.length - 1);
   while (start > 0 && rows[start - 1].role === 'user') start--;
   return {earlier: rows.slice(0, start), now: rows.slice(start)};
 }
 
 const speakerId = id => String(id).startsWith('speaker:') ? String(id) : 'speaker:' + id;
+
+// The models whose voice the caller chooses in Settings: where each choice is kept in the view and
+// in this browser. (Grok is a trial with its own picker on the home page; GPT Live One has one voice.)
+export const VOICE_SLOTS = Object.freeze({
+  seeduplex: Object.freeze({state: 'doubao', storage: 'v.doubao.voice'}),
+  'gpt-live-11': Object.freeze({state: 'live11', storage: 'v.gptLive11.voice'}),
+});
+/** The selected model's voices and the one that is on; an empty list where there is nothing to choose. */
+export function voiceChoice(state) {
+  const slot = VOICE_SLOTS[state.model], value = slot ? state[slot.state] : null, voices = value?.voices ?? [];
+  return {model: state.model, voices, current: voices.find(voice => voice.id === value?.voice) ?? null};
+}
 
 export const INITIAL_VIEW = Object.freeze({
   call: 'idle', voice: 'idle', thinkingAt: null, callStartedAt: null,
@@ -115,9 +132,12 @@ export const INITIAL_VIEW = Object.freeze({
   speaker: {multi: false, people: [], lastSpeakerId: null, listenOnly: false, status: null},
   tasks: [], cancelEnabled: false,
   transcript: {history: [], current: []},
+  callerCaption: '',
   composer: {enabled: false, open: false}, muted: false, outputMuted: false,
   models: [], model: 'seeduplex', modelDisabled: false,
   grok: {voices: [], voice: null, hint: '', listenHref: './compare', listenAvailable: false},
+  live11: {voices: [], voice: null},
+  doubao: {voices: [], voice: null},
   reading: false,
   // The call board (board-scene.mjs); null until the director draws something.
   board: null,

@@ -195,6 +195,29 @@ test('a dropped or skipped conversation record is logged by name only',async t=>
   assert.deepEqual(rows.slice(1).map(row=>[row.type,row.stage??row.reason]),[['call.provider-status','context-dropped'],['call.record-skipped','refused-earlier']]);
 });
 
+test('V\'s first words kept before its reply are logged as numbers only',async t=>{
+  const f=await fixture(t);f.created();
+  f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'media-early',earlyMs:420,lateMs:60,elapsedMs:18200,audio:'SECRET'});
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual(rows.slice(1).map(row=>[row.stage,row.elapsedMs,row.earlyMs,row.lateMs]),[['media-early',18200,420,60]]);
+});
+
+test('a call dialled again after a cut connection records what the page saw, as numbers and flags only',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'call.resumed',voiceSessionId:'v1',code:1006,clean:false,quietMs:120,heldMs:147500,online:true,hidden:false,net:'4g',note:'SECRET',text:'SECRET'}));
+ assert(f.log.audit({type:'call.resumed',voiceSessionId:'v1',code:-1,quietMs:'SECRET',net:'SECRET words'}));
+ await f.log.close();const rows=(await f.rows()).filter(e=>e.type==='call.resumed');
+ assert.deepEqual([rows[0].code,rows[0].clean,rows[0].quietMs,rows[0].heldMs,rows[0].online,rows[0].hidden,rows[0].net],[1006,false,120,147500,true,false,'4g']);
+ assert.deepEqual([rows[1].code,rows[1].quietMs,rows[1].net],[undefined,undefined,undefined]);assert(!JSON.stringify(rows).includes('SECRET'));
+});
+test('GPT Live media connection stages are recorded as bare state names',async t=>{
+ const f=await fixture(t);assert(f.created('v1','gpt-live-11'));
+ for(const stage of ['media-connecting','media-ice-checking','media-connected','media-CONNECTED; token=SECRET'])f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage,elapsedMs:812,candidate:'SECRET'});
+ await f.log.close();const rows=(await f.rows()).filter(e=>e.type==='call.provider-status');
+ assert.deepEqual(rows.map(e=>e.stage),['media-connecting','media-ice-checking','media-connected']);assert.equal(rows[2].elapsedMs,812);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
 test('the record keeps which way a call ended and what the voice service said when it ended it', async t => {
  const f = await fixture(t); f.created();
  f.log.audit({type: 'call.provider-status', voiceSessionId: 'v1', stage: 'upstream-closed', sessionAgeMs: 263000, reason: 'max_duration', 'error.code': 'E1001', 'error.message': 'limit\nreached', 'bad key!': 'x', audio: {x: 1}});
@@ -226,4 +249,16 @@ test('uplink stalls and recognised playback echo keep only their timings, flags 
  assert.equal(rows[2].stage,'input-backlog-dropped');assert.equal(rows[2].droppedMs,undefined);
  assert.deepEqual([rows[3].type,rows[3].responseId,rows[4].responseId],['input.playback-echo','story','echo-answer']);
  assert.equal(rows[5].playbackEcho,true);assert.equal(rows[6].playbackEcho,undefined);
+});
+
+test('floor judgements keep the heard line, probability, timing and outcome, nothing else',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'floor.judged',voiceSessionId:'v1',responseId:'lesson',turnId:'turn',heard:'阿姨，帮我开下灯',toV:false,probability:0.07,ms:512,outcome:'dropped',held:2,said:'SECRET'}));
+ assert(f.log.audit({type:'floor.judged',voiceSessionId:'v1',responseId:'lesson',heard:'你为什么这样讲',toV:null,probability:null,ms:null,outcome:'fallback'}));
+ assert.equal(f.log.audit({type:'floor.judged',voiceSessionId:'v1',outcome:'SECRET'}),false);
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual({...rows[1],schema:undefined,captureId:undefined,sequence:undefined,at:undefined,sessionKey:undefined,provider:undefined,model:undefined,modelSource:undefined,voiceSessionId:undefined},
+  {schema:undefined,captureId:undefined,sequence:undefined,at:undefined,sessionKey:undefined,provider:undefined,model:undefined,modelSource:undefined,voiceSessionId:undefined,type:'floor.judged',outcome:'dropped',toV:false,probability:0.07,ms:512,heard:'阿姨，帮我开下灯',turnId:'turn',responseId:'lesson'});
+ assert.equal(rows[2].outcome,'fallback');assert.equal(rows[2].toV,null);assert.equal(rows[2].probability,null);assert.equal(rows[2].ms,undefined);
 });

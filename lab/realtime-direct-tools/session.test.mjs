@@ -4,7 +4,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createDirectVoiceService} from './session.mjs';
+import {createImprovShow} from './improv-live.mjs';
+import {createDirectVoiceService,directInstructions} from './session.mjs';
+import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
+import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
 import {VOICE_CAPABILITY_POLICY} from '../gpt-live-h5/capability-policy.mjs';
 
@@ -22,9 +25,9 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   if(method==='voice.product.task.cancel'){sdkTask.status='cancelled';return {taskId:sdkTask.taskId,cancelled:true};}
   return invoke(args,method);
  }};
- const service=createDirectVoiceService({gateway,...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
- const client=new EventEmitter();client.readyState=1;client.sent=[];client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
+ const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
+ const reservation=await service.reserve({model,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
+ const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
  // Wait for the protocol readiness event, not a machine-dependent 5ms sleep.
@@ -342,7 +345,8 @@ test('cancel kills and polls only process IDs actually created by this call',asy
  assert.equal(f.invocations.some(x=>x.args.sessionId==='foreign'),false);await f.service.dispose();
 });
 test('hybrid tool keeps one backend run alive during chat; progress and final wait for actual playback idle',async()=>{
- const f=await fixture(async(args,method)=>method==='chat.send'?{runId:args.idempotencyKey,status:'started'}:new Promise(()=>{}));
+ // (A typed message is the caller's turn: progress keeps its quiet after it, as after spoken words.)
+ const f=await fixture(async(args,method)=>method==='chat.send'?{runId:args.idempotencyKey,status:'started'}:new Promise(()=>{}),'grok',{narration:{firstMs:0,factGapMs:0,quietAfterUserMs:120}});
  f.call('delegate_to_v',{question:'比较多种方案，完成所有步骤'});await delay(5);
  const started=f.audit.find(x=>x.type==='backend.started');assert(started);
  const backend=e=>{if(e.payload?.state==='final')f.completeBackend(e.payload.message.content[0].text);else if(e.payload?.stream==='item')f.progressBackend(e.payload.data.progressText);};
@@ -353,7 +357,8 @@ test('hybrid tool keeps one backend run alive during chat; progress and final wa
  await f.service.steer(f.reservation.voiceSessionId,{mode:'append',text:'顺便和我聊聊天'});
  assert.equal(f.invocations.filter(x=>x.question?.includes('完整目标')).length,1);
  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
- await delay(250);
+ await delay(250);assert.equal(f.upstream.sent.some(x=>x.item?.type==='force_message'),false,'nothing is said right after the caller\'s typed turn');
+ await delay(1100);
  const progress=f.upstream.sent.find(x=>x.item?.type==='force_message');assert.equal(progress.item.content[0].text,'第一步查到了实际记录，正在核对网页。');assert.equal(progress.item.interruptible,true);
  backend({payload:{state:'final',message:{content:[{type:'text',text:'所有步骤完成，结论如下'}]}}});await delay(5);
  assert.equal(f.upstream.sent.filter(x=>x.item?.type==='force_message').length,1);
@@ -1515,7 +1520,7 @@ for (const model of ['grok','seeduplex']) test(`${model} direct CLI media uses l
  const f=await fixture(async()=>{throw Error('Gateway exec must not run');},model,{mediaCli:{forCall:async()=>({execute:async command=>(await invokeMedia({name:'exec',args:{command}})).output})}});
  t.after(()=>f.service.dispose());
  const config=f.upstream.sent.find(e=>['session.create','session.update'].includes(e.type)).session;
- assert(config.instructions.includes('makaron edit --image-model gemini-2.1'));
+ assert(config.instructions.includes('makaron edit --image-model gpt-image-2.6-flare'));
  assert(config.instructions.includes('makaron video create --video-model fal-h3-max'));
  assert(!config.instructions.includes('图片、视频生成也用 delegate_to_v'));
  assert(!config.tools.some(tool=>/^(generate_image|generate_video|makaron_)/.test(tool.name)));
@@ -1525,7 +1530,7 @@ for (const model of ['grok','seeduplex']) test(`${model} direct CLI media uses l
    for(let i=0;i<100&&!f.audit.some(e=>e.type==='tool.delivered'&&e.callId===id);i++)await delay(5);
    const delivered=f.audit.find(e=>e.type==='tool.delivered'&&e.callId===id);assert(delivered,`missing ${id}`);return delivered.result;
  };
- await invoke('exec',{command:"makaron edit --image-model gemini-2.1 'a small blue moon'",timeoutSeconds:120},'image-submit');
+ await invoke('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'a small blue moon'",timeoutSeconds:120},'image-submit');
  await invoke('exec',{command:"makaron create --image 'makaron-output-fixture.webp' --title '月亮'",timeoutSeconds:120},'image-save');
  const image='![月亮](https://cdn.test/generated.webp)';
  assert.equal((await invoke('show_content',{markdown:image},'image-show')).shown,true);
@@ -1548,13 +1553,13 @@ for(const options of [{sessionBound:true},{actorScoped:true},{unidentified:true}
  let local=0;const f=await fixture(async()=>({ok:false,error:{message:'denied'}}),'grok',{...options,mediaCli:{forCall:async()=>{local++;throw Error('must not run');}}});t.after(()=>f.service.dispose());
  const config=f.upstream.sent.find(e=>e.type==='session.update').session;
  assert(!config.instructions.includes('makaron edit --image-model'));
- f.call('exec',{command:"makaron edit --image-model gemini-2.1 'x'"},'isolated-media');
+ f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'x'"},'isolated-media');
  await delay(20);assert.equal(local,0);
 });
 test('media catalog revocation stops local execution without attempting Gateway fallback',async t=>{
  let local=0;const catalog=['exec','process'];
  const f=await fixture(async()=>{throw Error('must not call Gateway tool');},'grok',{catalog,mediaCli:{forCall:async()=>({execute:async()=>{local++;return {};}})}});t.after(()=>f.service.dispose());
- catalog.splice(0);f.call('exec',{command:"makaron edit --image-model gemini-2.1 'x'"},'revoked-media');
+ catalog.splice(0);f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'x'"},'revoked-media');
  await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='revoked-media'));
  assert.equal(local,0);assert.equal(f.invocations.length,0);assert.match(f.audit.find(e=>e.type==='tool.delivered').result.error,/撤回/);
 });
@@ -1619,7 +1624,7 @@ test('a model still following its execution answers it itself; the service says 
  t.after(()=>{finish({});return f.service.dispose();});
  const call=(id,name,args)=>f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name,arguments:JSON.stringify(args)}]});
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只小猫'});
- call('followed','exec',{command:"makaron edit --image-model gemini-2.1 'cat'",completionLine:'小猫画好了'});
+ call('followed','exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'cat'",completionLine:'小猫画好了'});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='followed')));
  const {sessionId}=f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='followed').result.details;
  finish({isError:false,media:{kind:'image',url:'https://cdn.test/followed.webp'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
@@ -1636,7 +1641,7 @@ test('a turn the provider opened and abandoned does not hold back a finished exe
  t.after(()=>{finish({});return f.service.dispose();});
  const said=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只小猫'});
- f.event({type:'response.function_call_arguments.done',items:[{call_id:'abandoned',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gemini-2.1 'cat'",completionLine:'小猫画好了'})}]});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'abandoned',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare 'cat'",completionLine:'小猫画好了'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='abandoned')));
  f.event({type:'response.created',response:{id:'never-finished'}});
  finish({isError:false,media:{kind:'image',url:'https://cdn.test/abandoned.webp'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
@@ -1689,6 +1694,49 @@ test('speech keeps the call alive and speaking during the idle farewell cancels 
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'等一下，我还在'});
  assert(await until(()=>f.client.sent.some(e=>e.type==='end.cancelled')));
  await delay(200);assert.equal(f.client.readyState,1,'a cancelled host end never closes the call');
+});
+test('speech during a hang-up is a change of mind, unless the voice path says it is only the caller\'s goodbye',async t=>{
+ // The session keeps no list of farewells: a voice path that can judge is asked, every other one is as before.
+ const {SeeduplexRealtimeVoiceBridge}=await import('../seeduplex-realtime-provider.mjs');
+ const asked=[];let undone=0;
+ SeeduplexRealtimeVoiceBridge.prototype.keepsEnding=async text=>{asked.push(text);return text==='只是道别';};
+ SeeduplexRealtimeVoiceBridge.prototype.endingCancelled=function(){undone++;};
+ t.after(()=>{delete SeeduplexRealtimeVoiceBridge.prototype.keepsEnding;delete SeeduplexRealtimeVoiceBridge.prototype.endingCancelled;});
+ const f=await fixture(undefined,'seeduplex',idleTiming);t.after(()=>f.service.dispose());
+ assert(await until(()=>hostEnded(f,'silence')));
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'只是道别'});
+ await delay(80);assert.deepEqual(asked,['只是道别']);assert(!f.client.sent.some(e=>e.type==='end.cancelled'),'the hang-up stands');assert.equal(undone,0);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'还有一件事'});
+ assert(await until(()=>f.client.sent.some(e=>e.type==='end.cancelled')));assert.equal(undone,1,'and the voice path is told');
+});
+test('the page is not told to hang up while the voice path still hears the caller; what they say may undo it',async t=>{
+ const {GrokVoiceBridge}=await import('./grok-provider.mjs');
+ let release;GrokVoiceBridge.prototype.endingHeld=()=>new Promise(resolve=>{release=resolve;});
+ t.after(()=>{delete GrokVoiceBridge.prototype.endingHeld;});
+ const farewell=(f,id)=>{f.event({type:'response.created',response:{id}});f.event({type:'response.output_audio.delta',response_id:id,delta:Buffer.alloc(960).toString('base64')});f.event({type:'response.done',response:{id,status:'completed'}});};
+ const f=await fixture();t.after(()=>f.service.dispose());
+ f.call('end_call',{});await delay(5);farewell(f,'bye');await delay(20);
+ assert(!f.client.sent.some(e=>e.type==='end.after-playback'),'held');release();await delay(10);
+ assert(f.client.sent.some(e=>e.type==='end.after-playback'),'the caller was only saying goodbye: it goes on');
+ // A hang-up undone while it was held is not carried out afterwards.
+ const g=await fixture();t.after(()=>g.service.dispose());
+ g.call('end_call',{});await delay(5);farewell(g,'bye');await delay(10);
+ g.event({type:'conversation.item.input_audio_transcription.completed',transcript:'等一下,还有个事'});
+ assert(await until(()=>g.client.sent.some(e=>e.type==='end.cancelled')));release();await delay(10);
+ assert(!g.client.sent.some(e=>e.type==='end.after-playback'));
+});
+test('a quiet call still sends something down to the caller every few seconds, and stops when the caller has gone',async t=>{
+ const f=await fixture(undefined,'seeduplex',{pings:true,relayPingMs:20});t.after(()=>f.service.dispose());
+ await delay(110);assert(f.client.pings>=3,'pings while nobody speaks');
+ // A line of data goes with each ping; it names no call, so a page drops it unread.
+ const lines=f.client.sent.filter(value=>value.type==='keepalive');assert(lines.length>=3);assert.deepEqual(lines[0],{type:'keepalive'});
+ f.client.readyState=3;f.client.emit('close',1006);await delay(10);const after=f.client.pings;await delay(80);assert.equal(f.client.pings,after);
+});
+test('the keepalive line goes only to a web page; the iOS App gets the protocol ping alone',async t=>{
+ // The released App hangs up on any line of a native-runtime call it cannot read as a runtime frame.
+ const f=await fixture(undefined,'seeduplex',{pings:true,relayPingMs:20,nativeRuntimeVersion:1});t.after(()=>f.service.dispose());
+ await delay(110);assert(f.client.pings>=3,'the App is still pinged');
+ assert(!f.client.sent.some(value=>value.type==='keepalive'),'no line the App cannot read');
 });
 test('a running tool is not silence',async t=>{
  const f=await fixture(()=>new Promise(()=>{}),'seeduplex',idleTiming);t.after(()=>f.service.dispose());
@@ -1745,7 +1793,7 @@ test('call 649709d0: a lesson about today looks it up first; a search made for a
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲解一下今天黄仁勋的事情'});
  f.call('explain_on_board',{topic:'今天黄仁勋的事情'},'direct');
  assert(await until(()=>prepared.length===1));
- assert.deepEqual(searched,['今天黄仁勋的事情'],'the lesson searched before it was written');
+ assert.equal(searched.length,1,'the lesson searched before it was written');assert.match(searched[0],/^今天黄仁勋的事情 20\d\d年\d{1,2}月 最新$/u,'with the year and month a search engine cannot guess');
  assert.match(prepared[0].reference,/英伟达公告/u);
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'你先网上查一查，再给我讲解一下苹果折叠屏和竞品的比较'});
  f.call('web_search',{query:'苹果折叠屏 竞品 对比'},'searching');
@@ -1796,6 +1844,15 @@ test('the board for everyone: a guest caller gets the lesson tool only where the
  assert.equal(closed.upstream.sent.find(e=>e.type==='session.update').session.tools.some(tool=>tool.name==='explain_on_board'),false);
  const open=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson:lessonFor('all'),unidentified:true});t.after(()=>open.service.dispose());
  assert.equal(open.upstream.sent.find(e=>e.type==='session.update').session.tools.some(tool=>tool.name==='explain_on_board'),true);
+});
+
+test('a call says whether its V is ever handed a lesson\'s script: where it is not, the board may open a page of pictures on the question alone',async t=>{
+ const lessonFor=audience=>({available:true,audience,prepare:async()=>({say:'好。'})});
+ const scripted=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson:lessonFor('all')});t.after(()=>scripted.service.dispose());
+ const guest=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson:lessonFor('owner'),unidentified:true});t.after(()=>guest.service.dispose());
+ // (The answer is the same one that decides whether the lesson tool is offered.)
+ for(const f of [scripted,guest])assert.equal(f.service.unscripted(f.reservation.voiceSessionId),!f.upstream.sent.find(e=>e.type==='session.update').session.tools.some(tool=>tool.name==='explain_on_board'));
+ assert.deepEqual([scripted.service.unscripted(scripted.reservation.voiceSessionId),guest.service.unscripted(guest.reservation.voiceSessionId),guest.service.unscripted('no-such-call')],[false,true,false]);
 });
 
 test('call 9427aac1: with the board, a finished background task is told as one lesson written from its result; without a script it is said as before',async()=>{
@@ -1849,6 +1906,21 @@ test('call 8a67bd27: a record Seeduplex refused is left out of the next call in 
  assert.doesNotMatch(JSON.stringify(opened),/一条群消息/);
 });
 
+test('GPT Live 1.1 is offered only with a login and media stack, and is told nothing about tool schemas',async t=>{
+ const wsModule={WebSocket:class{},WebSocketServer:class{on(){}handleUpgrade(){}close(){}}},gateway={request:async()=>({})};
+ const off=createDirectVoiceService({gateway,wsModule,apiKeys:{seeduplex:'k'}});t.after(()=>off.dispose?.());
+ assert.deepEqual(off.models().find(m=>m.id==='gpt-live-11'),{id:'gpt-live-11',label:'GPT Live 1.1',model:'gpt-live-1.1-codex',voice:'sol',voices:GPT_LIVE_VOICE_CHOICES,available:false,billing:'subscription',nativeTransport:'gateway-relay'});
+ const on=createDirectVoiceService({gateway,wsModule,apiKeys:{},gptLive:{resolveAuth:async()=>({token:'t',accountId:'a'}),loadMedia:async()=>({}),voice:'maple'}});t.after(()=>on.dispose?.());
+ const model=on.models().find(m=>m.id==='gpt-live-11');assert.equal(model.available,true);assert.equal(model.voice,'maple');
+ assert.equal(on.models().find(m=>m.id==='seeduplex').available,false);
+ assert.throws(()=>createDirectVoiceService({gateway,wsModule,gptLive:{resolveAuth:async()=>({}),loadMedia:async()=>({}),voice:'xiaohe'}}),/音色/u);
+ const text=directInstructions([{id:'web_search',description:'搜索'}],'[00:01:00] 用户: 之前聊过扫地机器人','gpt-live-11',{surface:'phone'});
+ assert.match(text,/^Delivery \(highest priority\): This is a live phone call[^\n]*Keep each turn short[^\n]*\n你是 V，/u);assert.match(text,/不说自己是 ChatGPT/u);assert.match(text,/电话接通时的上海时间：[^（]+（只表示接通那一刻/u);assert.match(text,/不提下面记录里的旧话题/u);assert.match(text,/之前聊过扫地机器人/u);
+ assert.doesNotMatch(text,/timeoutSeconds|show_content\(|可直接执行的原生工具目录/u);
+ // Who V is and how V thinks come from the shared persona; how to speak is this model's own, and short.
+ assert.match(text,/\nIdentity:\nYou are a self-evolving AI partner/u);assert.match(text,/\nAgency and judgment:/u);assert.doesNotMatch(text,/Pacing policy|Human presence policy|Conversation style:|我想一下/u);
+});
+
 test('a call says which way it ended: the voice service closing it, or the page going away', async t => {
  const f = await fixture(undefined, 'seeduplex'); t.after(() => f.service.dispose());
  f.event({type: 'session.closed', reason: 'max_duration'});
@@ -1898,7 +1970,7 @@ test('what a call was making when its connection was lost is finished where the 
   const f=await fixture(async()=>{throw Error('must not use Gateway');},'grok',{assets,mediaCli:{forCall:async()=>({execute:(command,signal)=>new Promise((resolve,reject)=>{finish=resolve;signal.addEventListener('abort',()=>{aborted=true;reject(signal.reason);});})})}});
   t.after(()=>f.service.dispose());
   const first=f.reservation.voiceSessionId;
-  f.call('exec',{command:"makaron edit --image-model gemini-2.1 '一只猫'",completionLine:'猫画好了。'},'make-cat');
+  f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare '一只猫'",completionLine:'猫画好了。'},'make-cat');
   for(let i=0;i<200&&!finish;i++)await delay(5);
   assert.equal(assets.page(first).busy,true);
   await f.service.close(first,why);
@@ -1922,6 +1994,84 @@ test('what a call was making when its connection was lost is finished where the 
  }
 });
 
+function fakeDirector(calls=[]){
+ return createImprovShow({run:async args=>{
+   calls.push(args);
+   if(args[0]==='start')return {id:'a123',phase:'waiting',playerPath:'/director/player.html#a123.'+'x'.repeat(43)};
+   if(args[0]==='direct')return {action:'send'};
+   return {phase:'ended'};
+ }});
+}
+
+test('improv tool joins a display call and steers its existing show without a gateway task',async t=>{
+ const calls=[],improv=fakeDirector(calls);
+ const f=await fixture(undefined,'grok',{improv});
+ t.after(()=>{improv.close();return f.service.dispose();});
+ assert(f.client.sent.find(v=>v.type==='ready').tools.includes('improv_live'));
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'给我们来场直播'})),false);
+ f.call('improv_live',{action:'start',shot:'橘猫推开便利店的门'},'start');
+ await delay(0);
+ const show=f.client.sent.find(v=>v.type==='improv.live');
+ assert.equal(show.action,'start');
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'街角跑来一只猫',item_id:'scene-2'});
+ f.call('improv_live',{action:'direct',shot:'转向街角'},'steer');
+ await delay(0);
+ assert.deepEqual(calls.filter(c=>c[0]==='direct').map(c=>c.at(-1)),['转向街角']);
+ assert.equal(f.invocations.some(v=>v?.tool==='improv_live'),false);
+ const ordinary=await fixture();
+ t.after(()=>ordinary.service.dispose());
+ assert(!ordinary.client.sent.find(v=>v.type==='ready').tools.includes('improv_live'));
+});
+
+test('empty optional live arguments from a realtime model mean not given',async t=>{
+ const calls=[],improv=fakeDirector(calls);
+ const f=await fixture(undefined,'grok',{improv});
+ t.after(()=>{improv.close();return f.service.dispose();});
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'开个直播'})),false);
+ f.call('improv_live',{action:'start',shot:'橘猫推开便利店的门',caption:'',openingImage:'',imagePosition:0},'start');
+ await delay(0);
+ assert.equal(f.client.sent.find(v=>v.type==='improv.live')?.action,'start');
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'一只小橘猫跳上柜台',item_id:'scene-2'});
+ f.call('improv_live',{action:'direct',shot:'小橘猫跳上柜台',caption:'小橘猫跳上柜台',openingImage:'',imagePosition:0},'steer');
+ await delay(0);
+ assert.deepEqual(calls.map(c=>c[0]),['start','direct']);
+});
+
+test('a transcript without a model tool call cannot start a show',async t=>{
+ const calls=[],improv=fakeDirector(calls);
+ const f=await fixture(undefined,'grok',{improv});
+ t.after(()=>{improv.close();return f.service.dispose();});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'帮我开个直播吧。',item_id:'first'});
+ await delay(3300);
+ assert.equal(calls.length,0);
+});
+
+test('a spoken invitation can open on the picture selected in this call',async t=>{
+ const {createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const assets=createAssetShelf({}), calls=[],improv=fakeDirector(calls);
+ const f=await fixture(undefined,'grok',{assets,improv});
+ t.after(()=>{improv.close();return f.service.dispose();});
+ const owner=f.reservation.voiceSessionId, image='https://cdn.example/lighthouse.png';
+ assets.add('different-call',{url:'https://cdn.example/other.png'});
+ const say=text=>f.event({type:'conversation.item.input_audio_transcription.completed',transcript:text,item_id:'fixture-input'});
+ const start=id=>f.call('improv_live',{action:'start',shot:'灯塔的光扫过港湾',openingImage:'current'},id);
+ say('请用这张海报，然后开始一场直播好吗？');
+ start('missing');
+ await delay(0);
+ assert(!f.client.sent.some(e=>e.type==='improv.live'));
+ const first=assets.add(owner,{url:image});
+ assets.add(owner,{url:'https://cdn.example/harbor.png'});
+ assets.pick(owner,first.id);
+ say('你可以用这张图开始一场直播吗？');
+ start('with-image');
+ await delay(0);
+ assert.equal(calls.find(c=>c[0]==='start')?.at(-1),image);
+ assert.equal(await assets.openingImage(owner,'a999'),'');
+ assert.equal(await assets.openingImage(owner,'https://cdn.example/unlisted.png'),'');
+ assets.pick(owner,'');
+ assert.equal(await assets.openingImage(owner,'current'),'https://cdn.example/harbor.png');
+});
+
 for(const model of ['grok','seeduplex'])test(model+' dispatches creation using the admitted Feishu scope and explains insufficient credits without opening checkout',async t=>{
   const scopes=[];
   const mediaCli={sessionAccounts:true,async forCall({scope,authorize}){
@@ -1933,7 +2083,7 @@ for(const model of ['grok','seeduplex'])test(model+' dispatches creation using t
   }};
   const f=await fixture(undefined,model,{mediaCli,sessionKey:'agent:makaron:feishu:group:oc_test',actorScoped:true,sessionBound:true});
   t.after(()=>f.service.dispose());
-  const args={command:"makaron edit --image-model gemini-2.1 'moon'"},id='session-credit';
+  const args={command:"makaron edit --image-model gpt-image-2.6-flare 'moon'"},id='session-credit';
   if(model==='grok')f.call('exec',args,id);
   else f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name:'exec',arguments:JSON.stringify(args)}]});
   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===id)));
@@ -1958,7 +2108,7 @@ test('first media request provisions through the admitted session before using t
   const key='agent:makaron:feishu:direct:ou_new';
   const f=await fixture(undefined,'grok',{sessionKey:key,sessionBound:true,actorScoped:true,mediaCli});
   t.after(()=>f.service.dispose());
-  f.call('exec',{command:"makaron edit --image-model gemini-2.1 'moon'"},'first');
+  f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'moon'"},'first');
   assert(await until(()=>f.invocations.some(x=>x.question)));
   const request=f.invocations.find(x=>x.question);
   assert.equal(request.sessionKey,key);assert.match(request.question,/只办理账号/);
@@ -1973,8 +2123,310 @@ test('a partial actor catalog cannot fall through to native Makaron exec',async 
   const f=await fixture(undefined,'grok',{sessionKey:'agent:makaron:feishu:group:oc_test',sessionBound:true,actorScoped:true,catalog:['exec'],
     mediaCli:{sessionAccounts:true,forCall:()=>assert.fail('no media grant')}});
   t.after(()=>f.service.dispose());
-  f.call('exec',{command:"makaron edit --image-model gemini-2.1 'moon'"},'denied');
+  f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'moon'"},'denied');
   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='denied')));
   assert.equal(f.invocations.length,0);
   assert.match(f.audit.find(e=>e.type==='tool.delivered').result.error,/未开放前台创作/);
+});
+
+test('a confirmation can open the exact picture the model selects from the call',async t=>{
+ const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+ const assets=createAssetShelf({standing:[SELF_IMAGE]}), calls=[],improv=fakeDirector(calls);
+ const f=await fixture(undefined,'grok',{assets,improv});
+ t.after(()=>{improv.close();return f.service.dispose();});
+ const owner=f.reservation.voiceSessionId;
+ const portrait=assets.add(owner,{url:'https://cdn.example/portrait.jpg',name:'巴黎巧克力店的小老板',from:'v'});
+ const street=assets.add(owner,{url:'https://cdn.example/street.jpg',name:'巴黎巧克力店门口'});
+ assets.visible(owner,[portrait.id,street.id]);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'是的。',item_id:'confirmed'});
+ f.call('improv_live',{action:'start',shot:'开门营业',openingImage:portrait.id},'start');
+ await delay(0);
+ assert.deepEqual(calls.filter(c=>c[0]==='start').map(c=>c.at(-1)),['https://cdn.example/portrait.jpg']);
+});
+test('Doubao speaks in the voice the caller chose on the page; a dial without one, and a speaker, keep the default',async t=>{
+ const output=f=>f.upstream.sent.find(e=>e.type==='session.create').session.audio.output.voice;
+ const plain=await fixture(undefined,'seeduplex');t.after(()=>plain.service.dispose());
+ assert.deepEqual(plain.service.models().find(m=>m.id==='seeduplex').voices,SEEDUPLEX_VOICE_CHOICES);
+ assert.equal(plain.reservation.voice,'xiaohe');assert.equal(output(plain),SEEDUPLEX_VOICES.xiaohe);
+ const chosen=await fixture(undefined,'seeduplex',{voice:'taozi'});t.after(()=>chosen.service.dispose());
+ assert.equal(chosen.reservation.voice,'taozi');assert.equal(output(chosen),SEEDUPLEX_VOICES.taozi);
+ assert(chosen.audit.some(e=>e.type==='call.created'&&e.voice==='taozi'));
+ // A device record may name another model's voice: Doubao never used it, and a speaker still does not.
+ const device=await fixture(undefined,'seeduplex',{voice:'eve',surface:'speaker'});t.after(()=>device.service.dispose());
+ assert.equal(device.reservation.voice,'xiaohe');assert.equal(output(device),SEEDUPLEX_VOICES.xiaohe);
+ // Not on the page's list: refused before a session exists (upstream it would open and stay silent).
+ await assert.rejects(plain.service.reserve({model:'seeduplex',sessionKey:'agent:makaron:explicit:personal-fixture',voice:'sol'}),/豆包音色/u);
+});
+
+test('the cached waiting line is in the default voice: a call in another Doubao voice waits quietly',async t=>{
+ const {TOOL_PROGRESS_LINES}=await import('./tool-start-audio.mjs');
+ const PROGRESS=TOOL_PROGRESS_LINES.map((text,i)=>({text,pcm:Buffer.alloc(240,i+1),source:'cached-native-tool-progress',sha256:'fixture-'+i}));
+ for(const [voice,spoken] of [[undefined,true],['vv',false]]){
+  let finish;
+  const f=await fixture(()=>new Promise(resolve=>{finish=resolve;}),'seeduplex',{toolProgressClips:PROGRESS,voice});
+  t.after(()=>f.service.dispose());
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'mem',name:'memory_search',arguments:JSON.stringify({query:'项目'})}]});
+  for(let i=0;i<100&&!finish;i++)await delay(2);
+  assert.equal(f.service.progressNotice(f.reservation.voiceSessionId,0),spoken);
+  assert.equal(f.client.sent.some(e=>e.type==='audio'&&e.source==='cached-native-tool-progress'),spoken);
+  finish({ok:true,output:{answer:'V Voice'}});
+ }
+});
+
+test('the owner entry hands the media runner an owner scope; other sessions keep their own binding',async t=>{
+ const scopes=[];
+ const media={sessionAccounts:true,forCall:async({scope})=>{scopes.push(scope);return {execute:async()=>({content:[{type:'text',text:'ok'}]})};}};
+ for(const ownerMedia of [true,false]){
+  const f=await fixture(async()=>{throw Error('must not use Gateway');},'grok',{mediaCli:media,ownerMedia,sessionKey:'agent:makaron:feishu:group:oc_room'});t.after(()=>f.service.dispose());
+  f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'x'"},'media-'+ownerMedia);
+  await until(()=>scopes.length===(ownerMedia?1:2));
+ }
+ assert.deepEqual(scopes,[{chat:'oc_room',owner:true},{chat:'oc_room'}]);
+});
+
+// Call efecdf3d (11-25): "把这个视频发到我跟艾瑞特和你的那个群" went to send_task_updates; its bare refusal
+// read as "ask to confirm", and after "是的，去发吧" V said it was sending with nothing started.
+test('a send this call cannot forward points to delegate_to_v instead of a bare refusal or a silent accept',async t=>{
+ const sends=[];
+ const f=await fixture(async(args,method)=>{if(method==='send'){sends.push(args);return {messageId:'om-'+sends.length};}return {ok:true};},'grok',{sessionKey:'agent:makaron:feishu:group:oc_room'});
+ t.after(()=>f.service.dispose());
+ const output=id=>JSON.parse(f.upstream.sent.find(x=>x.item?.call_id===id).item.output);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'你这样吧，然后把这个视频发到我跟艾瑞特和你的那个群里面吧？'});
+ f.call('send_task_updates',{},'elsewhere');await delay(5);
+ const refused=output('elsewhere');
+ assert.match(refused.error,/尚未要求/);assert.match(refused.error,/delegate_to_v/);assert.match(refused.error,/不要再问一遍确认/);
+ // The call's own group, but nothing in the background to forward: no silent "accepted".
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把这个视频发到群里吧'});
+ f.call('send_task_updates',{},'bound');await delay(5);
+ const nothing=output('bound');
+ assert.equal(nothing.sent,false);assert.equal(nothing.taskRunning,false);assert.match(nothing.instruction,/delegate_to_v/);assert.equal(sends.length,0);
+ // With a backend task it still subscribes as before, without the hand-off instruction.
+ f.call('delegate_to_v',{question:'调研后发群'},'job');for(let n=0;n<100&&!f.audit.some(e=>e.type==='backend.started');n++)await delay(2);
+ f.call('send_task_updates',{},'with-task');await delay(5);
+ const subscribed=output('with-task');
+ assert.equal(subscribed.accepted,true);assert.equal(subscribed.instruction,undefined);
+ f.completeBackend('完成');await delay(50);
+});
+
+// Someone in the room speaks while V's speech still plays on the phone (the voice model generated it
+// well ahead of playback and believes V has finished). With a floor judge, its answer waits for the
+// judgement: not said to V and it is dropped and the speech plays on; said to V, or no judgement in
+// time, and it replaces the speech as before.
+async function speechOverPlayback(t,floorJudge,{judgeMs=2000,tool=false,playing=true}={}){
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼，声音碰到鱼会弹回来。'})};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,floorJudge,speechYield:{decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs}});t.after(()=>f.service.dispose());
+ const seconds=n=>Buffer.alloc(48000*n).toString('base64');
+ // The lesson: asked for, written, and read out by V (generated far faster than it plays).
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text))));
+ f.event({type:'response.output_audio.started',response_id:'lesson',tts_type:'chat_tts_text'});f.event({type:'response.output_audio.delta',response_id:'lesson',delta:seconds(6)});
+ f.event({type:'response.done',response:{id:'lesson',status:'completed'}});
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:playing})),false);
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'我也要我也要'});
+ f.event({type:'response.created',response:{id:'reply'}});
+ if(tool){f.event({type:'response.function_call_arguments.done',items:[{call_id:'side-call',name:'web_search',arguments:JSON.stringify({query:'我也要'})}]});}
+ else{
+  f.event({type:'response.output_text.delta',response_id:'reply',delta:'好呀，一起听。'});
+  f.event({type:'response.output_audio.started',response_id:'reply'});f.event({type:'response.output_audio.delta',response_id:'reply',delta:seconds(1)});
+ }
+ const audio=()=>f.client.sent.filter(e=>e.type==='audio');
+ return {f,audio,cleared:()=>f.client.sent.some(e=>e.type==='audio.clear'),released:()=>f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.preservedResponseId==='lesson')};
+}
+test('speech over V judged not said to V: the answer is dropped and the speech plays on',async t=>{
+ const asked=[];
+ const {f,audio,cleared,released}=await speechOverPlayback(t,async input=>{asked.push(input);return {toV:false,ms:3};});
+ await delay(20);
+ assert.equal(asked.length,1);assert.equal(asked[0].heard,'我也要我也要');assert.match(asked[0].said+asked[0].ahead,/海豚/u);
+ assert.equal(cleared(),false,'the speech is not cut');assert.equal(released(),true,'the phone plays on');
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson'],'the answer never reaches the phone');
+ assert(!f.client.sent.some(e=>e.type==='transcript'&&e.role==='assistant'&&/一起听/u.test(e.text)));
+ // More of the same answer, after the judgement: dropped too.
+ f.event({type:'response.output_audio.delta',response_id:'reply',delta:Buffer.alloc(960).toString('base64')});
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson']);
+ assert(f.audit.some(e=>e.type==='floor.judged'&&e.toV===false&&e.responseId==='lesson'&&e.outcome==='dropped'&&e.heard==='我也要我也要'));
+ assert(f.audit.some(e=>e.type==='floor.dropped'&&e.kind==='audio'));
+ // The page is told which line was not for V.
+ assert(f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.reason==='not-addressed'&&e.text==='我也要我也要'));
+ // Someone speaks again over the lesson: what is left of the dropped answer stays dropped either way.
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'response.output_audio.delta',response_id:'reply',delta:Buffer.alloc(960).toString('base64')});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'你为什么这样讲'});
+ await delay(20);
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson']);
+ // The judge is told of the lesson, not of the dropped answer's words (11/25: they stood in for it),
+ // and before it of the request and of the line passed over, not of that line alone.
+ assert.equal(asked.length,2);assert.match(asked[1].said+asked[1].ahead,/海豚/u);assert.doesNotMatch(asked[1].said+asked[1].ahead,/一起听/u);
+ assert.deepEqual(asked[0].recent.map(turn=>turn.text),['讲讲海豚怎么找鱼']);
+ assert.deepEqual(asked[1].recent.map(turn=>turn.text),['讲讲海豚怎么找鱼','我也要我也要']);
+ // Once the speech has played out, the model is heard again.
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+ f.event({type:'response.created',response:{id:'later'}});f.event({type:'response.output_audio.started',response_id:'later'});
+ f.event({type:'response.output_audio.delta',response_id:'later',delta:Buffer.alloc(960).toString('base64')});
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson','later']);
+});
+test('speech over V judged said to V: the speech stops at once and the answer follows',async t=>{
+ let answer;const judged=new Promise(resolve=>answer=resolve);
+ const {f,audio,cleared,released}=await speechOverPlayback(t,()=>judged);
+ await delay(10);
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson'],'nothing of the answer before the judgement');assert.equal(cleared(),false);
+ answer({toV:true,ms:400});await delay(10);
+ assert.equal(f.client.sent.find(e=>e.type==='audio.clear')?.reason,'addressed','stopped by the judgement, not by the answer');
+ assert.equal(f.client.sent.find(e=>e.type==='audio.clear')?.retiredResponseId,'lesson');
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson','reply']);assert.equal(cleared(),true);assert.equal(released(),false);
+ // More of the speech still on its way from upstream is not played again.
+ f.event({type:'response.output_audio.delta',response_id:'lesson',delta:Buffer.alloc(960).toString('base64')});
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson','reply']);
+ assert(f.client.sent.some(e=>e.type==='transcript'&&e.role==='assistant'&&/一起听/u.test(e.text)));
+ assert(f.audit.some(e=>e.type==='floor.judged'&&e.outcome==='cut'&&e.toV===true&&e.ms===400));
+});
+for(const [name,judge] of [
+ ['a judge that does not answer in time',()=>new Promise(()=>{})],
+ ['a judge that fails',async()=>{throw Error('judge down');}],
+ ['a judge with no clear answer',async()=>({toV:null,ms:1500})],
+])test(name+' leaves the voice model\'s answer to go through',async t=>{
+ const {f,audio,cleared}=await speechOverPlayback(t,judge,{judgeMs:30});
+ await delay(80);
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson','reply']);assert.equal(cleared(),true);
+ assert(!f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.reason));
+});
+test('a tool call answering speech not said to V is answered as ignored, never run',async t=>{
+ const {f}=await speechOverPlayback(t,async()=>({toV:false,ms:3}),{tool:true});
+ await delay(20);
+ assert(!f.client.sent.some(e=>e.type==='tool.call'&&e.name==='web_search'),'nothing is started for it');
+ assert(!f.invocations.some(args=>args?.name==='web_search'));
+ const answered=f.upstream.sent.filter(e=>JSON.stringify(e).includes('side-call'));
+ assert(answered.some(e=>JSON.stringify(e).includes('ignored')),'the model gets its answer');
+});
+test('with nothing still playing there is nothing to judge',async t=>{
+ let asked=0;
+ const {audio,cleared}=await speechOverPlayback(t,async()=>{asked++;return {toV:false};},{playing:false});
+ await delay(10);
+ assert.equal(asked,0);assert.deepEqual(audio().map(e=>e.responseId),['lesson','reply']);assert.equal(cleared(),true);
+});
+test('speech the model says itself is left to the model, as before',async t=>{
+ let asked=0;
+ const f=await fixture(undefined,'seeduplex',{floorJudge:async()=>{asked++;return {toV:false};}});t.after(()=>f.service.dispose());
+ f.event({type:'response.created',response:{id:'answer'}});
+ f.event({type:'response.output_audio.started',response_id:'answer',tts_type:'default'});f.event({type:'response.output_audio.delta',response_id:'answer',delta:Buffer.alloc(48000*6).toString('base64')});
+ f.event({type:'response.done',response:{id:'answer',status:'completed'}});
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'我也要我也要'});
+ f.event({type:'response.created',response:{id:'reply'}});f.event({type:'response.output_audio.started',response_id:'reply',tts_type:'default'});
+ f.event({type:'response.output_audio.delta',response_id:'reply',delta:Buffer.alloc(960).toString('base64')});
+ await delay(10);
+ assert.equal(asked,0);assert.deepEqual(f.client.sent.filter(e=>e.type==='audio').map(e=>e.responseId),['answer','reply']);
+});
+test('V\'s own voice heard back over a lesson is not judged, and nothing the model does for it plays',async t=>{
+ let asked=0;
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼，声音碰到鱼会弹回来。'})};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,floorJudge:async()=>{asked++;return {toV:true};}});t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text))));
+ f.event({type:'response.output_audio.started',response_id:'lesson',tts_type:'chat_tts_text'});f.event({type:'response.output_audio.delta',response_id:'lesson',delta:Buffer.alloc(48000*6).toString('base64')});
+ f.event({type:'response.done',response:{id:'lesson',status:'completed'}});
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'弹回来'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'echo-call',name:'web_search',arguments:JSON.stringify({query:'海豚'})}]});
+ await delay(20);
+ assert.equal(asked,0);assert(!f.client.sent.some(e=>e.type==='audio.clear'));
+ assert(!f.client.sent.some(e=>e.type==='tool.call'&&e.name==='web_search'));
+ assert(f.upstream.sent.some(e=>JSON.stringify(e).includes('echo-call')&&JSON.stringify(e).includes('ignored')),'answered as ignored at once, not left to go through later');
+});
+
+test('Seeduplex exposes revisable input captions without persisting or admitting a partial turn', async t => {
+  const audit = [], f = await fixture(undefined, 'seeduplex', {audit: event => audit.push(event)});
+  t.after(() => f.service.dispose());
+  const input = (suffix, item_id, fields = {}) => f.event({type:'conversation.item.input_audio_transcription.' + suffix, item_id, ...fields});
+  input('started', 'a'); input('delta', 'a', {delta:'月香'}); input('delta', 'a', {delta:'月相'});
+  input('started', 'b'); input('delta', 'a', {delta:'过期'}); input('delta', 'b', {delta:'上弦'});
+  input('failed', 'a'); input('completed', 'b', {text:'上弦月'});
+  input('delta', 'b', {delta:'已定稿'}); input('started', 'c'); input('delta', 'c', {delta:'待确认'}); input('failed', 'c');
+  assert.deepEqual(f.client.sent.filter(e => e.type === 'input.caption').map(e => e.text), ['月香','月相','','上弦','','待确认','']);
+  assert.deepEqual(audit.filter(e => e.type === 'transcript' && e.role === 'user').map(e => e.text), ['上弦月']);
+});
+
+test('a second goodbye and a change of mind race safely with the TV playback receipt', async t => {
+ for (const stays of [true, false]) {
+  let decide;
+  const endingJudge = () => new Promise(resolve => { decide = resolve; });
+  const f = await fixture(undefined, 'seeduplex', {endingJudge});
+  t.after(() => f.service.dispose());
+  await nativeEnd(f);
+  nativeFarewellAudio(f, 'bye');
+  assert(await until(() => f.client.sent.some(e => e.type === 'end.after-playback')));
+  f.event({type:'conversation.item.input_audio_transcription.completed', transcript:stays ? '拜拜。拜拜。' : '等一下，我还有问题。'});
+  assert(await until(() => decide));
+  f.client.emit('message', Buffer.from(JSON.stringify({type:'playback.drained', callId:'native-end'})), false);
+  assert.equal(f.client.readyState, 1);
+  decide({stays:stays ? 1 : 0});
+  if (stays) assert(await until(() => f.audit.some(e => e.type === 'call.closed' && e.why === 'end-played')));
+  else {
+   assert(await until(() => f.client.sent.some(e => e.type === 'end.cancelled')));
+   assert.equal(f.client.readyState, 1);
+  }
+ }
+});
+
+// What the caller types is their turn whatever model speaks (capabilities.mjs, typedInput).
+test('a typed message reaches a speech-only model as the caller\'s own speech, captioned once with the typed words',async t=>{
+ const said=[];
+ const f=await fixture(undefined,'seeduplex',{typedSpeech:async(text,{speaker})=>{said.push({text,speaker});return Buffer.alloc(1280,1);}});t.after(()=>f.service.dispose());
+ const typed='查一下 https://example.test/fixture 这个链接';
+ const giving=f.service.steer(f.reservation.voiceSessionId,{mode:'steer',text:typed});
+ // (The empty turn before it: Doubao reads history added mid-call from the turn after next.)
+ for(let i=0;i<100&&!f.upstream.sent.some(e=>e.type==='input_audio_buffer.commit');i++)await delay(2);
+ f.event({type:'input_audio_buffer.committed'});f.event({type:'response.done'});
+ const result=await giving;
+ assert.deepEqual(result,{ok:true,forwardedToVoice:true,queued:false});
+ assert.equal(said.length,1);assert.equal(said[0].text,typed);assert.notEqual(said[0].speaker,SEEDUPLEX_VOICES.xiaohe,'never in V\'s own voice');
+ const sent=f.upstream.sent,commit=sent.findLastIndex(e=>e.type==='input_audio_buffer.commit');
+ assert.equal(sent.filter(e=>e.type==='input_audio_buffer.commit').length,2);
+ assert(sent.slice(0,sent.findIndex(e=>e.type==='input_audio_buffer.commit')).some(e=>e.type==='conversation.item.create'&&e.items?.[0]?.content?.[0]?.text?.endsWith(typed)),'its exact words come before the empty turn');
+ assert(sent.slice(0,commit).some(e=>e.type==='input_audio_buffer.append'));
+ assert(!sent.some(e=>e.type==='response.create'));
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'查一下 HTTPS example 点 test'});
+ assert.deepEqual(f.client.sent.filter(e=>e.type==='transcript'&&e.role==='user').map(e=>e.text),[typed]);
+ assert(f.audit.some(e=>e.type==='typed.speech'&&e.sent===true&&e.whole===true&&e.chars===typed.length));
+});
+
+test('a typed message that cannot be said is reported to the caller, not silently dropped',async t=>{
+ const f=await fixture(undefined,'seeduplex',{typedSpeech:async()=>{throw Error('fixture refusal');}});t.after(()=>f.service.dispose());
+ const giving=f.service.steer(f.reservation.voiceSessionId,{mode:'steer',text:'你好'});
+ for(let i=0;i<100&&!f.upstream.sent.some(e=>e.type==='input_audio_buffer.commit');i++)await delay(2);
+ f.event({type:'input_audio_buffer.committed'});f.event({type:'response.done'});
+ const result=await giving;
+ assert.equal(result.ok,false);assert.match(result.error,/没有送到 V/u);
+ assert(!f.upstream.sent.some(e=>e.type==='input_audio_buffer.append'));assert(f.audit.some(e=>e.type==='typed.speech-failed'));
+ const off=await fixture(undefined,'seeduplex',{typedSpeech:null});t.after(()=>off.service.dispose());
+ assert.equal((await off.service.steer(off.reservation.voiceSessionId,{mode:'steer',text:'你好'})).ok,false);
+ assert(!off.client.sent.some(e=>e.type==='transcript'&&e.role==='user'),'nothing is shown as sent when it was not');
+});
+
+test('a question typed right after adding a picture reaches V after what is in the picture does',async t=>{
+ const {createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const assets=createAssetShelf({see:async()=>{await delay(60);return {name:'形状图',see:'左边蓝色方块，右边红色圆',parts:[]};}});
+ const f=await fixture(undefined,'grok',{assets});t.after(()=>f.service.dispose());
+ assets.add(f.reservation.voiceSessionId,{url:'https://cdn.example/fixture-upload.png',name:'我上传的参考图',source:'upload'});
+ const typed='我发的图里有什么？';
+ await f.service.steer(f.reservation.voiceSessionId,{mode:'steer',text:typed});
+ const sent=f.upstream.sent.map(e=>JSON.stringify(e));
+ const seen=sent.findIndex(e=>e.includes('左边蓝色方块')),asked=sent.findIndex(e=>e.includes(typed));
+ assert(seen>=0,'what the picture shows reached V');assert(asked>seen,'and before the question about it');
+ assert.deepEqual(f.client.sent.filter(e=>e.type==='transcript'&&e.role==='user').map(e=>e.text),[typed]);
+});
+
+test('a picture a lesson draws is made with the call\'s image model',async t=>{
+ const {createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const assets=createAssetShelf({}),commands=[];
+ const f=await fixture(async()=>{throw Error('must not use Gateway');},'grok',{assets,mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:true,content:[{type:'text',text:'fixture: not made'}]};}})}});
+ t.after(()=>f.service.dispose());
+ assets.make(f.reservation.voiceSessionId,{prompt:'一只在雪地里的小狐狸',caption:'小狐狸',aspect:'4:3'});
+ for(let i=0;i<100&&!commands.length;i++)await delay(5);
+ assert.equal(commands.length,1);assert.match(commands[0],/^makaron edit --image-model gpt-image-2\.6-flare --aspect 4:3 '一只在雪地里的小狐狸'$/u);
 });

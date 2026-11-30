@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {build} from 'esbuild';
 import {GrokVoiceBridge} from '../realtime-direct-tools/grok-provider.mjs';
-import {createRelayAudio,PcmPlaybackQueue,relayWorkletSource,NativeSpeechPause,observeAudioMeters} from './relay-audio.mjs';
+import {createRelayAudio,PcmPlaybackQueue,relayWorkletSource,NativeSpeechPause,observeAudioMeters,DUCK_GAIN} from './relay-audio.mjs';
 
 function queue(rate=48000,ms=120){return new PcmPlaybackQueue(rate,ms)}
 test('visual meters read actual nodes, publish silence when suspended and detach only their taps',t=>{
@@ -103,6 +103,47 @@ async function fixture(t,provider,deferReady=false,options={}){
 }
 test('actual serialized worklet receives only the selected Grok buffer; Xiaohe stays at 120ms',async t=>{
  const f=await fixture(t,'grok');assert.equal(f.relay.stats.startBufferMs,400);assert.equal(f.speaker.processor.queue.prefill,19200);
+});
+test('a voice that arrives at the speed it plays starts with a wider window, which grows when the queue runs dry mid-reply',async t=>{
+ const f=await fixture(t,'gpt-live-11');assert.equal(f.relay.stats.startBufferMs,320);
+ const q=f.speaker.processor.queue;assert.equal(q.prefill,15360);assert.equal(q.maxPrefill,32640);
+ // Run dry in the middle of a reply: the next start waits for more.
+ const dry=new PcmPlaybackQueue(48000,320,undefined,{growMs:120,maxMs:680});
+ dry.push(pcm(24000));for(let i=0;i<2000&&dry.underflows===0;i++)render(dry,128);
+ assert.equal(dry.underflows,1);assert.equal(dry.prefill,Math.ceil(48000*.44));
+ for(let n=0;n<8;n++){dry.push(pcm(24000));for(let i=0;i<2000&&dry.underflows===n+1;i++)render(dry,128);}
+ assert.equal(dry.prefill,dry.maxPrefill,'never beyond the ceiling');
+ // The end of a finished reply is not the network: nothing grows; nor does anything for the other voices.
+ const done=new PcmPlaybackQueue(48000,320,undefined,{growMs:120,maxMs:680});done.push(pcm(24000));done.end();for(let i=0;i<2000;i++)render(done,128);
+ assert.equal(done.prefill,15360);assert.equal(done.underflows,0);
+ const plain=queue();plain.push(pcm(24000));for(let i=0;i<2000;i++)render(plain,128);assert.equal(plain.underflows,1);assert.equal(plain.prefill,5760);
+});
+test('a voice that falls behind has its own pauses held a little longer; a word is never broken for it',async t=>{
+ const slow=()=>new PcmPlaybackQueue(48000,320,undefined,{growMs:120,maxMs:680});
+ const speech=ms=>pcm(24*ms),quiet=ms=>pcm(24*ms,0);
+ const play=(q,ms)=>{let heard=0;for(let i=0;i<ms*48/128;i++)heard+=render(q,128).some(Boolean)?128:0;return heard;};
+ // A sentence, a pause, and the next sentence not here yet: the pause is held, nothing runs dry.
+ const q=slow();q.push(speech(400));q.push(quiet(300));play(q,320+400+100);
+ assert.equal(q.stretched,0,'120 ms of the pause play first');assert.equal(q.underflows,0);
+ play(q,40);const left=q.frames;assert.ok(left>=24*170&&left<=24*180,`left ${left/24} ms`);play(q,200);assert.equal(q.frames,left,'then nothing is taken while the next sentence is awaited');assert.ok(q.stretched>=48*210);
+ // The next sentence arrives and fills the window: the rest of the pause plays, then the sentence.
+ q.push(speech(400));play(q,700);assert.equal(q.frames,0);assert.equal(q.underflows,1);assert.ok(q.stretched<=48*230,`held ${q.stretched/48} ms`);
+ // One pause is held half a second at most.
+ const long=slow();long.push(speech(400));long.push(quiet(300));play(long,320+400+130+800);assert.equal(long.frames,0);assert.equal(long.stretched,24000+128-24000%128);
+ // The short quiet inside a word (a stop consonant) is played straight through.
+ const word=slow();word.push(speech(400));word.push(quiet(70));word.push(speech(100));play(word,320+400+70+100+50);assert.equal(word.stretched,0);assert.equal(word.frames,0);
+ // With its window full, a pause still puts a little by for a long stretch without one: 200 ms at most.
+ const by=slow();by.push(speech(400));by.push(quiet(300));by.push(speech(450));play(by,320+400+300+450+300);assert.equal(by.frames,0);assert.ok(by.stretched>=9600&&by.stretched<9600+128,`held ${by.stretched/48} ms`);
+ // Enough waiting, or a reply that is complete: nothing to wait for.
+ const full=slow();full.push(speech(400));full.push(quiet(300));full.push(speech(900));play(full,320+400+300+300);assert.equal(full.stretched,0);
+ const done=slow();done.push(speech(400));done.push(quiet(300));done.end();play(done,900);assert.equal(done.stretched,0);assert.equal(done.frames,0);
+ // The other voices arrive ahead of time and are left alone.
+ const plain=queue(48000,320);plain.push(speech(400));plain.push(quiet(300));play(plain,1200);assert.equal(plain.stretched,0);assert.equal(plain.frames,0);
+ // The copy that runs in the audio thread is this class's own source and reports what it held.
+ assert.doesNotMatch(relayWorkletSource(),/QUIET_SAMPLE|HOLD_MAX_MS/);
+ const f=await fixture(t,'gpt-live-11');const bytes=a=>Buffer.from(a.buffer).toString('base64');
+ f.event({type:'audio',sequence:1,sampleRate:24000,audio:bytes(speech(400))});f.event({type:'audio',sequence:2,sampleRate:24000,audio:bytes(quiet(300))});
+ f.pump(48*1100);assert.ok(f.speaker.processor.queue.stretched>0);assert.ok(f.relay.stats.stretchedMs>0,`stats ${JSON.stringify(f.relay.stats.stretchedMs)}`);
 });
 test('real Grok bridge audio identity matches its completion and releases the held greeting',async t=>{
  const f=await fixture(t,'grok');let sequence=0;
@@ -487,4 +528,41 @@ test('a congested uplink sheds microphone frames and only a stuck one ends the c
  sock.bufferedAmount=30000;frame();assert.equal(f.relay.stats.droppedInputFrames,3);
  sock.bufferedAmount=1000;frame();assert.equal(f.relay.stats.droppedInputFrames,3);assert.deepEqual(f.errors,[]);
  sock.bufferedAmount=96001;frame();clock+=31000;frame();assert.deepEqual(f.errors,['音频上传积压，请重新拨号']);assert(f.events.some(e=>e.type==='upload.backpressure'));
+});
+
+test('one TV hardware batch reaches the relay in order without waiting for another packet',async t=>{
+ let receive;const f=await fixture(t,'seeduplex',false,{stream:{getAudioTracks:()=>[]},subscribePcm:fn=>{receive=fn;}});
+ for(let i=1;i<=3;i++)receive(new Int16Array(480).fill(i).buffer,i===3);
+ const sent=f.sent.filter(frame=>frame instanceof ArrayBuffer);assert.equal(sent.length,1);
+ const pcm=new Int16Array(sent[0]);assert.equal(pcm.length,1440);
+ for(let i=0;i<3;i++)assert(pcm.subarray(i*480,(i+1)*480).every(v=>v===i+1));
+ f.relay.dispose();
+});
+
+test('when the service asks for it, speech over V softens V instead of stopping it, and comes back when V goes on',async t=>{
+ const f=await fixture(t,'seeduplex',false,{reservation:{nativeDuplex:true,nativeSpeechYield:'duck'}});
+ f.event({type:'audio',responseId:'lesson',sequence:1,sampleRate:24000,audio:Buffer.from(pcm(48000,8192).buffer).toString('base64')});
+ assert(f.pump(9600).some(x=>x===.25),'full volume before anyone speaks');
+ const mic=f.nodes.find(n=>n.name==='v-direct-mic');
+ for(let i=0;i<7;i++)mic.port.onmessage({data:voiceFrame()});
+ f.event({type:'input.speech.started'});
+ assert.equal(f.relay.stats.nativePauses,1);assert(f.events.some(e=>e.type==='playback.duplex-paused'&&e.mode==='duck'));
+ const before=f.speaker.processor.queue.frames,ducked=f.pump(9600);
+ assert(f.speaker.processor.queue.frames<before,'the speech keeps playing');
+ assert(Math.abs(ducked.at(-1)-.25*DUCK_GAIN)<1e-3,'at a quarter of its volume');assert(ducked.every(x=>x>0),'never silent, never a click');
+ f.event({type:'input.speech.stopped',recognized:true});
+ f.event({type:'input.speech.ignored',preservedResponseId:'lesson'});
+ const after=f.pump(9600);assert(Math.abs(after.at(-1)-.25)<1e-3,'back to full volume');
+ assert.equal(f.relay.stats.clears,0);
+ // V does answer: the answer replaces the speech, at full volume.
+ for(let i=0;i<7;i++)mic.port.onmessage({data:voiceFrame()});
+ f.event({type:'input.speech.started'});f.event({type:'input.speech.stopped',recognized:true});
+ f.event({type:'audio',responseId:'answer',sequence:2,sampleRate:24000,audio:Buffer.from(pcm(4800,-8192).buffer).toString('base64')});
+ const answer=f.pump(9600).filter(x=>x!==0);assert.equal(f.relay.stats.clears,1);assert(answer.length>0&&answer.every(x=>x<0));assert(Math.abs(answer.at(-1)+.25)<1e-3);
+});
+test('without the service asking, speech over V still pauses it (iOS and older pages unchanged)',async t=>{
+ const f=await fixture(t,'seeduplex',false,{reservation:{nativeDuplex:true}});
+ f.event({type:'audio',responseId:'lesson',sequence:1,sampleRate:24000,audio:Buffer.from(pcm(24000,8192).buffer).toString('base64')});
+ const mic=f.nodes.find(n=>n.name==='v-direct-mic');for(let i=0;i<7;i++)mic.port.onmessage({data:voiceFrame()});
+ assert(f.events.some(e=>e.type==='playback.duplex-paused'&&e.mode==='pause'));assert(f.pump(4800).every(x=>x===0));
 });

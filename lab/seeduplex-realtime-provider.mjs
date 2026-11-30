@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
+import { TOOL_RESULT_MAX_BYTES } from "./realtime-direct-tools/search-result.mjs";
 
 export const SEEDUPLEX_MODEL = "1.2.6.1";
 export const SEEDUPLEX_UPSTREAM =
@@ -7,7 +8,29 @@ export const SEEDUPLEX_RESOURCE_ID = "volc.speech.dialog";
 export const SEEDUPLEX_VOICES = Object.freeze({
   xiaohe: "zh_female_xiaohe_uranus_bigtts",
   companion: "zh_female_jiaochuannv_uranus_bigtts",
+  vv: "zh_female_vv_uranus_bigtts",
+  taozi: "zh_female_tianmeitaozi_uranus_bigtts",
+  linjia: "zh_female_linjianvhai_uranus_bigtts",
+  shunv: "zh_female_wenroushunv_uranus_bigtts",
+  yunzhou: "zh_male_m191_uranus_bigtts",
 });
+export const SEEDUPLEX_VOICE = "xiaohe";
+// The voices a caller may choose on the call page, in the order shown. Each one answered a short
+// real call on this model before it was listed (11/23). A speaker this model does not know is not
+// refused upstream: the session opens, the model answers in text, and no audio ever arrives (a
+// silent call). So a caller's choice is checked against this list and nothing else is sent.
+export const SEEDUPLEX_VOICE_CHOICES = Object.freeze([
+  ["xiaohe", "小何 · 甜美活泼"],
+  ["vv", "Vivi · 活泼灵动"],
+  ["taozi", "桃子 · 甜美"],
+  ["linjia", "邻家女孩 · 亲切"],
+  ["shunv", "淑女 · 温柔"],
+  ["yunzhou", "云舟 · 沉稳男声"],
+].map(([id, label]) => Object.freeze({ id, label })));
+export function seeduplexVoice(voice = SEEDUPLEX_VOICE) {
+  if (!SEEDUPLEX_VOICE_CHOICES.some(choice => choice.id === voice)) throw new Error("不支持这个豆包音色");
+  return voice;
+}
 
 const INPUT_FRAME_BYTES = 640;
 // Input held back by a stalled uplink (the phone's TCP connection over a lossy route) arrives
@@ -21,7 +44,7 @@ const PLAYBACK_ECHO_REPLY_MS = 4_000;
 // A fifth of a second of audio waiting to be sent is a backlog.
 const INPUT_BACKLOG_BYTES = 16_000 * 2 / 5;
 const MAX_TOOL_CALLS = 100;
-const MAX_TOOL_RESULT_BYTES = 32_000;
+const MAX_TOOL_RESULT_BYTES = TOOL_RESULT_MAX_BYTES;
 const MAX_CONSULT_RESULT_CHARS = 8_000;
 const MAX_UPSTREAM_MESSAGE_BYTES = 1_048_576;
 
@@ -290,6 +313,10 @@ export class SeeduplexRealtimeVoiceBridge {
     this.seenEvents = new Map();
     this.pendingToolCalls = new Map();
     this.backgroundTools = new Map();
+    // Typed messages committed as speech whose recognised words are still to come (sendTypedSpeech).
+    this.typedTurns = 0;
+    this.typedTranscript = false;
+    this.typedFlush = null;
     this.toolNoticeUsed = false;
     this.completedResponses = new Set();
     this.connectPromise = null;
@@ -496,8 +523,15 @@ export class SeeduplexRealtimeVoiceBridge {
     this.request.onDiagnostic?.({...value,sessionAgeMs:Date.now()-this.startedAt});
   }
 
+  #clearInputCaption() {
+    this.captionItem = null;
+    if (this.hasInputCaption) this.request.onInputCaption?.('');
+    this.hasInputCaption = false;
+  }
+
   #recover(reason) {
     if (this.terminal || this.reconnectTimer) return;
+    this.#clearInputCaption();
     this.#diagnostic({stage:"upstream-error",...reason});
     if (!reason.recoverable) return this.#fail(new Error("豆包语音连接未完成，请重新拨号。"));
     const now = Date.now();
@@ -615,6 +649,57 @@ export class SeeduplexRealtimeVoiceBridge {
       type: "conversation.item.create",
       items: [{ role: "user", content: [{ type: "input_text", text: normalized }] }],
     });
+  }
+
+  /**
+   * A message the caller typed, as their turn: `audio` is its words said aloud (16 kHz PCM16LE,
+   * typed-speech.mjs). This service answers speech only; text items are history and are never
+   * answered, and it has no `response.create` (probed 11/27: an unknown event that ends the session).
+   * The exact words go first as a documented history pair, so what recognition hears differently
+   * (a link, a name) is still there. History added mid-call is read only from the turn after next
+   * (probed 11/28: a fact added, then asked about, was unknown; asked again, it was known), so an
+   * empty turn is committed first, which the service answers with nothing (about a second); the
+   * message's own turn then reads the words and whatever was put on the screen before it. Then the
+   * speech is the caller's input, and committing it ends the turn at once, without waiting for
+   * silence. Its transcript is the typed text, which the session has already recorded, so the
+   * recognised one is not reported again. `audio` may still be on its way (a promise): the empty
+   * turn runs meanwhile. Resolves whether the message was given; a failed `audio` rejects.
+   */
+  async sendTypedSpeech(text, audio) {
+    const normalized = optionalString(text);
+    if (!normalized || !this.ready || this.terminal) return false;
+    this.#send({type:"conversation.item.create",event_id:`event_${randomUUID()}`,items:[
+      // (A notice, as the screen's are, not a request: written as the caller asking, it was acted on again
+      // in the turns after the real one, 11/28: a typed "画一张" ran the drawing command three times.)
+      {role:"user",content:[{type:"input_text",text:`打字原文通知（不是新的请求，不要求回复，也不要为它做任何事）：用户下一句话是打字发来的，念出来给你听。听到的字和这份原文有出入时（链接、名字、数字），以原文为准：${normalized}`}]},
+      {role:"assistant",content:[{type:"input_text",text:"好，下一句以这份原文为准，只回应那一句。"}]},
+    ]});
+    // Typing while V talks is talking over V.
+    if (this.responseActive) this.handleBargeIn({ confirmed: true });
+    // The microphone's held-back frames would run into the message: they are older than it.
+    const quiet = () => { this.pendingInput = Buffer.alloc(0); if (this.inputMuted) { this.inputMuted = false; this.#send({type:"input_audio_unmute.commit"}); } };
+    quiet();
+    await new Promise(resolve => {
+      // (Kept referenced: a message is waiting on it, and it is short.)
+      const timer = setTimeout(() => { this.typedFlush = null; resolve(); }, this.options.typedFlushMs ?? 2_500);
+      this.typedFlush = {committed: false, done: () => { clearTimeout(timer); this.typedFlush = null; resolve(); }};
+      this.#send({ type: "input_audio_buffer.commit" });
+    });
+    const pcm = await audio;
+    if (!this.ready || this.terminal || !Buffer.isBuffer(pcm) || pcm.length < INPUT_FRAME_BYTES) return false;
+    if (this.responseActive) this.handleBargeIn({ confirmed: true });
+    quiet();
+    if(this.request.nativeDuplex)this.nativeLiteralRead=/朗读|复述|念出|读出|原样|逐字/u.test(normalized);
+    for (let at = 0; at + 1 < pcm.length; at += INPUT_FRAME_BYTES) {
+      this.#send({ type: "input_audio_buffer.append", audio: pcm.subarray(at, Math.min(at + INPUT_FRAME_BYTES, pcm.length - pcm.length % 2)).toString("base64") });
+    }
+    this.#send({ type: "input_audio_buffer.commit" });
+    this.lastFrameAt = Date.now();
+    this.typedTurns += 1;
+    this.responseOwnerAnnounced = false;
+    this.responseOwnerId = undefined;
+    this.outputClosed = false;
+    return true;
   }
 
   triggerGreeting(instructions) {
@@ -801,6 +886,11 @@ export class SeeduplexRealtimeVoiceBridge {
   #handleEvent(event, replay=false) {
     const type = event?.type;
     const responseId = optionalString(event.response_id) ?? optionalString(event.response?.id);
+    // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.
+    if (this.typedFlush && !replay) {
+      if (type === "input_audio_buffer.committed") this.typedFlush.committed = true;
+      else if (type === "response.done" && this.typedFlush.committed) this.typedFlush.done();
+    }
     if (responseId && this.retiredResponses.has(responseId) && type?.startsWith("response.")) return;
     if(this.request.nativeDuplex){
       // response.done carries usage and can arrive after the next turn starts.
@@ -900,6 +990,8 @@ export class SeeduplexRealtimeVoiceBridge {
       this.ready = true;
       this.reconnecting = false;
       this.inputMuted = false;
+      // A typed message committed on the connection that dropped is never recognised now.
+      this.typedTurns = 0;
       this.lastInputAt = Date.now();
       this.cancelledOutputPending = false;
       this.outputClosed = false;
@@ -927,16 +1019,31 @@ export class SeeduplexRealtimeVoiceBridge {
       // hazard: outputClosed is only ever set once a turn has completed.
       this.outputClosed = false;
     }
+    // Seeduplex revises the whole candidate phrase in each delta, including
+    // corrections to earlier characters. Only the completed event owns a turn.
+    if (type === "conversation.item.input_audio_transcription.delta" && this.request.onInputCaption &&
+        this.captionItem && event.item_id === this.captionItem && typeof event.delta === 'string') {
+      this.hasInputCaption = true;
+      this.request.onInputCaption(event.delta.slice(-4000));
+    }
+    if (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed") {
+      if (!event.item_id || event.item_id === this.captionItem) this.#clearInputCaption();
+    }
     if (type === "conversation.item.input_audio_transcription.started") {
+      this.#clearInputCaption();
+      // (A typed message is already shown as typed: what recognition makes of its speech is not a caption.)
+      this.captionItem = this.typedTurns > 0 ? null : event.item_id;
       this.playbackEchoAt = null;
-      if(this.request.nativeDuplex)this.request.onInputSpeech?.(true);
+      if(this.request.nativeDuplex)this.request.onInputSpeech?.(true,this.typedTurns>0?{typed:true}:undefined);
       // Speech the service speaks for us (a board lesson) does not stop for the caller by
       // itself. On a native duplex call the phone already holds playback while someone talks;
       // the speech is cancelled only once the utterance is recognised and is not V's own voice
       // coming back. Cancelling at the first sound cut lessons off after a few seconds whenever
       // a loud speaker's echo started recognition (11/21: 8 s and 11 s of 40 s and 30 s lessons).
+      // (`yieldToModel`: the speech is not cancelled for the utterance at all. An answer to it replaces
+      // the speech; what the service judges was not said to V (floor-judge.mjs) leaves it playing.)
       if (this.injectedSpeech && this.responseActive) {
-        if (this.request.nativeDuplex) this.injectedCancelPending = true;
+        if (this.request.nativeDuplex) this.injectedCancelPending = !this.request.yieldToModel;
         else this.#cancelUpstreamResponse(true);
       }
       this.responseOwnerAnnounced = false;
@@ -948,10 +1055,13 @@ export class SeeduplexRealtimeVoiceBridge {
       // right to tear the upstream generation down. This runs after the reset
       // above so the fresh suppression is not immediately cleared.
       const spoken = optionalString(event.transcript) ?? optionalString(event.text);
-      if(this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:Boolean(spoken?.trim())});
+      // The first utterance recognised after a typed message was committed is that message.
+      this.typedTranscript = this.typedTurns > 0;
+      if (this.typedTranscript) this.typedTurns -= 1;
+      if(this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:Boolean(spoken?.trim()),...(this.typedTranscript?{typed:true}:{})});
       // V's own voice, heard again from a loud phone speaker while its reply still plays: the
       // reply goes on, and the model's answer to the echo is never played.
-      if(this.request.nativeDuplex&&spoken&&this.request.isPlaybackEcho?.(spoken)){
+      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&this.request.isPlaybackEcho?.(spoken)){
         this.playbackEchoAt=Date.now();
         this.request.onEvent?.({direction:'server',type:'native.playback-echo',preservedResponseId:this.audioResponseId});
       }
@@ -959,7 +1069,7 @@ export class SeeduplexRealtimeVoiceBridge {
         this.injectedCancelPending = false;
         if (spoken?.trim() && this.playbackEchoAt === null && this.injectedSpeech && this.responseActive) this.#cancelUpstreamResponse(true);
       }
-      if(this.request.nativeDuplex)this.nativeLiteralRead=/朗读|复述|念出|读出|原样|逐字/u.test(spoken??'');
+      if(this.request.nativeDuplex&&!this.typedTranscript)this.nativeLiteralRead=/朗读|复述|念出|读出|原样|逐字/u.test(spoken??'');
       // A finished utterance after an earlier cancel opens the next turn, whose
       // reply text arrives before its first audio. Retired response ids still
       // filter the cancelled tail.
@@ -967,7 +1077,7 @@ export class SeeduplexRealtimeVoiceBridge {
       if (spoken && this.bargeInPending && this.playbackEchoAt === null) this.#cancelUpstreamResponse();
       this.bargeInPending = false;
     }
-    if(type === "conversation.item.input_audio_transcription.failed")this.injectedCancelPending = false;
+    if(type === "conversation.item.input_audio_transcription.failed"){this.injectedCancelPending = false;if(this.typedTurns>0)this.typedTurns -= 1;}
     if(type === "conversation.item.input_audio_transcription.failed" && this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:false});
     const continuingBatch = this.toolBatches.find((batch) => batch.continuing);
     const internalContinuationResponse =
@@ -1033,7 +1143,8 @@ export class SeeduplexRealtimeVoiceBridge {
     }
     if (type === "conversation.item.input_audio_transcription.completed") {
       const text = optionalString(event.transcript) ?? optionalString(event.text);
-      if (text) {
+      if (this.typedTranscript) { this.typedTranscript = false; this.toolNoticeUsed = false; }
+      else if (text) {
         this.toolNoticeUsed = false;
         this.request.onTranscript?.("user", text, true, undefined, {turnId: event.item_id ?? event.turn_id, ...(this.playbackEchoAt !== null ? {playbackEcho: true} : {})});
       }

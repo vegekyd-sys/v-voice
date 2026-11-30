@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createLiveH5Server ,callAttemptLimit} from "./server.mjs";
 import {createDirectVoiceService} from '../realtime-direct-tools/session.mjs';
+import {SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import { transcriptEvent } from "./events.mjs";
 import { AVATAR_FILES } from "./avatar-state.mjs";
 import { GPT_LIVE_PERSONAL_SESSION_KEY } from "./personal-session.mjs";
@@ -16,7 +17,7 @@ async function fixture(t, overrides = {}) {
   } };
   if (overrides.gatewayReady !== undefined) gateway.ready = overrides.gatewayReady;
   const offers = [];
-  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate });
+  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
   await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
   t.after(() => bridge.dispose());
   const url = `http://127.0.0.1:${bridge.server.address().port}`;
@@ -56,6 +57,7 @@ test('native preference is advertised while legacy clients retain speaker and ca
   }
   assert.deepEqual(reservations.map(p=>p.inputPolicy),['speaker','native','speaker','speaker']);
   assert(reservations.every(p=>p.sessionKey===GPT_LIVE_PERSONAL_SESSION_KEY));
+  assert(reservations.every(p=>p.ownerMedia===true),'the owner entry pays for media with the owner account');
   assert.equal((await f.request('session',{model:'seeduplex',inputPolicy:'untrusted'})).status,400);
 });
 
@@ -367,7 +369,7 @@ test('Grok voice selection is validated before closing a call and server keeps i
  const f=await fixture(t,{directVoice:{models:()=>[],reserve:async params=>{received.push(params);return {voiceSessionId:'selected',transport:'gateway-relay',voice:params.voice};},close:async id=>closed.push(id),dispose:async()=>{}}});
  const response=await f.request('session',{model:'grok',voice:'iris',sessionKey:'untrusted-browser'});
  assert.equal(response.status,200);assert.equal((await response.json()).voice,'iris');
- assert.deepEqual(received,[{model:'grok',voice:'iris',sessionKey:GPT_LIVE_PERSONAL_SESSION_KEY}]);
+ assert.deepEqual(received,[{ownerMedia:true,model:'grok',voice:'iris',sessionKey:GPT_LIVE_PERSONAL_SESSION_KEY}]);
  for(const voice of ['',null,'unknown'])assert.equal((await f.request('session',{model:'grok',voice})).status,400);
  assert.equal(closed.length,0);assert.equal(received.length,1);
 });
@@ -497,13 +499,15 @@ test('TV first HTML is transparent before modules run; regular Web and legacy TV
 test('TV entry uses bundled engine without changing identity snapshot or other terminals',async t=>{
  const f=await fixture(t,{preview:true});
  const tv=await (await fetch(`${f.url}/?tv=1&tvShell=1&tvSurface=1&tvOverlay=1`)).text();
- assert.match(tv,/src="\.\/tv-entry.bundle.mjs"/);assert.doesNotMatch(tv,/src="\.\/app.js"/);
+ assert.match(tv,/src="\.\/tv-entry.bundle.mjs\?v=[a-f0-9]{64}"/);assert.doesNotMatch(tv,/src="\.\/app.js"/);
  assert.doesNotMatch(tv,/modulepreload" href="\.\/app.js/);assert.doesNotMatch(tv,/modulepreload" href="\.\/ui-bundle/);
- assert.match(tv,/id="voiceEntryStatus"/);assert.match(tv,/src="\.\/tv-startup.bundle.mjs"/);
+ assert.match(tv,/id="voiceEntryStatus"/);assert.match(tv,/src="\.\/tv-startup.bundle.mjs\?v=[a-f0-9]{64}"/);
  assert.match(tv,/data-tv-presented="false"/);
  const normal=await (await fetch(f.url+'/')).text();assert.match(normal,/src="\.\/app-bundle.mjs\?v=/);
  assert.match(tv,/as="fetch" type="application\/wasm"/);
  const dsp=await fetch(f.url+'/assets/tv-aec/webrtcaec3-0.3.0.wasm');assert.match(dsp.headers.get('cache-control'),/immutable/);
+ const versioned=tv.match(/src="\.\/(tv-entry\.bundle\.mjs\?v=[a-f0-9]{64})"/)[1];
+ assert.match((await fetch(f.url+'/'+versioned)).headers.get('cache-control'),/immutable/);
  const bundle=await fetch(f.url+'/tv-entry.bundle.mjs');assert.equal(bundle.status,200);assert.match(bundle.headers.get('content-type'),/javascript/);
  assert.equal(f.calls.length,0);
 });
@@ -512,4 +516,62 @@ test('only anonymous callers keep the tight dial limit',()=>{
   assert.equal(callAttemptLimit({permissionProfile:'unidentified'}),6);
   assert.equal(callAttemptLimit({permissionProfile:'personal-tianyi'}),30);
   assert.equal(callAttemptLimit({permissionProfile:'feishu-current'}),30);
+});
+
+test('GPT Live One can be taken out of the phone catalog: not listed, not dialled, and the default moves to a model that is offered',async t=>{
+ const reserved=[];const directVoice={models:()=>[{id:'seeduplex',available:true},{id:'gpt-live-11',available:true}],reserve:async p=>{reserved.push(p);return {voiceSessionId:'test-relay',transport:'gateway-relay'};},close:async()=>{},dispose:async()=>{}};
+ // With GPT Live 1.1 offered, it takes the default's place; without it, Doubao does.
+ const both=await fixture(t,{enableGptLiveOne:false,enableGptLive11:true,directVoice});
+ const status=await(await fetch(both.url+'/api/status',{headers:{cookie:both.cookie}})).json();
+ assert.deepEqual(status.models.map(m=>m.id),['seeduplex','gpt-live-11']);assert.equal(status.defaultModel,'gpt-live-11');
+ // An old page or App that still asks for it is told to choose again; nothing is reserved.
+ for(const params of [{},{model:'gpt-live'}]){const blocked=await both.request('session',params);assert.equal(blocked.status,409);const body=await blocked.json();assert.deepEqual([body.code,body.fallbackModel],['model_hidden','gpt-live-11']);}
+ assert.equal(reserved.length,0);
+ assert.equal((await both.request('session',{model:'seeduplex'})).status,200);assert.equal(reserved[0].model,'seeduplex');
+ const doubao=await fixture(t,{enableGptLiveOne:false,directVoice});
+ const only=await(await fetch(doubao.url+'/api/status',{headers:{cookie:doubao.cookie}})).json();
+ assert.deepEqual(only.models.map(m=>m.id),['seeduplex']);assert.equal(only.defaultModel,'seeduplex');
+});
+
+test('GPT Live 1.1 stays out of the catalog until the service enables it, then reserves through the relay',async t=>{
+ const reserved=[];const directVoice={models:()=>[{id:'seeduplex',available:true},{id:'gpt-live-11',available:true}],reserve:async p=>{reserved.push(p);return {voiceSessionId:'test-gpt-live-11',transport:'gateway-relay'};},close:async()=>{},dispose:async()=>{}};
+ const hidden=await fixture(t,{defaultModel:'gpt-live-11',directVoice});
+ const status=await(await fetch(hidden.url+'/api/status',{headers:{cookie:hidden.cookie}})).json();
+ assert.deepEqual(status.models.map(m=>m.id),['gpt-live','seeduplex']);assert.notEqual(status.defaultModel,'gpt-live-11');
+ const blocked=await hidden.request('session',{model:'gpt-live-11'});assert.equal(blocked.status,409);assert.equal((await blocked.json()).code,'model_hidden');
+ const shown=await fixture(t,{enableGptLive11:true,defaultModel:'gpt-live-11',directVoice});
+ const open=await(await fetch(shown.url+'/api/status',{headers:{cookie:shown.cookie}})).json();
+ assert.equal(open.models.at(-1).id,'gpt-live-11');assert.equal(open.defaultModel,'gpt-live-11');
+ // The caller's choice of voice is one of the model's own, or the call is not made.
+ assert.equal((await shown.request('session',{model:'gpt-live-11',voice:'xiaohe'})).status,400);assert.equal(reserved.length,0);
+ assert.equal((await shown.request('session',{model:'gpt-live-11',voice:'maple'})).status,200);assert.equal(reserved[0].model,'gpt-live-11');assert.equal(reserved[0].voice,'maple');
+});
+
+test('a Doubao voice sent by the page is one the page offers, or the call is not made; no voice dials as before',async t=>{
+ const reserved=[];const directVoice={models:()=>[{id:'seeduplex',label:'豆包 SeedDuplex',available:true,voice:'xiaohe',voices:SEEDUPLEX_VOICE_CHOICES}],reserve:async p=>{reserved.push(p);return {voiceSessionId:'test-doubao-'+reserved.length,transport:'gateway-relay'};},close:async()=>{},dispose:async()=>{}};
+ const f=await fixture(t,{directVoice});
+ const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+ assert.deepEqual(status.models.find(m=>m.id==='seeduplex').voices,JSON.parse(JSON.stringify(SEEDUPLEX_VOICE_CHOICES)));
+ // (GPT Live's voice, a raw speaker id, a mapped speaker the page does not offer, nothing.)
+ for(const voice of ['sol','zh_female_vv_uranus_bigtts','companion','',null]){const refused=await f.request('session',{model:'seeduplex',voice});assert.equal(refused.status,400);assert.match((await refused.json()).error,/豆包音色/u);}
+ assert.equal(reserved.length,0);
+ assert.equal((await f.request('session',{model:'seeduplex',voice:'taozi'})).status,200);assert.equal(reserved[0].voice,'taozi');
+ assert.equal((await f.request('close',{voiceSessionId:'test-doubao-1'})).status,200);
+ assert.equal((await f.request('session',{model:'seeduplex'})).status,200);assert.equal(reserved[1].voice,undefined);
+});
+
+test('the Director relay passes a recording part offset and total, and nothing else from the page',async t=>{
+  const {createServer}=await import('node:http');
+  const seen=[];
+  const upstream=createServer((req,res)=>{let body='';req.on('data',d=>body+=d);req.on('end',()=>{seen.push({path:req.url,headers:req.headers,body});res.writeHead(200,{'content-type':'application/json'});res.end('{"size":3}');});});
+  await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));t.after(()=>upstream.close());
+  const f=await fixture(t,{director:async()=>({}),directorOrigin:'http://127.0.0.1:'+upstream.address().port});
+  const id='0b5a9f3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b',ticket='t'.repeat(43);
+  const send=headers=>fetch(f.url+'/api/director/player/recording?id='+id,{method:'POST',headers:{'x-director-player':ticket,'content-type':'video/mp4',...headers},body:'abc'});
+  assert.equal((await send({'x-recording-offset':'0','x-recording-final':'3','x-other':'1'})).status,200);
+  assert.equal((await send({'x-recording-offset':'-1','x-recording-final':'3e9'})).status,200);
+  assert.equal(seen[0].headers['x-recording-offset'],'0');assert.equal(seen[0].headers['x-recording-final'],'3');
+  assert.equal(seen[0].headers['x-other'],undefined);assert.equal(seen[0].body,'abc');
+  assert.equal(seen[1].headers['x-recording-offset'],undefined,'malformed offsets are not passed on');
+  assert.equal(seen[1].headers['x-recording-final'],undefined);
 });

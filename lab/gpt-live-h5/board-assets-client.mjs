@@ -20,9 +20,10 @@ const worksOf = scene => (scene?.blocks ?? []).filter(block => block?.t === 'wor
 export function createAssetsClient({request, onChange = () => {}, onSync = () => {}, rev = () => 0, isCurrent = () => true, now = Date.now,
   setTimer = setTimeout, clearTimer = clearTimeout} = {}) {
   let assets = new Map(), photos = new Map(), picked = '', stamp = -1, busy = false, closed = false, timer = null, asking = false, again = false, changedAt = -Infinity, refusals = 0, had = false, call = '';
-  let wantPick = null;
-  const seen = new Set(), told = new Set();
-  // (`photos`: the photographs the board found, by what was searched for: {id, name}.)
+  let wantPick = null, visible = null, sentVisible = null;
+  const seen = new Set(), told = new Set(), shapes = new Map();
+  // (`photos`: the photographs the board found, by what was searched for: {id, name, v?, gone?}. `v` counts the
+  // times the service replaced the picture as not the thing; `gone`: there was none right, it is off the board.)
   const view = () => ({assets, photos, picked});
   const schedule = wait => { if (closed || timer !== null) return; timer = setTimer(ask, wait); };
   async function ask() {
@@ -31,22 +32,26 @@ export function createAssetsClient({request, onChange = () => {}, onSync = () =>
     if (asking) { again = true; return; }
     asking = true;
     const body = {rev: rev(), ...(call ? {call} : {})};
+    if(visible!==sentVisible && visible!==null)body.visible=JSON.parse(visible);
     if (wantPick !== null) { body.pick = wantPick; wantPick = null; }
     const fresh = [...seen].filter(id => !told.has(id));
     if (fresh.length) body.seen = fresh;
+    const sized=fresh.filter(id=>shapes.has(id));
+    if(sized.length)body.shapes=Object.fromEntries(sized.map(id=>[id,shapes.get(id)]));
     try {
       const reply = await request(body);
+      if(body.visible)sentVisible=JSON.stringify(body.visible);
       refusals = 0; had = true;
       for (const id of fresh) told.add(id);
       if (closed || !isCurrent() || !reply || !Array.isArray(reply.assets)) return;
       if (reply.sync) onSync(reply.sync);
       // (The call went on as another session after its connection was lost: its shelf is taken whole.)
-      if (typeof reply.call === 'string' && reply.call !== call) { if (call) { stamp = -1; seen.clear(); told.clear(); } call = reply.call; }
+      if (typeof reply.call === 'string' && reply.call !== call) { if (call) { stamp = -1; seen.clear(); told.clear(); shapes.clear(); } call = reply.call; }
       busy = reply.busy === true;
       if (reply.stamp !== stamp || reply.picked !== picked) {
         stamp = reply.stamp; changedAt = now();
         assets = new Map(reply.assets.filter(item => item && typeof item.id === 'string').map(item => [item.id, item]));
-        photos = new Map((Array.isArray(reply.photos) ? reply.photos : []).filter(item => item && typeof item.query === 'string' && typeof item.id === 'string').map(item => [item.query, {id: item.id, name: item.name ?? ''}]));
+        photos = new Map((Array.isArray(reply.photos) ? reply.photos : []).filter(item => item && typeof item.query === 'string' && typeof item.id === 'string').map(item => [item.query, {id: item.id, name: item.name ?? '', ...(Number.isInteger(item.v) && item.v > 0 ? {v: item.v} : {}), ...(item.gone === true ? {gone: true} : {})}]));
         picked = typeof reply.picked === 'string' ? reply.picked : '';
         onChange(view());
       }
@@ -67,6 +72,7 @@ export function createAssetsClient({request, onChange = () => {}, onSync = () =>
   }
   return {
     get view() { return view(); },
+    visible(ids){const next=JSON.stringify(ids.slice(0,16));if(visible===next || closed)return;visible=next;if(asking)again=true;else {clearTimer(timer);timer=null;schedule(0);}},
     /** Something happened that may have changed the shelf (a tool started or ended, a result arrived). */
     poke() { if (closed) return; refusals = Math.min(refusals, 1); changedAt = Math.max(changedAt, now() - ASSET_SETTLE_MS + 3 * ASSET_POLL_MS); if (asking) again = true; else { clearTimer(timer); timer = null; schedule(150); } },
     /** A page of the board arrived: a made thing on it that is not known yet is asked for. */
@@ -85,7 +91,7 @@ export function createAssetsClient({request, onChange = () => {}, onSync = () =>
       try { const reply = await request({rev: rev(), address: id}); return reply?.address?.id === id && typeof reply.address.url === 'string' ? reply.address.url : ''; } catch { return ''; }
     },
     /** A thing's picture is on screen. */
-    shown(id) { if (closed || seen.has(id)) return; seen.add(id); if (!asking && timer === null) schedule(300); },
+    shown(id,ratio) { if (closed || seen.has(id) && (!ratio || shapes.has(id))) return; if(seen.has(id))told.delete(id); if(Number.isFinite(ratio) && ratio>0)shapes.set(id,ratio); seen.add(id); if (!asking && timer === null) schedule(300); },
     dispose() { closed = true; clearTimer(timer); timer = null; },
   };
 }

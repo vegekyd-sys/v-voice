@@ -165,8 +165,11 @@ test('a picture found once is kept on disk and served without asking anyone agai
   let asked = 0;
   const make = () => createPhotoFinder({lookup, braveKey: 'k', braveGapMs: 0, directory,
     fetchImpl: async url => { asked++; return url.startsWith('https://api.search.brave.com/') ? json({results: [{title: '小火龙', thumbnail: {src: 'https://imgs.search.brave.com/c'}}]}) : image(distinct(), 'image/png'); }});
-  const first = await make().find('小火龙');
-  for (let tries = 0; tries < 50 && (await readdir(directory)).length < 2; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+  const finder = make(), first = await finder.find('小火龙');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(await readdir(directory), [], 'nothing is kept on disk before it has been looked at');
+  assert.equal(await finder.confirm('小火龙'), true);
+  for (let tries = 0; tries < 50 && (await readdir(directory)).filter(name => !name.startsWith('judged')).length < 2; tries++) await new Promise(resolve => setTimeout(resolve, 5));
   const before = asked, seen = [];
   const again = await createPhotoFinder({lookup, directory, observe: event => seen.push(event), fetchImpl: async () => { asked++; throw Error('offline'); }}).find('小火龙');
   assert.deepEqual([Buffer.compare(Buffer.from(first.bytes), again.bytes), again.type, again.source, asked - before, seen[0].kept], [0, 'image/png', 'Brave 图片搜索', 0, true]);
@@ -376,4 +379,134 @@ test('a page asked before the rate is known: once the first answer tells it, the
     }});
   await Promise.all(['甲 一', '乙 二', '丙 三', '丁 四', '戊 五', '己 六'].map(query => finder.find(query)));
   assert.ok(sent.slice(1).every(at => at <= 600 + 300), `sent at ${sent}`);
+});
+
+test('photo requests count only distinct successful pictures and keep prior photos out of a new batch',async()=>{
+ const {photoCount,createPhotoGallery}=await import('./board-photo.mjs');
+ assert.equal(photoCount('再找3张其他的巴黎图片'),3);
+ assert.equal(photoCount('讲讲这些图片的拍摄技巧'),0);
+ const pages=[],subjects=['one','missing','another','duplicate','extra','last','next','third'];
+ let batch=0;
+ const make=createPhotoGallery({complete:async function*(){
+   yield JSON.stringify({title:'巴黎',subjects:(batch++?['one','last','next','third']:subjects).map(name=>({name,query:name}))});
+ },find:async query=>query==='missing'?null:{bytes:Buffer.from(query==='duplicate'?'one':query)},director:{gallery:(_id,_title,items)=>pages.push(items.map(x=>x.name))}});
+ await make({owner:'me',ask:'找三张巴黎图片'});await make({owner:'me',ask:'再找三张其他的巴黎图片'});
+ assert.deepEqual(pages,[['one','another','extra'],['last','next','third']]);
+});
+
+test('a picture another thing already has gives way to the next result, not to "no picture"', async () => {
+  // Two views of one city: the best result for the river is the very file the tower already has.
+  const shared = distinct(), own = distinct();
+  const finder = createPhotoFinder({lookup, braveKey: 'test-key', braveGapMs: 0, languages: [], wait: async () => {},
+    fetchImpl: async url => {
+      if (url.startsWith('https://api.search.brave.com/')) {
+        const q = decodeURIComponent(/q=([^&]+)/u.exec(url)[1]);
+        // (The three best are copies of the tower's picture on three sites; the river's own comes fourth.)
+        return json({results: q.startsWith('珠江')
+          ? [...[1, 2, 3].map(n => ({title: '珠江夜景 广州塔', source: `copy${n}.wikipedia.org`, confidence: 'high', thumbnail: {src: `https://imgs.search.brave.com/shared${n}`, width: 500, height: 330}})), {title: '珠江夜景', source: 'b.com', confidence: 'high', thumbnail: {src: 'https://imgs.search.brave.com/own', width: 500, height: 330}}]
+          : [{title: '广州塔夜景', source: 'a.com', confidence: 'high', thumbnail: {src: 'https://imgs.search.brave.com/shared', width: 500, height: 330}}]});
+      }
+      return image(/\/shared\d?$/u.test(url) ? shared : own);
+    }});
+  assert.ok(await finder.find('广州塔 夜景'));
+  const river = await finder.find('珠江 夜景');
+  assert.equal(river?.title, '珠江夜景', 'the river gets its own picture');
+});
+
+test('files that do not arrive are "not just now", never "no picture": the page may ask again', async () => {
+  const events = [];
+  let hang = true;
+  const finder = createPhotoFinder({lookup, braveKey: 'test-key', braveGapMs: 0, languages: [], pictureTimeoutMs: 30, observe: event => events.push(event),
+    fetchImpl: async (url, init) => {
+      if (url.startsWith('https://api.search.brave.com/')) return json({results: [{title: '珠江夜景', source: 'a.com', confidence: 'high', thumbnail: {src: 'https://imgs.search.brave.com/1', width: 500, height: 330}}]});
+      if (hang) return new Promise((resolve, reject) => init?.signal?.addEventListener('abort', () => reject(Error('aborted')), {once: true}));
+      return image(distinct());
+    }});
+  assert.equal(await finder.find('珠江 夜景'), null);
+  assert.equal(finder.settled('珠江 夜景'), false, 'not kept as an answer');
+  assert.deepEqual(events.map(({why, settled}) => ({why, settled})), [{why: 'unreachable', settled: false}]);
+  hang = false;
+  assert.ok(await finder.find('珠江 夜景'), 'asked again, it is found');
+});
+
+test('a server that answers 5xx is unreachable; one that refuses (403) is an answer; every "none" says why', async () => {
+  const events = [];
+  const finder = status => createPhotoFinder({lookup, braveKey: 'test-key', braveGapMs: 0, languages: [], observe: event => events.push(event),
+    fetchImpl: async url => url.startsWith('https://api.search.brave.com/')
+      ? json({results: url.includes('nothing') ? [] : [{title: 'x', source: 'a.com', confidence: 'high', thumbnail: {src: 'https://imgs.search.brave.com/1', width: 500, height: 330}}]})
+      : {ok: false, status, headers: new Headers({'content-type': 'text/plain'})}});
+  const busy = finder(504), refused = finder(403), empty = finder(200);
+  await busy.find('x'); await refused.find('x'); await empty.find('nothing');
+  assert.equal(busy.settled('x'), false);
+  assert.equal(refused.settled('x'), true);
+  assert.deepEqual(events.map(({why, settled}) => [why, settled]), [['unreachable', false], ['no-file', true], ['no-results', true]]);
+});
+
+// (Fictional names and sites throughout.)
+const search = answers => async url => {
+  if (url.startsWith('https://api.search.brave.com/')) {
+    const query = decodeURIComponent(/q=([^&]+)/u.exec(url)[1]);
+    return json({results: (answers[query] ?? []).map(item => ({confidence: 'high', thumbnail: {src: `https://imgs.search.brave.com/${item.id}`, width: 500, height: 500}, properties: {url: `https://${item.site}/${item.id}.png`}, url: `https://${item.site}/page/${item.id}`, source: item.site, ...item}))});
+  }
+  // Each address is its own picture, the same bytes every time it is asked for.
+  const bytes = new Uint8Array(30000); bytes.set(Buffer.from(url).subarray(0, 200));
+  return image(bytes.buffer, 'image/png');
+};
+
+test('a picture found to be the wrong thing is dropped and never chosen for that name again: the next result is found instead', async () => {
+  const {mkdtemp, rm, readdir, readFile} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const directory = await mkdtemp(join(tmpdir(), 'board-photos-'));
+  const seen = [];
+  const answers = {'绒绒兔 宝可梦': [{title: '绒绒兔 宝可梦 对战图鉴', site: 'games.example', id: 'table'}, {title: '绒绒兔', site: 'dex.example', id: 'art'}]};
+  const make = () => createPhotoFinder({lookup, braveKey: 'k', braveGapMs: 0, languages: [], wait: async () => {}, directory, observe: event => seen.push(event), fetchImpl: search(answers)});
+  const finder = make();
+  const first = await finder.find('绒绒兔 宝可梦');
+  assert.equal(first.title, '绒绒兔 宝可梦 对战图鉴', 'ranked first (its title names it)');
+  const next = await finder.again('绒绒兔 宝可梦', {why: 'check'});
+  assert.equal(next.title, '绒绒兔', 'the next result');
+  assert.equal((await finder.find('绒绒兔 宝可梦')).title, '绒绒兔', 'and it is what the page is given from now on');
+  assert.deepEqual(seen.filter(event => event.type === 'board.photo-judged').map(({fits, why, host}) => [fits, why, host]), [[false, 'check', 'games.example']]);
+  await finder.confirm('绒绒兔 宝可梦');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  // A later call (a new process): the right one comes from disk, and the wrong one is not chosen even when not on disk.
+  const later = make();
+  assert.equal((await later.find('绒绒兔 宝可梦')).title, '绒绒兔');
+  const judged = JSON.parse(await readFile(join(directory, 'judged.json'), 'utf8'));
+  assert.deepEqual(Object.keys(judged.names), ['绒绒兔 宝可梦']);
+  assert.deepEqual(judged.hosts['games.example'], {bad: 1, good: 0, at: judged.hosts['games.example'].at});
+  for (const name of await readdir(directory)) if (name !== 'judged.json') await rm(join(directory, name));
+  const fresh = make();
+  assert.equal((await fresh.find('绒绒兔 宝可梦')).title, '绒绒兔', 'the skill table is skipped by its address');
+  await rm(directory, {recursive: true, force: true});
+});
+
+test('with no other picture, a wrong one is taken away: "none" is the answer for that name for a while', async () => {
+  const finder = createPhotoFinder({lookup, braveKey: 'k', braveGapMs: 0, languages: [], wait: async () => {},
+    fetchImpl: search({'晨星狐 立绘': [{title: '晨星狐 立绘', site: 'fan.example', id: 'evolved'}]})});
+  assert.ok(await finder.find('晨星狐 立绘'));
+  assert.equal(await finder.again('晨星狐 立绘', {why: 'asked'}), null);
+  assert.equal(await finder.find('晨星狐 立绘'), null);
+  assert.equal(finder.settled('晨星狐 立绘'), true, 'the page is told 404, not "try again"');
+  // `look: false`: dropped, nothing more looked for.
+  const quiet = createPhotoFinder({lookup, braveKey: 'k', braveGapMs: 0, languages: [], wait: async () => {}, fetchImpl: search({'x 图': [{title: 'x 图', site: 'a.example', id: '1'}, {title: 'x 图', site: 'b.example', id: '2'}]})});
+  await quiet.find('x 图');
+  assert.equal(await quiet.again('x 图', {look: false}), null);
+  assert.equal(await quiet.find('x 图'), null);
+});
+
+test('a site whose pictures were found wrong more often than right ranks lower for other names too, learnt from looking, not from a list', async () => {
+  const answers = {
+    '甲 宝可梦': [{title: '甲 宝可梦', site: 'games.example', id: 'g1'}, {title: '甲 宝可梦', site: 'dex.example', id: 'd1'}],
+    '乙 宝可梦': [{title: '乙 宝可梦 图', site: 'games.example', id: 'g2'}, {title: '乙 宝可梦 图', site: 'dex.example', id: 'd2'}],
+  };
+  const finder = createPhotoFinder({lookup, braveKey: 'k', braveGapMs: 0, languages: [], wait: async () => {}, fetchImpl: search(answers)});
+  assert.match((await finder.find('甲 宝可梦')).from.join(' '), /games\.example/u, 'first in the list, chosen');
+  await finder.again('甲 宝可梦');
+  assert.match((await finder.find('乙 宝可梦')).from.join(' '), /dex\.example/u, 'the same site is now below an equal result elsewhere');
+  // Right more often than wrong: no longer held against it.
+  const other = createPhotoFinder({lookup, braveKey: 'k', braveGapMs: 0, languages: [], wait: async () => {}, fetchImpl: search(answers)});
+  await other.find('甲 宝可梦'); await other.confirm('甲 宝可梦');
+  assert.match((await other.find('乙 宝可梦')).from.join(' '), /games\.example/u);
 });

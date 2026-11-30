@@ -1,11 +1,181 @@
 # Changelog
 
-## 2026-11-23 — The owner's own devices are remembered
+## 2026-12-01 — The owner's own devices are remembered (`voice-remember-device.20261201.1`)
 
 - The personal page removes the access token from its address as soon as it has been exchanged, and the cookie lasted seven days without renewal: a bookmark stopped working a week after the full link was opened, however often it was used. The owner's entry (only `tianyi`) now lasts a year and is renewed, same visitor, at most once a day while in use. An expired cookie is never renewed; rotating the entry's token ends every device. Guests, temporary grants and every other entry are unchanged.
 - A Feishu browser login lasts a year for the registered owner only (30 days for everyone else, as before, and still not extended by use). The long grant ends at once when the owner is taken off the private list; Gateway admission is still checked on every entry. Inside Feishu nothing is loosened: an ordinary login is still confirmed each time.
 - A saved address of a Feishu phone also needed the seven-day visit cookie, so it was refused after a week although the login was still good. The page's own status request now issues a new one to the registered owner, signed in and allowed that entry at that moment; a cookie that still works is kept, and no other caller, phone, API or site gets one.
 - A failed in-Feishu login is logged with the step it failed at (script, sdk-missing, sdk-error, request, timeout).
+
+## 2026-11-30 — Lesson boards draw real curves (`voice-board-curves.20261130.1`)
+
+- The lesson's `draw` canvas had one bent line, `wave` (a fixed sine between two points), so rainbows, orbits and every function graph came out as wavy lines or triangles. New shapes: `curve` (open centripetal Catmull-Rom through 3–8 points), `arc` / `sector` (centre, radius, degrees), `ellipse`, and `"dash":true` on any line.
+- New `axes` / `plot` / `dot`: a plot is a formula (`1.1^x`, parsed by a small recursive-descent parser in `board-plot.mjs`, never `eval`) or data points, on the axes before it; the y range is fitted and written by the service when omitted; curves break at asymptotes; a dot is a point in the graph's numbers with optional dashed guides to the axes. Other shapes still draw on the same canvas.
+- Curves, arcs and plots are traced by the pen when V reaches them; plots on one pair of axes change colour; labels near each other step apart. The lesson KIT (shared by Doubao and GPT Live 1.1) and the script writer's hints describe the new shapes.
+
+## 2026-11-30 — Lesson photos found or said to be wrong are replaced (`voice-board-photo-swap.20261130.1`)
+
+- A photo the checker finds is not the thing is replaced by the next search result (checked first), at most 3 times a photo and 12 a call; none right and it is taken down. Only checked photos are kept on disk (14 days, was 365), and a wrong one is remembered so the same name never picks it again; sites whose photos are often wrong rank lower.
+- When the caller says a photo is wrong, the board director swaps it (`{"op":"swap"}`, bounded to this call's photos and to the caller's own words); the page fetches the new one at once.
+
+## 2026-11-28 — 电视回复连续播放（voice-tv-reply-audio.20261128.1）
+
+- 在电视原生音频时钟上提前排入已收到的语音，减少 WebView 忙于更新讲解和聊天时的断音。
+
+## 2026-11-28 — GPT Live 1.1 edits the picture on the screen (`voice-gpt-live-screen.20261128.1`)
+
+- GPT Live's router writes the tool arguments but was never told what is on the screen, so "把刚才这张改成夜晚" became an edit command with no picture, which the executor's material check refused before submitting (nothing charged).
+- The router now reads what a function-tool model reads: the screen policy (`ASSET_POLICY` and V's standing pictures, via `screenPolicy()` and `routerNotes({screen})`), and the screen's current list (`屏幕素材现状`, a1, p2…) each time it routes (`screen` in `route()`).
+
+## 2026-11-28 — Call images back on GPT Image 2.6 Flare (`voice-call-images-flare.20261128.1`)
+
+- Images made in the call (asked for, edited, and a lesson's drawn pictures) use Makaron `gpt-image-2.6-flare` again instead of `gemini-2.1` (Nano Banana 2.1). The model is named once (`CALL_IMAGE_MODEL` in `media-cli-policy.mjs`): the voice instructions, the executor guard (which accepts only it) and the lesson picture maker read it.
+- Up to 15 `--ref` pictures besides the base (Flare takes 16 inputs in all, per Makaron's image model capabilities; Nano Banana 2.1 took 14).
+- The live broadcast's own frames are made by the Makaron Director with its own models and are not changed here; a broadcast opening on a call picture opens on a Flare picture.
+
+## 2026-11-28 — Typed messages and pictures reach both models (`voice-typed-input.20261128.1`)
+
+- Doubao (Seeduplex) answers speech only: a text item is history and is never answered, and `response.create` is an unknown event that ends its session (probed on its endpoint). A typed message is now said in a voice that is not V's (Seed TTS 2.0, same key) and committed as the caller's own turn (`input_audio_buffer.commit`), with the exact words beside it as a documented history pair; Doubao answers in its own words with all of the call's tools. Doubao reads history added mid-call only from the turn after next (probed: a fact added and then asked about was unknown, asked again it was known), so an empty turn is committed first (answered with nothing, ~1.2 s); the message's turn then reads its exact words and a picture's description.
+- New trait `typedInput` (`text` for GPT Live 1.1 and Grok, `speech` for Doubao); `typedTurns` keeps meaning a service nudge, which Doubao still does not take.
+- Shared for every model: a typed message is recorded and shown as the caller's line at once; a picture still being looked at is waited for (at most 5 s) and its description reaches V before the question; a message that cannot be delivered is reported instead of shown as sent. Typed turns are never weighed as side talk by the floor judge.
+- The asset eye is told an uploaded picture is the caller's own, not something V's backend made; the shared screen policy tells V the caller's own pictures are listed and described there (Doubao used to answer "I cannot see pictures").
+- The page sends a message typed while a picture is still uploading only once the picture is on the board.
+- GPT Live 1.1 does not delegate for typed words (a typed weather question twice got "好,我去看看" and nothing; spoken, it was delegated). A typed message is now a finished caller turn in the bridge (remembered and routed ahead like a spoken one), and the tool the router chose for it is started when the model has not delegated within 2.5 s, as was already done for lessons (`typed-unprompted`); chat is left to the model.
+
+## 2026-11-28 — 电视头像拨号跟随网页的语音模式（voice-tv-dial-policy.20261128.1）
+
+- 桌面快速拨号与普通网页共用拨号参数，保留预热、当前豆包输入模式及所选声音。
+
+## 2026-11-28 — 电视讲解跟页和语音通话（voice-tv-lessons.20261128.1）
+
+- 电视与网页共用讲解分页、标题与正文。电视接通后可一键全屏，支持流式字幕、压缩音频双向传输与重复道别挂断。
+
+
+
+
+
+## 2026-11-28 — A lesson draws a picture only where it has no photographs; a slow photo is no longer a missing one (`voice-board-photos.20261128.1`)
+
+- A lesson's script may still ask for a picture to be drawn (「现画：…」), but only for a page with nothing to show: not where the script shows a photograph, a pictured item or a page of pictures, not where a photograph has gone up on the page since the script arrived (a print put up on the caller's question before there was a script does not count: a bedtime story told in drawn scenes was otherwise left with that print alone), and not where the page is already full (four blocks). The illustrator is told it may draw only then (`make`), and the director checks the same before anything is made (`mayDraw`). Of the ten pictures drawn for the owner's lessons on 11/21–27, nine went up beside one to six photographs, and two more were made for a full page and never shown.
+- `board-photo.mjs`: a picture whose files did not arrive in time, or whose server failed (5xx, timeout, the lookup's own limit), is "not just now", not "no picture": it is no longer kept as an answer, and the page is told 503, not 404. Before, the page took the 404 as final and left the item without its picture for the rest of the call. Of the 23 board lookups that ended "none" on 11/21–11/27, 15 found a picture when asked again on 11/28.
+- A result whose file another thing on the board already has no longer ends the search: the next results are tried (each still passes the same "not another thing's file" test).
+- Every "none" is logged with why (`no-results`, `unranked`, `no-file`, `taken`, `unreachable`, `timeout`) and whether it is settled; each picture the page is refused is logged as `board.image` with its status and reason (no picture contents, no chat text).
+- The page asks again twice (after 2.5 s and 6 s) before it gives a picture up.
+
+## 2026-11-26 — One capability layer for every voice model (`voice-shared-model-layer.20261126.1`)
+
+- `capabilities.mjs`: what differs between Doubao, Grok and GPT Live is a trait table (`MODEL_TRAITS`), not model-name checks; tool briefs are written once (`TOOL_BRIEFS`).
+- GPT Live's router reads the same tool-choice policy (`toolChoicePolicy`: task routing and hand-off, task control, consent, calendar service) that Doubao and Grok read in their instructions, and each tool's whole description. Router eval over 38 invented cases on V: 185/190 vs 180/190 for production; median routing time up 20–140 ms.
+- Doubao's and Grok's instructions are unchanged byte for byte.
+- The experiment that had every model retell lessons in its own words (`VOICE_LESSON_RETELL`) was reverted before release: the board's sentence-by-sentence follow-along was lost.
+
+## 2026-11-26 — A line not said to V reads 「仅倾听」 on web and iOS (`voice-listen-only.20261126.1`)
+
+- The native runtime marks a caller line the floor judge heard as not said to V as a listen-only row, so the iOS app shows it the same way as web without an app release; the shared UI shows it as 「你 · 仅倾听」, faded, instead of web's own caption.
+- Released together with the homepage changelog entries for 11/26 (#277, #279).
+
+## 2026-11-26 — Side talk no longer cuts a lesson (`voice-lesson-barge.20261126.1`)
+
+- While a lesson still plays, an utterance is judged by OpenAI's Decisions API (direct, threshold 0.6) as said to V or not — by meaning, no word lists. Not to V: the lesson plays on. To V: it stops in about 1.5 s (production median was 3.6 s).
+- The judge reads the lesson actually playing and the request it answers, not a reply it dropped; a long joined utterance is read by whom it opens to.
+- A recognised utterance no longer holds playback with no limit; web lowers V's voice instead of pausing while someone speaks; each judgement is logged as `floor.judged`.
+- Outside callers can dial after confirming the card; sending work to another group goes to background V (#275).
+
+## 2026-11-25 — Live broadcast recordings upload in parts (`voice-makaron-director.20261125.1`)
+
+- A full-flow production check found the 15-minute relay limit was not enough: Cloudflare ends a request whose origin has not answered in about 100 s (HTTP 524), so a single recording upload over the slow tunnel never finished.
+- The Makaron player now uploads 512 KB parts while the show runs (Makaron dev, `x-recording-offset`, with `x-recording-final` on the part that closes the file). The Voice relay passes those two headers on, numeric only, for the recording upload.
+
+## 2026-11-25 — The owner's entries pay for media with the owner's account (`voice-owner-media.20261125.1`)
+
+- A call from Tianyi's own entry (`permissionProfile` `personal-tianyi`) mapped to a group whose self-registered Makaron account had 2 credits. Since 2026-11-22 the call paid for media with that group binding, while the same session's background tasks pay with the account the Gateway injects (the owner's, 34k credits). An image request on the call reported insufficient credits.
+- The owner's entries now reserve with `ownerMedia`: the media runner uses the owner's account (the same store the explicit company binding reads) and never registers a group account for them. Its credit message names the owner's account.
+- Other confirmed callers keep their session binding.
+
+## 2026-11-24 — Live broadcast recordings reach the server on a slow uplink (`voice-makaron-director.20261124.5`)
+
+- Online acceptance found the recording upload cut off: through the production tunnel it arrived at about 70 KB/s, and the Voice relay gave every Director player request 95 s. The recording upload alone now gets 15 minutes; other player requests keep 95 s.
+- The Makaron player records at 0.9 Mbps video and 64 kbps audio (Makaron dev), about half the earlier size.
+
+## 2026-11-24 — Live broadcast on the lesson board released (`voice-makaron-director.20261124.4`)
+
+- The Candidate work below (2026-11-23 to 11-24) goes to production: the voice model opens, steers and ends a Makaron Director broadcast with `improv_live`, the show advances its own story, and the recording is archived on the board.
+- It is offered only to the personal entry (`permissionProfile` `personal-tianyi`) on a service with `VOICE_IMPROV_LIVE=1`, a Director CLI path and a Director address; other callers, the App's native runtime, robots and speakers do not get the tool.
+- The Director runs beside the Voice service on the same host (Makaron `services/director/start-host.mjs`), accepting only that service's Makaron key. Provider costs are that deployment's own; Makaron credits are not charged.
+- The Gateway is not restarted by this release.
+
+## 2026-11-24 — The live broadcast advances its own story (Candidate)
+
+- Makaron Director runs a showrunner on DeepSeek flash for shows opened with `--story`: it plans a 6–10 beat arc when the show starts and releases one beat once the current direction has held on screen (8 s after the opening, 7 s after its own beat, 12 s after the caller's).
+- The opening goes to the provider unchanged and the first plan runs beside connection setup, so the start is not held by planning.
+- A shot the voice model wrote is sent with `--ready`: it skips Makaron's spoken-draft cleanup and its 650 ms pacing. The live player keeps one poll open, so a new direction leaves for the provider as soon as it exists. The showrunner then drops its queued beats and replans around the caller's direction.
+- Each showrunner beat carries a short audience caption, shown under the picture like the host's captions.
+- When the voice model gives no caption, the caller's whole request is shown under the picture with spoken fillers (「好」「然后呢」) dropped, instead of only its first phrase.
+
+## 2026-11-24 — Live broadcast review (Candidate)
+
+- The Director worker runs beside the Voice service, so signaling, directions and recording uploads no longer cross a long relay.
+- A broadcast survives brief relay errors, retries one failed WebRTC offer, and reports why it ended (time limit, lost connection, caller).
+- The model receives Makaron's own error text and the end reason, and writes a short audience caption for each shot instead of showing the Director prompt.
+- The live picture and its recording use the board's work frame, REC timer, lesson-hand caption and one end control.
+
+## 2026-11-23 — Makaron Director on the lesson board (Candidate)
+
+The web call uses the private Makaron CLI Director session. Scene directions and requests to end the broadcast use the active session. The board shares its existing space with the live picture and keeps the call connected.
+## 2026-11-24 — GPT Live 1.1 is given whole results, as Doubao is
+
+- GPT Live 1.1 was given every tool result except a search cut at 2,400 characters: a day of six meetings showed it three, and a page or a background task's result stopped mid-way, so it said what it had and seemed cut off. Doubao is given the same results whole up to 32 KB.
+- Every result now reaches GPT Live whole up to that same budget (`TOOL_RESULT_MAX_BYTES` in `search-result.mjs`, now also the bound Doubao and Grok check), and only past it is cut. Search and memory digests keep every passage as returned instead of six cut to 520 and 1,200 characters.
+- Doubao and Grok receive exactly what they did.
+
+## 2026-11-24 — iOS App calls no longer end five seconds in
+
+- The relay's keepalive line (`{"type":"keepalive"}` every 5 s, added 11-24 for web pages behind middleboxes that drop pings) went to every client. The released iOS App reads each line of a native-runtime call as a runtime frame and fails the call on one it does not know ("当前服务的语音协议尚不支持"), so every App call ended about five seconds after connecting, whatever the model. The line now goes only to phone web pages; the App and speakers get the protocol ping alone, as before.
+
+## 2026-11-24 — GPT Live 1.1 released; GPT Live One retired (`voice-gpt-live-11.20261124.1`)
+
+- GPT Live 1.1 (below, from the Candidate of 2026-11-20 to 11-24) goes to production. It is offered on the phone where the service has `VOICE_ENABLE_GPT_LIVE_11=1` and a login; robot and speaker endpoints are not offered it.
+- GPT Live One leaves the phone catalog (it stays available only with `VOICE_ENABLE_GPT_LIVE_ONE=1`); a page or App that still asks for it is told to choose again.
+- The default model and Doubao are unchanged. The Gateway is not restarted by this release.
+
+## 2026-11-20 — GPT Live 1.1 with this call's own tools (Candidate)
+
+- New relay model `gpt-live-11` (`gpt-live-1.1-codex`) on the ChatGPT (Codex) login. That login is admitted over WebRTC only, so the Voice service is the media peer (`gpt-live-peer.mjs`, werift + Opus) and the phone, app and page keep the existing relay; no Gateway change or restart.
+- GPT Live has no function tools: it delegates, and the application works out from the conversation what is wanted. A delegation that one of the call's own tools can answer becomes that tool call (`gpt-live-router.mjs`: one fast function-calling request that is given the last turns and whether a task is running; with no usable answer, the backend). The choice starts when the caller stops speaking and is used by the delegation that follows. Only real work reaches `delegate_to_v`.
+- The ChatGPT login ignores `session.instructions` and answers as "ChatGPT" from its own prompt (measured on `gpt-live-1.1-codex` and `gpt-live-1-codex`). The instructions therefore travel as developer messages in `initial_items`, in the structure OpenAI documents for gpt-live-1.1 (Backchannel / Interruption / Delegation policy), with V's name and tone first.
+- Greeting: asked for when the call is ready and again until V speaks; withdrawn when the caller speaks first. Search and memory results are given to the model as plain facts (no external-content wrappers, no links); the first version cut wrapped JSON at 1,800 characters.
+- Explain mode: "讲解/解释/讲讲" becomes `explain_on_board`; the lesson script is given back with the documented read-as-written wording and the board follows the voice. A running image or video creation is followed on its own execution and only the outcome is told.
+- After the first real call (2026-11-20 evening):
+  - The caller's unfinished words were passed on as transcripts; the page shows every unfinished transcript as V speaking and the board draws from it, so the caller's words appeared in V's bubble and on the board. They are now passed on once, whole.
+  - A script the model reads was captioned with the model's own text (other punctuation, split by interruptions), which the board did not recognise as the script: it drew a second page from the speech, without the lesson's pictures. The caption is now the script as written, as far as the voice has got (`V-backend-summary`, as with Doubao), and the board takes any part of the script being read for the same page.
+  - A finished task turned into a script was handed over with "tell the user this" and paraphrased, with nothing drawn; it is now read as a script. While the script is written the model is told the result is in. Results are no longer held back while the caller speaks: the model waits for the end of the caller's turn by itself.
+  - Memory records are given at the length the search returned them (they were cut to 520 characters each; Doubao received them whole), with where each comes from. Stories and requests for pictures go to the lesson tool; names are kept as spoken (a nickname transcribed as a number is not an age).
+  - The page showed a lesson's pieces at once when the caption grows as the script is read (a cue not yet in the caption counted as tied to nothing): they now wait for the voice. A lesson with pictures counts as the promise of pictures kept; the unkept-promise check used to nudge the model to start a creation, and clear the phone's audio, as the script began.
+  - V's character on this model is written as sunny, sweet and gentle, and the page offers the model's voices (nine; `marin` is refused on the ChatGPT login).
+- After the second real call: a long result is asked about once, when all of it has arrived, and says nothing else is running; "let me think" / "I'll check" with nothing delegated is called out once; V's own goodbye without a hang-up delegated ends the call, and the caller's goodbye over it neither clears the audio nor cancels the hang-up (GPT Live 1.1 only; for the other models any speech cancels a hang-up, as released); a cough transcribed as a marker is not a turn, and a caller's turn that draws nothing leaves the script's page in place; V's character is sweeter, at a normal pace.
+- "It sounds like reading": the call is created like GPT Live One's and the audio path was clean; V's answers were twenty-second finished paragraphs because the instructions (which on GPT Live One never reach the model) carried pages of style rules. The instructions now start with how to speak (a live call, one or two sentences, then listen), keep only who V is and how V thinks from the shared persona, and results are told the same way.
+- Halting playback: GPT Live's voice arrives at the speed it plays, and the page started with 120 ms in hand; on a real call the queue ran dry 61 times in 167 s of speech. For this model the page starts with 320 ms and widens (to 680 ms at most) each time the queue runs dry mid-reply. The media peer counts packets it gave up on. Pace is asked for as calm and unhurried (about 5 letters a second measured, from 5-6.4).
+- Lessons about something current (all models): the search made for a lesson names the year and month ("今年…" returned last season's pages), its results reach the writer as dated plain lines instead of wrapped JSON cut at 8,000 characters, and the writer is told today's date and to take the newest dated source for what is true now. GPT Live: pace back to conversational; a script is said to its end.
+- GPT Live answered a lookup with far less than Doubao from the same six passages: its copy was cut at 2,400 characters (the last two results lost) and the short-turn rule stopped every answer after two items. The whole result is given and a lookup is told in full.
+- A stronger model behind the voice: gpt-live-1.1's hosted delegation is refused on the ChatGPT login (HTTP 401 from the backend call). A stand-in on the same subscription (`web_answer`, a second answer from a model that reads the pages) was tried for one build and removed: short tasks here are answered by the call's own tools, without a backend model.
+- GPT Live explains and tells stories itself: the lesson tool (a script by another model, read out) is no longer offered to this model unless `VOICE_GPT_LIVE_SCRIPTED_LESSONS=1`; what needs facts is looked up first, and the page draws along with the speech. An explanation begins when the question ends (a script began 7 s later).
+- No fixed patterns in front of the routing model: which tool is the model's judgement (they decided 7 of 49 choices on real calls and could only be wrong by keyword). Measured on V, 24 sentences twice: `deepseek-flash` direct 48/48 right, median 652 ms; `openai/gpt-6-luna` through OpenRouter 48/48, 1,088 ms. OpenAI's Decisions API, measured with a platform key: 48/48, median 297 ms, the tool only, no arguments. It is asked beside the function-calling request (`VOICE_GPT_LIVE_DECISIONS_API_KEY`, off without it) and settles tools that take no arguments; the rest wait for the arguments as before.
+- The two repairs behind the model are judged, not matched: whether V's short reply is a goodbye nobody acted on, an empty "let me think", and whether the caller's words during a hang-up are only a goodbye were word lists; they are three yes/no questions to a model now (one Decisions request with three predicates, or the routing model through a function call; nothing is repaired without either). Measured on V, 23 invented exchanges twice: Decisions 46/46, median 307 ms; `deepseek-flash` 46/46, median 844 ms. The session keeps no list of farewells: it asks the voice path (`keepsEnding`), which only GPT Live 1.1 has.
+- Driven through its own page with synthetic speech as the microphone (2026-11-23), which found: audio that arrived late in a burst stayed late for the rest of the call, up to two seconds (frames of a pause are now skipped until it has caught up; speech never is); "wait, don't hang up" said over V's goodbye was never heard in time (the page is not told to hang up while the caller is audibly speaking or their words are being judged); a lookup the model promised and never delegated was only pointed out to it (it is now made for the model when the caller's words call for one); a plain goodbye the model answered without delegating took 5.7 s to end the call (now half a second after its reply). Measured against Doubao on the same page: the tools start as early, V begins to speak sooner, and the answer itself comes later (the time 5.3 s against 3.1 s, a search result 8.5-11.9 s against 4.6 s); see the Candidate note.
+- A real call ended in mid-sentence when the phone's socket closed without a close frame (the page's statistics were regular up to 0.7 s before; nothing on the service's side ended it). A GPT Live 1.1 call whose relay socket is cut is now dialled again by the page itself (twice in a row at most, no ring, the audio context of the first tap kept), the service keeps for two minutes what was being said, and V says it is back and goes on from where it stopped; the dial carries what the page saw of the lost call (`call.resumed`).
+- Settings: the top-right entry opens a sheet with V's voice for the selected model and iOS binding as a row; the inline voice select has left the home screen. Doubao offers six voices instead of one, each checked with a real session before being listed (an unknown speaker id is accepted upstream and then yields a silent call, so the service refuses one it does not list). Speakers, robots and the iOS App's native dial are unchanged.
+- Pictures for what V explains in its own words: the board's illustrator first reads what the answer is about (a set of things one can see becomes a gallery with a photograph an item; how something works keeps diagrams and no photographs), a call without scripts may open with three or four photographs when the caller stops speaking, a page without a script holds six at most, and a thing rewritten keeps its search term. The page reports a long sentence as it is spoken (after a short first sentence nothing was asked for 12-18 s). "I'd like to see more pictures" is no longer routed to the creation tool. Replayed through the real illustrator: items with a picture 0 of 9-11 → 6, 5-7 of 16-17 → all; explanations of how something works 0 photographs before and after; scripted lesson pages unchanged.
+- The login: GPT Live 1.1 can take the Gateway's own ChatGPT login, the one its GPT Live One uses, instead of a copied token file. The `v-voice-gpt-live` plugin answers `voice.product.gpt-live-auth` (admin scope) by the host's own profile call, and with `VOICE_GPT_LIVE_AUTH=gateway` the service asks for it, held in memory ten minutes at most; the agent whose login it is is named (`VOICE_GPT_LIVE_AUTH_AGENT`). Tried on the host: a token good for 215 hours that a GPT Live 1.1 call accepted. The method runs only once the Gateway has loaded the released plugin.
+- The mark keeps with what V tells: the model's captions arrive in step with its voice, so a thing could only be drawn after it was said and the mark was a step behind. The page now leads: what the caller's question put up is told to V (with "say it yourself", or in passing when it is already answering) so that it names those things in that order, and an item takes the mark when V says its whole name, two characters included. On the Candidate's page, name in the caption to mark on the item: 0.6-2.3 s in seven of nine, 3.5 s and 5.3 s around a pointer on a picture (6.9 s and 7.8 s before for two-character names).
+- The home page no longer says which voice is on (Settings does). GPT Live One leaves the phone catalog unless `VOICE_ENABLE_GPT_LIVE_ONE=1`; a dial for it is told to choose again and the default moves to GPT Live 1.1 where offered, else Doubao.
+- The page is written in the language V is speaking: the rule was the lesson writer's only, so a page drawn from speech (everything GPT Live 1.1 explains; Doubao's answers outside a lesson) stayed in Chinese when the call moved into French. The illustrator now writes in V's language (the caller's before V speaks; what was found is no measure; a page written earlier is rewritten). On the Candidate, GPT Live 1.1 in French: 22 of 24 texts French. Doubao's lesson asked for in French was and is French; asked in French without saying so it was twice given in Chinese (its recognition of the French, not changed here).
+- V's speech broke up in long answers (one to three stops each in a real call). Measured: OpenAI sends the voice a little slower than it plays (46 to 50 packets a second where 50 are due, none lost, timestamps whole), so the page's queue was eaten until it ran dry in mid-word. For GPT Live 1.1 the page's player now holds the pauses V makes anyway (after 120 ms of quiet, while less than its window is waiting, half a second at most for one pause), so the sound catches up between sentences; other voices are unchanged, and the held time is reported as `stretchedMs`. An earlier change that filled late packets with quiet by the clock put silence into words and is removed. On the Candidate's own page: one call with answers of 53 s and 47 s had no stop and never ran dry (1.9 s of pauses held in all); a second call, where an answer of 74.5 s came 4.6% slow, had two stops, both in its first 23 s, and none in the 100 s after. With a pause also putting sound by (up to 200 ms more of one pause once the window is full, until 680 ms are waiting; `bab6732`): two more calls, four answers of 45 to 64 s that each came 1.7 to 3.8 s slow, no stop and the queue never dry; 5.6 and 7.7 s of pauses held in a call, which is about the time the sound was late.. Not listened to on a phone.
+- The page and the labels on its pictures follow the language V speaks. A call that came back after a French conversation had its pages written in French while V and the caller spoke Chinese, and the labels pinned on photographs were Chinese on a French page: the director went on in the language of the page that was up (French 10 times of 10 on invented turns), and the eye that labels pictures had no language rule. The board's own model now names the language from V's words, once for each reply and beside the run; the name goes to the director (rewrites such a page 9 of 10) and to the eye. A `title` operation writes a page's title again. On the Candidate's own page a page opened in French was Chinese with its title on the second run after V's first Chinese words. The relay socket sends a line of data with each ping (a second call was cut 16 s after V's last word with pings on) and the page reports `silentMs`.
+- The first characters of every reply are no longer cut off: GPT Live's voice for a reply arrives before the event that announces it and was dropped until then; it is now kept from where V begins after a pause and goes out first (`media-early`). Whether to look something up is V's own call: a lookup started on the caller's words and given to the model after its reply (tried the same day) is removed, and the delegation policy looks a follow-up up again when the results do not cover the detail asked, and looks up the caller's own or recent matters when unsure. It gives V no words to say: a stricter wording with a sample opener ("我对一下记录") had V open most follow-ups with it and say where its facts came from, and was replaced the same day. On the Candidate (synthetic speech, the same four calls) follow-ups looked up went from 5 of 10 to 9 of 10, first questions from 4 of 5 to 5 of 5, and replies naming the checking or the records stayed where they were before (5 of 21 against 5 of 20; 19 of 47 on the stricter wording). A delegation on this login carries the caller's own words, so the model decides whether and the routing model which tool; the sentence is kept in the call's private record. A call that comes back gives the new call the lost call's last results and its routing model the lost call's last words. On the Candidate the follow-up asked on a call that came back was answered in line with the search made before the cut.
+- The relay socket is pinged every five seconds: a call was cut after the service had sent nothing down for 20 s of quiet (no close frame at either end; the page reported it with its next dial). The line V says when a call comes back is in the caller's language.
+- Standby (`wake_policy`, `idle_timeout_s`, the lower standby rate) is a public-API WebRTC feature: a call created with either field on the ChatGPT login never starts (no media, sideband 404), so it is not used here. Idle calls are already ended by the 120 s silence hang-up.
+- Off unless `VOICE_ENABLE_GPT_LIVE_11=1` and `VOICE_GPT_LIVE_AUTH_FILE` are set. The service reads the access token from that private file and never refreshes it. Robot and speaker endpoints are not offered this model.
+- Released 2026-11-24 (above). Measurements and what is not verified: `docs/candidates/gpt-live-11-20261120.md`.
 
 ## 2026-11-22 — 语音创作使用当前飞书会话的 Makaron 账号
 

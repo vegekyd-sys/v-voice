@@ -19,6 +19,9 @@ export const ASSET_ID = /^a[1-9]\d{0,2}$/u;
 // A photograph found for the board ("p3"): on the shelf so that V can name it as the picture to work from.
 export const SHELF_ID = /^[ap][1-9]\d{0,2}$/u;
 const MAX_PHOTOS = 16;
+// A photograph found to be the wrong thing is replaced by the next one the search found, at most this many
+// times; then it is taken off the board. A call replaces at most MAX_SWAPS photographs in all.
+const MAX_TRIES = 3, MAX_SWAPS = 12;
 // A picture the call always has ("v": V's own image).
 export const STANDING_ID = /^[b-oq-z]$/u;
 /**
@@ -33,7 +36,7 @@ const bounded = (value, limit) => Array.from(String(value ?? '').replace(/\s+/gu
 const https = value => { try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password ? url.href : ''; } catch { return ''; } };
 
 // What the voice model is told once, wherever a shelf exists for the call.
-export const ASSET_POLICY = '屏幕素材：用户屏幕的画面上摆着本通话生成的图片和视频，每个有编号（a1、a2…）。下面「屏幕素材现状」会随时更新，里面写的是图里真实看得到的东西。现状里列出的作品都已经做好、用户已经在屏幕上看到了，不用再查询进度或说“我看看好了没”；写着“正在做”的才是还没好的。用户说“这张”“它”“刚才那张”“那个视频”，指用户正点着的那个；没有点着的就是最新的那个；仍然分不清再问。用户问图里有什么、谁在哪边，按现状里的描述回答，不编造没写的细节。屏幕上搜到的照片也可以当参考图，现状里列着它们的编号和名字（p1「名字」…）。用户说“把那张海报改成 Q 版”“照这张画一个”，指的是搜到的照片时就用它；写的时候对着名字选，也可以直接写名字（--ref "基格尔德 完全体形态"），不要凭印象写编号。标着“搜错了”的照片不是那样东西，不能当参考：告诉用户这张搜得不对，换一张或者重新找。要改图、换风格、让图动起来、拿它当参考时，创作命令里 --image 和 --ref 直接写编号（例如 --image a1 或 --image p2），系统会换成真实链接；不要抄写、朗读或编造链接。编号只写在命令和交给后台的 context 里：对用户说话、写给用户的消息里不说编号，说它的名字，或者“第一张”“刚才那个视频”。交给后台处理屏幕上的东西时，在 context 里写清它的编号。两个以上的角色或东西同框时，每一个都带上它自己的参考图：出图用 --image 写主图、其余每张各写一个 --ref；做视频最稳的是先出一张同框的图，用户认可后让这张图动起来（--image 写这张图），也可以带多个 --image，脚本里用 <<<media_1>>>、<<<media_2>>> 分别指它们。用户认可了一张图后说“做成视频”“动起来”，就是让这张图动：--image 写它。用户说造型不像、不对，就换上或加上屏幕上那张对的照片当参考重做，不要只改文字描述；屏幕上没有对的照片就先找。做视频时 --script 只写一两句话：谁、要发生什么、什么风格、结果如何。不要写分镜、秒数、镜头和运镜，导演会按用户的要求补写成分镜；你写得越长，用户等得越久。completionLine 是事先写的，只说做好了，不说“样子对了”“造型全对”这类你还没看到的话。生成中的东西已经显示在画面上，做好会自己显影，不用另外展示。';
+export const ASSET_POLICY = '屏幕素材：用户屏幕的画面上摆着本通话生成的图片和视频，每个有编号（a1、a2…）。下面「屏幕素材现状」会随时更新，里面写的是图里真实看得到的东西。现状里列出的作品都已经做好、用户已经在屏幕上看到了，不用再查询进度或说“我看看好了没”；写着“正在做”的才是还没好的。用户说“这张”“它”“刚才那张”“那个视频”，指用户正点着的那个；没有点着的就是最新的那个；仍然分不清再问。用户自己从手机发来的图片也列在现状里（名字里写着“我上传的”），描述是替你看过这张图写下的：用户问起它，就按描述回答，不要说你看不到图片或让用户再描述一遍；描述还没写出来时，说正在看，马上回答。用户问图里有什么、谁在哪边，按现状里的描述回答，不编造没写的细节。屏幕上搜到的照片也可以当参考图，现状里列着它们的编号和名字（p1「名字」…）。用户说“把那张海报改成 Q 版”“照这张画一个”，指的是搜到的照片时就用它；写的时候对着名字选，也可以直接写名字（--ref "基格尔德 完全体形态"），不要凭印象写编号。标着“搜错了”的照片不是那样东西，不能当参考：告诉用户这张搜得不对，画面正在换一张；现状里写着“已换过”的是换上来的新图，写着“已撤下”的是没找到对的、已经从画面上拿掉了。换图由画面自己做：用户说画面上哪张图不对、要换一张时，画面也会重新找，你不用调用搜索或别的工具去找图，也不要说“我去搜”。要改图、换风格、让图动起来、拿它当参考时，创作命令里 --image 和 --ref 直接写编号（例如 --image a1 或 --image p2），系统会换成真实链接；不要抄写、朗读或编造链接。编号只写在命令和交给后台的 context 里：对用户说话、写给用户的消息里不说编号，说它的名字，或者“第一张”“刚才那个视频”。交给后台处理屏幕上的东西时，在 context 里写清它的编号。两个以上的角色或东西同框时，每一个都带上它自己的参考图：出图用 --image 写主图、其余每张各写一个 --ref；做视频最稳的是先出一张同框的图，用户认可后让这张图动起来（--image 写这张图），也可以带多个 --image，脚本里用 <<<media_1>>>、<<<media_2>>> 分别指它们。用户认可了一张图后说“做成视频”“动起来”，就是让这张图动：--image 写它。用户说造型不像、不对，就换上或加上屏幕上那张对的照片当参考重做，不要只改文字描述；屏幕上没有对的照片就先找。做视频时 --script 只写一两句话：谁、要发生什么、什么风格、结果如何。不要写分镜、秒数、镜头和运镜，导演会按用户的要求补写成分镜；你写得越长，用户等得越久。completionLine 是事先写的，只说做好了，不说“样子对了”“造型全对”这类你还没看到的话。生成中的东西已经显示在画面上，做好会自己显影，不用另外展示。';
 export const ASSET_CONTEXT_EMPTY = '屏幕素材现状：画面上还没有生成的图片或视频。';
 // What the illustrator is told (appended to its instructions by the service).
 export const ASSET_NOTES = `
@@ -42,15 +45,17 @@ export const ASSET_NOTES = `
 - 用户这一句是在要 V 画一张、生成一张、做个视频、改图、让图动起来时：输出 none。作品会自己上画面，不要为它开新页、配照片或写「生成中」。
 - request 里 workshop 为 true：用户和 V 正在这一页上做作品。他们商量做什么、做哪几张、怎么改、什么风格，V 说「正在弄」「接着做下一张」时，都输出 none：不开新页，不把要做的东西列成清单，不为它们找照片。只有用户明显换了话题、去问一件别的事时才 scene 开新页。
 - V 介绍一张作品时（「左边是…，右边是…」），可以在同一页加一个区块写它讲到的要点，挂在讲到的那一段上；不要把作品换成别的图。
+- request 里的 photos 是这一页上搜来的照片：img 是它的搜索词，see 是替 V 看过的图里实际是什么，wrong 为 true 表示已看出不是那样东西（系统正在换或已撤下），swapped 为 true 表示已经换过一张。
+- 用户最新说的这一句（conversation 里最后一条 user）在说画面上的某张照片不对（不是它、放错了、这是别的、换一张这个的图）时，输出 {"op":"swap","img":"那张照片的搜索词","q":"这一句里说它不对的原话，一字不差抄 4 到 10 个字"}：系统会作废这张图，换上下一张搜到的；换不到就撤下。img 原样抄 photos 里的搜索词，对着用户的话和 see 判断是哪一张；分不清是哪一张时不要换。q 只能抄最新这一句（或 V 正在说的这段话）里的字，抄不出就是没说，不要 swap。只看最新这一句：更早说过的已经处理了，swapped 为 true 的就是换过的，用户这一句没有再说它不对就不要再换。用户要的是另一样东西的图（换个角色、多来几张、换个话题）时不用 swap，照常 put；已经 wrong 的不用再 swap；不要为了换图把同一个 img 再 put 一遍，那样拿回来的还是同一张。
 - request 里的 assets 列出了本通话已有的作品（编号、名字、画面里有什么）。讲解正好要用到其中一张、而它还不在任何一页上时，可以把它放上来：{"id":"w1","t":"work","asset":"a1"}，像照片一样挂在讲到它的那一段。只能写 assets 里有的编号。它已经在 canvas 的某一页上时，用户再问起它，就用 zone 回到那一页接着画，不要再放一遍。`;
 export const ASSET_MAKE_NOTES = `
-- request 里 make 为 true（这是一段讲解的讲稿，并且 notes 里有一句的画面提示写了「现画：…」）时，照那条提示请 V 现画一张图：{"id":"w1","t":"work","make":"要画的画面，一两句话写清主体、动作、构图和风格","caption":"不超过 10 个字"}。只用在拍不到、搜不到的画面上：想象的场景、比喻、故事里的一幕、两个不同作品的角色同框、给小朋友看的示意画。真实存在的东西（地方、人物、产品、角色本人）仍然用照片。
+- request 里 make 为 true（这是一段讲解的讲稿，notes 里有一句的画面提示写了「现画：…」，而且这一页没有照片）时，照那条提示请 V 现画一张图：{"id":"w1","t":"work","make":"要画的画面，一两句话写清主体、动作、构图和风格","caption":"不超过 10 个字"}。只用在拍不到、搜不到的画面上：想象的场景、比喻、故事里的一幕、两个不同作品的角色同框、给小朋友看的示意画。真实存在的东西（地方、人物、产品、角色本人）仍然用照片。
 - 现画一张要十秒左右：把它挂在第三段以后才讲到的内容上，前面几段先用别的东西。一页最多一张，一次回答最多一张；可画可不画时不画。`;
 
 // What the lesson's script writer is told (appended to its instructions by the service).
 export const ASSET_SCRIPT_NOTES = `
 # 现画的图和已有的作品
-- 输入里 make 为 true 时，可以请 V 现画一张图：那一句的画面提示写「现画：要画的画面」，写清主体、动作、构图和风格。只用在拍不到、搜不到的画面上：想象的场景、比喻、故事里的一幕、两个不同作品的角色同框、给小朋友看的示意画；真实存在的东西仍然用照片。现画一张要十秒左右，所以放在第三句以后；一次讲解最多一张，可画可不画时不画。讲稿里只说这幅画要表达的意思，不描述图里的细节（你看不到它最后画成什么样）。
+- 输入里 make 为 true 时，可以请 V 现画一张图：那一句的画面提示写「现画：要画的画面」，写清主体、动作、构图和风格。只用在整页没有照片的讲解里：这一页只要有一句用了照片（photo、配图、带图、图集），就不要再现画，照片已经够看了；没有照片可放、画面只有文字和图示时，才考虑画一张。只用在拍不到、搜不到的画面上：想象的场景、比喻、故事里的一幕、两个不同作品的角色同框、给小朋友看的示意画；真实存在的东西仍然用照片。现画一张要十秒左右，所以放在第三句以后；一次讲解最多一张，可画可不画时不画。讲稿里只说这幅画要表达的意思，不描述图里的细节（你看不到它最后画成什么样）。
 - 输入里的 assets 是这通电话里已经生成的作品（编号、名字、画面里有什么）。用户要你讲这张作品、或者讲解正好用得上它时，画面提示写「作品 a1」把它放上来，并按 see 里写的讲它画了什么；不要为它另外找照片。`;
 
 /**
@@ -142,7 +147,7 @@ export function createAssetEye({complete, fetchImpl = fetch, maxBytes = 4 * 1024
   if (!complete) return null;
   // `check`: a photograph the board found under a name ({name, query}). The answer is short: what is
   // really in it, and whether that is the thing it is named for. `bytes`/`type`: the picture itself, when held.
-  return async function see({url = '', bytes = null, type = '', prompt = '', check = null, signal} = {}) {
+  return async function see({url = '', bytes = null, type = '', prompt = '', check = null, uploaded = false, signal} = {}) {
     const controller = new AbortController(), abort = () => controller.abort();
     if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
     const timer = setTimeout(abort, timeoutMs);
@@ -167,7 +172,7 @@ export function createAssetEye({complete, fetchImpl = fetch, maxBytes = 4 * 1024
         return shows ? {see: shows, fits: told.fits !== false} : null;
       }
       const content = [{type: 'image_url', image_url: {url: image}},
-        {type: 'text', text: prompt ? `这张图是按这段要求生成的（图里实际画成什么样，以你看到的为准）：${bounded(prompt, 300)}` : '这张图是 V 的后台刚做出来的。'}];
+        {type: 'text', text: prompt ? `这张图是按这段要求生成的（图里实际画成什么样，以你看到的为准）：${bounded(prompt, 300)}` : uploaded ? '这张图是用户自己从手机里发来的。' : '这张图是 V 的后台刚做出来的。'}];
       let text = '';
       for await (const chunk of complete({messages: [{role: 'system', content: lookInstructions(wanted)}, {role: 'user', content}], signal: controller.signal})) text += chunk;
       const value = json(text);
@@ -214,7 +219,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     if (!value) {
       for (const [key, old] of owners) if (now() - old.touched >= OWNER_TTL_MS) owners.delete(key);
       while (owners.size >= maxOwners) owners.delete(owners.keys().next().value);
-      value = {standing: kept.map(item => ({id: item.id, kind: 'image', state: 'ready', query: item.query ?? `standing:${item.id}`, name: bounded(item.name, 24), aliases: item.aliases ?? [], see: bounded(item.see, 160), url: '', source: 'search', standing: true})), assets: [], photos: [], shots: 0, checks: 0, lanes: [Promise.resolve(), Promise.resolve()], count: 0, picked: '', watchers: new Set(), turns: new Map(), maker: null, made: 0, making: Promise.resolve(), touched: now(), stamp: 0};
+      value = {standing: kept.map(item => ({id: item.id, kind: 'image', state: 'ready', query: item.query ?? `standing:${item.id}`, name: bounded(item.name, 24), aliases: item.aliases ?? [], see: bounded(item.see, 160), url: '', source: 'search', standing: true})), assets: [], photos: [], shots: 0, checks: 0, swaps: 0, lanes: [Promise.resolve(), Promise.resolve()], count: 0, picked: '', watchers: new Set(), turns: new Map(), maker: null, made: 0, making: Promise.resolve(), touched: now(), stamp: 0};
       owners.set(id, value);
     }
     value.touched = now();
@@ -244,7 +249,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
   const look = (owner, value, asset) => {
     if (!see || asset.kind !== 'image' || !asset.url) return Promise.resolve(null);
     const started = now();
-    asset.looking = Promise.resolve().then(() => see({url: asset.url, prompt: asset.prompt})).then(found => {
+    asset.looking = Promise.resolve().then(() => see({url: asset.url, prompt: asset.prompt, uploaded: asset.source === 'upload'})).then(found => {
       asset.looking = null;
       audit({type: 'board.asset-look', voiceSessionId: owner, asset: asset.id, found: Boolean(found), parts: found?.parts.length ?? 0, durationMs: now() - started});
       owner = heirOf(owner);
@@ -278,6 +283,8 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     if (!words || /(?:不用|不要|别用|不需要)[^，。,.]{0,6}(?:图|照片)|重新(?:画|生成|做)一张|另外/u.test(words)) return null;
     const usable = item => item.fits !== false && (item.kind === 'image' && item.state === 'ready');
     const here = [...value.photos, ...value.assets].filter(usable);
+    if (/(?:你自己|你的|小何的|V的)(?:的)?(?:形象|头像|照片|图片)/iu.test(words)) return value.standing.find(item=>item.id==='v') ?? null;
+    if (/(?:我(?:刚刚?|刚才)?上传的[^，。]{0,6}(?:图|照片)|我自己的(?:照片|图片)|我的(?:照片|图片))/u.test(words)) return here.filter(item=>item.source==='upload').at(-1) ?? null;
     for (const match of words.matchAll(/[那这]\s*(?:个|张|幅|只|份)?\s*([^，。,.！？!?、那这]{2,12}?)的?\s*(?:那张|这张)?\s*(?:图片|照片|图|海报)/gu)) {
       const named = here.filter(item => nameFit(match[1], item.name) >= 1 || item.query && nameFit(match[1], item.query) >= 1).at(-1);
       if (named) return named;
@@ -309,10 +316,51 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     let here = [];
     try { const scene = director?.state?.(owner)?.scene; here = scene ? [...scenePictures(scene)].map(query => value.photos.find(photo => photo.query === query)).filter(Boolean) : []; } catch { here = []; }
     // (One that is not what it was searched for is said to be so, with what it really shows: not a picture to work from.)
-    const others = value.photos.filter(photo => !here.includes(photo)).slice(-Math.max(0, 8 - here.length)), say = photo => `${photo.id}「${photo.name}」${photo.fits === false ? `（搜错了，图里其实是：${photo.see}）` : ''}`;
+    const others = value.photos.filter(photo => !here.includes(photo)).slice(-Math.max(0, 8 - here.length)), say = photo => `${photo.id}「${photo.name}」${photo.gone ? '（搜错了，没找到对的，已撤下）' : photo.fits === false ? `（搜错了，图里其实是：${photo.see || '别的东西'}${photo.replacing ? '；正在换一张' : ''}）` : photo.swapped ? `（已换过${photo.see ? `，现在图里是：${photo.see}` : ''}）` : ''}`;
     return here.length
       ? `这一页上搜到的照片（按画面上的先后，可当参考图）：${here.map(say).join('、')}。${others.length ? `之前页上的：${others.map(say).join('、')}。` : ''}`
       : `搜到的照片（可当参考图）：${others.map(say).join('、')}。`;
+  };
+  // A photograph that is not the thing: the next result of its search takes its place on the page (each looked at
+  // before it is shown); with none that is right, it is taken off the page. Before 11/29 a photograph found wrong
+  // only told V so, and the page and every later call kept showing it. `why`: 'check' (looked at) or 'asked'
+  // (the caller or V said it is wrong, through the board's director: `swap`).
+  const replace = (owner, photo, why) => {
+    const value = owners.get(heirOf(owner));
+    if (!value || !api.again || photo.replacing || photo.gone || value.swaps >= MAX_SWAPS) return null;
+    value.swaps++;
+    const started = now(), key = photo.query;
+    photo.fits = false;
+    photo.replacing = (async () => {
+      let tries = 0, outcome = 'gone', reason = why, holdingWrong = false;
+      try {
+        while (tries < MAX_TRIES) {
+          tries++;
+          const next = await api.again(key, {why: reason});
+          holdingWrong = false;
+          if (!next?.bytes?.length) break;
+          const told = see ? await see({bytes: next.bytes, type: next.type, check: {query: key, name: photo.name}}).catch(() => null) : null;
+          if (told && !told.fits) { photo.see = told.see; reason = 'check'; holdingWrong = true; continue; }
+          photo.see = told?.see ?? ''; photo.fits = told ? true : undefined; photo.swapped = true; outcome = 'replaced';
+          if (told) await Promise.resolve(api.confirm?.(key)).catch(() => {});
+          break;
+        }
+        // (The last one looked at was wrong too: it is dropped, and nothing more is looked for.)
+        if (holdingWrong) await api.again(key, {why: 'check', look: false});
+      } catch { outcome = 'gone'; }
+      if (outcome === 'gone') { photo.gone = true; photo.fits = false; }
+      // (A lent address was the old picture's.)
+      photo.url = ''; delete photo.until;
+      photo.v = (photo.v ?? 0) + 1;
+      photo.replacing = null;
+      try { director?.unpin?.(heirOf(owner), key); } catch { /* Only the marks stay. */ }
+      audit({type: 'board.photo-swap', voiceSessionId: owner, photo: photo.id, why, outcome, tries: Math.min(tries, MAX_TRIES), durationMs: now() - started});
+      const at = owners.get(heirOf(owner));
+      if (at?.photos.includes(photo)) changed(heirOf(owner), at);
+      return outcome;
+    })();
+    changed(heirOf(owner), value);
+    return photo.replacing;
   };
   const api = {
     available: true,
@@ -324,6 +372,27 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     share: null,
     /** The picture itself, for looking at (set by the service): `picture(query)` resolves {bytes, type} or null. */
     picture: null,
+    /**
+     * Set by the service (board-photo.mjs): `again(query, {why, look})` drops the picture held for a query as
+     * not the thing and resolves the next one ({bytes, type}) or null; `confirm(query)` keeps the one held,
+     * as looked at and right.
+     */
+    again: null,
+    confirm: null,
+    /**
+     * The caller or V said a photograph on the board is not the thing (the board's director heard it): it is
+     * replaced as one found wrong by looking is. False when no such photograph is on the shelf.
+     */
+    swap(owner, query, {why = 'asked'} = {}) {
+      const value = owners.get(heirOf(owner)), key = bounded(query, 60);
+      const photo = value?.photos.find(item => item.query === key);
+      return Boolean(photo && replace(owner, photo, why));
+    },
+    /** For the board's director: what is known of the photographs it names (by search). */
+    photoFacts(owner, queries) {
+      const value = owners.get(owner), wanted = new Set(queries ?? []);
+      return (value?.photos ?? []).filter(photo => wanted.has(photo.query)).slice(-8).map(photo => ({img: photo.query, ...(photo.see ? {see: bounded(photo.see, 40)} : {}), ...(photo.fits === false ? {wrong: true} : {}), ...(photo.swapped ? {swapped: true} : {})}));
+    },
     /** The page has been given a photograph the board asked for: it is something V can now work from. */
     found(owner, {query, name = ''} = {}) {
       const value = row(owner), key = bounded(query, 60);
@@ -342,7 +411,8 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
           owner = heirOf(owner);
           if (!found || !owners.get(owner)?.photos.includes(photo)) return;
           photo.see = found.see; photo.fits = found.fits;
-          if (!found.fits) changed(owner, value);
+          if (found.fits) { try { await api.confirm?.(key); } catch { /* Only not kept. */ } return; }
+          if (!replace(owner, photo, 'check')) changed(owner, value);
         };
         photo.checking = value.lanes[lane] = value.lanes[lane].then(check, check);
       }
@@ -434,6 +504,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       }
       if (asset.state === 'ready' && asset.url === url) { await wait(asset.looking, lookWaitMs); return api.facts(owner, asset.id); }
       asset.state = 'ready'; asset.url = url; asset.kind = media.kind === 'video' ? 'video' : 'image'; asset.readyAt = now();
+      if (asset.kind === 'image' && value.picked && asset.refs?.includes(value.picked)) value.picked = asset.id;
       audit({type: 'board.asset', voiceSessionId: owner, asset: asset.id, kind: asset.kind, state: 'ready', madeMs: asset.readyAt - asset.at});
       changed(owner, value);
       await wait(look(owner, value, asset), lookWaitMs);
@@ -516,6 +587,11 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     digest(owner) {
       return (owners.get(owner)?.assets ?? []).filter(asset => asset.state !== 'failed').slice(-8).map(asset => ({id: asset.id, kind: asset.kind, ...(asset.name ? {name: asset.name} : {}), ...(asset.see ? {see: bounded(asset.see, 100)} : asset.prompt ? {asked: bounded(asset.prompt, 60)} : {}), ...(asset.state === 'making' ? {making: true} : {})}));
     },
+    /** Waits, at most `ms`, for the pictures still being looked at: a question about one is asked once V knows what is in it. */
+    async settled(owner, ms = 0) {
+      const looking = (owners.get(owner)?.assets ?? []).map(asset => asset.looking).filter(Boolean);
+      if (looking.length && ms > 0) await wait(Promise.all(looking), ms);
+    },
     /** Whether something the caller asked for is still being made. */
     busy(owner) { return Boolean(owners.get(owner)?.assets.some(asset => asset.state === 'making' && asset.source === 'made')); },
     has(owner, id) { return Boolean(owners.get(owner)?.assets.some(asset => asset.id === id && asset.state !== 'failed')); },
@@ -528,7 +604,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       // (With the found photographs things were made from, so a frame can show what it is being made of.)
       const sources = pictures(value).filter(photo => photo.url && value.assets.some(asset => asset.from === photo.id || asset.refs?.includes(photo.id))).map(photo => ({id: photo.id, kind: 'image', state: 'ready', url: photo.url, name: photo.name, source: 'search', at: 0}));
       // (`photos`: every found photograph by what the board calls for it, so the page can say which one was tapped.)
-      return {call: String(owner).slice(0, 8), assets: [...sources, ...value.assets.map(card)], photos: value.photos.map(photo => ({id: photo.id, query: photo.query, name: photo.name})), picked: value.picked, busy: value.assets.some(asset => asset.state === 'making'), stamp: value.stamp};
+      return {call: String(owner).slice(0, 8), assets: [...sources, ...value.assets.map(card)], photos: value.photos.map(photo => ({id: photo.id, query: photo.query, name: photo.name, ...(photo.v ? {v: photo.v} : {}), ...(photo.gone ? {gone: true} : {})})), picked: value.picked, busy: value.assets.some(asset => asset.state === 'making') || value.photos.some(photo => photo.replacing), stamp: value.stamp};
     },
     /** The caller tapped a thing: "this one" is that one until another is tapped. */
     pick(owner, id) {
@@ -537,19 +613,49 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       value.picked = id; changed(owner, value);
       return true;
     },
+    async openingImage(owner, reference, position) {
+      const value = owners.get(owner);
+      if (!value) return '';
+      const visible=value.visible?.map(id=>find(value,id)).filter(Boolean);
+      const selected=value.picked && find(value,value.picked);
+      let item=find(value,reference);
+      if(position!==undefined)item=visible?.[position-1];
+      else if(reference==='current'){
+        if(selected && (!visible || visible.includes(selected)))item=selected;
+        else if(visible)item=visible.length===1?visible[0]:null;
+        else item=value.assets.at(-1);
+      }
+      if (item?.kind !== 'image' || item.state !== 'ready' || item.fits === false) return '';
+      return https(await api.address(owner, item.id));
+    },
     /** Where a thing can be fetched from outside the call (to save it): a made thing's own link, a found photograph lent out. */
     async address(owner, id) {
       const value = owners.get(owner), asset = value?.assets.find(item => item.id === id && item.state === 'ready');
       if (asset) return asset.url;
-      if (!value?.photos.some(photo => photo.id === id)) return '';
+      if (!value || !pictures(value).some(photo => photo.id === id)) return '';
       await api.lend(owner, `--image ${id}`);
-      const photo = value.photos.find(item => item.id === id);
+      const photo = pictures(value).find(item => item.id === id);
       return photo?.url && photo.until >= now() ? photo.url : '';
     },
     /** The page has the thing on screen (its picture loaded). */
-    seen(owner, ids) {
+    visible(owner,ids) {
+      const value=row(owner);value.visible=[...new Set(ids.slice(0,16))].filter(id=>typeof id==='string' && SHELF_ID.test(id) && find(value,id));
+    },
+    openingName(owner,url) {
+      const value=owners.get(owner);return value && [...value.assets,...pictures(value)].find(item=>item.url===url)?.name || '';
+    },
+    openingAspect(owner,url) {
+      const value=owners.get(owner), asset=value && [...value.assets,...pictures(value)].find(item=>item.url===url && item.kind==='image');
+      if(!asset)return '';
+      const [w,h]=String(asset.aspect??'').split(':').map(Number);
+      const ratio=asset.displayRatio || w/h;
+      if(!Number.isFinite(ratio) || ratio<=0)return '';
+      const threshold=4/3;
+      return ratio>threshold?'16:9':ratio<1/threshold?'9:16':'1:1';
+    },
+    seen(owner, ids, shapes) {
       const value = owners.get(owner);
-      for (const id of Array.isArray(ids) ? ids.slice(0, 12) : []) { const asset = value?.assets.find(item => item.id === id); if (asset && asset.state === 'ready') asset.shown = true; }
+      for (const id of Array.isArray(ids) ? ids.slice(0, 12) : []) { const asset = value && find(value,id); if (asset && asset.state === 'ready') {asset.shown=true;const ratio=shapes?.[id];if(Number.isFinite(ratio)&&ratio>0&&ratio<100)asset.displayRatio=ratio;} }
     },
     shown(owner, id) { return owners.get(owner)?.assets.find(asset => asset.id === id)?.shown === true; },
     watch(owner, watcher) { const value = row(owner); value.watchers.add(watcher); return () => value.watchers.delete(watcher); },
