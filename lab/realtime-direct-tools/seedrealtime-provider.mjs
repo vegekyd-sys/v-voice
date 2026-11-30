@@ -42,7 +42,10 @@ export class SeedRealtimeBridge {
         if (this.closed) return;
         let event;
         try { event = JSON.parse(raw); } catch { return fail('实时音视频消息格式错误'); }
-        if (event.type === 'error') return fail('实时音视频请求被拒绝，请检查模型权限和配置');
+        if (event.type === 'error') {
+          const code = String(event.error?.code ?? '');
+          return fail(code.startsWith('55') ? '火山实时音视频服务暂时不可用，请稍后重拨。' : '实时音视频请求被拒绝，请检查模型权限和配置。');
+        }
         if (event.type === 'session.created' && !this.ready) {
           clearTimeout(timeout);
           this.ready = true;
@@ -80,7 +83,7 @@ export class SeedRealtimeBridge {
     if (!this.typed) { this.microphone = source.subarray(frameBytes); return; }
     this.typed.pcm = source.subarray(frameBytes);
     if (!this.typed.pcm.length) {
-      this.send({type:'input_audio_buffer.commit'});
+      // Leave end-of-turn detection to the model, just like a microphone utterance.
       this.typed.finish(true);
       this.typed = null;
     }
@@ -88,7 +91,7 @@ export class SeedRealtimeBridge {
   async sendTypedSpeech(text, audio) {
     const pcm = await audio;
     if (!this.ready || this.typed || !pcm?.length) return false;
-    this.sendUserMessage(text);
+    // The synthesized utterance is the input. A history insertion would add a second user turn.
     this.microphone = Buffer.alloc(0);
     return new Promise(finish => { this.typed = {pcm,finish}; this.typedTranscript = text; });
   }

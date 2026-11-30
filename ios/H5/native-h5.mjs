@@ -68,7 +68,7 @@ mountCallUi(document,view,{
         view.message('正在添加图片');
         const encoded = await encodePhoto(file instanceof File ? await photoJpeg(file) : file);
         if (!live()) return false;
-        await post('uploadReference', {jpeg: encoded}, callID);
+        await post('uploadReference', {jpeg: encoded, still:true}, callID);
         if (!live()) return false;
         boardAssets?.poke();
         if (question) {

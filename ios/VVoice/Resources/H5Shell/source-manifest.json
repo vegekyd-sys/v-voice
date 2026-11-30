@@ -130,13 +130,13 @@
     "assets/v-voice-icon.svg": "2b578443cc70bc8eb78ff9877be5e70473d61ed6713ea6f538bd1fa665d27c66",
     "assets/v-voice-icon-32.png": "7bae67ea83c9c7cf81afd9786a18b94c73f9d3643372467e7d331532d1d5555b",
     "assets/v-voice-apple-touch.png": "643f67cd7d67bb2563f79ec2938d01e869cd2634bd9f78e7597f98afe525763c",
-    "ios/H5/native-h5.mjs": "e7c700f3bd7b450058a6806e4788ef390d5e86f8fea68b765d1be75c67c10574"
+    "ios/H5/native-h5.mjs": "e550fd418896d2e21a39c5a47d6bbc5a845f61ce61417d7b98996d4be61d14ee"
   },
-  "build": "c0adc6373391",
+  "build": "205af6a57ea6",
   "updated": "2026-11-30",
   "outputs": {
     "index.html": "4d285f4bfc68bc892dca9da55bd577371731895b0f22ef99fa9e8cd21b73dd5b",
-    "native-h5.js": "b188bfa9801739bb1fbe423bef4edf331ef2e1efa50db97a0dce635bec739639",
+    "native-h5.js": "0b6814c00d9b0c26a70ee7ea3706d87dfe3d95056fd55b70322b552923f79478",
     "comparison.html": "7beb6c5d3e5933b5c020ddf23e200679318faa98568904f927d0553ea3d33076",
     "styles.css": "61db30b7939974853fd1faaa77f6c389f1e1855bd2b3f6575104475efd646512",
     "comparison.css": "ae9fbcffb322e32737e2ce0ed830c1b86f9f27406b4ce8b686dc8cac9f36ba16",

@@ -370,10 +370,11 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
             return try await raw(route, record: renewed, body: body)
         }
     }
-    func uploadReference(_ jpeg: Data, voiceID: String) async throws -> [String: Any] {
+    func uploadReference(_ jpeg: Data, voiceID: String, still: Bool) async throws -> [String: Any] {
         guard let record else { throw VoiceError.unbound }
         var req = request("reference-image", binding: record.binding, cookie: record.cookie)
         req.url?.append(queryItems: [URLQueryItem(name: "call", value: voiceID)])
+        if still { req.url?.append(queryItems: [URLQueryItem(name: "still", value: "1")]) }
         req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
         req.httpMethod = "POST"
         let (data, response) = try await session.upload(for: req, from: jpeg)
