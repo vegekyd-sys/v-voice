@@ -2365,27 +2365,26 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 /* The camera occupies the same stage as the lesson. The conversation and
    call controls remain mounted while the user takes a photo or shares video. */
 .camera-slot:not([hidden]) { position:relative; min-width:0; min-height:0; flex:1 1 0; margin:8px 14px 0; }
-.photo-camera { position:absolute; inset:0; isolation:isolate; overflow:hidden; border-radius:22px; background:#211e26; color:#fff; box-shadow:0 8px 26px #37264216; }
-.photo-camera::after { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; background:linear-gradient(to bottom,#100e173d,transparent 22%,transparent 64%,#100e177d); }
+.photo-camera { position:absolute; inset:0; isolation:isolate; overflow:hidden; border-radius:22px; background:#eee9f1; color:#52445f; box-shadow:0 8px 26px #37264216; }
 .photo-camera video,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
 .photo-camera[data-mirrored="true"] :is(video,img) { transform:scaleX(-1); }
 .camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
 .camera-top { top:14px; }
 .camera-actions { bottom:18px; justify-content:center; }
 .photo-camera button { cursor:pointer; color:inherit; border:0; font:inherit; }
-.photo-camera button:focus-visible { outline:3px solid white; outline-offset:3px; }
-.camera-round,.camera-live,.camera-share { background:#25212be6; border-radius:999px; }
+.photo-camera button:focus-visible { outline:3px solid #ae4774; outline-offset:3px; }
+.photo-camera :is(.camera-round,.camera-share,.camera-message) { color:#51435d; background:rgba(255,251,255,.93); border:1px solid #ffffffb8; border-radius:999px; box-shadow:0 2px 12px #49325420; }
+.camera-indicator { width:7px; height:7px; border-radius:50%; background:#ad9cb3; }
+.photo-camera[data-sharing="true"] .camera-indicator { background:#438268; }
 .photo-camera .camera-round { display:grid; place-items:center; width:44px; height:44px; padding:11px; }
 .camera-round svg { display:block; width:22px; height:22px; }
 .camera-flip { margin-left:auto; }
-.camera-live { display:flex; align-items:center; gap:7px; padding:7px 12px; font-size:13px; }
-.camera-live::before { content:""; width:7px; height:7px; border-radius:50%; background:#91e8be; }
-.photo-camera .camera-share { padding:11px 18px; font-weight:600; font-size:14px; min-height:44px; }
+.photo-camera .camera-share { display:inline-flex; align-items:center; gap:8px; padding:8px 15px; font-weight:600; font-size:14px; min-height:44px; }
 .photo-camera .camera-shutter { display:grid; place-items:center; width:54px; height:54px; padding:4px; border:2px solid white; border-radius:50%; background:#28212d55; }
 .camera-shutter span { width:100%; height:100%; border-radius:50%; background:white; }
 .photo-camera button:disabled { opacity:.45; cursor:default; }
-.camera-message { position:absolute; top:50%; left:12%; right:12%; transform:translateY(-50%); margin:0; text-align:center; }
-.camera-message button { display:block; margin:10px auto; padding:6px 15px; border-radius:16px; background:#49404f; }
+.photo-camera .camera-message { padding:12px 16px; border-radius:16px; position:absolute; top:50%; left:12%; right:12%; transform:translateY(-50%); margin:0; text-align:center; }
+.camera-message button { display:block; margin:10px auto; padding:6px 15px; border-radius:16px; background:#ede4ed; }
 .camera-who { margin-right:8px; color:var(--muted); font-size:12px; font-weight:600; }
 @media(min-width:701px) {
   .camera-slot:not([hidden]) { grid-column:1; grid-row:1 / 4; margin:0; }

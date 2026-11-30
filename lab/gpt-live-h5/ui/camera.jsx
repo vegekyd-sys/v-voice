@@ -120,14 +120,14 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   return <section className="photo-camera" aria-label="相机取景" data-sharing={delivered} data-mirrored={mirrored}>
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <video ref={video} muted playsInline aria-label="相机预览"/>}
     <div className="camera-top">
-      <button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-      {delivered && <span className="camera-live" role="status">正在与 V 分享</span>}
+      {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
+        <span className="camera-indicator" aria-hidden="true"/>停止分享
+      </button> : <button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <p className="camera-message" role="status">正在打开相机…</p>}
-    <div className="camera-actions">
+    {!onFrame && <div className="camera-actions">
       <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍照并提问" title="拍照并提问"><span/></button>
-      {onFrame && <button type="button" className="camera-share" onClick={onClose}>停止分享</button>}
-    </div>
+    </div>}
   </section>;
 }

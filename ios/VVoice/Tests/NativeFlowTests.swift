@@ -277,7 +277,7 @@ import VVoiceCore
             try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('.camera-slot .photo-camera img')?.naturalWidth && document.querySelector('.camera-flip:enabled'))") as? Bool == true }
             _ = try await web.evaluateJavaScript("document.querySelector('.camera-flip').click()")
             try await until { try await web.evaluateJavaScript("""
-                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter:enabled') !== null &&
+                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter') === null && document.querySelector('.camera-share:enabled') !== null &&
                 document.querySelector('.camera-slot').getBoundingClientRect().bottom <= document.querySelector('.chat-panel .board-now, .chat-panel .conversation').getBoundingClientRect().top + 2 &&
                 getComputedStyle(document.querySelector('.photo-camera img')).objectFit === 'cover' &&
                 document.querySelector('dialog[open]') === null
