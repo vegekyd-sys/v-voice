@@ -2362,9 +2362,37 @@ html[data-tv-entering="true"] .call-page .avatar{visibility:hidden!important}
 .board[data-tv-board]:has(.board-scroll:focus) { background-color: #fffaf0; }
 html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; }
 
-.photo-camera { width: min(92vw, 540px); padding: 12px; border: 0; border-radius: 20px; background: #fffafb; color: var(--ink); }
-.photo-camera::backdrop { background: #20152499; }
-.photo-camera img, .photo-camera video { object-fit: contain; width: 100%; max-height: 60vh; border-radius: 12px; background: #211d24; }
-.photo-camera > div { display: flex; justify-content: space-between; padding-top: 8px; }
-.photo-camera button { padding: 10px 16px; border-radius: 24px; }
-.photo-camera button:last-child { color: white; background: #645074; }
+/* The camera occupies the same stage as the lesson. The conversation and
+   call controls remain mounted while the user takes a photo or shares video. */
+.camera-slot:not([hidden]) { position:relative; min-width:0; min-height:0; flex:1 1 0; margin:8px 14px 0; }
+.photo-camera { position:absolute; inset:0; isolation:isolate; overflow:hidden; border-radius:22px; background:#211e26; color:#fff; box-shadow:0 8px 26px #37264216; }
+.photo-camera::after { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; background:linear-gradient(to bottom,#100e173d,transparent 22%,transparent 64%,#100e177d); }
+.photo-camera video,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:contain; }
+.photo-camera[data-mirrored="true"] :is(video,img) { transform:scaleX(-1); }
+.camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
+.camera-top { top:14px; }
+.camera-actions { bottom:18px; justify-content:center; }
+.photo-camera button { cursor:pointer; color:inherit; border:0; font:inherit; }
+.photo-camera button:focus-visible { outline:3px solid white; outline-offset:3px; }
+.camera-round,.camera-live,.camera-share { background:#25212be6; border-radius:999px; }
+.photo-camera .camera-round { display:grid; place-items:center; width:44px; height:44px; padding:11px; }
+.camera-round svg { display:block; width:22px; height:22px; }
+.camera-flip { margin-left:auto; }
+.camera-live { display:flex; align-items:center; gap:7px; padding:7px 12px; font-size:13px; }
+.camera-live::before { content:""; width:7px; height:7px; border-radius:50%; background:#91e8be; }
+.photo-camera .camera-share { padding:11px 18px; font-weight:600; font-size:14px; min-height:44px; }
+.photo-camera .camera-shutter { display:grid; place-items:center; width:54px; height:54px; padding:4px; border:2px solid white; border-radius:50%; background:#28212d55; }
+.camera-shutter span { width:100%; height:100%; border-radius:50%; background:white; }
+.photo-camera button:disabled { opacity:.45; cursor:default; }
+.camera-message { position:absolute; top:50%; left:12%; right:12%; transform:translateY(-50%); margin:0; text-align:center; }
+.camera-message button { display:block; margin:10px auto; padding:6px 15px; border-radius:16px; background:#49404f; }
+.camera-who { margin-right:8px; color:var(--muted); font-size:12px; font-weight:600; }
+@media(min-width:701px) {
+  .camera-slot:not([hidden]) { grid-column:1; grid-row:1 / 4; margin:0; }
+}
+@media(max-width:700px) {
+  .call-page[data-camera="true"] .board-now { padding-top:8px; }
+  .call-page[data-camera="true"] .conversation:empty { min-height:calc(var(--controls-height,76px) + 12px); }
+  .call-page[data-camera="true"][data-history="true"] .camera-slot { flex:0 1 30%; min-height:96px; }
+  .call-page[data-camera="true"][data-history="true"] .conversation { flex:1 1 0; max-height:none; }
+}

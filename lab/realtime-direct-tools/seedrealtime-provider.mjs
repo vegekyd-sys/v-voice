@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
+import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 
 export const SEED_REALTIME_MODEL = '1.3.0.0';
 export const SEED_REALTIME_VOICE = 'zh_female_xiaohe_jupiter_bigtts';
@@ -58,6 +58,7 @@ export class SeedRealtimeBridge {
         if (this.ready && detail.recoverable && !this.recoveryAttempted && this.dialogId) {
           this.recoveryAttempted = true;
           this.ready = false;
+          this.speechCaption = null;
           clearInterval(this.clock);
           this.request.onDiagnostic?.({stage:'reconnecting',attempt:1});
           this.request.onClearAudio?.('provider-reconnecting',{retiredResponseId:this.audioResponseId});
@@ -210,6 +211,7 @@ export class SeedRealtimeBridge {
       }
       if (id && this.audioResponseId && this.audioResponseId !== id) return;
       this.responseActive = false;
+      this.speechCaption = null;
       r.onClearAudio?.('provider-canceled',{retiredResponseId});
       r.onResponseDone?.({status:'cancelled',responseId:retiredResponseId});
       return;
@@ -340,7 +342,11 @@ export class SeedRealtimeBridge {
     if (!confirmed || !this.responseActive) return;
     this.send({type:'response.cancel'});
   }
-  triggerGreeting() { this.send({type:'speech_text_buffer.commit',text:this.request.greetingText ?? '你好，我是 V。'}); }
+  triggerGreeting() {
+    if (!this.ready || this.greeted) return;
+    this.greeted = true;
+    this.speakProgress(this.request.greetingText ?? DOUBAO_PERSONAL_GREETING,{caption:true,source:'greeting'});
+  }
   sendUserMessage(text) { this.send({type:'conversation.item.create',items:[{id:randomUUID(),type:'message',role:'user',content:[{type:'input_text',text}]}]}); }
   lastWords() { return {dialogId:this.dialogId}; }
   close() {

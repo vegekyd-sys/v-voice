@@ -256,6 +256,32 @@ import VVoiceCore
         try await until { host.ready }
         if direct {
             try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('#callPill button[aria-label=拍照提问]:enabled'))") as? Bool == true }
+            // Simulator has no physical cameras. Exercise the actual WebKit controls
+            // with two distinguishable lenses on the existing native camera contract.
+            _ = try await web.evaluateJavaScript("""
+                const native = window.webkit.messageHandlers.voice;
+                const originalPost = native.postMessage.bind(native);
+                window.lenses = [];
+                Object.defineProperty(window.webkit.messageHandlers, 'voice', {configurable:true, value:{postMessage(msg) {
+                    if (msg.action === 'cameraStart') { window.lenses.push(msg.payload.facing); return Promise.resolve({canFlip:true}); }
+                    if (msg.action === 'cameraStop') return Promise.resolve({});
+                    if (msg.action === 'cameraFrame') {
+                        const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 120;
+                        const ctx = canvas.getContext('2d'); ctx.fillStyle = window.lenses.at(-1) === 'user' ? 'orange' : 'navy';
+                        ctx.fillRect(0,0,160,120); return Promise.resolve({jpeg:canvas.toDataURL('image/jpeg').split(',')[1]});
+                    }
+                    return originalPost(msg);
+                }}});
+                document.querySelector('#callPill button[aria-label=拍照提问]').click();
+                """)
+            try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('.camera-slot .photo-camera img')?.naturalWidth && document.querySelector('.camera-flip:enabled'))") as? Bool == true }
+            _ = try await web.evaluateJavaScript("document.querySelector('.camera-flip').click()")
+            try await until { try await web.evaluateJavaScript("""
+                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter:enabled') !== null &&
+                document.querySelector('.camera-slot').getBoundingClientRect().bottom <= document.querySelector('.chat-panel .board-now, .chat-panel .conversation').getBoundingClientRect().top + 2 &&
+                document.querySelector('dialog[open]') === null
+                """) as? Bool == true }
+            _ = try await web.evaluateJavaScript("document.querySelector('[aria-label=关闭相机]').click()")
             _ = try await web.evaluateJavaScript("document.querySelector('#textToggle').click()")
         } else {
           try await until {

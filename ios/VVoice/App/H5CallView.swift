@@ -302,10 +302,10 @@ struct H5WebSurface: UIViewRepresentable {
                 do {
                     guard await AVCaptureDevice.requestAccess(for: .video) else { throw CameraUnavailable() }
                     guard camera === preview, call.active, call.presentationID == owner, foreground else { throw CancellationError() }
-                    try await preview.start()
+                    let canFlip = try await preview.start(position: payload["facing"] as? String == "user" ? .front : .back)
                     guard camera === preview else { throw CancellationError() }
+                    return ["canFlip":canFlip]
                 } catch { if camera === preview { stopCamera() }; throw error }
-                return [:]
             }
             guard cameraID == id, cameraOwner == owner, let preview = camera else { throw CancellationError() }
             if action == "cameraStop" { stopCamera(); return [:] }

@@ -19,6 +19,7 @@ export const SEEDUPLEX_VOICE = "xiaohe";
 // real call on this model before it was listed (11/23). A speaker this model does not know is not
 // refused upstream: the session opens, the model answers in text, and no audio ever arrives (a
 // silent call). So a caller's choice is checked against this list and nothing else is sent.
+export const DOUBAO_PERSONAL_GREETING = "天懿，你好，我是 V，在呢。";
 export const SEEDUPLEX_VOICE_CHOICES = Object.freeze([
   ["xiaohe", "小何 · 甜美活泼"],
   ["vv", "Vivi · 活泼灵动"],
@@ -707,7 +708,7 @@ export class SeeduplexRealtimeVoiceBridge {
     if (!this.ready || this.terminal || this.greetingRequested) return;
     // Seeduplex conversation.item.create injects paired history; it does not
     // trigger an assistant turn. SayHello is the documented speech event.
-    const text = this.request.greetingText ?? "天懿，你好，我是 V，在呢。";
+    const text = this.request.greetingText ?? DOUBAO_PERSONAL_GREETING;
     this.greetingRequested = true;
     this.pendingGreeting = { text, started: false, responseId: null };
     this.#send({type: "speech_text_buffer.commit", event_id: `event_${randomUUID()}`,

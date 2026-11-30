@@ -166,11 +166,9 @@ function Conversation({state, options, history, setHistory, onOverflow, wide, ph
   );
 }
 
-function Controls({state, actions, onHeight, onCamera}) {
+function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
   const input = useRef(null), box = useRef(null);
-  const [camera, setCamera] = useState(false), [adding, setAdding] = useState(null);
-  useEffect(() => { if (state.cameraForeground === false) setCamera(false); }, [state.cameraForeground]);
-  useEffect(() => { onCamera?.(camera); return () => onCamera?.(false); }, [camera,onCamera]);
+  const [adding, setAdding] = useState(null);
   const pendingPhoto = useRef(null), sending = useRef(false);
   // Mobile browsers and the App use the system camera. Desktops use a video-only preview.
   const systemCamera = state.nativeSettings || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
@@ -245,12 +243,12 @@ function Controls({state, actions, onHeight, onCamera}) {
             <Icon><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 16h10" /></Icon>
           </button>
         )}
-        {active && canUsePhotos && (systemCamera && !liveCamera
+        {active && canUsePhotos && (systemCamera && !liveCamera && (state.nativeSettings || !navigator.mediaDevices?.getUserMedia)
           ? <label className="reference-picker" title="拍照提问">
               <input aria-label="拍照提问" type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
               {CAMERA_ICON}
             </label>
-          : <button type="button" aria-label="拍照提问" title="拍照提问" disabled={!enabled || adding} onClick={() => setCamera(true)}>{CAMERA_ICON}</button>
+          : <button type="button" aria-label="拍照提问" title="拍照提问" disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{CAMERA_ICON}</button>
         )}
         {active && (
           <button id="mute" type="button" aria-pressed={state.muted} aria-label={state.muted ? '打开麦克风' : '静音麦克风'} onClick={() => actions.mute()}>
@@ -259,7 +257,7 @@ function Controls({state, actions, onHeight, onCamera}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
-      {camera && active && state.cameraForeground !== false && canUsePhotos && enabled && <Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => setCamera(false)} />}
+      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );
@@ -636,6 +634,15 @@ function CallPage({view, actions, options}) {
   const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
   const [cameraOpen,setCameraOpen] = useState(false);
+  const cameraHost = useRef(null);
+  const cameraVisible = cameraOpen && inCall && state.composer.enabled && state.cameraForeground !== false && !state.reading;
+  useEffect(() => { setCameraOpen(false); }, [state.callStartedAt]);
+  useEffect(() => { if (!inCall || state.cameraForeground === false || state.reading || !state.composer.enabled) setCameraOpen(false); }, [inCall,state.cameraForeground,state.reading,state.composer.enabled]);
+  const showCamera = open => {
+    if (open && state.reading) document.getElementById('readerBack')?.click();
+    if (open) setHistory(false);
+    setCameraOpen(open);
+  };
   const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
   const viewPhoto = useCallback((query,src) => {
     if (!owner || cameraOpen || state.cameraForeground === false) return;
@@ -671,7 +678,12 @@ function CallPage({view, actions, options}) {
   // Where the voice last was in a reply (the line stays there once V stops speaking).
   const heard = useRef(null);
   if (state.boardSpoken?.reply && Number.isFinite(state.boardSpoken.said)) heard.current = {reply: state.boardSpoken.reply, said: state.boardSpoken.said};
-  const nowLine = board?.cue && !wide ? boardNowLine(replyRows, state.boardSpoken, heard.current) : null;
+  const spokenLine = boardNowLine(replyRows, state.boardSpoken, heard.current);
+  const lastRow = replyRows.at(-1);
+  const cameraLine = state.callerCaption ? {who:'user',text:state.callerCaption}
+    : spokenLine?.text && (spokenLine.who === 'v' || lastRow?.role !== 'assistant') ? spokenLine
+    : lastRow ? {who:lastRow.role === 'user' ? 'user' : 'v',text:lastRow.text} : null;
+  const nowLine = !wide && !history && (cameraVisible ? cameraLine : board?.cue ? spokenLine : null);
   // The report's card is in the conversation; under a cue page on a phone the conversation is one line,
   // so it is opened first (11/15: the button did nothing).
   const openReport = () => {
@@ -683,7 +695,7 @@ function CallPage({view, actions, options}) {
   };
   // With a picture up, the picture is the subject and V sits beside it.
   const size = !inCall ? Math.min(width * .72, height * .4, 300)
-    : board ? (wide ? Math.min(92, height * .13) : 48)
+    : (cameraVisible || board) ? (wide ? Math.min(92, height * .13) : 48)
     : wide ? Math.min(viewport.width * .26, height * .48, 360)
     : history ? 52 : compact ? Math.min(width * .38, height * .2, 150) : Math.min(width * .62, height * .3, 250);
   const openTasks = working ? () => setSheet(true) : undefined;
@@ -692,7 +704,7 @@ function CallPage({view, actions, options}) {
   const dock = (
     <>
       {inCall && <StatusLine status={status} onTask={openTasks} actions={actions} />}
-      {inCall && <Controls key={state.callStartedAt} state={state} actions={actions} />}
+      {inCall && <Controls key={state.callStartedAt} state={state} actions={actions} camera={false} onCamera={showCamera} />}
     </>
   );
   return (
@@ -708,11 +720,11 @@ function CallPage({view, actions, options}) {
       </button>
       <main ref={main} className="call-page" data-call={state.call} data-confirmation={Boolean(state.confirmation)} data-voice={voice} data-work={String(working)}
         data-alert={status && ['error', 'warn'].includes(status.key) ? status.key : undefined} data-history={String(!wide && history)} data-compact={String(compact)}
-        data-board={board ? 'true' : undefined}
+        data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined}
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
         <header className="topbar" aria-live="off">
           {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}
-          {currentScene && !board && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>看画面</button>}
+          {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>看画面</button>}
         </header>
         <section className="stage" aria-label="V">
           <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
@@ -744,7 +756,8 @@ function CallPage({view, actions, options}) {
           )}
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
         </section>
-        {board && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
+        {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible} />}
+        {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
           works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
             : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}
@@ -752,9 +765,9 @@ function CallPage({view, actions, options}) {
           <aside className="chat-panel" aria-label="聊天内容">
             {nowLine
               // A phone with a cue page: the page is the subject; under it only what V is saying now. Tap for the whole conversation.
-              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{nowLine.text}</button>
+              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</button>
               : <Conversation photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
-            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} onCamera={setCameraOpen} onHeight={setControlsHeight} />}
+            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} onCamera={showCamera} onHeight={setControlsHeight} />}
           </aside>
         )}
       </main>

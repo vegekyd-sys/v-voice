@@ -10,12 +10,12 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var frame: CVPixelBuffer?
     private var stopped = false
 
-    func start() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+    func start(position: AVCaptureDevice.Position) async throws -> Bool {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
             queue.async {
                 do {
                     guard !self.stopped else { throw CancellationError() }
-                    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) ?? AVCaptureDevice.default(for: .video) else { throw CameraUnavailable() }
+                    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) ?? (position == .back ? AVCaptureDevice.default(for: .video) : nil) else { throw CameraUnavailable() }
                     let input = try AVCaptureDeviceInput(device: device)
                     let session = AVCaptureSession(), output = AVCaptureVideoDataOutput()
                     session.automaticallyConfiguresApplicationAudioSession = false
@@ -30,7 +30,8 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                     self.session = session
                     session.startRunning()
                     guard session.isRunning else { throw CameraUnavailable() }
-                    continuation.resume()
+                    let opposite: AVCaptureDevice.Position = device.position == .back ? .front : .back
+                    continuation.resume(returning: AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: opposite) != nil)
                 } catch { continuation.resume(throwing: error) }
             }
         }

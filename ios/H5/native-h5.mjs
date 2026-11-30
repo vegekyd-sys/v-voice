@@ -52,7 +52,7 @@ mountCallUi(document,view,{
     composerOpen:()=>view.get().composer.open,compose:open=>view.set(s=>({composer:{...s.composer,open}})),
     cameraOwner: () => owner,
     nativePreview: {
-      start: (id,cameraID) => post('cameraStart',{cameraID},id),
+      start: (id,cameraID,facing) => post('cameraStart',{cameraID,facing},id),
       frame: async (id,cameraID) => (await post('cameraFrame',{cameraID},id)).jpeg,
       stop: (id,cameraID) => post('cameraStop',{cameraID},id),
     },

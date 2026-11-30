@@ -295,6 +295,16 @@ test('SeedDuplex upstream recovery keeps the browser and owned backend alive, th
  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.drained',callId:'ending'})),false);await delay(5);
  assert.equal(f.client.readyState,3);assert.equal(f.audit.filter(e=>e.type==='call.closed').length,1);
 });
+test('SeedRealtime shows the same personal greeting once on its first audio frame',async t=>{
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});t.after(()=>f.service.dispose());
+ for(let i=0;i<2;i++)f.client.emit('message',Buffer.from(JSON.stringify({type:'greeting'})),false);
+ const commits=f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit');
+ assert.deepEqual(commits.map(e=>e.text),['天懿，你好，我是 V，在呢。']);
+ assert(!f.client.sent.some(e=>e.type==='transcript'));
+ f.event({type:'response.created',question_id:'hello'});
+ for(let i=0;i<2;i++)f.event({type:'response.output_audio.delta',question_id:'hello',delta:Buffer.alloc(480).toString('base64')});
+ assert.deepEqual(f.client.sent.filter(e=>e.type==='transcript').map(e=>[e.role,e.text,e.source]),[['assistant',commits[0].text,'greeting']]);
+});
 test('Seeduplex audible greeting reaches the browser transcript and audit exactly once',async t=>{
  const f=await fixture(undefined,'seeduplex');t.after(()=>f.service.dispose());
  await delay(0);
