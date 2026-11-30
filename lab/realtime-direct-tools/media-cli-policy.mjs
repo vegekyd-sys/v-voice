@@ -1,5 +1,4 @@
-// Instructions for existing exec/process/show_content tools only. This module
-// neither registers a media tool nor changes Gateway or backend permissions.
+// All call media creation is executed by the same permission-checked runner.
 // The one image model a call makes pictures with, named once: the voice instructions, the executor's
 // guard and a lesson's drawn pictures all read it. GPT Image 2.6 Flare takes 16 pictures in all
 // (Makaron image-model-capabilities: maxInputImages 16), so one base picture and 15 references.
@@ -25,4 +24,35 @@ export function mediaCliInstructions(catalog, {surface='phone'}={}) {
       : '媒体结果由执行器直接上屏，返回 presentation 回执；不要再调用 show_content 重复展示。只有 presentation.shown=true 才能说已显示；published=true 且 shown=false 表示已提交但未确认显示，不能重新生成。保存返回 media.url 作为当前作品；“改这张”“让它动起来”引用当前作品，指代不清只澄清对象。已有作品需重新打开时才用 show_content。不要朗读URL、命令或内部路径。',
     '视频上屏只表示播放器已展示，不代表正在播放；用户点播放前不能说“已经播了”。10–20秒是体验目标，不是完成承诺。结果未返回时不能说已完成；普通插话不代表取消。取消只处理本通话对应任务，停止CLI查询不等于供应商任务已取消或已退款。',
   ].join('\n');
+}
+
+// Seed's spoken function interface for creating from a description. The
+// corresponding execution still uses the call-bound, validated media runner.
+export const SEED_VISUAL_TOOL = {
+  type:'function', name:'create_visual',
+  description:'生成并上屏用户明确要求的图片或短视频。先查资料再作图时，在拿到资料的同一轮立即调用，把查到的画面细节写入 prompt。修改已有素材时使用原来的 exec 创作流程。',
+  parameters:{type:'object',additionalProperties:false,required:['kind','prompt'],properties:{
+    kind:{type:'string',enum:['image','video']},
+    prompt:{type:'string',description:'完整画面描述，包含用户要求和查证的细节。'},
+    aspect:{type:'string',description:'仅限图片，可选，例如 16:9。'},
+    seconds:{type:'integer',minimum:5,maximum:15,description:'仅限视频，默认 5 秒。'}
+  }}
+};
+export function seedVisualExecution(args) {
+  if (!args || Object.keys(args).some(k=>!Object.hasOwn(SEED_VISUAL_TOOL.parameters.properties,k)) ||
+      !['image','video'].includes(args.kind) || typeof args.prompt!=='string' || !args.prompt.trim() ||
+      args.prompt.length>2400 || /[\u0000-\u001f]/u.test(args.prompt)) throw Error('请提供图片或短视频的画面描述。');
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  const image = args.kind==='image';
+  let command;
+  if (image) {
+    if (args.seconds!==undefined || args.aspect!==undefined && (typeof args.aspect!=='string'|| !/^\d{1,2}:\d{1,2}$/u.test(args.aspect))) throw Error('图片只接受可选的画幅比例。');
+    command = `makaron edit --image-model ${CALL_IMAGE_MODEL.id}${args.aspect?' --aspect '+args.aspect:''} ${quote(args.prompt)}`;
+  } else {
+    const seconds=args.seconds??5;
+    if (args.aspect!==undefined || !/^(?:[5-9]|1[0-5])$/u.test(String(seconds)) || !['string','number'].includes(typeof seconds)) throw Error('视频时长须在 5 到 15 秒之间。');
+    command = `makaron video create --video-model fal-h3-max --duration ${seconds} --video-resolution 768p --script ${quote(args.prompt)}`;
+  }
+  const work=image?'图':'视频';
+  return {command,timeoutSeconds:120,completionLine:work+'做好了，你看看。',failureLine:'这次没拿到'+work+'。'};
 }

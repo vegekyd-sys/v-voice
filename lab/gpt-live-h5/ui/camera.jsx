@@ -6,7 +6,7 @@ function FlipIcon() {
 }
 
 export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
-  const video = useRef(null), latest = useRef(null), nextDevice = useRef(null);
+  const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0);
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
   close.current = onClose;
@@ -17,14 +17,15 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
 
   useEffect(() => {
     const cameraID = crypto.randomUUID();
-    let closed = false, stream, timer;
-    setReady(false); setDelivered(false); setError(''); setPreview(''); latest.current = null;
+    let closed = false, stream, timer, stopDrawing;
+    setReady(false); setDelivered(false); setError(''); latest.current = null;
     async function refresh() {
       try {
         const jpeg = await nativePreview.frame(owner,cameraID);
         if (closed) return;
         if (jpeg) {
           latest.current = new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+          setMirrored(lens.facing === 'user');
           setPreview('data:image/jpeg;base64,' + jpeg);
           setReady(true);
         }
@@ -36,7 +37,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
         if (nativePreview) {
           const result = await nativePreview.start(owner,cameraID,lens.facing);
           if (closed) return;
-          setMirrored(lens.facing === 'user'); setCanFlip(result?.canFlip === true);
+          setCanFlip(result?.canFlip === true);
           void refresh();
           return;
         }
@@ -48,8 +49,34 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
         await element.play();
         if (closed) return;
         const settings = stream.getVideoTracks()[0].getSettings();
-        setMirrored((settings.facingMode || lens.facing) === 'user');
-        setReady(true);
+        // WebKit may briefly center the new native video layer at its intrinsic
+        // size after a lens switch. Paint decoded frames into our own stage;
+        // its backing image survives until the other lens actually has pixels.
+        const surface = canvas.current, ctx = surface.getContext('2d', {alpha:false});
+        let painted = false;
+        function draw() {
+          if (closed) return;
+          if (element.readyState >= 2 && element.videoWidth && element.videoHeight) {
+            const scale = Math.min(1, 960 / Math.max(element.videoWidth,element.videoHeight));
+            const width = Math.round(element.videoWidth * scale), height = Math.round(element.videoHeight * scale);
+            if (surface.width !== width) surface.width = width;
+            if (surface.height !== height) surface.height = height;
+            ctx.drawImage(element,0,0,width,height);
+            if (!painted) {
+              painted = true;
+              setMirrored((settings.facingMode || lens.facing) === 'user');
+              setReady(true);
+            }
+          }
+          if (element.requestVideoFrameCallback) {
+            const id = element.requestVideoFrameCallback(draw);
+            stopDrawing = () => element.cancelVideoFrameCallback(id);
+          } else {
+            const id = requestAnimationFrame(draw);
+            stopDrawing = () => cancelAnimationFrame(id);
+          }
+        }
+        draw();
         const devices = await navigator.mediaDevices.enumerateDevices().catch(()=>[]);
         if (closed) return;
         const cameras = devices.filter(device=>device.kind === 'videoinput');
@@ -69,6 +96,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     return () => {
       closed = true; generation.current++; latest.current = null;
       clearTimeout(timer);
+      stopDrawing?.();
       stream?.getTracks().forEach(track=>track.stop());
       if (nativePreview) void nativePreview.stop(owner,cameraID).catch(()=>{});
       document.removeEventListener('visibilitychange',hide);
@@ -118,7 +146,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     setLens({facing:lens.facing === 'user' ? 'environment' : 'user',deviceId:nativePreview ? '' : nextDevice.current || ''});
   }
   return <section className="photo-camera" aria-label="相机取景" data-sharing={delivered} data-mirrored={mirrored}>
-    {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <video ref={video} muted playsInline aria-label="相机预览"/>}
+    {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <><video ref={video} muted playsInline aria-hidden="true"/><canvas ref={canvas} role="img" aria-label="相机预览"/></>}
     <div className="camera-top">
       {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
         <span className="camera-indicator" aria-hidden="true"/>停止分享

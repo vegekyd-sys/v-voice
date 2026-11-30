@@ -2366,8 +2366,9 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
    call controls remain mounted while the user takes a photo or shares video. */
 .camera-slot:not([hidden]) { position:relative; min-width:0; min-height:0; flex:1 1 0; margin:8px 14px 0; }
 .photo-camera { position:absolute; inset:0; isolation:isolate; overflow:hidden; border-radius:22px; background:#eee9f1; color:#52445f; box-shadow:0 8px 26px #37264216; }
-.photo-camera video,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
-.photo-camera[data-mirrored="true"] :is(video,img) { transform:scaleX(-1); }
+.photo-camera video { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
+.photo-camera canvas,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
+.photo-camera[data-mirrored="true"] :is(canvas,img) { transform:scaleX(-1); }
 .camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
 .camera-top { top:14px; }
 .camera-actions { bottom:18px; justify-content:center; }

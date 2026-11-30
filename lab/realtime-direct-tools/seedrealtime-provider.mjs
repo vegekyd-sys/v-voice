@@ -1,3 +1,4 @@
+import {SEED_VISUAL_TOOL,seedVisualExecution} from './media-cli-policy.mjs';
 import {randomUUID} from 'node:crypto';
 import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 
@@ -21,6 +22,7 @@ const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
 export class SeedRealtimeBridge {
   constructor(request, {createWebSocket, apiKey}) {
     this.request = request;
+    this.visualTool = request.mediaCliAvailable && ['exec','process'].every(name=>request.tools?.some(tool=>tool.name===name));
     this.dialogId = request.previousDialog;
     this.createWebSocket = createWebSocket;
     this.apiKey = apiKey;
@@ -59,7 +61,7 @@ export class SeedRealtimeBridge {
           this.recoveryAttempted = true;
           this.ready = false;
           this.speechCaption = null;
-          clearInterval(this.clock);
+          clearTimeout(this.clock);
           this.request.onDiagnostic?.({stage:'reconnecting',attempt:1});
           this.request.onClearAudio?.('provider-reconnecting',{retiredResponseId:this.audioResponseId});
           this.responseActive = false;
@@ -94,15 +96,25 @@ export class SeedRealtimeBridge {
           this.abortConnect = null;
           this.ready = true;
           this.dialogId = event.session?.id || this.dialogId;
-          this.clock = setInterval(() => this.tick(), 20);
+          // A fresh 20 ms delay after each callback slowly falls behind a
+          // continuously recording microphone. Pace against the monotonic clock.
+          let deadline = performance.now() + 20;
+          const step = () => {
+            if (!this.ready || this.closed || this.socket !== socket) return;
+            this.tick();
+            const now = performance.now();
+            deadline = Math.max(deadline + 20, now + 4);
+            this.clock = setTimeout(step, deadline - now);
+          };
+          this.clock = setTimeout(step, 20);
           resolve();
         } else if (this.ready) this.receive(event);
       });
       socket.once('open', () => this.send({
         type:'session.create',
-        session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:this.request.instructions,
+        session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:(this.request.instructions ?? '') + '\n日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。' + (this.visualTool ? '\n用户一次要求多步时逐项完成：记忆里的对象用作查网页的依据，网页里的事实用作下一步输入。用户要根据资料作图或做短视频，收到资料后立即调用 create_visual；文字描述创作首选这个工具，CLI 留给修改已有素材或引用图片的任务。只要需求和资料齐了，不必再问一次。单纯问事实就直接答，不生成作品。已提交的任务不重复。' : ''),
           audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:this.request.voice ?? SEED_REALTIME_VOICE}},
-          tools:(this.request.tools ?? []).map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
+          tools:[...(this.request.tools ?? []),...(this.visualTool?[SEED_VISUAL_TOOL]:[])].map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
         extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:false}}
       }));
     });
@@ -113,18 +125,18 @@ export class SeedRealtimeBridge {
     this.microphone = Buffer.concat([this.microphone,input]).subarray(-16000);
   }
   tick() {
-    if (!this.ready || this.socket.bufferedAmount > 256*1024) return;
+    if (!this.ready || this.socket.bufferedAmount > 1024*1024) return;
+    const source = this.typed?.pcm ?? this.microphone;
+    const bytes = Buffer.alloc(frameBytes);
+    source.copy(bytes,0,0,frameBytes);
+    this.send({type:'input_audio_buffer.append',audio:bytes.toString('base64')});
     // A photo is one capture. Keep it in the video stream while the caller's
     // question is reaching the model, including the time needed to synthesize it.
     if (this.still) {
       const now = performance.now();
       if (now >= this.still.until) this.still = null;
-      else if (now - this.lastImageAt >= 500) this.appendImage(this.still.jpeg,now);
+      else if (this.socket.bufferedAmount <= 256*1024 && now - this.lastImageAt >= 500) this.appendImage(this.still.jpeg,now);
     }
-    const source = this.typed?.pcm ?? this.microphone;
-    const bytes = Buffer.alloc(frameBytes);
-    source.copy(bytes,0,0,frameBytes);
-    this.send({type:'input_audio_buffer.append',audio:bytes.toString('base64')});
     if (!this.typed) { this.microphone = source.subarray(frameBytes); return; }
     this.typed.pcm = source.subarray(frameBytes);
     if (!this.typed.pcm.length) {
@@ -289,7 +301,13 @@ export class SeedRealtimeBridge {
         }
         for (const call of calls) {
           if (call.args === null) this.submitToolResult(call.callId,{error:'工具参数格式有误'});
-          else this.afterQuestion(e.question_id,()=>r.onToolCall?.(call));
+          else if (call.name===SEED_VISUAL_TOOL.name) {
+            try {
+              if (!this.visualTool) throw Error('本通话未开放创作。');
+              const args = seedVisualExecution(call.args);
+              this.afterQuestion(e.question_id,()=>r.onToolCall?.({...call,name:'exec',args}));
+            } catch (error) { this.submitToolResult(call.callId,{error:error.message}); }
+          } else this.afterQuestion(e.question_id,()=>r.onToolCall?.(call));
         }
         break;
       }
@@ -298,7 +316,7 @@ export class SeedRealtimeBridge {
   submitToolResult(callId,result) {
     const batch = this.pendingTools.get(callId);
     if (!batch || batch.get(callId)) return;
-    batch.set(callId,{role:'tool',call_id:callId,content:[{type:'input_text',text:JSON.stringify(result)}]});
+    batch.set(callId,{role:'tool',call_id:callId,content:[{type:'input_text',text:typeof result==='string'?result:JSON.stringify(result)}]});
     if ([...batch.values()].some(item => !item)) return;
     for (const id of batch.keys()) this.pendingTools.delete(id);
     this.send({type:'conversation.item.create',items:[...batch.values()]});
@@ -356,7 +374,7 @@ export class SeedRealtimeBridge {
     this.abortConnect?.();
     this.abortConnect = null;
     this.ready = false;
-    clearInterval(this.clock);
+    clearTimeout(this.clock);
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
     this.pendingQuestions.clear();
     this.still = null;
