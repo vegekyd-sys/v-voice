@@ -166,10 +166,10 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   languages = ['zh', 'en'], userAgent = 'VVoiceBoard/0.1 (https://github.com/vegekyd-sys/v-voice)'} = {}) {
   const cache = new Map(), flights = new Map(), prints = new Map();
   // Several image-search keys may be given, comma-separated, in the order they are used (a free plan
-  // first, then a paid one). A key out of credit (402) or refused (401) is set aside for half an hour
+  // first, then a paid one; the service reads VOICE_BOARD_BRAVE_KEYS, then VOICE_BOARD_BRAVE_KEY). A key out of credit (402) or refused (401) is set aside for half an hour
   // and the next one asks; with none left the service looks as one without an image search does.
   // (11/30 the only key's prepaid credit ran out and every picture of every call came back empty.)
-  const braveKeys = (Array.isArray(braveKey) ? braveKey : String(braveKey ?? '').split(/[\s,]+/u)).map(key => String(key).trim()).filter(Boolean);
+  const braveKeys = (Array.isArray(braveKey) ? braveKey : String(braveKey ?? '').split(/[\s,]+/u)).map(key => String(key).trim()).filter((key, index, all) => key && all.indexOf(key) === index);
   const braveSpent = new Map(), braveRestMs = 30 * 60000;
   const braveFree = key => !(now() - (braveSpent.get(key) ?? -Infinity) < braveRestMs);
   const braveKeyNow = () => braveKeys.find(braveFree) ?? '';
