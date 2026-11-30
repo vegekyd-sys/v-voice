@@ -1038,6 +1038,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
         }
         if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board'].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
+        // A structured creation call returns the finished work. Keep the same
+        // local job and its cancellation signal while the caller can still talk.
+        if (mediaCommand && call.awaitMediaResult && result?.status==='running' && s.localExecutions?.has(result.sessionId)) {
+          const executionId = result.sessionId;
+          do {
+            result = await s.localExecutions.poll(executionId,{timeout:5000,signal:controller.signal});
+          } while (result?.status==='running' && current(s) && epoch===s.epoch);
+        }
         if(call.name==='delegate_to_v'&&current(s)&&s.epoch===epoch){
           s.progress=null;await new Promise(resolve=>{s.backendResult={resolve};deferred(s);});
         }

@@ -309,7 +309,7 @@ export class SeedRealtimeBridge {
             try {
               if (!this.visualTool) throw Error('本通话未开放创作。');
               const args = seedVisualExecution(call.args);
-              this.afterQuestion(e.question_id,()=>r.onToolCall?.({...call,name:'exec',args}));
+              this.afterQuestion(e.question_id,()=>r.onToolCall?.({...call,name:'exec',args,awaitMediaResult:true}));
             } catch (error) { this.submitToolResult(call.callId,{error:error.message}); }
           } else this.afterQuestion(e.question_id,()=>{
             const question = this.latestQuestion;
@@ -317,7 +317,7 @@ export class SeedRealtimeBridge {
                 question?.text && (!e.question_id || e.question_id===question.id)) {
               this.researchTurns.set(call.callId,{question,name:call.name});
             }
-            r.onToolCall?.(call);
+            r.onToolCall?.(call.name==='exec' && this.visualTool ? {...call,awaitMediaResult:true} : call);
           });
         }
         break;
@@ -335,7 +335,7 @@ export class SeedRealtimeBridge {
       // full request alongside the evidence across successive tool calls.
       text = JSON.stringify({
         original_request:research.question.text, tool:research.name, result,
-        continuation:'对照原话：若只问事实，直接回答。若有后续步骤，在本轮直接调用下一项工具。要求基于官网时先从搜索结果里选官网，用 web_fetch 读取；要求根据资料创作就将查到的具体细节写入 create_visual，立即调用。不要停在口头承诺。遵守权限、查询错误和用户取消。'
+        continuation:'对照原话：若只问事实，直接回答。若有后续步骤，在本轮直接调用下一项工具。要求基于官网时优先选厂商主域的产品页或文档，用 web_fetch 读取。引用规格、颜色、数量和排列时忠于页面原文；只有镜像或分销页面就如实说明。要求根据资料创作就将查到的具体细节写入 create_visual，立即调用。不要停在口头承诺。遵守权限、查询错误和用户取消。'
       });
     }
     batch.set(callId,{role:'tool',call_id:callId,content:[{type:'input_text',text}]});
