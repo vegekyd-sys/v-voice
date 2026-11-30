@@ -2,6 +2,12 @@
 
 A phone call can be spoken by Doubao (`seeduplex`), Grok or GPT Live 1.1. They take part in different ways — Doubao and Grok call function tools themselves; GPT Live hands over a sentence and a router picks the tool — but what a call can *do* should be written once and reach every model. This page is the rule for that and the list of what still forks.
 
+## SeedRealtime 1.0 camera candidate
+
+Enable `VOICE_SEED_REALTIME=1` on a Candidate with the Volcengine realtime audio/video service activated. An optional `VOICE_SEED_REALTIME_API_KEY` selects its credential. Otherwise the service uses the existing Doubao speech credential. The personal phone entry offers `seedrealtime` alongside SeedDuplex. Its model is `1.3.0.0` on the realtime audio/video WebSocket. Only the current authenticated call may send JPEGs, up to 1 MiB and two frames per second. Taking one photo or starting/stopping camera sharing is a caller action. Native camera preview requires the updated iOS client.
+
+Audio and images share the upstream session. The provider's cancellation event clears playback. This path skips speaker routing, the legacy floor judge, the auxiliary interruption recognizer and the board asset description. Choose SeedDuplex and send the same photograph to compare the existing description path. [Volcengine protocol](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh)
+
 ## What is already shared
 
 - **Running tools.** Every bridge reports a tool call through `onToolCall`; `session.mjs` validates, authorizes and runs it the same way for every model (Gateway tools, local Feishu reads, media CLI, background tasks, device actions).

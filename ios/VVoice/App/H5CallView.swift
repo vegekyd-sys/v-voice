@@ -103,6 +103,12 @@ struct H5WebSurface: UIViewRepresentable {
     private var lastCheck = Date.distantPast
     private var reading = false
     private var disposed = false
+    private var camera: CameraPreview?
+    private var cameraID: UUID?
+    private var cameraOwner: String?
+    private func stopCamera() {
+        camera?.stop(); camera = nil; cameraID = nil; cameraOwner = nil
+    }
     private var pageID = UUID().uuidString
     private let cacheRoot: URL?
     private let onError: (String) -> Void
@@ -128,6 +134,7 @@ struct H5WebSurface: UIViewRepresentable {
     static func trusted(_ url: URL?, mainFrame: Bool) -> Bool { mainFrame && url?.user == nil && url?.password == nil && url?.port == nil && url?.scheme == "vvoice-h5" && url?.host == "app" && ["/index.html","/","/compare","/comparison.html"].contains(url?.path ?? "") }
     func update(_ value: [String: Any], foreground: Bool) {
         latest = value; self.foreground = foreground
+        if camera != nil && (!foreground || value["visible"] as? Bool != true || !call.active || cameraOwner != call.presentationID) { stopCamera() }
         if foreground, startInForeground, !ready { startInForeground = false; reload() }
         configureDelivery()
         if call.active { fetching?.cancel(); fetching = nil }
@@ -181,7 +188,7 @@ struct H5WebSurface: UIViewRepresentable {
     }
     func reload() {
         guard !disposed else { return }
-        ready = false; call.silenceFilm()
+        stopCamera(); ready = false; call.silenceFilm()
         if reading { reading = false; onReading(false) }
         if let release = scheme.release { delivery?.attempting(release) }
         pageID = UUID().uuidString
@@ -213,7 +220,7 @@ struct H5WebSurface: UIViewRepresentable {
         } else if !foreground { startInForeground = true }
         else { onError("界面暂时无法载入，请重新加载。") }
     }
-    func dispose() { disposed = true; pending?.cancel(); fetching?.cancel(); watchdog?.cancel(); pending = nil; fetching = nil; watchdog = nil; ready = false }
+    func dispose() { stopCamera(); disposed = true; pending?.cancel(); fetching?.cancel(); watchdog?.cancel(); pending = nil; fetching = nil; watchdog = nil; ready = false }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
         guard Self.trusted(message.frameInfo.request.url, mainFrame: message.frameInfo.isMainFrame),
               let value = message.body as? [String: Any], value["pageID"] as? String == pageID, let action = value["action"] as? String,
@@ -285,6 +292,26 @@ struct H5WebSurface: UIViewRepresentable {
         case "service":
             guard let route = payload["route"] as? String, let body = payload["body"] as? [String: Any] else { throw VoiceError.protocolMismatch }
             return try await call.pageRequest(route, body: body, owner: owner)
+        case "cameraStart", "cameraFrame", "cameraStop":
+            guard owned, foreground, call.active, latest["visible"] as? Bool == true,
+                  let id = (payload["cameraID"] as? String).flatMap(UUID.init(uuidString:)) else { throw CancellationError() }
+            if action == "cameraStart" {
+                stopCamera()
+                let preview = CameraPreview()
+                camera = preview; cameraID = id; cameraOwner = owner
+                do {
+                    guard await AVCaptureDevice.requestAccess(for: .video) else { throw CameraUnavailable() }
+                    guard camera === preview, call.active, call.presentationID == owner, foreground else { throw CancellationError() }
+                    try await preview.start()
+                    guard camera === preview else { throw CancellationError() }
+                } catch { if camera === preview { stopCamera() }; throw error }
+                return [:]
+            }
+            guard cameraID == id, cameraOwner == owner, let preview = camera else { throw CancellationError() }
+            if action == "cameraStop" { stopCamera(); return [:] }
+            let jpeg = try await preview.jpeg()
+            guard camera === preview, call.active, call.presentationID == owner, foreground else { throw CancellationError() }
+            return jpeg.map { ["jpeg":$0.base64EncodedString()] } ?? [:]
         case "uploadReference":
             guard owned, foreground, let jpeg = payload["jpeg"] as? String, jpeg.utf8.count <= 1_398_104,
                   let bytes = Data(base64Encoded: jpeg), bytes.count <= 1024 * 1024,

@@ -381,7 +381,7 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         try validate(http.statusCode, data: data)
         guard data.count < 32_000, let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = result["id"] as? String else { throw VoiceError.protocolMismatch }
-        return ["id": id]
+        return ["id": id, "direct": result["direct"] as? Bool == true]
     }
     func comparisonAudio(_ id: String) async throws -> Data {
         guard id.range(of: #"^[a-z0-9-]{1,100}$"#, options: .regularExpression) != nil, let saved = record else { throw VoiceError.protocolMismatch }

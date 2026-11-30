@@ -167,12 +167,15 @@ function Conversation({state, options, history, setHistory, onOverflow, wide}) {
 function Controls({state, actions, onHeight}) {
   const input = useRef(null), box = useRef(null);
   const [camera, setCamera] = useState(false), [adding, setAdding] = useState(null);
+  useEffect(() => { if (state.cameraForeground === false) setCamera(false); }, [state.cameraForeground]);
   const pendingPhoto = useRef(null), sending = useRef(false);
   // Mobile browsers and the App use the system camera. Desktops use a video-only preview.
   const systemCamera = state.nativeSettings || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const {open, enabled} = state.composer;
-  const canUsePhotos = state.referenceUpload && state.model !== 'gpt-live';
+  const directVision = state.models?.some(m => m.id === state.model && m.directVision) && state.directVision;
+  const liveCamera = directVision && (!state.nativeSettings || state.nativeCamera);
+  const canUsePhotos = (directVision || state.referenceUpload) && state.model !== 'gpt-live';
   async function addPhoto(file, ask = false) {
     if (!file || pendingPhoto.current || !input.current) return;
     const field = input.current, draft = open ? field.value : '';
@@ -238,7 +241,7 @@ function Controls({state, actions, onHeight}) {
             <Icon><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 16h10" /></Icon>
           </button>
         )}
-        {active && canUsePhotos && (systemCamera
+        {active && canUsePhotos && (systemCamera && !liveCamera
           ? <label className="reference-picker" title="拍照提问">
               <input aria-label="拍照提问" type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
               {CAMERA_ICON}
@@ -252,7 +255,7 @@ function Controls({state, actions, onHeight}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
-      {camera && active && canUsePhotos && enabled && <Camera onPhoto={photo => void addPhoto(photo, true)} onClose={() => setCamera(false)} />}
+      {camera && active && state.cameraForeground !== false && canUsePhotos && enabled && <Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => setCamera(false)} />}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );

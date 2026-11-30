@@ -229,6 +229,11 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-seedrealtime-camera.20261130.1',date:'2026-11-30',status:'candidate-validation',
+    title:'豆包 SeedRealtime 1.0 实时看图（候选）',
+    items:['在个人候选入口选择这个模型，通话时点相机，可以拍一张照片提问，也可以点「边看边聊」分享当前画面。点「停止分享」关闭摄像头。'],
+  },
+  {
     version:'voice-camera-question.20261128.1',date:'2026-11-28',
     title:'通话中拍照问 V',
     items:['通话时直接点键盘旁的相机，拍下眼前的物品问 V“这是什么？”。想问得具体些，可以先在输入框写下问题。已有照片可用输入框里的图片按钮添加。'],

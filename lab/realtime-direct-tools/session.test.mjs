@@ -2430,3 +2430,48 @@ test('a picture a lesson draws is made with the call\'s image model',async t=>{
  for(let i=0;i<100&&!commands.length;i++)await delay(5);
  assert.equal(commands.length,1);assert.match(commands[0],/^makaron edit --image-model gpt-image-2\.6-flare --aspect 4:3 '一只在雪地里的小狐狸'$/u);
 });
+
+test('SeedRealtime sends JPEG and microphone to one session, only provider cancellation clears playback',async t=>{
+  const forbidden=()=>assert.fail('legacy interruption or asset path used');
+  const f=await fixture(undefined,'seedrealtime',{
+    apiKeys:{seedrealtime:'test',seeduplex:'test'},
+    speakerRouting:{reserve:forbidden,close(){},has:()=>false},
+    nativeInterrupt:forbidden,floorJudge:forbidden,
+    assets:{available:true,audience:'all',watch:forbidden,context:forbidden}
+  });
+  t.after(()=>f.service.dispose());
+  assert.equal(f.reservation.providerTurnEvents,true);
+  assert.equal(f.reservation.nativePlaybackPolicy,'provider');
+  const creation=f.upstream.sent.find(e=>e.type==='session.create');
+  assert.equal(creation.session.model,'1.3.0.0');
+  assert.deepEqual(creation.extension.video,{frame_format:'JPEG',frame_rate:2});
+  const jpeg=Buffer.from([255,216,255,217]);
+  assert.equal(f.service.sendImage('another-owner',jpeg),false);
+  assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),true);
+  assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),false);
+  const frame=f.upstream.sent.find(e=>e.type==='input_image_buffer.append');
+  assert(frame.frame_id && frame.event_id);
+  assert.equal(frame.image,jpeg.toString('base64'));
+  f.client.emit('message',Buffer.alloc(960,12),true);
+  await delay(45);
+  assert(f.upstream.sent.some(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio,'base64').includes(12)));
+  const question_id='spoken-turn',delta=Buffer.alloc(960).toString('base64');
+  f.event({type:'response.created',question_id});
+  const audio=()=>f.event({type:'response.output_audio.delta',question_id,response_id:'synthesis-turn',delta});
+  audio();
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'other-turn',transcript:'嗯'});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'barge-in'})),false);
+  assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,0);
+  assert(f.client.sent.some(e=>e.type==='transcript'&&e.text==='嗯'));
+  const cancel=()=>f.event({type:'response.canceled',question_id});
+  cancel(); audio(); cancel();
+  assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,1);
+  assert.equal(f.client.sent.filter(e=>e.type==='audio').length,1);
+  assert(!f.upstream.sent.some(e=>e.type==='response.cancel'));
+  f.event({type:'response.created',question_id:'next'});
+  f.event({type:'response.output_audio.delta',question_id:'next',delta});
+  f.event({type:'response.done',question_id:'next'});
+  assert(f.client.sent.some(e=>e.type==='audio.done'&&e.responseId==='next'));
+  await f.service.close(f.reservation.voiceSessionId);
+  assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),false);
+});

@@ -49,13 +49,22 @@ if (document.querySelector) mountCallUi(document, view, {
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
   boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
   actions: {
+    cameraFrame: async (photo, owner) => {
+      const active = call;
+      if (!active?.directVision || active.voiceSessionId !== owner) return false;
+      const url = new URL(apiUrl('reference-image'), document.baseURI);
+      url.searchParams.set('call',owner);
+      const response = await fetch(url,{method:'POST',body:photo,signal:active.captureAbort.signal});
+      return response.ok && call === active && (await response.json()).direct === true;
+    },
+    cameraOwner: () => call?.voiceSessionId,
     uploadReference: async (file, question) => {
       const active = call;
       if (!active?.voiceSessionId || !file || active.referenceUpload) return false;
       setStatus('正在添加图片');
       const upload = (async () => {
         // The desktop shutter already returns a bounded JPEG. System pickers return a File.
-        const photo = question && file instanceof File ? await photoJpeg(file) : file;
+        const photo = (question || active.directVision) && file instanceof File ? await photoJpeg(file) : file;
         if (photo.size > 8 * 1024 * 1024) throw Error('请选择小于 8 MB 的图片');
         if (call !== active) return false;
         const url = new URL(apiUrl('reference-image'), document.baseURI);
@@ -64,8 +73,8 @@ if (document.querySelector) mountCallUi(document, view, {
         const receipt = await response.json();
         if (!response.ok || !receipt?.id) throw Error(receipt?.error || '添加图片失败');
         if (call !== active) return false;
-        active.boardAssets?.poke?.();
-        setStatus(question ? '照片已添加，正在提问' : '参考图已放到画布上', {tone: 'success'});
+        if (!active.directVision) active.boardAssets?.poke?.();
+        setStatus(question ? '照片已添加，正在提问' : active.directVision ? '照片已送给语音模型，可以直接问' : '参考图已放到画布上', {tone: 'success'});
         return true;
       })().catch(error => {
         if (call === active) setStatus(error.message || '添加图片失败', {tone: 'problem'});
@@ -822,14 +831,14 @@ async function startCall(options = {}) {
   setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
   resetTranscript();view.set({failureCode:null});
   const chosenModel = view.get().model;
-  const active = { pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
+  const active = { directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
   if(desktopRequest&&desktopRequest.id===options.homeRequest){
     clearTimeout(desktopRequest.timeout);
     active.dialConnection=desktopRequest.connection;
     desktopRequest=null;
   }
-  if (speakerCandidate()||['seeduplex','grok','gpt-live-11'].includes(chosenModel)) {
+  if (speakerCandidate()||['seeduplex','seedrealtime','grok','gpt-live-11'].includes(chosenModel)) {
     // Create/resume in the dial gesture, before microphone and network awaits.
     active.context = options.context ?? new AudioContext({latencyHint:"interactive"});
     active.contextResume = active.context.resume();
@@ -888,11 +897,11 @@ async function startCall(options = {}) {
     }
     if(call!==active)return;
     const withCapture=async pending=>captureReady?(await Promise.all([pending,captureReady]))[0]:pending;
-    const selectedModel = ['seeduplex','grok','gpt-live-11'].includes(chosenModel)?chosenModel:'gpt-live';
+    const selectedModel = ['seeduplex','seedrealtime','grok','gpt-live-11'].includes(chosenModel)?chosenModel:'gpt-live';
     const nativeDeviceActions=active.dialConnection?desktopDeviceActions:await browserDeviceActions();
     const params = callParameters(selectedModel, nativeDeviceActions);
     let reservation;
-    if(webDialVersion===2&&(phoneEntry||tvHost&&location.protocol==='https:')&&['seeduplex','grok','gpt-live-11'].includes(selectedModel)){
+    if(webDialVersion===2&&(phoneEntry||tvHost&&location.protocol==='https:')&&['seeduplex','seedrealtime','grok','gpt-live-11'].includes(selectedModel)){
       if(!active.dialConnection){
         const endpoint=dialEndpoint(params,options.resumed,tvHost&&dialGreeting&&!fixtureId);
         active.dialConnection=createDialConnection({url:endpoint,standby:standbyEnabled?takeTvTransport():null,signal:active.captureAbort.signal});
@@ -1279,7 +1288,7 @@ function applyEntryStatus(status) {
     if(standbyEnabled){void browserDeviceActions().then(value=>{desktopDeviceActions=value;});warmTvTransport();}
     liveReady = status.ready === true;
     improvAvailable = status.improvLive === true && !tvHost && typeof RTCPeerConnection === 'function';
-    view.set({referenceUpload:status.referenceUpload === true && !tvHost});
+    view.set({directVision:status.directVision===true && !tvHost,referenceUpload:status.referenceUpload === true && !tvHost});
     boardAvailable = status.board === true;
     const phoneOptions = phoneModelOptions(status, view.get().model);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));

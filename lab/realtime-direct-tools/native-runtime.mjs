@@ -38,14 +38,14 @@ export function documentPresentation(id,body,serverOwned=true){
 
 /** Session-local projection. New provider events and product rules are added here,
  * once, without teaching the binary another model/speaker/tool vocabulary. */
-export function createNativeRuntime({voiceSessionId,duplex=false,assisted=false,speakerRouted=false,policy=DEFAULT_NATIVE_RUNTIME_POLICY}={}){
+export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse=duplex,assisted=false,speakerRouted=false,policy=DEFAULT_NATIVE_RUNTIME_POLICY}={}){
   let revision=0, listenOnly=false, lastSpeakerId=null;
   const rows=[], people=[], documents=new Map();
   // Caller lines the floor judge heard as not said to V are shown as listen-only rows, the same
   // way web shows them. The service's turn ID finds the row; it is kept here, not sent to the app.
   const turnOf=new Map(), pendingListenOnly=[], words=value=>String(value??'').replace(/[\p{P}\s]+/gu,'');
   const markListenOnly=r=>{Object.assign(r,{speakerId:'caller',speakerLabel:'',speakerTone:0,listenOnly:true});return {row:{...r}};};
-  const descriptor={...structuredClone(policy), playback:{replaceResponse:duplex, localPause:assisted}};
+  const descriptor={...structuredClone(policy), playback:{replaceResponse, localPause:assisted}};
   const trim=()=>{while(rows.length>80||rows.reduce((n,row)=>n+row.text.length,0)>64000)rows.shift();};
   const row=(role,key)=>{
     let r=key?rows.find(r=>r.key===key):rows.findLast(r=>r.role===role&&!r.complete&&!r.speakerId);

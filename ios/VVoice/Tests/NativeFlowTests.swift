@@ -232,9 +232,15 @@ import VVoiceCore
         await call.end()
     }
     func testCameraPhotoUsesCurrentCallBeforeAskingQuestion() async throws {
+        try await checkPhotoFlow(direct: false)
+    }
+    func testNativeVisionPhotoUsesTheSelectedCallWithoutABoard() async throws {
+        try await checkPhotoFlow(direct: true)
+    }
+    private func checkPhotoFlow(direct: Bool) async throws {
         let call = try await client()
-        try await fixture("board-mode")
-        call.model = .seeduplex
+        if !direct { try await fixture("board-mode") }
+        call.model = direct ? try XCTUnwrap(VoiceModel(rawValue: "seedrealtime")) : .seeduplex
         try await call.startOrContinue()
         let host = H5WebHost(call: call, onError: { XCTFail($0) })
         host.latest = H5Snapshot.make(call, visible: true)
@@ -248,13 +254,18 @@ import VVoiceCore
         web.frame = window.bounds
         defer { window.isHidden = true; previous?.makeKeyAndVisible(); host.dispose() }
         try await until { host.ready }
-        try await until {
+        if direct {
+            try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('#callPill button[aria-label=拍照提问]:enabled'))") as? Bool == true }
+            _ = try await web.evaluateJavaScript("document.querySelector('#textToggle').click()")
+        } else {
+          try await until {
             try await web.evaluateJavaScript("""
                 document.querySelector('#textToggle')?.getAttribute('aria-expanded') === 'false' &&
                 Boolean(document.querySelector('#callPill input[capture=environment]:enabled')?.offsetWidth) &&
                 document.querySelectorAll('#steerForm input[type=file]').length === 1 &&
                 Boolean(document.querySelector('#steerForm input[aria-label="添加图片"]'))
                 """) as? Bool == true
+        }
         }
         // The Simulator has no rear camera. Deliver a still through WebKit's actual file input.
         _ = try await web.callAsyncJavaScript("""
@@ -265,11 +276,15 @@ import VVoiceCore
             const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
             const files = new DataTransfer();
             files.items.add(new File([blob], 'sample.png', {type: 'image/png'}));
-            const camera = document.querySelector('input[capture=environment]');
+            const camera = document.querySelector(direct ? '#steerForm input[type=file]' : 'input[capture=environment]');
             camera.files = files.files;
             camera.dispatchEvent(new Event('change', {bubbles: true}));
             return true;
-            """, arguments: [:], in: nil, in: .page)
+            """, arguments: ["direct":direct], in: nil, in: .page)
+        if direct {
+            try await until { (try await self.stats()["uploadedPhotoBytes"] as? Int ?? 0) > 0 }
+            _ = try await web.evaluateJavaScript("document.querySelector('#steerText').value='这是什么？'; document.querySelector('#steerForm').requestSubmit()")
+        }
         try await until { !(try await self.stats()["supplements"] as? [[String: Any]] ?? []).isEmpty }
         let result = try await stats()
         XCTAssertGreaterThan(result["uploadedPhotoBytes"] as? Int ?? 0, 0)

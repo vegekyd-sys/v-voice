@@ -50,18 +50,23 @@ mountCallUi(document,view,{
     redial:()=>void send('redial').catch(()=>{}),resume:()=>void send('resume').catch(()=>{}),
     mute:()=>void send('mute').catch(()=>{}),
     composerOpen:()=>view.get().composer.open,compose:open=>view.set(s=>({composer:{...s.composer,open}})),
+    cameraOwner: () => owner,
+    nativePreview: {
+      start: (id,cameraID) => post('cameraStart',{cameraID},id),
+      frame: async (id,cameraID) => (await post('cameraFrame',{cameraID},id)).jpeg,
+      stop: (id,cameraID) => post('cameraStop',{cameraID},id),
+    },
+    async cameraFrame(blob,id) {
+      const jpeg = await encodePhoto(blob);
+      if (owner !== id || !current?.active || !current.visible) return false;
+      return (await post('uploadReference',{jpeg},id)).direct === true;
+    },
     async uploadReference(file, question) {
       const callID = owner;
       const live = () => current?.active && owner === callID;
       try {
         view.message('正在添加图片');
-        const jpeg = await photoJpeg(file);
-        const encoded = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result.split(',')[1]);
-          reader.onerror = () => reject(Error('无法读取照片，请重试。'));
-          reader.readAsDataURL(jpeg);
-        });
+        const encoded = await encodePhoto(file instanceof File ? await photoJpeg(file) : file);
         if (!live()) return false;
         await post('uploadReference', {jpeg: encoded}, callID);
         if (!live()) return false;
@@ -71,7 +76,7 @@ mountCallUi(document,view,{
           if (!live()) return false;
           view.set(s => ({composer: {...s.composer, open: false}}));
           view.message(receipt.message, 'success');
-        } else view.message('参考图已放到画布上', 'success');
+        } else view.message(view.get().models.some(m=>m.id===view.get().model && m.directVision) ? '照片已送给语音模型，可以直接问' : '参考图已放到画布上', 'success');
         return true;
       } catch (error) {
         if (live()) view.message(error.message || '添加图片失败，请重试。', 'problem');
@@ -169,6 +174,14 @@ function startVisuals(id){
     isCurrent:()=>owner===callID&&current?.active,isVisible:()=>current?.visible&&!document.hidden&&!view.get().reading,
   });
 }
+function encodePhoto(blob) {
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onerror = () => reject(Error('无法读取照片，请重试。'));
+    reader.readAsDataURL(blob);
+  });
+}
 function receive(snapshot){
   if(!snapshot||typeof snapshot.callID!=='string')return;
   if(snapshot.active)idleCatalogOwner=snapshot.callID;
@@ -190,7 +203,7 @@ function receive(snapshot){
   if(!snapshot.bound)entry={kind:'link',title:'绑定一个会话',description:'从飞书或网页电话获取绑定链接，再到右上角设置绑定。'};
   const people=snapshot.people;
   const notice=snapshot.notice?{...snapshot.notice,at:Date.now()}:null;
-  view.set({nativeSettings:true,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
+  view.set({nativeSettings:true,directVision:snapshot.capabilities?.photoUpload===1,nativeCamera:snapshot.capabilities?.cameraPreview===1, cameraForeground:snapshot.visible,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
     muted:snapshot.muted,models:snapshot.models,model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
     grok:snapshot.grok,entry,dial:{disabled:!snapshot.bound||cleaningUp,label:'和 V 通话'},stopLabel:call==='dialing'?'取消拨号':'结束通话',
     badge:snapshot.badge,homeNote:snapshot.active?null:snapshot.homeNote,homeNoteTone:snapshot.phase==='failed'?'error':'info',

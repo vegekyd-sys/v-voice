@@ -57,7 +57,7 @@ import VVoiceCore
         if let options = status["models"] as? [[String: Any]] {
             modelOptions = options.compactMap { item in
                 guard let id = item["id"] as? String else { return nil }
-                return .init(id: id, title: id == "gpt-live" ? VoiceModel.gptLive.title : (item["label"] as? String ?? VoiceModel(rawValue: id)?.title ?? id), available: item["available"] as? Bool != false, nativeTransport: item["nativeTransport"] as? String)
+                return .init(id: id, title: id == "gpt-live" ? VoiceModel.gptLive.title : (item["label"] as? String ?? VoiceModel(rawValue: id)?.title ?? id), available: item["available"] as? Bool != false, nativeTransport: item["nativeTransport"] as? String, directVision: item["directVision"] as? Bool == true)
             }
             let grok = options.first { $0["id"] as? String == "grok" }
             grokVoices = (grok?["voices"] as? [[String: Any]] ?? []).compactMap { voice in

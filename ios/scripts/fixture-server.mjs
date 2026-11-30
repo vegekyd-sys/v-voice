@@ -181,9 +181,9 @@ const server=createServer(async(req,res)=>{
  }
  // A video V made, on the call's shelf (`film` with its https address).
  if(path==='/voice/api/reference-image'){
-   if(!boardMode || !active || new URL(req.url,'http://127.0.0.1').searchParams.get('call')!==active)return send(409,{error:'Stale owner'});
+   if((!boardMode && lastSessionRequest?.model!=='seedrealtime') || !active || new URL(req.url,'http://127.0.0.1').searchParams.get('call')!==active)return send(409,{error:'Stale owner'});
    if(req.headers['content-type']!=='image/jpeg'||!bytes.subarray(0,3).equals(Buffer.from([255,216,255])))return send(415,{error:'Expected JPEG'});
-   uploadedPhotoBytes=bytes.length;return send(200,{id:'a1'});
+   uploadedPhotoBytes=bytes.length;return send(200,lastSessionRequest?.model==='seedrealtime'?{id:'camera-frame',direct:true}:{id:'a1'});
  }
  if(path==='/voice/api/page/board-assets'){
    if(boardMode && body.voiceSessionId===active)return send(200,{referenceUpload:true,assets:[],photos:[],stamp:1,rev:1});
@@ -215,14 +215,14 @@ const server=createServer(async(req,res)=>{
    supplements.push({text:body.text,mode:body.mode});return send(200,{ok:true,forwardedToVoice:true,queued:false});
  }
  if(path==='/voice/api/status')statusRequests++;
- if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay'},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
+ if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay'},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
  if(path==='/voice/api/session'){
    sessionRequests++;
    lastSessionRequest=body;
    if(limitNextSession){limitNextSession=false;return send(429,{error:'通话开始得太频繁，请稍后再试'});}
    if(active)return send(409,{error:'Existing owner'});
    active=randomUUID();sequence=0;sessions++;documents=[];pending=[];acknowledgements=[];
-   const reservation=body.model==='gpt-live'?{voiceSessionId:active,model:'gpt-live-1-codex',transport:'webrtc'}:{voiceSessionId:active,transport:'gateway-relay',provider:'seeduplex',relayTicket:'fixture-ticket',...(nativeMode&&body.inputPolicy==='native'?{nativeDuplex:true,nativePlaybackPolicy:'assisted'}:speakerMode?{speakerRouting:{policy:'speaker'}}:{})};
+   const reservation=body.model==='gpt-live'?{voiceSessionId:active,model:'gpt-live-1-codex',transport:'webrtc'}:{voiceSessionId:active,transport:'gateway-relay',provider:body.model??'seeduplex',relayTicket:'fixture-ticket',...(nativeMode&&body.inputPolicy==='native'?{nativeDuplex:true,nativePlaybackPolicy:'assisted'}:speakerMode?{speakerRouting:{policy:'speaker'}}:{})};
    nativeRuntime=runtimeMode&&body.nativeRuntimeVersion===1?createNativeRuntime({voiceSessionId:active,duplex:nativeMode,assisted:nativeMode,speakerRouted:speakerMode}):null;
    if(nativeRuntime)reservation.nativeRuntime=nativeRuntime.descriptor;
    if((body.nativeLocationVersion===1||body.nativeDeviceActions?.version===1)&&body.model!=='gpt-live'){reservation.nativeLocationVersion=1;reservation.nativeDeviceActions=body.nativeDeviceActions??{version:1,capabilities:{'location.current':{status:'prompt'}}};deviceLocation=createDeviceLocation({voiceSessionId:active,send:e=>client?.send(JSON.stringify(e))});}
