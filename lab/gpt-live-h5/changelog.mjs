@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-remember-device.20261201.1',date:'2026-12-01',
+    title:'自己的手机和电脑，不用反复重新进入',
+    items:[
+      '本人入口在常用设备上会一直记住，收藏的页面过一周也能直接打开；超过一年没用才需要重新打开完整链接。',
+      '本人在浏览器里用飞书登录后保持一年，收藏的飞书会话页面也能直接打开；其他人仍是 30 天。每次进入会话仍会核对资格。飞书 App 里的登录方式不变。',
+    ],
+  },
+  {
     version:'voice-board-curves.20261130.1',date:'2026-11-30',
     title:'讲解的示意图能画真的曲线了',
     items:[
