@@ -2644,3 +2644,16 @@ test('Seed visual creation holds the original tool call through rendering and pr
   assert.equal(result.media.url,'https://cdn.test/robot.png');
   assert.equal(executions,1);
 });
+
+test('Seed normalizes the media executor timeout before shared argument validation',async t=>{
+  const calls=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},mediaCli:{forCall:async()=>({
+    execute:async command=>{calls.push(command);return {isError:true,content:[{type:'text',text:'fixture: not submitted'}]};}
+  })}});
+  t.after(()=>f.service.dispose());
+  const args={command:"makaron video create --video-model fal-h3-max --script '黄色纸飞机掠过天空'",timeoutSeconds:'120'};
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'做一段黄色纸飞机的视频'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'clip',name:'exec',arguments:JSON.stringify(args)}]});
+  assert(await until(()=>calls.length===1));
+  assert.equal(calls[0],args.command);
+});

@@ -327,7 +327,13 @@ export class SeedRealtimeBridge {
                 question?.text && (!e.question_id || e.question_id===question.id)) {
               this.researchTurns.set(call.callId,{question,name:call.name});
             }
-            r.onToolCall?.(call.name==='exec' && this.visualTool ? {...call,awaitMediaResult:true} : call);
+            // For our media runner the timeout is service-owned. Seed may
+            // serialize a timeout as a string or supply milliseconds.
+            if (this.visualTool && call.name==='exec' && /^\s*makaron(?:\s|$)/u.test(call.args?.command ?? '')) {
+              r.onToolCall?.({...call,awaitMediaResult:true,args:{...call.args,timeoutSeconds:120}});
+            } else {
+              r.onToolCall?.(call);
+            }
           });
         }
         break;
