@@ -2571,3 +2571,31 @@ test('attaching a photo after an answer waits for a new question, and only the l
   f.event({type:'conversation.item.input_audio_transcription.started',item_id:'new-question'});
   assert.deepEqual(frames().map(e=>e.image),[Buffer.from('new').toString('base64')]);
 });
+
+test('SeedRealtime delivers a tool call after the matching user transcript and returns parallel results as one batch',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const question_id='spoken-question';
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:question_id});
+  f.event({type:'response.function_call_arguments.done',question_id,items:['first','second'].map(call_id=>({call_id,name:'current_time',arguments:'{}'}))});
+  assert(!f.client.sent.some(e=>e.type==='tool.call'));
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:question_id,transcript:'几点了？'});
+  await delay(25);
+  const results=f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items[0]?.role==='tool');
+  assert.equal(results.length,1);
+  assert.deepEqual(results[0].items.map(i=>i.call_id),['first','second']);
+});
+
+
+test('both Doubao transports offer the same tools and schemas to the same identity',async t=>{
+  for(const unidentified of [false,true]){
+    const catalog=[];
+    for(const model of ['seeduplex','seedrealtime']){
+      const f=await fixture(undefined,model,{unidentified,apiKeys:{seeduplex:'test',seedrealtime:'test'},lesson:{available:true,audience:'all'}});
+      t.after(()=>f.service.dispose());
+      const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
+      catalog.push(tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name)));
+    }
+    assert.deepEqual(catalog[1],catalog[0]);
+  }
+});

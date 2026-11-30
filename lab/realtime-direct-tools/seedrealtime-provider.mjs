@@ -166,14 +166,20 @@ export class SeedRealtimeBridge {
   rememberQuestion(id) {
     if (!id || this.pendingQuestions.has(id)) return;
     if (this.pendingQuestions.size >= 8) this.finishQuestion(this.pendingQuestions.keys().next().value);
-    this.pendingQuestions.set(id,{chunks:[],timer:null});
+    this.pendingQuestions.set(id,{deliveries:[],timer:null});
   }
   finishQuestion(id) {
     const question = this.pendingQuestions.get(id);
     if (!question) return;
     this.pendingQuestions.delete(id);
     clearTimeout(question.timer);
-    for (const chunk of question.chunks) this.request.onTranscript?.('assistant',...chunk);
+    for (const deliver of question.deliveries) deliver();
+  }
+  afterQuestion(id,deliver) {
+    const question = this.pendingQuestions.get(id);
+    if (!question) return deliver();
+    question.deliveries.push(deliver);
+    question.timer ??= setTimeout(() => this.finishQuestion(id),4000);
   }
   receive(e) {
     // The documented created/canceled pair shares question_id. Audio chunks can
@@ -244,13 +250,7 @@ export class SeedRealtimeBridge {
       case 'response.output_text.done':
         if (this.responseActive && typeof text === 'string') {
           const chunk = [text,e.type.endsWith('.done'),undefined,meta];
-          const question = this.pendingQuestions.get(e.question_id);
-          if (question) {
-            // The provider may return the answer before finishing ASR for its
-            // question. Order captions together; audio always plays immediately.
-            question.chunks.push(chunk);
-            question.timer ??= setTimeout(() => this.finishQuestion(e.question_id),4000);
-          } else r.onTranscript?.('assistant',...chunk);
+          this.afterQuestion(e.question_id,()=>r.onTranscript?.('assistant',...chunk));
         }
         break;
       case 'response.output_audio.delta':
@@ -280,7 +280,7 @@ export class SeedRealtimeBridge {
         }
         for (const call of calls) {
           if (call.args === null) this.submitToolResult(call.callId,{error:'工具参数格式有误'});
-          else r.onToolCall?.(call);
+          else this.afterQuestion(e.question_id,()=>r.onToolCall?.(call));
         }
         break;
       }
