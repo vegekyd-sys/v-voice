@@ -1,0 +1,38 @@
+{
+  "version": "voice-remember-device.20261201.1",
+  "verifiedAt": "2026-12-01T02:19:17+08:00",
+  "sourceCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
+  "mergePRs": [
+    257
+  ],
+  "previousRunningCommit": "151e5d68130926cde8a0cf2ffac7d535b3d0c6d1",
+  "filesSha256": "4082c8df95ed368b68dc5a0938065477dd175c55707b32a52a4cf0783b3a71f2",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/46475111222",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "76971b323bda87ca6ebb2e3d96c879e075908490595a456b0626299fd18a40e5",
+  "changes": [
+    "本人入口（tianyi）的设备记住一年，使用中每天最多续一次；换入口令牌即全部失效。访客、临时授权和其他入口不变（#257）。",
+    "飞书浏览器登录：已登记的本人一年，其他人仍 30 天；本人被移出私有名单时立即失效（#257）。",
+    "保存的飞书手机地址（/?phone=）超过 7 天后由页面自己的状态请求为本人重新签发访问 cookie；飞书内登录失败记录失败步骤（#257）。"
+  ],
+  "acceptance": [
+    "正式入口 HTTPS 资产（app/ui/tv bundle、changelog、styles、iOS shell、board-plot.mjs）与产物逐文件 hash 一致；首页日志含 voice-remember-device.20261201.1。",
+    "Cookie（V 上合成请求，只看名字和 Max-Age）：本人入口 tianyi 换令牌 v_voice_access Max-Age=31536000；飞书会话地址的未确认访客 v_voice_unidentified Max-Age=604800（不变）；飞书登录手机入口直接用令牌换取仍被拒（401，需飞书登录）。",
+    "飞书浏览器登录（已部署代码 + 正式私有登录配置，飞书接口和 Gateway 用桩代替）：已登记本人 v_feishu_phone Max-Age=31536000；同租户其他人 Max-Age=2592000（30 天）。",
+    "正式入口合成通话（无头 Chrome + 合成麦克风）：豆包讲复利画出坐标轴、复利/单利两条曲线和标注点；豆包宝可梦配图说“那张图片不对”换图（board.photo-swap why:asked）。前一次同样的换图通话导演没有换（board.run empty），重拨后换了。"
+  ],
+  "notVerified": [
+    "真实飞书 OAuth 登录（没有真人账号操作），真实浏览器里一年后仍保持登录；iOS App、电视与设备节点只做了服务同步。",
+    "GPT Live 1.1 在正式环境拨号失败：上游对凭据文件里的 access token 返回 401（页面显示“GPT Live 登录已过期，请稍后重试”），凭据文件自身到期时间是 2026-12-02 22:00 CST；与本次发布无关（#257 未改 GPT Live），需要更新登录凭据。"
+  ]
+}
