@@ -66,6 +66,13 @@ export class SeedRealtimeBridge {
   }
   tick() {
     if (!this.ready || this.socket.bufferedAmount > 256*1024) return;
+    // A photo is one capture. Keep it in the video stream while the caller's
+    // question is reaching the model, including the time needed to synthesize it.
+    if (this.still) {
+      const now = performance.now();
+      if (now >= this.still.until) this.still = null;
+      else if (now - this.lastImageAt >= 500) this.appendImage(this.still.jpeg,now);
+    }
     const source = this.typed?.pcm ?? this.microphone;
     const bytes = Buffer.alloc(frameBytes);
     source.copy(bytes,0,0,frameBytes);
@@ -85,9 +92,14 @@ export class SeedRealtimeBridge {
     this.microphone = Buffer.alloc(0);
     return new Promise(finish => { this.typed = {pcm,finish}; this.typedTranscript = text; });
   }
-  sendImage(jpeg) {
+  sendImage(jpeg, {still = false} = {}) {
     const now = performance.now();
+    this.still = null;
     if (!this.ready || this.socket.bufferedAmount > 256*1024 || now-this.lastImageAt < 500) return false;
+    if (still) this.still = {jpeg,until:now+10000};
+    return this.appendImage(jpeg,now);
+  }
+  appendImage(jpeg,now) {
     this.lastImageAt = now;
     return this.send({type:'input_image_buffer.append',frame_id:randomUUID(),image:jpeg.toString('base64')});
   }
@@ -171,6 +183,7 @@ export class SeedRealtimeBridge {
     this.closed = true;
     this.ready = false;
     clearInterval(this.clock);
+    this.still = null;
     this.typed?.finish(false);
     this.typed = null;
     this.microphone = Buffer.alloc(0);

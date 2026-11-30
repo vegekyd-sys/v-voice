@@ -2431,6 +2431,25 @@ test('a picture a lesson draws is made with the call\'s image model',async t=>{
  assert.equal(commands.length,1);assert.match(commands[0],/^makaron edit --image-model gpt-image-2\.6-flare --aspect 4:3 '一只在雪地里的小狐狸'$/u);
 });
 
+test('SeedRealtime holds a single snapshot across the question, then a live frame supersedes it',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const photo=Buffer.from('photo'), live=Buffer.from('live');
+  const frames=()=>f.upstream.sent.filter(e=>e.type==='input_image_buffer.append');
+  assert.equal(f.service.sendImage(id,photo,{still:true}),true);
+  for(let i=0;i<100 && frames().length<2;i++)await delay(10);
+  assert.deepEqual(frames().map(e=>e.image),[photo,photo].map(v=>v.toString('base64')));
+  // The first live frame can arrive inside the half-second rate limit.
+  f.service.sendImage(id,live);
+  await delay(550);
+  assert.equal(f.service.sendImage(id,live),true);
+  const count=frames().length;
+  await delay(550);
+  assert.equal(frames().length,count);
+  assert.equal(frames().at(-1).image,live.toString('base64'));
+});
+
 test('SeedRealtime sends JPEG and microphone to one session, only provider cancellation clears playback',async t=>{
   const forbidden=()=>assert.fail('legacy interruption or asset path used');
   const f=await fixture(undefined,'seedrealtime',{

@@ -1016,7 +1016,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!matches) return json(res,415,{error:'文件内容和图片格式不一致'});
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
-          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes);
+          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still:url.searchParams.get('still')==='1'});
           return sent ? json(res,200,{id:'camera-frame',direct:true}) : json(res,409,{error:'画面尚未送达，请稍后重试'});
         }
         const link = await director.uploadReference(bytes,type);

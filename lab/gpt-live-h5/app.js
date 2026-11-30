@@ -69,6 +69,7 @@ if (document.querySelector) mountCallUi(document, view, {
         if (call !== active) return false;
         const url = new URL(apiUrl('reference-image'), document.baseURI);
         url.searchParams.set('call', active.voiceSessionId);
+        if (active.directVision) url.searchParams.set('still','1');
         const response = await fetch(url, {method: 'POST', body: photo, headers: {'content-type': photo.type}});
         const receipt = await response.json();
         if (!response.ok || !receipt?.id) throw Error(receipt?.error || '添加图片失败');
