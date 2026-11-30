@@ -4,7 +4,7 @@
 // stay in pencil. Renders a scene from board-scene.mjs. Every string is plain
 // text; nothing written by the director model is interpreted as markup.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {edgeId, flowLayout, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
+import {scenePictures, edgeId, flowLayout, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
@@ -142,6 +142,24 @@ function Thumb({query, name, view, seed, onGone, onShape, open = false, onOpen =
     </span>
   );
 }
+// The narrow layout replaces the board with chat history. Keep its pictures
+// accessible here with the same loader and full-screen viewer as the board.
+export function ConversationPhotos({scene,canvas,loadPhoto,works}) {
+  const [viewer,setViewer] = useState(null);
+  const strip = useRef(null);
+  const queries = new Set(scenePictures(scene));
+  for (const zone of canvas?.zones ?? []) for (const query of scenePictures(zone)) queries.add(query);
+  const enlarge = element => {
+    const items = pagePictures(strip.current);
+    const start = items.findIndex(item => item.element === element);
+    if (start >= 0) setViewer({items,start});
+  };
+  if (!queries.size) return null;
+  return <><div className="conversation-photos" aria-label="通话图片" ref={strip}>
+    {[...queries].map(query => <Thumb key={query} query={query} name={query} view={{loadPhoto,enlarge}} seed={query} />)}
+  </div>{viewer && <Viewer {...viewer} works={works} onClose={() => setViewer(null)} />}</>;
+}
+
 // The canvas: of a list's pictures, one is shown large, where it is in the list - the one V is on, or
 // was last on; once V has stopped, any the caller taps. One is always large (the first, before V has
 // got to any), so the page keeps its height while V goes from one to the next. Returns the id of

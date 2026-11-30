@@ -79,11 +79,11 @@ export function toolChoicePolicy({sessionBound=false,publicVoice=false}={}){
 const CALL_ENDING = '通话控制：用户对你说“好了，那我们就聊到这里”“今天先这样，下次再聊”“拜拜啦”等结束这通电话的告别，是 end_call 工具请求，不是普通闲聊。必须在当前这一轮调用 end_call({})，收到成功结果后简短告别，系统等真实告别音频播放完再关闭。只说“拜拜”“随时叫我”而不调用工具不算完成；不要等待用户再说一句“挂断”。“你能挂断吗”的功能讨论、转述别人说拜拜、结束一个话题但继续问问题、仅取消后台任务，都不表示结束电话。';
 const HOST_CALL_ENDING='通话控制由主机负责：主机独立判断多人发言是否结束电话，并播放告别后关闭。你不能自行调用end_call，也不要另行发起挂断。“拜拜，对了……”后还有问题时继续回答最新问题；对旁人道别、引用、否定挂断时正常继续。后台任务与电话生命周期独立，明确取消后台任务仍实际调用既有取消工具，不因挂断而取消任务。';
 
-import {SeedRealtimeBridge, SEED_REALTIME_MODEL} from './seedrealtime-provider.mjs';
+import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE} from './seedrealtime-provider.mjs';
 
 export const DIRECT_MODELS = [
   {id:'seeduplex',label:'豆包 SeedDuplex',model:'1.2.6.1',voice:'xiaohe'},
-  {id:'seedrealtime',label:'豆包 SeedRealtime 1.0',model:SEED_REALTIME_MODEL,voice:'zh_female_vv_jupiter_bigtts',directVision:true},
+  {id:'seedrealtime',label:'豆包 SeedRealtime 1.0',model:SEED_REALTIME_MODEL,voice:SEED_REALTIME_VOICE,directVision:true},
   {id:'grok',label:grokVoiceLabel(GROK_VOICE_MODEL),model:GROK_VOICE_MODEL,voice:'eve'},
   // GPT Live 1.1 on the ChatGPT (Codex) login; its delegations are answered by this call's own tools.
   {id:'gpt-live-11',label:GPT_LIVE_LABEL,model:GPT_LIVE_MODEL,voice:GPT_LIVE_VOICE},

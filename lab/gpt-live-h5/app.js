@@ -49,11 +49,12 @@ if (document.querySelector) mountCallUi(document, view, {
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
   boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
   actions: {
-    cameraFrame: async (photo, owner) => {
+    cameraFrame: async (photo, owner, {still=false}={}) => {
       const active = call;
       if (!active?.directVision || active.voiceSessionId !== owner) return false;
       const url = new URL(apiUrl('reference-image'), document.baseURI);
       url.searchParams.set('call',owner);
+      if (still) url.searchParams.set('still','1');
       const response = await fetch(url,{method:'POST',body:photo,signal:active.captureAbort.signal});
       return response.ok && call === active && (await response.json()).direct === true;
     },

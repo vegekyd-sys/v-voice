@@ -2450,6 +2450,24 @@ test('SeedRealtime holds a single snapshot across the question, then a live fram
   assert.equal(frames().at(-1).image,live.toString('base64'));
 });
 
+test('SeedRealtime presents a late question before its answer without delaying voice playback',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.reservation.voice,'zh_female_xiaohe_jupiter_bigtts');
+  assert.equal(f.upstream.sent.find(e=>e.type==='session.create').session.audio.output.voice,f.reservation.voice);
+  const id='question';
+  const rows=()=>f.client.sent.filter(e=>e.type==='transcript').map(e=>[e.role,e.text]);
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:id});
+  f.event({type:'response.created',question_id:id});
+  f.event({type:'response.output_text.delta',question_id:id,delta:'听得见'});
+  f.event({type:'response.output_audio.delta',delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_text.done',question_id:id,text:'听得见。'});
+  assert.equal(f.client.sent.filter(e=>e.type==='audio').length,1);
+  assert.deepEqual(rows(),[]);
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:id,text:'听得见吗？'});
+  assert.deepEqual(rows(),[['user','听得见吗？'],['assistant','听得见'],['assistant','听得见。']]);
+});
+
 test('SeedRealtime replaces the live caption with one final row and preserves a newer draft',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
   t.after(()=>f.service.dispose());

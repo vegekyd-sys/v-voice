@@ -358,6 +358,10 @@ p, h1, h2, h3 { margin: 0; }
   display: flex;
   flex-direction: column;
 }
+.conversation-photos { display:flex; flex:none; gap:8px; overflow-x:auto; padding:4px 64px 6px 10px; }
+.conversation-photos:empty { display:none; }
+.conversation-photos .board-thumb { flex:0 0 auto; width:78px; height:68px; border-radius:10px; overflow:hidden; }
+.conversation-photos img { display:block; width:100%; height:100%; object-fit:contain; }
 .conversation-toggle {
   position: absolute;
   top: 0;

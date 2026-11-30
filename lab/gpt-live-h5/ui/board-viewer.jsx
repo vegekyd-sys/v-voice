@@ -49,6 +49,9 @@ export function Viewer({items, start, onClose, works = null}) {
   useEffect(() => { const video = film.current; if (!video || !sound) return; return () => sound.off(video); }, [index]);
   // Looked at is picked: "this one" for V is the one on screen.
   useEffect(() => { if (id) works?.pick?.(id, true); }, [id]);
+  useEffect(() => {
+    if (item.query) return works?.viewPhoto?.(item.query,item.src);
+  }, [item.query,item.src,works?.viewPhoto]);
   if (typeof document === 'undefined') return null;
   const acts = works?.act && id ? ACTS[item.asset ? item.kind : 'photo'] ?? [] : [];
   const save = async event => {

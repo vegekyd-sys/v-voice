@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {Pcm24To16Resampler} from '../seeduplex-realtime-provider.mjs';
 
 export const SEED_REALTIME_MODEL = '1.3.0.0';
+export const SEED_REALTIME_VOICE = 'zh_female_xiaohe_jupiter_bigtts';
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
 
@@ -16,6 +17,7 @@ export class SeedRealtimeBridge {
     this.microphone = Buffer.alloc(0);
     this.retired = new Set();
     this.pendingTools = new Set();
+    this.pendingQuestions = new Map();
     this.lastImageAt = -Infinity;
     this.ready = false;
   }
@@ -56,7 +58,7 @@ export class SeedRealtimeBridge {
       socket.once('open', () => this.send({
         type:'session.create',
         session:{model:SEED_REALTIME_MODEL,instructions:this.request.instructions,
-          audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:'zh_female_vv_jupiter_bigtts'}},
+          audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:SEED_REALTIME_VOICE}},
           tools:(this.request.tools ?? []).map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
         extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:true}}
       }));
@@ -106,6 +108,18 @@ export class SeedRealtimeBridge {
     this.lastImageAt = now;
     return this.send({type:'input_image_buffer.append',frame_id:randomUUID(),image:jpeg.toString('base64')});
   }
+  rememberQuestion(id) {
+    if (!id || this.pendingQuestions.has(id)) return;
+    if (this.pendingQuestions.size >= 8) this.finishQuestion(this.pendingQuestions.keys().next().value);
+    this.pendingQuestions.set(id,{chunks:[],timer:null});
+  }
+  finishQuestion(id) {
+    const question = this.pendingQuestions.get(id);
+    if (!question) return;
+    this.pendingQuestions.delete(id);
+    clearTimeout(question.timer);
+    for (const chunk of question.chunks) this.request.onTranscript?.('assistant',...chunk);
+  }
   receive(e) {
     // The documented created/canceled pair shares question_id. Audio chunks can
     // additionally carry a different synthesis response_id.
@@ -136,7 +150,11 @@ export class SeedRealtimeBridge {
     const text = e.text || e.transcript || e.delta || e.content;
     const inputItem = e.item_id ?? e.question_id;
     switch (e.type) {
+      case 'conversation.item.input_audio_transcription.started':
+        this.rememberQuestion(inputItem);
+        break;
       case 'conversation.item.input_audio_transcription.delta':
+        this.rememberQuestion(inputItem);
         if (!this.typedTranscript && typeof text === 'string') {
           this.captionItem = inputItem;
           r.onInputCaption?.(text);
@@ -154,10 +172,20 @@ export class SeedRealtimeBridge {
           r.onTranscript?.('user',text,true,undefined,{turnId:e.question_id || e.item_id});
         }
         this.typedTranscript = null;
+        this.finishQuestion(inputItem);
         break;
       case 'response.output_text.delta':
       case 'response.output_text.done':
-        if (this.responseActive && typeof text === 'string') r.onTranscript?.('assistant',text,e.type.endsWith('.done'),undefined,meta);
+        if (this.responseActive && typeof text === 'string') {
+          const chunk = [text,e.type.endsWith('.done'),undefined,meta];
+          const question = this.pendingQuestions.get(e.question_id);
+          if (question) {
+            // The provider may return the answer before finishing ASR for its
+            // question. Order captions together; audio always plays immediately.
+            question.chunks.push(chunk);
+            question.timer ??= setTimeout(() => this.finishQuestion(e.question_id),4000);
+          } else r.onTranscript?.('assistant',...chunk);
+        }
         break;
       case 'response.output_audio.delta':
         if (this.responseActive && typeof (e.audio ?? e.delta) === 'string') r.onAudio(Buffer.from(e.audio ?? e.delta,'base64'),meta);
@@ -198,6 +226,8 @@ export class SeedRealtimeBridge {
     this.closed = true;
     this.ready = false;
     clearInterval(this.clock);
+    for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
+    this.pendingQuestions.clear();
     this.still = null;
     this.typed?.finish(false);
     this.typed = null;

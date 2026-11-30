@@ -6,7 +6,8 @@ import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
 import {clock, resolveStatus, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
-import {Board} from './board.jsx';
+import {Board, ConversationPhotos} from './board.jsx';
+import {frameJpeg} from '../camera-photo.mjs';
 import {Camera} from './camera.jsx';
 import {emptyScene} from '../board-scene.mjs';
 const liveOnlyScene = emptyScene();
@@ -126,7 +127,7 @@ function Turn({row, options, quiet}) {
   );
 }
 
-function Conversation({state, options, history, setHistory, onOverflow, wide}) {
+function Conversation({state, options, history, setHistory, onOverflow, wide, photos}) {
   const turns = splitTurns(state.transcript);
   const scroller = useRef(null), pinned = useRef(true);
   const all = [...turns.earlier, ...turns.now];
@@ -148,6 +149,7 @@ function Conversation({state, options, history, setHistory, onOverflow, wide}) {
   if (!all.length && !state.callerCaption) return <div className="conversation" />;
   return (
     <div className="conversation" data-history={String(history)}>
+      {photos}
       {!wide && (all.length > turns.now.length || history)
         ? <button type="button" className="conversation-toggle" onClick={() => setHistory(!history)} aria-expanded={history}>{history ? '收起' : '全部'}</button>
         : null}
@@ -164,10 +166,11 @@ function Conversation({state, options, history, setHistory, onOverflow, wide}) {
   );
 }
 
-function Controls({state, actions, onHeight}) {
+function Controls({state, actions, onHeight, onCamera}) {
   const input = useRef(null), box = useRef(null);
   const [camera, setCamera] = useState(false), [adding, setAdding] = useState(null);
   useEffect(() => { if (state.cameraForeground === false) setCamera(false); }, [state.cameraForeground]);
+  useEffect(() => { onCamera?.(camera); return () => onCamera?.(false); }, [camera,onCamera]);
   const pendingPhoto = useRef(null), sending = useRef(false);
   // Mobile browsers and the App use the system camera. Desktops use a video-only preview.
   const systemCamera = state.nativeSettings || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
@@ -632,6 +635,28 @@ function CallPage({view, actions, options}) {
   const scene = inCall && (!state.tvHost || state.tvLayout === 'full') && (state.board?.blocks.length || state.board?.title) ? state.board : null;
   const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
+  const [cameraOpen,setCameraOpen] = useState(false);
+  const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
+  const viewPhoto = useCallback((query,src) => {
+    if (!owner || cameraOpen || state.cameraForeground === false) return;
+    let current = true;
+    const send = async () => {
+      const url = src || await options.loadBoardPhoto?.(query);
+      if (!current || !url || actions.cameraOwner?.() !== owner) return;
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (!current) return;
+      const jpeg = await frameJpeg(image,image.naturalWidth,image.naturalHeight);
+      if (current && actions.cameraOwner?.() === owner) await actions.cameraFrame?.(jpeg,owner,{still:true});
+    };
+    void send().catch(() => {});
+    return () => { current = false; };
+  },[owner,cameraOpen,state.cameraForeground,options.loadBoardPhoto,actions]);
+  // Only the picture brought into focus goes to the model, never every
+  // thumbnail that happened to finish downloading.
+  const focusedPhoto = scene?.blocks.length === 1 && scene.blocks[0].t === 'photo' ? scene.blocks[0].query : null;
+  useEffect(() => { if (focusedPhoto) return viewPhoto(focusedPhoto); }, [focusedPhoto,viewPhoto]);
   useEffect(() => { if (state.improv?.id) setBoardHidden(null); }, [state.improv?.id, state.improv?.focus]);
   // What V is saying in answer to the caller's latest words: shown on a page that has nothing on it yet.
   const replyRows = [...state.transcript.history, ...state.transcript.current].filter(row => !row.document && row.text?.trim()).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -714,16 +739,16 @@ function CallPage({view, actions, options}) {
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
         </section>
         {board && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
-          works={state.boardAssets ? {...state.boardAssets, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
-            : options.boardWorks?.save ? {save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
+          works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
+            : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}
         {inCall && (
           <aside className="chat-panel" aria-label="聊天内容">
             {nowLine
               // A phone with a cue page: the page is the subject; under it only what V is saying now. Tap for the whole conversation.
               ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{nowLine.text}</button>
-              : <Conversation state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
-            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} onHeight={setControlsHeight} />}
+              : <Conversation photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
+            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} onCamera={setCameraOpen} onHeight={setControlsHeight} />}
           </aside>
         )}
       </main>

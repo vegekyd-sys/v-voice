@@ -56,10 +56,10 @@ mountCallUi(document,view,{
       frame: async (id,cameraID) => (await post('cameraFrame',{cameraID},id)).jpeg,
       stop: (id,cameraID) => post('cameraStop',{cameraID},id),
     },
-    async cameraFrame(blob,id) {
+    async cameraFrame(blob,id,{still=false}={}) {
       const jpeg = await encodePhoto(blob);
       if (owner !== id || !current?.active || !current.visible) return false;
-      return (await post('uploadReference',{jpeg},id)).direct === true;
+      return (await post('uploadReference',{jpeg,still},id)).direct === true;
     },
     async uploadReference(file, question) {
       const callID = owner;
