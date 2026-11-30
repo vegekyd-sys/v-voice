@@ -795,7 +795,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // What the caller named and V does not have is not made from words: it goes to the backend
         // (material-check.mjs; most requests name nothing and are not looked at).
         if(materialCheck&&shelfFor(s)&&!mediaStatusQuestion(requestToken.text)&&/^\s*makaron\s+(?:edit|video\s+create)\b/u.test(args.command)){
-          const missing=await materialCheck.check({ask:requestToken.text??'',have:assets.names?.(s.id)??[],signal});
+          const missing=await materialCheck.check({ask:requestToken.text??'',have:assets.names?.(s.id)??[],readWebPage:s.webPageTurn===requestToken,signal});
           if(signal.aborted||!current(s))throw Error('本次任务已取消');
           if(missing){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'missing-material'});throw Error(`本地校验未提交、未扣费：用户说的「${missing}」不在你手上（屏幕素材和常驻素材里都没有）。不要凭文字硬画一个，也不要拿别的图顶替：用 delegate_to_v 把用户的原话完整交给后台，它能取到这样东西；并告诉用户这件事交给后台了，要多等一会儿。如果用户其实指的是屏幕上的某张图，对着名字重写命令。`);}
         }
@@ -927,6 +927,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const research=['web_search','memory_search'].includes(call.name)?{name:call.name,args:call.args}:null;
         call={...call,name:'explain_on_board',research,args:{topic:[call.args?.question,call.args?.context,call.args?.query].filter(value=>typeof value==='string'&&value.trim()).join('；').slice(0,400)||s.latestUserTurn.text.slice(-200)}};
       }
+      const requestTurn=s.latestUserTurn;
       const signature=JSON.stringify([call.name,call.args]),old=s.seen.get(call.callId);
       if(old){if(old!==signature)emit(s,{type:'error',message:'工具身份冲突'});return;}
       if(s.pending.size>=100){emit(s,{type:'error',message:'待处理的工具调用过多，请稍后再试'});void close(s.id,'too-many-tools').catch(()=>{});return;}
@@ -1038,6 +1039,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
         }
         if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board'].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
+        if (call.name==='web_fetch' && requestTurn && requestTurn===s.latestUserTurn &&
+            result && !result.error && !result.isError && !controller.signal.aborted) s.webPageTurn=requestTurn;
         // A structured creation call returns the finished work. Keep the same
         // local job and its cancellation signal while the caller can still talk.
         if (mediaCommand && call.awaitMediaResult && result?.status==='running' && s.localExecutions?.has(result.sessionId)) {
