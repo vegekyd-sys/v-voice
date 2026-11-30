@@ -30,6 +30,7 @@ export class SeedRealtimeBridge {
     this.microphone = Buffer.alloc(0);
     this.retired = new Set();
     this.pendingTools = new Map();
+    this.researchTurns = new Map();
     this.backgroundTools = new Map();
     this.pendingQuestions = new Map();
     this.lastImageAt = -Infinity;
@@ -135,7 +136,7 @@ export class SeedRealtimeBridge {
     if (this.still) {
       const now = performance.now();
       if (now >= this.still.until) this.still = null;
-      else if (this.socket.bufferedAmount <= 256*1024 && now - this.lastImageAt >= 500) this.appendImage(this.still.jpeg,now);
+      else if ((this.socket.bufferedAmount ?? 0) <= 256*1024 && now - this.lastImageAt >= 500) this.appendImage(this.still.jpeg,now);
     }
     if (!this.typed) { this.microphone = source.subarray(frameBytes); return; }
     this.typed.pcm = source.subarray(frameBytes);
@@ -260,6 +261,9 @@ export class SeedRealtimeBridge {
           r.onInputCaption?.('');
           this.captionItem = undefined;
         }
+        if (e.type.endsWith('.completed')) {
+          this.latestQuestion = {id:e.question_id ?? inputItem,text:this.typedTranscript ?? text};
+        }
         if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
           r.onTranscript?.('user',text,true,undefined,{turnId:e.question_id || e.item_id});
         }
@@ -307,7 +311,14 @@ export class SeedRealtimeBridge {
               const args = seedVisualExecution(call.args);
               this.afterQuestion(e.question_id,()=>r.onToolCall?.({...call,name:'exec',args}));
             } catch (error) { this.submitToolResult(call.callId,{error:error.message}); }
-          } else this.afterQuestion(e.question_id,()=>r.onToolCall?.(call));
+          } else this.afterQuestion(e.question_id,()=>{
+            const question = this.latestQuestion;
+            if (this.visualTool && ['memory_search','web_search','web_fetch'].includes(call.name) &&
+                question?.text && (!e.question_id || e.question_id===question.id)) {
+              this.researchTurns.set(call.callId,{question,name:call.name});
+            }
+            r.onToolCall?.(call);
+          });
         }
         break;
       }
@@ -316,7 +327,18 @@ export class SeedRealtimeBridge {
   submitToolResult(callId,result) {
     const batch = this.pendingTools.get(callId);
     if (!batch || batch.get(callId)) return;
-    batch.set(callId,{role:'tool',call_id:callId,content:[{type:'input_text',text:typeof result==='string'?result:JSON.stringify(result)}]});
+    const research = this.researchTurns.get(callId);
+    this.researchTurns.delete(callId);
+    let text = typeof result==='string' ? result : JSON.stringify(result);
+    if (research && research.question===this.latestQuestion) {
+      // The audio model resumes from this tool message. Keep the caller's
+      // full request alongside the evidence across successive tool calls.
+      text = JSON.stringify({
+        original_request:research.question.text, tool:research.name, result,
+        continuation:'对照原话：若只问事实，直接回答。若有后续步骤，在本轮直接调用下一项工具。要求基于官网时先从搜索结果里选官网，用 web_fetch 读取；要求根据资料创作就将查到的具体细节写入 create_visual，立即调用。不要停在口头承诺。遵守权限、查询错误和用户取消。'
+      });
+    }
+    batch.set(callId,{role:'tool',call_id:callId,content:[{type:'input_text',text}]});
     if ([...batch.values()].some(item => !item)) return;
     for (const id of batch.keys()) this.pendingTools.delete(id);
     this.send({type:'conversation.item.create',items:[...batch.values()]});
@@ -377,6 +399,7 @@ export class SeedRealtimeBridge {
     clearTimeout(this.clock);
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
     this.pendingQuestions.clear();
+    this.researchTurns.clear();
     this.still = null;
     this.questionPhoto = null;
     this.typed?.finish(false);
