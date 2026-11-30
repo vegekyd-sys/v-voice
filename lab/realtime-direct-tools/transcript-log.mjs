@@ -34,7 +34,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     if(closed||!event||typeof event.voiceSessionId!=='string')return false;
     const id=event.voiceSessionId;
     if(event.type==='call.created'){
-      if(!['seeduplex','grok','openai','gpt-live-11'].includes(event.provider)||typeof event.sessionKey!=='string'||typeof event.model!=='string')return false;
+      if(!['seeduplex','seedrealtime','grok','openai','gpt-live-11'].includes(event.provider)||typeof event.sessionKey!=='string'||typeof event.model!=='string')return false;
       owners.set(id,{voiceSessionId:id,sessionKey:event.sessionKey,provider:event.provider,model:event.model,modelSource:'voice_reservation'});
       return enqueue({...owners.get(id),type:'call.created'});
     }

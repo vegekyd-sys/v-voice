@@ -1,8 +1,18 @@
 import {randomUUID} from 'node:crypto';
-import {Pcm24To16Resampler} from '../seeduplex-realtime-provider.mjs';
+import {Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 
 export const SEED_REALTIME_MODEL = '1.3.0.0';
 export const SEED_REALTIME_VOICE = 'zh_female_xiaohe_jupiter_bigtts';
+export const SEED_REALTIME_VOICES = Object.freeze([
+  {id:SEED_REALTIME_VOICE,label:'小何 · 甜美活泼'},
+  {id:'zh_female_vv_jupiter_bigtts',label:'Vivi · 活泼灵动'},
+  {id:'zh_male_yunzhou_jupiter_bigtts',label:'云舟 · 沉稳男声'},
+  {id:'zh_male_xiaotian_jupiter_bigtts',label:'小天 · 男声'}
+].map(Object.freeze));
+export function seedRealtimeVoice(voice = SEED_REALTIME_VOICE) {
+  if (!SEED_REALTIME_VOICES.some(choice => choice.id === voice)) throw Error('不支持这个实时音视频音色');
+  return voice;
+}
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
 
@@ -16,7 +26,8 @@ export class SeedRealtimeBridge {
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
     this.microphone = Buffer.alloc(0);
     this.retired = new Set();
-    this.pendingTools = new Set();
+    this.pendingTools = new Map();
+    this.backgroundTools = new Map();
     this.pendingQuestions = new Map();
     this.lastImageAt = -Infinity;
     this.ready = false;
@@ -32,35 +43,59 @@ export class SeedRealtimeBridge {
     this.socket = socket;
     await new Promise((resolve,reject) => {
       const timeout = setTimeout(() => fail('实时音视频连接超时'), 12000);
-      const fail = message => {
+      let failed = false;
+      const fail = (message, detail = {category:'network',recoverable:true}) => {
+        if (failed || this.closed || socket !== this.socket) return;
+        failed = true;
         clearTimeout(timeout);
-        if (this.ready && !this.closed) this.request.onError?.(new Error(message));
+        this.request.onDiagnostic?.({stage:'upstream-error',category:detail.category,upstreamCode:detail.upstreamCode});
+        if (this.ready && detail.recoverable && !this.recoveryAttempted && this.dialogId) {
+          this.recoveryAttempted = true;
+          this.ready = false;
+          clearInterval(this.clock);
+          this.request.onDiagnostic?.({stage:'reconnecting',attempt:1});
+          this.request.onClearAudio?.('provider-reconnecting',{retiredResponseId:this.audioResponseId});
+          this.responseActive = false;
+          this.microphone = Buffer.alloc(0);
+          socket.close();
+          void this.connect().then(() => {
+            if (!this.closed) this.request.onDiagnostic?.({stage:'recovered',attempt:1});
+          }).catch(() => { if (!this.closed) this.request.onError?.(new Error(message)); });
+          return;
+        }
+        if (this.ready) this.request.onError?.(new Error(message));
         reject(new Error(message));
-        this.close();
+        if (!this.recoveryAttempted || this.ready) this.close();
+        else socket.close();
       };
-      socket.on('error', () => fail('实时音视频连接失败，请检查模型权限'));
-      socket.on('close', () => fail('实时音视频连接已断开'));
+      socket.on('error', () => fail('实时音视频连接失败'));
+      socket.on('close', code => {
+        if (this.closed || socket !== this.socket || failed) return;
+        this.request.onDiagnostic?.({stage:'upstream-closed',code});
+        fail('实时音视频连接已断开');
+      });
       socket.on('message', raw => {
-        if (this.closed) return;
+        if (this.closed || failed || socket !== this.socket) return;
         let event;
         try { event = JSON.parse(raw); } catch { return fail('实时音视频消息格式错误'); }
         if (event.type === 'error') {
           const code = String(event.error?.code ?? '');
-          return fail(code.startsWith('55') ? '火山实时音视频服务暂时不可用，请稍后重拨。' : '实时音视频请求被拒绝，请检查模型权限和配置。');
+          return fail(code.startsWith('55') ? '火山实时音视频服务暂时不可用，请稍后重拨。' : '实时音视频请求被拒绝，请检查模型权限和配置。',classifySeeduplexError(event));
         }
         if (event.type === 'session.created' && !this.ready) {
           clearTimeout(timeout);
           this.ready = true;
+          this.dialogId = event.session?.id || this.dialogId;
           this.clock = setInterval(() => this.tick(), 20);
           resolve();
         } else if (this.ready) this.receive(event);
       });
       socket.once('open', () => this.send({
         type:'session.create',
-        session:{model:SEED_REALTIME_MODEL,instructions:this.request.instructions,
-          audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:SEED_REALTIME_VOICE}},
+        session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:this.request.instructions,
+          audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:this.request.voice ?? SEED_REALTIME_VOICE}},
           tools:(this.request.tools ?? []).map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
-        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:true}}
+        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:false}}
       }));
     });
   }
@@ -147,7 +182,7 @@ export class SeedRealtimeBridge {
       r.onResponseDone?.({status:'cancelled',responseId:retiredResponseId});
       return;
     }
-    if (e.type.startsWith('response.') && id && (this.retired.has(id) || (this.audioResponseId && id !== this.audioResponseId))) return;
+    if (e.type.startsWith('response.') && e.type !== 'response.function_call_arguments.done' && id && (this.retired.has(id) || (this.audioResponseId && id !== this.audioResponseId))) return;
     const meta = {responseId:this.audioResponseId};
     const text = e.text || e.transcript || e.delta || e.content;
     const inputItem = e.item_id ?? e.question_id;
@@ -190,37 +225,74 @@ export class SeedRealtimeBridge {
         }
         break;
       case 'response.output_audio.delta':
-        if (this.responseActive && typeof (e.audio ?? e.delta) === 'string') r.onAudio(Buffer.from(e.audio ?? e.delta,'base64'),meta);
+        if (this.responseActive && typeof (e.audio ?? e.delta) === 'string') {
+          if (this.speechCaption) {
+            const {text,source} = this.speechCaption;
+            this.speechCaption = null;
+            r.onTranscript?.('assistant',text,true,source,meta);
+          }
+          r.onAudio(Buffer.from(e.audio ?? e.delta,'base64'),meta);
+        }
         break;
       case 'response.done':
         if (this.responseActive) r.onResponseDone?.({status:'completed',...meta});
         this.responseActive = false;
         break;
-      case 'response.function_call_arguments.done':
+      case 'response.function_call_arguments.done': {
+        const calls = [];
+        const results = new Map();
         for (const item of e.items ?? []) {
           if (!item.call_id || this.pendingTools.has(item.call_id)) continue;
           let args;
-          try { args = JSON.parse(item.arguments); } catch { continue; }
-          this.pendingTools.add(item.call_id);
-          r.onToolCall?.({callId:item.call_id,itemId:item.call_id,name:item.name,args});
+          try { args = JSON.parse(item.arguments); } catch { args = null; }
+          calls.push({callId:item.call_id,itemId:item.call_id,name:item.name,args});
+          this.pendingTools.set(item.call_id,results);
+          results.set(item.call_id,null);
+        }
+        for (const call of calls) {
+          if (call.args === null) this.submitToolResult(call.callId,{error:'工具参数格式有误'});
+          else r.onToolCall?.(call);
         }
         break;
+      }
     }
   }
   submitToolResult(callId,result) {
-    if (this.pendingTools.delete(callId)) this.send({type:'conversation.item.create',items:[{role:'tool',call_id:callId,content:[{type:'input_text',text:JSON.stringify(result)}]}]});
+    const batch = this.pendingTools.get(callId);
+    if (!batch || batch.get(callId)) return;
+    batch.set(callId,{role:'tool',call_id:callId,content:[{type:'input_text',text:JSON.stringify(result)}]});
+    if ([...batch.values()].some(item => !item)) return;
+    for (const id of batch.keys()) this.pendingTools.delete(id);
+    this.send({type:'conversation.item.create',items:[...batch.values()]});
   }
-  beginBackgroundTool(callId) { this.submitToolResult(callId,{accepted:true}); }
+  beginBackgroundTool(callId,question) {
+    this.adoptBackgroundTool(callId,question);
+    this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
+  }
+  adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
   completeBackgroundTool(callId,result,options={}) {
-    if (this.pendingTools.has(callId)) this.submitToolResult(callId,result);
-    else if (options.spokenText) this.speakProgress(options.spokenText);
+    const question = this.backgroundTools.get(callId);
+    if (!this.backgroundTools.delete(callId) || result?.cancelled) return;
+    const text = options.spokenText || result?.result || result?.text || result?.error;
+    if (typeof text !== 'string' || !text) return;
+    if (question) this.send({type:'conversation.item.create',items:[
+      {role:'user',content:[{type:'input_text',text:question}]},
+      {role:'assistant',content:[{type:'input_text',text}]}
+    ]});
+    if (options.speak) options.speak(text);
+    else this.speakProgress(text,{caption:true});
   }
-  speakProgress(text) { if (text) this.send({type:'speech_text_buffer.commit',text}); }
+  speakProgress(text,{caption=false,source='V-backend-summary'}={}) {
+    if (!text || !this.ready) return;
+    if (caption) this.speechCaption = {text,source};
+    this.send({type:'speech_text_buffer.replacement.append',text});
+    this.send({type:'speech_text_buffer.replacement.commit'});
+  }
   updateTerminalContext(next,previous) {
     this.request.instructions = this.request.instructions.replace(previous,next);
     this.send({type:'session.update',session:{instructions:this.request.instructions}});
   }
-  triggerGreeting() { this.speakProgress(this.request.greetingText ?? '你好，我是 V。'); }
+  triggerGreeting() { this.send({type:'speech_text_buffer.commit',text:this.request.greetingText ?? '你好，我是 V。'}); }
   sendUserMessage(text) { this.send({type:'conversation.item.create',items:[{id:randomUUID(),type:'message',role:'user',content:[{type:'input_text',text}]}]}); }
   close() {
     if (this.closed) return;

@@ -135,7 +135,7 @@ function callParameters(model, nativeDeviceActions) {
     const policy = new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy;
     if (policy === 'native' || policy === 'speaker') params.inputPolicy = policy;
   }
-  const settings = model === 'seeduplex' ? state.doubao : model === 'grok' ? state.grok : model === 'gpt-live-11' ? state.live11 : null;
+  const settings = model === 'seedrealtime' ? state.seedRealtime : model === 'seeduplex' ? state.doubao : model === 'grok' ? state.grok : model === 'gpt-live-11' ? state.live11 : null;
   if (settings?.voice) params.voice = settings.voice;
   return params;
 }
@@ -1301,6 +1301,10 @@ function applyEntryStatus(status) {
     const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];
     let liveVoice = null; try { liveVoice = localStorage.getItem('v.gptLive11.voice'); } catch {}
     const doubao = status.models?.find(item => item.id === "seeduplex"), doubaoVoices = doubao?.voices ?? [];
+    const realtime = status.models?.find(item => item.id === 'seedrealtime');
+    const realtimeVoices = realtime?.voices ?? [];
+    let realtimeVoice = null;
+    try { realtimeVoice = localStorage.getItem(VOICE_SLOTS.seedrealtime.storage); } catch {}
     let doubaoVoice = null; try { doubaoVoice = localStorage.getItem(VOICE_SLOTS.seeduplex.storage); } catch {}
     view.set({ models, model, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
       voices: grokVoices.map(voice => ({ id: voice.id, label: voice.label })),
@@ -1310,7 +1314,7 @@ function applyEntryStatus(status) {
     }, live11: {
       voices: liveVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: liveVoices.some(voice => voice.id === liveVoice) ? liveVoice : liveVoices.some(voice => voice.id === live11?.voice) ? live11.voice : liveVoices[0]?.id ?? null,
-    }, doubao: {
+    }, seedRealtime: {voices:realtimeVoices,voice:realtimeVoices.some(v => v.id === realtimeVoice) ? realtimeVoice : realtime?.voice ?? null}, doubao: {
       // (A service that lists no voices for Doubao gets none sent: the dial is the one it always was.)
       voices: doubaoVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: doubaoVoices.some(voice => voice.id === doubaoVoice) ? doubaoVoice : doubaoVoices.some(voice => voice.id === doubao?.voice) ? doubao.voice : doubaoVoices[0]?.id ?? null,

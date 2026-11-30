@@ -2495,7 +2495,7 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
     apiKeys:{seedrealtime:'test',seeduplex:'test'},
     speakerRouting:{reserve:forbidden,close(){},has:()=>false},
     nativeInterrupt:forbidden,floorJudge:forbidden,
-    assets:{available:true,audience:'all',watch:forbidden,context:forbidden}
+    assets:{available:true,audience:'all',watch:()=>()=>{},context:()=>'',digest:()=>[]}
   });
   t.after(()=>f.service.dispose());
   assert.equal(f.reservation.providerTurnEvents,true);
@@ -2503,6 +2503,7 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
   const creation=f.upstream.sent.find(e=>e.type==='session.create');
   assert.equal(creation.session.model,'1.3.0.0');
   assert.deepEqual(creation.extension.video,{frame_format:'JPEG',frame_rate:2});
+  assert.equal(creation.extension.extra.enable_proactive_speak,false);
   const jpeg=Buffer.from([255,216,255,217]);
   assert.equal(f.service.sendImage('another-owner',jpeg),false);
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),true);
@@ -2532,4 +2533,13 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
   assert(f.client.sent.some(e=>e.type==='audio.done'&&e.responseId==='next'));
   await f.service.close(f.reservation.voiceSessionId);
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),false);
+});
+
+test('SeedRealtime resumes the original dialog on a transient network failure',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  f.upstream.emit('close',1006);
+  for(let i=0;i<50 && !f.client.sent.some(e=>e.type==='provider.recovered');i++)await delay(10);
+  assert(f.client.sent.some(e=>e.type==='provider.recovered'));
+  assert(f.peers.some(ws=>ws.sent.some(e=>e.type==='session.create' && e.session.id==='fixture-dialog')));
 });
