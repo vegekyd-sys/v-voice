@@ -134,13 +134,25 @@ export class SeedRealtimeBridge {
     if (e.type.startsWith('response.') && id && (this.retired.has(id) || (this.audioResponseId && id !== this.audioResponseId))) return;
     const meta = {responseId:this.audioResponseId};
     const text = e.text || e.transcript || e.delta || e.content;
+    const inputItem = e.item_id ?? e.question_id;
     switch (e.type) {
       case 'conversation.item.input_audio_transcription.delta':
-        if (!this.typedTranscript && typeof text === 'string') r.onInputCaption?.(text);
+        if (!this.typedTranscript && typeof text === 'string') {
+          this.captionItem = inputItem;
+          r.onInputCaption?.(text);
+        }
         break;
-      case 'conversation.item.input_audio_transcription.failed': this.typedTranscript = null; break;
+      case 'conversation.item.input_audio_transcription.failed':
       case 'conversation.item.input_audio_transcription.completed':
-        if (!this.typedTranscript && typeof text === 'string') r.onTranscript?.('user',text,true,undefined,{turnId:e.question_id || e.item_id});
+        // A draft is separate from the final chat row. A late final for an
+        // earlier item must leave the current draft visible.
+        if (!inputItem || !this.captionItem || inputItem === this.captionItem) {
+          r.onInputCaption?.('');
+          this.captionItem = undefined;
+        }
+        if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
+          r.onTranscript?.('user',text,true,undefined,{turnId:e.question_id || e.item_id});
+        }
         this.typedTranscript = null;
         break;
       case 'response.output_text.delta':

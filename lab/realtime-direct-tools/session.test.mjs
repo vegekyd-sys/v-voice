@@ -2450,6 +2450,23 @@ test('SeedRealtime holds a single snapshot across the question, then a live fram
   assert.equal(frames().at(-1).image,live.toString('base64'));
 });
 
+test('SeedRealtime replaces the live caption with one final row and preserves a newer draft',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const asr=(phase,item_id,text)=>f.event({type:'conversation.item.input_audio_transcription.'+phase,item_id,text});
+  const captions=()=>f.client.sent.filter(e=>e.type==='input.caption').map(e=>e.text);
+  asr('delta','first','第一');
+  asr('delta','second','下一');
+  asr('completed','first','第一句');
+  assert.equal(captions().at(-1),'下一');
+  asr('completed','second','下一句');
+  assert.equal(captions().at(-1),'');
+  assert.deepEqual(f.client.sent.filter(e=>e.type==='transcript'&&e.role==='user'&&e.final).map(e=>e.text),['第一句','下一句']);
+  asr('delta','third','可能');
+  asr('failed','third');
+  assert.equal(captions().at(-1),'');
+});
+
 test('SeedRealtime sends JPEG and microphone to one session, only provider cancellation clears playback',async t=>{
   const forbidden=()=>assert.fail('legacy interruption or asset path used');
   const f=await fixture(undefined,'seedrealtime',{
