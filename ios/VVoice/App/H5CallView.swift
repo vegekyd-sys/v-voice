@@ -316,7 +316,7 @@ struct H5WebSurface: UIViewRepresentable {
             guard owned, foreground, let jpeg = payload["jpeg"] as? String, jpeg.utf8.count <= 1_398_104,
                   let bytes = Data(base64Encoded: jpeg), bytes.count <= 1024 * 1024,
                   bytes.starts(with: [0xff, 0xd8, 0xff]) else { throw VoiceError.protocolMismatch }
-            return try await call.uploadReference(bytes, owner: owner, still: payload["still"] as? Bool == true)
+            return try await call.uploadReference(bytes, owner: owner, still: payload["still"] as? Bool == true, attachment: payload["attachment"] as? Bool == true)
         case "saveMedia":
             guard owned, let text = payload["url"] as? String, let url = URL(string: text), let kind = payload["kind"] as? String else { throw VoiceError.protocolMismatch }
             try await MediaLibrarySaver.save(url: url, kind: kind)

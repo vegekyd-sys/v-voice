@@ -1018,7 +1018,20 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
           const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still:url.searchParams.get('still')==='1'});
-          return sent ? json(res,200,{id:'camera-frame',direct:true}) : json(res,409,{error:'画面尚未送达，请稍后重试'});
+          if (!sent) return json(res,409,{error:'画面尚未送达，请稍后重试'});
+          if (url.searchParams.get('attachment') !== '1' || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
+          // Only explicit chat attachments go on the asset shelf for later edits.
+          // Their pixels already belong to the live model; skip the image describer.
+          try {
+            const link = await director.uploadReference(bytes,type);
+            if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
+            const owner = active.reservation.voiceSessionId;
+            const item = boardAssets.add(owner,{url:link,name:'我上传的参考图',source:'upload',describe:false});
+            boardAssets.pick(owner,item.id);
+            return json(res,200,{id:item.id,direct:true,referenceSaved:true});
+          } catch {
+            return json(res,200,{id:'camera-frame',direct:true,referenceSaved:false});
+          }
         }
         const link = await director.uploadReference(bytes,type);
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});

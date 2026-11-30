@@ -443,7 +443,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       return api.facts(owner, asset.id);
     },
     /** A finished thing from elsewhere (V's backend): on the shelf and on the board as it is. */
-    add(owner, {kind = 'image', url, name = '', source = 'backend', from = ''} = {}) {
+    add(owner, {kind = 'image', url, name = '', source = 'backend', from = '', describe = true} = {}) {
       const value = row(owner), link = https(url);
       if (!link) return null;
       const known = value.assets.find(asset => asset.url === link);
@@ -452,7 +452,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       audit({type: 'board.asset', voiceSessionId: owner, asset: asset.id, kind: asset.kind, state: 'ready', source});
       place(owner, asset);
       changed(owner, value);
-      void look(owner, value, asset);
+      if (describe) void look(owner, value, asset);
       return api.facts(owner, asset.id);
     },
     /** Tap on the service audit stream: what V's backend made comes back as links in its result. */

@@ -262,3 +262,15 @@ test('floor judgements keep the heard line, probability, timing and outcome, not
   {schema:undefined,captureId:undefined,sequence:undefined,at:undefined,sessionKey:undefined,provider:undefined,model:undefined,modelSource:undefined,voiceSessionId:undefined,type:'floor.judged',outcome:'dropped',toV:false,probability:0.07,ms:512,heard:'阿姨，帮我开下灯',turnId:'turn',responseId:'lesson'});
  assert.equal(rows[2].outcome,'fallback');assert.equal(rows[2].toV,null);assert.equal(rows[2].probability,null);assert.equal(rows[2].ms,undefined);
 });
+
+test('SeedRealtime preserves an owner-bound end reason and the provider failure classification',async t=>{
+  const f=await fixture(t);
+  f.created('camera','seedrealtime');
+  f.log.audit({type:'call.provider-status',voiceSessionId:'camera',stage:'upstream-error',upstreamCode:'55000000',category:'upstream-transient'});
+  f.log.audit({type:'call.closed',voiceSessionId:'camera',why:'provider-error'});
+  await f.log.close();
+  const rows=await f.rows();
+  assert.deepEqual(rows.map(row=>row.provider),['seedrealtime','seedrealtime','seedrealtime']);
+  assert.equal(rows[1].upstreamCode,'55000000');
+  assert.equal(rows[2].why,'provider-error');
+});

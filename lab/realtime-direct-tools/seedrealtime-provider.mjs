@@ -130,11 +130,29 @@ export class SeedRealtimeBridge {
     if (!this.ready || this.typed || !pcm?.length) return false;
     // The synthesized utterance is the input. A history insertion would add a second user turn.
     this.microphone = Buffer.alloc(0);
+    this.releaseQuestionPhoto();
     return new Promise(finish => { this.typed = {pcm,finish}; this.typedTranscript = text; });
   }
   sendImage(jpeg, {still = false} = {}) {
-    const now = performance.now();
     if (!this.ready) return false;
+    // Selecting an attachment while V is answering isn't another question.
+    // Keep one JPEG locally until the caller speaks or sends the typed question.
+    this.questionPhoto = null;
+    if (still && this.hasResponded && !this.receivingSpeech && !this.typed) {
+      this.still = null;
+      this.questionPhoto = jpeg;
+      return true;
+    }
+    return this.queueImage(jpeg,still);
+  }
+  releaseQuestionPhoto() {
+    const jpeg = this.questionPhoto;
+    if (!jpeg) return;
+    this.questionPhoto = null;
+    this.queueImage(jpeg,true);
+  }
+  queueImage(jpeg,still) {
+    const now = performance.now();
     // Keep the newest selection for the next video tick even if the previous
     // picture has just been sent. Live video supplies its own next frame.
     this.still = still ? {jpeg,until:now+10000} : null;
@@ -166,6 +184,7 @@ export class SeedRealtimeBridge {
       if (id && this.retired.has(id)) return;
       this.audioResponseId = id ?? randomUUID();
       this.responseActive = true;
+      this.hasResponded = true;
       r.onProtocolEvent?.({type:e.type,response_id:this.audioResponseId});
       return;
     }
@@ -188,10 +207,18 @@ export class SeedRealtimeBridge {
     const text = e.text || e.transcript || e.delta || e.content;
     const inputItem = e.item_id ?? e.question_id;
     switch (e.type) {
+      case 'input_audio_buffer.speech_started':
+        this.receivingSpeech = true;
+        this.releaseQuestionPhoto();
+        break;
       case 'conversation.item.input_audio_transcription.started':
+        this.receivingSpeech = true;
+        this.releaseQuestionPhoto();
         this.rememberQuestion(inputItem);
         break;
       case 'conversation.item.input_audio_transcription.delta':
+        this.receivingSpeech = true;
+        this.releaseQuestionPhoto();
         this.rememberQuestion(inputItem);
         if (!this.typedTranscript && typeof text === 'string') {
           this.captionItem = inputItem;
@@ -210,6 +237,7 @@ export class SeedRealtimeBridge {
           r.onTranscript?.('user',text,true,undefined,{turnId:e.question_id || e.item_id});
         }
         this.typedTranscript = null;
+        this.receivingSpeech = false;
         this.finishQuestion(inputItem);
         break;
       case 'response.output_text.delta':
@@ -290,9 +318,20 @@ export class SeedRealtimeBridge {
     // spoken turn, just as for the live provider's greeting.
     this.send({type:'speech_text_buffer.commit',text});
   }
-  updateTerminalContext(next,previous) {
-    this.request.instructions = this.request.instructions.replace(previous,next);
-    this.send({type:'session.update',session:{instructions:this.request.instructions}});
+  updateTerminalContext(next,previous,{notice='设备状态通知',reply='后续使用当前设备信息。'}={}) {
+    this.request.instructions = this.request.instructions.replace(previous,()=>next);
+    // A change on the board is silent context, not a new model configuration
+    // or a request to speak during the current answer.
+    this.send({type:'conversation.item.create',items:[
+      {role:'user',content:[{type:'input_text',text:notice+'（状态更新，无需回复）：'+next}]},
+      {role:'assistant',content:[{type:'input_text',text:reply}]}
+    ]});
+  }
+  // The shared tool lifecycle can withdraw a premature claim of completion.
+  // Microphone/VAD events never call this method on this provider.
+  handleBargeIn({confirmed=false}={}) {
+    if (!confirmed || !this.responseActive) return;
+    this.send({type:'response.cancel'});
   }
   triggerGreeting() { this.send({type:'speech_text_buffer.commit',text:this.request.greetingText ?? '你好，我是 V。'}); }
   sendUserMessage(text) { this.send({type:'conversation.item.create',items:[{id:randomUUID(),type:'message',role:'user',content:[{type:'input_text',text}]}]}); }
@@ -305,6 +344,7 @@ export class SeedRealtimeBridge {
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
     this.pendingQuestions.clear();
     this.still = null;
+    this.questionPhoto = null;
     this.typed?.finish(false);
     this.typed = null;
     this.microphone = Buffer.alloc(0);

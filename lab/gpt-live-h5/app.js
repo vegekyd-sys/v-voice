@@ -70,13 +70,16 @@ if (document.querySelector) mountCallUi(document, view, {
         if (call !== active) return false;
         const url = new URL(apiUrl('reference-image'), document.baseURI);
         url.searchParams.set('call', active.voiceSessionId);
-        if (active.directVision) url.searchParams.set('still','1');
+        if (active.directVision) {
+          url.searchParams.set('still','1');
+          if (!question) url.searchParams.set('attachment','1');
+        }
         const response = await fetch(url, {method: 'POST', body: photo, headers: {'content-type': photo.type}});
         const receipt = await response.json();
         if (!response.ok || !receipt?.id) throw Error(receipt?.error || '添加图片失败');
         if (call !== active) return false;
-        if (!active.directVision) active.boardAssets?.poke?.();
-        setStatus(question ? '照片已添加，正在提问' : active.directVision ? '照片已送给语音模型，可以直接问' : '参考图已放到画布上', {tone: 'success'});
+        if (!active.directVision || receipt.referenceSaved) active.boardAssets?.poke?.();
+        setStatus(question ? '照片已添加，正在提问' : receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : active.directVision ? '照片已添加，可以直接问' : '参考图已放到画布上', {tone: 'success'});
         return true;
       })().catch(error => {
         if (call === active) setStatus(error.message || '添加图片失败', {tone: 'problem'});

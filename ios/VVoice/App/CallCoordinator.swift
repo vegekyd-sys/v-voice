@@ -1316,9 +1316,9 @@ import VVoiceCore
         if route == "avatar", fromH5 { response["revision"] = body["revision"] }
         return response
     }
-    func uploadReference(_ jpeg: Data, owner: String, still: Bool) async throws -> [String: Any] {
+    func uploadReference(_ jpeg: Data, owner: String, still: Bool, attachment: Bool = false) async throws -> [String: Any] {
         guard active, presentationID == owner, let voiceID else { throw VoiceError.connection }
-        let result = try await api.uploadReference(jpeg, voiceID: voiceID, still: still)
+        let result = try await api.uploadReference(jpeg, voiceID: voiceID, still: still, attachment: attachment)
         guard active, presentationID == owner, self.voiceID == voiceID else { throw CancellationError() }
         return result
     }

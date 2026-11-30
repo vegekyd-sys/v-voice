@@ -2558,3 +2558,16 @@ test('SeedRealtime offers the shared lesson and delivers the script as a single 
   f.event({type:'response.output_audio.delta',delta:Buffer.alloc(640).toString('base64')});
   assert.equal(f.client.sent.filter(e=>e.type==='transcript'&&e.text===script.say).length,1);
 });
+
+test('attaching a photo after an answer waits for a new question, and only the latest picture goes upstream',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'response.created',question_id:'old-question'});
+  f.event({type:'response.done',question_id:'old-question'});
+  const id=f.reservation.voiceSessionId, frames=()=>f.upstream.sent.filter(e=>e.type==='input_image_buffer.append');
+  for(const label of ['old','new'])assert.equal(f.service.sendImage(id,Buffer.from(label),{still:true}),true);
+  await delay(550);
+  assert.equal(frames().length,0);
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'new-question'});
+  assert.deepEqual(frames().map(e=>e.image),[Buffer.from('new').toString('base64')]);
+});

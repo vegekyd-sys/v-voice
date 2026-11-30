@@ -1135,7 +1135,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // so its words wait with it; otherwise they would stand in for the lesson the judge is told of.
         let observed=false;const observe=()=>{if(role==='assistant'&&!observed){observed=true;s.playbackText.observe(text,{final,source,responseId:metadata.responseId});}};
         if(source||!floorHolds(s,metadata.responseId))observe();
-        if(role==='assistant'&&!source&&!traitsOf(s).providerTurnEvents&&guardReply(s,text,final,metadata.responseId))return;
+        if(role==='assistant'&&!source&&guardReply(s,text,final,metadata.responseId))return;
         if(role==='user'&&s.speakerRouting){s.lastUserAt=Date.now();s.userSpeaking=!final;return;}
         if(role==='user'&&final&&text.trim()&&!metadata.typed)judgeFloor(s,text,metadata.turnId);
         const deliver=()=>{
