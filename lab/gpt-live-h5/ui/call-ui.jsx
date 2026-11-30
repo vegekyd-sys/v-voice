@@ -248,7 +248,7 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
               <input aria-label="拍照提问" type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
               {CAMERA_ICON}
             </label>
-          : <button type="button" aria-label="拍照提问" title="拍照提问" disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{CAMERA_ICON}</button>
+          : <button type="button" aria-label={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : "拍照提问"} title={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : "拍照提问"} disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{CAMERA_ICON}</button>
         )}
         {active && (
           <button id="mute" type="button" aria-pressed={state.muted} aria-label={state.muted ? '打开麦克风' : '静音麦克风'} onClick={() => actions.mute()}>
@@ -634,13 +634,14 @@ function CallPage({view, actions, options}) {
   const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
   const [cameraOpen,setCameraOpen] = useState(false);
-  const cameraHost = useRef(null);
+  const cameraHost = useRef(null), historyBeforeCamera = useRef(false);
   const cameraVisible = cameraOpen && inCall && state.composer.enabled && state.cameraForeground !== false && !state.reading;
   useEffect(() => { setCameraOpen(false); }, [state.callStartedAt]);
   useEffect(() => { if (!inCall || state.cameraForeground === false || state.reading || !state.composer.enabled) setCameraOpen(false); }, [inCall,state.cameraForeground,state.reading,state.composer.enabled]);
   const showCamera = open => {
     if (open && state.reading) document.getElementById('readerBack')?.click();
-    if (open) setHistory(false);
+    if (open) { historyBeforeCamera.current = history; setHistory(false); }
+    else setHistory(historyBeforeCamera.current);
     setCameraOpen(open);
   };
   const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;

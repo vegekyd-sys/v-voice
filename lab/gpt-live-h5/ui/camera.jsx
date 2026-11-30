@@ -13,12 +13,12 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const [lens,setLens] = useState({facing:'environment',deviceId:''});
   const [ready,setReady] = useState(false), [canFlip,setCanFlip] = useState(false);
   const [mirrored,setMirrored] = useState(false), [error,setError] = useState('');
-  const [sharing,setSharing] = useState(false), [preview,setPreview] = useState('');
+  const [delivered,setDelivered] = useState(false), [preview,setPreview] = useState('');
 
   useEffect(() => {
     const cameraID = crypto.randomUUID();
     let closed = false, stream, timer;
-    setReady(false); setError(''); setPreview(''); latest.current = null;
+    setReady(false); setDelivered(false); setError(''); setPreview(''); latest.current = null;
     async function refresh() {
       try {
         const jpeg = await nativePreview.frame(owner,cameraID);
@@ -29,7 +29,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
           setReady(true);
         }
         timer = setTimeout(refresh,500);
-      } catch { if (!closed) { setReady(false); setError('相机画面已中断'); setSharing(false); } }
+      } catch { if (!closed) { setReady(false); setError('相机画面已中断'); setDelivered(false); } }
     }
     async function open() {
       try {
@@ -57,7 +57,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
         const next = cameras[(Math.max(0,current) + 1) % cameras.length];
         nextDevice.current = settings.facingMode ? '' : next?.deviceId;
         setCanFlip(cameras.length > 1);
-      } catch { if (!closed) { setSharing(false); setError('无法打开摄像头，请检查相机权限'); } }
+      } catch { if (!closed) { setDelivered(false); setError('无法打开摄像头，请检查相机权限'); } }
     }
     const hide = () => { if (document.hidden) close.current(); };
     const dismiss = event => { if (event.key === 'Escape') close.current(); };
@@ -79,28 +79,30 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
 
   const frame = () => nativePreview ? latest.current : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight);
   useEffect(() => {
-    if (!sharing || !ready) return;
+    if (!onFrame || !ready) return;
     let stopped = false, timer, missed = false;
+    const capture = new AbortController();
     const send = async () => {
       try {
         const jpeg = await frame();
         if (stopped) return;
         lastFrameRequest.current = performance.now();
         if (!jpeg) throw Error();
-        const accepted = await onFrame(jpeg,owner);
+        const accepted = await onFrame(jpeg,owner,{signal:capture.signal});
         if (stopped) return;
         // Switching lenses may coincide with the last frame from the former
         // lens or a board photo. Give the next video slot one chance.
         if (!accepted && missed) throw Error();
         missed = !accepted;
+        if (accepted) setDelivered(true);
         if (!stopped) timer = setTimeout(send,500);
       } catch {
-        if (!stopped) { setSharing(false); setError('画面发送中断，请重试'); }
+        if (!stopped) { setDelivered(false); setError('画面发送中断，请重试'); }
       }
     };
     timer = setTimeout(send,Math.max(0,550 - (performance.now() - lastFrameRequest.current)));
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [sharing,ready,owner,onFrame,lens]);
+    return () => { stopped = true; capture.abort(); clearTimeout(timer); };
+  }, [ready,owner,onFrame,lens]);
   async function capture() {
     if (capturePending.current || !ready) return;
     capturePending.current = true;
@@ -115,17 +117,17 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     setReady(false);
     setLens({facing:lens.facing === 'user' ? 'environment' : 'user',deviceId:nativePreview ? '' : nextDevice.current || ''});
   }
-  return <section className="photo-camera" aria-label="相机取景" data-sharing={sharing} data-mirrored={mirrored}>
+  return <section className="photo-camera" aria-label="相机取景" data-sharing={delivered} data-mirrored={mirrored}>
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <video ref={video} muted playsInline aria-label="相机预览"/>}
     <div className="camera-top">
       <button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-      {sharing && <span className="camera-live" role="status">正在与 V 分享</span>}
+      {delivered && <span className="camera-live" role="status">正在与 V 分享</span>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <p className="camera-message" role="status">正在打开相机…</p>}
     <div className="camera-actions">
-      {!sharing && <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍照并提问" title="拍照并提问"><span/></button>}
-      {onFrame && <button type="button" className="camera-share" disabled={!sharing && !ready} onClick={()=>{setError('');setSharing(!sharing);}}>{sharing ? '停止分享' : '边看边聊'}</button>}
+      <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍照并提问" title="拍照并提问"><span/></button>
+      {onFrame && <button type="button" className="camera-share" onClick={onClose}>停止分享</button>}
     </div>
   </section>;
 }
