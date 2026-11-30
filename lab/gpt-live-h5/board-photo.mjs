@@ -166,7 +166,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   languages = ['zh', 'en'], userAgent = 'VVoiceBoard/0.1 (https://github.com/vegekyd-sys/v-voice)'} = {}) {
   const cache = new Map(), flights = new Map(), prints = new Map();
   // Several image-search keys may be given, comma-separated, in the order they are used (a free plan
-  // first, then a paid one; the service reads VOICE_BOARD_BRAVE_KEYS, then VOICE_BOARD_BRAVE_KEY). A key out of credit (402) or refused (401) is set aside for half an hour
+  // first, then a paid one; the service reads VOICE_BOARD_BRAVE_KEYS, then VOICE_BOARD_BRAVE_KEY). A key out of credit (402) or refused (401, 422) is set aside for half an hour
   // and the next one asks; with none left the service looks as one without an image search does.
   // (11/30 the only key's prepaid credit ran out and every picture of every call came back empty.)
   const braveKeys = (Array.isArray(braveKey) ? braveKey : String(braveKey ?? '').split(/[\s,]+/u)).map(key => String(key).trim()).filter((key, index, all) => key && all.indexOf(key) === index);
@@ -309,8 +309,11 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     };
     begin.stop?.();
     let response = await braveRequest(ask, begin);
-    // Out of credit (402) or refused (401): that key is set aside and the same search asked with the next.
-    while ((response.status === 402 || response.status === 401) && used) {
+    // Out of credit (402) or refused (401, or 422 naming the token): that key is set aside and the
+    // same search asked with the next.
+    // (No await unless it is a 422: an extra turn here let a later search overtake a retried one.)
+    const tokenRefused = async response => /TOKEN/u.test(String((await response.json?.().catch(() => null))?.error?.code ?? ''));
+    while (used && (response.status === 402 || response.status === 401 || (response.status === 422 && await tokenRefused(response)))) {
       braveSpent.set(used, now());
       // The next key may be on a slower plan: queue until its first answer states its rate.
       bravePerSecond = 1;

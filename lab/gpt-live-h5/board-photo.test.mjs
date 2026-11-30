@@ -550,3 +550,20 @@ test('with every image-search key out of credit, the pages V searches are used a
   assert.equal(asked.length, 2, 'spent keys are not asked again');
   assert.equal(finder.settled('戊 不存在'), false, 'out of credit is "not just now", never "no such picture"');
 });
+
+test('a key the image search does not know (422 SUBSCRIPTION_TOKEN_INVALID) is set aside too; another 422 is not', async () => {
+  const asked = [];
+  const finder = createPhotoFinder({lookup, braveKey: 'typo-key,good-key', braveGapMs: 0, languages: [], wait: async () => {},
+    fetchImpl: async (url, init) => {
+      if (!url.startsWith('https://api.search.brave.com/')) return image(distinct());
+      const key = init.headers['x-subscription-token'];
+      asked.push(key);
+      if (key === 'typo-key') return {ok: false, status: 422, json: async () => ({error: {code: 'SUBSCRIPTION_TOKEN_INVALID'}})};
+      if (url.includes(encodeURIComponent('坏'))) return {ok: false, status: 422, json: async () => ({error: {code: 'VALIDATION'}})};
+      return json({results: [{title: new URL(url).searchParams.get('q'), thumbnail: {src: 'https://imgs.search.brave.com/' + asked.length}}]});
+    }});
+  assert.ok(await finder.find('己'));
+  assert.deepEqual(asked, ['typo-key', 'good-key']);
+  assert.equal(await finder.find('坏'), null);
+  assert.equal(asked.slice(2).every(key => key === 'good-key'), true, 'a 422 about the query does not set the good key aside');
+});
