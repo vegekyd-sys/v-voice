@@ -7,6 +7,7 @@ function FlipIcon() {
 
 export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const video = useRef(null), latest = useRef(null), nextDevice = useRef(null);
+  const lastFrameRequest = useRef(0);
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
   close.current = onClose;
   const [lens,setLens] = useState({facing:'environment',deviceId:''});
@@ -79,18 +80,25 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const frame = () => nativePreview ? latest.current : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight);
   useEffect(() => {
     if (!sharing || !ready) return;
-    let stopped = false, timer;
+    let stopped = false, timer, missed = false;
     const send = async () => {
       try {
         const jpeg = await frame();
         if (stopped) return;
-        if (!jpeg || !await onFrame(jpeg,owner)) throw Error();
+        lastFrameRequest.current = performance.now();
+        if (!jpeg) throw Error();
+        const accepted = await onFrame(jpeg,owner);
+        if (stopped) return;
+        // Switching lenses may coincide with the last frame from the former
+        // lens or a board photo. Give the next video slot one chance.
+        if (!accepted && missed) throw Error();
+        missed = !accepted;
         if (!stopped) timer = setTimeout(send,500);
       } catch {
         if (!stopped) { setSharing(false); setError('画面发送中断，请重试'); }
       }
     };
-    void send();
+    timer = setTimeout(send,Math.max(0,550 - (performance.now() - lastFrameRequest.current)));
     return () => { stopped = true; clearTimeout(timer); };
   }, [sharing,ready,owner,onFrame,lens]);
   async function capture() {
