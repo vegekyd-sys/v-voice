@@ -33,7 +33,7 @@ const EXPLAINS=/讲解|解释|讲讲|讲一讲|讲一下|讲一遍|科普|(?:说
 /** Whether the caller's own words ask for an explanation and for nothing to be made or sent. */
 export const asksForLesson=text=>typeof text==='string'&&EXPLAINS.test(text)&&!MAKES.test(text);
 // What a lesson must look up first: today's world, or the caller's own world.
-const FRESH=/今天|昨天|最新|最近|新闻|刚刚|刚发布|今年|本周|这周|上周|这个月|现在的|目前|发布的|股价|多少钱|价格|\b20(?:2[5-9]|3\d)\b|\btoday\b|\blatest\b|\bnews\b/iu,OWN=/我们的|我们公司|咱们|我的|你自己|夜班|项目进展|记忆里|之前(?:说|聊|定)/u;
+const FRESH=/实际搜索|搜一下|搜索一下|查一下.{0,15}官网|官网.{0,20}(?:编号|资料|来源)|今天|昨天|最新|最近|新闻|刚刚|刚发布|今年|本周|这周|上周|这个月|现在的|目前|发布的|股价|多少钱|价格|\b20(?:2[5-9]|3\d)\b|\btoday\b|\blatest\b|\bnews\b/iu,OWN=/我们的|我们公司|咱们|我的|你自己|夜班|项目进展|记忆里|之前(?:说|聊|定)/u;
 export const lessonResearch=text=>typeof text!=='string'?null:OWN.test(text)?'memory_search':FRESH.test(text)?'web_search':null;
 // Only negotiated native location calls see this extended task schema.
 const delegateTool=TOOLS.find(t=>t.name==='delegate_to_v');

@@ -330,7 +330,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.lost=lostReason(s.closeWhy);
     if(s.lost){lostCalls.add(id);while(lostCalls.size>64)lostCalls.delete(lostCalls.values().next().value);}
     if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
-      const bridge=s.bridge;lostTails.set(s.sessionKey,{at:Date.now(),model:s.model,words:()=>bridge.lastWords()});
+      const bridge=s.bridge;lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords()});
       while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
     }
     if(s.closePromise)return s.closePromise;
@@ -623,7 +623,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(resumed){
       audit({type:'call.resumed',voiceSessionId:s.id,...resumed});
       const tail=lostTails.get(sessionKey);lostTails.delete(sessionKey);
-      if(tail&&Date.now()-tail.at<LOST_TAIL_MS&&tail.model===model)s.resume=tail.words();
+      if(tail&&Date.now()-tail.at<LOST_TAIL_MS&&tail.model===model&&
+        (!modelTraits(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall))s.resume=tail.words();
     }
     // Receivers choose microphone routing explicitly; conversation policy is shared.
     const providerTurns=modelTraits(model).providerTurnEvents===true;
@@ -1190,7 +1191,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const generation=wrap?null:s.providerGeneration=(s.providerGeneration??0)+1;
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
-      if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice},{createWebSocket,apiKey:apiKeys.seedrealtime});
+      if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.

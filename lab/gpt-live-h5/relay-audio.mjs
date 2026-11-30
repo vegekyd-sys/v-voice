@@ -371,7 +371,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(value.type==='error'){reject(Error(value.message));onError(Error(value.message));}
       onEvent(value);
     }catch(error){reject(error);onError(error);}};
-    socket.onerror=()=>{const error=Error('实时语音连接失败');reject(error);onError(error);};
+    socket.onerror=()=>{const error=Object.assign(Error('实时语音连接失败'),{code:'RELAY_TRANSPORT'});reject(error);onError(error);};
     // (How it closed goes with the report: a call cut off is dialled again, and the next call's record says what the page saw.)
     socket.onclose=event=>{reject(Error('实时语音连接已关闭'));if(!closed)onClosed({code:Number.isInteger(event?.code)?event.code:null,clean:event?.wasClean===true,quietMs:lastReceiveAt==null?null:Math.round(performance.now()-lastReceiveAt),
       // (`quietMs` counts from V's last sound; this from the last line of anything, the service's keepalive included.)

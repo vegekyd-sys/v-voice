@@ -58,7 +58,7 @@ export const ASSET_SCRIPT_NOTES = `
  * that. Call of 11/21: the script for such a request added a drawn picture of the two together,
  * which the caller had not asked for and which is paid for.
  */
-export const asksOnlyToFind = text => { const said = String(text ?? ''); return /找|搜|查|来几张|看看有没有|有没有|看(?:一?下|看|一看)|给我看|看几张/u.test(said) && /图|照片|相片|海报|壁纸|截图/u.test(said) && !/画|生成|做一|做个|做张|设计|创作|合成|同框|讲|介绍|解释|为什么|怎么/u.test(said); };
+export const asksOnlyToFind = text => { const said = String(text ?? ''); return /找|搜|查|来几张|看看有没有|有没有|看(?:一?下|看|一看)|给我看|看几张/u.test(said) && /图(?!鉴|书|灵)|照片|相片|海报|壁纸|截图|[张幅][^，。！？]{0,12}图鉴/u.test(said) && !/画|生成|做一|做个|做张|设计|创作|合成|同框|讲|介绍|解释|为什么|怎么/u.test(said); };
 
 /** What a photograph on the board is called there: its caption, or the words of the item it stands beside. */
 export function pictureName(pages, query) {

@@ -809,11 +809,12 @@ async function microphoneGranted() {
 let redials = 0;
 async function redialLostCall(active, failure, closed = {}) {
   const heldMs = active.readyAt == null ? 0 : Math.round(performance.now() - active.readyAt);
-  if (active.provider !== 'gpt-live-11' || heldMs < 3000 || view.get().confirmation) return stopCall({failure});
+  const recoverSeed = active.provider === 'seedrealtime' && (closed.clean !== true || [1006,1011,1012,1013].includes(closed.code)) && !active.remoteEnding;
+  if ((!recoverSeed && active.provider !== 'gpt-live-11') || heldMs < 3000 || view.get().confirmation) return stopCall({failure});
   if (heldMs > 30000) redials = 0;
   if (redials >= 2) return stopCall({failure});
   redials++;
-  const lost = {code: closed.code ?? null, clean: closed.clean === true, quietMs: closed.quietMs ?? null, silentMs: closed.silentMs ?? null, heldMs, online: navigator.onLine !== false, hidden: document.hidden === true, net: String(navigator.connection?.effectiveType ?? '').slice(0, 12)};
+  const lost = {...(recoverSeed ? {previousCall:active.voiceSessionId} : {}),code: closed.code ?? null, clean: closed.clean === true, quietMs: closed.quietMs ?? null, silentMs: closed.silentMs ?? null, heldMs, online: navigator.onLine !== false, hidden: document.hidden === true, net: String(navigator.connection?.effectiveType ?? '').slice(0, 12)};
   // The audio context is kept: one made without a tap may never start on a phone.
   const context = active.context; active.context = null;
   // The lost call is not closed from here: the service saw its socket go, and an explicit close is a hang-up
@@ -1020,7 +1021,12 @@ async function startCall(options = {}) {
         startCapture:active.capture?.startCapture,
         subscribePcm:active.capture?.subscribePcm,bufferedOutput:Boolean(tvHost&&hasTvArrayCapture()),
         onAudioLevel:tvHost?value=>{if(call===active)tvHost.observeAudio(value);}:undefined,
-        onError:error=>{if(call===active)void stopCall({failure:error});},
+        onError:error=>{
+          // WebSocket reports an error before close. Keep the call and audio
+          // context alive until close can distinguish a hangup from link loss.
+          if(active.provider==='seedrealtime' && active.readyAt!=null && error.code==='RELAY_TRANSPORT')return;
+          if(call===active)void stopCall({failure:error});
+        },
         onClosed:closed=>{if(call!==active)return;if(active.remoteEnding)void stopCall();else void redialLostCall(active,Object.assign(Error("连接已中断，请重新呼叫"),{code:"RELAY_CLOSED"}),closed);},
         onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{

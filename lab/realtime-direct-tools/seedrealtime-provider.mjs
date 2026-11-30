@@ -21,6 +21,7 @@ const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
 export class SeedRealtimeBridge {
   constructor(request, {createWebSocket, apiKey}) {
     this.request = request;
+    this.dialogId = request.previousDialog;
     this.createWebSocket = createWebSocket;
     this.apiKey = apiKey;
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
@@ -335,6 +336,7 @@ export class SeedRealtimeBridge {
   }
   triggerGreeting() { this.send({type:'speech_text_buffer.commit',text:this.request.greetingText ?? '你好，我是 V。'}); }
   sendUserMessage(text) { this.send({type:'conversation.item.create',items:[{id:randomUUID(),type:'message',role:'user',content:[{type:'input_text',text}]}]}); }
+  lastWords() { return {dialogId:this.dialogId}; }
   close() {
     if (this.closed) return;
     if (this.ready) this.send({type:'session.close'});
