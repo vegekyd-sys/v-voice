@@ -2620,3 +2620,27 @@ test('both Doubao transports offer the same tools and schemas to the same identi
     assert.deepEqual(catalog[1],catalog[0]);
   }
 });
+
+test('Seed visual creation holds the original tool call through rendering and presentation',async t=>{
+  let finish, executions=0;
+  const rendering=new Promise(resolve=>{finish=resolve;});
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},
+    mediaCli:{forCall:async()=>({execute:async()=>{executions++;return rendering;}})}});
+  t.after(()=>{finish({});return f.service.dispose();});
+  const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
+  assert(tools.some(tool=>tool.name==='create_visual'));
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'art',transcript:'画一个桌面机器人'});
+  f.event({type:'response.function_call_arguments.done',question_id:'art',items:[
+    {call_id:'render',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'桌面机器人，有两排灯'})}
+  ]});
+  assert(await until(()=>executions===1));
+  const receipts=()=>f.upstream.sent.flatMap(e=>e.items??[]).filter(item=>item.call_id==='render');
+  await delay(1150);
+  assert.equal(receipts().length,0);
+  finish({isError:false,media:{kind:'image',url:'https://cdn.test/robot.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
+  assert(await until(()=>receipts().length===1));
+  const result=JSON.parse(receipts()[0].content[0].text);
+  assert.equal(result.presentation.shown,true);
+  assert.equal(result.media.url,'https://cdn.test/robot.png');
+  assert.equal(executions,1);
+});
