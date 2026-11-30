@@ -6,6 +6,7 @@ import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
 import {createDirectVoiceService,directInstructions} from './session.mjs';
+import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
 import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
@@ -2533,6 +2534,16 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
   assert(f.client.sent.some(e=>e.type==='audio.done'&&e.responseId==='next'));
   await f.service.close(f.reservation.voiceSessionId);
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),false);
+});
+
+test('hanging up during a SeedRealtime handshake settles the pending call',async ()=>{
+  const socket=new EventEmitter();
+  socket.close=()=>socket.emit('close',1000);
+  const bridge=new SeedRealtimeBridge({},{createWebSocket:async()=>socket});
+  const pending=bridge.connect();
+  await delay(0);
+  bridge.close();
+  await assert.rejects(pending,/通话已结束/);
 });
 
 test('SeedRealtime resumes the original dialog on a transient network failure',async t=>{

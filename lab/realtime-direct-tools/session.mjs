@@ -622,9 +622,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // the call that was lost in this conversation a moment ago (if there is one) is what V takes up again.
     if(resumed){
       audit({type:'call.resumed',voiceSessionId:s.id,...resumed});
-      const tail=lostTails.get(sessionKey);lostTails.delete(sessionKey);
+      const tail=lostTails.get(sessionKey);
       if(tail&&Date.now()-tail.at<LOST_TAIL_MS&&tail.model===model&&
-        (!modelTraits(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall))s.resume=tail.words();
+        (!modelTraits(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall)){
+        lostTails.delete(sessionKey);
+        s.resume=tail.words();
+      }
     }
     // Receivers choose microphone routing explicitly; conversation policy is shared.
     const providerTurns=modelTraits(model).providerTurnEvents===true;

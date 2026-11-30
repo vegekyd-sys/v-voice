@@ -44,10 +44,15 @@ export class SeedRealtimeBridge {
     this.socket = socket;
     await new Promise((resolve,reject) => {
       const timeout = setTimeout(() => fail('实时音视频连接超时'), 12000);
+      this.abortConnect = () => {
+        clearTimeout(timeout);
+        reject(new Error('通话已结束'));
+      };
       let failed = false;
       const fail = (message, detail = {category:'network',recoverable:true}) => {
         if (failed || this.closed || socket !== this.socket) return;
         failed = true;
+        this.abortConnect = null;
         clearTimeout(timeout);
         this.request.onDiagnostic?.({stage:'upstream-error',category:detail.category,upstreamCode:detail.upstreamCode});
         if (this.ready && detail.recoverable && !this.recoveryAttempted && this.dialogId) {
@@ -85,6 +90,7 @@ export class SeedRealtimeBridge {
         }
         if (event.type === 'session.created' && !this.ready) {
           clearTimeout(timeout);
+          this.abortConnect = null;
           this.ready = true;
           this.dialogId = event.session?.id || this.dialogId;
           this.clock = setInterval(() => this.tick(), 20);
@@ -341,6 +347,8 @@ export class SeedRealtimeBridge {
     if (this.closed) return;
     if (this.ready) this.send({type:'session.close'});
     this.closed = true;
+    this.abortConnect?.();
+    this.abortConnect = null;
     this.ready = false;
     clearInterval(this.clock);
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
