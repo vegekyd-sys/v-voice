@@ -319,6 +319,19 @@ import VVoiceCore
             let image = try await web.takeSnapshot(configuration:nil)
             try image.pngData()?.write(to:FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("board.png"))
         }
+        try await fixture("event", ["event":["type":"transcript","role":"user","text":"刚才那张图呢？","final":true]])
+        try await until {
+            host.update(H5Snapshot.make(call,visible:true),foreground:true)
+            return (try? await web.evaluateJavaScript("Boolean(document.querySelector('.conversation-toggle, .board-now'))") as? Bool) == true
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('.conversation-toggle, .board-now').click()")
+        try await until {
+            (try? await web.evaluateJavaScript("Boolean(document.querySelector('.conversation-photos img')?.naturalWidth)") as? Bool) == true
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('.conversation-photos [role=button]').click()")
+        try await until {
+            (try? await web.evaluateJavaScript("Boolean(document.querySelector('.board-viewer img')?.naturalWidth)") as? Bool) == true
+        }
         let state = try await stats()
         XCTAssertGreaterThan((state["boardRequests"] as? [[String: Any]])?.count ?? 0, 0)
         XCTAssertEqual(state["boardImages"] as? [String], ["fixture-print"])

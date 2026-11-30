@@ -2440,6 +2440,10 @@ test('SeedRealtime holds a single snapshot across the question, then a live fram
   assert.equal(f.service.sendImage(id,photo,{still:true}),true);
   for(let i=0;i<100 && frames().length<2;i++)await delay(10);
   assert.deepEqual(frames().map(e=>e.image),[photo,photo].map(v=>v.toString('base64')));
+  const selected=Buffer.from('next picture');
+  assert.equal(f.service.sendImage(id,selected,{still:true}),true);
+  for(let i=0;i<100 && frames().at(-1).image!==selected.toString('base64');i++)await delay(10);
+  assert.equal(frames().at(-1).image,selected.toString('base64'));
   // The first live frame can arrive inside the half-second rate limit.
   f.service.sendImage(id,live);
   await delay(550);

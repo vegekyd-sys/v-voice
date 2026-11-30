@@ -656,7 +656,13 @@ function CallPage({view, actions, options}) {
   // Only the picture brought into focus goes to the model, never every
   // thumbnail that happened to finish downloading.
   const focusedPhoto = scene?.blocks.length === 1 && scene.blocks[0].t === 'photo' ? scene.blocks[0].query : null;
-  useEffect(() => { if (focusedPhoto) return viewPhoto(focusedPhoto); }, [focusedPhoto,viewPhoto]);
+  const lastBoardFocus = useRef(null);
+  useEffect(() => {
+    if (!owner || !focusedPhoto) { lastBoardFocus.current = null; return; }
+    if (lastBoardFocus.current?.owner === owner && lastBoardFocus.current.query === focusedPhoto) return;
+    lastBoardFocus.current = {owner,query:focusedPhoto};
+    return viewPhoto(focusedPhoto);
+  }, [owner,focusedPhoto,viewPhoto]);
   useEffect(() => { if (state.improv?.id) setBoardHidden(null); }, [state.improv?.id, state.improv?.focus]);
   // What V is saying in answer to the caller's latest words: shown on a page that has nothing on it yet.
   const replyRows = [...state.transcript.history, ...state.transcript.current].filter(row => !row.document && row.text?.trim()).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));

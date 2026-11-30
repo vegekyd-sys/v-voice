@@ -99,9 +99,11 @@ export class SeedRealtimeBridge {
   }
   sendImage(jpeg, {still = false} = {}) {
     const now = performance.now();
-    this.still = null;
-    if (!this.ready || this.socket.bufferedAmount > 256*1024 || now-this.lastImageAt < 500) return false;
-    if (still) this.still = {jpeg,until:now+10000};
+    if (!this.ready) return false;
+    // Keep the newest selection for the next video tick even if the previous
+    // picture has just been sent. Live video supplies its own next frame.
+    this.still = still ? {jpeg,until:now+10000} : null;
+    if (this.socket.bufferedAmount > 256*1024 || now-this.lastImageAt < 500) return still;
     return this.appendImage(jpeg,now);
   }
   appendImage(jpeg,now) {
