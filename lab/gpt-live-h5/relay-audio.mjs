@@ -408,6 +408,8 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     else {
       const url=URL.createObjectURL(new Blob([relayWorkletSource()],{type:'text/javascript'}));
       try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
+      // Buffer the greeting until the microphone filter can see its very first rendered frame.
+      await phoneEcho?.initialized;
       if(closed)return;
       speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:typeof renderReference==='function'}});
     }

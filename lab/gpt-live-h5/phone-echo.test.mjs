@@ -57,3 +57,35 @@ test('mobile Safari Seed microphone attenuates delayed playback and preserves ov
   assert(reduction > 15);
   assert(correlation > .75);
 });
+
+test('phone playback waits for echo startup and a failed worker releases queued speech in order', async t => {
+  let worker;
+  class FakeWorker {
+    constructor() { worker = this; }
+    postMessage() {}
+    terminate() {}
+  }
+  const saved = globalThis.Worker;
+  globalThis.Worker = FakeWorker;
+  t.after(() => { if (saved) globalThis.Worker = saved; else delete globalThis.Worker; });
+  const {openPhoneEcho} = await import('./phone-echo.mjs');
+  const frames = [], echo = openPhoneEcho(value => frames.push(value));
+  let started = false;
+  echo.initialized.then(() => { started = true; });
+  await Promise.resolve();
+  assert.equal(started,false);
+  worker.onmessage({data:{type:'ready'}});
+  await echo.initialized;
+  assert.equal(started,true);
+  const first = new ArrayBuffer(960), second = new ArrayBuffer(960);
+  echo.capture(first);
+  echo.capture(second);
+  assert.equal(frames.length,0);
+  worker.onerror();
+  assert.deepEqual(frames,[first,second]);
+  echo.close();
+  const failed = openPhoneEcho(() => {});
+  worker.onerror();
+  await failed.initialized;
+  failed.close();
+});

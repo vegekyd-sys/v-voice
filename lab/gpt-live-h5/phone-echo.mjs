@@ -8,10 +8,13 @@ export function iphoneBrowserEcho(provider, navigator) {
 export function openPhoneEcho(onCapture) {
   const worker = new Worker(new URL('./phone-echo-worker.js', import.meta.url));
   const pending = new Map();
+  let settle;
+  const initialized = new Promise(resolve => { settle = resolve; });
   let ready = false, closed = false, sequence = 0;
   const timer = setTimeout(fallback, 3000);
   function close() {
     closed = true;
+    settle();
     clearTimeout(timer);
     worker.terminate();
     pending.clear();
@@ -25,11 +28,12 @@ export function openPhoneEcho(onCapture) {
   worker.onerror = fallback;
   worker.onmessage = ({data}) => {
     if (closed) return;
-    if (data.type === 'ready') { clearTimeout(timer); ready = true; return; }
+    if (data.type === 'ready') { clearTimeout(timer); ready = true; settle(); return; }
     if (data.type !== 'capture' || !pending.delete(data.sequence)) { fallback(); return; }
     onCapture(data.buffer);
   };
   return {
+    initialized,
     render(buffer, sampleRate) {
       if (ready && !closed) worker.postMessage({type:'render', buffer, sampleRate}, [buffer]);
     },
