@@ -2391,7 +2391,7 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .camera-slot:not([hidden]) { grid-column:1; grid-row:1 / 4; margin:0; }
 }
 @media(max-width:700px) {
-  .call-page[data-camera="true"] .board-now { padding-top:8px; }
+  .call-page[data-camera="true"] .board-now { padding:8px 22px; min-height:44px; margin-bottom:var(--controls-height,76px); }
   .call-page[data-camera="true"] .conversation:empty { min-height:calc(var(--controls-height,76px) + 12px); }
   .call-page[data-camera="true"][data-history="true"] .camera-slot { flex:0 1 30%; min-height:96px; }
   .call-page[data-camera="true"][data-history="true"] .conversation { flex:1 1 0; max-height:none; }
