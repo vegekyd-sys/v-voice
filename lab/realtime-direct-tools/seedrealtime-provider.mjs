@@ -182,7 +182,8 @@ export class SeedRealtimeBridge {
       r.onResponseDone?.({status:'cancelled',responseId:retiredResponseId});
       return;
     }
-    if (e.type.startsWith('response.') && e.type !== 'response.function_call_arguments.done' && id && (this.retired.has(id) || (this.audioResponseId && id !== this.audioResponseId))) return;
+    if (e.type.startsWith('response.') && id && this.retired.has(id)) return;
+    if (e.type.startsWith('response.') && e.type !== 'response.function_call_arguments.done' && id && this.audioResponseId && id !== this.audioResponseId) return;
     const meta = {responseId:this.audioResponseId};
     const text = e.text || e.transcript || e.delta || e.content;
     const inputItem = e.item_id ?? e.question_id;
@@ -285,8 +286,9 @@ export class SeedRealtimeBridge {
   speakProgress(text,{caption=false,source='V-backend-summary'}={}) {
     if (!text || !this.ready) return;
     if (caption) this.speechCaption = {text,source};
-    this.send({type:'speech_text_buffer.replacement.append',text});
-    this.send({type:'speech_text_buffer.replacement.commit'});
+    // A completed tool has no open generation to replace. Start a standalone
+    // spoken turn, just as for the live provider's greeting.
+    this.send({type:'speech_text_buffer.commit',text});
   }
   updateTerminalContext(next,previous) {
     this.request.instructions = this.request.instructions.replace(previous,next);

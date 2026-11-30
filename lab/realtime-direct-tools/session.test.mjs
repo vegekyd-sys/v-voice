@@ -2543,3 +2543,18 @@ test('SeedRealtime resumes the original dialog on a transient network failure',a
   assert(f.client.sent.some(e=>e.type==='provider.recovered'));
   assert(f.peers.some(ws=>ws.sent.some(e=>e.type==='session.create' && e.session.id==='fixture-dialog')));
 });
+
+test('SeedRealtime offers the shared lesson and delivers the script as a single spoken result',async t=>{
+  const script={say:'小火龙用火，杰尼龟用水。'};
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson:{available:true,audience:'all',prepare:async()=>script}});
+  t.after(()=>f.service.dispose());
+  const creation=f.upstream.sent.find(e=>e.type==='session.create');
+  assert(creation.session.tools.some(tool=>tool.name==='explain_on_board'));
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'宝可梦的属性'})}]});
+  for(let i=0;i<100&&!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script.say);i++)await delay(10);
+  assert.equal(f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&e.text===script.say).length,1);
+  assert(!f.client.sent.some(e=>e.type==='transcript'&&e.text===script.say));
+  f.event({type:'response.created',question_id:'narration'});
+  f.event({type:'response.output_audio.delta',delta:Buffer.alloc(640).toString('base64')});
+  assert.equal(f.client.sent.filter(e=>e.type==='transcript'&&e.text===script.say).length,1);
+});

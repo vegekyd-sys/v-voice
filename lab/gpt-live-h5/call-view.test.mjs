@@ -141,5 +141,5 @@ test('the voice shown and chosen is the selected model\'s own; a model without a
   // GPT Live One has one voice, and Grok keeps its own trial picker: nothing for Settings to list.
   for (const model of ['gpt-live', 'grok', null]) { view.set({model}); assert.deepEqual(voiceChoice(view.get()), {model, voices: [], current: null}); }
   assert.deepEqual(voiceChoice(createCallView().get()), {model: 'seeduplex', voices: [], current: null});
-  assert.deepEqual(Object.values(VOICE_SLOTS).map(slot => slot.storage), ['v.doubao.voice', 'v.gptLive11.voice']);
+  assert.deepEqual(Object.values(VOICE_SLOTS).map(slot => slot.storage), ['v.seedRealtime.voice', 'v.doubao.voice', 'v.gptLive11.voice']);
 });
