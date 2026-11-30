@@ -2,10 +2,10 @@
   "sources": {
     "index.html": "ec12729a0da0ef472fc977e37bb75c413eb66bbcde725b1aa47a5fdf7f450105",
     "styles.css": "61db30b7939974853fd1faaa77f6c389f1e1855bd2b3f6575104475efd646512",
-    "ui/call-ui.jsx": "f70cc1455673a74de23bcabee7e6ce99702e7203f63ed460dd1dfdd8d697ae0d",
+    "ui/call-ui.jsx": "1764e5b563e3ae34fe823a41cef0d810677ffd7f5ae8b111519df56611a25ae4",
     "ui/camera.jsx": "4e201e2cd9c560f7b0bb814ee03a083c84d2c7dcee918bc647936faed37e734f",
     "camera-photo.mjs": "0a57c53dc59b3abefc40139855456ed01b6f2f0ea27939dfc78d67dbb3b59f3f",
-    "ui-bundle.mjs": "2fa6ee00392abe6e828c5cecac1af85bf56f4f4e01f090f23ac4f493dffbd78b",
+    "ui-bundle.mjs": "6e39e6b388066c496981b21a29ee4056e57a1366cae186adcf887a73caab6edc",
     "app-handoff.mjs": "31705d0424c9043e64844ac047ef090fe4582f475b74d78e4b5dec04ebca3465",
     "call-view.mjs": "d2f60870fe56c3a4e677e18d700f92bd4191d61b676d7153b51f69042b386aab",
     "content-view.mjs": "b0b3fd358d3c3343b6f9bd7d78a5c3d08d7d3c4b934679142037435b4493b415",
@@ -132,11 +132,11 @@
     "assets/v-voice-apple-touch.png": "643f67cd7d67bb2563f79ec2938d01e869cd2634bd9f78e7597f98afe525763c",
     "ios/H5/native-h5.mjs": "e7c700f3bd7b450058a6806e4788ef390d5e86f8fea68b765d1be75c67c10574"
   },
-  "build": "f42d92e40526",
+  "build": "c0adc6373391",
   "updated": "2026-11-30",
   "outputs": {
     "index.html": "4d285f4bfc68bc892dca9da55bd577371731895b0f22ef99fa9e8cd21b73dd5b",
-    "native-h5.js": "6b12ef3dc7639cfebc34ef91d80e55b16a211afa73d000879133f62f145c981b",
+    "native-h5.js": "b188bfa9801739bb1fbe423bef4edf331ef2e1efa50db97a0dce635bec739639",
     "comparison.html": "7beb6c5d3e5933b5c020ddf23e200679318faa98568904f927d0553ea3d33076",
     "styles.css": "61db30b7939974853fd1faaa77f6c389f1e1855bd2b3f6575104475efd646512",
     "comparison.css": "ae9fbcffb322e32737e2ce0ed830c1b86f9f27406b4ce8b686dc8cac9f36ba16",

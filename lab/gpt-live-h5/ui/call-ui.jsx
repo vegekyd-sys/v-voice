@@ -179,7 +179,8 @@ function Controls({state, actions, onHeight}) {
   async function addPhoto(file, ask = false) {
     if (!file || pendingPhoto.current || !input.current) return;
     const field = input.current, draft = open ? field.value : '';
-    const upload = actions.uploadReference(file, ask ? draft.trim() || '这是什么？' : undefined);
+    const defaultQuestion = directVision ? '请看我刚拍的这张照片，告诉我画面里有什么。' : '这是什么？';
+    const upload = actions.uploadReference(file, ask ? draft.trim() || defaultQuestion : undefined);
     pendingPhoto.current = {upload, ask};
     setAdding(ask ? 'camera' : 'gallery');
     try {
