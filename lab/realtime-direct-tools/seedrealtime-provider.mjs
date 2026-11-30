@@ -1,4 +1,4 @@
-import {MEDIA_CLI_START_NOTICE,SEED_VISUAL_TOOL,seedVisualExecution} from './media-cli-policy.mjs';
+import {SEED_VISUAL_TOOL,seedVisualExecution} from './media-cli-policy.mjs';
 import {randomUUID} from 'node:crypto';
 import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 
@@ -17,8 +17,7 @@ export function seedRealtimeVoice(voice = SEED_REALTIME_VOICE) {
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
 
-const visualStartNotice = '用户明确要求用文字描述画图或生成短视频时，下一步直接调用 create_visual。你可以在提交工具的同一轮简短接话。修改已有素材或引用真实图片时使用 exec。按原请求跟进同一次创作；不能因追问或插话再次提交。只在收到成品和展示回执后报告结果。';
-const researchInstructions = '用户一次要求多步时逐项完成。记忆里的对象用作查网页的依据，网页里的事实用作下一步输入。用户要根据资料作图或做短视频，收到资料后立即调用 create_visual。单纯问事实就直接答。';
+const researchInstructions = '用户一次要求多步时逐项完成：记忆里的对象用作查网页的依据，网页里的事实用作下一步输入。用户要根据资料作图或做短视频，收到资料后立即调用 create_visual；文字描述创作首选这个工具，CLI 留给修改已有素材或引用图片的任务。只要需求和资料齐了，不必再问一次。单纯问事实就直接答，不生成作品。已提交的任务不重复。';
 
 // The audio/video service owns turn-taking. Transcription is presentation only.
 // A canceled response retires queued audio even if a late packet follows it.
@@ -114,18 +113,17 @@ export class SeedRealtimeBridge {
           resolve();
         } else if (this.ready) this.receive(event);
       });
-      const adapt = text => this.visualTool ? text.replaceAll(MEDIA_CLI_START_NOTICE,visualStartNotice) : text;
-      const instructions = [adapt(this.request.instructions ?? ''),'日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。'];
+      const instructions = [this.request.instructions ?? '','日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。'];
       const tools = [...(this.request.tools ?? [])];
       if (this.visualTool) {
-        instructions.push(researchInstructions,visualStartNotice);
+        instructions.push(researchInstructions);
         tools.push(SEED_VISUAL_TOOL);
       }
       socket.once('open', () => this.send({
         type:'session.create',
         session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:instructions.join('\n'),
           audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:this.request.voice ?? SEED_REALTIME_VOICE}},
-          tools:tools.map(({name,description,parameters}) => ({type:'function',name,description:adapt(description ?? ''),parameters}))},
+          tools:tools.map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
         extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:false}}
       }));
     });
