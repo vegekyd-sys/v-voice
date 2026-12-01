@@ -279,5 +279,8 @@ test('structured visual calls preserve a single literal prompt and use validated
   const clip = createVisualExecution({kind:'video',prompt:'V 在轨道边挥手',images:['v','p1']}).command;
   assert.match(clip,/--image 'v' --image 'p1' --script '以 <<<media_1>>>、<<<media_2>>> 为参考：V 在轨道边挥手'$/u);
   assert.match(createVisualExecution({kind:'video',prompt:'让 <<<media_1>>> 挥手',images:['v']}).command,/--script '让 <<<media_1>>> 挥手'$/u);
-  for (const images of [['a','b','c','d','e'],[''],['x\n'],'v',[1]]) assert.throws(()=>createVisualExecution({kind:'image',prompt:'x',images}),/images/u);
+  // A list sent as JSON text, or one name as text, is the same list.
+  for (const images of ['["v","p1"]','v，p1','v, p1']) assert.match(createVisualExecution({kind:'image',prompt:'x',images}).command,/--image 'v' --ref 'p1' 'x'$/u);
+  assert.match(createVisualExecution({kind:'image',prompt:'x',images:'v'}).command,/--image 'v' 'x'$/u);
+  for (const images of [['a','b','c','d','e'],[''],['x\n'],'[1]',[1],{}]) assert.throws(()=>createVisualExecution({kind:'image',prompt:'x',images}),/images/u);
 });

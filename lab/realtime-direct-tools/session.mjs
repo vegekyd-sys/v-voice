@@ -800,7 +800,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(missing){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'missing-material'});throw Error(`本地校验未提交、未扣费：用户说的「${missing}」不在你手上（屏幕素材和常驻素材里都没有）。不要凭文字硬画一个，也不要拿别的图顶替：用 delegate_to_v 把用户的原话完整交给后台，它能取到这样东西；并告诉用户这件事交给后台了，要多等一会儿。如果用户其实指的是屏幕上的某张图，对着名字重写命令。`);}
         }
         const shelved=shelfFor(s)&&!mediaStatusQuestion(requestToken.text)?assets.begin(s.id,{command:args.command,turn:requestToken}):{command:args.command};
-        if(shelved.error)throw Error(shelved.error);
+        if(shelved.error){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'refused'});throw Error(shelved.error);}
         return s.localExecutions.start(async executionSignal=>{
           // A video's script is written over by a director before it is submitted (media-script.mjs): the
           // voice model writes one line of what was asked for, and a video made from that barely moves.
@@ -933,7 +933,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       let callError=null;
       if(call.name===CREATE_VISUAL_TOOL.name){
         try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(call.args),awaitMediaResult:true};}
-        catch(error){callError=error.message;}
+        catch(error){callError=error.message;
+          // Which argument had which shape (no values): what a model sends that is refused.
+          audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
       }
       const signature=JSON.stringify([call.name,call.args]),old=s.seen.get(call.callId);
       if(old){if(old!==signature)emit(s,{type:'error',message:'工具身份冲突'});return;}

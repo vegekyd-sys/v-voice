@@ -99,6 +99,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       // An upstream event type the adapter does not handle, or the tool whose arguments did not parse (names only).
       if(typeof event.eventType==='string'&&/^[a-z_.]{1,60}$/u.test(event.eventType))safe.eventType=event.eventType;
       if(typeof event.tool==='string'&&/^[a-z_]{1,40}$/u.test(event.tool))safe.tool=event.tool;
+      // Argument names and their JSON types only (e.g. "kind:string,images:string").
+      if(typeof event.argShape==='string'&&/^(?:[a-z_]{1,24}:(?:string|number|boolean|object|array|undefined),?){0,8}$/u.test(event.argShape))safe.argShape=event.argShape;
       for(const key of ['sessionAgeMs','attempt','stalledMs','arrivedMs','droppedMs','elapsedMs','rtpIn','rtpOut','pcmOut','peak','sources','lost','skippedMs','backlogMs','gapMs','filledMs','earlyMs','lateMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
@@ -126,6 +128,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
+    if(event.type==='tool.media-cli'&&['missing-material','refused'].includes(event.phase)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase});
     if(event.type==='tool.media-cli'&&['start','result'].includes(event.phase)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,...(event.phase==='result'?{ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null}:{})});
     // Task narration: which kind of line and the verified counts behind it. The
     // spoken words themselves are already the assistant transcript.

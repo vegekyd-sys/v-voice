@@ -62,7 +62,10 @@ export function createVisualExecution(args) {
       args.prompt.length>2400 || /[\u0000-\u001f]/u.test(args.prompt)) throw Error('请提供图片或短视频的画面描述。');
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
   // Pictures named by id or by the name they go by on the board; the board turns them into links (board-assets.mjs).
-  const images = args.images ?? [];
+  // Realtime models send a list as JSON text or a single name as often as a list.
+  let images = args.images ?? [];
+  if (typeof images === 'string') { try { images = JSON.parse(images); } catch { images = images.split(/[,，、]/u).map(name => name.trim()).filter(Boolean); } }
+  if (typeof images === 'string') images = [images];
   if (!Array.isArray(images) || images.length>4 || images.some(name=>typeof name!=='string' || !name.trim() || name.length>40 || /[\u0000-\u001f]/u.test(name))) throw Error('images 只写画面上图片的编号或名字，最多 4 张。');
   const image = args.kind==='image';
   let command;
