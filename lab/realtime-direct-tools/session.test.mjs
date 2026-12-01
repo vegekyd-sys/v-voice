@@ -2725,3 +2725,29 @@ test('a whole number sent as text is accepted by shared argument validation',asy
   assert(await until(()=>calls.length===1));
   assert.equal(calls[0],args.command);
 });
+
+test('SeedRealtime context stays V\'s own notes: no injected user turns, screen updates merged while busy',async()=>{
+  const {SeedRealtimeBridge}=await import('./seedrealtime-provider.mjs');
+  const sent=[];
+  const bridge=new SeedRealtimeBridge({instructions:'屏幕：无',inputSampleRate:16000},{createWebSocket:async()=>{throw Error('unused');},apiKey:'k'});
+  bridge.socket={readyState:1,bufferedAmount:0,send:raw=>sent.push(JSON.parse(raw)),close(){}};
+  bridge.ready=true;
+  const items=()=>sent.filter(e=>e.type==='conversation.item.create').flatMap(e=>e.items);
+  // A finished background task is spoken; only a longer written result is noted, as V.
+  bridge.adoptBackgroundTool('task','讲讲火山');
+  bridge.completeBackgroundTool('task',{result:'完整的一大段结果'},{spokenText:'简短结论'});
+  assert.deepEqual(items().map(i=>i.role),['assistant']);
+  assert(sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='简短结论'));
+  // Screen changes while V is answering: one note with the latest state, after the answer.
+  bridge.responseActive=true;
+  bridge.updateTerminalContext('屏幕：a1','屏幕：无',{notice:'屏幕素材通知'});
+  bridge.updateTerminalContext('屏幕：a1 a2','屏幕：a1',{notice:'屏幕素材通知'});
+  assert.equal(items().length,1);
+  bridge.responseActive=false;
+  await delay(1100);
+  assert.equal(items().length,2);
+  assert.equal(items()[1].role,'assistant');
+  assert.match(items()[1].content[0].text,/a1 a2/);
+  assert.equal(bridge.request.instructions,'屏幕：a1 a2');
+  bridge.close();
+});

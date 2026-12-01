@@ -381,16 +381,16 @@ export class SeedRealtimeBridge {
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
   completeBackgroundTool(callId,result,options={}) {
-    const question = this.backgroundTools.get(callId);
     if (!this.backgroundTools.delete(callId) || result?.cancelled) return;
-    const text = options.spokenText || result?.result || result?.text || result?.error;
-    if (typeof text !== 'string' || !text) return;
-    if (question) this.send({type:'conversation.item.create',items:[
-      {role:'user',content:[{type:'input_text',text:question}]},
-      {role:'assistant',content:[{type:'input_text',text}]}
-    ]});
-    if (options.speak) options.speak(text);
-    else this.speakProgress(text,{caption:true});
+    const spoken = options.spokenText || result?.result || result?.text || result?.error;
+    if (typeof spoken !== 'string' || !spoken) return;
+    // SeedRealtime keeps what it speaks in its own history. A user item here
+    // would be taken as a new question (it called the lesson tool again and its
+    // turn state stalled), so only a longer written result is added, as V's note.
+    const full = [result?.result, result?.text].find(value => typeof value === 'string' && value) ?? spoken;
+    if (full !== spoken) this.note('（刚才这件事的完整结果，屏幕上也有）' + full.slice(0,6000));
+    if (options.speak) options.speak(spoken);
+    else this.speakProgress(spoken,{caption:true});
   }
   speakProgress(text,{caption=false,source='V-backend-summary'}={}) {
     if (!text || !this.ready) return;
@@ -399,14 +399,29 @@ export class SeedRealtimeBridge {
     // spoken turn, just as for the live provider's greeting.
     this.send({type:'speech_text_buffer.commit',text});
   }
-  updateTerminalContext(next,previous,{notice='设备状态通知',reply='后续使用当前设备信息。'}={}) {
+  note(text) {
+    this.send({type:'conversation.item.create',items:[{role:'assistant',content:[{type:'input_text',text}]}]});
+  }
+  updateTerminalContext(next,previous,{notice='设备状态通知'}={}) {
     this.request.instructions = this.request.instructions.replace(previous,()=>next);
-    // A change on the board is silent context, not a new model configuration
-    // or a request to speak during the current answer.
-    this.send({type:'conversation.item.create',items:[
-      {role:'user',content:[{type:'input_text',text:notice+'（状态更新，无需回复）：'+next}]},
-      {role:'assistant',content:[{type:'input_text',text:reply}]}
-    ]});
+    // Silent context: V's own note, never a user turn. The screen changes many
+    // times during a lesson; only the latest state is sent, while the model is
+    // idle and at most every few seconds.
+    this.pendingContext = notice + '（当前状态）：' + next;
+    this.flushContext();
+  }
+  flushContext() {
+    if (!this.pendingContext || !this.ready || this.closed) return;
+    const now = performance.now();
+    if (this.responseActive || this.receivingSpeech || this.typed || [...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item)) ||
+        now - (this.contextAt ?? -Infinity) < 5000) {
+      this.contextTimer ??= setTimeout(() => { this.contextTimer = null; this.flushContext(); }, 1000);
+      return;
+    }
+    this.contextAt = now;
+    const text = this.pendingContext;
+    this.pendingContext = null;
+    this.note(text);
   }
   // The shared tool lifecycle can withdraw a premature claim of completion.
   // Microphone/VAD events never call this method on this provider.
@@ -433,6 +448,8 @@ export class SeedRealtimeBridge {
     this.pendingQuestions.clear();
     this.still = null;
     this.stall = null;
+    clearTimeout(this.contextTimer);
+    this.pendingContext = null;
     this.questionPhoto = null;
     this.typed?.finish(false);
     this.typed = null;
