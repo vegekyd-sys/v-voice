@@ -1,8 +1,26 @@
 # Changelog
 
+## 2026-12-01 — The owner's own devices are remembered (`voice-remember-device.20261201.1`)
+
+- The personal page removes the access token from its address as soon as it has been exchanged, and the cookie lasted seven days without renewal: a bookmark stopped working a week after the full link was opened, however often it was used. The owner's entry (only `tianyi`) now lasts a year and is renewed, same visitor, at most once a day while in use. An expired cookie is never renewed; rotating the entry's token ends every device. Guests, temporary grants and every other entry are unchanged.
+- A Feishu browser login lasts a year for the registered owner only (30 days for everyone else, as before, and still not extended by use). The long grant ends at once when the owner is taken off the private list; Gateway admission is still checked on every entry. Inside Feishu nothing is loosened: an ordinary login is still confirmed each time.
+- A saved address of a Feishu phone also needed the seven-day visit cookie, so it was refused after a week although the login was still good. The page's own status request now issues a new one to the registered owner, signed in and allowed that entry at that moment; a cookie that still works is kept, and no other caller, phone, API or site gets one.
+- A failed in-Feishu login is logged with the step it failed at (script, sdk-missing, sdk-error, request, timeout).
+
+## 2026-11-30 — Lesson boards draw real curves (`voice-board-curves.20261130.1`)
+
+- The lesson's `draw` canvas had one bent line, `wave` (a fixed sine between two points), so rainbows, orbits and every function graph came out as wavy lines or triangles. New shapes: `curve` (open centripetal Catmull-Rom through 3–8 points), `arc` / `sector` (centre, radius, degrees), `ellipse`, and `"dash":true` on any line.
+- New `axes` / `plot` / `dot`: a plot is a formula (`1.1^x`, parsed by a small recursive-descent parser in `board-plot.mjs`, never `eval`) or data points, on the axes before it; the y range is fitted and written by the service when omitted; curves break at asymptotes; a dot is a point in the graph's numbers with optional dashed guides to the axes. Other shapes still draw on the same canvas.
+- Curves, arcs and plots are traced by the pen when V reaches them; plots on one pair of axes change colour; labels near each other step apart. The lesson KIT (shared by Doubao and GPT Live 1.1) and the script writer's hints describe the new shapes.
+
+## 2026-11-30 — Lesson photos found or said to be wrong are replaced (`voice-board-photo-swap.20261130.1`)
+
+- A photo the checker finds is not the thing is replaced by the next search result (checked first), at most 3 times a photo and 12 a call; none right and it is taken down. Only checked photos are kept on disk (14 days, was 365), and a wrong one is remembered so the same name never picks it again; sites whose photos are often wrong rank lower.
+- When the caller says a photo is wrong, the board director swaps it (`{"op":"swap"}`, bounded to this call's photos and to the caller's own words); the page fetches the new one at once.
 ## 2026-11-30 — SeedRealtime 1.0 实时看图（Candidate）
 
 - 在个人候选入口可选豆包 SeedRealtime 1.0，通话时发照片或打开相机边看边聊，由模型决定何时打断。原有 SeedDuplex 可在同一入口选择。
+- `create_visual`、多步查询续接和整数参数容错移到共用能力层：SeedDuplex、SeedRealtime、Grok 拿到同一套创作工具和多步指引（`media-cli-policy.mjs`、`session.mjs`）。
 
 ## 2026-11-28 — 通话中拍照提问（voice-camera-question.20261128.1）
 

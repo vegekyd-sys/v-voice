@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-typed-images-20261128",
-  "version": "voice-typed-images.20261128.1",
-  "entryCommit": "ee2bc5369d82eeaaa1efe6b3ffafba92a56577a4",
-  "deviceEntryCommit": "ee2bc5369d82eeaaa1efe6b3ffafba92a56577a4",
-  "filesSha256": "967caa0562eb3e77a9357f03d01bac556cfd6296920684406e5aa123964205d4",
-  "registration": "voice-typed-images-20261128/release.json",
-  "previousEntryCommit": "0652c97bb35d2e9f2f5726a0e11a127d21c2a976",
+  "release": "voice-remember-device-20261201",
+  "version": "voice-remember-device.20261201.1",
+  "entryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
+  "deviceEntryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
+  "filesSha256": "4082c8df95ed368b68dc5a0938065477dd175c55707b32a52a4cf0783b3a71f2",
+  "registration": "voice-remember-device-20261201/release.json",
+  "previousEntryCommit": "151e5d68130926cde8a0cf2ffac7d535b3d0c6d1",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-11-28T04:11:39+08:00",
-  "runtimeDifference": "打字和发图两个模型都会回、讲解不再无故缺图、出图换回 GPT Image 2.6 Flare、GPT Live 1.1 能改刚画的图。"
+  "validatedAt": "2026-12-01T02:19:17+08:00",
+  "runtimeDifference": "本人设备和本人飞书浏览器登录记住一年；访客、其他人和其他入口时长不变。"
 }

@@ -119,11 +119,12 @@ export async function nameLanguage({complete, words, signal}) {
   return name && Array.from(name).length <= 30 ? name : '';
 }
 
-export function boardRequest({trigger, scene, turns, evidence, notes = null, recent = [], canvas = [], page = null, assets = [], make = false, unscripted = false, language = ''}) {
+export function boardRequest({trigger, scene, turns, evidence, notes = null, recent = [], canvas = [], page = null, assets = [], photos = [], make = false, unscripted = false, language = ''}) {
   return JSON.stringify({
     trigger,
     ...(unscripted ? {unscripted: true} : {}),
     ...(assets.length ? {assets} : {}),
+    ...(photos.length ? {photos} : {}),
     ...(make ? {make: true} : {}),
     ...(page ? {page} : {}),
     ...(canvas.length ? {canvas} : {}),
@@ -382,6 +383,20 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       row.scene = {...row.scene, rev: row.scene.rev + 1};
       return true;
     },
+    /**
+     * The picture searched for as `img` was replaced (it was not the thing, board-assets.mjs): the places marked
+     * on the old one are taken off, and the new one is looked at afresh when V next speaks of it.
+     */
+    unpin(id, img) {
+      const row = owners.get(id);
+      if (!row) return false;
+      for (const key of row.eyes?.keys() ?? []) if (key.split(':').slice(1).join(':').split('|').includes(img)) row.eyes.delete(key);
+      const bare = page => { const op = normalizeOp({op: 'pin', img, items: []}), next = op ? applyOp(page, op) : page; return next; };
+      const scene = bare(row.scene), zones = (row.zones ?? []).map(bare);
+      if (scene === row.scene && zones.every((zone, index) => zone === row.zones[index])) return false;
+      row.zones = zones; row.scene = scene === row.scene ? {...row.scene, rev: row.scene.rev + 1} : scene;
+      return true;
+    },
     /** A page's whole view of the call's board, for a page that asks outside a run. */
     state(id) { const row = owners.get(id); return row ? stateOf(row) : {scene: emptyScene()}; },
     /** The whole canvas of a call (see board-scene.mjs normalizeCanvas). */
@@ -637,6 +652,24 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         if (controller.signal.aborted || ops >= MAX_OPS) return;
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
         if (!op || retired) return;
+        // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
+        // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
+        if (op.op === 'swap') {
+          // (Only on what was said just now: the caller's last words, or V's reply being spoken. On the candidate
+          // the director swapped a picture again on a goodbye, the complaint a turn earlier still in the conversation.)
+          const latest = [...(turns ?? [])].reverse().find(turn => turn?.role === 'user')?.text ?? '';
+          const quoted = Array.from(loose(op.q)).length >= 2 && [latest, trigger === 'user' ? '' : said].some(words => loose(words).includes(loose(op.q)));
+          const onCanvas = [row.scene, ...(row.zones ?? [])].some(zone => scenePictures(zone).has(op.img));
+          if (!quoted) return;
+          row.swapped ??= new Map();
+          if (!onCanvas || row.swapped.get(op.img) === (row.turnNo ?? 0) || !shelf?.swap?.(id, op.img, {why: 'asked'})) return;
+          row.swapped.set(op.img, row.turnNo ?? 0);
+          if (row.swapped.size > 32) row.swapped.delete(row.swapped.keys().next().value);
+          ops++; firstOpMs ??= now() - started; drawn.push(op);
+          // (The page is told, so it asks the shelf until the new picture is in: it may have stopped asking.)
+          onOp({op: 'swap', img: op.img, q: op.q});
+          return;
+        }
         if (stream && op.op === 'put' && op.block.t === 'versus' && row.scene.pending === null) {
           // The same two things compared further is the same table growing, not a second table
           // (three tables with the same two headers came of one answer about cars).
@@ -794,7 +827,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && row.language ? {language: row.language} : {}),
             // The author's notes go with the script they were written for, and with nothing else.
             ...(scripted ? {notes: {title: row.notes.title, lines: row.notes.lines}} : {}),
-            ...(stream && shelf ? {assets: shelf.digest(id), ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
+            ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, 4 - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
         for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
