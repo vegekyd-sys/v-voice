@@ -8,6 +8,7 @@
 // is offered beside it.
 import React, {useEffect, useRef, useState} from 'react';
 import {assetFamily} from '../board-assets-client.mjs';
+import {previewImageUrl, previewFallback} from '../media-references.mjs';
 
 const ratio = value => { const [width, height] = String(value ?? '').split(':').map(Number); return width > 0 && height > 0 ? Math.min(2.4, Math.max(.5, width / height)) : 0; };
 const KIND = {image: '图', video: '视频'};
@@ -140,9 +141,9 @@ export function Work({block, view}) {
     <figure className="board-work" data-state={shown.state} data-kind={shown.kind} data-picked={picked || undefined}>
       <div className="board-work-frame" ref={frame} style={{'--shape': shape || ratio(shown.aspect) || (shown.kind === 'video' ? 16 / 9 : 4 / 3)}}
         role={loaded ? 'button' : undefined} tabIndex={loaded ? 0 : undefined} aria-label={loaded ? `放大：${name}` : undefined}
-        data-enlarge={loaded ? 'true' : undefined} data-kind={shown.kind} data-src={still && shown.kind === 'video' ? shown.url : undefined} data-asset={shown.id} data-name={name}
+        data-enlarge={loaded ? 'true' : undefined} data-kind={shown.kind} data-src={still && shown.kind === 'video' || shown.kind === 'image' && ready ? shown.url : undefined} data-asset={shown.id} data-name={name}
         onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(event); } }}>
-        {under && <img className="board-work-under" src={under} alt="" decoding="async" onLoad={event => settle(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />}
+        {under && <img className="board-work-under" src={previewImageUrl(under)} alt="" decoding="async" onError={event => previewFallback(event.currentTarget, under)} onLoad={event => settle(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />}
         {waiting && <div className="board-work-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg><p>点一下播放</p></div>}
         {(shown.state === 'making' || ready && !loaded) && (
           <div className="board-work-sketch" data-over={under ? 'true' : undefined}>
@@ -154,7 +155,9 @@ export function Work({block, view}) {
           </div>
         )}
         {ready && shown.kind === 'image' && (
-          <img key={shown.id} className="board-work-print" data-loaded={loaded || undefined} src={shown.url} alt={name} decoding="async"
+          // (The frame shows the resized copy, which arrives in a third of the time; looked at large, it is the original: data-src.)
+          <img key={shown.id} className="board-work-print" data-loaded={loaded || undefined} src={previewImageUrl(shown.url)} alt={name} decoding="async"
+            onError={event => previewFallback(event.currentTarget, shown.url)}
             onLoad={event => { settle(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight); setFetched(shown.id); view.shown?.(shown.id,event.currentTarget.naturalWidth/event.currentTarget.naturalHeight); }} />
         )}
         {ready && shown.kind === 'video' && !still && (
@@ -183,7 +186,7 @@ export function Work({block, view}) {
             <li key={item.id}>
               <button type="button" data-current={item.id === shown.id || undefined} data-state={item.state} aria-label={`第 ${index + 1} 版：${KIND[item.kind] ?? '图'}`}
                 onClick={() => setBack(item.id === latest.id ? null : item.id)}>
-                {item.kind === 'image' && item.url ? <img src={item.url} alt="" decoding="async" /> : item.kind === 'video' && item.from && assets.get(item.from)?.url ? <img src={assets.get(item.from).url} alt="" decoding="async" /> : <i />}
+                {item.kind === 'image' && item.url ? <img src={previewImageUrl(item.url, 240)} alt="" decoding="async" onError={event => previewFallback(event.currentTarget, item.url)} /> : item.kind === 'video' && item.from && assets.get(item.from)?.url ? <img src={previewImageUrl(assets.get(item.from).url, 240)} alt="" decoding="async" /> : <i />}
                 {item.kind === 'video' && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>}
               </button>
             </li>

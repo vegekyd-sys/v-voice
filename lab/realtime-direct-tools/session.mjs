@@ -815,17 +815,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           cleanup.then(()=>s.localCleanups.delete(cleanup));
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
-          audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode});
+          audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
           if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
           if(output.media&&!output.isError){
             const {kind,url}=output.media;
             s.mediaDeliveries??=new Map();
+            const publishedAt=Date.now();
             if(!s.mediaDeliveries.has(url))s.mediaDeliveries.set(url,publishContent(s,callId,kind==='image'?`![生成图片](${url})`:`[生成视频](${url})`));
-            const presentation=await s.mediaDeliveries.get(url);
             // On the board the thing is already where the caller is looking; V is told its id and what is really in it.
-            const fact=shelfFor(s)?await assets.finish(s.id,shelved.id,output):null;
+            // (It goes up on the board at once, not after the conversation row's receipt: a page showing the board
+            // has no such row and the receipt waited out its 2.5 s on about half the pictures of 11/21–12/01.)
+            const finishing=shelfFor(s)?assets.finish(s.id,shelved.id,output):null;
+            finishing?.catch(()=>{});
+            const presentation=await s.mediaDeliveries.get(url);
+            audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'published',shown:presentation?.shown===true,ackMs:Date.now()-publishedAt});
+            const fact=finishing?await finishing:null;
             if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
             if(fact)return {...output,media:{...output.media,id:fact.id,...(fact.name?{name:fact.name}:{}),...(fact.from?{from:fact.from}:{}),...(fact.references?{references:fact.references}:{}),...(fact.see?{see:fact.see}:{})},presentation:{...presentation,shown:presentation.shown||assets.shown(s.id,fact.id)},
               instruction:'作品已经在用户屏幕的画面上（编号 '+fact.id+'）。用一两句话自然地告诉用户做好了'+(fact.see?'，并按 media.see 挑一两处图里真实画出来的东西说给用户听（谁在哪边、在做什么）':'')+'；不念编号和链接。'+(fact.references?'这次实际照着的参考图是：'+fact.references.map(name=>'「'+name+'」').join('、')+'；如果用户要的不是这些，换成对的那张重做。':'')+'不再保存、轮询或重复 show_content；追问进度不重新生成。之后用户说“这张”“让它动起来”，创作命令里写 --image '+(fact.kind==='video'&&fact.from?fact.from:fact.id)+'。'};

@@ -655,7 +655,10 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     },
     seen(owner, ids, shapes) {
       const value = owners.get(owner);
-      for (const id of Array.isArray(ids) ? ids.slice(0, 12) : []) { const asset = value && find(value,id); if (asset && asset.state === 'ready') {asset.shown=true;const ratio=shapes?.[id];if(Number.isFinite(ratio)&&ratio>0&&ratio<100)asset.displayRatio=ratio;} }
+      for (const id of Array.isArray(ids) ? ids.slice(0, 12) : []) { const asset = value && find(value,id); if (asset && asset.state === 'ready') {
+        // (The first time the page says the picture itself is on screen: from ready to here is the phone fetching it.)
+        if (!asset.shown && asset.readyAt) audit({type: 'board.asset-shown', voiceSessionId: owner, asset: asset.id, kind: asset.kind, shownMs: now() - asset.readyAt});
+        asset.shown=true;const ratio=shapes?.[id];if(Number.isFinite(ratio)&&ratio>0&&ratio<100)asset.displayRatio=ratio;} }
     },
     shown(owner, id) { return owners.get(owner)?.assets.find(asset => asset.id === id)?.shown === true; },
     watch(owner, watcher) { const value = row(owner); value.watchers.add(watcher); return () => value.watchers.delete(watcher); },
