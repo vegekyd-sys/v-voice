@@ -290,6 +290,18 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       if (named) return named;
     }
     if (/这张|这个图|这幅/u.test(words) && value.picked) return here.find(item => item.id === value.picked) ?? null;
+    // (Call of 12/02 01:04: "第二张做一个5秒的小视频" and "再生成一张类似的" were made from words alone.)
+    const made = value.assets.filter(usable);
+    const ordinal = words.match(/第\s*([一二三四五六七八九十]|\d{1,2})\s*(?:张|个|幅)/u);
+    if (ordinal) {
+      const n = /\d/u.test(ordinal[1]) ? Number(ordinal[1]) : '一二三四五六七八九十'.indexOf(ordinal[1]) + 1;
+      const list = made.length >= n ? made : here;
+      if (list[n - 1]) return list[n - 1];
+    }
+    if (/上一张|刚才(?:那|这)?(?:张|个图|幅)|刚才的(?:图|那张)|刚(?:做|画|生成)的|类似的|同样的|一样的|这张|那张|这个图|那个图|这幅|把它|用它|拿它/u.test(words))
+      return (value.picked && made.find(item => item.id === value.picked)) || made.at(-1) || null;
+    // V itself in the picture: "做一张你在玩PS5的图片" (1 of 3 times the model passed V's own look for it).
+    if (/你(?:在|正在)(?!吗|哪|不|说|讲|问|听|看我)|(?:画|做|生成)(?:一张|一个|个)?你(?!们|觉得|想|看|说)/u.test(words)) return value.standing.find(item => item.id === 'v') ?? null;
     return null;
   };
   // The photographs found for the board lately, as V is told of them (by name, in the order they went up).
@@ -593,6 +605,8 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       if (looking.length && ms > 0) await wait(Promise.all(looking), ms);
     },
     /** Whether something the caller asked for is still being made. */
+    /** The picture the caller's words point at, for a creation that names none: its id, or null. */
+    pointed(owner, said) { return pointedAt(row(owner), said)?.id ?? null; },
     busy(owner) { return Boolean(owners.get(owner)?.assets.some(asset => asset.state === 'making' && asset.source === 'made')); },
     has(owner, id) { return Boolean(owners.get(owner)?.assets.some(asset => asset.id === id && asset.state !== 'failed')); },
     get(owner, id) { return owners.get(owner)?.assets.find(asset => asset.id === id) ?? null; },

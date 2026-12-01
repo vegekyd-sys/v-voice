@@ -48,7 +48,9 @@ export const CREATE_VISUAL_TOOL = Object.freeze({
 // For a model that must get its call out within about a second (capabilities.mjs, shortToolCalls). The video's
 // script is written out again by the service's director (media-script.mjs); a picture is made from these words.
 export const SHORT_CALL_EXEC_ROUTE = '做图、改图、用画面上的图或 V 的形象做视频，一律用 create_visual（要用的图写进 images），不要用 exec 写 makaron 命令。';
-// Which pictures to name is told where Seed reads it, in the tool, not by the service guessing from the words.
+// Which pictures to name is told where Seed reads it, in the tool; the board puts in the one pointed at when Seed
+// names none or only V (synthetic calls of 12/02: from the tool alone "第二张做视频" was made of V 3 of 3 times,
+// while "刚刚那个打游戏的，做成视频吧", which no keyword rule reads, was right 2 of 2).
 export const withShortPrompt = tool => ({...tool,parameters:{...tool.parameters,properties:{...tool.parameters.properties,
   prompt:{...tool.parameters.properties.prompt,description:'一两句话说清画面，40 字以内，写主体、动作和风格。'},
   images:{...tool.parameters.properties.images,description:'要用到的图，第一张是主体。画面里有你自己（用户说“你在……”“画你”“用你的形象”）写 v。用户说“第二张”“上一张”“刚才那张”“类似的”“把它做成视频”，写屏幕上那张图的编号（a1、a2……按做出来的顺序），这时不再写 v，那张图里已经有你。'}}}});
