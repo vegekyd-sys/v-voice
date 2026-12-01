@@ -8,6 +8,20 @@ const visibleTimingStages = new Set([
   'voice.connection.ready',
   'voice.output.received', 'voice.output.rendered',
 ]);
+// Where the time before the page's first script went: the same-origin entry
+// redirect, then DNS, TCP, TLS, waiting for and reading the document. Offsets
+// are from the navigation start; a reused connection reports zero for its parts.
+export function navigationBreakdown(nav) {
+  if (!nav) return null;
+  const span = (from, to) => Number.isFinite(from) && Number.isFinite(to) && to >= from && from > 0 ? Math.round(to - from) : 0;
+  return {
+    redirect: span(nav.redirectStart, nav.redirectEnd), fetchStart: Math.round(nav.fetchStart ?? 0),
+    dns: span(nav.domainLookupStart, nav.domainLookupEnd), connect: span(nav.connectStart, nav.connectEnd),
+    tls: span(nav.secureConnectionStart, nav.connectEnd), wait: span(nav.requestStart, nav.responseStart),
+    download: span(nav.responseStart, nav.responseEnd), responseEnd: Math.round(nav.responseEnd ?? 0),
+    domInteractive: Math.round(nav.domInteractive ?? 0),
+  };
+}
 export function publishVoiceTiming() {
   if (typeof document === 'undefined' || typeof performance === 'undefined') return;
   const nav = performance.getEntriesByType?.('navigation')[0];
@@ -34,7 +48,7 @@ export function publishVoiceTiming() {
         }
         // Aggregate timing only. Never send codes, identities, URLs or content.
         void fetch('./api/entry-timing',{method:'POST',headers:{'content-type':'application/json'},keepalive:true,
-          body:JSON.stringify({outcome:profile.outcome,totalToDialMs:Math.round(performance.timeOrigin+ready.ms-profile.startedAt),stages,server})}).catch(()=>{});
+          body:JSON.stringify({outcome:profile.outcome,totalToDialMs:Math.round(performance.timeOrigin+ready.ms-profile.startedAt),stages,server,nav:navigationBreakdown(nav)})}).catch(()=>{});
       }
     }
   } catch {}
