@@ -2609,19 +2609,21 @@ test('SeedRealtime delivers a tool call after the matching user transcript and r
 
 
 test('both Doubao transports offer the same tools and schemas to the same identity',async t=>{
+  const media={forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'fixture'}]})})};
   for(const unidentified of [false,true]){
     const catalog=[];
     for(const model of ['seeduplex','seedrealtime']){
-      const f=await fixture(undefined,model,{unidentified,apiKeys:{seeduplex:'test',seedrealtime:'test'},lesson:{available:true,audience:'all'}});
+      const f=await fixture(undefined,model,{unidentified,apiKeys:{seeduplex:'test',seedrealtime:'test'},lesson:{available:true,audience:'all'},mediaCli:media});
       t.after(()=>f.service.dispose());
       const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
       catalog.push(tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name)));
     }
     assert.deepEqual(catalog[1],catalog[0]);
+    assert.equal(catalog[0].some(tool=>tool.name==='create_visual'),!unidentified);
   }
 });
 
-test('Seed visual creation holds the original tool call through rendering and presentation',async t=>{
+test('create_visual holds the original tool call through rendering and presentation',async t=>{
   let finish, executions=0;
   const rendering=new Promise(resolve=>{finish=resolve;});
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},
@@ -2645,7 +2647,22 @@ test('Seed visual creation holds the original tool call through rendering and pr
   assert.equal(executions,1);
 });
 
-test('Seed normalizes the media executor timeout before shared argument validation',async t=>{
+test('a lookup in the middle of a creation request carries the caller\'s words back with its result',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},
+    mediaCli:{forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'fixture'}]})})}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'q1',transcript:'查一下那台机器人叫什么，'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'q2',transcript:'再按官网的样子画一张'});
+  f.event({type:'response.function_call_arguments.done',question_id:'q2',items:[{call_id:'look',name:'current_time',arguments:'{}'},{call_id:'mem',name:'memory_search',arguments:JSON.stringify({query:'机器人'})}]});
+  const result=id=>f.upstream.sent.flatMap(e=>e.items??[]).find(item=>item.call_id===id);
+  assert(await until(()=>result('mem')));
+  const wrapped=JSON.parse(result('mem').content[0].text);
+  assert.equal(wrapped.original_request,'查一下那台机器人叫什么，再按官网的样子画一张');
+  assert.ok(wrapped.result);
+  assert.equal(JSON.parse(result('look').content[0].text).original_request,undefined);
+});
+
+test('a whole number sent as text is accepted by shared argument validation',async t=>{
   const calls=[];
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},mediaCli:{forCall:async()=>({
     execute:async command=>{calls.push(command);return {isError:true,content:[{type:'text',text:'fixture: not submitted'}]};}

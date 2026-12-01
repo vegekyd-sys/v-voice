@@ -26,20 +26,33 @@ export function mediaCliInstructions(catalog, {surface='phone'}={}) {
   ].join('\n');
 }
 
-// Seed's spoken function interface for creating from a description. The
-// corresponding execution still uses the call-bound, validated media runner.
-export const SEED_VISUAL_TOOL = {
+// A structured creation call, offered to every model that calls function tools
+// (capabilities.mjs `tools:'function'`). It runs as the same permission-checked
+// exec of the media runner; the service follows the job and answers this call
+// with the finished work, so a model never has to poll or write CLI arguments.
+export const CREATE_VISUAL_TOOL = Object.freeze({
   type:'function', name:'create_visual',
-  description:'生成并上屏用户明确要求的图片或短视频。先查资料再作图时，在拿到资料的同一轮立即调用，把查到的画面细节写入 prompt。修改已有素材时使用原来的 exec 创作流程。',
+  description:'按文字描述生成一张图片或一条短视频，并直接显示在这通电话里。返回的就是成品和展示回执。先查资料再作图时，拿到资料后在同一轮调用，把查到的画面细节写进 prompt。修改已有图片或用屏幕上的图做视频，仍用 exec 的 makaron 命令。',
   parameters:{type:'object',additionalProperties:false,required:['kind','prompt'],properties:{
     kind:{type:'string',enum:['image','video']},
-    prompt:{type:'string',description:'完整画面描述，包含用户要求和查证的细节。'},
+    prompt:{type:'string',description:'完整画面描述，包含用户要求和查到的细节。'},
     aspect:{type:'string',description:'仅限图片，可选，例如 16:9。'},
     seconds:{type:'integer',minimum:5,maximum:15,description:'仅限视频，默认 5 秒。'}
   }}
-};
-export function seedVisualExecution(args) {
-  if (!args || Object.keys(args).some(k=>!Object.hasOwn(SEED_VISUAL_TOOL.parameters.properties,k)) ||
+});
+// One user request that needs several steps (look something up, then make
+// something from it). Written once for every function-calling model.
+export const RESEARCH_CHAIN_POLICY = '一次要求多步时逐项做完，不停在口头承诺：记忆里查到的对象用作查网页的依据，网页里的事实用作下一步的输入；要根据资料作图或做短视频，拿到资料后在同一轮调用 create_visual，不必再问一次。单纯问事实就直接回答，不生成作品。已提交的任务不重复。';
+const RESEARCH_TOOLS = new Set(['memory_search','web_search','web_fetch']);
+// A lookup answered in the middle of a multi-step request carries the caller's
+// words back with it, so the next step is chosen against the whole request.
+export function withOriginalRequest(name, result, request) {
+  if (!RESEARCH_TOOLS.has(name) || typeof request !== 'string' || !request.trim() || result?.error || result?.isError) return result;
+  return {original_request:request.slice(0,600), result,
+    continuation:'对照原话：若只问事实，直接回答。若还有后续步骤，在本轮直接调用下一项工具。引用规格、颜色、数量和排列时忠于页面原文。要求根据资料创作就把查到的具体细节写进 create_visual 并立即调用。'};
+}
+export function createVisualExecution(args) {
+  if (!args || Object.keys(args).some(k=>!Object.hasOwn(CREATE_VISUAL_TOOL.parameters.properties,k)) ||
       !['image','video'].includes(args.kind) || typeof args.prompt!=='string' || !args.prompt.trim() ||
       args.prompt.length>2400 || /[\u0000-\u001f]/u.test(args.prompt)) throw Error('请提供图片或短视频的画面描述。');
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";

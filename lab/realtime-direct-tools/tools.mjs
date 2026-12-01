@@ -55,6 +55,10 @@ export function withExecutionLines(tool) {
 export function validateTool(name,args){
  const tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数必须是对象');
+ // Realtime models sometimes serialize a whole number as text ("120"). Accept the
+ // same number for every model instead of failing the call on its type.
+ if(Object.entries(args).some(([key,value])=>tool.parameters.properties[key]?.type==='integer'&&typeof value==='string'&&/^\d{1,6}$/u.test(value)))
+  args=Object.fromEntries(Object.entries(args).map(([key,value])=>[key,tool.parameters.properties[key]?.type==='integer'&&typeof value==='string'&&/^\d{1,6}$/u.test(value)?Number(value):value]));
  for(const key of Object.keys(args))if(!(key in tool.parameters.properties))throw Error('未知工具参数');
  for(const key of tool.parameters.required)if(!(key in args))throw Error('缺少工具参数');
  for(const [key,value] of Object.entries(args)){
@@ -73,7 +77,7 @@ export function validateTool(name,args){
  return args;
 }
 export function createToolExecutor({invoke,allowedTools,calendar,larkRead,delegate,showContent,speakerVolume,look}){return async(name,args,callId,signal)=>{
- validateTool(name,args);
+ args=validateTool(name,args);
  if(name==='look'){if(!look)throw Error('这台终端没有摄像头');return look(args,callId,signal);}
  if(name==='set_speaker_volume'){if(!speakerVolume)throw Error('这台终端不能调音量');return speakerVolume(args,callId,signal);}
  if(name==='show_content'){if(!showContent)throw Error('屏幕展示尚未就绪');return showContent(args,callId,signal);}

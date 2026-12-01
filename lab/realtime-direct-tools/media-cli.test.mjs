@@ -262,13 +262,13 @@ test('call pictures are made with GPT Image 2.6 Flare, with up to its 15 referen
 });
 
 test('structured visual calls preserve a single literal prompt and use validated call media options', async () => {
-  const {seedVisualExecution} = await import('./media-cli-policy.mjs');
+  const {createVisualExecution} = await import('./media-cli-policy.mjs');
   const prompt = "小机器人的外壳上写着 V's studio；细节为 $(one) 和 two";
-  const image = seedVisualExecution({kind:'image',prompt,aspect:'16:9'});
+  const image = createVisualExecution({kind:'image',prompt,aspect:'16:9'});
   assert.equal(image.timeoutSeconds,120);
   assert.deepEqual(validateMediaArgv(mediaArgv(image.command)).positionals,[prompt]);
-  const video = seedVisualExecution({kind:'video',prompt,seconds:'5'});
+  const video = createVisualExecution({kind:'video',prompt,seconds:'5'});
   assert.equal(validateMediaArgv(mediaArgv(video.command)).flags.script,prompt);
-  assert.throws(()=>seedVisualExecution({kind:'video',prompt,seconds:'16'}));
-  assert.throws(()=>seedVisualExecution({kind:'image',prompt,image:'unknown'}));
+  assert.throws(()=>createVisualExecution({kind:'video',prompt,seconds:'16'}));
+  assert.throws(()=>createVisualExecution({kind:'image',prompt,image:'unknown'}));
 });

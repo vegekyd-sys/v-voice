@@ -1,4 +1,3 @@
-import {SEED_VISUAL_TOOL,seedVisualExecution} from './media-cli-policy.mjs';
 import {randomUUID} from 'node:crypto';
 import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 
@@ -17,14 +16,12 @@ export function seedRealtimeVoice(voice = SEED_REALTIME_VOICE) {
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
 
-const researchInstructions = '用户一次要求多步时逐项完成：记忆里的对象用作查网页的依据，网页里的事实用作下一步输入。用户要根据资料作图或做短视频，收到资料后立即调用 create_visual；文字描述创作首选这个工具，CLI 留给修改已有素材或引用图片的任务。只要需求和资料齐了，不必再问一次。单纯问事实就直接答，不生成作品。已提交的任务不重复。';
 
 // The audio/video service owns turn-taking. Transcription is presentation only.
 // A canceled response retires queued audio even if a late packet follows it.
 export class SeedRealtimeBridge {
   constructor(request, {createWebSocket, apiKey}) {
     this.request = request;
-    this.visualTool = request.mediaCliAvailable && ['exec','process'].every(name=>request.tools?.some(tool=>tool.name===name));
     this.dialogId = request.previousDialog;
     this.createWebSocket = createWebSocket;
     this.apiKey = apiKey;
@@ -32,7 +29,6 @@ export class SeedRealtimeBridge {
     this.microphone = Buffer.alloc(0);
     this.retired = new Set();
     this.pendingTools = new Map();
-    this.researchTurns = new Map();
     this.backgroundTools = new Map();
     this.pendingQuestions = new Map();
     this.lastImageAt = -Infinity;
@@ -114,11 +110,7 @@ export class SeedRealtimeBridge {
         } else if (this.ready) this.receive(event);
       });
       const instructions = [this.request.instructions ?? '','日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。'];
-      const tools = [...(this.request.tools ?? [])];
-      if (this.visualTool) {
-        instructions.push(researchInstructions);
-        tools.push(SEED_VISUAL_TOOL);
-      }
+      const tools = this.request.tools ?? [];
       socket.once('open', () => this.send({
         type:'session.create',
         session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:instructions.join('\n'),
@@ -269,9 +261,6 @@ export class SeedRealtimeBridge {
           r.onInputCaption?.('');
           this.captionItem = undefined;
         }
-        if (e.type.endsWith('.completed')) {
-          this.latestQuestion = {id:e.question_id ?? inputItem,text:this.typedTranscript ?? text};
-        }
         if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
           r.onTranscript?.('user',text,true,undefined,{turnId:e.question_id || e.item_id});
         }
@@ -313,26 +302,7 @@ export class SeedRealtimeBridge {
         }
         for (const call of calls) {
           if (call.args === null) this.submitToolResult(call.callId,{error:'工具参数格式有误'});
-          else if (call.name===SEED_VISUAL_TOOL.name) {
-            try {
-              if (!this.visualTool) throw Error('本通话未开放创作。');
-              const args = seedVisualExecution(call.args);
-              this.afterQuestion(e.question_id,()=>r.onToolCall?.({...call,name:'exec',args,awaitMediaResult:true}));
-            } catch (error) { this.submitToolResult(call.callId,{error:error.message}); }
-          } else this.afterQuestion(e.question_id,()=>{
-            const question = this.latestQuestion;
-            if (this.visualTool && ['memory_search','web_search','web_fetch'].includes(call.name) &&
-                question?.text && (!e.question_id || e.question_id===question.id)) {
-              this.researchTurns.set(call.callId,{question,name:call.name});
-            }
-            // For our media runner the timeout is service-owned. Seed may
-            // serialize a timeout as a string or supply milliseconds.
-            if (this.visualTool && call.name==='exec' && /^\s*makaron(?:\s|$)/u.test(call.args?.command ?? '')) {
-              r.onToolCall?.({...call,awaitMediaResult:true,args:{...call.args,timeoutSeconds:120}});
-            } else {
-              r.onToolCall?.(call);
-            }
-          });
+          else this.afterQuestion(e.question_id,()=>r.onToolCall?.(call));
         }
         break;
       }
@@ -341,17 +311,7 @@ export class SeedRealtimeBridge {
   submitToolResult(callId,result) {
     const batch = this.pendingTools.get(callId);
     if (!batch || batch.get(callId)) return;
-    const research = this.researchTurns.get(callId);
-    this.researchTurns.delete(callId);
-    let text = typeof result==='string' ? result : JSON.stringify(result);
-    if (research && research.question===this.latestQuestion) {
-      // The audio model resumes from this tool message. Keep the caller's
-      // full request alongside the evidence across successive tool calls.
-      text = JSON.stringify({
-        original_request:research.question.text, tool:research.name, result,
-        continuation:'对照原话：若只问事实，直接回答。若有后续步骤，在本轮直接调用下一项工具。要求基于官网时优先选厂商主域的产品页或文档，用 web_fetch 读取。引用规格、颜色、数量和排列时忠于页面原文；只有镜像或分销页面就如实说明。要求根据资料创作就将查到的具体细节写入 create_visual，立即调用。不要停在口头承诺。遵守权限、查询错误和用户取消。'
-      });
-    }
+    const text = typeof result==='string' ? result : JSON.stringify(result);
     batch.set(callId,{role:'tool',call_id:callId,content:[{type:'input_text',text}]});
     if ([...batch.values()].some(item => !item)) return;
     for (const id of batch.keys()) this.pendingTools.delete(id);
@@ -413,7 +373,6 @@ export class SeedRealtimeBridge {
     clearTimeout(this.clock);
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
     this.pendingQuestions.clear();
-    this.researchTurns.clear();
     this.still = null;
     this.questionPhoto = null;
     this.typed?.finish(false);
