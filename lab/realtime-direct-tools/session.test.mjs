@@ -2779,6 +2779,29 @@ test('create_visual holds the original tool call through rendering and presentat
   assert.equal(executions,1);
 });
 
+test('a picture the caller pointed at and the model left out of create_visual is put in',async t=>{
+  // (Call of 12/02 01:04: V's own look and "the second one" were left out, and all was made from words.)
+  const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+  const assets=createAssetShelf({standing:[SELF_IMAGE]});assets.available=true;assets.audience='all';
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},assets,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:true,content:[{type:'text',text:'fixture: not submitted'}]};}})}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'q1',transcript:'可以做一张你在玩 PS5 的图片吗？'});
+  f.event({type:'response.function_call_arguments.done',question_id:'q1',items:[{call_id:'c1',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'V 在客厅玩 PS5'})}]});
+  // (No look-up here gives V's picture an address: the command that would use it is refused, not made from words.)
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='c1')));
+  assert(f.audit.some(e=>e.stage==='reference-filled'));
+  assert.match(f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='c1').result.error,/V 自己的形象/u);
+  assert.equal(commands.length,0);
+  // Named by the model itself: left as it is.
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'q2',transcript:'画一只橘猫'});
+  f.event({type:'response.function_call_arguments.done',question_id:'q2',items:[{call_id:'c2',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一只橘猫'})}]});
+  assert(await until(()=>commands.length===1));
+  assert.doesNotMatch(commands[0],/--image /u);
+  assert.equal(f.audit.filter(e=>e.stage==='reference-filled').length,1);
+});
+
 test('a lookup in the middle of a creation request carries the caller\'s words back with its result',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},
     mediaCli:{forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'fixture'}]})})}});

@@ -546,6 +546,21 @@ test('a picture the caller points at is what is worked from', async () => {
   for (const said of ['帮我生成一张海报：烤鸡骑自行车', '再直接做一个五秒的视频，不用任何图片：一只橘猫', '那个好玩的视频再做一个', '']) assert.equal(begin(said).error, undefined, said);
 });
 
+test('the picture a creation request points at: V itself, the one before, the nth one', async () => {
+  // (Call of 12/02 01:04: all three were made from words, so the video was not of the picture.)
+  const shelf = shelfOn(director(), {standing: [SELF_IMAGE]});
+  const made = async (said, url) => { const begun = shelf.begin('call', {command: `makaron edit --image-model gpt-image-2.6-flare '${said}'`, turn: {text: said}}); await shelf.finish('call', begun.id, image(url)); return begun.id; };
+  assert.equal(shelf.pointed('call', '嘿，可以做一张你在玩 PS 5的图片吗？'), 'v');
+  assert.equal(shelf.pointed('call', '你能不能做一张图，然后你在玩 PS 6啊？'), 'v');
+  const first = await made('打游戏', 'https://cdn.example/1.png');
+  const second = await made('打得很激烈', 'https://cdn.example/2.png');
+  assert.equal(shelf.pointed('call', '你再生成一张类似的，但是打得非常的激烈。'), second);
+  assert.equal(shelf.pointed('call', '好的，第二张做一个5秒的小视频。'), second);
+  assert.equal(shelf.pointed('call', '第一张也做一个视频'), first);
+  assert.equal(shelf.pointed('call', '用你的形象做一张'), 'v');
+  for (const said of ['画一只橘猫', '你在吗，画一只猫', '你觉得画什么好', '重新画一张海边', '']) assert.equal(shelf.pointed('call', said), null, said);
+});
+
 test('the page outlives a gap in the connection and takes the next session\'s shelf whole', async () => {
   const {createAssetsClient} = await import('./board-assets-client.mjs');
   const timers = [], views = [], asked = [], synced = [];

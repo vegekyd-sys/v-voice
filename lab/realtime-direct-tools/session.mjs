@@ -932,7 +932,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // that job and answers this call with the finished work.
       let callError=null;
       if(call.name===CREATE_VISUAL_TOOL.name){
-        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(call.args),awaitMediaResult:true};}
+        // A picture the caller pointed at and the model left out is put in (call of 12/02 01:04: V's own
+        // look, "the second one" and "a similar one" all made from words, so the video was not of the picture).
+        let visual=call.args;
+        const named=visual?.images,none=named===undefined||named===null||named===''||Array.isArray(named)&&!named.length||typeof named==='string'&&/^\s*\[\s*\]\s*$/u.test(named);
+        if(visual&&none&&shelfFor(s)){const id=assets.pointed?.(s.id,s.latestUserTurn?.text);if(id){visual={...visual,images:[id]};audit({type:'call.provider-status',voiceSessionId:s.id,stage:'reference-filled',tool:CREATE_VISUAL_TOOL.name});}}
+        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
