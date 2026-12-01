@@ -1,4 +1,5 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
+import {createUplinkLag} from './uplink-lag.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,mediaStatusQuestion,CALL_IMAGE_MODEL} from './media-cli-policy.mjs';
@@ -333,7 +334,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
-      s.closed=true;s.audioDelivery?.finish('closed');s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
+      s.closed=true;s.audioDelivery?.finish('closed');if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
       for(const finish of [...s.contentWaiters.values()])finish(false);
       s.delivery?.close();
@@ -1246,6 +1247,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         emit(s,{type:'input.codec.ready',codec:'opus24-v1'});
       }
       else if(e.type==='input.opus' && s.micDecoder)inputAudio(s.micDecoder.decode(e.audio));
+      // How late the page's microphone audio arrives (see uplink-lag.mjs); the page stops adding to a queue that has fallen behind.
+      else if(e.type==='uplink.mark'){
+        const change=(s.uplinkLag??=createUplinkLag()).mark(e.at);
+        if(change){emit(s,{type:'uplink.lag',behind:change.behind,lagMs:change.lagMs});
+          audit({type:'call.uplink-lag',voiceSessionId:s.id,phase:change.behind?'behind':change.rebased?'rebased':'caught-up',lagMs:change.lagMs});}
+      }
       else if(e.type==='barge-in') {
         // Only a speaker endpoint can mark a barge-in as confirmed speech (device echo cancellation).
         const device=s.surface==='speaker'&&typeof e.deviceId==='string'?e.deviceId:null,confirmed=Boolean(device&&e.confirmed===true);
@@ -1253,7 +1260,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}s.lookup.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){s.playing=e.speaking;if(!e.speaking){s.playback.drained();if(s.floor?.state==='dropped')s.floor=null;}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){
-        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
+        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);
         for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof e[key]==='boolean')stats[key]=e[key];
         if(['running','suspended','interrupted','closed'].includes(e.contextState))stats.contextState=e.contextState;

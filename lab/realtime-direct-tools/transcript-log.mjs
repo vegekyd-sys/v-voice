@@ -208,6 +208,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.net==='string'&&/^[a-z0-9-]{1,12}$/u.test(event.net))safe.net=event.net;
       return enqueue({...owner,type:'call.resumed',...safe});
     }
+    // How late the page's microphone audio reached the service (uplink-lag.mjs): numbers only.
+    if(event.type==='call.uplink-lag'){
+      if(!['behind','caught-up','rebased','summary'].includes(event.phase))return false;
+      const safe={phase:event.phase};
+      for(const key of ['lagMs','marks','medianLagMs','p90LagMs','maxLagMs','episodes','rebased','behindMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      return enqueue({...owner,type:'call.uplink-lag',...safe});
+    }
     if(event.type==='call.closed'){
       closedOwners.set(id,owner);if(closedOwners.size>256)closedOwners.delete(closedOwners.keys().next().value);
       // (`why`: which way the call ended, one of the service's own words.)

@@ -133,6 +133,25 @@ test('browser audio lifecycle counters reach the audit through a fixed scalar wh
  assert.deepEqual(f.audit.filter(e=>e.type==='client.playback-stats').at(-1).stats,{});
 });
 
+test('microphone audio that arrives seconds late stops the page until its queue drains, with numbers only in the audit',async t=>{
+ const f=await fixture();t.after(()=>f.service.dispose());
+ const mark=lateMs=>f.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:performance.now()+100000-lateMs})),false);
+ mark(0);mark(300);assert.equal(f.client.sent.filter(e=>e.type==='uplink.lag').length,0);
+ mark(2600)
+ const behind=f.client.sent.find(e=>e.type==='uplink.lag');
+ assert.equal(behind.behind,true);assert.ok(behind.lagMs>=2000);
+ mark(1200);assert.equal(f.client.sent.filter(e=>e.type==='uplink.lag').length,1,'still behind');
+ mark(100);
+ assert.deepEqual(f.client.sent.filter(e=>e.type==='uplink.lag').map(e=>e.behind),[true,false]);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:'SECRET'})),false);
+ assert.equal(f.client.readyState,1);
+ assert.deepEqual(f.audit.filter(e=>e.type==='call.uplink-lag').map(e=>e.phase),['behind','caught-up']);
+ f.client.close();
+ assert(await until(()=>f.audit.some(e=>e.type==='call.uplink-lag'&&e.phase==='summary')));
+ const summary=f.audit.find(e=>e.type==='call.uplink-lag'&&e.phase==='summary');
+ assert.equal(summary.marks,5);assert.equal(summary.episodes,1);assert.ok(summary.maxLagMs>=2000);
+});
+
 test('a background result after a speaker switch is shown without speaking to the new person',async t=>{
  let native;const routing={reserve:()=>({policy:'streaming'}),has:()=>true,bind:async(_id,value)=>{native=value;},close(){},audio(){}};
  const f=await fixture(async(args,method)=>method==='chat.send'?{runId:args.idempotencyKey,status:'started'}:new Promise(()=>{}),'seeduplex',{speakerRouting:routing});t.after(()=>f.service.dispose());
