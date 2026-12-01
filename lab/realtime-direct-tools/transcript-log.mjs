@@ -123,7 +123,15 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
-    if(event.type==='tool.media-cli'&&['start','result'].includes(event.phase)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,...(event.phase==='result'?{ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null}:{})});
+    // (How long making and storing a picture took, its size and format, and how long the page took to
+    // acknowledge it: numbers and one short word, never a path or an address.)
+    if(event.type==='tool.media-cli'&&['start','result','published'].includes(event.phase)&&typeof event.callId==='string'){
+      const ms=value=>Number.isFinite(value)&&value>=0?Math.round(value):undefined;
+      const timings=event.phase==='result'?{generateMs:ms(event.generateMs),storeMs:ms(event.storeMs),bytes:ms(event.bytes),format:/^[a-z]{2,5}$/u.test(event.format??'')?event.format:undefined}:{};
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,
+        ...(event.phase==='result'?{ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null,...Object.fromEntries(Object.entries(timings).filter(([,value])=>value!==undefined))}:{}),
+        ...(event.phase==='published'?{shown:event.shown===true,ackMs:ms(event.ackMs)??null}:{})});
+    }
     // Task narration: which kind of line and the verified counts behind it. The
     // spoken words themselves are already the assistant transcript.
     if(['backend.stage','backend.progress-spoken','backend.stages-observed'].includes(event.type)){
