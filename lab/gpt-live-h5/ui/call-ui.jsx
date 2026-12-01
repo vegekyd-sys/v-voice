@@ -649,7 +649,8 @@ function CallPage({view, actions, options}) {
   const readyWorks = state.boardAssets ? [...state.boardAssets.assets.values()].filter(item => item.state === 'ready' && (item.kind === 'image' || item.kind === 'video')).map(item => item.id) : [];
   const worksAtCamera = useRef(null);
   useEffect(() => { if (!cameraVisible) worksAtCamera.current = null; else worksAtCamera.current ??= new Set(readyWorks); }, [cameraVisible, readyWorks.join(' ')]);
-  const newWork = cameraVisible && worksAtCamera.current ? state.boardAssets.assets.get(readyWorks.findLast(id => !worksAtCamera.current.has(id))) : null;
+  const newWorkId = cameraVisible && worksAtCamera.current ? readyWorks.findLast(id => !worksAtCamera.current.has(id)) : undefined;
+  const newWork = newWorkId ? state.boardAssets?.assets.get(newWorkId) ?? null : null;
   const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
   const viewPhoto = useCallback((query,src) => {
     if (!owner || cameraOpen || state.cameraForeground === false) return;
