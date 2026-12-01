@@ -1,5 +1,6 @@
 import {phoneModelOptions} from "./model-options.mjs";
 import {createFeishuConfirmation} from "./feishu-confirmation-client.mjs";
+import {feishuDesktopContainer,feishuWindowLink,feishuWindowPage,microphoneDeniedMessage} from "./feishu-desktop.mjs";
 import {installTvHost} from "./tv-host.mjs";
 import {browserDeviceActions,createBrowserDeviceAdapter} from "./device-location.mjs";
 import {createCallerContext} from "./caller-context.mjs";
@@ -122,7 +123,7 @@ async function fixture(t, options = {}) {
     createContentView: () => options.contentView,
     createCallView: (...values) => (view = createCallView(...values)), VOICE_SLOTS, mountCallUi: (...values) => options.mountCallUi?.(...values),
     ...(options.localStorage ? { localStorage: options.localStorage } : {}),
-    phoneModelOptions, installTvHost, createFeishuConfirmation, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,
+    phoneModelOptions, installTvHost, createFeishuConfirmation, feishuDesktopContainer, feishuWindowLink, feishuWindowPage, microphoneDeniedMessage, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,
     createRelayAudio: values => options.relayFactory(values),
     mountAvatar: () => options.avatar,
     createAvatarReactions: () => options.reactions,
@@ -136,7 +137,7 @@ async function fixture(t, options = {}) {
     },
     createH5DuplexPlaybackGate: values => createH5DuplexPlaybackGate({...values, mode: options.playbackMode ?? values.mode}),
     performance: { now: () => now },
-    document: { body, getElementById: element, createElement: () => new Element(),
+    document: { body, baseURI: "https://voice.test/voice/", getElementById: element, createElement: () => new Element(),
       ...(options.contentView ? { querySelector: () => null } : {}) },
     URLSearchParams,
     window: {
@@ -144,8 +145,9 @@ async function fixture(t, options = {}) {
       location: { hash: options.hash ?? "", pathname: "/voice/", search: options.search ?? "" },
       history: { replaceState: (...args) => options.replaceState?.(...args) },
       addEventListener: (type, listener) => pageEvents.set(type, listener),
+      ...(options.open ? { open: options.open } : {}),
     },
-    navigator: { mediaDevices: { getUserMedia: () => options.getUserMedia?.() ?? Promise.resolve(stream([track()])) }, sendBeacon: (url, body) => { beacons.push({url,body}); return true; } },
+    navigator: { userAgent: options.userAgent ?? "", ...(options.permissions ? { permissions: options.permissions } : {}), mediaDevices: { getUserMedia: () => options.getUserMedia?.() ?? Promise.resolve(stream([track()])) }, sendBeacon: (url, body) => { beacons.push({url,body}); return true; } },
     createCallerContext,browserDeviceActions,createBrowserDeviceAdapter,
     RTCPeerConnection: Peer,
     AudioContext,
@@ -224,6 +226,47 @@ test('unidentified Feishu entry waits for the phone button before sending; no mi
   assert.equal(f.view.get().confirmation.phase,'waiting');assert.equal(reactions.at(-1),'reaction-1');
   assert.equal(microphones,0);assert.equal(f.peers.length,0);assert.equal(f.contexts.length,0);
   f.pageEvents.get('pagehide')();await tick();assert.equal(reactions.at(-1),null);
+});
+
+// Invented desktop Feishu user agents: a conversation tab, then a web window.
+const feishuTabAgent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/147.0.0.0 Safari/537.36 Lark/8.9.7 LarkLocale/zh_CN Electron/Native';
+const feishuWindowAgent=feishuTabAgent+' WebApp/window SuperApp';
+test('a Feishu desktop conversation tab places the call in a Feishu window instead of asking for a refused microphone',async t=>{
+  let microphones=0;const opened=[];
+  // Feishu takes the AppLink itself, so window.open reports no window.
+  const f=await fixture(t,{search:'?phone=feishu_test',userAgent:feishuTabAgent,URL,open:(...args)=>{opened.push(args);return null;},
+    getUserMedia:()=>{microphones++;throw Object.assign(Error('denied'),{name:'NotAllowedError'});},
+    api:(route,payload,fallback)=>route==='status'?{ready:true,unidentified:true,confirmationAvailable:true}:fallback});
+  assert.match(f.view.get().statusText,/独立窗口/);
+  await f.context.startCall();
+  assert.equal(opened.length,1);
+  const link=new URL(opened[0][0]);
+  assert.equal(link.origin+link.pathname,'https://applink.feishu.cn/client/web_url/open');
+  assert.equal(link.searchParams.get('mode'),'window');
+  assert.equal(link.searchParams.get('url'),'https://voice.test/voice/feishu?phone=feishu_test');
+  assert.equal(microphones,0);assert.equal(f.peers.length,0);assert.equal(f.view.get().confirmation,undefined);
+  assert.deepEqual(f.requests.map(r=>r.route),['status']);
+  assert.match(f.view.get().statusText,/新窗口/);
+});
+
+test('a Feishu desktop tab that already has the microphone calls in place',async t=>{
+  const opened=[];
+  const f=await fixture(t,{search:'?phone=feishu_test&guest=1',userAgent:feishuTabAgent,URL,open:(...args)=>{opened.push(args);return {};},
+    permissions:{query:async()=>({state:'granted'})},
+    api:(route,payload,fallback)=>route==='status'?{ready:true,unidentified:true,confirmationAvailable:true}:fallback});
+  await f.context.startCall();
+  assert.equal(opened.length,0);assert.ok(f.requests.some(r=>r.route==='session'));
+});
+
+test('a refused microphone in a Feishu window says Feishu refused it, not to allow access',async t=>{
+  const f=await fixture(t,{search:'?phone=feishu_test&guest=1',userAgent:feishuWindowAgent,
+    getUserMedia:()=>Promise.reject(Object.assign(Error('Permission denied'),{name:'NotAllowedError'})),
+    api:(route,payload,fallback)=>route==='status'?{ready:true,unidentified:true,confirmationAvailable:true}:fallback});
+  await f.context.startCall();
+  assert.equal(f.view.get().statusText,microphoneDeniedMessage('window'));
+  const browser=await fixture(t,{getUserMedia:()=>Promise.reject(Object.assign(Error('Permission denied'),{name:'NotAllowedError'}))});
+  await browser.context.startCall();
+  assert.equal(browser.view.get().statusText,'请允许麦克风访问后重试。');
 });
 
 test('an explicit visitor choice keeps the phone button on the guest call path',async t=>{
