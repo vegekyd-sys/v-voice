@@ -581,7 +581,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const names=new Set(['login.start','sdk.loaded','sdk.ready','client.code','identity.confirmed','login.complete']);
         const stages=value.stages.slice(0,8).filter(s=>names.has(s?.name)&&duration(s.ms)).map(s=>({name:s.name,ms:Math.round(s.ms)}));
         const server=Object.fromEntries(['app_token','code_exchange','user_info','conversation'].filter(k=>duration(value.server?.[k])).map(k=>[k,Math.round(value.server[k])]));
-        console.info(JSON.stringify({type:'voice.entry-timing',outcome:['identified','guest','remembered'].includes(value.outcome)?value.outcome:'unknown',totalToDialMs:Math.round(value.totalToDialMs),stages,server}));
+        const navKeys=['redirect','fetchStart','dns','connect','tls','wait','download','responseEnd','domInteractive'];
+        const nav=Object.fromEntries(navKeys.filter(k=>duration(value.nav?.[k])).map(k=>[k,Math.round(value.nav[k])]));
+        console.info(JSON.stringify({type:'voice.entry-timing',outcome:['identified','guest','remembered'].includes(value.outcome)?value.outcome:'unknown',totalToDialMs:Math.round(value.totalToDialMs),stages,server,...(Object.keys(nav).length?{nav}:{})}));
         return json(res,200,{ok:true});
       }
       if(pathname==='/public'&&req.method==='GET'){
