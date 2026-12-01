@@ -21,10 +21,14 @@
  *                 (typed-speech.mjs), as the caller's own turn, with the exact words as text beside it.
  * compactResults: the service compacts a search before handing it over (a delegation bridge words results itself).
  * nativeDuplex:   full-duplex audio with the provider's own end-of-turn, where no speaker routing is in front.
+ * asideSpeech:    the model writes in a creation call the line to say as it starts (startLine), and the bridge says
+ *                 it on a connection of its own while the call waits for the work. SeedRealtime says nothing before
+ *                 a call (0 of 69, 12/01); made to, it cancels its own reply and loses the call, and a call answered
+ *                 "started" at once was taken for done and made twice when the caller spoke meanwhile.
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,asideSpeech:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
 });

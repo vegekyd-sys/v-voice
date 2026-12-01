@@ -47,6 +47,46 @@ function trace(direction, e) {
 }
 
 
+// One line V says beside the call, on a short connection of its own: the call's own session never hears it.
+// (Sent into the call's session while a function call is pending, a line cancels that reply, and the call's
+// result is then never spoken: raw API, 12/01.) Nothing is said on this connection but the line.
+// The audio comes faster than real time and ends with output_audio.done; there is no response.done.
+export async function sayAsideLine(text,{createWebSocket,apiKey,voice=SEED_REALTIME_VOICE,onAudio,signal,timeoutMs=6000}) {
+  signal?.throwIfAborted();
+  const socket = await createWebSocket(endpoint,{headers:{'X-Api-Key':apiKey,'X-Api-Connect-Id':randomUUID()},maxPayload:2*1024*1024});
+  return await new Promise((resolve,reject) => {
+    let bytes = 0, over = false;
+    const finish = error => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort',abort);
+      try { socket.close(); } catch {}
+      if (error && !bytes) reject(error); else resolve(bytes);
+    };
+    const timer = setTimeout(() => finish(Error('V 的旁白没有声音')),timeoutMs);
+    const abort = () => finish(signal.reason ?? Error('已取消'));
+    signal?.addEventListener('abort',abort,{once:true});
+    const send = message => { if (socket.readyState === 1) socket.send(JSON.stringify({event_id:randomUUID(),...message})); };
+    const start = () => send({type:'session.create',session:{model:SEED_REALTIME_MODEL,instructions:'只朗读给定的句子。',
+      audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice}}}});
+    socket.on('error',() => finish(Error('V 的旁白连接失败')));
+    socket.on('close',() => finish(Error('V 的旁白连接已断开')));
+    socket.on('message',raw => {
+      let event;
+      try { event = JSON.parse(raw); } catch { return finish(Error('V 的旁白消息格式错误')); }
+      if (event.type === 'error') return finish(Error('V 的旁白被拒绝'));
+      if (event.type === 'session.created') send({type:'speech_text_buffer.commit',text});
+      else if (event.type === 'response.output_audio.delta' && typeof (event.audio ?? event.delta) === 'string') {
+        const pcm = Buffer.from(event.audio ?? event.delta,'base64');
+        bytes += pcm.length;
+        onAudio?.(pcm);
+      } else if (event.type === 'response.output_audio.done' || event.type === 'response.done' || event.type === 'response.canceled') finish();
+    });
+    if (socket.readyState === 1) start(); else socket.once('open',start);
+  });
+}
+
 // The audio/video service owns turn-taking. Transcription is presentation only.
 // A canceled response retires queued audio even if a late packet follows it.
 export class SeedRealtimeBridge {
@@ -451,6 +491,10 @@ export class SeedRealtimeBridge {
     if (options.speak) options.speak(spoken);
     // (A finished piece of work said into the caller's first word is said again; a lesson script is not.)
     else this.speakProgress(spoken,{caption:true,again:Array.from(spoken).length <= HOST_RETRY_CHARS});
+  }
+  /** A line said beside this call, never into its session (sayAsideLine). */
+  sayAside(text,{onAudio,signal}={}) {
+    return sayAsideLine(text,{createWebSocket:this.createWebSocket,apiKey:this.apiKey,voice:this.request.voice ?? SEED_REALTIME_VOICE,onAudio,signal});
   }
   speakProgress(text,{caption=false,source='V-backend-summary',again=false}={}) {
     if (!text || !this.ready) return;

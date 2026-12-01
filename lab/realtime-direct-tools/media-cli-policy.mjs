@@ -45,6 +45,11 @@ export const CREATE_VISUAL_TOOL = Object.freeze({
     images:{type:'array',maxItems:4,items:{type:'string'},description:'可选，要用到的图：画面上图片的编号或名字，V 自己的形象写 v。第一张是主体，其余作参考。'}
   }}
 });
+// For a model whose bridge says it beside the call (capabilities.mjs, asideSpeech): its own words as the work starts.
+export const START_LINE_PARAMETER = Object.freeze({type:'string',maxLength:60,description:'必填。开工时对用户说的一句口语，点明在做什么，例如“好，给你画一艘红色小帆船，稍等一下”；做视频说要等一会儿，不说“马上”。系统调用时马上用你的声音说出这句，你这一轮不用再说开工的话。'});
+export const withStartLine = tool => ({...tool,parameters:{...tool.parameters,properties:{...tool.parameters.properties,startLine:START_LINE_PARAMETER}}});
+/** The start line as it may be said: one short line, no links or ids. */
+export const sayableStartLine = value => { const line = typeof value === 'string' ? value.trim() : ''; return line && line.length <= 60 && !/https?:|[\u0000-\u001f]|<<<|voice-exec-/u.test(line) ? line : ''; };
 // One user request that needs several steps (look something up, then make
 // something from it). Written once for every function-calling model.
 export const RESEARCH_CHAIN_POLICY = '一次要求多步时逐项做完，不停在口头承诺：记忆里查到的对象用作查网页的依据，网页里的事实用作下一步的输入；要根据资料作图或做短视频，拿到资料后在同一轮调用 create_visual，不必再问一次。单纯问事实就直接回答，不生成作品。已提交的任务不重复。';
