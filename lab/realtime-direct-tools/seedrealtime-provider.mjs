@@ -34,6 +34,9 @@ const UNANSWERED_MS = 4000;
 const UNANSWERED_LINE = '刚才那句我没接上，你再说一遍？';
 // Opt-in protocol trace for a Candidate: event names, ids and sizes only, never text or audio.
 const TRACE = process.env.VOICE_SEED_REALTIME_TRACE === '1';
+// The model speaking up on its own (what it sees change, a pause): on in Volcengine's own web
+// demo (extension.extra.enable_proactive_speak), off here unless a Candidate opts in for comparison.
+const PROACTIVE = process.env.VOICE_SEED_REALTIME_PROACTIVE === '1';
 function trace(direction, e) {
   if (!TRACE || e.type === 'input_audio_buffer.append' || e.type === 'input_image_buffer.append' ||
       /\.delta$/u.test(e.type ?? '')) return;
@@ -150,7 +153,7 @@ export class SeedRealtimeBridge {
         session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:instructions.join('\n'),
           audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:this.request.voice ?? SEED_REALTIME_VOICE}},
           tools:tools.map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
-        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:false}}
+        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:PROACTIVE}}
       }));
     });
   }
