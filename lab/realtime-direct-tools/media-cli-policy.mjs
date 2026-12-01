@@ -48,8 +48,10 @@ export const CREATE_VISUAL_TOOL = Object.freeze({
 // For a model that must get its call out within about a second (capabilities.mjs, shortToolCalls). The video's
 // script is written out again by the service's director (media-script.mjs); a picture is made from these words.
 export const SHORT_CALL_EXEC_ROUTE = '做图、改图、用画面上的图或 V 的形象做视频，一律用 create_visual（要用的图写进 images），不要用 exec 写 makaron 命令。';
+// Which pictures to name is told where Seed reads it, in the tool, not by the service guessing from the words.
 export const withShortPrompt = tool => ({...tool,parameters:{...tool.parameters,properties:{...tool.parameters.properties,
-  prompt:{...tool.parameters.properties.prompt,description:'一两句话说清画面，40 字以内，写主体、动作和风格。'}}}});
+  prompt:{...tool.parameters.properties.prompt,description:'一两句话说清画面，40 字以内，写主体、动作和风格。'},
+  images:{...tool.parameters.properties.images,description:'要用到的图，第一张是主体。画面里有你自己（用户说“你在……”“画你”“用你的形象”）写 v。用户说“第二张”“上一张”“刚才那张”“类似的”“把它做成视频”，写屏幕上那张图的编号（a1、a2……按做出来的顺序），这时不再写 v，那张图里已经有你。'}}}});
 // One user request that needs several steps (look something up, then make
 // something from it). Written once for every function-calling model.
 export const RESEARCH_CHAIN_POLICY = '一次要求多步时逐项做完，不停在口头承诺：记忆里查到的对象用作查网页的依据，网页里的事实用作下一步的输入；要根据资料作图或做短视频，拿到资料后在同一轮调用 create_visual，不必再问一次。单纯问事实就直接回答，不生成作品。已提交的任务不重复。';
