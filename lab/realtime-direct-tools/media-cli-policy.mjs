@@ -8,9 +8,13 @@ export const MEDIA_CLI_START_NOTICE = '创作接话与执行：用户第一次�
 export function mediaStatusQuestion(text) {
   return /^(?:那个|现在|这个|这张图|这个视频|图片|视频|你|你现在|你到底|那)?(?:到底)?(?:做(?:好|完|了)?(?:了)?(?:没|没有|吗)|好(?:了)?(?:没|没有|吗)|完成(?:了)?(?:没|没有|吗)|开始(?:了)?(?:没|没有|吗)|有在做吗|还在做吗|在做吗|怎么样了|进度怎么样|做到哪了|到哪了)[啊呀呢吗了么嘛\s?？!！。]*$/u.test(String(text??'').trim());
 }
-export function mediaCliInstructions(catalog, {surface='phone'}={}) {
+// With create_visual offered, a new picture or clip from words goes through it:
+// one short JSON call instead of a hand-written shell command and polling.
+export const CREATE_VISUAL_START_NOTICE = '新做的图片或短视频（按文字描述，包括根据刚查到的资料创作）调用 create_visual：先用一句简短口语回应具体画面，同一轮立即调用；服务等成品上屏后才回执，不写 makaron 命令，也不用 process 跟进。下面的 exec / makaron 规则只用于修改已有图片、用屏幕上的图做视频、多张参考图，以及跟进原有任务。';
+export function mediaCliInstructions(catalog, {surface='phone',visual=false}={}) {
   if (!['exec','process'].every(id=>catalog.some(tool=>tool.id===id))) return '';
   return [
+    ...(visual ? [CREATE_VISUAL_START_NOTICE] : []),
     '前台快速创作：出图、改图、做一条 5–15 秒的视频，并且要用的素材都在手上（用户说的话、屏幕素材现状和常驻素材里的图）时，直接用 exec 调用已安装的 makaron CLI，自己跟进结果；不走 makaron chat、video script。用户点名的素材不在手上（他以前发过的照片、文件或文档里的图、以前通话做的作品、他自己或别人的头像）、要超过 15 秒或多段拼接、要配乐配字幕、要成套策划，或者用户明确要求后台时，交 delegate_to_v，不要只凭文字硬做一个出来。用户一次要两三张各自独立的图（“做三张不同风格的”），一张一张连着做，每张单独提交一次 exec，不交后台；要先出方案的成套设计才交后台。生成后查看状态和展示属于同一直接任务，不能因为有多个步骤或需要等待就转后台。',
     MEDIA_CLI_START_NOTICE,
     `图片命令：makaron edit --image-model ${CALL_IMAGE_MODEL.id} --aspect 16:9 '画面描述'；比例按用户要求，未指定可省略 --aspect。修改已有图片时加 --image \'真实图片URL\'，额外参考用 --ref（可以写多个，一个角色一张）；参考图用HTTPS链接。准确使用 ${CALL_IMAGE_MODEL.label}，不自动换模型。`,
@@ -42,7 +46,7 @@ export const CREATE_VISUAL_TOOL = Object.freeze({
 });
 // One user request that needs several steps (look something up, then make
 // something from it). Written once for every function-calling model.
-export const RESEARCH_CHAIN_POLICY = '按文字描述新做一张图或一段短视频（包括根据查到的资料创作）时调用 create_visual：它直接返回成品和上屏回执，不用写 makaron 命令，也不用 process 跟进。修改已有图片、用屏幕上的图做视频，才用 exec 的 makaron 命令。一次要求多步时逐项做完，不停在口头承诺：记忆里查到的对象用作查网页的依据，网页里的事实用作下一步的输入；拿到资料后在同一轮调用 create_visual，不必再问一次。单纯问事实就直接回答，不生成作品。已提交的任务不重复。';
+export const RESEARCH_CHAIN_POLICY = '一次要求多步时逐项做完，不停在口头承诺：记忆里查到的对象用作查网页的依据，网页里的事实用作下一步的输入；要根据资料作图或做短视频，拿到资料后在同一轮调用 create_visual，不必再问一次。单纯问事实就直接回答，不生成作品。已提交的任务不重复。';
 const RESEARCH_TOOLS = new Set(['memory_search','web_search','web_fetch']);
 // A lookup answered in the middle of a multi-step request carries the caller's
 // words back with it, so the next step is chosen against the whole request.
