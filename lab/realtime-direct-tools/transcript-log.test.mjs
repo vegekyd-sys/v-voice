@@ -262,3 +262,20 @@ test('floor judgements keep the heard line, probability, timing and outcome, not
   {schema:undefined,captureId:undefined,sequence:undefined,at:undefined,sessionKey:undefined,provider:undefined,model:undefined,modelSource:undefined,voiceSessionId:undefined,type:'floor.judged',outcome:'dropped',toV:false,probability:0.07,ms:512,heard:'阿姨，帮我开下灯',turnId:'turn',responseId:'lesson'});
  assert.equal(rows[2].outcome,'fallback');assert.equal(rows[2].toV,null);assert.equal(rows[2].probability,null);assert.equal(rows[2].ms,undefined);
 });
+
+test('a made picture keeps how long making, storing and the page receipt took, never a path or address',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'start'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'result',ok:true,exitCode:0,generateMs:10840.6,storeMs:1150,bytes:347610,format:'jpg',file:'/tmp/SECRET.jpg',url:'https://cdn.example/SECRET.jpg'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'published',shown:true,ackMs:420}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'other',phase:'result',ok:false,exitCode:2,generateMs:-5,format:'../SECRET'}));
+ assert.equal(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'SECRET'}),false);
+ await f.log.close();const rows=(await f.rows()).filter(row=>row.type==='tool.media-cli');
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.map(({phase,ok,exitCode,generateMs,storeMs,bytes,format,shown,ackMs})=>({phase,ok,exitCode,generateMs,storeMs,bytes,format,shown,ackMs})),[
+  {phase:'start',ok:undefined,exitCode:undefined,generateMs:undefined,storeMs:undefined,bytes:undefined,format:undefined,shown:undefined,ackMs:undefined},
+  {phase:'result',ok:true,exitCode:0,generateMs:10841,storeMs:1150,bytes:347610,format:'jpg',shown:undefined,ackMs:undefined},
+  {phase:'published',ok:undefined,exitCode:undefined,generateMs:undefined,storeMs:undefined,bytes:undefined,format:undefined,shown:true,ackMs:420},
+  {phase:'result',ok:false,exitCode:2,generateMs:undefined,storeMs:undefined,bytes:undefined,format:undefined,shown:undefined,ackMs:undefined},
+ ]);
+});
