@@ -24,7 +24,8 @@ const entry = (await readFile(entryFile, 'utf8')).trim();
 const questions = await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: (await readFile(`${dir}/q${i}.pcm`)).toString('base64')})));
 
 const browser = await chromium.launch({headless: true, ...(process.env.VOICE_TEST_CHROMIUM ? {executablePath: process.env.VOICE_TEST_CHROMIUM} : {}),
-  args: ['--autoplay-policy=no-user-gesture-required']});
+  // VOICE_TEST_HOST_RULES: e.g. "MAP <candidate host> <edge IP>", so a Mac behind a fake-IP proxy dials the home line directly.
+  args: ['--autoplay-policy=no-user-gesture-required', ...(process.env.VOICE_TEST_HOST_RULES ? ['--no-proxy-server', `--host-resolver-rules=${process.env.VOICE_TEST_HOST_RULES}`] : [])]});
 const ctx = await browser.newContext({viewport: {width: 390, height: 844}, permissions: ['microphone']});
 if (variant !== 'new') await ctx.route('**/assets/opus-0.1.1/**', route => route.abort());
 await ctx.addInitScript(({bytesPerSecond, dropMarks}) => {
