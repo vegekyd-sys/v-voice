@@ -169,7 +169,17 @@ export class SeedRealtimeBridge {
     const now = performance.now();
     let energy = 0;
     for (let i = 0; i + 1 < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
-    if (Math.sqrt(energy / (frame.length / 2)) > 600) this.voiceAt = now;
+    const rms = Math.sqrt(energy / (frame.length / 2));
+    if (rms > 600) this.voiceAt = now;
+    if (TRACE) {
+      // Microphone level as the model hears it: one line per 200 ms window, peak RMS.
+      this.levelPeak = Math.max(this.levelPeak ?? 0, rms);
+      if (now - (this.levelAt ?? 0) >= 200) {
+        if ((this.levelPeak > 100) || this.levelLoud) console.error('seedrealtime.trace ' + JSON.stringify({at:Date.now(),direction:'mic',type:'level',rms:Math.round(this.levelPeak),buffered:this.microphone.length}));
+        this.levelLoud = this.levelPeak > 100;
+        this.levelPeak = 0; this.levelAt = now;
+      }
+    }
     const stall = this.stall;
     if (!stall?.item || this.typed) return;
     if (now - stall.at > 15000) { this.stall = null; return; }
