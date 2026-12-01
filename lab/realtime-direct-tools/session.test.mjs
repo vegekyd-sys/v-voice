@@ -2570,6 +2570,33 @@ test('a SeedRealtime reply that continues the question after a cancel keeps its 
   assert.equal(f.client.sent.filter(e=>e.type==='audio').length,2);
 });
 
+test('after the model cancels its reply for more speech, a quiet open turn is closed once',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='input_audio_buffer.commit').length;
+  // The caller still talking keeps the turn open.
+  f.event({type:'response.created',question_id:'q1'});
+  f.event({type:'response.canceled',question_id:'q1'});
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'rest'});
+  const loud=Buffer.alloc(960);for(let i=0;i<loud.length;i+=2)loud.writeInt16LE(i%4?6000:-6000,i);
+  const talking=setInterval(()=>f.client.emit('message',loud,true),20);
+  await delay(1800);
+  clearInterval(talking);
+  assert.equal(commits(),0);
+  // Quiet afterwards: the open turn is committed, once.
+  await delay(1600);
+  assert.equal(commits(),1);
+  await delay(600);
+  assert.equal(commits(),1);
+  // A cancel followed by the model's own new reply needs nothing.
+  f.event({type:'response.created',question_id:'q2'});
+  f.event({type:'response.canceled',question_id:'q2'});
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'next'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'next',transcript:'好的'});
+  await delay(1800);
+  assert.equal(commits(),1);
+});
+
 test('hanging up during a SeedRealtime handshake settles the pending call',async ()=>{
   const socket=new EventEmitter();
   socket.close=()=>socket.emit('close',1000);

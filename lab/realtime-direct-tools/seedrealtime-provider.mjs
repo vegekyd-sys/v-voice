@@ -132,6 +132,7 @@ export class SeedRealtimeBridge {
     const bytes = Buffer.alloc(frameBytes);
     source.copy(bytes,0,0,frameBytes);
     this.send({type:'input_audio_buffer.append',audio:bytes.toString('base64')});
+    this.watchStalledTurn(bytes);
     // A photo is one capture. Keep it in the video stream while the caller's
     // question is reaching the model, including the time needed to synthesize it.
     if (this.still) {
@@ -146,6 +147,24 @@ export class SeedRealtimeBridge {
       this.typed.finish(true);
       this.typed = null;
     }
+  }
+  // After the model cancels its own reply because the caller went on talking
+  // (it took a pause mid-sentence for the end), its new turn can stay open
+  // indefinitely: no transcript, no reply, until the caller speaks again. Once
+  // the caller has been quiet for a moment, close that turn the documented way
+  // (input_audio_buffer.commit). Only after a provider cancel, once per cancel.
+  watchStalledTurn(frame) {
+    const now = performance.now();
+    let energy = 0;
+    for (let i = 0; i + 1 < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
+    if (Math.sqrt(energy / (frame.length / 2)) > 600) this.voiceAt = now;
+    const stall = this.stall;
+    if (!stall?.item || this.typed) return;
+    if (now - stall.at > 15000) { this.stall = null; return; }
+    if (now - stall.at < 1500 || now - (this.voiceAt ?? 0) < 1200) return;
+    this.stall = null;
+    this.send({type:'input_audio_buffer.commit'});
+    this.request.onDiagnostic?.({stage:'turn-committed'});
   }
   async sendTypedSpeech(text, audio) {
     const pcm = await audio;
@@ -212,6 +231,7 @@ export class SeedRealtimeBridge {
       if (id && this.retired.has(id)) return;
       this.audioResponseId = id ?? randomUUID();
       this.outputId = null;
+      this.stall = null;
       this.responseActive = true;
       this.hasResponded = true;
       r.onProtocolEvent?.({type:e.type,response_id:this.audioResponseId});
@@ -233,6 +253,7 @@ export class SeedRealtimeBridge {
       this.outputId = null;
       this.responseActive = false;
       this.speechCaption = null;
+      this.stall = {at:performance.now(),item:null};
       r.onClearAudio?.('provider-canceled',{retiredResponseId});
       r.onResponseDone?.({status:'cancelled',responseId:retiredResponseId});
       return;
@@ -255,6 +276,7 @@ export class SeedRealtimeBridge {
         this.releaseQuestionPhoto();
         break;
       case 'conversation.item.input_audio_transcription.started':
+        if (this.stall && !this.stall.item) this.stall.item = inputItem ?? true;
         this.receivingSpeech = true;
         this.releaseQuestionPhoto();
         this.rememberQuestion(inputItem);
@@ -281,6 +303,7 @@ export class SeedRealtimeBridge {
         }
         this.typedTranscript = null;
         this.receivingSpeech = false;
+        if (this.stall?.item && (this.stall.item === true || this.stall.item === inputItem)) this.stall = null;
         this.finishQuestion(inputItem);
         break;
       case 'response.output_text.delta':
@@ -397,6 +420,7 @@ export class SeedRealtimeBridge {
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
     this.pendingQuestions.clear();
     this.still = null;
+    this.stall = null;
     this.questionPhoto = null;
     this.typed?.finish(false);
     this.typed = null;
