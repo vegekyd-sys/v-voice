@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-feishu-mac-window.20261201.1',date:'2026-12-01',
+    title:'电脑飞书里也能打给 V 了',
+    items:[
+      '在电脑飞书会话顶部的「打给 V」里点拨号，会在飞书独立窗口打开电话，在新窗口里再点一次拨号就能接通。会话标签里飞书不给麦克风，以前会一直提示「请允许麦克风访问」。',
+      '飞书没给麦克风时，提示会说明是飞书拒绝的，不再让人去系统设置里找。',
+    ],
+  },
+  {
     version:'voice-remember-device.20261201.1',date:'2026-12-01',
     title:'自己的手机和电脑，不用反复重新进入',
     items:[
