@@ -15,6 +15,16 @@ export function seedRealtimeVoice(voice = SEED_REALTIME_VOICE) {
 }
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
+// Opt-in protocol trace for a Candidate: event names, ids and sizes only, never text or audio.
+const TRACE = process.env.VOICE_SEED_REALTIME_TRACE === '1';
+function trace(direction, e) {
+  if (!TRACE || e.type === 'input_audio_buffer.append' || e.type === 'input_image_buffer.append' ||
+      /\.delta$/u.test(e.type ?? '')) return;
+  const ids = Object.fromEntries(Object.entries(e).filter(([k]) => /_id$/u.test(k) && k !== 'event_id'));
+  const items = Array.isArray(e.items) ? e.items.map(i => ({role:i.role, name:i.name, call:Boolean(i.call_id), bytes:JSON.stringify(i).length})) : undefined;
+  console.error('seedrealtime.trace ' + JSON.stringify({at:Date.now(), direction, type:e.type, ...ids, ...(items ? {items} : {}),
+    ...(e.error ? {error:{code:e.error.code, type:e.error.type}} : {})}));
+}
 
 
 // The audio/video service owns turn-taking. Transcription is presentation only.
@@ -37,6 +47,7 @@ export class SeedRealtimeBridge {
   }
   send(message) {
     if (this.socket?.readyState !== 1 || this.closed) return false;
+    trace('out', message);
     this.socket.send(JSON.stringify({event_id:randomUUID(),...message}));
     return true;
   }
@@ -87,6 +98,7 @@ export class SeedRealtimeBridge {
         if (this.closed || failed || socket !== this.socket) return;
         let event;
         try { event = JSON.parse(raw); } catch { return fail('实时音视频消息格式错误'); }
+        trace('in', event);
         if (event.type === 'error') {
           const code = String(event.error?.code ?? '');
           return fail(code.startsWith('55') ? '火山实时音视频服务暂时不可用，请稍后重拨。' : '实时音视频请求被拒绝，请检查模型权限和配置。',classifySeeduplexError(event));
