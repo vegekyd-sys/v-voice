@@ -194,8 +194,11 @@ export class SeedRealtimeBridge {
         this.levelPeak = 0; this.levelAt = now;
       }
     }
+    // (A turn opened the moment the model canceled its own reply, with nobody talking, never
+    // closes either: regression of 12/01, 120 s of silence until the idle hang-up.)
     const turn = this.turn;
-    if (turn?.voiced && !turn.committed && !this.responseActive && !this.typed && now - this.voiceAt >= HESITATION_MS) {
+    if (turn && (turn.voiced || turn.afterCancel && now - turn.at >= HESITATION_MS) && !turn.committed && !this.responseActive && !this.typed &&
+        now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
       turn.committed = true;
       this.send({type:'input_audio_buffer.commit'});
       this.request.onDiagnostic?.({stage:'turn-committed'});
@@ -292,6 +295,7 @@ export class SeedRealtimeBridge {
       this.outputId = null;
       this.responseActive = false;
       this.speechCaption = null;
+      this.canceledAt = performance.now();
       const host = this.hostResponse;
       this.hostResponse = null;
       if (host?.again && host.bytes < HOST_RETRY_BYTES) this.hostQueue.unshift({...host,again:false});
@@ -317,7 +321,7 @@ export class SeedRealtimeBridge {
         this.releaseQuestionPhoto();
         break;
       case 'conversation.item.input_audio_transcription.started':
-        if (!this.turn || this.turn.item !== inputItem) this.turn = {item:inputItem,at:performance.now(),voiced:false,committed:false};
+        if (!this.turn || this.turn.item !== inputItem) this.turn = {item:inputItem,at:performance.now(),voiced:false,committed:false,afterCancel:performance.now() - (this.canceledAt ?? -Infinity) < 600};
         this.receivingSpeech = true;
         this.releaseQuestionPhoto();
         this.rememberQuestion(inputItem);

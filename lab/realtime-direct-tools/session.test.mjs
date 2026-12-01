@@ -2594,6 +2594,15 @@ test('a SeedRealtime turn the caller trails off in is closed after two quiet sec
   f.event({type:'conversation.item.input_audio_transcription.started',item_id:'noise'});
   await delay(2600);
   assert.equal(commits(),1);
+  // The model cancels its own reply and a turn opens on silence at once: closed as well.
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'noise',transcript:''});
+  f.event({type:'response.created',question_id:'self'});
+  f.event({type:'response.canceled',question_id:'self'});
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'after-cancel'});
+  await delay(1600);
+  assert.equal(commits(),1);
+  await delay(900);
+  assert.equal(commits(),2);
 });
 
 test('V\'s own SeedRealtime lines wait until the caller is done, and a result cut off at its first word is said again once',async t=>{
