@@ -1,5 +1,7 @@
 // Identity is resolved inside the phone page. No second document or login screen.
 // Only the server exchanges the code and decides the caller/conversation.
+import {feishuDesktopContainer} from './feishu-desktop.mjs';
+
 export function connectFeishuClient({config,window,document,fetch=globalThis.fetch,setTimer=setTimeout,clearTimer=clearTimeout}) {
   let finished=false,exchanging=false,timer,resolve;
   const ready=new Promise(done=>{resolve=done;});
@@ -47,6 +49,9 @@ export function connectFeishuClient({config,window,document,fetch=globalThis.fet
     else legacy();
   };
   record('login.start');
+  // A Feishu desktop conversation tab never gets the SDK bridge; loading it
+  // there only ends in sdk-missing. Go straight to the confirmed-card path.
+  if(feishuDesktopContainer(window.navigator?.userAgent)==='embedded'){fallback(null,'desktop-tab');return {ready,fallback};}
   timer=setTimer(()=>fallback({errno:null},'timeout'),8000);
   const script=document.createElement('script');
   script.src='https://lf1-cdn-tos.bytegoofy.com/goofy/lark/op/h5-js-sdk-1.5.26.js';

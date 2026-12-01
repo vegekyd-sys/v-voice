@@ -176,14 +176,14 @@ test('dynamic group iOS handoff retains verified actor without OAuth cookie and 
  assert.equal((await f.send(path+'ios-binding/access?phone='+devicePhone,{cookies:'',body:{deviceAccess}})).status,401);
 });
 
-function clientFixture({mode='success'}={}) {
- const locations=[],requests=[],elements={guest:{addEventListener(_,f){this.click=f;}},status:{}},timers=[];
+function clientFixture({mode='success',userAgent='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Lark/7.30.0'}={}) {
+ const locations=[],requests=[],elements={guest:{addEventListener(_,f){this.click=f;}},status:{}},timers=[],scripts=[];
  let sdkOptions;
- const window={location:{replace:x=>locations.push(x)},h5sdk:{error(){},ready:f=>f()},tt:{requestAccess:args=>{sdkOptions=args;if(mode==='success')args.success({code:'client-code'});else if(mode==='failure')args.fail({errno:20027});}}};
- const document={getElementById:id=>elements[id],createElement:()=>({}),head:{append:script=>{if(mode==='load-failure')script.onerror();else script.onload();}}};
+ const window={navigator:{userAgent},location:{replace:x=>locations.push(x)},h5sdk:{error(){},ready:f=>f()},tt:{requestAccess:args=>{sdkOptions=args;if(mode==='success')args.success({code:'client-code'});else if(mode==='failure')args.fail({errno:20027});}}};
+ const document={getElementById:id=>elements[id],createElement:()=>({}),head:{append:script=>{scripts.push(script);if(mode==='load-failure')script.onerror();else script.onload();}}};
  const result=connectFeishuClient({config:{appId:'cli_fixture',state:'nonce',endpoint:'/voice/feishu/client-login',guest:'/voice/feishu?guest=1'},window,document,
   fetch:async(url,init)=>{requests.push({url,init});return {ok:true,json:async()=>({status:JSON.parse(init.body).code?{ready:true,accountLabel:'Alice Fixture'}:{ready:true,unidentified:true}})};},setTimer:f=>{timers.push(f);return 1;},clearTimer:()=>{}});
- return {locations,requests,elements,timers,result,get sdkOptions(){return sdkOptions;}};
+ return {locations,requests,elements,timers,scripts,result,get sdkOptions(){return sdkOptions;}};
 }
 
 test('client SDK confirms identity in the phone page without navigation',async()=>{
@@ -198,6 +198,18 @@ test('SDK denial, loading failure and timeout stay in the phone page as a guest'
   const f=clientFixture({mode});if(mode==='timeout')f.timers[0]();
   assert.deepEqual(await f.result.ready,{ready:true,unidentified:true});assert.deepEqual(f.locations,[]);assert.equal(f.requests.length,1);assert.ok(JSON.parse(f.requests[0].init.body).failure);
  }
+});
+
+test('a Feishu desktop conversation tab skips the SDK it never gets and reports why',async()=>{
+ const f=clientFixture({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/147.0.0.0 Safari/537.36 Lark/8.9.7 LarkLocale/zh_CN Electron/Native'});
+ assert.deepEqual(await f.result.ready,{ready:true,unidentified:true});
+ assert.equal(f.scripts.length,0);assert.equal(f.sdkOptions,undefined);
+ assert.deepEqual(JSON.parse(f.requests[0].init.body),{state:'nonce',failure:{code:null,step:'desktop-tab'}});
+});
+test('a Feishu desktop web window still signs in through the SDK',async()=>{
+ const f=clientFixture({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/147.0.0.0 Safari/537.36 Lark/8.9.7 LarkLocale/zh_CN Electron/Native WebApp/window SuperApp'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(f.scripts.length,1);assert.deepEqual(JSON.parse(f.requests[0].init.body),{state:'nonce',code:'client-code'});
 });
 
 test('production-shaped App-ID legacy grants work through both URLs and share management with canonical grants',async t=>{

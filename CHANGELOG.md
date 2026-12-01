@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — Calls from Feishu desktop conversation tabs open in a Feishu window (`voice-feishu-mac-window.20261201.1`)
+
+- Feishu desktop shows a conversation's top tab in an embedded view whose user agent has no `WebApp/` token: the H5 SDK never defines `h5sdk` there (every load was logged as `sdk-missing`) and `getUserMedia` is refused without a prompt, so a dial only ever said to allow the microphone. A Feishu web window (the `web_url` AppLink, `mode=window`) has both.
+- In that tab the SDK is no longer loaded (the failed step is logged as `desktop-tab`), and a dial without a microphone grant opens this conversation's phone page in a Feishu window. Phones, browsers and Feishu web windows are unchanged.
+- A refused microphone inside desktop Feishu says Feishu refused it instead of asking to allow access.
+
 ## 2026-12-01 — The owner's own devices are remembered (`voice-remember-device.20261201.1`)
 
 - The personal page removes the access token from its address as soon as it has been exchanged, and the cookie lasted seven days without renewal: a bookmark stopped working a week after the full link was opened, however often it was used. The owner's entry (only `tianyi`) now lasts a year and is renewed, same visitor, at most once a day while in use. An expired cookie is never renewed; rotating the entry's token ends every device. Guests, temporary grants and every other entry are unchanged.
