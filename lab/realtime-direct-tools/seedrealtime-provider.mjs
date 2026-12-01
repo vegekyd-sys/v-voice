@@ -338,6 +338,7 @@ export class SeedRealtimeBridge {
         this.releaseQuestionPhoto();
         break;
       case 'conversation.item.input_audio_transcription.started':
+        this.inputOpen = inputItem;
         if (!this.turn || this.turn.item !== inputItem) this.turn = {item:inputItem,at:performance.now(),voiced:false,committed:false,afterCancel:performance.now() - (this.canceledAt ?? -Infinity) < 600};
         this.receivingSpeech = true;
         this.releaseQuestionPhoto();
@@ -366,6 +367,7 @@ export class SeedRealtimeBridge {
         this.typedTranscript = null;
         this.receivingSpeech = false;
         if (!inputItem || this.turn?.item === inputItem) this.turn = null;
+        if (!inputItem || this.inputOpen === inputItem) this.inputOpen = undefined;
         this.finishQuestion(inputItem);
         break;
       case 'response.output_text.delta':
@@ -404,9 +406,13 @@ export class SeedRealtimeBridge {
           this.pendingTools.set(item.call_id,results);
           results.set(item.call_id,null);
         }
+        // A call carries no question id. With proactive speaking the reply and its calls can come
+        // before the caller's words are final (12/01: a new picture request was answered with the
+        // previous request's picture); the call then waits for the words still being transcribed.
+        const question = e.question_id ?? this.inputOpen;
         for (const call of calls) {
           if (call.args === null) this.submitToolResult(call.callId,{error:'工具参数格式有误'});
-          else this.afterQuestion(e.question_id,()=>r.onToolCall?.(call));
+          else this.afterQuestion(question,()=>r.onToolCall?.(call));
         }
         break;
       }

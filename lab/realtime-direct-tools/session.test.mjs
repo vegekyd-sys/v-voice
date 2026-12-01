@@ -2710,6 +2710,21 @@ test('attaching a photo after an answer waits for a new question, and only the l
   assert.deepEqual(frames().map(e=>e.image),[Buffer.from('new').toString('base64')]);
 });
 
+test('a SeedRealtime tool call without ids waits for the caller words still being transcribed',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'new-request'});
+  // Proactive speaking: the reply and its call arrive before the words are final.
+  f.event({type:'response.created',question_id:'new-request'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'early',name:'current_time',arguments:'{}'}]});
+  await delay(25);
+  assert(!f.client.sent.some(e=>e.type==='tool.call'));
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'new-request',transcript:'几点了？'});
+  assert(await until(()=>f.client.sent.some(e=>e.type==='tool.call')));
+  const order=f.client.sent.filter(e=>e.type==='tool.call'||e.type==='transcript'&&e.role==='user').map(e=>e.type);
+  assert.deepEqual(order,['transcript','tool.call']);
+});
+
 test('SeedRealtime delivers a tool call after the matching user transcript and returns parallel results as one batch',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
   t.after(()=>f.service.dispose());
