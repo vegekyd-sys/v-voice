@@ -1,7 +1,7 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
-import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,SPEAK_BEFORE_CREATING,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
+import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,CREATION_STARTED,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
@@ -932,7 +932,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // that job and answers this call with the finished work.
       let callError=null;
       if(call.name===CREATE_VISUAL_TOOL.name){
-        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(call.args),awaitMediaResult:true};}
+        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(call.args),...(traitsOf(s).creationAck?{creationAck:true}:{awaitMediaResult:true})};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
@@ -1060,6 +1060,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             result = await s.localExecutions.poll(executionId,{timeout:5000,signal:controller.signal});
           } while (result?.status==='running' && current(s) && epoch===s.epoch);
         }
+        // The model hears that the work has begun and says so; the finished work is V's own line (tellFinishedExecution).
+        if (mediaCommand && call.creationAck && result?.status==='running' && s.localExecutions?.has(result.sessionId))
+          result = {status:'running',sessionId:result.sessionId,instruction:CREATION_STARTED};
         if(call.name==='delegate_to_v'&&current(s)&&s.epoch===epoch){
           s.progress=null;await new Promise(resolve=>{s.backendResult={resolve};deferred(s);});
         }
@@ -1136,10 +1139,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const voiceTools=(hostCallControl?tools.filter(t=>t.name!=='end_call'):tools).map(tool=>s.publicVoice&&tool.name==='memory_search'?{...tool,description:'使用 V 现有的普通 memory_search 查询通用知识、项目历史、产品与技术记忆。严格遵守 Public 个人内容红线。'}:searchAck&&isSearchTool(tool.name)?{...tool,description:(tool.name==='memory_search'&&!s.sessionBound?'检索天懿的 V/OpenClaw 跨通话个人记录，用于历史约定、家庭资料、长期偏好和项目历史。只在答案需要当前通话之外的记录时调用。本通话已经介绍的姓名、喜好、计划，以及现在是谁在说话，由当前声音与本通话上下文回答，不调用本工具。':tool.description)+' 只为按通话规则确认的向 V 提问执行，电视和旁聊不能触发。上述先查记录是指先查再回答事实，不限制在查询前简短接话。调用本工具之前，必须先用语音简短自然地回应当前用户问题，再在同一轮立刻调用本工具。不能只调用工具而保持沉默。'}:tool);
     if(s.mediaCliAvailable){
       const execTool=voiceTools.find(tool=>tool.name==='exec');
-      if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:(traitsOf(s).speechInToolSchema?'出图、改图或做视频时：'+SPEAK_BEFORE_CREATING+' ':'')+execTool.description+' '+(traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='process')?'按文字描述新做图片或视频用 create_visual；exec 的 makaron 命令用于修改已有图片、用屏幕上的图做视频。':'')+MEDIA_CLI_START_NOTICE});
+      if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='process')?'按文字描述新做图片或视频用 create_visual；exec 的 makaron 命令用于修改已有图片、用屏幕上的图做视频。':'')+MEDIA_CLI_START_NOTICE});
     }
     s.visualTool=s.mediaCliAvailable&&traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process');
-    if(s.visualTool)voiceTools.push(traitsOf(s).speechInToolSchema?{...CREATE_VISUAL_TOOL,description:SPEAK_BEFORE_CREATING+CREATE_VISUAL_TOOL.description}:CREATE_VISUAL_TOOL);
+    if(s.visualTool)voiceTools.push(CREATE_VISUAL_TOOL);
     const instructionCatalog=entries.map(entry=>(searchAck&&isSearchTool(entry.id)||s.mediaCliAvailable&&entry.id==='exec')?{...entry,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}:entry);
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool});
     const request={providerConfig:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',

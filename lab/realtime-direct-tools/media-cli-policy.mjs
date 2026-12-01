@@ -34,12 +34,8 @@ export function mediaCliInstructions(catalog, {surface='phone',visual=false}={})
 // (capabilities.mjs `tools:'function'`). It runs as the same permission-checked
 // exec of the media runner; the service follows the job and answers this call
 // with the finished work, so a model never has to poll or write CLI arguments.
-// Put first in a creation tool's description for a model that takes its words before a call from there
-// (capabilities.mjs, speechInToolSchema). Raw SeedRealtime with the call's own session and tools, 12/01: with the
-// rule among the instructions only, 0 of 6 said anything before the call; at the head of this description every
-// run spoke first. One request then lost its call when Seed canceled its own reply mid-line (the service's
-// commit after a cancel is what recovers that). Told to call first and speak after, it never spoke at all.
-export const SPEAK_BEFORE_CREATING = '先用一句简短口语点出要做的画面（“好，给你画……”“好，这就做一段……的视频”），紧接着在同一次回复里调用本工具：这一句和调用是同一次回复，只说不调用就等于没做，也不要等用户回话。';
+// The answer a creation call gets at once where the work is told by V's own line when done (capabilities.mjs, creationAck).
+export const CREATION_STARTED = '已经开始做了。做好会自动显示在屏幕上，系统会告诉用户。现在只用一句短话告诉用户你在做什么画面（例如“好，在给你画……，稍等一下”），不要说已经做好，也不用查询进度。';
 export const CREATE_VISUAL_TOOL = Object.freeze({
   type:'function', name:'create_visual',
   description:'按文字描述生成一张图片或一条短视频，并直接显示在这通电话里。返回的就是成品和展示回执。先查资料再作图时，拿到资料后在同一轮调用，把查到的画面细节写进 prompt。要用到画面上的图或 V 自己的形象（用户说“用你的形象”“把你放进去”），写进 images。',
