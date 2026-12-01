@@ -1,4 +1,4 @@
-import { mediaReferences } from "./media-references.mjs";
+import { mediaReferences, previewImageUrl, previewFallback } from "./media-references.mjs";
 import { renderMarkdown } from "./markdown.mjs";
 
 const plain = (text) =>
@@ -196,13 +196,14 @@ export function createContentView(document, window, { onReading = () => {}, onSa
         }
       }, { once: true });
     } else { media.alt = entry.title; media.decoding = "async"; }
-    media.referrerPolicy = "no-referrer"; media.src = entry.url;
+    // (A picture is shown from its resized copy; it goes back to the original if the copy fails.)
+    media.referrerPolicy = "no-referrer"; media.src = entry.kind === "video" ? entry.url : previewImageUrl(entry.url);
     const wrap = document.createElement("span");
     wrap.className = "markdown-media";
     const failure = document.createElement("span");
     failure.className = "media-error"; failure.hidden = true;
     failure.textContent = "内容暂时无法加载，可以收起后重试。";
-    media.addEventListener("error", () => { failure.hidden = false; });
+    media.addEventListener("error", () => { if (media.src !== entry.url && previewFallback(media, entry.url)) return; failure.hidden = false; });
     wrap.append(media, failure); return wrap;
   };
   const reportMedia = (target, content) => {
