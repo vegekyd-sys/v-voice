@@ -27,7 +27,7 @@ const browser = await chromium.launch({headless: true, ...(process.env.VOICE_TES
   args: ['--autoplay-policy=no-user-gesture-required']});
 const ctx = await browser.newContext({viewport: {width: 390, height: 844}, permissions: ['microphone']});
 if (variant !== 'new') await ctx.route('**/assets/opus-0.1.1/**', route => route.abort());
-await ctx.addInitScript(({bytesPerSecond, dropMarks, forceModel}) => {
+await ctx.addInitScript(({bytesPerSecond, dropMarks}) => {
   const probe = window.__probe = {wire: [], playing: false, queue: 0, peakQueue: 0, sentBytes: 0};
   const now = () => performance.now();
   const AudioCtx = window.AudioContext ?? window.webkitAudioContext;
@@ -49,8 +49,7 @@ await ctx.addInitScript(({bytesPerSecond, dropMarks, forceModel}) => {
   window.WebSocket = class extends OriginalSocket {
     constructor(url, ...rest) {
       const target = new URL(String(url), location.href);
-      if (forceModel && target.searchParams.has('model')) target.searchParams.set('model', forceModel);
-      super(target.href, ...rest);
+      super(url, ...rest);
       this.relay = target.pathname.endsWith('/api/relay') || target.searchParams.has('dialVersion');
       if (!this.relay) return;
       this.addEventListener('message', ({data}) => {
@@ -90,7 +89,7 @@ await ctx.addInitScript(({bytesPerSecond, dropMarks, forceModel}) => {
     await new Promise(resolve => { node.onended = resolve; node.start(); });
     probe.wire.push({type: 'test.end', name, at: now(), queue: probe.queue});
   };
-}, {bytesPerSecond: Number(kbps) * 125, dropMarks: variant === 'old', forceModel: model});
+}, {bytesPerSecond: Number(kbps) * 125, dropMarks: variant === 'old'});
 
 const page = await ctx.newPage(), errors = [];
 page.on('pageerror', e => errors.push(e.message));
@@ -99,6 +98,11 @@ try {
   await page.goto(entry);
   await page.locator('#start').waitFor({state: 'visible', timeout: 30000});
   await page.waitForFunction(() => !document.querySelector('#start')?.disabled, {}, {timeout: 30000});
+  if (model) {
+    // Chosen the way a caller does, in the page's own model menu (`gpt-live-11` -> the item naming 1.1).
+    await page.locator('#modelTrigger').click();
+    await page.locator('#modelMenu button', {hasText: {'gpt-live-11': '1.1', seeduplex: '豆包', grok: 'Grok'}[model] ?? model}).first().click();
+  }
   await page.locator('#start').click();
   await page.waitForFunction(() => document.querySelector('#stop')?.getAttribute('aria-label') === '结束通话', {}, {timeout: 40000});
   const connectedAt = await page.evaluate(() => performance.now());
