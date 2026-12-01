@@ -8,7 +8,7 @@ Enable `VOICE_SEED_REALTIME=1` on a Candidate with the Volcengine realtime audio
 
 Audio and images share the upstream session. The provider's cancellation event clears playback. The model makes its own interruption decisions. JPEG pixels reach that model directly. A gallery attachment also becomes a private, editable board reference when the call has that capability. A single photo inserted after an answer waits for the next question. A live camera continues sending frames while sharing is on. Choose SeedDuplex and send the same photograph to compare the existing description path. [Volcengine protocol](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh)
 
-The two Doubao adapters share lesson generation, tool permissions, background work, progress speech and board context. Their audio transports and interruption behavior differ. [Matched Candidate calls, 2026-11-30](candidates/seedrealtime-duplex-20261130.md)
+The two Doubao adapters share lesson generation, tool permissions, background work, progress speech and board context. Their audio transports and interruption behavior differ. [Matched Candidate calls, 2026-11-30](candidates/seedrealtime-duplex-20261130.md) · [Capability parity and multi-step success rates, 2026-12-01](candidates/seedrealtime-parity-20261201.md)
 
 ## What is already shared
 
