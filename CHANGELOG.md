@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — A picture V makes shows on the phone sooner (`voice-image-speed.20261202.1`)
+
+- The board was told a made picture was ready only after the conversation row's receipt; a page showing the board has no such row, so 15 of 30 pictures (11/21–12/01) waited out the whole 2.5 s. The board is now told at once (#307).
+- Frames, version thumbnails and the conversation row show Makaron storage's resized copy (1080 px wide, about 160–220 KB instead of 300–600 KB, 2 MB for the PNGs before 12/01) and fall back to the original if it fails; enlarging and saving keep the original. While something is being made the page keeps the connection to that CDN warm (a 37-byte request every 8 s, at most 90 s): from China a new connection cost 0.2–2.2 s plus up to 3.7 s of TLS on a lossy line. The develop animation is 0.7 s (was 1.5 s). The Makaron CLI no longer runs its npm update check before every command (#307).
+- Measured on the Candidate (12/02, two pictures, Doubao): board ready to the page reporting the picture on screen 1.55 s and 1.25 s; before, an estimated 4–15 s from the parts. Generation itself is unchanged (about 11 s for GPT Image 2.6 Flare plus 1.1–1.3 s to store).
+- The call log keeps generating/storing time, image size and format (`tool.media-cli` result) and the page receipt (`tool.media-cli` published); the board log has `board.asset-shown` (#307, #308).
+- Already running since `524cf6a0` (released as `voice-feishu-entry-speed.20261202.1`, which contained #307); this release adds #308 and the entry on the home page.
+
 ## 2026-12-02 — Reopening the phone inside Feishu is faster (`voice-feishu-entry-speed.20261202.1`)
 
 - Inside Feishu, every entry asked the H5 SDK for a login code and Gateway for admission before the page could dial (3.8–5.4 s measured on desktop). A login this browser already made for this conversation is now used at once, once Gateway admits it; the SDK login still runs, in the background. Another account reloads the page; a Feishu refusal ends the remembered login (a confirmed card still survives it, as before); a check Feishu cannot run (no SDK in a desktop conversation tab, script or time out) keeps it.
