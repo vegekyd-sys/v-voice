@@ -2748,7 +2748,9 @@ test('both Doubao transports offer the same tools and schemas to the same identi
       const f=await fixture(undefined,model,{unidentified,apiKeys:{seeduplex:'test',seedrealtime:'test'},lesson:{available:true,audience:'all'},mediaCli:media});
       t.after(()=>f.service.dispose());
       const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
-      catalog.push(tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name)));
+      // (The same arguments and types; SeedRealtime's prompt is described shorter, capabilities.mjs shortToolCalls.)
+      const shape=parameters=>JSON.parse(JSON.stringify(parameters,(key,value)=>key==='description'?undefined:value));
+      catalog.push(tools.map(({name,parameters})=>({name,parameters:shape(parameters)})).sort((a,b)=>a.name.localeCompare(b.name)));
     }
     assert.deepEqual(catalog[1],catalog[0]);
     assert.equal(catalog[0].some(tool=>tool.name==='create_visual'),!unidentified);
@@ -2777,6 +2779,22 @@ test('create_visual holds the original tool call through rendering and presentat
   assert.equal(result.presentation.shown,true);
   assert.equal(result.media.url,'https://cdn.test/robot.png');
   assert.equal(executions,1);
+});
+
+test('SeedRealtime is offered creation calls short enough to come out within its second',async t=>{
+  const {SHORT_CALL_EXEC_ROUTE}=await import('./media-cli-policy.mjs');
+  const media={forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'fixture'}]})})};
+  const described={};
+  for(const model of ['seeduplex','seedrealtime']){
+    const f=await fixture(undefined,model,{apiKeys:{seeduplex:'test',seedrealtime:'test'},mediaCli:media});
+    t.after(()=>f.service.dispose());
+    const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
+    described[model]={exec:tools.find(tool=>tool.name==='exec').description,prompt:tools.find(tool=>tool.name==='create_visual').parameters.properties.prompt.description};
+  }
+  assert(described.seedrealtime.exec.includes(SHORT_CALL_EXEC_ROUTE));
+  assert.match(described.seedrealtime.prompt,/40 字以内/u);
+  assert(!described.seeduplex.exec.includes(SHORT_CALL_EXEC_ROUTE));
+  assert.doesNotMatch(described.seeduplex.prompt,/40 字以内/u);
 });
 
 test('a picture the caller pointed at and the model left out of create_visual is put in',async t=>{
