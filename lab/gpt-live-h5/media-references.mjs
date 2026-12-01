@@ -48,3 +48,26 @@ export function previewFallback(image, original) {
   image.src = original;
   return true;
 }
+
+// The phone's way to that CDN is a new connection across the border: 0.2–2.2 s to connect and up to
+// 3.7 s more for TLS on a lossy line (12/01, from Shanghai), before a byte of the picture comes. While a
+// picture is being made (12–20 s), the page keeps one connection open by asking the CDN for a 37-byte
+// page every 8 s (an unused pre-connect is dropped after about 10 s), so the picture comes over a warm
+// connection the moment it is ready. Same credentials mode as an <img>, so the same connection is used.
+export const MEDIA_ORIGIN = 'https://cdn.makaron.app';
+export function createMediaWarmer({ping = () => globalThis.fetch?.(MEDIA_ORIGIN + '/', {mode: 'no-cors', credentials: 'include', cache: 'no-store'}),
+  now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, everyMs = 8000, forMs = 90000} = {}) {
+  let until = 0, timer = null, last = -Infinity;
+  const tick = () => {
+    timer = null;
+    if (now() >= until) return;
+    if (now() - last >= everyMs - 50) { last = now(); try { Promise.resolve(ping()).catch(() => {}); } catch {} }
+    timer = setTimer(tick, everyMs);
+  };
+  return {
+    /** Something is being made: keep the connection warm for a while (again: for longer). */
+    warm() { until = now() + forMs; if (timer === null) tick(); },
+    /** Nothing is being made any more. */
+    stop() { until = 0; if (timer !== null) { clearTimer(timer); timer = null; } },
+  };
+}
