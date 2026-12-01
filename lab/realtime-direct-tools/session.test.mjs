@@ -7,6 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
 import {createDirectVoiceService,directInstructions} from './session.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
+import {SPEAK_BEFORE_CREATING} from './media-cli-policy.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
 import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
@@ -2753,6 +2754,21 @@ test('both Doubao transports offer the same tools and schemas to the same identi
     assert.deepEqual(catalog[1],catalog[0]);
     assert.equal(catalog[0].some(tool=>tool.name==='create_visual'),!unidentified);
   }
+});
+
+test('a model that takes its words before a call from the tool itself is told there to speak first',async t=>{
+  const media={forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'fixture'}]})})};
+  const described={};
+  for(const model of ['seeduplex','seedrealtime']){
+    const f=await fixture(undefined,model,{apiKeys:{seeduplex:'test',seedrealtime:'test'},mediaCli:media});
+    t.after(()=>f.service.dispose());
+    const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
+    described[model]=Object.fromEntries(tools.filter(tool=>['exec','create_visual'].includes(tool.name)).map(tool=>[tool.name,tool.description]));
+  }
+  assert(described.seedrealtime.create_visual.startsWith(SPEAK_BEFORE_CREATING));
+  assert(described.seedrealtime.exec.startsWith('出图、改图或做视频时：'+SPEAK_BEFORE_CREATING));
+  assert(!described.seeduplex.create_visual.includes(SPEAK_BEFORE_CREATING));
+  assert(!described.seeduplex.exec.includes(SPEAK_BEFORE_CREATING));
 });
 
 test('create_visual holds the original tool call through rendering and presentation',async t=>{

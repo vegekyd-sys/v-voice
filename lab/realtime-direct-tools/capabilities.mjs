@@ -21,10 +21,12 @@
  *                 (typed-speech.mjs), as the caller's own turn, with the exact words as text beside it.
  * compactResults: the service compacts a search before handing it over (a delegation bridge words results itself).
  * nativeDuplex:   full-duplex audio with the provider's own end-of-turn, where no speaker routing is in front.
+ * speechInToolSchema: what to say before a creation call has to be in that tool's own description; the same
+ *                 rule among the session's instructions is not followed (SeedRealtime: 0 of 69 calls on 12/01).
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,speechInToolSchema:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
 });
