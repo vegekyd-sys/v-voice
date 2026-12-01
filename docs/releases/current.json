@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-remember-device-20261201",
-  "version": "voice-remember-device.20261201.1",
-  "entryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "deviceEntryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "filesSha256": "4082c8df95ed368b68dc5a0938065477dd175c55707b32a52a4cf0783b3a71f2",
-  "registration": "voice-remember-device-20261201/release.json",
-  "previousEntryCommit": "151e5d68130926cde8a0cf2ffac7d535b3d0c6d1",
+  "release": "voice-feishu-mac-window-20261201",
+  "version": "voice-feishu-mac-window.20261201.1",
+  "entryCommit": "ef406fdde659b911bf76225841b76a63e2cc24fe",
+  "deviceEntryCommit": "ef406fdde659b911bf76225841b76a63e2cc24fe",
+  "filesSha256": "d610cbe36d7a5fc22aead64dec1c2b7d26f1f1a3167b4d29b3d02a8c1813bdf8",
+  "registration": "voice-feishu-mac-window-20261201/release.json",
+  "previousEntryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-01T02:19:17+08:00",
-  "runtimeDifference": "本人设备和本人飞书浏览器登录记住一年；访客、其他人和其他入口时长不变。"
+  "validatedAt": "2026-12-01T22:40:34+08:00",
+  "runtimeDifference": "电脑飞书会话标签里拨号改到飞书独立窗口；手机、浏览器和飞书网页窗口不变。"
 }
