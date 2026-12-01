@@ -1,7 +1,7 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
-import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,CREATION_STARTED,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
+import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
@@ -932,7 +932,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // that job and answers this call with the finished work.
       let callError=null;
       if(call.name===CREATE_VISUAL_TOOL.name){
-        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(call.args),...(traitsOf(s).creationAck?{creationAck:true}:{awaitMediaResult:true})};}
+        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(call.args),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
@@ -1060,9 +1060,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             result = await s.localExecutions.poll(executionId,{timeout:5000,signal:controller.signal});
           } while (result?.status==='running' && current(s) && epoch===s.epoch);
         }
-        // The model hears that the work has begun and says so; the finished work is V's own line (tellFinishedExecution).
-        if (mediaCommand && call.creationAck && result?.status==='running' && s.localExecutions?.has(result.sessionId))
-          result = {status:'running',sessionId:result.sessionId,instruction:CREATION_STARTED};
         if(call.name==='delegate_to_v'&&current(s)&&s.epoch===epoch){
           s.progress=null;await new Promise(resolve=>{s.backendResult={resolve};deferred(s);});
         }

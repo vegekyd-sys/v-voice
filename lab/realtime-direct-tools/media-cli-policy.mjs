@@ -34,8 +34,6 @@ export function mediaCliInstructions(catalog, {surface='phone',visual=false}={})
 // (capabilities.mjs `tools:'function'`). It runs as the same permission-checked
 // exec of the media runner; the service follows the job and answers this call
 // with the finished work, so a model never has to poll or write CLI arguments.
-// The answer a creation call gets at once where the work is told by V's own line when done (capabilities.mjs, creationAck).
-export const CREATION_STARTED = '已经开始做了。做好会自动显示在屏幕上，系统会告诉用户。现在只用一句短话告诉用户你在做什么画面（例如“好，在给你画……，稍等一下”），不要说已经做好，也不用查询进度。';
 export const CREATE_VISUAL_TOOL = Object.freeze({
   type:'function', name:'create_visual',
   description:'按文字描述生成一张图片或一条短视频，并直接显示在这通电话里。返回的就是成品和展示回执。先查资料再作图时，拿到资料后在同一轮调用，把查到的画面细节写进 prompt。要用到画面上的图或 V 自己的形象（用户说“用你的形象”“把你放进去”），写进 images。',

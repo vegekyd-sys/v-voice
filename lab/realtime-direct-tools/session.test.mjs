@@ -7,7 +7,6 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
 import {createDirectVoiceService,directInstructions} from './session.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
-import {CREATION_STARTED} from './media-cli-policy.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
 import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
@@ -2759,44 +2758,25 @@ test('both Doubao transports offer the same tools and schemas to the same identi
 test('create_visual holds the original tool call through rendering and presentation',async t=>{
   let finish, executions=0;
   const rendering=new Promise(resolve=>{finish=resolve;});
-  const f=await fixture(undefined,'grok',{mediaCli:{forCall:async()=>({execute:async()=>{executions++;return rendering;}})}});
-  t.after(()=>{finish({});return f.service.dispose();});
-  const tools=f.upstream.sent.find(e=>e.type==='session.update').session.tools;
-  assert(tools.some(tool=>tool.name==='create_visual'));
-  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'art',transcript:'画一个桌面机器人'});
-  f.call('create_visual',{kind:'image',prompt:'桌面机器人，有两排灯'},'render');
-  assert(await until(()=>executions===1));
-  const receipts=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.item?.call_id==='render');
-  await delay(1150);
-  assert.equal(receipts().length,0);
-  finish({isError:false,media:{kind:'image',url:'https://cdn.test/robot.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
-  assert(await until(()=>receipts().length===1));
-  const result=JSON.parse(receipts()[0].item.output);
-  assert.equal(result.presentation.shown,true);
-  assert.equal(result.media.url,'https://cdn.test/robot.png');
-  assert.equal(executions,1);
-});
-
-test('SeedRealtime hears at once that a picture has begun, and V says when it is done',async t=>{
-  // (Seed says nothing before a call, and told to it loses the call: 12/01. Held to the end, the caller heard nothing for 15 s.)
-  let finish, executions=0;
-  const rendering=new Promise(resolve=>{finish=resolve;});
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},
     mediaCli:{forCall:async()=>({execute:async()=>{executions++;return rendering;}})}});
   t.after(()=>{finish({});return f.service.dispose();});
+  const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
+  assert(tools.some(tool=>tool.name==='create_visual'));
   f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'art',transcript:'画一个桌面机器人'});
   f.event({type:'response.function_call_arguments.done',question_id:'art',items:[
     {call_id:'render',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'桌面机器人，有两排灯'})}
   ]});
+  assert(await until(()=>executions===1));
   const receipts=()=>f.upstream.sent.flatMap(e=>e.items??[]).filter(item=>item.call_id==='render');
-  assert(await until(()=>receipts().length===1,3000));
-  const started=JSON.parse(receipts()[0].content[0].text);
-  assert.equal(started.status,'running');
-  assert.equal(started.instruction,CREATION_STARTED);
+  await delay(1150);
+  assert.equal(receipts().length,0);
   finish({isError:false,media:{kind:'image',url:'https://cdn.test/robot.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
-  assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='图做好了，你看看。'),5000));
+  assert(await until(()=>receipts().length===1));
+  const result=JSON.parse(receipts()[0].content[0].text);
+  assert.equal(result.presentation.shown,true);
+  assert.equal(result.media.url,'https://cdn.test/robot.png');
   assert.equal(executions,1);
-  assert.equal(receipts().length,1);
 });
 
 test('a lookup in the middle of a creation request carries the caller\'s words back with its result',async t=>{
