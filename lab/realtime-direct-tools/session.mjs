@@ -1,7 +1,7 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
-import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,withStartLine,sayableStartLine,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
+import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
@@ -769,20 +769,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit({type:'transcript',voiceSessionId:s.id,role:'assistant',text:clip.text,final:true,source:'tool-progress'});
       deliverAudio(clip.pcm,{source:clip.source,sha256:clip.sha256});emit(s,{type:'audio.done'});return true;
     };
-    // A line V says on the bridge's side connection, straight to the caller; the call's own session never hears it.
-    const sayAside=(text,source)=>{
-      const bridge=s.bridge;
-      if(!bridge?.sayAside||s.ending||s.speakerRouting)return;
-      let started=false;
-      void bridge.sayAside(text,{onAudio:pcm=>{
-        if(!current(s)||s.bridge!==bridge||s.ending)return;
-        if(!started){started=true;emit(s,{type:'transcript',role:'assistant',text,final:true,source});audit({type:'transcript',voiceSessionId:s.id,role:'assistant',text,final:true,source});}
-        deliverAudio(pcm,{source});
-      }}).then(()=>{if(started&&current(s))emit(s,{type:'audio.done'});},()=>{
-        if(started&&current(s))emit(s,{type:'audio.done'});
-        audit({type:'call.provider-status',voiceSessionId:s.id,stage:'aside-line-failed'});
-      });
-    };
     const invoke=async(name,args,callId,signal)=>{
       if(signal.aborted||!current(s))throw Error('本次任务已取消');
       if(!allowedTools.has(name))throw Error('OpenClaw 未开放这个工具');
@@ -944,10 +930,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const requestTurn=s.latestUserTurn;
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
-      let callError=null,startLine='';
+      let callError=null;
       if(call.name===CREATE_VISUAL_TOOL.name){
-        const {startLine:line,...visual}=call.args??{};
-        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};startLine=traitsOf(s).asideSpeech?sayableStartLine(line):'';}
+        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(call.args),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
@@ -965,7 +950,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
-      if(startLine)sayAside(startLine,'tool-start-line');
       audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{})});
       s.lookup.started(call);
       let result,backgroundAck=false,lessonHandled=false;
@@ -1155,7 +1139,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='process')?'按文字描述新做图片或视频用 create_visual；exec 的 makaron 命令用于修改已有图片、用屏幕上的图做视频。':'')+MEDIA_CLI_START_NOTICE});
     }
     s.visualTool=s.mediaCliAvailable&&traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process');
-    if(s.visualTool)voiceTools.push(traitsOf(s).asideSpeech?withStartLine(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL);
+    if(s.visualTool)voiceTools.push(CREATE_VISUAL_TOOL);
     const instructionCatalog=entries.map(entry=>(searchAck&&isSearchTool(entry.id)||s.mediaCliAvailable&&entry.id==='exec')?{...entry,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}:entry);
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool});
     const request={providerConfig:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',

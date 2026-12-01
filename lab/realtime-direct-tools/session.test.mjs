@@ -2748,9 +2748,7 @@ test('both Doubao transports offer the same tools and schemas to the same identi
       const f=await fixture(undefined,model,{unidentified,apiKeys:{seeduplex:'test',seedrealtime:'test'},lesson:{available:true,audience:'all'},mediaCli:media});
       t.after(()=>f.service.dispose());
       const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
-      // (SeedRealtime's creation call also carries the line its bridge says beside the call.)
-      const shared=({name,parameters})=>({name,parameters:name==='create_visual'?{...parameters,properties:Object.fromEntries(Object.entries(parameters.properties).filter(([key])=>key!=='startLine'))}:parameters});
-      catalog.push(tools.map(shared).sort((a,b)=>a.name.localeCompare(b.name)));
+      catalog.push(tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name)));
     }
     assert.deepEqual(catalog[1],catalog[0]);
     assert.equal(catalog[0].some(tool=>tool.name==='create_visual'),!unidentified);
@@ -2778,40 +2776,6 @@ test('create_visual holds the original tool call through rendering and presentat
   const result=JSON.parse(receipts()[0].content[0].text);
   assert.equal(result.presentation.shown,true);
   assert.equal(result.media.url,'https://cdn.test/robot.png');
-  assert.equal(executions,1);
-});
-
-test('SeedRealtime says the start line it wrote beside the call, while the call waits for the work',async t=>{
-  // (Seed says nothing before a call; a line sent into its session while the call waits cancels the reply and the
-  // result is never spoken; a call answered "started" at once was taken for done: 12/01.)
-  let finish, executions=0;
-  const rendering=new Promise(resolve=>{finish=resolve;});
-  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},
-    mediaCli:{forCall:async()=>({execute:async()=>{executions++;return rendering;}})}});
-  t.after(()=>{finish({});return f.service.dispose();});
-  const tool=f.upstream.sent.find(e=>e.type==='session.create').session.tools.find(item=>item.name==='create_visual');
-  assert.equal(tool.parameters.properties.startLine.type,'string');
-  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'art',transcript:'画一艘红色小帆船'});
-  f.event({type:'response.function_call_arguments.done',question_id:'art',items:[
-    {call_id:'render',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'蓝色湖面上的红色小帆船',startLine:'好，给你画一艘红色小帆船，稍等一下。'})}
-  ]});
-  assert(await until(()=>executions===1&&f.peers.length===2));
-  const aside=f.peers[1];
-  assert(await until(()=>aside.sent.some(e=>e.type==='speech_text_buffer.commit')));
-  assert.equal(aside.sent.find(e=>e.type==='speech_text_buffer.commit').text,'好，给你画一艘红色小帆船，稍等一下。');
-  const pcm=Buffer.alloc(960,1).toString('base64');
-  aside.emit('message',Buffer.from(JSON.stringify({type:'response.output_audio.delta',delta:pcm})),false);
-  aside.emit('message',Buffer.from(JSON.stringify({type:'response.output_audio.done'})),false);
-  assert(await until(()=>f.client.sent.some(e=>e.type==='audio.done')));
-  assert(f.client.sent.some(e=>e.type==='transcript'&&e.source==='tool-start-line'&&e.text==='好，给你画一艘红色小帆船，稍等一下。'));
-  assert(f.client.sent.some(e=>e.type==='audio'&&e.source==='tool-start-line'));
-  assert.equal(aside.readyState,3);
-  // The call's own session hears no line, and its call is still held for the finished work.
-  assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'));
-  const receipts=()=>f.upstream.sent.flatMap(e=>e.items??[]).filter(item=>item.call_id==='render');
-  assert.equal(receipts().length,0);
-  finish({isError:false,media:{kind:'image',url:'https://cdn.test/boat.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
-  assert(await until(()=>receipts().length===1));
   assert.equal(executions,1);
 });
 
