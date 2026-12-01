@@ -581,7 +581,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const names=new Set(['login.start','sdk.loaded','sdk.ready','client.code','identity.confirmed','login.complete']);
         const stages=value.stages.slice(0,8).filter(s=>names.has(s?.name)&&duration(s.ms)).map(s=>({name:s.name,ms:Math.round(s.ms)}));
         const server=Object.fromEntries(['app_token','code_exchange','user_info','conversation'].filter(k=>duration(value.server?.[k])).map(k=>[k,Math.round(value.server[k])]));
-        console.info(JSON.stringify({type:'voice.entry-timing',outcome:['identified','guest'].includes(value.outcome)?value.outcome:'unknown',totalToDialMs:Math.round(value.totalToDialMs),stages,server}));
+        console.info(JSON.stringify({type:'voice.entry-timing',outcome:['identified','guest','remembered'].includes(value.outcome)?value.outcome:'unknown',totalToDialMs:Math.round(value.totalToDialMs),stages,server}));
         return json(res,200,{ok:true});
       }
       if(pathname==='/public'&&req.method==='GET'){
@@ -662,6 +662,14 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         let body;try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{return json(res,400,{error:'登录请求无效'});}
         const pending=phoneLogin.clientPending(req,body.state);
         if(!pending)return json(res,401,{error:'请重新打开电话入口'});
+        // A background check Feishu could not run (no SDK here, script or time
+        // out) leaves the remembered caller as is. A refusal is handled below like
+        // any login failure: only a confirmed card survives it.
+        if(pending.verify&&body.failure&&['script','sdk-missing','timeout','desktop-tab'].includes(body.failure.step)){
+          console.warn(JSON.stringify({type:'voice.feishu-client-error',stage:'verify',step:['script','sdk-missing','sdk-error','request','timeout','desktop-tab'].includes(body.failure.step)?body.failure.step:'unknown',providerCode:Number.isInteger(body.failure.code)?body.failure.code:null}));
+          try{phoneLogin.cancelClient(req,body.state);}catch{}
+          return json(res,200,{verified:false});
+        }
         try {
           if(body.failure){
             console.warn(JSON.stringify({type:'voice.feishu-client-error',stage:'sdk',step:['script','sdk-missing','sdk-error','request','timeout','desktop-tab'].includes(body.failure.step)?body.failure.step:'unknown',providerCode:Number.isInteger(body.failure.code)?body.failure.code:null}));
@@ -681,14 +689,16 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           } else {
             const result=await phoneLogin.completeClient(req,res,body,{inline:true});
             issueVisitor(res,result.binding);
-            return json(res,200,{location:result.location,status:entrySnapshot(result.binding)});
+            if(pending.verify)console.info(JSON.stringify({type:'voice.feishu-verify',changed:result.changed===true}));
+            return json(res,200,{location:result.location,status:entrySnapshot(result.binding),...(pending.verify?{verified:true,changed:result.changed===true}:{})});
           }
         } catch(error) {console.warn(JSON.stringify({type:'voice.feishu-login-error',...feishuPhoneLoginFailure(error)}));}
         if(!guestAccess)return json(res,401,{error:'飞书账号暂未连接，请重试。'});
         phoneLogin.clearIdentity(res);
         const guest=guestBinding(req,pending.phone,guestAccess.read(req)??{id:randomBytes(16).toString('hex')});
         issueVisitor(res,guest,{id:guest.visitorId});
-        return json(res,200,{location:`${basePath}/feishu?phone=${encodeURIComponent(pending.phone)}&guest=1`,status:entrySnapshot(guest)});
+        if(pending.verify)console.info(JSON.stringify({type:'voice.feishu-verify',revoked:true}));
+        return json(res,200,{location:`${basePath}/feishu?phone=${encodeURIComponent(pending.phone)}&guest=1`,status:entrySnapshot(guest),...(pending.verify?{verified:false,revoked:true}:{})});
       }
       const currentPhone=url.searchParams.get('phone');
       const inFeishu=/Lark|Feishu/iu.test(req.headers['user-agent']??'');
@@ -704,6 +714,18 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(sdkEntry&&pathname==='/feishu/callback'&&(url.searchParams.get('client')==='1'||inFeishu&&!url.searchParams.has('code')&&!url.searchParams.has('state')&&!url.searchParams.has('error'))){
         const oldState=url.searchParams.get('client')==='1'?url.searchParams.get('state'):null;
         if(oldState&&!phoneLogin.clientPending(req,oldState))return json(res,401,{error:'请重新打开电话入口'});
+        // A login this browser made for this conversation is used at once (Gateway
+        // still admits it now); Feishu is asked again in the background.
+        let remembered=null;
+        if(!oldState&&phoneLogin.remembered(req,currentPhone)){
+          try{remembered=await phoneLogin.select(req,currentPhone);}catch{}
+        }
+        if(remembered){
+          const callback=new URL(phoneLogin.beginClient(req,res,currentPhone,{verify:true}),publicOrigin);
+          entryBinding=remembered;
+          entryVisitor=issueVisitor(res,remembered);
+          clientLoginConfig={appId:feishuLogin.appId,state:callback.searchParams.get('state'),endpoint:basePath+'/feishu/client-login',verify:true};
+        } else {
         if(!phoneLogin.hasConfirmedIdentity(req))phoneLogin.clearIdentity(res);
         const cleared=res.getHeader('set-cookie');
         const callback=oldState?null:new URL(phoneLogin.beginClient(req,res,currentPhone),publicOrigin);
@@ -711,6 +733,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         entryBinding=guestBinding(req,currentPhone,guestAccess.read(req)??{id:randomBytes(16).toString('hex')});
         entryVisitor=issueVisitor(res,entryBinding,{id:entryBinding.visitorId});
         clientLoginConfig={appId:feishuLogin.appId,state:oldState??callback.searchParams.get('state'),endpoint:basePath+'/feishu/client-login'};
+        }
         pathname='/';
       }
       if(guestAccess&&req.method==='GET'&&pathname==='/feishu/connect'){

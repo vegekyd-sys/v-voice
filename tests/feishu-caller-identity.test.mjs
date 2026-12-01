@@ -27,7 +27,7 @@ async function fixture(t,{file,legacyEntries=[],extra={}}={}) {
  }};
  const server=createLiveH5Server({...extra,enableGrok:true,gateway,iosBindingsFile:file,publicOrigin:'https://voice.example',basePath:'/voice',accessToken:'private-fixture-token'.repeat(4),conversationEntries:[group,dm,...legacyEntries],
   directVoice:{models:()=>[{id:'seeduplex',available:true},{id:'grok',available:true}],reserve:async p=>{reservations.push(p);return {voiceSessionId:'fixture-call-'+(++n),relayTicket:'fixture',provider:p.model};},attach:()=>true,close:async()=>{},dispose:async()=>{}},
-  feishuLogin:{appId:'cli_fixture',appSecret:'fixture-private-secret',accountId:'lab',conversations:true,allowUnidentified:true,
+  feishuLogin:{appId:'cli_fixture',appSecret:'fixture-private-secret',accountId:'lab',conversations:true,allowUnidentified:true,admissionReuseMs:0,
    actors:[{openId:'ou_alice',tenantKey:'fixture',callerId:'tianyi',defaultPhoneId:dm.id,phoneIds:[group.id,dm.id,...legacyEntries.map(x=>x.id)]}],
    fetchImpl:async(url,init)=>{
     providerCalls.push({url,body:init?.body});
@@ -129,7 +129,9 @@ test('identity entry exchanges once, reuses provider basic identity and consumes
   const before=f.calls.filter(c=>c.method==='voice.feishu.resolve').length;
   const {location}=await f.clientLogin();
   const page=await f.send(location,{ua:'Lark'});assert.equal(page.status,200);
-  assert.equal(f.calls.filter(c=>c.method==='voice.feishu.resolve').length-before,1);
+  // A second entry is shown as the remembered caller (one admission) while
+  // Feishu is asked again in the background (a second one; reuse is off here).
+  assert.equal(f.calls.filter(c=>c.method==='voice.feishu.resolve').length-before,i===0?1:2);
   assert.match(page.text,/Alice Fixture/);
  }
  assert.equal(f.providerCalls.filter(c=>c.url.includes('/app_access_token/')).length,1);
@@ -344,4 +346,58 @@ test('a signed-in Feishu account gets the board where it is open to everyone, an
   if(audience==='owner'){assert.equal(drawn.status,404);assert.equal(runs.length,0);continue;}
   assert.equal(drawn.status,200,drawn.text);assert.equal(runs.length,1);assert.equal(runs[0].quiet,true);
  }
+});
+
+test('reopening shows the remembered caller at once and checks Feishu in the background',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ const providerBefore=f.providerCalls.length;
+ const page=await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ assert.equal(page.status,200);assert.match(page.text,/Alice Fixture/);
+ const config=JSON.parse(page.text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+ assert.equal(config.verify,true);assert.equal(f.providerCalls.length,providerBefore,'nothing asked of Feishu before the page');
+ // Same account: nothing changes.
+ const same=await f.send('/voice/feishu/client-login',{body:{state:config.state,code:'valid-code'}});
+ assert.equal(same.json().verified,true);assert.equal(same.json().changed,false);
+ // Another account signed in to Feishu meanwhile: the page is told to reload.
+ const again=JSON.parse((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+ f.setSubject({open_id:'ou_bob',tenant_key:'fixture',name:'Bob Fixture'});
+ const other=await f.send('/voice/feishu/client-login',{body:{state:again.state,code:'valid-code'}});
+ assert.equal(other.json().changed,true);
+});
+
+test('a background check Feishu cannot run keeps the caller; a refusal ends it',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ const saved=f.jar.get('v_feishu_phone');
+ for(const step of ['timeout','desktop-tab','sdk-missing']){
+  const config=JSON.parse((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+  const kept=await f.send('/voice/feishu/client-login',{body:{state:config.state,failure:{code:null,step}}});
+  assert.deepEqual(kept.json(),{verified:false});assert.equal(f.jar.get('v_feishu_phone'),saved);
+ }
+ const config=JSON.parse((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+ const refused=await f.send('/voice/feishu/client-login',{body:{state:config.state,failure:{code:20027,step:'sdk-error'}}});
+ assert.equal(refused.json().revoked,true);assert.equal(refused.json().status.unidentified,true);
+ assert.equal(f.jar.get('v_feishu_phone'),'');
+ assert.doesNotMatch((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text,/"verify":true/);
+});
+
+test('a remembered caller removed from the conversation is not shown as that caller',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ f.setDenied(true);
+ const page=await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ assert.doesNotMatch(page.text,/Alice Fixture/);assert.doesNotMatch(page.text,/"verify":true/);
+});
+
+test('client verify mode starts the page at once and reloads only for another account',async()=>{
+ const reloads=[];
+ const run=async body=>{
+  const window={navigator:{userAgent:'Mozilla/5.0 (iPhone) Mobile/15E148 Lark/7.30.0'},location:{reload:()=>reloads.push('reload'),replace:x=>reloads.push(x)},h5sdk:{error(){},ready:f=>f()},
+   tt:{requestAccess:args=>args.success({code:'client-code'})}};
+  const document={body:{dataset:{}},createElement:()=>({}),head:{append:s=>s.onload()}};
+  const result=connectFeishuClient({config:{appId:'cli_fixture',state:'nonce',endpoint:'/voice/feishu/client-login',verify:true},window,document,
+   fetch:async()=>({ok:true,json:async()=>body}),setTimer:()=>1,clearTimer:()=>{}});
+  assert.equal(await result.ready,null);await new Promise(r=>setImmediate(r));
+ };
+ await run({verified:true,changed:false,status:{ready:true}});assert.deepEqual(reloads,[]);
+ await run({verified:true,changed:true,status:{ready:true}});assert.deepEqual(reloads,['reload']);
+ await run({verified:false,revoked:true,location:'/voice/feishu?phone=x&guest=1',status:{ready:true,unidentified:true}});assert.deepEqual(reloads,['reload','/voice/feishu?phone=x&guest=1']);
 });

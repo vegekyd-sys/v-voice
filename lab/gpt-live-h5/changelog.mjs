@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-feishu-entry-speed.20261201.1',date:'2026-12-01',
+    title:'在飞书里再次打开电话更快了',
+    items:[
+      '在飞书里第二次打开同一个会话的电话，会直接用上次确认过的身份，不用再等飞书登录；飞书会在后台再核对一次，账号换了或者被飞书拒绝，页面会自动刷新。',
+      '打开电话和拨号时，会话资格核对过一次后 3 分钟内不再重复核对，接通前少等约一秒。',
+    ],
+  },
+  {
     version:'voice-feishu-mac-window.20261201.1',date:'2026-12-01',
     title:'电脑飞书里也能打给 V 了',
     items:[
