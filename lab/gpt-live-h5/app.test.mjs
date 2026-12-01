@@ -121,6 +121,7 @@ async function fixture(t, options = {}) {
   const context = vm.createContext({
     renderMarkdown: (target,text) => { target.textContent = text; }, createTranscriptPresentation, createPageMicrophoneSession, createScreenWakeLock, createAvatarTasks, ACTIVITY_LABELS,
     createContentView: () => options.contentView,
+    createMediaWarmer: () => options.mediaWarmer ?? { warm() {}, stop() {} },
     createCallView: (...values) => (view = createCallView(...values)), VOICE_SLOTS, mountCallUi: (...values) => options.mountCallUi?.(...values),
     ...(options.localStorage ? { localStorage: options.localStorage } : {}),
     phoneModelOptions, installTvHost, createFeishuConfirmation, feishuDesktopContainer, feishuWindowLink, feishuWindowPage, microphoneDeniedMessage, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,
@@ -1414,4 +1415,13 @@ test('a message typed while a picture is still uploading is sent once the pictur
   const routes = f.requests.map(row => row.route);
   assert(routes.indexOf('steer') > routes.indexOf('reference-image'));
   assert.equal(f.requests.find(row => row.route === 'steer').payload.text, '我刚发的图里有什么？');
+});
+
+test("a picture being made keeps the way to the media CDN warm; other tools do not", async (t) => {
+  let warmed = 0;
+  const f = await fixture(t, {mediaWarmer: {warm() { warmed++; }, stop() {}}}); await f.context.startCall();
+  f.eventSources[0].onmessage({data: JSON.stringify({voiceSessionId: "voice-1", type: "tool.call", callId: "show", stage: "展示内容"})});
+  assert.equal(warmed, 0);
+  f.eventSources[0].onmessage({data: JSON.stringify({voiceSessionId: "voice-1", type: "tool.call", callId: "make", stage: "生成图片"})});
+  assert.equal(warmed, 1);
 });

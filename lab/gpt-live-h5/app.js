@@ -13,6 +13,7 @@ import { createAvatarReactions } from "./avatar-reactions.mjs";
 import { createAvatarTelemetry } from "./avatar-telemetry.mjs";
 import { createBoardClient, createLessonGate, createSpokenCursor, readEventStream, spokenRate } from "./board-client.mjs";
 import { createAssetsClient } from "./board-assets-client.mjs";
+import { createMediaWarmer } from "./media-references.mjs";
 import { speaksOf, spokenProgress, unspoken, withCuesToCome } from "./board-scene.mjs";
 import { mountAvatar } from "./avatar.mjs";
 import { renderMarkdown } from "./markdown.mjs";
@@ -28,6 +29,8 @@ import { createDialConnection } from "./dial-connection.mjs";
 import { createScreenWakeLock } from "./screen-wake-lock.mjs";
 import { mountChangelog } from "./changelog.mjs";
 import { createSpeakerGate, createSpeakerFixture } from "./speaker-routing.mjs";
+// One per page: what is made in a call comes from Makaron's storage CDN (media-references.mjs).
+const mediaWarmer = createMediaWarmer();
 
 const $ = (id) => document.getElementById(id);
 // app.js is the call engine; everything the page shows is written to this view
@@ -969,7 +972,9 @@ async function startCall(options = {}) {
     // and while anything is still being made. A service without one refuses, and the page stops asking.
     if (active.board) active.boardAssets = createAssetsClient({
       isCurrent: () => call === active, rev: () => active.board.scene.rev,
-      onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf }); } },
+      onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf });
+        // (While something is being made the way to the CDN it will come from is kept open: media-references.mjs.)
+        if ([...shelf.assets.values()].some(item => item.state === 'making')) mediaWarmer.warm(); else mediaWarmer.stop(); } },
       onSync: value => active.board.sync(value),
       request: async body => {
         const response = await fetch(apiUrl('board-assets'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...body }) });
@@ -1060,6 +1065,7 @@ async function startCall(options = {}) {
           if(value.type.startsWith('tool.'))taskState();
           if(value.type==='tool.result')active.board?.evidence();
           if(value.type.startsWith('tool.')||value.type==='backend.result')active.boardAssets?.poke();
+          if(value.type==='tool.call'&&/^(生成图片|生成视频|等待视频)$/u.test(value.stage??''))mediaWarmer.warm();
           if(value.type==='playback.blocked')setStatus('声音播放已暂停，轻点页面继续。');
           if(value.type==='playback.resumed')setStatus('V 正在听，直接说话就好');
           if(value.type==='reply.sync'&&value.status==='failed')setStatus(value.message,{tone:'problem'});
@@ -1122,6 +1128,7 @@ async function startCall(options = {}) {
       if (value.type === 'avatar.expression') { avatar?.expression(value.expression); return; }
       tasks.consume(value);
       if(value.type==='backend.result')receiveDocument(active,value);
+      if(value.type==='tool.call'&&/^(生成图片|生成视频|等待视频)$/u.test(value.stage??''))mediaWarmer.warm();
       applyNativeControl(value);
       taskState();
     };

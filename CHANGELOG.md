@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-01 — Reopening the phone inside Feishu is faster (`voice-feishu-entry-speed.20261201.1`)
+## 2026-12-02 — Reopening the phone inside Feishu is faster (`voice-feishu-entry-speed.20261202.1`)
 
 - Inside Feishu, every entry asked the H5 SDK for a login code and Gateway for admission before the page could dial (3.8–5.4 s measured on desktop). A login this browser already made for this conversation is now used at once, once Gateway admits it; the SDK login still runs, in the background. Another account reloads the page; a Feishu refusal ends the remembered login (a confirmed card still survives it, as before); a check Feishu cannot run (no SDK in a desktop conversation tab, script or time out) keeps it.
 - A successful Gateway admission for one caller and conversation is reused for 3 minutes (`ADMISSION_REUSE_MS`), so opening the page and dialling no longer ask the same question twice. A refusal is never kept; someone removed from a conversation can keep calling it for at most those 3 minutes.
