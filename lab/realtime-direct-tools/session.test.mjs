@@ -2584,6 +2584,9 @@ test('a SeedRealtime turn the caller trails off in is closed after two quiet sec
   // Past two seconds of quiet the model is asked to answer what was said, once.
   await delay(900);
   assert.equal(commits(),1);
+  // The model answers what it has.
+  f.event({type:'response.created',question_id:'ask'});
+  f.event({type:'response.done',question_id:'ask'});
   await delay(600);
   assert.equal(commits(),1);
   // A turn the model closes itself needs nothing, nor does a round with no voice in it.
@@ -2603,6 +2606,14 @@ test('a SeedRealtime turn the caller trails off in is closed after two quiet sec
   assert.equal(commits(),1);
   await delay(900);
   assert.equal(commits(),2);
+  // Still nothing from the model after that: V asks for the words again, once.
+  const asked=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&/再说一遍/u.test(e.text)).length;
+  await delay(3000);
+  assert.equal(asked(),0);
+  await delay(1500);
+  assert.equal(asked(),1);
+  await delay(4500);
+  assert.equal(asked(),1);
 });
 
 test('V\'s own SeedRealtime lines wait until the caller is done, and a result cut off at its first word is said again once',async t=>{

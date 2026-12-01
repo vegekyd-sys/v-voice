@@ -28,6 +28,10 @@ const HOST_QUIET_MS = 800;
 // A short result line canceled within its first moment (the caller began to talk as it began) is said again once.
 const HOST_RETRY_BYTES = 24000 * 2 * 1.2;
 const HOST_RETRY_CHARS = 120;
+// After a forced end of turn the model sometimes still says nothing (regression of 12/01: the
+// commit acknowledged, then 120 s of silence). V then asks once for the words again.
+const UNANSWERED_MS = 4000;
+const UNANSWERED_LINE = '刚才那句我没接上，你再说一遍？';
 // Opt-in protocol trace for a Candidate: event names, ids and sizes only, never text or audio.
 const TRACE = process.env.VOICE_SEED_REALTIME_TRACE === '1';
 function trace(direction, e) {
@@ -202,6 +206,14 @@ export class SeedRealtimeBridge {
       turn.committed = true;
       this.send({type:'input_audio_buffer.commit'});
       this.request.onDiagnostic?.({stage:'turn-committed'});
+      this.unanswered = {at:now};
+    }
+    if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed) {
+      this.unanswered = null;
+      if (!this.turn?.voiced && now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
+        this.request.onDiagnostic?.({stage:'turn-unanswered'});
+        this.speakProgress(UNANSWERED_LINE,{caption:true,source:'turn-unanswered'});
+      }
     }
     this.flushSpeech(now);
   }
@@ -274,6 +286,7 @@ export class SeedRealtimeBridge {
       this.hostResponse = this.hostSent && !this.turn?.voiced && performance.now() - this.hostSent.at < 3000 ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
       this.hostSent = null;
       this.turn = null;
+      this.unanswered = null;
       this.responseActive = true;
       this.hasResponded = true;
       r.onProtocolEvent?.({type:e.type,response_id:this.audioResponseId});
