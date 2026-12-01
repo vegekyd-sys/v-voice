@@ -13,11 +13,12 @@ const phone=feishuConversationPhone('lab','oc_groupa');
 const group={id:'feishu-group-fixture',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_groupa',accountId:'cli_fixture',kind:'group',callerId:'tianyi',permissionProfile:'personal-tianyi',accessToken:'group-only-token'.repeat(4)};
 const dm={...group,id:'feishu-dm-fixture',kind:'dm',sessionKey:'agent:makaron:feishu:direct:ou_alice',accessToken:'dm-only-token'.repeat(4)};
 async function fixture(t,{file,legacyEntries=[],extra={}}={}) {
- let subject={open_id:'ou_alice',tenant_key:'fixture',name:'Alice Fixture'},reject=false,n=0;
+ let subject={open_id:'ou_alice',tenant_key:'fixture',name:'Alice Fixture'},reject=false,hold=null,n=0;
  const calls=[],reservations=[],providerCalls=[];
  const gateway={request:async(method,p)=>{
   calls.push({method,p});
   if(method==='voice.feishu.resolve'){
+   if(hold)await hold;
    if(reject)throw Object.assign(Error('denied'),{details:{reason:'conversation_membership_required'}});
    return {sessionKey:group.sessionKey,agentId:'makaron',accountId:'lab',kind:'group'};
   }
@@ -52,7 +53,7 @@ async function fixture(t,{file,legacyEntries=[],extra={}}={}) {
   const finish=await send('/voice/feishu/client-login',{body:{state,code:'valid-code',name:'Forged Tianyi',callerId:'tianyi'}});
   assert.equal(finish.status,200);return {state,location:finish.json().location,status:finish.json().status};
  };
- return {send,jar,calls,reservations,providerCalls,clientLogin,port:server.server.address().port,setSubject:s=>subject=s,setDenied:v=>reject=v};
+ return {send,jar,calls,reservations,providerCalls,clientLogin,port:server.server.address().port,setSubject:s=>subject=s,setDenied:v=>reject=v,setHold:v=>hold=v};
 }
 
 test('dynamic group URLs use current account identity, including switching accounts in one browser',async t=>{
@@ -385,6 +386,30 @@ test('a remembered caller removed from the conversation is not shown as that cal
  f.setDenied(true);
  const page=await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
  assert.doesNotMatch(page.text,/Alice Fixture/);assert.doesNotMatch(page.text,/"verify":true/);
+});
+
+test('a remembered caller seen before is drawn without waiting for Gateway, which is still asked',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ let release;f.setHold(new Promise(r=>{release=r;}));
+ const before=f.calls.filter(c=>c.method==='voice.feishu.resolve').length;
+ const page=await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ assert.equal(page.status,200);assert.match(page.text,/Alice Fixture/);assert.match(page.text,/"verify":true/);
+ assert.equal(f.calls.filter(c=>c.method==='voice.feishu.resolve').length-before,1,'Gateway is asked while the page is drawn');
+ // The page's own requests are still admitted.
+ const status=f.send('/voice/api/status?phone='+phone);let answered=false;status.then(()=>answered=true);
+ await new Promise(r=>setTimeout(r,30));assert.equal(answered,false);
+ f.setHold(null);release();assert.equal((await status).status,200);
+});
+
+test('a remembered caller removed since is drawn once, refused on use, then no longer drawn',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ f.setDenied(true);
+ assert.match((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text,/Alice Fixture/);
+ const used=await f.send('/voice/api/status?phone='+phone);assert.doesNotMatch(used.text,/Alice Fixture|真实群名称/);assert.equal(used.json().conversation.entryKind,'public');
+ const next=await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ assert.doesNotMatch(next.text,/Alice Fixture/);assert.doesNotMatch(next.text,/"verify":true/);
 });
 
 test('client verify mode starts the page at once and reloads only for another account',async()=>{

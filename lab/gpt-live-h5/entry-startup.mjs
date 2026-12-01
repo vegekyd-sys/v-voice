@@ -38,7 +38,11 @@ export function publishVoiceTiming() {
     if(profile&&Date.now()-profile.startedAt<120000){
       const ready=marks.find(m=>m.name==='voice.dial.ready');
       document.documentElement.dataset.voiceLoginTiming=JSON.stringify({...profile,...(ready?{totalToDialMs:Math.round(performance.timeOrigin+ready.ms-profile.startedAt)}:{})});
-      if(ready){
+      // One report per page: a remembered entry is ready before its background
+      // Feishu check finishes, and that check writes the profile back.
+      const sent=Symbol.for('v-voice.entry-timing-sent');
+      if(ready&&!window[sent]){
+        window[sent]=true;
         window.sessionStorage.removeItem('voice-entry-profile');
         const stages=profile.stages.map(({name,ms})=>({name,ms}));
         const server={};

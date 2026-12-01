@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-feishu-entry-first.20261202.1',date:'2026-12-02',
+    title:'飞书里再次打开电话页，第一次也很快',
+    items:[
+      '记住的来电者再次打开时，页面直接按上次确认过的会话显示，不再先等 V 确认会话；确认在后台同时进行。',
+      '拨号和其他操作仍然要等 V 确认；如果已被移出这个会话，拨号会被拒，下次打开也不再按原身份显示。',
+      '实测：V 重启后第一次打开，以前要等服务器约 2.5 秒才出页面。',
+    ],
+  },
+  {
     version:'voice-image-speed.20261202.1',date:'2026-12-02',
     title:'通话里做好的图更快出现在手机上',
     items:[

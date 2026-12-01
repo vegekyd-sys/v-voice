@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-02 — Reopening the phone in Feishu is fast the first time too (`voice-feishu-entry-first.20261202.1`)
+
+- A remembered caller's page is drawn from the binding Gateway last admitted for that caller and conversation (kept up to 12 h in memory), instead of waiting for a fresh admission. Measured after a restart on 12/02: the page waited 2.5 s on the server (`nav.wait`), then 0.2 s once admission was cached.
+- Gateway is still asked at the same moment; the page's own requests and every call are admitted as before. A refusal forgets the binding, so a removed member sees the page once, is served as a guest on use, and is not drawn as that caller again; the background Feishu check reloads the page.
+- An entry now sends its timing report once; remembered entries used to send it up to three times.
+
 ## 2026-12-02 — A picture V makes shows on the phone sooner (`voice-image-speed.20261202.1`)
 
 - The board was told a made picture was ready only after the conversation row's receipt; a page showing the board has no such row, so 15 of 30 pictures (11/21–12/01) waited out the whole 2.5 s. The board is now told at once (#307).

@@ -234,6 +234,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     ...(directVoice?.attach?{nativeDialVersion:1,webDialVersion:2,dialGreeting:true,tvDialStandby:hosted}:{}),conversation:conversationPresentation(binding),iosBindingAvailable:hosted,
     ...(speakerRouting?{speakerRouting:true,phoneInputPolicy}:{}),...(listening?{comparisonAvailable:true}:{}),
     models:phoneModels(),...entryPresentation(binding,req),...(improvAllowed(binding)?{improvLive:true,...(director.uploadReference && boardAssets && boardAllowed(binding) ? {referenceUpload:true} : {})}:{}),...(boardAllowed(binding)?{board:true}:{})});
+  // Last admitted binding per remembered caller and conversation, for drawing the page only.
+  const REMEMBERED_PAGE_MS=12*3600e3,rememberedPages=new Map();
   const visual = createAvatarReactionSelector({evaluate:avatarEvaluate});
   // The board sends lookup results to its own text model, so it stays on the
   // owner's fixed entry until other callers have agreed to that.
@@ -719,8 +721,23 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         // A login this browser made for this conversation is used at once (Gateway
         // still admits it now); Feishu is asked again in the background.
         let remembered=null;
-        if(!oldState&&phoneLogin.remembered(req,currentPhone)){
-          try{remembered=await phoneLogin.select(req,currentPhone);}catch{}
+        const rememberedActor=oldState?null:phoneLogin.remembered(req,currentPhone);
+        if(rememberedActor){
+          // The page is drawn from the binding Gateway last admitted for this
+          // caller and conversation, so a slow admission no longer holds it.
+          // Gateway is still asked now: that warms the reuse window for the
+          // page's own calls, which are always admitted, and a refusal forgets
+          // the binding before the next entry (the Feishu check reloads this one).
+          const key=JSON.stringify([rememberedActor.tenantKey,rememberedActor.openId,currentPhone]),kept=rememberedPages.get(key);
+          const fresh=(async()=>{
+            try{
+              const binding=await phoneLogin.select(req,currentPhone);
+              rememberedPages.delete(key);
+              if(binding){rememberedPages.set(key,{binding,at:Date.now()});if(rememberedPages.size>512)rememberedPages.delete(rememberedPages.keys().next().value);}
+              return binding;
+            }catch{rememberedPages.delete(key);return null;}
+          })();
+          remembered=kept&&Date.now()-kept.at<REMEMBERED_PAGE_MS?kept.binding:await fresh;
         }
         if(remembered){
           const callback=new URL(phoneLogin.beginClient(req,res,currentPhone,{verify:true}),publicOrigin);

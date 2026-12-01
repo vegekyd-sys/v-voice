@@ -74,3 +74,17 @@ test('navigation breakdown splits the time before the first script',async()=>{
   connectStart:0,connectEnd:0,secureConnectionStart:0,requestStart:710,responseStart:1510,responseEnd:1530,domInteractive:1800}),
   {redirect:700,fetchStart:706,dns:0,connect:0,tls:0,wait:800,download:20,responseEnd:1530,domInteractive:1800});
 });
+
+test('an entry reports its timing once even when a background check writes the profile back',t=>{
+ const saved={document:globalThis.document,window:globalThis.window,fetch:globalThis.fetch};
+ const store=new Map(),sent=[];
+ globalThis.document={documentElement:{dataset:{}}};
+ globalThis.window={sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}};
+ globalThis.fetch=async(url,init)=>{sent.push(JSON.parse(init.body));return {ok:true};};
+ t.after(()=>{for(const [k,v] of Object.entries(saved)){if(v===undefined)delete globalThis[k];else globalThis[k]=v;}performance.clearMarks('voice.dial.ready');});
+ const profile=stages=>JSON.stringify({startedAt:Date.now(),outcome:'remembered',stages});
+ performance.mark('voice.dial.ready');
+ store.set('voice-entry-profile',profile([{name:'login.start',ms:5}]));publishVoiceTiming();
+ store.set('voice-entry-profile',profile([{name:'login.start',ms:5},{name:'client.code',ms:900}]));publishVoiceTiming();
+ assert.equal(sent.length,1);assert.equal(sent[0].outcome,'remembered');
+});
