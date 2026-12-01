@@ -145,7 +145,8 @@ export class SeedRealtimeBridge {
       });
       const instructions = [this.request.instructions ?? '','日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。',
         // (Call of 12/01: a request that trailed off was answered as small talk about the thing named.)
-        '来电者话没说完就停住（“就是那个……”“你可不可以用你的形象跟那个……”），不要接着聊他提到的东西：用一句短话说出你猜他想让你做什么，问一句对不对；猜不出就说“你慢慢说，我听着”。',
+        // (Synthetic calls of 12/01: "对吧？我直接给你做一张" and then no tool call, 2 of 4.)
+        '来电者话没说完就停住（“就是那个……”“你可不可以用你的形象跟那个……”），不要接着聊他提到的东西：用一句短话说出你猜他想让你做什么，问一句对不对，然后停下等他回答，这一轮不调用工具，也不说“我这就做”“直接给你做”。他说对了再做，做的时候在同一轮调用工具。猜不出就说“你慢慢说，我听着”。',
         '闲聊一次说一两句，口语、直接：不复述对方刚说的话，不堆形容词。'];
       const tools = this.request.tools ?? [];
       socket.once('open', () => this.send({
