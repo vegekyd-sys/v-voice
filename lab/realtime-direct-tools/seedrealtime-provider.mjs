@@ -296,6 +296,7 @@ export class SeedRealtimeBridge {
           if (!item.call_id || this.pendingTools.has(item.call_id)) continue;
           let args;
           try { args = JSON.parse(item.arguments); } catch { args = null; }
+          if (args === null) r.onDiagnostic?.({stage:'tool-arguments-invalid',tool:item.name});
           calls.push({callId:item.call_id,itemId:item.call_id,name:item.name,args});
           this.pendingTools.set(item.call_id,results);
           results.set(item.call_id,null);
@@ -306,6 +307,13 @@ export class SeedRealtimeBridge {
         }
         break;
       }
+      default:
+        // Names only: which upstream events this adapter has not been taught (diagnostics).
+        this.seenTypes ??= new Set();
+        if (!this.seenTypes.has(e.type) && this.seenTypes.size < 40) {
+          this.seenTypes.add(e.type);
+          r.onDiagnostic?.({stage:'provider-event',eventType:e.type});
+        }
     }
   }
   submitToolResult(callId,result) {

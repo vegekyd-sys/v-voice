@@ -1047,7 +1047,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
         }
         if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board'].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
-        if (call.name==='web_fetch' && requestTurn && requestTurn===s.latestUserTurn &&
+        // Looked up on the web this turn: the subject is researched, not a missing private picture.
+        if (['web_search','web_fetch'].includes(call.name) && requestTurn && requestTurn===s.latestUserTurn &&
             result && !result.error && !result.isError && !controller.signal.aborted) s.webPageTurn=requestTurn;
         // A structured creation call returns the finished work. Keep the same
         // local job and its cancellation signal while the caller can still talk.
