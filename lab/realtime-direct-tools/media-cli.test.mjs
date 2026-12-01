@@ -271,4 +271,13 @@ test('structured visual calls preserve a single literal prompt and use validated
   assert.equal(validateMediaArgv(mediaArgv(video.command)).flags.script,prompt);
   assert.throws(()=>createVisualExecution({kind:'video',prompt,seconds:'16'}));
   assert.throws(()=>createVisualExecution({kind:'image',prompt,image:'unknown'}));
+  // Pictures on screen and V's own look go in by id or name; the board turns them into links.
+  // (Checked as links only after the board has replaced them.)
+  const withMe = createVisualExecution({kind:'image',prompt:'V 站在轨道旁',images:['v']}).command.replace("'v'","'https://cdn.example/v.png'");
+  assert.deepEqual(validateMediaArgv(mediaArgv(withMe)).positionals,['V 站在轨道旁']);
+  assert.match(createVisualExecution({kind:'image',prompt:'x',images:['v','风火轮轨道']}).command,/--image 'v' --ref '风火轮轨道' 'x'$/u);
+  const clip = createVisualExecution({kind:'video',prompt:'V 在轨道边挥手',images:['v','p1']}).command;
+  assert.match(clip,/--image 'v' --image 'p1' --script '以 <<<media_1>>>、<<<media_2>>> 为参考：V 在轨道边挥手'$/u);
+  assert.match(createVisualExecution({kind:'video',prompt:'让 <<<media_1>>> 挥手',images:['v']}).command,/--script '让 <<<media_1>>> 挥手'$/u);
+  for (const images of [['a','b','c','d','e'],[''],['x\n'],'v',[1]]) assert.throws(()=>createVisualExecution({kind:'image',prompt:'x',images}),/images/u);
 });

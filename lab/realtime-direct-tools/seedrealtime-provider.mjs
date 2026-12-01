@@ -15,6 +15,19 @@ export function seedRealtimeVoice(voice = SEED_REALTIME_VOICE) {
 }
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
+// The model decides when the caller has finished, and waits through a pause in an unfinished
+// sentence (call of 12/01: five pauses of about 0.9 s in one request, none taken as its end).
+// A turn the caller trails off in, or one the service never closes, is closed after this much
+// quiet with input_audio_buffer.commit, the documented forced end of turn; the model then
+// answers what was said so far.
+const HESITATION_MS = 2000;
+const VOICE_RMS = 600;
+// V's own lines (results, lesson scripts, progress) wait until the caller has been quiet this long
+// and nobody is mid-turn: spoken into the caller's sentence they were canceled at once (12/01, 295 s).
+const HOST_QUIET_MS = 800;
+// A short result line canceled within its first moment (the caller began to talk as it began) is said again once.
+const HOST_RETRY_BYTES = 24000 * 2 * 1.2;
+const HOST_RETRY_CHARS = 120;
 // Opt-in protocol trace for a Candidate: event names, ids and sizes only, never text or audio.
 const TRACE = process.env.VOICE_SEED_REALTIME_TRACE === '1';
 function trace(direction, e) {
@@ -42,6 +55,7 @@ export class SeedRealtimeBridge {
     this.pendingTools = new Map();
     this.backgroundTools = new Map();
     this.pendingQuestions = new Map();
+    this.hostQueue = [];
     this.lastImageAt = -Infinity;
     this.ready = false;
   }
@@ -122,7 +136,10 @@ export class SeedRealtimeBridge {
           resolve();
         } else if (this.ready) this.receive(event);
       });
-      const instructions = [this.request.instructions ?? '','日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。'];
+      const instructions = [this.request.instructions ?? '','日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。',
+        // (Call of 12/01: a request that trailed off was answered as small talk about the thing named.)
+        '来电者话没说完就停住（“就是那个……”“你可不可以用你的形象跟那个……”），不要接着聊他提到的东西：用一句短话说出你猜他想让你做什么，问一句对不对；猜不出就说“你慢慢说，我听着”。',
+        '闲聊一次说一两句，口语、直接：不复述对方刚说的话，不堆形容词。'];
       const tools = this.request.tools ?? [];
       socket.once('open', () => this.send({
         type:'session.create',
@@ -144,7 +161,7 @@ export class SeedRealtimeBridge {
     const bytes = Buffer.alloc(frameBytes);
     source.copy(bytes,0,0,frameBytes);
     this.send({type:'input_audio_buffer.append',audio:bytes.toString('base64')});
-    this.watchStalledTurn(bytes);
+    this.watchTurn(bytes);
     // A photo is one capture. Keep it in the video stream while the caller's
     // question is reaching the model, including the time needed to synthesize it.
     if (this.still) {
@@ -160,17 +177,14 @@ export class SeedRealtimeBridge {
       this.typed = null;
     }
   }
-  // After the model cancels its own reply because the caller went on talking
-  // (it took a pause mid-sentence for the end), its new turn can stay open
-  // indefinitely: no transcript, no reply, until the caller speaks again. Once
-  // the caller has been quiet for a moment, close that turn the documented way
-  // (input_audio_buffer.commit). Only after a provider cancel, once per cancel.
-  watchStalledTurn(frame) {
+  // Microphone level per 20 ms frame: closes a turn the caller trailed off in, and lets V's own
+  // queued lines out once the line is quiet.
+  watchTurn(frame) {
     const now = performance.now();
     let energy = 0;
     for (let i = 0; i + 1 < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
     const rms = Math.sqrt(energy / (frame.length / 2));
-    if (rms > 600) this.voiceAt = now;
+    if (rms > VOICE_RMS && !this.typed) { this.voiceAt = now; if (this.turn) this.turn.voiced = true; }
     if (TRACE) {
       // Microphone level as the model hears it: one line per 200 ms window, peak RMS.
       this.levelPeak = Math.max(this.levelPeak ?? 0, rms);
@@ -180,13 +194,13 @@ export class SeedRealtimeBridge {
         this.levelPeak = 0; this.levelAt = now;
       }
     }
-    const stall = this.stall;
-    if (!stall?.item || this.typed) return;
-    if (now - stall.at > 15000) { this.stall = null; return; }
-    if (now - stall.at < 1500 || now - (this.voiceAt ?? 0) < 1200) return;
-    this.stall = null;
-    this.send({type:'input_audio_buffer.commit'});
-    this.request.onDiagnostic?.({stage:'turn-committed'});
+    const turn = this.turn;
+    if (turn?.voiced && !turn.committed && !this.responseActive && !this.typed && now - this.voiceAt >= HESITATION_MS) {
+      turn.committed = true;
+      this.send({type:'input_audio_buffer.commit'});
+      this.request.onDiagnostic?.({stage:'turn-committed'});
+    }
+    this.flushSpeech(now);
   }
   async sendTypedSpeech(text, audio) {
     const pcm = await audio;
@@ -253,7 +267,10 @@ export class SeedRealtimeBridge {
       if (id && this.retired.has(id)) return;
       this.audioResponseId = id ?? randomUUID();
       this.outputId = null;
-      this.stall = null;
+      // With V's line just sent and nobody mid-turn, this response is that line.
+      this.hostResponse = this.hostSent && !this.turn?.voiced && performance.now() - this.hostSent.at < 3000 ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
+      this.hostSent = null;
+      this.turn = null;
       this.responseActive = true;
       this.hasResponded = true;
       r.onProtocolEvent?.({type:e.type,response_id:this.audioResponseId});
@@ -275,7 +292,9 @@ export class SeedRealtimeBridge {
       this.outputId = null;
       this.responseActive = false;
       this.speechCaption = null;
-      this.stall = {at:performance.now(),item:null};
+      const host = this.hostResponse;
+      this.hostResponse = null;
+      if (host?.again && host.bytes < HOST_RETRY_BYTES) this.hostQueue.unshift({...host,again:false});
       r.onClearAudio?.('provider-canceled',{retiredResponseId});
       r.onResponseDone?.({status:'cancelled',responseId:retiredResponseId});
       return;
@@ -298,7 +317,7 @@ export class SeedRealtimeBridge {
         this.releaseQuestionPhoto();
         break;
       case 'conversation.item.input_audio_transcription.started':
-        if (this.stall && !this.stall.item) this.stall.item = inputItem ?? true;
+        if (!this.turn || this.turn.item !== inputItem) this.turn = {item:inputItem,at:performance.now(),voiced:false,committed:false};
         this.receivingSpeech = true;
         this.releaseQuestionPhoto();
         this.rememberQuestion(inputItem);
@@ -325,7 +344,7 @@ export class SeedRealtimeBridge {
         }
         this.typedTranscript = null;
         this.receivingSpeech = false;
-        if (this.stall?.item && (this.stall.item === true || this.stall.item === inputItem)) this.stall = null;
+        if (!inputItem || this.turn?.item === inputItem) this.turn = null;
         this.finishQuestion(inputItem);
         break;
       case 'response.output_text.delta':
@@ -342,12 +361,15 @@ export class SeedRealtimeBridge {
             this.speechCaption = null;
             r.onTranscript?.('assistant',text,true,source,meta);
           }
-          r.onAudio(Buffer.from(e.audio ?? e.delta,'base64'),meta);
+          const pcm = Buffer.from(e.audio ?? e.delta,'base64');
+          if (this.hostResponse) this.hostResponse.bytes += pcm.length;
+          r.onAudio(pcm,meta);
         }
         break;
       case 'response.done':
         if (this.responseActive) r.onResponseDone?.({status:'completed',...meta});
         this.responseActive = false;
+        this.hostResponse = null;
         break;
       case 'response.function_call_arguments.done': {
         const calls = [];
@@ -400,14 +422,28 @@ export class SeedRealtimeBridge {
     const full = [result?.result, result?.text].find(value => typeof value === 'string' && value) ?? spoken;
     if (full !== spoken) this.note('（刚才这件事的完整结果，屏幕上也有）' + full.slice(0,6000));
     if (options.speak) options.speak(spoken);
-    else this.speakProgress(spoken,{caption:true});
+    // (A finished piece of work said into the caller's first word is said again; a lesson script is not.)
+    else this.speakProgress(spoken,{caption:true,again:Array.from(spoken).length <= HOST_RETRY_CHARS});
   }
-  speakProgress(text,{caption=false,source='V-backend-summary'}={}) {
+  speakProgress(text,{caption=false,source='V-backend-summary',again=false}={}) {
     if (!text || !this.ready) return;
-    if (caption) this.speechCaption = {text,source};
-    // A completed tool has no open generation to replace. Start a standalone
-    // spoken turn, just as for the live provider's greeting.
-    this.send({type:'speech_text_buffer.commit',text});
+    // Only the newest progress line is worth saying; results and scripts all are.
+    if (source === 'task-progress') this.hostQueue = this.hostQueue.filter(line => line.source !== 'task-progress');
+    this.hostQueue.push({text,caption,source,again});
+    this.flushSpeech(performance.now());
+  }
+  // A completed tool has no open generation to replace, so V's line is a standalone spoken
+  // turn, as for the greeting (speech_text_buffer.commit; .replacement.* says nothing outside a
+  // reply). It goes out once the caller is not mid-turn and the model is not speaking.
+  flushSpeech(now) {
+    const line = this.hostQueue[0];
+    if (!line || !this.ready || this.closed || this.typed || this.responseActive) return;
+    if (this.hostSent && now - this.hostSent.at < 3000) return;
+    if (this.turn && (this.turn.voiced || now - this.turn.at < 1500) || now - (this.voiceAt ?? -Infinity) < HOST_QUIET_MS) return;
+    this.hostQueue.shift();
+    if (line.caption) this.speechCaption = {text:line.text,source:line.source};
+    this.hostSent = {...line,at:now};
+    this.send({type:'speech_text_buffer.commit',text:line.text});
   }
   note(text) {
     this.send({type:'conversation.item.create',items:[{role:'assistant',content:[{type:'input_text',text}]}]});
@@ -457,7 +493,8 @@ export class SeedRealtimeBridge {
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
     this.pendingQuestions.clear();
     this.still = null;
-    this.stall = null;
+    this.turn = null;
+    this.hostQueue = [];
     clearTimeout(this.contextTimer);
     this.pendingContext = null;
     this.questionPhoto = null;

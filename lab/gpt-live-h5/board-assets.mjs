@@ -461,7 +461,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       // none: what would be made is another thing (call of 11/22 01:53: a roast chicken made from words).
       if (!used.length && !/--(?:image|ref)\s/u.test(resolved)) {
         const pointed = pointedAt(value, turn?.text);
-        if (pointed) return {command: text, error: `用户指的是画面上的 ${pointed.id}「${pointed.name || pointed.id}」，这条命令没有用它；本次没有提交、未扣费。带上 --image ${pointed.id}${creation.kind === 'video' ? '，并在 --script 里用 <<<media_1>>> 指它' : ''}，重写命令再提交。`};
+        if (pointed) return {command: text, error: `用户指的是画面上的 ${pointed.id}「${pointed.name || pointed.id}」，这条命令没有用它；本次没有提交、未扣费。带上 --image ${pointed.id}${creation.kind === 'video' ? '，并在 --script 里用 <<<media_1>>> 指它' : ''}，重写命令再提交（用 create_visual 时把 ${pointed.id} 写进 images）。`};
       }
       // One request of the caller's makes one thing of a kind (the executor answers a repeat with
       // the first submission's result): the repeat shares the first one's place on the board.

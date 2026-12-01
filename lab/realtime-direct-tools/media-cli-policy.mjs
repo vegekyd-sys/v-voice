@@ -10,7 +10,7 @@ export function mediaStatusQuestion(text) {
 }
 // With create_visual offered, a new picture or clip from words goes through it:
 // one short JSON call instead of a hand-written shell command and polling.
-export const CREATE_VISUAL_START_NOTICE = '新做的图片或短视频（按文字描述，包括根据刚查到的资料创作）调用 create_visual：先用一句简短口语回应具体画面，同一轮立即调用；服务等成品上屏后才回执，不写 makaron 命令，也不用 process 跟进。下面的 exec / makaron 规则只用于修改已有图片、用屏幕上的图做视频、多张参考图，以及跟进原有任务。';
+export const CREATE_VISUAL_START_NOTICE = '新做的图片或短视频（按文字描述，包括根据刚查到的资料创作，或用画面上的图、V 自己的形象来做）调用 create_visual，要用的图写进 images：先用一句简短口语回应具体画面，同一轮立即调用；服务等成品上屏后才回执，不写 makaron 命令，也不用 process 跟进。下面的 exec / makaron 规则只用于超过 4 张参考图的修改，以及跟进原有任务。';
 export function mediaCliInstructions(catalog, {surface='phone',visual=false}={}) {
   if (!['exec','process'].every(id=>catalog.some(tool=>tool.id===id))) return '';
   return [
@@ -36,12 +36,13 @@ export function mediaCliInstructions(catalog, {surface='phone',visual=false}={})
 // with the finished work, so a model never has to poll or write CLI arguments.
 export const CREATE_VISUAL_TOOL = Object.freeze({
   type:'function', name:'create_visual',
-  description:'按文字描述生成一张图片或一条短视频，并直接显示在这通电话里。返回的就是成品和展示回执。先查资料再作图时，拿到资料后在同一轮调用，把查到的画面细节写进 prompt。修改已有图片或用屏幕上的图做视频，仍用 exec 的 makaron 命令。',
+  description:'按文字描述生成一张图片或一条短视频，并直接显示在这通电话里。返回的就是成品和展示回执。先查资料再作图时，拿到资料后在同一轮调用，把查到的画面细节写进 prompt。要用到画面上的图或 V 自己的形象（用户说“用你的形象”“把你放进去”），写进 images。',
   parameters:{type:'object',additionalProperties:false,required:['kind','prompt'],properties:{
     kind:{type:'string',enum:['image','video']},
     prompt:{type:'string',description:'完整画面描述，包含用户要求和查到的细节。'},
     aspect:{type:'string',description:'仅限图片，可选，例如 16:9。'},
-    seconds:{type:'integer',minimum:5,maximum:15,description:'仅限视频，默认 5 秒。'}
+    seconds:{type:'integer',minimum:5,maximum:15,description:'仅限视频，默认 5 秒。'},
+    images:{type:'array',maxItems:4,items:{type:'string'},description:'可选，要用到的图：画面上图片的编号或名字，V 自己的形象写 v。第一张是主体，其余作参考。'}
   }}
 });
 // One user request that needs several steps (look something up, then make
@@ -60,15 +61,22 @@ export function createVisualExecution(args) {
       !['image','video'].includes(args.kind) || typeof args.prompt!=='string' || !args.prompt.trim() ||
       args.prompt.length>2400 || /[\u0000-\u001f]/u.test(args.prompt)) throw Error('请提供图片或短视频的画面描述。');
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  // Pictures named by id or by the name they go by on the board; the board turns them into links (board-assets.mjs).
+  const images = args.images ?? [];
+  if (!Array.isArray(images) || images.length>4 || images.some(name=>typeof name!=='string' || !name.trim() || name.length>40 || /[\u0000-\u001f]/u.test(name))) throw Error('images 只写画面上图片的编号或名字，最多 4 张。');
   const image = args.kind==='image';
   let command;
   if (image) {
     if (args.seconds!==undefined || args.aspect!==undefined && (typeof args.aspect!=='string'|| !/^\d{1,2}:\d{1,2}$/u.test(args.aspect))) throw Error('图片只接受可选的画幅比例。');
-    command = `makaron edit --image-model ${CALL_IMAGE_MODEL.id}${args.aspect?' --aspect '+args.aspect:''} ${quote(args.prompt)}`;
+    const refs = images.map((name,i)=>(i?' --ref ':' --image ')+quote(name.trim())).join('');
+    command = `makaron edit --image-model ${CALL_IMAGE_MODEL.id}${args.aspect?' --aspect '+args.aspect:''}${refs} ${quote(args.prompt)}`;
   } else {
     const seconds=args.seconds??5;
     if (args.aspect!==undefined || !/^(?:[5-9]|1[0-5])$/u.test(String(seconds)) || !['string','number'].includes(typeof seconds)) throw Error('视频时长须在 5 到 15 秒之间。');
-    command = `makaron video create --video-model fal-h3-max --duration ${seconds} --video-resolution 768p --script ${quote(args.prompt)}`;
+    // A clip made from pictures names each of them in its script, in order.
+    const marks = images.map((_,i)=>`<<<media_${i+1}>>>`);
+    const script = images.length && !/<<<media_\d+>>>/u.test(args.prompt) ? `以 ${marks.join('、')} 为参考：${args.prompt}` : args.prompt;
+    command = `makaron video create --video-model fal-h3-max --duration ${seconds} --video-resolution 768p${images.map(name=>' --image '+quote(name.trim())).join('')} --script ${quote(script)}`;
   }
   const work=image?'图':'视频';
   return {command,timeoutSeconds:120,completionLine:work+'做好了，你看看。',failureLine:'这次没拿到'+work+'。'};

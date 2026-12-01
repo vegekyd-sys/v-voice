@@ -2570,31 +2570,77 @@ test('a SeedRealtime reply that continues the question after a cancel keeps its 
   assert.equal(f.client.sent.filter(e=>e.type==='audio').length,2);
 });
 
-test('after the model cancels its reply for more speech, a quiet open turn is closed once',async t=>{
+test('a SeedRealtime turn the caller trails off in is closed after two quiet seconds, an ordinary pause is not',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
   t.after(()=>f.service.dispose());
   const commits=()=>f.upstream.sent.filter(e=>e.type==='input_audio_buffer.commit').length;
-  // The caller still talking keeps the turn open.
-  f.event({type:'response.created',question_id:'q1'});
-  f.event({type:'response.canceled',question_id:'q1'});
-  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'rest'});
   const loud=Buffer.alloc(960);for(let i=0;i<loud.length;i+=2)loud.writeInt16LE(i%4?6000:-6000,i);
-  const talking=setInterval(()=>f.client.emit('message',loud,true),20);
-  await delay(1800);
-  clearInterval(talking);
-  assert.equal(commits(),0);
-  // Quiet afterwards: the open turn is committed, once.
+  const talk=async ms=>{const timer=setInterval(()=>f.client.emit('message',loud,true),20);await delay(ms);clearInterval(timer);};
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'ask'});
+  // A 1.5 s pause in the middle of the sentence is still the caller's.
+  await talk(500);await delay(1500);await talk(500);
   await delay(1600);
+  assert.equal(commits(),0);
+  // Past two seconds of quiet the model is asked to answer what was said, once.
+  await delay(900);
   assert.equal(commits(),1);
   await delay(600);
   assert.equal(commits(),1);
-  // A cancel followed by the model's own new reply needs nothing.
-  f.event({type:'response.created',question_id:'q2'});
-  f.event({type:'response.canceled',question_id:'q2'});
+  // A turn the model closes itself needs nothing, nor does a round with no voice in it.
   f.event({type:'conversation.item.input_audio_transcription.started',item_id:'next'});
+  await talk(300);
   f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'next',transcript:'好的'});
-  await delay(1800);
+  await delay(800);
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'noise'});
+  await delay(2600);
   assert.equal(commits(),1);
+});
+
+test('V\'s own SeedRealtime lines wait until the caller is done, and a result cut off at its first word is said again once',async t=>{
+  const sent=[];
+  const bridge=new SeedRealtimeBridge({instructions:'',inputSampleRate:16000,onAudio(){}},{createWebSocket:async()=>{throw Error('unused');},apiKey:'k'});
+  bridge.socket={readyState:1,bufferedAmount:0,send:raw=>sent.push(JSON.parse(raw)),close(){}};
+  bridge.ready=true;
+  const clock=setInterval(()=>bridge.tick(),20);
+  t.after(()=>{clearInterval(clock);bridge.close();});
+  const said=()=>sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  const loud=Buffer.alloc(640);for(let i=0;i<loud.length;i+=2)loud.writeInt16LE(i%4?6000:-6000,i);
+  const talk=async ms=>{const timer=setInterval(()=>bridge.sendAudio(loud),20);await delay(ms);clearInterval(timer);};
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'talking'});
+  const talking=talk(900);
+  await delay(200);
+  bridge.adoptBackgroundTool('video','做个视频');
+  bridge.completeBackgroundTool('video',{result:'五秒视频做好了，在屏幕上。'},{spokenText:'五秒视频做好了，在屏幕上。'});
+  await talking;
+  assert.deepEqual(said(),[]);
+  // The caller's turn ends and the model answers it first.
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'talking',transcript:'你在等的时候'});
+  bridge.receive({type:'response.created',question_id:'talking'});
+  await delay(300);
+  assert.deepEqual(said(),[]);
+  bridge.receive({type:'response.done',question_id:'talking'});
+  await delay(1000);
+  assert.deepEqual(said(),['五秒视频做好了，在屏幕上。']);
+  // The caller starts to talk just as it begins: it is said again once, never a third time.
+  bridge.receive({type:'response.created',question_id:'host'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'host',response_id:'host-voice',delta:Buffer.alloc(640).toString('base64')});
+  bridge.receive({type:'response.canceled',question_id:'host'});
+  await delay(1000);
+  assert.equal(said().length,2);
+  bridge.receive({type:'response.created',question_id:'host-again'});
+  bridge.receive({type:'response.canceled',question_id:'host-again'});
+  await delay(1000);
+  assert.equal(said().length,2);
+  // A lesson script stopped by the caller is not started over.
+  bridge.adoptBackgroundTool('lesson','讲讲彩虹');
+  const script='彩虹是阳光在小水滴里折射、反射再折射形成的。'.repeat(6);
+  bridge.completeBackgroundTool('lesson',{result:script},{spokenText:script,displayedFullResult:true});
+  await delay(100);
+  assert.equal(said().at(-1),script);
+  bridge.receive({type:'response.created',question_id:'lesson'});
+  bridge.receive({type:'response.canceled',question_id:'lesson'});
+  await delay(1000);
+  assert.equal(said().filter(text=>text===script).length,1);
 });
 
 test('hanging up during a SeedRealtime handshake settles the pending call',async ()=>{

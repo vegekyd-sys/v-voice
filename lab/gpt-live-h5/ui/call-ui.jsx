@@ -644,6 +644,12 @@ function CallPage({view, actions, options}) {
     else setHistory(historyBeforeCamera.current);
     setCameraOpen(open);
   };
+  // A picture or clip that finishes while the camera covers the board: a chip on the camera, and a
+  // tap returns to the board where it is (call of 12/01: a video went up behind the camera, unseen).
+  const readyWorks = state.boardAssets ? [...state.boardAssets.assets.values()].filter(item => item.state === 'ready' && (item.kind === 'image' || item.kind === 'video')).map(item => item.id) : [];
+  const worksAtCamera = useRef(null);
+  useEffect(() => { if (!cameraVisible) worksAtCamera.current = null; else worksAtCamera.current ??= new Set(readyWorks); }, [cameraVisible, readyWorks.join(' ')]);
+  const newWork = cameraVisible && worksAtCamera.current ? state.boardAssets.assets.get(readyWorks.findLast(id => !worksAtCamera.current.has(id))) : null;
   const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
   const viewPhoto = useCallback((query,src) => {
     if (!owner || cameraOpen || state.cameraForeground === false) return;
@@ -757,7 +763,9 @@ function CallPage({view, actions, options}) {
           )}
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
         </section>
-        {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible} />}
+        {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
+          {newWork && <button type="button" className="camera-work" onClick={() => { options.boardWorks?.pick?.(newWork.id); setBoardHidden(null); showCamera(false); }}>{newWork.kind === 'video' ? '视频' : '图'}做好了 · 查看</button>}
+        </div>}
         {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
           works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
             : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
