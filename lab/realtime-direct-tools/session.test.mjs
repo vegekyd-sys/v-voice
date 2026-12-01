@@ -2818,6 +2818,15 @@ test('a picture the caller pointed at and the model left out of create_visual is
   assert(await until(()=>commands.length===1));
   assert.doesNotMatch(commands[0],/--image /u);
   assert.equal(f.audit.filter(e=>e.stage==='reference-filled').length,1);
+  // "The second one" made into a video: the model named only V's look, and the picture made in the call is used.
+  const owner=f.reservation.voiceSessionId;
+  const first=assets.add(owner,{kind:'image',url:'https://cdn.example/1.png',source:'made',from:'v'}),second=assets.add(owner,{kind:'image',url:'https://cdn.example/2.png',source:'made',from:'v'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'q3',transcript:'好的，第二张做一个5秒的小视频。'});
+  f.event({type:'response.function_call_arguments.done',question_id:'q3',items:[{call_id:'c3',name:'create_visual',arguments:JSON.stringify({kind:'video',prompt:'激烈地打游戏',images:'["v"]'})}]});
+  assert(await until(()=>commands.length===2));
+  assert(commands[1].includes('https://cdn.example/2.png'),commands[1]);
+  assert(!commands[1].includes('https://cdn.example/1.png'));
+  assert.ok(first.id&&second.id);
 });
 
 test('a lookup in the middle of a creation request carries the caller\'s words back with its result',async t=>{

@@ -1,7 +1,7 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
-import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
+import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
@@ -934,9 +934,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(call.name===CREATE_VISUAL_TOOL.name){
         // A picture the caller pointed at and the model left out is put in (call of 12/02 01:04: V's own
         // look, "the second one" and "a similar one" all made from words, so the video was not of the picture).
+        // A thing made in this call that the caller pointed at ("第二张做个视频") also stands in for V's own look
+        // when that is all the model named: the thing already shows V (synthetic calls of 12/02: 2 of 3 videos of V instead).
         let visual=call.args;
-        const named=visual?.images,none=named===undefined||named===null||named===''||Array.isArray(named)&&!named.length||typeof named==='string'&&/^\s*\[\s*\]\s*$/u.test(named);
-        if(visual&&none&&shelfFor(s)){const id=assets.pointed?.(s.id,s.latestUserTurn?.text);if(id){visual={...visual,images:[id]};audit({type:'call.provider-status',voiceSessionId:s.id,stage:'reference-filled',tool:CREATE_VISUAL_TOOL.name});}}
+        const listed=visual?visualImages(visual.images):[];
+        if(visual&&Array.isArray(listed)&&shelfFor(s)){
+          const id=assets.pointed?.(s.id,s.latestUserTurn?.text);
+          if(id&&!listed.includes(id)&&(!listed.length||id!=='v'&&listed.every(name=>name==='v'))){visual={...visual,images:[id]};audit({type:'call.provider-status',voiceSessionId:s.id,stage:'reference-filled',tool:CREATE_VISUAL_TOOL.name});}
+        }
         try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.

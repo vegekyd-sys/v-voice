@@ -61,16 +61,20 @@ export function withOriginalRequest(name, result, request) {
   return {original_request:request.slice(0,600), result,
     continuation:'对照原话：若只问事实，直接回答。若还有后续步骤，在本轮直接调用下一项工具。引用规格、颜色、数量和排列时忠于页面原文。要求根据资料创作就把查到的具体细节写进 create_visual 并立即调用。'};
 }
+/** create_visual's images as a list. Realtime models send a list as JSON text or a single name as often as a list. */
+export function visualImages(value) {
+  let images = value ?? [];
+  if (typeof images === 'string') { try { images = JSON.parse(images); } catch { images = images.split(/[,，、]/u).map(name => name.trim()).filter(Boolean); } }
+  if (typeof images === 'string') images = [images];
+  return images;
+}
 export function createVisualExecution(args) {
   if (!args || Object.keys(args).some(k=>!Object.hasOwn(CREATE_VISUAL_TOOL.parameters.properties,k)) ||
       !['image','video'].includes(args.kind) || typeof args.prompt!=='string' || !args.prompt.trim() ||
       args.prompt.length>2400 || /[\u0000-\u001f]/u.test(args.prompt)) throw Error('请提供图片或短视频的画面描述。');
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
   // Pictures named by id or by the name they go by on the board; the board turns them into links (board-assets.mjs).
-  // Realtime models send a list as JSON text or a single name as often as a list.
-  let images = args.images ?? [];
-  if (typeof images === 'string') { try { images = JSON.parse(images); } catch { images = images.split(/[,，、]/u).map(name => name.trim()).filter(Boolean); } }
-  if (typeof images === 'string') images = [images];
+  const images = visualImages(args.images);
   if (!Array.isArray(images) || images.length>4 || images.some(name=>typeof name!=='string' || !name.trim() || name.length>40 || /[\u0000-\u001f]/u.test(name))) throw Error('images 只写画面上图片的编号或名字，最多 4 张。');
   const image = args.kind==='image';
   let command;
