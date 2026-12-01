@@ -2546,6 +2546,30 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),false);
 });
 
+test('a SeedRealtime reply that continues the question after a cancel keeps its words and tool calls',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const question_id='asked',delta=Buffer.alloc(960).toString('base64');
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:question_id,question_id,transcript:'查一下再画'});
+  f.event({type:'response.created',question_id});
+  f.event({type:'response.output_text.delta',question_id,response_id:'first-voice',delta:'我查一下'});
+  f.event({type:'response.output_audio.delta',question_id,response_id:'first-voice',delta});
+  f.event({type:'response.canceled',question_id});
+  // A late piece of the canceled reply is still dropped.
+  f.event({type:'response.output_text.delta',question_id,response_id:'first-voice',delta:'官网'});
+  // Upstream continues the same question in a new reply after the tool result.
+  f.event({type:'response.created',question_id:'continuation'});
+  f.event({type:'response.output_text.delta',question_id,response_id:'second-voice',delta:'我按官网画一张'});
+  f.event({type:'response.output_text.done',question_id,response_id:'second-voice',text:'我按官网画一张'});
+  f.event({type:'response.output_audio.delta',question_id,response_id:'second-voice',delta});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'clock',name:'current_time',arguments:'{}'}]});
+  assert(await until(()=>f.client.sent.some(e=>e.type==='tool.call'&&e.name==='current_time')));
+  const said=f.client.sent.filter(e=>e.type==='transcript'&&e.role==='assistant').map(e=>e.text).join('');
+  assert.match(said,/我按官网画一张/);
+  assert.doesNotMatch(said,/官网$/);
+  assert.equal(f.client.sent.filter(e=>e.type==='audio').length,2);
+});
+
 test('hanging up during a SeedRealtime handshake settles the pending call',async ()=>{
   const socket=new EventEmitter();
   socket.close=()=>socket.emit('close',1000);

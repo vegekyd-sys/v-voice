@@ -42,7 +42,7 @@ export const CREATE_VISUAL_TOOL = Object.freeze({
 });
 // One user request that needs several steps (look something up, then make
 // something from it). Written once for every function-calling model.
-export const RESEARCH_CHAIN_POLICY = '一次要求多步时逐项做完，不停在口头承诺：记忆里查到的对象用作查网页的依据，网页里的事实用作下一步的输入；要根据资料作图或做短视频，拿到资料后在同一轮调用 create_visual，不必再问一次。单纯问事实就直接回答，不生成作品。已提交的任务不重复。';
+export const RESEARCH_CHAIN_POLICY = '按文字描述新做一张图或一段短视频（包括根据查到的资料创作）时调用 create_visual：它直接返回成品和上屏回执，不用写 makaron 命令，也不用 process 跟进。修改已有图片、用屏幕上的图做视频，才用 exec 的 makaron 命令。一次要求多步时逐项做完，不停在口头承诺：记忆里查到的对象用作查网页的依据，网页里的事实用作下一步的输入；拿到资料后在同一轮调用 create_visual，不必再问一次。单纯问事实就直接回答，不生成作品。已提交的任务不重复。';
 const RESEARCH_TOOLS = new Set(['memory_search','web_search','web_fetch']);
 // A lookup answered in the middle of a multi-step request carries the caller's
 // words back with it, so the next step is chosen against the whole request.

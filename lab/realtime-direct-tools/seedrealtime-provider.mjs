@@ -28,6 +28,7 @@ export class SeedRealtimeBridge {
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
     this.microphone = Buffer.alloc(0);
     this.retired = new Set();
+    this.retiredOutput = new Set();
     this.pendingTools = new Map();
     this.backgroundTools = new Map();
     this.pendingQuestions = new Map();
@@ -210,6 +211,7 @@ export class SeedRealtimeBridge {
     if (e.type === 'response.created') {
       if (id && this.retired.has(id)) return;
       this.audioResponseId = id ?? randomUUID();
+      this.outputId = null;
       this.responseActive = true;
       this.hasResponded = true;
       r.onProtocolEvent?.({type:e.type,response_id:this.audioResponseId});
@@ -223,14 +225,27 @@ export class SeedRealtimeBridge {
         if (this.retired.size > 128) this.retired.delete(this.retired.values().next().value);
       }
       if (id && this.audioResponseId && this.audioResponseId !== id) return;
+      // Text and audio of the canceled reply carry their own synthesis id; retire
+      // that too. A reply that continues the same question after a tool result
+      // keeps the question id but gets a new synthesis id, and must not be lost.
+      if (this.outputId) this.retiredOutput.add(this.outputId);
+      if (this.retiredOutput.size > 128) this.retiredOutput.delete(this.retiredOutput.values().next().value);
+      this.outputId = null;
       this.responseActive = false;
       this.speechCaption = null;
       r.onClearAudio?.('provider-canceled',{retiredResponseId});
       r.onResponseDone?.({status:'cancelled',responseId:retiredResponseId});
       return;
     }
-    if (e.type.startsWith('response.') && id && this.retired.has(id)) return;
-    if (e.type.startsWith('response.') && e.type !== 'response.function_call_arguments.done' && id && this.audioResponseId && id !== this.audioResponseId) return;
+    if (e.type.startsWith('response.output_') && e.response_id) {
+      // Output of the reply being played is matched by its synthesis id
+      // (question_id stays the caller's question across tool continuations).
+      if (this.retiredOutput.has(e.response_id)) return;
+      if (this.responseActive) this.outputId = e.response_id;
+    } else {
+      if (e.type.startsWith('response.') && id && this.retired.has(id)) return;
+      if (e.type.startsWith('response.') && e.type !== 'response.function_call_arguments.done' && id && this.audioResponseId && id !== this.audioResponseId) return;
+    }
     const meta = {responseId:this.audioResponseId};
     const text = e.text || e.transcript || e.delta || e.content;
     const inputItem = e.item_id ?? e.question_id;
