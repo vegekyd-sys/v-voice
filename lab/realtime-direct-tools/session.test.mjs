@@ -2567,6 +2567,28 @@ test('a live camera frame waits while the caller\'s audio arrives late; a chosen
   assert.equal(f.service.sendImage(id,jpeg,{still:true}),true,'a chosen photo is taken even with audio late');
 });
 
+test('on the App, SeedRealtime hears silence from the caller until its greeting has played; the web is unchanged',async t=>{
+  const loud=Buffer.alloc(960);for(let i=0;i<loud.length;i+=2)loud.writeInt16LE(i%4?6000:-6000,i);
+  const heard=f=>f.upstream.sent.filter(e=>e.type==='input_audio_buffer.append').some(e=>Buffer.from(e.audio,'base64').some(byte=>byte!==0));
+  const say=async f=>{for(let i=0;i<6;i++){f.client.emit('message',loud,true);await delay(25);}};
+  const app=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1});
+  t.after(()=>app.service.dispose());
+  app.client.emit('message',Buffer.from(JSON.stringify({type:'greeting'})),false);
+  await say(app);
+  assert.equal(heard(app),false,'V\'s greeting leaking back on the phone is not heard');
+  app.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  await say(app);
+  assert.equal(heard(app),false);
+  app.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  await say(app);
+  assert.equal(heard(app),true,'after the greeting the caller is heard');
+  const web=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>web.service.dispose());
+  web.client.emit('message',Buffer.from(JSON.stringify({type:'greeting'})),false);
+  await say(web);
+  assert.equal(heard(web),true,'the web page filters echo itself and is heard throughout');
+});
+
 test('a SeedRealtime reply that continues the question after a cancel keeps its words and tool calls',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
   t.after(()=>f.service.dispose());

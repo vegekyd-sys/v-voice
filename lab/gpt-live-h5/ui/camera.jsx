@@ -182,7 +182,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     setReady(false);
     setLens({facing:lens.facing === 'user' ? 'environment' : 'user',deviceId:nativePreview ? '' : nextDevice.current || ''});
   }
-  return <section ref={section} className="photo-camera" aria-label="相机取景" data-sharing={delivered} data-mirrored={mirrored}>
+  // While a lens opens (or the other one takes over) the last picture, if any, stays under frosted glass.
+  return <section ref={section} className="photo-camera" aria-label="相机取景" aria-busy={!ready && !error} data-ready={ready} data-sharing={delivered} data-mirrored={mirrored}>
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <><video ref={video} muted playsInline aria-hidden="true"/><canvas ref={canvas} role="img" aria-label="相机预览"/></>}
     <div className="camera-top">
       {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
@@ -190,7 +191,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
       </button> : <button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
-    {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <p className="camera-message" role="status">正在打开相机…</p>}
+    {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍照并提问" title="拍照并提问"><span/></button>
     </div>}

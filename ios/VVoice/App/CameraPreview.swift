@@ -8,6 +8,9 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let queue = DispatchQueue(label: "com.versa.vvoice.camera")
     private let context = CIContext()
     private var session: AVCaptureSession?
+    private var device: AVCaptureDevice?
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var rotationWatch: NSKeyValueObservation?
     private var frame: CVPixelBuffer?
     private var stopped = false
 
@@ -27,8 +30,21 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                     session.addOutput(output)
                     output.alwaysDiscardsLateVideoFrames = true
                     output.setSampleBufferDelegate(self, queue: self.queue)
-                    if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
-                    self.session = session
+                    // Each lens is mounted its own way (the iPhone 17 front camera is a square sensor), so the angle that
+                    // keeps the picture upright comes from the system, per device, and follows how the phone is held.
+                    if let connection = output.connection(with: .video) {
+                        let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+                        let turn = { [weak connection] (angle: CGFloat) in
+                            if let connection, connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
+                        }
+                        turn(rotation.videoRotationAngleForHorizonLevelCapture)
+                        self.rotationWatch = rotation.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { [weak self] coordinator, _ in
+                            let angle = coordinator.videoRotationAngleForHorizonLevelCapture
+                            self?.queue.async { if self?.stopped == false { turn(angle) } }
+                        }
+                        self.rotation = rotation
+                    }
+                    self.session = session; self.device = device
                     session.startRunning()
                     guard session.isRunning else { throw CameraUnavailable() }
                     let opposite: AVCaptureDevice.Position = device.position == .back ? .front : .back
@@ -57,14 +73,17 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// The running session, for a live preview layer; nil before `start` returns or after `stop`.
-    func previewSession() -> AVCaptureSession? { queue.sync { stopped ? nil : session } }
+    /// The running session and its camera, for a live preview layer; nil before `start` returns or after `stop`.
+    func previewSession() -> (AVCaptureSession, AVCaptureDevice)? {
+        queue.sync { guard !stopped, let session, let device else { return nil }; return (session, device) }
+    }
 
     func stop() {
         queue.async {
             self.stopped = true
+            self.rotationWatch?.invalidate(); self.rotationWatch = nil; self.rotation = nil
             self.session?.stopRunning()
-            self.session = nil
+            self.session = nil; self.device = nil
             self.frame = nil
         }
     }
@@ -73,13 +92,23 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 /// It never takes touches: the page's buttons under it are cut out of it and stay usable.
 @MainActor final class CameraLayerView: UIView {
     private let preview: AVCaptureVideoPreviewLayer
-    init(session: AVCaptureSession) {
+    private let rotation: AVCaptureDevice.RotationCoordinator
+    private var rotationWatch: NSKeyValueObservation?
+    init(session: AVCaptureSession, device: AVCaptureDevice) {
         preview = AVCaptureVideoPreviewLayer(session: session)
+        rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
         super.init(frame: .zero)
         isUserInteractionEnabled = false; isHidden = true; clipsToBounds = true
         preview.videoGravity = .resizeAspectFill
-        if let connection = preview.connection, connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        turn(rotation.videoRotationAngleForHorizonLevelPreview)
+        rotationWatch = rotation.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] coordinator, _ in
+            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+            Task { @MainActor in self?.turn(angle) }
+        }
         layer.addSublayer(preview)
+    }
+    private func turn(_ angle: CGFloat) {
+        if let connection = preview.connection, connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
     /// `frame` in the web view's coordinates (CSS pixels at zoom 1); `holes` are the page's controls, cut out.

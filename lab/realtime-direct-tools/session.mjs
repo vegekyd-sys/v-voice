@@ -52,6 +52,7 @@ import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from 
 // after a call went wrong; a request of a new shape ("use your own image") then fell between them.
 // How late the caller's audio may be before a live camera frame waits for it (sendImage).
 const MIC_LATE_MS = 400;
+const GREETING_QUIET_MS = 8000;
 export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用户点名要后台做的（“交给后台”“用后台”），直接用 delegate_to_v 交后台，不用再问下面三件。其余任何请求都按同一顺序问三件事，有一件答“否”就用 delegate_to_v 交后台。① 东西都在手上吗：要用的素材和工具你此刻都有——用户这句话、屏幕素材现状和常驻素材里列着的图、你自己的查询工具（记忆、联网、日历、讲解找图）；没有能办这件事的直接工具，也算不在手上。用户点名的照片、文件、以前的作品、品牌资料不在这些里面，就是不在手上。② 一口气能做完吗：一两步、中间不用看结果再做判断、半分钟左右有结果；要规划、要先出方案、反复试、比较取舍的不算（行程规划、调研报告、对比分析）。③ 只影响这通电话吗：结果只是说给用户听、放到屏幕上；要发出去、写进去、改掉别处的东西（消息、日程、提醒、文档、下单）不算。三件都是“是”就自己做，不交后台：查一件事再讲给用户听（新闻、比分、阵容名单、攻略和小提示）、讲一件事、找图、聊天、出图、做一条短视频都属于这种；用户说不用后台、直接告诉我，就自己答。一句话里有两件事就各问各的：能自己做的自己做，要交后台的那一半照样交，不能丢。前台可以快，但不能“差不多”：缺一样东西时不凭文字硬做、不拿别的顶替、不猜；工具回复查不了、没权限、没有这张图时，交后台接着办，不是说一句“查不了”就停。用户没说清要办什么（“帮我安排一下”）先问一句，不派任务。';
 // A lookup the voice model's own tool cannot make (no permission, not set up) is not the end of the
 // request: the backend has its own access. Said with the refusal itself, where the model reads it.
@@ -1273,10 +1274,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.flushScreen=()=>{clearTimeout(screenTimer);refreshScreen();};
       s.closeAssets=()=>{unwatch();clearTimeout(screenTimer);s.closeAssetMakers?.();};
     }
-    const greet=()=>{if(s.greeted)return;s.greeted=true;if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
+    // On the App, a model that stops itself on what it hears (selfInterrupts) hears silence from the caller
+    // until the greeting has played out on the phone, or GREETING_QUIET_MS at most.
+    const greet=()=>{if(s.greeted)return;s.greeted=true;if(s.nativeRuntime&&traitsOf(s).selfInterrupts)s.greetingQuiet={until:Date.now()+GREETING_QUIET_MS,heard:false};if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
     client.removeListener('message',earlyGreeting);
     const inputAudio = pcm => {
       s.lastMicAt = Date.now();
+      if (s.greetingQuiet && s.lastMicAt >= s.greetingQuiet.until) s.greetingQuiet = null;
+      if (s.greetingQuiet) { s.bridge.sendAudio(Buffer.alloc(pcm.length)); return; }
       if (s.speakerRouting) {
         if (!speakerRouting.has(s.id)) throw Error('说话人识别已中断，请结束后重拨');
         speakerRouting.audio(s.id, Buffer.from(pcm));
@@ -1303,7 +1308,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const device=s.surface==='speaker'&&typeof e.deviceId==='string'?e.deviceId:null,confirmed=Boolean(device&&e.confirmed===true);
         s.bridge.handleBargeIn({confirmed});audit({type:'client.barge-in',voiceSessionId:s.id,...(device?{deviceId:device,confirmed}:{})});}
       else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}s.lookup.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
-      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){s.playing=e.speaking;if(!e.speaking){s.playback.drained();if(s.floor?.state==='dropped')s.floor=null;}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
+      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){s.playing=e.speaking;if(s.greetingQuiet){if(e.speaking)s.greetingQuiet.heard=true;else if(s.greetingQuiet.heard)s.greetingQuiet=null;}if(!e.speaking){s.playback.drained();if(s.floor?.state==='dropped')s.floor=null;}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){
         const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);

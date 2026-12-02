@@ -209,7 +209,8 @@ function receive(snapshot){
   view.set({nativeSettings:true,directVision:snapshot.capabilities?.photoUpload===1,nativeCamera:snapshot.capabilities?.cameraPreview===1, cameraForeground:snapshot.visible,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
     muted:snapshot.muted,models:snapshot.models,model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
     grok:snapshot.grok,entry,dial:{disabled:!snapshot.bound||cleaningUp,label:'和 V 通话'},stopLabel:call==='dialing'?'取消拨号':'结束通话',
-    badge:snapshot.badge,homeNote:snapshot.active?null:snapshot.homeNote,homeNoteTone:snapshot.phase==='failed'?'error':'info',
+    // A bound App at rest says nothing under the model, as on the web (the App's own word for it is 就绪).
+    badge:snapshot.bound&&snapshot.phase!=='connecting'?'可以拨号':snapshot.badge,homeNote:snapshot.active?null:snapshot.homeNote,homeNoteTone:snapshot.phase==='failed'?'error':'info',
     tasks:snapshot.tasks,cancelEnabled:snapshot.tasks.length>0,transcript:snapshot.transcript,
     speaker:{multi:people.length>0,people,lastSpeakerId:snapshot.lastSpeakerID,listenOnly:snapshot.listenOnly,status:notice},
     composer:{...view.get().composer,enabled:snapshot.canControl,open:snapshot.active&&view.get().composer.open},

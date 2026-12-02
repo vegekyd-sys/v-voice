@@ -319,8 +319,8 @@ struct H5WebSurface: UIViewRepresentable {
                 }
                 guard let rect = box(payload["rect"]) else { throw VoiceError.protocolMismatch }
                 let holes = ((payload["holes"] as? [[Double]]) ?? []).prefix(8).compactMap { v in box(v).map { ($0, CGFloat(min(max(v.count > 4 ? v[4] : 0, 0), 200))) } }
-                if cameraLayer == nil, let session = preview.previewSession() {
-                    let view = CameraLayerView(session: session); web.addSubview(view); cameraLayer = view
+                if cameraLayer == nil, let (session, device) = preview.previewSession() {
+                    let view = CameraLayerView(session: session, device: device); web.addSubview(view); cameraLayer = view
                 }
                 cameraLayer?.apply(frame: rect, radius: CGFloat(min(max(payload["radius"] as? Double ?? 0, 0), 200)), holes: holes, visible: payload["visible"] as? Bool == true)
                 return ["layer": cameraLayer != nil]
