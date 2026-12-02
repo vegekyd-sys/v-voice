@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — SeedRealtime on every Feishu group and DM phone (`voice-seedrealtime-feishu.20261202.1`)
+
+- SeedRealtime 1.0 and its live camera were offered only on the owner's fixed entry (`visionAllowed`: `personal-tianyi`); a Feishu group or DM phone, even dialled by the owner, had no SeedRealtime. They are now offered to every caller Gateway admitted on a Feishu group or DM phone (`feishu-current`) (#314).
+- Unidentified guests and Public still cannot see or dial it (403). Making pictures and videos (`ownerMedia`) and saving reference images (`referenceAllowed`) stay with the owner, as for SeedDuplex on those phones; camera frames go only to the call's model. A group call does not take up another caller's lost camera call.
+
 ## 2026-12-02 — Calls with the camera on stay smooth (`voice-camera-smooth.20261202.1`)
 
 - On 12/02 (build 51) turning the camera on stalled the App's audio for 12 s and the call reconnected: two full-quality VGA frames a second (90–170 KB each) went up the phone's cross-border uplink. Frames for the model are now 640 px JPEG 0.55 (about 30–50 KB), at most one a second, waiting four times as long as the last upload took (up to 6 s); the service does not take a live frame while the caller's audio is 400 ms or more late (`frame-yield`); a chosen photo is always taken (#313).
