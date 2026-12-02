@@ -27,7 +27,7 @@ async function fixture(t,{file,legacyEntries=[],extra={}}={}) {
  }};
  const server=createLiveH5Server({...extra,enableGrok:true,gateway,iosBindingsFile:file,publicOrigin:'https://voice.example',basePath:'/voice',accessToken:'private-fixture-token'.repeat(4),conversationEntries:[group,dm,...legacyEntries],
   directVoice:{models:()=>[{id:'seeduplex',available:true},{id:'grok',available:true}],reserve:async p=>{reservations.push(p);return {voiceSessionId:'fixture-call-'+(++n),relayTicket:'fixture',provider:p.model};},attach:()=>true,close:async()=>{},dispose:async()=>{}},
-  feishuLogin:{appId:'cli_fixture',appSecret:'fixture-private-secret',accountId:'lab',conversations:true,allowUnidentified:true,
+  feishuLogin:{appId:'cli_fixture',appSecret:'fixture-private-secret',accountId:'lab',conversations:true,allowUnidentified:true,admissionReuseMs:0,
    actors:[{openId:'ou_alice',tenantKey:'fixture',callerId:'tianyi',defaultPhoneId:dm.id,phoneIds:[group.id,dm.id,...legacyEntries.map(x=>x.id)]}],
    fetchImpl:async(url,init)=>{
     providerCalls.push({url,body:init?.body});
@@ -129,7 +129,9 @@ test('identity entry exchanges once, reuses provider basic identity and consumes
   const before=f.calls.filter(c=>c.method==='voice.feishu.resolve').length;
   const {location}=await f.clientLogin();
   const page=await f.send(location,{ua:'Lark'});assert.equal(page.status,200);
-  assert.equal(f.calls.filter(c=>c.method==='voice.feishu.resolve').length-before,1);
+  // A second entry is shown as the remembered caller (one admission) while
+  // Feishu is asked again in the background (a second one; reuse is off here).
+  assert.equal(f.calls.filter(c=>c.method==='voice.feishu.resolve').length-before,i===0?1:2);
   assert.match(page.text,/Alice Fixture/);
  }
  assert.equal(f.providerCalls.filter(c=>c.url.includes('/app_access_token/')).length,1);
@@ -176,14 +178,14 @@ test('dynamic group iOS handoff retains verified actor without OAuth cookie and 
  assert.equal((await f.send(path+'ios-binding/access?phone='+devicePhone,{cookies:'',body:{deviceAccess}})).status,401);
 });
 
-function clientFixture({mode='success'}={}) {
- const locations=[],requests=[],elements={guest:{addEventListener(_,f){this.click=f;}},status:{}},timers=[];
+function clientFixture({mode='success',userAgent='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Lark/7.30.0'}={}) {
+ const locations=[],requests=[],elements={guest:{addEventListener(_,f){this.click=f;}},status:{}},timers=[],scripts=[];
  let sdkOptions;
- const window={location:{replace:x=>locations.push(x)},h5sdk:{error(){},ready:f=>f()},tt:{requestAccess:args=>{sdkOptions=args;if(mode==='success')args.success({code:'client-code'});else if(mode==='failure')args.fail({errno:20027});}}};
- const document={getElementById:id=>elements[id],createElement:()=>({}),head:{append:script=>{if(mode==='load-failure')script.onerror();else script.onload();}}};
+ const window={navigator:{userAgent},location:{replace:x=>locations.push(x)},h5sdk:{error(){},ready:f=>f()},tt:{requestAccess:args=>{sdkOptions=args;if(mode==='success')args.success({code:'client-code'});else if(mode==='failure')args.fail({errno:20027});}}};
+ const document={getElementById:id=>elements[id],createElement:()=>({}),head:{append:script=>{scripts.push(script);if(mode==='load-failure')script.onerror();else script.onload();}}};
  const result=connectFeishuClient({config:{appId:'cli_fixture',state:'nonce',endpoint:'/voice/feishu/client-login',guest:'/voice/feishu?guest=1'},window,document,
   fetch:async(url,init)=>{requests.push({url,init});return {ok:true,json:async()=>({status:JSON.parse(init.body).code?{ready:true,accountLabel:'Alice Fixture'}:{ready:true,unidentified:true}})};},setTimer:f=>{timers.push(f);return 1;},clearTimer:()=>{}});
- return {locations,requests,elements,timers,result,get sdkOptions(){return sdkOptions;}};
+ return {locations,requests,elements,timers,scripts,result,get sdkOptions(){return sdkOptions;}};
 }
 
 test('client SDK confirms identity in the phone page without navigation',async()=>{
@@ -198,6 +200,18 @@ test('SDK denial, loading failure and timeout stay in the phone page as a guest'
   const f=clientFixture({mode});if(mode==='timeout')f.timers[0]();
   assert.deepEqual(await f.result.ready,{ready:true,unidentified:true});assert.deepEqual(f.locations,[]);assert.equal(f.requests.length,1);assert.ok(JSON.parse(f.requests[0].init.body).failure);
  }
+});
+
+test('a Feishu desktop conversation tab skips the SDK it never gets and reports why',async()=>{
+ const f=clientFixture({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/147.0.0.0 Safari/537.36 Lark/8.9.7 LarkLocale/zh_CN Electron/Native'});
+ assert.deepEqual(await f.result.ready,{ready:true,unidentified:true});
+ assert.equal(f.scripts.length,0);assert.equal(f.sdkOptions,undefined);
+ assert.deepEqual(JSON.parse(f.requests[0].init.body),{state:'nonce',failure:{code:null,step:'desktop-tab'}});
+});
+test('a Feishu desktop web window still signs in through the SDK',async()=>{
+ const f=clientFixture({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/147.0.0.0 Safari/537.36 Lark/8.9.7 LarkLocale/zh_CN Electron/Native WebApp/window SuperApp'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(f.scripts.length,1);assert.deepEqual(JSON.parse(f.requests[0].init.body),{state:'nonce',code:'client-code'});
 });
 
 test('production-shaped App-ID legacy grants work through both URLs and share management with canonical grants',async t=>{
@@ -332,4 +346,58 @@ test('a signed-in Feishu account gets the board where it is open to everyone, an
   if(audience==='owner'){assert.equal(drawn.status,404);assert.equal(runs.length,0);continue;}
   assert.equal(drawn.status,200,drawn.text);assert.equal(runs.length,1);assert.equal(runs[0].quiet,true);
  }
+});
+
+test('reopening shows the remembered caller at once and checks Feishu in the background',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ const providerBefore=f.providerCalls.length;
+ const page=await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ assert.equal(page.status,200);assert.match(page.text,/Alice Fixture/);
+ const config=JSON.parse(page.text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+ assert.equal(config.verify,true);assert.equal(f.providerCalls.length,providerBefore,'nothing asked of Feishu before the page');
+ // Same account: nothing changes.
+ const same=await f.send('/voice/feishu/client-login',{body:{state:config.state,code:'valid-code'}});
+ assert.equal(same.json().verified,true);assert.equal(same.json().changed,false);
+ // Another account signed in to Feishu meanwhile: the page is told to reload.
+ const again=JSON.parse((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+ f.setSubject({open_id:'ou_bob',tenant_key:'fixture',name:'Bob Fixture'});
+ const other=await f.send('/voice/feishu/client-login',{body:{state:again.state,code:'valid-code'}});
+ assert.equal(other.json().changed,true);
+});
+
+test('a background check Feishu cannot run keeps the caller; a refusal ends it',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ const saved=f.jar.get('v_feishu_phone');
+ for(const step of ['timeout','desktop-tab','sdk-missing']){
+  const config=JSON.parse((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+  const kept=await f.send('/voice/feishu/client-login',{body:{state:config.state,failure:{code:null,step}}});
+  assert.deepEqual(kept.json(),{verified:false});assert.equal(f.jar.get('v_feishu_phone'),saved);
+ }
+ const config=JSON.parse((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text.match(/id="login-config">(.*?)<\/script>/s)[1]);
+ const refused=await f.send('/voice/feishu/client-login',{body:{state:config.state,failure:{code:20027,step:'sdk-error'}}});
+ assert.equal(refused.json().revoked,true);assert.equal(refused.json().status.unidentified,true);
+ assert.equal(f.jar.get('v_feishu_phone'),'');
+ assert.doesNotMatch((await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'})).text,/"verify":true/);
+});
+
+test('a remembered caller removed from the conversation is not shown as that caller',async t=>{
+ const f=await fixture(t);await f.send((await f.clientLogin()).location,{ua:'Lark'});
+ f.setDenied(true);
+ const page=await f.send('/voice/feishu/callback?phone='+phone,{ua:'Lark/7.0'});
+ assert.doesNotMatch(page.text,/Alice Fixture/);assert.doesNotMatch(page.text,/"verify":true/);
+});
+
+test('client verify mode starts the page at once and reloads only for another account',async()=>{
+ const reloads=[];
+ const run=async body=>{
+  const window={navigator:{userAgent:'Mozilla/5.0 (iPhone) Mobile/15E148 Lark/7.30.0'},location:{reload:()=>reloads.push('reload'),replace:x=>reloads.push(x)},h5sdk:{error(){},ready:f=>f()},
+   tt:{requestAccess:args=>args.success({code:'client-code'})}};
+  const document={body:{dataset:{}},createElement:()=>({}),head:{append:s=>s.onload()}};
+  const result=connectFeishuClient({config:{appId:'cli_fixture',state:'nonce',endpoint:'/voice/feishu/client-login',verify:true},window,document,
+   fetch:async()=>({ok:true,json:async()=>body}),setTimer:()=>1,clearTimer:()=>{}});
+  assert.equal(await result.ready,null);await new Promise(r=>setImmediate(r));
+ };
+ await run({verified:true,changed:false,status:{ready:true}});assert.deepEqual(reloads,[]);
+ await run({verified:true,changed:true,status:{ready:true}});assert.deepEqual(reloads,['reload']);
+ await run({verified:false,revoked:true,location:'/voice/feishu?phone=x&guest=1',status:{ready:true,unidentified:true}});assert.deepEqual(reloads,['reload','/voice/feishu?phone=x&guest=1']);
 });

@@ -5,6 +5,7 @@ import {phoneModelOptions} from "./model-options.mjs";
 import {installTvHost,tvDefaultModel} from "./tv-host.mjs";
 import {captureTvArray,hasTvArrayCapture,warmTvAudio,tvArraySupportsModel} from "./tv-array-capture.mjs";
 import {createFeishuConfirmation} from "./feishu-confirmation-client.mjs";
+import {feishuDesktopContainer,feishuWindowLink,feishuWindowPage,microphoneDeniedMessage} from "./feishu-desktop.mjs";
 import {browserDeviceActions,createBrowserDeviceAdapter} from "./device-location.mjs";
 import { createCallerContext } from "./caller-context.mjs";
 import { entryStartup, startVoiceEntry, markVoiceTiming } from "./entry-startup.mjs";
@@ -13,6 +14,7 @@ import { createAvatarReactions } from "./avatar-reactions.mjs";
 import { createAvatarTelemetry } from "./avatar-telemetry.mjs";
 import { createBoardClient, createLessonGate, createSpokenCursor, readEventStream, spokenRate } from "./board-client.mjs";
 import { createAssetsClient } from "./board-assets-client.mjs";
+import { createMediaWarmer } from "./media-references.mjs";
 import { speaksOf, spokenProgress, unspoken, withCuesToCome } from "./board-scene.mjs";
 import { mountAvatar } from "./avatar.mjs";
 import { renderMarkdown } from "./markdown.mjs";
@@ -28,6 +30,8 @@ import { createDialConnection } from "./dial-connection.mjs";
 import { createScreenWakeLock } from "./screen-wake-lock.mjs";
 import { mountChangelog } from "./changelog.mjs";
 import { createSpeakerGate, createSpeakerFixture } from "./speaker-routing.mjs";
+// One per page: what is made in a call comes from Makaron's storage CDN (media-references.mjs).
+const mediaWarmer = createMediaWarmer();
 
 const $ = (id) => document.getElementById(id);
 // app.js is the call engine; everything the page shows is written to this view
@@ -200,6 +204,19 @@ function speakerEvent(value){
 }
 const phoneEntry = new URLSearchParams(window.location.search).get("phone");
 let guestDialAllowed=new URLSearchParams(window.location.search).get('guest')==='1';
+// Feishu desktop's conversation tab refuses the microphone without a prompt;
+// its own web window does not. Calls from that tab are placed in such a window.
+const feishuDesktop = feishuDesktopContainer(navigator.userAgent);
+const feishuTabNote = "飞书桌面版会在独立窗口里接通。";
+let checkingFeishuTab = false;
+function openFeishuCallWindow() {
+  let link = null;
+  try { link = feishuWindowLink(feishuWindowPage(document.baseURI, phoneEntry)); } catch {}
+  if (!link) { setStatus(microphoneDeniedMessage("embedded"), { tone: "error" }); return; }
+  // Feishu takes the AppLink and opens its own window; window.open returns null.
+  try { window.open(link, "_blank"); } catch {}
+  setStatus("已在飞书独立窗口打开电话，请在新窗口里拨号。");
+}
 const apiUrl = route => `./api/${route}?${phoneEntry ? `phone=${encodeURIComponent(phoneEntry)}` : `entry=${callerEntry}`}`;
 const duplexRecoveryMessage = "上一段语音还没确认结束。若仍无声音，请结束通话后重新开始。";
 const playbackRecoveryMessage = "声音播放被暂停了，点一下页面恢复声音。";
@@ -842,6 +859,11 @@ async function redialLostCall(active, failure, closed = {}) {
 }
 async function startCall(options = {}) {
   if (starting || call || view.get().confirmation) return;
+  if (feishuDesktop === "embedded" && phoneEntry && !options.resumed) {
+    if (checkingFeishuTab) return;
+    checkingFeishuTab = true;
+    try { if (!await microphoneGranted()) { openFeishuCallWindow(); return; } } finally { checkingFeishuTab = false; }
+  }
   if(options.homeRequest&&options.homeRequest===expiredDesktopId){setStatus('拨号已超时，请重新拨号。',{tone:'error'});return;}
   if (view.get().confirmOnDial) { await confirmation.start(); return; }
   if(tvHost&&hasTvArrayCapture()&&!tvArraySupportsModel(view.get().model)){setStatus("当前电视阵列输入支持豆包和 Grok，请选择豆包。",{tone:"error"});return;}
@@ -979,7 +1001,9 @@ async function startCall(options = {}) {
     // and while anything is still being made. A service without one refuses, and the page stops asking.
     if (active.board) active.boardAssets = createAssetsClient({
       isCurrent: () => call === active, rev: () => active.board.scene.rev,
-      onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf }); } },
+      onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf });
+        // (While something is being made the way to the CDN it will come from is kept open: media-references.mjs.)
+        if ([...shelf.assets.values()].some(item => item.state === 'making')) mediaWarmer.warm(); else mediaWarmer.stop(); } },
       onSync: value => active.board.sync(value),
       request: async body => {
         const response = await fetch(apiUrl('board-assets'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...body }) });
@@ -1075,6 +1099,7 @@ async function startCall(options = {}) {
           if(value.type.startsWith('tool.'))taskState();
           if(value.type==='tool.result')active.board?.evidence();
           if(value.type.startsWith('tool.')||value.type==='backend.result')active.boardAssets?.poke();
+          if(value.type==='tool.call'&&/^(生成图片|生成视频|等待视频)$/u.test(value.stage??''))mediaWarmer.warm();
           if(value.type==='playback.blocked')setStatus('声音播放已暂停，轻点页面继续。');
           if(value.type==='playback.resumed')setStatus('V 正在听，直接说话就好');
           if(value.type==='reply.sync'&&value.status==='failed')setStatus(value.message,{tone:'problem'});
@@ -1137,6 +1162,7 @@ async function startCall(options = {}) {
       if (value.type === 'avatar.expression') { avatar?.expression(value.expression); return; }
       tasks.consume(value);
       if(value.type==='backend.result')receiveDocument(active,value);
+      if(value.type==='tool.call'&&/^(生成图片|生成视频|等待视频)$/u.test(value.stage??''))mediaWarmer.warm();
       applyNativeControl(value);
       taskState();
     };
@@ -1233,7 +1259,7 @@ async function startCall(options = {}) {
     await active.pc.setRemoteDescription({ type: "answer", sdp: result.sdp });
     if (call !== active) return;
     active.heartbeat = setInterval(() => { if (call === active) void api("heartbeat", { voiceSessionId: active.voiceSessionId }).catch(() => {}); }, 15000);
-  } catch (error) { if (call === active) { await stopCall({failure:Object.assign(Error(error.name === "NotAllowedError" ? "请允许麦克风访问后重试。" : error.message),{code:error.code??"CALL_START_FAILED"})}); } }
+  } catch (error) { if (call === active) { await stopCall({failure:Object.assign(Error(error.name === "NotAllowedError" ? microphoneDeniedMessage(feishuDesktop) : error.message),{code:error.code??"CALL_START_FAILED"})}); } }
   finally { if (starting === active) starting = null; if (!call) view.set(state => ({ dial: { ...state.dial, disabled: false } })); }
 }
 // A tap anywhere can restore browser playback. Never gate/stop the microphone
@@ -1349,6 +1375,7 @@ function applyEntryStatus(status) {
     view.set(state => ({ badge: liveReady ? "可以拨号" : status.preview === false ? "后端重连中" : "页面预览", dial: { ...state.dial, disabled: !liveReady || Boolean(state.confirmation) } }));
     if (liveReady) {
       view.set({ entry: null });
+      if (feishuDesktop === "embedded" && phoneEntry && !call && !starting) setStatus(feishuTabNote);
       delete document.body.dataset.entryState;
       markVoiceTiming("voice.dial.ready");
     } else if (status.preview === false) showEntryNotice("V 后端正在重新连接", { reconnecting: true });

@@ -106,7 +106,10 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       if(outputFile)argv.push('--out',outputFile);
       const result=await new Promise((resolve,reject)=>{
         let output='',bytes=0,failure,killTimer;
-        const child=spawn(binary,argv,{cwd:directory,env:{...env,MAKARON_API_KEY:account.key,HOME:directory,TMPDIR:directory},shell:false,detached:true,stdio:['ignore','pipe','pipe']});
+        // (HOME is this call's own directory, so the CLI's once-a-day npm update check never finds its cache and ran,
+        // up to 0.4 s, before every command; its notice is no use to a caller either.)
+        const began=Date.now();
+        const child=spawn(binary,argv,{cwd:directory,env:{...env,MAKARON_API_KEY:account.key,HOME:directory,TMPDIR:directory,MAKARON_DISABLE_UPDATE_CHECK:'1'},shell:false,detached:true,stdio:['ignore','pipe','pipe']});
         const kill=()=>{try{process.kill(-child.pid,'SIGKILL');}catch{}};
         const stop=message=>{if(failure)return;failure=message;try{process.kill(-child.pid,'SIGTERM');}catch{}killTimer=setTimeout(kill,1000);};
         const abort=()=>stop('创作命令已中止；供应商状态未确认，不要重新生成');
@@ -115,7 +118,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
         child.stdout.on('data',collect);child.stderr.on('data',collect);
         const cleanup=()=>{clearTimeout(timer);clearTimeout(killTimer);signal?.removeEventListener('abort',abort);};
         child.once('error',()=>{cleanup();reject(Object.assign(Error('Makaron CLI 无法启动；本次未提交。'),{code:'executor_unavailable',submission:'not-submitted'}));});
-        child.once('close',(code,exitSignal)=>{cleanup();const text=withoutUpdateNotice(output.split(account.key).join('[redacted]'));resolve({isError:Boolean(failure)||code!==0,content:[{type:'text',text:[text,failure].filter(Boolean).join('\n')}],details:{status:failure||code!==0?'failed':'completed',...(failure||code!==0?{submission:'unknown',retryable:false}:{}),exitCode:code,exitSignal,source:'voice-local-makaron'}});});
+        child.once('close',(code,exitSignal)=>{cleanup();const text=withoutUpdateNotice(output.split(account.key).join('[redacted]'));resolve({isError:Boolean(failure)||code!==0,content:[{type:'text',text:[text,failure].filter(Boolean).join('\n')}],details:{status:failure||code!==0?'failed':'completed',...(failure||code!==0?{submission:'unknown',retryable:false}:{}),exitCode:code,exitSignal,source:'voice-local-makaron',ms:Date.now()-began}});});
         signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
       });
       const text=result.content[0].text;
@@ -166,6 +169,9 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       const pending=tail.then(async()=>{
         const deadline=Date.now()+timeoutMs;
         let result=await execute(command,signal);
+        // How long each step took, for the call's log: making the picture (the generator, and its bytes
+        // coming back to V) and storing it so it has an address the phone can fetch.
+        const timings=creation==='image'?{generateMs:result.details?.ms}:null;
         let taskId=query?parsed.positionals[0]:null,queryCommand=command;
         if(completeMedia&&creation==='image'&&!result.isError&&!mediaUrl(result,'image')){
           const file=result.content[0].text.match(/\nImage file: (.+)/u)?.[1];
@@ -173,7 +179,10 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
             // The current image API returns bytes. Store them once inside the
             // original operation; the model sees only the final media URL.
             if(!savedFiles.has(file))savedFiles.set(file,execute(`makaron create --image ${quote(file)} --title 'Voice 图片'`,signal,Math.max(1,deadline-Date.now())));
+            const stat=await fs.stat(file).catch(()=>null);
+            Object.assign(timings,{bytes:stat?.size,format:path.extname(file).slice(1).toLowerCase()});
             result=await savedFiles.get(file);
+            timings.storeMs=result.details?.ms;
           }
         }
         if(completeMedia&&creation==='video'&&!result.isError){
@@ -193,6 +202,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
         }
         const kind=creation??(query?'video':parsed.verb==='create'?'image':null),url=kind&&mediaUrl(result,kind);
         if(completeMedia&&url)result={isError:false,media:{kind,url,...(taskId?{taskId}:{})},content:[{type:'text',text:`${kind==='video'?'视频':'图片'}已生成：${url}`}],details:{...result.details,status:'completed'}};
+        if(timings)result={...result,details:{...result.details,timings}};
         return result;
       });tail=pending.catch(()=>{});
       if(!query){

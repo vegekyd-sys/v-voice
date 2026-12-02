@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFeishuConversationDirectory,feishuConversationPhone,parseFeishuConversationPhone} from '../lib/feishu-conversation-directory.mjs';
+import {ADMISSION_REUSE_MS,createFeishuConversationDirectory,feishuConversationPhone,parseFeishuConversationPhone} from '../lib/feishu-conversation-directory.mjs';
 import {createFeishuActorGateway} from '../lib/feishu-actor-gateway.mjs';
 import {createFeishuPhoneLogin} from '../lib/feishu-phone-login.mjs';
 import {createLiveH5Server} from '../lab/gpt-live-h5/server.mjs';
@@ -10,7 +10,8 @@ import {verifyPhoneSession} from '../lib/phone-provisioning.mjs';
 import WebSocket from 'ws';
 import {createHash,createCipheriv,randomBytes} from 'node:crypto';
 
-const config={appId:'cli_fixture',appSecret:'fixture-app-secret',accountId:'lab'};
+// Existing cases check live admission; reuse has its own tests below.
+const config={appId:'cli_fixture',appSecret:'fixture-app-secret',accountId:'lab',admissionReuseMs:0};
 const identity={openId:'ou_alice',tenantKey:'tenant_fixture'};
 const phone=feishuConversationPhone('lab','oc_groupA');
 test('public conversation IDs contain no permission or caller and reject ambiguous encoding',()=>{
@@ -269,4 +270,32 @@ test('removed chat-code endpoints cannot mint identities and all old untagged lo
   assert.equal((await get('/voice/api/status?phone='+phone)).status,401);
   const opened=await get('/voice/feishu?phone='+phone);assert.equal(opened.status,200);assert.match(await opened.text(),/voiceEntryStatus/);
   assert.equal(requests,0);
+});
+
+test('a successful admission is reused for a short while and then asked again',async()=>{
+  let clock=0,reads=0,member=true;
+  const gateway={request:async()=>{reads++;if(!member)throw Object.assign(Error('gone'),{details:{reason:'conversation_membership_required'}});
+    return {sessionKey:'agent:makaron:feishu:group:oc_groupA',agentId:'makaron',accountId:'lab',kind:'group'};}};
+  const resolve=createFeishuConversationDirectory({...config,admissionReuseMs:ADMISSION_REUSE_MS,gateway,now:()=>clock});
+  const first=await resolve(identity,phone);
+  clock=ADMISSION_REUSE_MS-1;member=false;
+  const again=await resolve(identity,phone);
+  assert.equal(reads,1);assert.equal(again.sessionKey,first.sessionKey);assert.notEqual(again,first);
+  // Another subject or conversation never shares the reused admission.
+  await assert.rejects(resolve({...identity,openId:'ou_bob'},phone),/identity mismatch/);
+  assert.equal(reads,2);
+  clock=ADMISSION_REUSE_MS;
+  await assert.rejects(resolve(identity,phone),/identity mismatch/);
+  assert.equal(reads,3);
+});
+
+test('a refused admission is never reused',async()=>{
+  let reads=0,member=false;
+  const gateway={request:async()=>{reads++;if(!member)throw Object.assign(Error('gone'),{details:{reason:'conversation_membership_required'}});
+    return {sessionKey:'agent:makaron:feishu:group:oc_groupA',agentId:'makaron',accountId:'lab',kind:'group'};}};
+  const resolve=createFeishuConversationDirectory({...config,admissionReuseMs:ADMISSION_REUSE_MS,gateway,now:()=>0});
+  await assert.rejects(resolve(identity,phone));
+  member=true;
+  assert.equal((await resolve(identity,phone)).sessionKey,'agent:makaron:feishu:group:oc_groupA');
+  assert.equal(reads,2);
 });

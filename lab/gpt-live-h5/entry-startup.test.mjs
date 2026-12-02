@@ -67,3 +67,10 @@ test('TV personal link can use the status returned by its access exchange',async
  assert.deepEqual(result,{status});
  assert.deepEqual(urls,['./api/access?entry=tianyi&snapshot=1']);
 });
+test('navigation breakdown splits the time before the first script',async()=>{
+ const {navigationBreakdown}=await import('./entry-startup.mjs');
+ assert.equal(navigationBreakdown(undefined),null);
+ assert.deepEqual(navigationBreakdown({redirectStart:5,redirectEnd:705,fetchStart:706,domainLookupStart:706,domainLookupEnd:706,
+  connectStart:0,connectEnd:0,secureConnectionStart:0,requestStart:710,responseStart:1510,responseEnd:1530,domInteractive:1800}),
+  {redirect:700,fetchStart:706,dns:0,connect:0,tls:0,wait:800,download:20,responseEnd:1530,domInteractive:1800});
+});

@@ -1873,7 +1873,8 @@ html[data-tv-overlay="true"]:not([data-tv-layout="full"]) #app {background:trans
 .board-work-frame > :is(img, video) { display: block; object-fit: cover; background: #ece4f3; }
 /* The picture develops: out of the grey of a print just pulled, into its colours. */
 .board-work-print { opacity: 0; }
-.board-work-print[data-loaded] { opacity: 1; animation: board-work-develop 1.5s cubic-bezier(.2, .7, .2, 1) both; }
+/* (0.7 s: the picture has already waited long enough to arrive; at 1.5 s it was still blurred a second after it came.) */
+.board-work-print[data-loaded] { opacity: 1; animation: board-work-develop .7s cubic-bezier(.2, .7, .2, 1) both; }
 video.board-work-print[data-loaded] { animation: board-in .7s ease-out both; }
 .board-work-frame > .board-work-sketch { z-index: 1; }
 .board-work-frame > .board-work-print { z-index: 2; }

@@ -274,3 +274,20 @@ test('SeedRealtime preserves an owner-bound end reason and the provider failure 
   assert.equal(rows[1].upstreamCode,'55000000');
   assert.equal(rows[2].why,'provider-error');
 });
+
+test('a made picture keeps how long making, storing and the page receipt took, never a path or address',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'start'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'result',ok:true,exitCode:0,generateMs:10840.6,storeMs:1150,bytes:347610,format:'jpg',file:'/tmp/SECRET.jpg',url:'https://cdn.example/SECRET.jpg'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'published',shown:true,ackMs:420}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'other',phase:'result',ok:false,exitCode:2,generateMs:-5,format:'../SECRET'}));
+ assert.equal(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'SECRET'}),false);
+ await f.log.close();const rows=(await f.rows()).filter(row=>row.type==='tool.media-cli');
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.map(({phase,ok,exitCode,generateMs,storeMs,bytes,format,shown,ackMs})=>({phase,ok,exitCode,generateMs,storeMs,bytes,format,shown,ackMs})),[
+  {phase:'start',ok:undefined,exitCode:undefined,generateMs:undefined,storeMs:undefined,bytes:undefined,format:undefined,shown:undefined,ackMs:undefined},
+  {phase:'result',ok:true,exitCode:0,generateMs:10841,storeMs:1150,bytes:347610,format:'jpg',shown:undefined,ackMs:undefined},
+  {phase:'published',ok:undefined,exitCode:undefined,generateMs:undefined,storeMs:undefined,bytes:undefined,format:undefined,shown:true,ackMs:420},
+  {phase:'result',ok:false,exitCode:2,generateMs:undefined,storeMs:undefined,bytes:undefined,format:undefined,shown:undefined,ackMs:undefined},
+ ]);
+});

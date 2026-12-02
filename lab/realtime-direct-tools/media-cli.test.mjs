@@ -284,3 +284,20 @@ test('structured visual calls preserve a single literal prompt and use validated
   assert.match(createVisualExecution({kind:'image',prompt:'x',images:'v'}).command,/--image 'v' 'x'$/u);
   for (const images of [['a','b','c','d','e'],[''],['x\n'],'[1]',[1],{}]) assert.throws(()=>createVisualExecution({kind:'image',prompt:'x',images}),/images/u);
 });
+
+test('an image reports how long making and storing took, and the CLI skips its update check',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'media-cli-timing-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const binary=path.join(root,'makaron'),seen=path.join(root,'update-check');
+ // (An invented generator: 120 ms to make a small JPEG, then a store that answers with an invented address.)
+ await fs.writeFile(binary,`#!${process.execPath}\nimport fs from 'node:fs';\nconst a=process.argv.slice(2);\nfs.appendFileSync(${JSON.stringify(seen)},(process.env.MAKARON_DISABLE_UPDATE_CHECK??'unset')+'\\n');\nif(a[0]==='edit'){const out=a[a.indexOf('--out')+1].replace(/\\.png$/u,'.jpg');setTimeout(()=>{fs.writeFileSync(out,Buffer.alloc(2048,1));console.log(out);},120);}\nelse if(a[0]==='create')console.log('URL: https://cdn.example/storage/made.jpg');\n`,{mode:0o700});
+ const cli=createVoiceMediaCli({binary,baseDirectory:root,environment:{PATH:process.env.PATH,MAKARON_API_KEY:'fixture-private-key'}});
+ const runner=await cli.forCall();
+ const result=await runner.execute("makaron edit --image-model gpt-image-2.6-flare 'moon'");
+ assert.deepEqual(result.media,{kind:'image',url:'https://cdn.example/storage/made.jpg'});
+ const {timings}=result.details;
+ assert(timings.generateMs>=100,'making took at least the generator\'s 120 ms');
+ assert(Number.isFinite(timings.storeMs)&&timings.storeMs>=0);
+ assert.equal(timings.bytes,2048);assert.equal(timings.format,'jpg');
+ assert.doesNotMatch(JSON.stringify(timings),/voice-media-|\//u);
+ assert.deepEqual((await fs.readFile(seen,'utf8')).trim().split('\n'),['1','1']);
+});

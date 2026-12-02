@@ -7,7 +7,8 @@ import WebSocket from 'ws';
 import {createFeishuConversationDirectory,feishuConversationPhone} from '../lib/feishu-conversation-directory.mjs';
 import {createLiveH5Server} from '../lab/gpt-live-h5/server.mjs';
 
-const config={appId:'cli_fixture',appSecret:'fixture-app-secret',accountId:'lab'};
+// Existing cases check live admission; reuse has its own tests below.
+const config={appId:'cli_fixture',appSecret:'fixture-app-secret',accountId:'lab',admissionReuseMs:0};
 const identity={openId:'ou_alice',tenantKey:'tenant_fixture'};
 const phone=feishuConversationPhone('lab','oc_groupA');
 const until=async(check,ms=1500)=>{for(const end=Date.now()+ms;Date.now()<end;await delay(2))if(check())return true;return check();};

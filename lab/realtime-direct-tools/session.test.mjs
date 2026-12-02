@@ -26,7 +26,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   if(method==='voice.product.task.cancel'){sdkTask.status='cancelled';return {taskId:sdkTask.taskId,cancelled:true};}
   return invoke(args,method);
  }};
- const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
+ const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
  const reservation=await service.reserve({model,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
@@ -2883,4 +2883,27 @@ test('SeedRealtime context stays V\'s own notes: no injected user turns, screen 
   assert.match(items()[1].content[0].text,/a1 a2/);
   assert.equal(bridge.request.instructions,'屏幕：a1 a2');
   bridge.close();
+});
+
+test('a made picture goes up on the board without waiting for the conversation row\'s receipt',async t=>{
+ // (A page showing the board has no conversation row to acknowledge; the receipt then waited out its
+ // whole timeout before the board was told the picture was ready.)
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const board=createBoardDirector({complete:async function*(){yield '{"op":"none"}\n';},stream:{instructions:'',refine:op=>op,cue:true}}),assets=createAssetShelf({director:board});
+ board.shelf=assets;
+ const f=await fixture(async()=>{throw Error('must not use Gateway');},'grok',{assets,autoContentAck:false,contentAckTimeoutMs:3000,
+   mediaCli:{forCall:async()=>({execute:async()=>({isError:false,media:{kind:'image',url:'https://cdn.example/fixture-cat.jpg'},content:[{type:'text',text:'ok'}],details:{status:'completed',timings:{generateMs:9000,storeMs:1200,bytes:350000,format:'jpg'}}})})}});
+ t.after(()=>f.service.dispose());
+ const owner=f.reservation.voiceSessionId;
+ f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare '一只猫'"},'make-cat');
+ for(let i=0;i<200&&assets.page(owner).assets[0]?.state!=='ready';i++)await delay(5);
+ assert.equal(assets.page(owner).assets[0]?.state,'ready','on the board well before the 3 s receipt timeout');
+ assert(!f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='published'),'the receipt is still outstanding');
+ const result=f.audit.find(e=>e.type==='tool.media-cli'&&e.phase==='result');
+ assert.deepEqual([result.generateMs,result.storeMs,result.bytes,result.format],[9000,1200,350000,'jpg']);
+ // The receipt then comes, and the log says how long it took.
+ const shown=f.client.sent.find(e=>e.type==='backend.result');
+ assert(f.service.contentShown(owner,shown.callId));
+ for(let i=0;i<200&&!f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='published');i++)await delay(5);
+ assert.equal(f.audit.find(e=>e.type==='tool.media-cli'&&e.phase==='published').shown,true);
 });

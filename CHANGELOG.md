@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-02 — SeedRealtime 1.0 on the personal entry (`voice-seedrealtime.20261202.1`)
+
+- SeedRealtime 1.0 (camera, live vision) is offered on the personal entry; Duplex stays the default model (`VOICE_DEFAULT_MODEL=seeduplex` unchanged). Enabled with `VOICE_SEED_REALTIME=1`; other entries are still refused the model (`visionAllowed`).
+- Seed cancels a reply whose function call is not out within about 1 s. Seed is offered creation only through `create_visual` with a prompt of 40 characters or fewer (`shortToolCalls`); the service builds the Makaron command.
+- `create_visual` `images`: Seed is told in the tool which picture to name (`v` for itself, `a1`, `a2`… for pictures on screen); the board's rules fill in only when Seed names none or only `v`. Synthetic regression: 12/12 references right.
+- Proactive speaking off; the "guess and ask" line removed. Known gap: no line before a creation call; V speaks when the result is back (about 10–15 s). Asked Volcengine about the 1-s limit.
+- Includes main up to #309 (merge of `codex/seedrealtime-vision`, PR #300).
+
+## 2026-12-02 — A picture V makes shows on the phone sooner (`voice-image-speed.20261202.1`)
+
+- The board was told a made picture was ready only after the conversation row's receipt; a page showing the board has no such row, so 15 of 30 pictures (11/21–12/01) waited out the whole 2.5 s. The board is now told at once (#307).
+- Frames, version thumbnails and the conversation row show Makaron storage's resized copy (1080 px wide, about 160–220 KB instead of 300–600 KB, 2 MB for the PNGs before 12/01) and fall back to the original if it fails; enlarging and saving keep the original. While something is being made the page keeps the connection to that CDN warm (a 37-byte request every 8 s, at most 90 s): from China a new connection cost 0.2–2.2 s plus up to 3.7 s of TLS on a lossy line. The develop animation is 0.7 s (was 1.5 s). The Makaron CLI no longer runs its npm update check before every command (#307).
+- Measured on the Candidate (12/02, two pictures, Doubao): board ready to the page reporting the picture on screen 1.55 s and 1.25 s; before, an estimated 4–15 s from the parts. Generation itself is unchanged (about 11 s for GPT Image 2.6 Flare plus 1.1–1.3 s to store).
+- The call log keeps generating/storing time, image size and format (`tool.media-cli` result) and the page receipt (`tool.media-cli` published); the board log has `board.asset-shown` (#307, #308).
+- Already running since `524cf6a0` (released as `voice-feishu-entry-speed.20261202.1`, which contained #307); this release adds #308 and the entry on the home page.
+
+## 2026-12-02 — Reopening the phone inside Feishu is faster (`voice-feishu-entry-speed.20261202.1`)
+
+- Inside Feishu, every entry asked the H5 SDK for a login code and Gateway for admission before the page could dial (3.8–5.4 s measured on desktop). A login this browser already made for this conversation is now used at once, once Gateway admits it; the SDK login still runs, in the background. Another account reloads the page; a Feishu refusal ends the remembered login (a confirmed card still survives it, as before); a check Feishu cannot run (no SDK in a desktop conversation tab, script or time out) keeps it.
+- A successful Gateway admission for one caller and conversation is reused for 3 minutes (`ADMISSION_REUSE_MS`), so opening the page and dialling no longer ask the same question twice. A refusal is never kept; someone removed from a conversation can keep calling it for at most those 3 minutes.
+
+## 2026-12-01 — Calls from Feishu desktop conversation tabs open in a Feishu window (`voice-feishu-mac-window.20261201.1`)
+
+- Feishu desktop shows a conversation's top tab in an embedded view whose user agent has no `WebApp/` token: the H5 SDK never defines `h5sdk` there (every load was logged as `sdk-missing`) and `getUserMedia` is refused without a prompt, so a dial only ever said to allow the microphone. A Feishu web window (the `web_url` AppLink, `mode=window`) has both.
+- In that tab the SDK is no longer loaded (the failed step is logged as `desktop-tab`), and a dial without a microphone grant opens this conversation's phone page in a Feishu window. Phones, browsers and Feishu web windows are unchanged.
+- A refused microphone inside desktop Feishu says Feishu refused it instead of asking to allow access.
+
 ## 2026-12-01 — The owner's own devices are remembered (`voice-remember-device.20261201.1`)
 
 - The personal page removes the access token from its address as soon as it has been exchanged, and the cookie lasted seven days without renewal: a bookmark stopped working a week after the full link was opened, however often it was used. The owner's entry (only `tianyi`) now lasts a year and is renewed, same visitor, at most once a day while in use. An expired cookie is never renewed; rotating the entry's token ends every device. Guests, temporary grants and every other entry are unchanged.

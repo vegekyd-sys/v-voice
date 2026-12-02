@@ -648,3 +648,16 @@ test('the page keeps how many times each photograph was replaced, and which were
   assert.deepEqual(views.map(view => Object.fromEntries(view.photos)), [{a: {id: 'p1', name: 'A'}}, {a: {id: 'p1', name: 'A', v: 1}, b: {id: 'p2', name: 'B', v: 2, gone: true}}]);
   client.dispose?.();
 });
+
+test('the first time the page says a made picture is on screen, how long it took to arrive is logged once', async () => {
+  let clock = 1000;
+  const events = [];
+  const shelf = shelfOn(director(), {now: () => clock, audit: event => events.push(event)});
+  const id = shelf.begin('call', {command: "makaron edit --image-model gpt-image-2.6-flare '一'", turn: {}}).id;
+  clock = 15000;
+  await shelf.finish('call', id, image(POSTER));
+  clock = 18200;
+  shelf.seen('call', [id], {[id]: 1});
+  shelf.seen('call', [id], {[id]: 1});
+  assert.deepEqual(events.filter(event => event.type === 'board.asset-shown'), [{type: 'board.asset-shown', voiceSessionId: 'call', asset: id, kind: 'image', shownMs: 3200}]);
+});
