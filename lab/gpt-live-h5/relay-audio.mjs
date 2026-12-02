@@ -1,3 +1,4 @@
+import {iphoneBrowserEcho,openPhoneEcho} from './phone-echo.mjs';
 import {createTvMicEncoder, createTvOpusDecoder, warmTvOpus} from './tv-opus.mjs';
 // Gateway-owned PCM transport shared by Seeduplex and Grok. No provider key
 // or arbitrary tool request is accepted from this browser audio channel.
@@ -239,7 +240,7 @@ export function observeAudioMeters({context,input,output,onLevel,inputLevel}) {
 }
 const {shedBytes:UPLOAD_SHED_BYTES,resumeBytes:UPLOAD_RESUME_BYTES,stallMS:UPLOAD_STALL_MS}=UPLOAD_BACKPRESSURE;
 export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,inputGated=false}) {
-  let stopMeter,stopPcm,pcmLevel=0,pcmLevelAt=0,outputMuted=false;
+  let phoneEcho,stopMeter,stopPcm,pcmLevel=0,pcmLevelAt=0,outputMuted=false;
   const timing=name=>{try{onTiming(name);}catch{}};
   // Recorded Grok packets: 245ms of speech, then a 595ms arrival gap.
   // 400ms protects that real startup cadence; Xiaohe retains its smaller lead.
@@ -342,7 +343,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(stats.queuedOutputBytes+bytes.length>maxQueuedOutputBytes)throw Error('语音缓存过大，请重新拨号');
     const receivedAt=performance.now();if(lastReceiveAt!==null&&stats.queuedOutputBytes>0)stats.maxReceiveGapMs=Math.max(stats.maxReceiveGapMs,receivedAt-lastReceiveAt);lastReceiveAt=receivedAt;
     if(e.responseId&&retiredResponses.has(e.responseId))return;
-    if(nativeDuplex&&e.responseId&&currentResponseId&&e.responseId!==currentResponseId&&(reservation.nativePlaybackPolicy!=='courtesy'&&reservation.nativePlaybackPolicy!==undefined||nativePause.yielded)){
+    if(nativeDuplex&&!reservation.providerTurnEvents&&e.responseId&&currentResponseId&&e.responseId!==currentResponseId&&(reservation.nativePlaybackPolicy!=='courtesy'&&reservation.nativePlaybackPolicy!==undefined||nativePause.yielded)){
       retiredResponses.add(currentResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);
       flush(true);
     }
@@ -371,7 +372,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(value.type==='error'){reject(Error(value.message));onError(Error(value.message));}
       onEvent(value);
     }catch(error){reject(error);onError(error);}};
-    socket.onerror=()=>{const error=Error('实时语音连接失败');reject(error);onError(error);};
+    socket.onerror=()=>{const error=Object.assign(Error('实时语音连接失败'),{code:'RELAY_TRANSPORT'});reject(error);onError(error);};
     // (How it closed goes with the report: a call cut off is dialled again, and the next call's record says what the page saw.)
     socket.onclose=event=>{reject(Error('实时语音连接已关闭'));if(!closed)onClosed({code:Number.isInteger(event?.code)?event.code:null,clean:event?.wasClean===true,quietMs:lastReceiveAt==null?null:Math.round(performance.now()-lastReceiveAt),
       // (`quietMs` counts from V's last sound; this from the last line of anything, the service's keepalive included.)
@@ -394,6 +395,10 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(context.state!=='running')await context.resume();
     if(closed)return;
     if(context.state!=='running')throw Error('麦克风和声音已暂停，请轻点页面后重新拨号。');
+    if (!subscribePcm && !renderReference && iphoneBrowserEcho(reservation.provider, globalThis.navigator)) {
+      try { phoneEcho = openPhoneEcho(buffer => receiveInput(buffer)); renderReference = phoneEcho.render; }
+      catch { /* The browser microphone still has system echo cancellation. */ }
+    }
     const buffered=bufferedOutput&&typeof subscribePcm==='function'&&typeof renderReference!=='function';
     stats.bufferedOutput=buffered?1:0;
     if(buffered){
@@ -403,6 +408,8 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     else {
       const url=URL.createObjectURL(new Blob([relayWorkletSource()],{type:'text/javascript'}));
       try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
+      // Buffer the greeting until the microphone filter can see its very first rendered frame.
+      await phoneEcho?.initialized;
       if(closed)return;
       speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:typeof renderReference==='function'}});
     }
@@ -456,7 +463,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     else {
       node=new AudioWorkletNode(context,'v-direct-mic');source=context.createMediaStreamSource(stream);
       quietGain=context.createGain();quietGain.gain.value=0;source.connect(node);node.connect(quietGain);quietGain.connect(context.destination);
-      node.port.onmessage=e=>receiveInput(e.data);
+      node.port.onmessage=e=>phoneEcho ? phoneEcho.capture(e.data) : receiveInput(e.data);
     }
     if(onAudioLevel)stopMeter=observeAudioMeters({context,input:source,output:speaker,onLevel:onAudioLevel,
       inputLevel:subscribePcm?()=>performance.now()-pcmLevelAt<250?pcmLevel:0:undefined});
@@ -472,5 +479,5 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       }).catch(() => {}); // Keep PCM if this WebView cannot instantiate libopus.
       if(!closed)await capture();if(!closed)await startCapture?.();
     },sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
-    dispose(){if(closed)return;opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
+    dispose(){if(closed)return;phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
 }

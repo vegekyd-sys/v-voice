@@ -17,7 +17,7 @@ async function fixture(t, overrides = {}) {
   } };
   if (overrides.gatewayReady !== undefined) gateway.ready = overrides.gatewayReady;
   const offers = [];
-  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
+  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, board:overrides.board,boardAssets:overrides.boardAssets,gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
   await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
   t.after(() => bridge.dispose());
   const url = `http://127.0.0.1:${bridge.server.address().port}`;
@@ -574,4 +574,39 @@ test('the Director relay passes a recording part offset and total, and nothing e
   assert.equal(seen[0].headers['x-other'],undefined);assert.equal(seen[0].body,'abc');
   assert.equal(seen[1].headers['x-recording-offset'],undefined,'malformed offsets are not passed on');
   assert.equal(seen[1].headers['x-recording-final'],undefined);
+});
+
+test('native reference upload is owner-bound and goes directly to the selected provider without a board',async t=>{
+  const frames=[],owner='seed-current';
+  const directVoice={models:()=>[{id:'seedrealtime',directVision:true,available:true}],
+    reserve:async()=>({voiceSessionId:owner,provider:'seedrealtime',transport:'gateway-relay'}),
+    sendImage:(id,bytes)=>{frames.push({id,bytes});return true;},dispose:async()=>{},close:async()=>{},has:()=>true};
+  const f=await fixture(t,{directVoice});
+  assert.equal((await f.request('session',{model:'seedrealtime'})).status,200);
+  const jpg=Buffer.from([255,216,255,217]);
+  const upload=(id,type,body)=>fetch(f.url+'/api/reference-image?call='+id,{method:'POST',headers:{cookie:f.cookie,'Content-Type':type},body});
+  assert.equal((await upload('old','image/jpeg',jpg)).status,409);
+  assert.equal((await upload(owner,'image/png',jpg)).status,415);
+  assert.equal((await upload(owner,'image/jpeg',Buffer.from('broken'))).status,415);
+  const result=await upload(owner,'image/jpeg',jpg);
+  assert.equal(result.status,200);
+  assert.equal((await result.json()).direct,true);
+  assert.deepEqual(frames,[{id:owner,bytes:jpg}]);
+});
+
+
+test('a SeedRealtime gallery attachment is also an editable reference; live frames never enter the shelf',async t=>{
+  const added=[],uploads=[],owner='visual-call';
+  const directVoice={models:()=>[{id:'seedrealtime',directVision:true,available:true}],
+    reserve:async()=>({voiceSessionId:owner,provider:'seedrealtime',transport:'gateway-relay'}),
+    sendImage:()=>true,dispose:async()=>{},close:async()=>{},has:()=>true};
+  const f=await fixture(t,{directVoice,board:{available:true},boardAssets:{add:(id,item)=>{added.push({id,item});return {id:'a1'};},pick(){}},
+    director:{uploadReference:async bytes=>{uploads.push(bytes);return 'https://example.test/test-card.jpg';}}});
+  assert.equal((await f.request('session',{model:'seedrealtime'})).status,200);
+  const jpg=Buffer.from([255,216,255,217]);
+  const send=async flag=>(await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).json();
+  assert.equal((await send('&still=1')).direct,true);
+  assert.equal(uploads.length,0);
+  assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
+  assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
 });

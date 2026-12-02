@@ -231,6 +231,94 @@ import VVoiceCore
         XCTAssertEqual((snapshot["acknowledgements"] as? [String])?.count, 0)
         await call.end()
     }
+    func testCameraPhotoUsesCurrentCallBeforeAskingQuestion() async throws {
+        try await checkPhotoFlow(direct: false)
+    }
+    func testNativeVisionPhotoUsesTheSelectedCallWithoutABoard() async throws {
+        try await checkPhotoFlow(direct: true)
+    }
+    private func checkPhotoFlow(direct: Bool) async throws {
+        let call = try await client()
+        if !direct { try await fixture("board-mode") }
+        call.model = direct ? try XCTUnwrap(VoiceModel(rawValue: "seedrealtime")) : .seeduplex
+        try await call.startOrContinue()
+        let host = H5WebHost(call: call, onError: { XCTFail($0) })
+        host.latest = H5Snapshot.make(call, visible: true)
+        let web = host.makeWebView()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        window.rootViewController!.view.addSubview(web)
+        web.frame = window.bounds
+        defer { window.isHidden = true; previous?.makeKeyAndVisible(); host.dispose() }
+        try await until { host.ready }
+        if direct {
+            try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('#callPill button[aria-label=分享相机]:enabled'))") as? Bool == true }
+            // Simulator has no physical cameras. Exercise the actual WebKit controls
+            // with two distinguishable lenses on the existing native camera contract.
+            _ = try await web.evaluateJavaScript("""
+                const native = window.webkit.messageHandlers.voice;
+                const originalPost = native.postMessage.bind(native);
+                window.lenses = [];
+                Object.defineProperty(window.webkit.messageHandlers, 'voice', {configurable:true, value:{postMessage(msg) {
+                    if (msg.action === 'cameraStart') { window.lenses.push(msg.payload.facing); return Promise.resolve({canFlip:true}); }
+                    if (msg.action === 'cameraStop') return Promise.resolve({});
+                    if (msg.action === 'cameraFrame') {
+                        const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 120;
+                        const ctx = canvas.getContext('2d'); ctx.fillStyle = window.lenses.at(-1) === 'user' ? 'orange' : 'navy';
+                        ctx.fillRect(0,0,160,120); return Promise.resolve({jpeg:canvas.toDataURL('image/jpeg').split(',')[1]});
+                    }
+                    return originalPost(msg);
+                }}});
+                document.querySelector('#callPill button[aria-label=分享相机]').click();
+                """)
+            try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('.camera-slot .photo-camera img')?.naturalWidth && document.querySelector('.camera-flip:enabled'))") as? Bool == true }
+            _ = try await web.evaluateJavaScript("document.querySelector('.camera-flip').click()")
+            try await until { try await web.evaluateJavaScript("""
+                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter') === null && document.querySelector('.camera-share:enabled') !== null &&
+                document.querySelector('.camera-slot').getBoundingClientRect().bottom <= document.querySelector('.chat-panel .board-now, .chat-panel .conversation').getBoundingClientRect().top + 2 &&
+                getComputedStyle(document.querySelector('.photo-camera img')).objectFit === 'cover' &&
+                document.querySelector('dialog[open]') === null
+                """) as? Bool == true }
+            _ = try await web.evaluateJavaScript("document.querySelector('.camera-share').click()")
+            try await until { try await web.evaluateJavaScript("!document.querySelector('.photo-camera') && Boolean(document.querySelector('#callPill button[aria-label=分享相机]'))") as? Bool == true }
+            _ = try await web.evaluateJavaScript("document.querySelector('#textToggle').click()")
+        } else {
+          try await until {
+            try await web.evaluateJavaScript("""
+                document.querySelector('#textToggle')?.getAttribute('aria-expanded') === 'false' &&
+                Boolean(document.querySelector('#callPill input[capture=environment]:enabled')?.offsetWidth) &&
+                document.querySelectorAll('#steerForm input[type=file]').length === 1 &&
+                Boolean(document.querySelector('#steerForm input[aria-label="添加图片"]'))
+                """) as? Bool == true
+        }
+        }
+        // The Simulator has no rear camera. Deliver a still through WebKit's actual file input.
+        _ = try await web.callAsyncJavaScript("""
+            const canvas = document.createElement('canvas');
+            canvas.width = 640; canvas.height = 480;
+            const paint = canvas.getContext('2d');
+            paint.fillStyle = 'orange'; paint.fillRect(40, 40, 240, 160);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            const files = new DataTransfer();
+            files.items.add(new File([blob], 'sample.png', {type: 'image/png'}));
+            const camera = document.querySelector(direct ? '#steerForm input[type=file]' : 'input[capture=environment]');
+            camera.files = files.files;
+            camera.dispatchEvent(new Event('change', {bubbles: true}));
+            return true;
+            """, arguments: ["direct":direct], in: nil, in: .page)
+        if direct {
+            try await until { (try await self.stats()["uploadedPhotoBytes"] as? Int ?? 0) > 0 }
+            _ = try await web.evaluateJavaScript("document.querySelector('#steerText').value='这是什么？'; document.querySelector('#steerForm').requestSubmit()")
+        }
+        try await until { !(try await self.stats()["supplements"] as? [[String: Any]] ?? []).isEmpty }
+        let result = try await stats()
+        XCTAssertGreaterThan(result["uploadedPhotoBytes"] as? Int ?? 0, 0)
+        XCTAssertEqual((result["supplements"] as? [[String: String]])?.map { $0["text"] }, ["这是什么？"])
+        await call.end()
+    }
     func testCallBoardReachesThePageThroughTheBridge() async throws {
         let call = try await client()
         try await fixture("board-mode")
@@ -258,6 +346,19 @@ import VVoiceCore
             try await Task.sleep(for:.seconds(2))
             let image = try await web.takeSnapshot(configuration:nil)
             try image.pngData()?.write(to:FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("board.png"))
+        }
+        try await fixture("event", ["event":["type":"transcript","role":"user","text":"刚才那张图呢？","final":true]])
+        try await until {
+            host.update(H5Snapshot.make(call,visible:true),foreground:true)
+            return (try? await web.evaluateJavaScript("Boolean(document.querySelector('.conversation-toggle, .board-now'))") as? Bool) == true
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('.conversation-toggle, .board-now').click()")
+        try await until {
+            (try? await web.evaluateJavaScript("Boolean(document.querySelector('.conversation-photos img')?.naturalWidth)") as? Bool) == true
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('.conversation-photos [role=button]').click()")
+        try await until {
+            (try? await web.evaluateJavaScript("Boolean(document.querySelector('.board-viewer img')?.naturalWidth)") as? Bool) == true
         }
         let state = try await stats()
         XCTAssertGreaterThan((state["boardRequests"] as? [[String: Any]])?.count ?? 0, 0)

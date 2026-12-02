@@ -1,6 +1,14 @@
 # One capability, every voice model
 
-A phone call can be spoken by Doubao (`seeduplex`), Grok or GPT Live 1.1. They take part in different ways — Doubao and Grok call function tools themselves; GPT Live hands over a sentence and a router picks the tool — but what a call can *do* should be written once and reach every model. This page is the rule for that and the list of what still forks.
+A phone call can be spoken by Doubao (`seeduplex` or the `seedrealtime` Candidate), Grok or GPT Live 1.1. They take part in different ways — Doubao and Grok call function tools themselves; GPT Live hands over a sentence and a router picks the tool — but what a call can *do* should be written once and reach every model. This page is the rule for that and the list of what still forks.
+
+## SeedRealtime 1.0 camera candidate
+
+Enable `VOICE_SEED_REALTIME=1` on a Candidate with the Volcengine realtime audio/video service activated. An optional `VOICE_SEED_REALTIME_API_KEY` selects its credential. Otherwise the service uses the existing Doubao speech credential. The personal phone entry offers `seedrealtime` alongside SeedDuplex. Its model is `1.3.0.0` on the realtime audio/video WebSocket. Only the current authenticated call may send JPEGs, up to 1 MiB and two frames per second. Taking one photo or starting/stopping camera sharing is a caller action. Native camera preview requires the updated iOS client.
+
+Audio and images share the upstream session. The provider's cancellation event clears playback. The model makes its own interruption decisions. JPEG pixels reach that model directly. A gallery attachment also becomes a private, editable board reference when the call has that capability. A single photo inserted after an answer waits for the next question. A live camera continues sending frames while sharing is on. Choose SeedDuplex and send the same photograph to compare the existing description path. [Volcengine protocol](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh)
+
+The two Doubao adapters share lesson generation, tool permissions, background work, progress speech and board context. Their audio transports and interruption behavior differ. [Matched Candidate calls, 2026-11-30](candidates/seedrealtime-duplex-20261130.md) · [Capability parity and multi-step success rates, 2026-12-01](candidates/seedrealtime-parity-20261201.md)
 
 ## What is already shared
 
@@ -8,15 +16,17 @@ A phone call can be spoken by Doubao (`seeduplex`), Grok or GPT Live 1.1. They t
 - **The board.** `board-director.mjs`, `board-cue.mjs`, `board-lesson.mjs`, the photo finder and the asset shelf follow the call's transcript and the call's tool results, whatever model speaks.
 - **Model traits** (`lab/realtime-direct-tools/capabilities.mjs`). Shared code asks a trait, never a model's name:
 
-  | trait | seeduplex | grok | gpt-live-11 | what it decides |
-  |---|---|---|---|---|
-  | `tools` | function | function | delegation | schemas offered directly, or one sentence routed by `gpt-live-router.mjs` |
-  | `explains` | lesson | lesson | speech | `explain_on_board` scripts, or the model explains in its own words and the board follows |
-  | `hostToolSpeech` | yes | – | – | cached start/progress lines and the "say one line first" prompt |
-  | `typedTurns` | – | yes | yes | whether a text message from the service (a nudge, not the caller) can make the model act |
-  | `typedInput` | speech | text | text | how a message the caller types reaches the model: as a text turn, or said aloud in a voice not V's as the caller's own turn (`typed-speech.mjs`), with the exact words as text beside it |
-  | `compactResults` | yes | – | – | search results compacted by the service (GPT Live's bridge words results itself) |
-  | `nativeDuplex` | yes | – | – | provider end-of-turn when no speaker routing is in front |
+  | trait | seeduplex | seedrealtime | grok | gpt-live-11 | what it decides |
+  |---|---|---|---|---|---|
+  | `tools` | function | function | function | delegation | schemas offered directly, or one sentence routed by `gpt-live-router.mjs` |
+  | `explains` | lesson | lesson | lesson | speech | `explain_on_board` scripts, or the model explains in its own words and the board follows |
+  | `hostToolSpeech` | yes | yes | – | – | cached start/progress lines and the "say one line first" prompt |
+  | `typedTurns` | – | – | yes | yes | whether a text message from the service (a nudge, not the caller) can make the model act |
+  | `typedInput` | speech | speech | text | text | how a message the caller types reaches the model: as a text turn, or said aloud in a voice not V's as the caller's own turn (`typed-speech.mjs`), with the exact words as text beside it |
+  | `compactResults` | yes | yes | – | – | search results compacted by the service (GPT Live's bridge words results itself) |
+  | `nativeDuplex` | yes | – | – | – | legacy Duplex playback policy when no speaker routing is in front |
+
+  SeedRealtime uses `providerTurnEvents` for native turn-taking and `directVision` for image input.
 
 - **Tool briefs.** What each tool lets V do, in one line, for a model that never sees schemas, is `TOOL_BRIEFS`. GPT Live's "Backend tools" list is built from it.
 
@@ -33,6 +43,8 @@ A phone call can be spoken by Doubao (`seeduplex`), Grok or GPT Live 1.1. They t
 - **Result wording (budget).** Every model is given a tool result whole up to `TOOL_RESULT_MAX_BYTES` (32 KB, `search-result.mjs`); GPT Live used to get 2,400 characters (#268, released 11-24). Doubao and Grok keep their JSON; GPT Live keeps plain text — the format follows the `tools` trait, the amount does not.
 - **Tool-choice policy.** `toolChoicePolicy` in `session.mjs` (task routing and hand-off, task control, consent, calendar service) is what a function-tool model reads in its instructions *and* what GPT Live's router reads as notes (`routerNotes`, with `LESSON_ROUTING` when the call has the lesson tool). The router prompt keeps only its own job — one tool, its arguments — and is given each tool's whole description (it used to be cut at 320 characters).
 - **The screen.** How pictures on the screen are named and used (`screenPolicy()`) is in a function-tool model's instructions and in the router's notes; the screen's current list (a1, p2…) is in the model's context and is given to the router each time it routes.
+- **Creating from a description.** `create_visual` (`media-cli-policy.mjs`) is offered to every function-tool model that has the call's media runner: Doubao (both transports) and Grok. It becomes the same permission-checked `exec` of the media runner; the service follows that job and answers the call with the finished work and its presentation receipt, so no model polls or writes CLI arguments. Editing an existing picture still uses `exec`. A lookup (`memory_search`, `web_search`, `web_fetch`) answered during such a call carries the caller's recent words back with its result (`withOriginalRequest`), and `RESEARCH_CHAIN_POLICY` is in the instructions, so a multi-step request is finished by the model that heard it. Before 12-01 this lived only in the SeedRealtime bridge.
+- **Argument types.** A whole number a model sends as text ("120") is accepted for an integer parameter, for every model (`validateTool`).
 - **Check.** `scripts/candidate/router-eval.mjs` runs the real routing model over invented cases (`router-cases.json`) for the production version and a candidate side by side; a router change ships only if it chooses at least as well.
 
 ## What still forks (next steps)

@@ -6,7 +6,9 @@ import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
 import {clock, resolveStatus, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
-import {Board} from './board.jsx';
+import {Board, ConversationPhotos} from './board.jsx';
+import {frameJpeg} from '../camera-photo.mjs';
+import {Camera} from './camera.jsx';
 import {emptyScene} from '../board-scene.mjs';
 const liveOnlyScene = emptyScene();
 import {boardNowLine} from '../board-client.mjs';
@@ -18,6 +20,7 @@ const SPEAKER_OFF='M11 5 6 9H3v6h3l5 4V5Zm5 4 5 6m0-6-5 6';
 const HANG = 'M3 11.8c5.1-4.4 12.9-4.4 18 0v3.7l-4.5.5-.7-3.2a12.3 12.3 0 0 0-7.6 0l-.7 3.2-4.5-.5v-3.7Z';
 const SPARK = 'M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1';
 const GEAR = <Icon><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></Icon>;
+const CAMERA_ICON = <Icon><path d="M3 8a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><circle cx="12" cy="12.5" r="3.5"/></Icon>;
 const WAVE = 'M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4';
 const ACTIVITY_ICON = {
   web: <Icon><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" /></Icon>,
@@ -124,7 +127,7 @@ function Turn({row, options, quiet}) {
   );
 }
 
-function Conversation({state, options, history, setHistory, onOverflow, wide}) {
+function Conversation({state, options, history, setHistory, onOverflow, wide, photos}) {
   const turns = splitTurns(state.transcript);
   const scroller = useRef(null), pinned = useRef(true);
   const all = [...turns.earlier, ...turns.now];
@@ -146,6 +149,7 @@ function Conversation({state, options, history, setHistory, onOverflow, wide}) {
   if (!all.length && !state.callerCaption) return <div className="conversation" />;
   return (
     <div className="conversation" data-history={String(history)}>
+      {photos}
       {!wide && (all.length > turns.now.length || history)
         ? <button type="button" className="conversation-toggle" onClick={() => setHistory(!history)} aria-expanded={history}>{history ? '收起' : '全部'}</button>
         : null}
@@ -162,8 +166,34 @@ function Conversation({state, options, history, setHistory, onOverflow, wide}) {
   );
 }
 
-function Controls({state, actions, onHeight}) {
+function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
   const input = useRef(null), box = useRef(null);
+  const [adding, setAdding] = useState(null);
+  const pendingPhoto = useRef(null), sending = useRef(false);
+  // Mobile browsers and the App use the system camera. Desktops use a video-only preview.
+  const systemCamera = state.nativeSettings || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const {open, enabled} = state.composer;
+  const directVision = state.models?.some(m => m.id === state.model && m.directVision) && state.directVision;
+  const liveCamera = directVision && (!state.nativeSettings || state.nativeCamera);
+  const canUsePhotos = (directVision || state.referenceUpload) && state.model !== 'gpt-live';
+  async function addPhoto(file, ask = false) {
+    if (!file || pendingPhoto.current || !input.current) return;
+    const field = input.current, draft = open ? field.value : '';
+    const defaultQuestion = directVision ? '请看我刚拍的这张照片，告诉我画面里有什么。' : '这是什么？';
+    const upload = actions.uploadReference(file, ask ? draft.trim() || defaultQuestion : undefined);
+    pendingPhoto.current = {upload, ask};
+    setAdding(ask ? 'camera' : 'gallery');
+    try {
+      const sent = await upload;
+      if (ask && sent && field.value === draft) field.value = '';
+    } finally { pendingPhoto.current = null; setAdding(null); }
+  }
+  const pick = ask => event => {
+    const [file] = event.target.files;
+    event.target.value = '';
+    void addPhoto(file, ask);
+  };
   // The page floats these controls over the conversation and reserves their
   // height below the latest line, so text scrolls behind the glass.
   const report = () => { if (onHeight && box.current) onHeight(box.current.getBoundingClientRect().height); };
@@ -176,7 +206,6 @@ function Controls({state, actions, onHeight}) {
     return () => observer.disconnect();
   }, [onHeight]);
   const active = ['connected', 'ending'].includes(state.call);
-  const {open, enabled} = state.composer;
   // iOS raises the keyboard only for focus() inside the tap itself, so the
   // field is shown synchronously and focused in the same handler.
   const toggleComposer = () => {
@@ -186,28 +215,40 @@ function Controls({state, actions, onHeight}) {
   };
   const submit = async event => {
     event.preventDefault();
-    const text = input.current.value.trim();
-    if (!text) return;
-    if (await actions.steer(text)) input.current.value = '';
+    const field = input.current, text = field.value.trim(), photo = pendingPhoto.current;
+    if (!text || photo?.ask || sending.current) return;
+    sending.current = true;
+    try {
+      if (photo && !await photo.upload) return;
+      if (input.current === field && await actions.steer(text) && field.value.trim() === text) field.value = '';
+    } finally { sending.current = false; }
   };
   return (
     <div className="controls" ref={box}>
       <form id="steerForm" className="composer" data-open={String(open && active)} onSubmit={submit}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); actions.compose(false); } }}>
-        {/* A picture to make things from goes with what is typed: it lands on the board as the caller's own. */}
-        {state.referenceUpload && state.model !== 'gpt-live' && <label className="reference-picker" title="添加图片">
-          <input aria-label="添加图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={!enabled} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void actions.uploadReference(file);}}/>
-          <Icon><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-6 4 6"/></Icon>
-        </label>}
+        {canUsePhotos && (
+          <label className="reference-picker" title="添加图片">
+            <input aria-label="添加图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={!enabled || adding} onChange={pick(false)}/>
+            <Icon><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-6 4 6"/></Icon>
+          </label>
+        )}
         <label className="sr-only" htmlFor="steerText">补充内容</label>
         <input id="steerText" ref={input} placeholder="补充给 V 的文字…" maxLength={2000} autoComplete="off" disabled={!enabled} />
-        <button id="steer" type="submit" aria-label="发送补充内容" disabled={!enabled}><Icon d="m3 3 19 8-9 3-3 9-7-20Zm9 10L22 3" /></button>
+        <button id="steer" type="submit" aria-label="发送补充内容" disabled={!enabled || adding === 'camera'}><Icon d="m3 3 19 8-9 3-3 9-7-20Zm9 10L22 3" /></button>
       </form>
       <div id="callPill" className="pill" aria-label="通话控制">
         {active && (
           <button id="textToggle" type="button" aria-label={open ? '收起文字输入' : '打开文字输入'} aria-expanded={open} aria-controls="steerForm" onClick={toggleComposer}>
             <Icon><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 16h10" /></Icon>
           </button>
+        )}
+        {active && canUsePhotos && (systemCamera && !liveCamera && (state.nativeSettings || !navigator.mediaDevices?.getUserMedia)
+          ? <label className="reference-picker" title="拍照提问">
+              <input aria-label="拍照提问" type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
+              {CAMERA_ICON}
+            </label>
+          : <button type="button" aria-label={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : "拍照提问"} title={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : "拍照提问"} disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{CAMERA_ICON}</button>
         )}
         {active && (
           <button id="mute" type="button" aria-pressed={state.muted} aria-label={state.muted ? '打开麦克风' : '静音麦克风'} onClick={() => actions.mute()}>
@@ -216,6 +257,7 @@ function Controls({state, actions, onHeight}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
+      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );
@@ -591,6 +633,51 @@ function CallPage({view, actions, options}) {
   const scene = inCall && (!state.tvHost || state.tvLayout === 'full') && (state.board?.blocks.length || state.board?.title) ? state.board : null;
   const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
+  const [cameraOpen,setCameraOpen] = useState(false);
+  const cameraHost = useRef(null), historyBeforeCamera = useRef(false);
+  const cameraVisible = cameraOpen && inCall && state.composer.enabled && state.cameraForeground !== false && !state.reading;
+  useEffect(() => { setCameraOpen(false); }, [state.callStartedAt]);
+  useEffect(() => { if (!inCall || state.cameraForeground === false || state.reading || !state.composer.enabled) setCameraOpen(false); }, [inCall,state.cameraForeground,state.reading,state.composer.enabled]);
+  const showCamera = open => {
+    if (open && state.reading) document.getElementById('readerBack')?.click();
+    if (open) { historyBeforeCamera.current = history; setHistory(false); }
+    else setHistory(historyBeforeCamera.current);
+    setCameraOpen(open);
+  };
+  // A picture or clip that finishes while the camera covers the board: a chip on the camera, and a
+  // tap returns to the board where it is (call of 12/01: a video went up behind the camera, unseen).
+  const readyWorks = state.boardAssets ? [...state.boardAssets.assets.values()].filter(item => item.state === 'ready' && (item.kind === 'image' || item.kind === 'video')).map(item => item.id) : [];
+  const worksAtCamera = useRef(null);
+  useEffect(() => { if (!cameraVisible) worksAtCamera.current = null; else worksAtCamera.current ??= new Set(readyWorks); }, [cameraVisible, readyWorks.join(' ')]);
+  const newWorkId = cameraVisible && worksAtCamera.current ? readyWorks.findLast(id => !worksAtCamera.current.has(id)) : undefined;
+  const newWork = newWorkId ? state.boardAssets?.assets.get(newWorkId) ?? null : null;
+  const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
+  const viewPhoto = useCallback((query,src) => {
+    if (!owner || cameraOpen || state.cameraForeground === false) return;
+    let current = true;
+    const send = async () => {
+      const url = src || await options.loadBoardPhoto?.(query);
+      if (!current || !url || actions.cameraOwner?.() !== owner) return;
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (!current) return;
+      const jpeg = await frameJpeg(image,image.naturalWidth,image.naturalHeight);
+      if (current && actions.cameraOwner?.() === owner) await actions.cameraFrame?.(jpeg,owner,{still:true});
+    };
+    void send().catch(() => {});
+    return () => { current = false; };
+  },[owner,cameraOpen,state.cameraForeground,options.loadBoardPhoto,actions]);
+  // Only the picture brought into focus goes to the model, never every
+  // thumbnail that happened to finish downloading.
+  const focusedPhoto = scene?.blocks.length === 1 && scene.blocks[0].t === 'photo' ? scene.blocks[0].query : null;
+  const lastBoardFocus = useRef(null);
+  useEffect(() => {
+    if (!owner || !focusedPhoto) { lastBoardFocus.current = null; return; }
+    if (lastBoardFocus.current?.owner === owner && lastBoardFocus.current.query === focusedPhoto) return;
+    lastBoardFocus.current = {owner,query:focusedPhoto};
+    return viewPhoto(focusedPhoto);
+  }, [owner,focusedPhoto,viewPhoto]);
   useEffect(() => { if (state.improv?.id) setBoardHidden(null); }, [state.improv?.id, state.improv?.focus]);
   // What V is saying in answer to the caller's latest words: shown on a page that has nothing on it yet.
   const replyRows = [...state.transcript.history, ...state.transcript.current].filter(row => !row.document && row.text?.trim()).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -599,7 +686,12 @@ function CallPage({view, actions, options}) {
   // Where the voice last was in a reply (the line stays there once V stops speaking).
   const heard = useRef(null);
   if (state.boardSpoken?.reply && Number.isFinite(state.boardSpoken.said)) heard.current = {reply: state.boardSpoken.reply, said: state.boardSpoken.said};
-  const nowLine = board?.cue && !wide ? boardNowLine(replyRows, state.boardSpoken, heard.current) : null;
+  const spokenLine = boardNowLine(replyRows, state.boardSpoken, heard.current);
+  const lastRow = replyRows.at(-1);
+  const cameraLine = state.callerCaption ? {who:'user',text:state.callerCaption}
+    : spokenLine?.text && (spokenLine.who === 'v' || lastRow?.role !== 'assistant') ? spokenLine
+    : lastRow ? {who:lastRow.role === 'user' ? 'user' : 'v',text:lastRow.text} : null;
+  const nowLine = !wide && !history && (cameraVisible ? cameraLine : board?.cue ? spokenLine : null);
   // The report's card is in the conversation; under a cue page on a phone the conversation is one line,
   // so it is opened first (11/15: the button did nothing).
   const openReport = () => {
@@ -611,7 +703,7 @@ function CallPage({view, actions, options}) {
   };
   // With a picture up, the picture is the subject and V sits beside it.
   const size = !inCall ? Math.min(width * .72, height * .4, 300)
-    : board ? (wide ? Math.min(92, height * .13) : 48)
+    : (cameraVisible || board) ? (wide ? Math.min(92, height * .13) : 48)
     : wide ? Math.min(viewport.width * .26, height * .48, 360)
     : history ? 52 : compact ? Math.min(width * .38, height * .2, 150) : Math.min(width * .62, height * .3, 250);
   const openTasks = working ? () => setSheet(true) : undefined;
@@ -620,7 +712,7 @@ function CallPage({view, actions, options}) {
   const dock = (
     <>
       {inCall && <StatusLine status={status} onTask={openTasks} actions={actions} />}
-      {inCall && <Controls state={state} actions={actions} />}
+      {inCall && <Controls key={state.callStartedAt} state={state} actions={actions} camera={false} onCamera={showCamera} />}
     </>
   );
   return (
@@ -636,11 +728,11 @@ function CallPage({view, actions, options}) {
       </button>
       <main ref={main} className="call-page" data-call={state.call} data-confirmation={Boolean(state.confirmation)} data-voice={voice} data-work={String(working)}
         data-alert={status && ['error', 'warn'].includes(status.key) ? status.key : undefined} data-history={String(!wide && history)} data-compact={String(compact)}
-        data-board={board ? 'true' : undefined}
+        data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined}
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
         <header className="topbar" aria-live="off">
           {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}
-          {currentScene && !board && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>看画面</button>}
+          {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>看画面</button>}
         </header>
         <section className="stage" aria-label="V">
           <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
@@ -672,17 +764,20 @@ function CallPage({view, actions, options}) {
           )}
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
         </section>
-        {board && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
-          works={state.boardAssets ? {...state.boardAssets, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
-            : options.boardWorks?.save ? {save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
+        {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
+          {newWork && <button type="button" className="camera-work" onClick={() => { options.boardWorks?.pick?.(newWork.id); setBoardHidden(null); showCamera(false); }}>{newWork.kind === 'video' ? '视频' : '图'}做好了 · 查看</button>}
+        </div>}
+        {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
+          works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
+            : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}
         {inCall && (
           <aside className="chat-panel" aria-label="聊天内容">
             {nowLine
               // A phone with a cue page: the page is the subject; under it only what V is saying now. Tap for the whole conversation.
-              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{nowLine.text}</button>
-              : <Conversation state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
-            {!state.reading && <Controls state={state} actions={actions} onHeight={setControlsHeight} />}
+              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</button>
+              : <Conversation photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
+            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} onCamera={showCamera} onHeight={setControlsHeight} />}
           </aside>
         )}
       </main>

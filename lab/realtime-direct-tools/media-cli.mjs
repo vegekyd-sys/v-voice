@@ -63,6 +63,9 @@ export function validateMediaArgv(argv) {
   if(verb==='video status'&&!/^[\w:-]{1,200}$/u.test(positionals[0]))throw Error('无效任务 ID');
   return {verb,flags,positionals};
 }
+// The CLI's own upgrade banner is not part of a result: left in, it became the reason a failed
+// picture gave (call of 12/01: "Update available" instead of the generator's refusal).
+export const withoutUpdateNotice=text=>String(text).replace(/^\s*Update available: makaron-cli[^\n]*\n(?:\s*(?:Run|Or):[^\n]*\n)*/mu,'').replace(/^\n+/u,'');
 const videoPending=result=>!result.isError&&/\b(?:is rendering|is queued|is processing|is saving)\b/iu.test(result.content[0].text);
 const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
 const mediaUrl=(result,kind)=>{
@@ -115,7 +118,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
         child.stdout.on('data',collect);child.stderr.on('data',collect);
         const cleanup=()=>{clearTimeout(timer);clearTimeout(killTimer);signal?.removeEventListener('abort',abort);};
         child.once('error',()=>{cleanup();reject(Object.assign(Error('Makaron CLI 无法启动；本次未提交。'),{code:'executor_unavailable',submission:'not-submitted'}));});
-        child.once('close',(code,exitSignal)=>{cleanup();const text=output.split(account.key).join('[redacted]');resolve({isError:Boolean(failure)||code!==0,content:[{type:'text',text:[text,failure].filter(Boolean).join('\n')}],details:{status:failure||code!==0?'failed':'completed',...(failure||code!==0?{submission:'unknown',retryable:false}:{}),exitCode:code,exitSignal,source:'voice-local-makaron',ms:Date.now()-began}});});
+        child.once('close',(code,exitSignal)=>{cleanup();const text=withoutUpdateNotice(output.split(account.key).join('[redacted]'));resolve({isError:Boolean(failure)||code!==0,content:[{type:'text',text:[text,failure].filter(Boolean).join('\n')}],details:{status:failure||code!==0?'failed':'completed',...(failure||code!==0?{submission:'unknown',retryable:false}:{}),exitCode:code,exitSignal,source:'voice-local-makaron',ms:Date.now()-began}});});
         signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
       });
       const text=result.content[0].text;

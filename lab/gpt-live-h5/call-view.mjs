@@ -116,6 +116,7 @@ const speakerId = id => String(id).startsWith('speaker:') ? String(id) : 'speake
 // The models whose voice the caller chooses in Settings: where each choice is kept in the view and
 // in this browser. (Grok is a trial with its own picker on the home page; GPT Live One has one voice.)
 export const VOICE_SLOTS = Object.freeze({
+  seedrealtime: Object.freeze({state:'seedRealtime',storage:'v.seedRealtime.voice'}),
   seeduplex: Object.freeze({state: 'doubao', storage: 'v.doubao.voice'}),
   'gpt-live-11': Object.freeze({state: 'live11', storage: 'v.gptLive11.voice'}),
 });
@@ -137,6 +138,7 @@ export const INITIAL_VIEW = Object.freeze({
   models: [], model: 'seeduplex', modelDisabled: false,
   grok: {voices: [], voice: null, hint: '', listenHref: './compare', listenAvailable: false},
   live11: {voices: [], voice: null},
+  seedRealtime: {voices: [], voice: null},
   doubao: {voices: [], voice: null},
   reading: false,
   // The call board (board-scene.mjs); null until the director draws something.

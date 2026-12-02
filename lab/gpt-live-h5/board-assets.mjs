@@ -63,7 +63,7 @@ export const ASSET_SCRIPT_NOTES = `
  * that. Call of 11/21: the script for such a request added a drawn picture of the two together,
  * which the caller had not asked for and which is paid for.
  */
-export const asksOnlyToFind = text => { const said = String(text ?? ''); return /找|搜|查|来几张|看看有没有|有没有|看(?:一?下|看|一看)|给我看|看几张/u.test(said) && /图|照片|相片|海报|壁纸|截图/u.test(said) && !/画|生成|做一|做个|做张|设计|创作|合成|同框|讲|介绍|解释|为什么|怎么/u.test(said); };
+export const asksOnlyToFind = text => { const said = String(text ?? ''); return /找|搜|查|来几张|看看有没有|有没有|看(?:一?下|看|一看)|给我看|看几张/u.test(said) && /图(?!鉴|书|灵)|照片|相片|海报|壁纸|截图|[张幅][^，。！？]{0,12}图鉴/u.test(said) && !/画|生成|做一|做个|做张|设计|创作|合成|同框|讲|介绍|解释|为什么|怎么/u.test(said); };
 
 /** What a photograph on the board is called there: its caption, or the words of the item it stands beside. */
 export function pictureName(pages, query) {
@@ -290,6 +290,18 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       if (named) return named;
     }
     if (/这张|这个图|这幅/u.test(words) && value.picked) return here.find(item => item.id === value.picked) ?? null;
+    // (Call of 12/02 01:04: "第二张做一个5秒的小视频" and "再生成一张类似的" were made from words alone.)
+    const made = value.assets.filter(usable);
+    const ordinal = words.match(/第\s*([一二三四五六七八九十]|\d{1,2})\s*(?:张|个|幅)/u);
+    if (ordinal) {
+      const n = /\d/u.test(ordinal[1]) ? Number(ordinal[1]) : '一二三四五六七八九十'.indexOf(ordinal[1]) + 1;
+      const list = made.length >= n ? made : here;
+      if (list[n - 1]) return list[n - 1];
+    }
+    if (/上一张|刚才(?:那|这)?(?:张|个图|幅)|刚才的(?:图|那张)|刚(?:做|画|生成)的|类似的|同样的|一样的|这张|那张|这个图|那个图|这幅|把它|用它|拿它/u.test(words))
+      return (value.picked && made.find(item => item.id === value.picked)) || made.at(-1) || null;
+    // V itself in the picture: "做一张你在玩PS5的图片" (1 of 3 times the model passed V's own look for it).
+    if (/你(?:在|正在)(?!吗|哪|不|说|讲|问|听|看我)|(?:画|做|生成)(?:一张|一个|个)?你(?!们|觉得|想|看|说)/u.test(words)) return value.standing.find(item => item.id === 'v') ?? null;
     return null;
   };
   // The photographs found for the board lately, as V is told of them (by name, in the order they went up).
@@ -461,7 +473,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       // none: what would be made is another thing (call of 11/22 01:53: a roast chicken made from words).
       if (!used.length && !/--(?:image|ref)\s/u.test(resolved)) {
         const pointed = pointedAt(value, turn?.text);
-        if (pointed) return {command: text, error: `用户指的是画面上的 ${pointed.id}「${pointed.name || pointed.id}」，这条命令没有用它；本次没有提交、未扣费。带上 --image ${pointed.id}${creation.kind === 'video' ? '，并在 --script 里用 <<<media_1>>> 指它' : ''}，重写命令再提交。`};
+        if (pointed) return {command: text, error: `用户指的是画面上的 ${pointed.id}「${pointed.name || pointed.id}」，这条命令没有用它；本次没有提交、未扣费。带上 --image ${pointed.id}${creation.kind === 'video' ? '，并在 --script 里用 <<<media_1>>> 指它' : ''}，重写命令再提交（用 create_visual 时把 ${pointed.id} 写进 images）。`};
       }
       // One request of the caller's makes one thing of a kind (the executor answers a repeat with
       // the first submission's result): the repeat shares the first one's place on the board.
@@ -511,7 +523,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       return api.facts(owner, asset.id);
     },
     /** A finished thing from elsewhere (V's backend): on the shelf and on the board as it is. */
-    add(owner, {kind = 'image', url, name = '', source = 'backend', from = ''} = {}) {
+    add(owner, {kind = 'image', url, name = '', source = 'backend', from = '', describe = true} = {}) {
       const value = row(owner), link = https(url);
       if (!link) return null;
       const known = value.assets.find(asset => asset.url === link);
@@ -520,7 +532,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       audit({type: 'board.asset', voiceSessionId: owner, asset: asset.id, kind: asset.kind, state: 'ready', source});
       place(owner, asset);
       changed(owner, value);
-      void look(owner, value, asset);
+      if (describe) void look(owner, value, asset);
       return api.facts(owner, asset.id);
     },
     /** Tap on the service audit stream: what V's backend made comes back as links in its result. */
@@ -593,6 +605,8 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       if (looking.length && ms > 0) await wait(Promise.all(looking), ms);
     },
     /** Whether something the caller asked for is still being made. */
+    /** The picture the caller's words point at, for a creation that names none: its id, or null. */
+    pointed(owner, said) { return pointedAt(row(owner), said)?.id ?? null; },
     busy(owner) { return Boolean(owners.get(owner)?.assets.some(asset => asset.state === 'making' && asset.source === 'made')); },
     has(owner, id) { return Boolean(owners.get(owner)?.assets.some(asset => asset.id === id && asset.state !== 'failed')); },
     get(owner, id) { return owners.get(owner)?.assets.find(asset => asset.id === id) ?? null; },

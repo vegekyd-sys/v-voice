@@ -263,6 +263,18 @@ test('floor judgements keep the heard line, probability, timing and outcome, not
  assert.equal(rows[2].outcome,'fallback');assert.equal(rows[2].toV,null);assert.equal(rows[2].probability,null);assert.equal(rows[2].ms,undefined);
 });
 
+test('SeedRealtime preserves an owner-bound end reason and the provider failure classification',async t=>{
+  const f=await fixture(t);
+  f.created('camera','seedrealtime');
+  f.log.audit({type:'call.provider-status',voiceSessionId:'camera',stage:'upstream-error',upstreamCode:'55000000',category:'upstream-transient'});
+  f.log.audit({type:'call.closed',voiceSessionId:'camera',why:'provider-error'});
+  await f.log.close();
+  const rows=await f.rows();
+  assert.deepEqual(rows.map(row=>row.provider),['seedrealtime','seedrealtime','seedrealtime']);
+  assert.equal(rows[1].upstreamCode,'55000000');
+  assert.equal(rows[2].why,'provider-error');
+});
+
 test('a made picture keeps how long making, storing and the page receipt took, never a path or address',async t=>{
  const f=await fixture(t);f.created();
  assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'start'}));

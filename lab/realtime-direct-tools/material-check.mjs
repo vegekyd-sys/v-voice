@@ -31,7 +31,7 @@ export const MATERIAL_CHECK_GUIDE = `用户在电话里让 V 做一张图或一�
 export function createMaterialCheck({complete, timeoutMs = 2500, audit = () => {}, now = Date.now} = {}) {
   if (!complete) return null;
   return {
-    async check({ask = '', have = [], signal} = {}) {
+    async check({ask = '', have = [], readWebPage = false, signal} = {}) {
       if (!pointsAtMaterial(ask)) return '';
       const started = now(), controller = new AbortController(), abort = () => controller.abort();
       if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
@@ -39,7 +39,7 @@ export function createMaterialCheck({complete, timeoutMs = 2500, audit = () => {
       let missing = '', why = '';
       try {
         let text = '';
-        for await (const chunk of complete({messages: [{role: 'system', content: MATERIAL_CHECK_GUIDE}, {role: 'user', content: JSON.stringify({ask: String(ask).slice(0, 400), have: have.slice(0, 16).map(name => String(name).slice(0, 40))})}], signal: controller.signal})) text += chunk;
+        for await (const chunk of complete({messages: [{role: 'system', content: MATERIAL_CHECK_GUIDE + (readWebPage ? '\n这次发言已实际查过网页资料（搜索结果或网页正文）。请区分研究对象和要复用的素材：用户要求根据查到的文字或外观细节创作时，产品本身不是缺失素材，即使是“我们用过的”产品。若用户点名要用某张原图、附件、头像、品牌素材，网页文字仍不能代替它，按 have 判断。' : '')}, {role: 'user', content: JSON.stringify({ask: String(ask).slice(0, 400), have: have.slice(0, 16).map(name => String(name).slice(0, 40))})}], signal: controller.signal})) text += chunk;
         const found = JSON.parse(text.match(/\{[^{}]*\}/u)?.[0] ?? '{}').missing;
         missing = typeof found === 'string' ? found.trim().slice(0, 30) : '';
       } catch { why = controller.signal.aborted ? 'timeout' : 'failed'; }

@@ -57,7 +57,7 @@ import VVoiceCore
         if let options = status["models"] as? [[String: Any]] {
             modelOptions = options.compactMap { item in
                 guard let id = item["id"] as? String else { return nil }
-                return .init(id: id, title: id == "gpt-live" ? VoiceModel.gptLive.title : (item["label"] as? String ?? VoiceModel(rawValue: id)?.title ?? id), available: item["available"] as? Bool != false, nativeTransport: item["nativeTransport"] as? String)
+                return .init(id: id, title: id == "gpt-live" ? VoiceModel.gptLive.title : (item["label"] as? String ?? VoiceModel(rawValue: id)?.title ?? id), available: item["available"] as? Bool != false, nativeTransport: item["nativeTransport"] as? String, directVision: item["directVision"] as? Bool == true)
             }
             let grok = options.first { $0["id"] as? String == "grok" }
             grokVoices = (grok?["voices"] as? [[String: Any]] ?? []).compactMap { voice in
@@ -1315,6 +1315,12 @@ import VVoiceCore
         // The renderer checks its own revision; transport revisions survive renderer reloads.
         if route == "avatar", fromH5 { response["revision"] = body["revision"] }
         return response
+    }
+    func uploadReference(_ jpeg: Data, owner: String, still: Bool, attachment: Bool = false) async throws -> [String: Any] {
+        guard active, presentationID == owner, let voiceID else { throw VoiceError.connection }
+        let result = try await api.uploadReference(jpeg, voiceID: voiceID, still: still, attachment: attachment)
+        guard active, presentationID == owner, self.voiceID == voiceID else { throw CancellationError() }
+        return result
     }
     /// One page feature, `/api/page/<name>` on the bound service, for the page that owns this call (or the idle page).
     /// Bounded: a short lowercase name, a JSON body under 256 KB; the reply is limited by the API client (2 MB).

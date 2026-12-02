@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — SeedRealtime 1.0 on the personal entry (`voice-seedrealtime.20261202.1`)
+
+- SeedRealtime 1.0 (camera, live vision) is offered on the personal entry; Duplex stays the default model (`VOICE_DEFAULT_MODEL=seeduplex` unchanged). Enabled with `VOICE_SEED_REALTIME=1`; other entries are still refused the model (`visionAllowed`).
+- Seed cancels a reply whose function call is not out within about 1 s. Seed is offered creation only through `create_visual` with a prompt of 40 characters or fewer (`shortToolCalls`); the service builds the Makaron command.
+- `create_visual` `images`: Seed is told in the tool which picture to name (`v` for itself, `a1`, `a2`… for pictures on screen); the board's rules fill in only when Seed names none or only `v`. Synthetic regression: 12/12 references right.
+- Proactive speaking off; the "guess and ask" line removed. Known gap: no line before a creation call; V speaks when the result is back (about 10–15 s). Asked Volcengine about the 1-s limit.
+- Includes main up to #309 (merge of `codex/seedrealtime-vision`, PR #300).
+
 ## 2026-12-02 — A picture V makes shows on the phone sooner (`voice-image-speed.20261202.1`)
 
 - The board was told a made picture was ready only after the conversation row's receipt; a page showing the board has no such row, so 15 of 30 pictures (11/21–12/01) waited out the whole 2.5 s. The board is now told at once (#307).
@@ -36,6 +44,23 @@
 
 - A photo the checker finds is not the thing is replaced by the next search result (checked first), at most 3 times a photo and 12 a call; none right and it is taken down. Only checked photos are kept on disk (14 days, was 365), and a wrong one is remembered so the same name never picks it again; sites whose photos are often wrong rank lower.
 - When the caller says a photo is wrong, the board director swaps it (`{"op":"swap"}`, bounded to this call's photos and to the caller's own words); the page fetches the new one at once.
+## 2026-11-30 — SeedRealtime 1.0 实时看图（Candidate）
+
+- 在个人候选入口可选豆包 SeedRealtime 1.0，通话时发照片或打开相机边看边聊，由模型决定何时打断。原有 SeedDuplex 可在同一入口选择。
+- `create_visual`、多步查询续接和整数参数容错移到共用能力层：SeedDuplex、SeedRealtime、Grok 拿到同一套创作工具和多步指引（`media-cli-policy.mjs`、`session.mjs`）。
+- `create_visual` 可以带画面上的图和 V 自己的形象（`images`，按编号或名字，看板换成链接）。以前用户说「用你的形象」时，看板要求带上 `--image v`，结构化调用却没法带，作图被拒。
+- SeedRealtime：V 自己的话（结果、讲解稿、进度、道别）等来电者说完、模型说完再说；结果刚开口就被打断（1.2 秒内）补说一次，讲解稿不重讲。一轮说过话、或者紧跟着模型取消自己的回复而开出来的一轮，安静满 2 秒仍没结束（来回打断一两次后，或者模型自己取消后，都会出现这种情况），就用 `input_audio_buffer.commit` 结束它。原来那个 1.2 秒的取消后兜底，由这条规则取代。强制结束后 4 秒模型仍不回答，V 会说一次「刚才那句我没接上，你再说一遍？」，不再一直沉默到空闲挂断。`create_visual` 的 `images` 写成 JSON 文本或逗号分隔的名字，也按同一组图处理。
+- 生成失败的原因不再被 makaron-cli 的升级提示盖住。
+- 开着镜头时作品做好，画面上会出现「做好了 · 查看」，点一下回到看板。
+- SeedRealtime 作图、做视频前先说一句：12-01 晚试了三种做法（写进工具说明、调用后马上回「已开工」、另开连接说 Seed 自己写的开工语），真人实测都让对话变乱，已全部撤回。候选回到 7bcc3230：等作品做好再说话，主动说话关闭。
+- SeedRealtime「自己取消回复」查清了：回复如果约 1 秒内没把工具调用整个发出，就会被服务端取消，而且取消时什么都没说。原因是画面描述写得长、先说一句再调用，或者在 exec 里写 makaron 命令，都会超过这个时间。现在 Seed 作图、改图、用图做视频一律走 `create_visual`，要用的图写进 `images`，画面描述限 40 字以内，视频脚本仍由服务端导演模块重写（`capabilities.mjs` 的 `shortToolCalls`）。Duplex 不变。
+- 来电者指着某张图说话，模型却没带上这张图时，由服务端补上。看板现在认得「你在玩……」（画的是 V 自己）、「类似的」「上一张」（上一张做好的图），以及「第二张」这类序号。说「第二张做个视频」而模型只填了 V 的形象时，换成第二张。
+- 去掉 Seed 的「话说一半先猜、先问」提示词：它会让 V 把普通的作图请求描述一遍、不去画。
+- 候选关闭主动说话：真实画面里拿东西给 V 看、换画面，它都没有主动开口。
+
+## 2026-11-28 — 通话中拍照提问（voice-camera-question.20261128.1）
+
+- 开放参考图的通话可直接点通话栏的相机拍照，聊天框内只保留选图入口。拍照时使用输入框的问题或默认“这是什么？”提问。桌面只采集一帧视频，移动端使用系统相机。iOS App 通过绑定的当前通话上传照片。
 
 ## 2026-11-28 — 电视回复连续播放（voice-tv-reply-audio.20261128.1）
 

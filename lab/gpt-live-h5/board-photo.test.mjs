@@ -442,6 +442,12 @@ test('a server that answers 5xx is unreachable; one that refuses (403) is an ans
   assert.deepEqual(events.map(({why, settled}) => [why, settled]), [['unreachable', false], ['no-file', true], ['no-results', true]]);
 });
 
+test('looking up a catalogue number does not ask for photos',async()=>{
+  const {photoCount}=await import('./board-photo.mjs');
+  assert.equal(photoCount('请实际搜索一下官网，凯路迪欧的全国图鉴编号是多少？'),0);
+  assert.equal(photoCount('找两张盖欧卡图鉴插图'),2);
+});
+
 // (Fictional names and sites throughout.)
 const search = answers => async url => {
   if (url.startsWith('https://api.search.brave.com/')) {

@@ -6,6 +6,7 @@ struct VoiceModelOption: Identifiable {
     let title: String
     let available: Bool
     var nativeTransport: String? = nil
+    var directVision = false
     var nativeModel: VoiceModel? {
         guard ["gateway-relay","webrtc"].contains(nativeTransport ?? "") || nativeTransport == nil && VoiceModel.allCases.contains(where: { $0.rawValue == id }) else { return nil }
         return VoiceModel(rawValue: id)
