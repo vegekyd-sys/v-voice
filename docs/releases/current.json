@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-remember-device-20261201",
-  "version": "voice-remember-device.20261201.1",
-  "entryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "deviceEntryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "filesSha256": "4082c8df95ed368b68dc5a0938065477dd175c55707b32a52a4cf0783b3a71f2",
-  "registration": "voice-remember-device-20261201/release.json",
-  "previousEntryCommit": "151e5d68130926cde8a0cf2ffac7d535b3d0c6d1",
+  "release": "voice-camera-smooth-20261202",
+  "version": "voice-camera-smooth.20261202.1",
+  "entryCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
+  "deviceEntryCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
+  "filesSha256": "cde33ef4a39d13f1ab1916d21656d1abbe7ea7b378ab4acaa4e15fbb3fa1b562",
+  "registration": "voice-camera-smooth-20261202/release.json",
+  "previousEntryCommit": "ad4723d3679cdd85184d1ad1856dc9f6514e2831",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-01T02:19:17+08:00",
-  "runtimeDifference": "本人设备和本人飞书浏览器登录记住一年；访客、其他人和其他入口时长不变。"
+  "validatedAt": "2026-12-02T22:25:00+08:00",
+  "runtimeDifference": "开着相机时画面更小、让路给音频；打开镜头时显示模糊玻璃；App 首页不显示就绪；App 上 SeedRealtime 的开场白不被回声打断。iOS build 53 在内部 TestFlight。配置没变。"
 }

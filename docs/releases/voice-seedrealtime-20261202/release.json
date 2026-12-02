@@ -1,0 +1,43 @@
+{
+  "version": "voice-seedrealtime.20261202.1",
+  "verifiedAt": "2026-12-02T16:50:00+08:00",
+  "sourceCommit": "ad4723d3679cdd85184d1ad1856dc9f6514e2831",
+  "mergePRs": [
+    300
+  ],
+  "previousRunningCommit": "024e8f9c5e00d59e293254aace671482354ff03a",
+  "filesSha256": "8344658ee4098fede8f8d1508b8ae7ec41a954509295370f0a6db6bea57a17ab",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/46843705598",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "2c4918484abacb5de29f8ee75b9585c5cf7006bfab80ef7050407d79a131f3f1",
+  "configuration": [
+    "网页节点新增一个 unit drop-in，只设 VOICE_SEED_REALTIME=1，随本次空闲切换生效；默认模型仍是 seeduplex（原 drop-in 未改）。去掉该 drop-in 并空闲重启即可撤下 SeedRealtime。",
+    "主动说话和 trace 在正式环境都没开。设备节点配置不变。"
+  ],
+  "changes": [
+    "本人入口可选豆包 SeedRealtime 1.0（相机实时看图）；其他入口仍拒绝这个模型（visionAllowed）。默认模型仍是 SeedDuplex（#300）。",
+    "Seed 的工具调用约 1 秒内没发完就会被服务端取消：Seed 作图、做视频只走 create_visual，提示词 40 字以内，Makaron 命令由服务拼（shortToolCalls，#300）。",
+    "create_visual 带参考图：工具说明告诉 Seed 用 v 或画面上的图（a1、a2……）；Seed 没填或只填了 v 时由看板规则补（#300）。",
+    "合入时带上 main 到 #309 的全部内容（图片更快显示、飞书再次进入更快）。"
+  ],
+  "acceptance": [
+    "合入前候选（同一份 Seed 代码，50e60f2f）合成通话：Tianyi 的三步（你在玩 PS5 → 类似的 → 第二张做视频）3/3；两组说法 4 通 12/12 参考图正确；视频 4/4。Tianyi 本人在候选上真人通话后认可体验。",
+    "正式服务：两个节点都在 ad4723d3、filesSha256 一致，matrix complete；Gateway InvocationID 未变；运行环境 VOICE_SEED_REALTIME=1、VOICE_DEFAULT_MODEL=seeduplex。",
+    "正式入口 /api/status：defaultModel=seeduplex，models 含 seedrealtime（available）；/changelog.mjs 和 app-bundle 含 voice-seedrealtime.20261202.1。"
+  ],
+  "notVerified": [
+    "发布后没在正式入口拨打 SeedRealtime（避免自动拨号和付费作图），等 Tianyi 真人通话。",
+    "作图、做视频前 V 不先说话（约 10–15 秒后才开口），这是已知差距，已向火山询问 1 秒时限。",
+    "iOS App、电视和设备节点只做了服务同步。"
+  ]
+}

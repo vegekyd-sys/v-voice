@@ -1,0 +1,53 @@
+{
+  "version": "voice-camera-smooth.20261202.1",
+  "verifiedAt": "2026-12-02T22:25:00+08:00",
+  "sourceCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
+  "mergePRs": [
+    313,
+    312
+  ],
+  "previousRunningCommit": "ad4723d3679cdd85184d1ad1856dc9f6514e2831",
+  "filesSha256": "cde33ef4a39d13f1ab1916d21656d1abbe7ea7b378ab4acaa4e15fbb3fa1b562",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/46900382267",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "dab66f7968dd7b18fc024553b254d297a4d3a6298c0db3f67040e643cc4e8cf9",
+  "configuration": [
+    "两个节点的配置都没改；SeedRealtime 的 drop-in（VOICE_SEED_REALTIME=1）保持不变。"
+  ],
+  "changes": [
+    "开着相机时，给模型的画面是 640 px、JPEG 0.55（约 30–50 KB），每秒最多一张，按上一张上传耗时的四倍间隔（最长 6 秒）；来电方音频晚到 400 ms 以上时服务不收实时画面（frame-yield），选好的照片照收（#313）。",
+    "打开或翻转镜头时显示模糊玻璃，不再显示「正在打开相机」，网页和 App 都一样（#313）。",
+    "已绑定的 App 首页模型下面不再显示「就绪」，由服务下发的页面决定，App 不用更新（#313）。",
+    "App 上的 SeedRealtime：开场白在手机上播完前（最长 8 秒），服务给模型送静音，避免回声打断开场白（新模型特性 selfInterrupts，#313）。",
+    "iOS build 53：相机预览改为原生实时图层（cameraLayer）；通话音频排队超过 16 KB 时不上传实时画面；镜头方向由 RotationCoordinator 决定，修好了 iPhone 17 前置镜头翻转后横过来的问题（#313，包含 #312 的 build 51 内容）。"
+  ],
+  "ios": {
+    "build": 53,
+    "version": "1.0.0",
+    "sourceCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
+    "testFlight": "上传成功，Apple 处理 VALID，已加入内部测试组，internalBuildState IN_BETA_TESTING；外部测试未提交审核。",
+    "deviceInstall": "验收用的是从 b27bab7f 构建的 build 53（开发签名，USB 安装）；它和合入提交只差首页日志。TestFlight 上的 build 53 是从合入提交 3a190011 重新打包的。"
+  },
+  "acceptance": [
+    "候选（b27bab7f）+ build 53：Tianyi 本人在 iPhone 上验收了四项（不显示就绪、打开和翻转镜头时的模糊玻璃、前置镜头方向、开场白不被打断），也认可开着相机时预览流畅。",
+    "候选日志中的 App 相机通话（867270ad、efc377c2、1750f186）：没有 frame-yield，没有断线重连，App 音频上传队列为 0，峰值不超过 4800 字节。",
+    "测试：npm test 1691/1691；原生 XCTest 134（8 个只能在真机跑的跳过），0 失败；main CI 通过。",
+    "正式服务：两个节点都在 3a190011，filesSha256 一致，matrix complete；Gateway InvocationID 发布前后相同；正式入口的 /changelog.mjs 已含 voice-camera-smooth.20261202.1。"
+  ],
+  "notVerified": [
+    "发布后没在正式入口拨打（避免自动拨号和付费调用）。",
+    "TestFlight 的 build 53 还没在手机上安装回读。",
+    "作图、做视频前 V 不先说话，仍是已知差距。",
+    "Gateway 在本次发布前（22:12:29 CST）重启过一次，不是这次发布造成的；本次发布前后 InvocationID 相同。"
+  ]
+}
