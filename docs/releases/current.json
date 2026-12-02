@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-remember-device-20261201",
-  "version": "voice-remember-device.20261201.1",
-  "entryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "deviceEntryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "filesSha256": "4082c8df95ed368b68dc5a0938065477dd175c55707b32a52a4cf0783b3a71f2",
-  "registration": "voice-remember-device-20261201/release.json",
-  "previousEntryCommit": "151e5d68130926cde8a0cf2ffac7d535b3d0c6d1",
+  "release": "voice-seedrealtime-20261202",
+  "version": "voice-seedrealtime.20261202.1",
+  "entryCommit": "ad4723d3679cdd85184d1ad1856dc9f6514e2831",
+  "deviceEntryCommit": "ad4723d3679cdd85184d1ad1856dc9f6514e2831",
+  "filesSha256": "8344658ee4098fede8f8d1508b8ae7ec41a954509295370f0a6db6bea57a17ab",
+  "registration": "voice-seedrealtime-20261202/release.json",
+  "previousEntryCommit": "024e8f9c5e00d59e293254aace671482354ff03a",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-01T02:19:17+08:00",
-  "runtimeDifference": "本人设备和本人飞书浏览器登录记住一年；访客、其他人和其他入口时长不变。"
+  "validatedAt": "2026-12-02T16:50:00+08:00",
+  "runtimeDifference": "本人入口可选豆包 SeedRealtime 1.0，默认仍是 SeedDuplex；网页节点多一个 VOICE_SEED_REALTIME=1 的 drop-in。"
 }
