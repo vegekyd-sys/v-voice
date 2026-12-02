@@ -53,6 +53,14 @@ import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from 
 // How late the caller's audio may be before a live camera frame waits for it (sendImage).
 const MIC_LATE_MS = 400;
 const GREETING_QUIET_MS = 8000;
+// The caller asking V to go on with what was cut off.
+const CONTINUE_ASK = /继续|接着|断了|没说完|没讲完|往下(说|讲)|刚才(说|讲)到/u;
+// The App's uplink while V plays (call 6462905b, App diagnostics): mostly below -54 dBFS, with a few
+// frames above; the caller's own voice is ten times louder. 24 kHz PCM16 RMS.
+const PLAYBACK_GATE_RMS = 500;
+const PLAYBACK_GATE_TAIL_MS = 300;
+const PLAYBACK_GATE_HOLD_MS = 400;
+const pcmRms = pcm => { let sum = 0, n = 0; for (let i = 0; i + 1 < pcm.length; i += 2, n++) sum += pcm.readInt16LE(i) ** 2; return n ? Math.sqrt(sum / n) : 0; };
 export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用户点名要后台做的（“交给后台”“用后台”），直接用 delegate_to_v 交后台，不用再问下面三件。其余任何请求都按同一顺序问三件事，有一件答“否”就用 delegate_to_v 交后台。① 东西都在手上吗：要用的素材和工具你此刻都有——用户这句话、屏幕素材现状和常驻素材里列着的图、你自己的查询工具（记忆、联网、日历、讲解找图）；没有能办这件事的直接工具，也算不在手上。用户点名的照片、文件、以前的作品、品牌资料不在这些里面，就是不在手上。② 一口气能做完吗：一两步、中间不用看结果再做判断、半分钟左右有结果；要规划、要先出方案、反复试、比较取舍的不算（行程规划、调研报告、对比分析）。③ 只影响这通电话吗：结果只是说给用户听、放到屏幕上；要发出去、写进去、改掉别处的东西（消息、日程、提醒、文档、下单）不算。三件都是“是”就自己做，不交后台：查一件事再讲给用户听（新闻、比分、阵容名单、攻略和小提示）、讲一件事、找图、聊天、出图、做一条短视频都属于这种；用户说不用后台、直接告诉我，就自己答。一句话里有两件事就各问各的：能自己做的自己做，要交后台的那一半照样交，不能丢。前台可以快，但不能“差不多”：缺一样东西时不凭文字硬做、不拿别的顶替、不猜；工具回复查不了、没权限、没有这张图时，交后台接着办，不是说一句“查不了”就停。用户没说清要办什么（“帮我安排一下”）先问一句，不派任务。';
 // A lookup the voice model's own tool cannot make (no permission, not set up) is not the end of the
 // request: the backend has its own access. Said with the refusal itself, where the model reads it.
@@ -361,7 +369,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const localTools=TOOLS.filter(t=>(calendar||larkForActor||t.name!=='feishu_calendar')&&(larkRead||larkForActor||t.name!=='lark_read'));
   // Everyone with a screen, where the board is open to everyone (`lesson.audience`); otherwise the owner's own calls.
   // Resolves when V is not speaking (nothing being generated or played), or after `maxMs`.
-  const quiet=async(s,maxMs)=>{const until=Date.now()+maxMs,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));await pause(150);while(current(s)&&(s.responseActive||s.playing)&&Date.now()<until)await pause(100);};
+  // V is still heard: a reply being made, or audio the phone has not finished. The phone's own "speaking"
+  // counts while what was sent to it can still be playing (call 6462905b: the App reported speaking for
+  // 8 s after a 2.6 s line, and the lesson waited out the whole 8 s in silence).
+  const audible=s=>{if(s.responseActive)return true;if(!s.playing)return false;const left=s.playback?.snapshot()?.remainingMs;return left===undefined?Date.now()-(s.playbackStateAt??0)<1500:left>0||Date.now()-(s.playbackStateAt??0)<1500;};
+  const quiet=async(s,maxMs)=>{const until=Date.now()+maxMs,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));await pause(150);while(current(s)&&audible(s)&&Date.now()<until)await pause(100);};
   // Someone speaks while the phone still plays what V reads out (playback-position.mjs: upstream made it
   // two to three times faster than it plays, and believes V has finished). The page softens playback
   // instead of stopping it (iOS still holds it). An answer replaces the speech (response-replaced); when
@@ -1018,6 +1030,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // says the script word for word (the same hand-over a backend result uses).
         if(call.name==='explain_on_board'){
           if(!lesson?.available)throw Error('讲解画面尚未就绪');
+          // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
+          // topic alone (call 6462905b: a second, different story with invented lore, after 11 s of silence).
+          const rest=CONTINUE_ASK.test(s.latestUserTurn?.text??'')?ownerBridge.takeCutLine?.():null;
+          if(rest){ownerBridge.beginBackgroundTool(call.callId,call.args.topic);lessonHandled=true;ownerBridge.completeBackgroundTool(call.callId,{result:rest},{spokenText:rest,displayedFullResult:true});audit({type:'lesson.resumed',voiceSessionId:s.id,callId:call.callId,chars:Array.from(rest).length});result={lessonDelivered:true,resumed:true};}
+          else{
           // The voice model sometimes asks twice for one request (call c2c47e58:
           // the second lesson replaced the first while V was reading it).
           if(s.lessonFor&&s.lessonFor===(s.latestUserTurn??s)){audit({type:'lesson.duplicate',voiceSessionId:s.id,callId:call.callId});result=s.lessonFailedFor===s.lessonFor?{lessonUnavailable:true,instruction:'讲稿这次没有准备好。请你现在自己直接把这个问题讲清楚，不要再调用本工具，也不要提讲稿或画面。'}:{alreadyExplaining:true,instruction:'这段讲解已经在准备或正在讲。不要再调用，也不要自己再讲一遍。'};}
@@ -1065,6 +1082,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             }
             result={lessonDelivered:Boolean(script)};
             }
+          }
           }
         }
         if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board'].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
@@ -1163,7 +1181,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool});
     const request={providerConfig:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
-      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。':'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
+      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。':'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:text=>playbackEchoGuard&&s.surface==='phone'&&s.playing===true&&playbackEchoLike(text,s.playbackText.text),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
@@ -1282,6 +1300,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.lastMicAt = Date.now();
       if (s.greetingQuiet && s.lastMicAt >= s.greetingQuiet.until) s.greetingQuiet = null;
       if (s.greetingQuiet) { s.bridge.sendAudio(Buffer.alloc(pcm.length)); return; }
+      // While V's voice plays on the App, what is left after the phone's echo canceller (a rustle, a
+      // residue of V) is below a voice: the model hears silence there instead of canceling V for it.
+      // (A voice opens the gate for a moment, so the quiet frames inside a word still go through.)
+      if (s.nativeRuntime && traitsOf(s).selfInterrupts && (s.playing || Date.now() - (s.playbackStateAt ?? 0) < PLAYBACK_GATE_TAIL_MS)) {
+        if (pcmRms(pcm) >= PLAYBACK_GATE_RMS) s.gateOpenUntil = Date.now() + PLAYBACK_GATE_HOLD_MS;
+        else if (Date.now() >= (s.gateOpenUntil ?? 0)) { s.bridge.sendAudio(Buffer.alloc(pcm.length)); return; }
+      }
       if (s.speakerRouting) {
         if (!speakerRouting.has(s.id)) throw Error('说话人识别已中断，请结束后重拨');
         speakerRouting.audio(s.id, Buffer.from(pcm));
@@ -1308,7 +1333,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const device=s.surface==='speaker'&&typeof e.deviceId==='string'?e.deviceId:null,confirmed=Boolean(device&&e.confirmed===true);
         s.bridge.handleBargeIn({confirmed});audit({type:'client.barge-in',voiceSessionId:s.id,...(device?{deviceId:device,confirmed}:{})});}
       else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}s.lookup.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
-      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){s.playing=e.speaking;if(s.greetingQuiet){if(e.speaking)s.greetingQuiet.heard=true;else if(s.greetingQuiet.heard)s.greetingQuiet=null;}if(!e.speaking){s.playback.drained();if(s.floor?.state==='dropped')s.floor=null;}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
+      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){if(s.playing!==e.speaking)s.playbackStateAt=Date.now();s.playing=e.speaking;s.bridge?.playbackState?.(e.speaking);if(s.greetingQuiet){if(e.speaking)s.greetingQuiet.heard=true;else if(s.greetingQuiet.heard)s.greetingQuiet=null;}if(!e.speaking){s.playback.drained();if(s.floor?.state==='dropped')s.floor=null;}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){
         const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);
@@ -1427,6 +1452,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const late=Date.now()-(s.lastMicAt??0);
       if(!options?.still&&s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000){
         if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
+        // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
+        s.bridge?.holdFrame?.(jpeg);
         return false;
       }
       return s.bridge?.sendImage(jpeg,options)===true;
