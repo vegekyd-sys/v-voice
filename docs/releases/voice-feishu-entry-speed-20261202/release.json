@@ -1,0 +1,38 @@
+{
+  "version": "voice-feishu-entry-speed.20261202.1",
+  "verifiedAt": "2026-12-02T01:30:00+08:00",
+  "sourceCommit": "524cf6a0b608b9e213e4d07611c53e0692ca31a8",
+  "mergePRs": [
+    306
+  ],
+  "previousRunningCommit": "ef406fdde659b911bf76225841b76a63e2cc24fe",
+  "filesSha256": "572a79c3e5134789c03592f891daaf7c5497f3ba977eb618bb87742443587581",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/46701861008",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "039ae2d60f7cbb0c2dd2b969c714f57d8731015267c176853bcde0797cb7af55",
+  "changes": [
+    "飞书里重新打开电话页时，若这个浏览器已为本会话登录过，直接用已记住的身份进入；飞书身份在后台再确认，变了或被拒才重新载入（#306）。",
+    "会话准入成功后 3 分钟内复用，不再每次进入都向 Gateway 逐项确认；被拒不复用（#306）。",
+    "入口计时上报增加页面加载分段（跳转、DNS、连接、TLS、等待、下载），用于定位首次打开约 11.6 秒的停顿（#306）。"
+  ],
+  "acceptance": [
+    "两节点 release-fleet 发布完成（web、devices 均 524cf6a0、ready、未持有准入）。Gateway 01:14:58 由 Monitor 的计划重启启动，01:22 发布未重启它。",
+    "正式入口 HTTPS 资产（app-bundle、ui-bundle、changelog、styles、entry-startup、feishu-client-login）与产物逐文件 hash 一致；entry-bootstrap 内联进页面，线上页面含新分段计时代码；首页日志含 voice-feishu-entry-speed.20261202.1。",
+    "发布后生产语音进程无 error、无 401。",
+    "发布前 Tianyi 在 Mac 与 iPhone 飞书验收了非内嵌入口（候选阶段）；PR 合并后全量 1655 项测试通过。"
+  ],
+  "notVerified": [
+    "发布后真实飞书里的「已记住身份」二次进入耗时，以及后台确认变更时的重载：待 Tianyi 下次进入后看 voice.entry-timing（outcome remembered）。",
+    "GPT Live 未在本次发布中拨打；只确认了日志无 401。"
+  ]
+}

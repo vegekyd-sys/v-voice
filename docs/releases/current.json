@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-remember-device-20261201",
-  "version": "voice-remember-device.20261201.1",
-  "entryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "deviceEntryCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
-  "filesSha256": "4082c8df95ed368b68dc5a0938065477dd175c55707b32a52a4cf0783b3a71f2",
-  "registration": "voice-remember-device-20261201/release.json",
-  "previousEntryCommit": "151e5d68130926cde8a0cf2ffac7d535b3d0c6d1",
+  "release": "voice-feishu-entry-speed-20261202",
+  "version": "voice-feishu-entry-speed.20261202.1",
+  "entryCommit": "524cf6a0b608b9e213e4d07611c53e0692ca31a8",
+  "deviceEntryCommit": "524cf6a0b608b9e213e4d07611c53e0692ca31a8",
+  "filesSha256": "572a79c3e5134789c03592f891daaf7c5497f3ba977eb618bb87742443587581",
+  "registration": "voice-feishu-entry-speed-20261202/release.json",
+  "previousEntryCommit": "ef406fdde659b911bf76225841b76a63e2cc24fe",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-01T02:19:17+08:00",
-  "runtimeDifference": "本人设备和本人飞书浏览器登录记住一年；访客、其他人和其他入口时长不变。"
+  "validatedAt": "2026-12-02T01:30:00+08:00",
+  "runtimeDifference": "飞书里再次打开电话页直接用已记住的身份，会话准入 3 分钟内复用；入口计时多了页面加载分段。"
 }

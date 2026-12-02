@@ -1,0 +1,37 @@
+{
+  "version": "voice-feishu-mac-window.20261201.1",
+  "verifiedAt": "2026-12-01T22:40:34+08:00",
+  "sourceCommit": "ef406fdde659b911bf76225841b76a63e2cc24fe",
+  "mergePRs": [
+    304
+  ],
+  "previousRunningCommit": "31e017f0e5737ff0dd0b4156b37cd35179ce6c9c",
+  "filesSha256": "d610cbe36d7a5fc22aead64dec1c2b7d26f1f1a3167b4d29b3d02a8c1813bdf8",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/46667719979",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "7d3cdca83b2ee8cfe79a29f6873e772abb3aa84964a22354fe6e51a9261034a2",
+  "changes": [
+    "电脑飞书会话顶部「打给 V」标签（UA 无 WebApp）里不再加载 JSSDK，失败步骤记为 desktop-tab（原 sdk-missing）（#304）。",
+    "该标签里点拨号且未获麦克风授权时，用 web_url AppLink（mode=window）在飞书独立窗口打开本会话电话页（#304）。",
+    "桌面飞书里麦克风被拒时文案说明是飞书拒绝，不再提示“请允许麦克风访问”；手机、浏览器和飞书网页窗口不变（#304）。"
+  ],
+  "acceptance": [
+    "两节点 release-fleet 发布完成（web、devices 均 ef406fdd、ready、未持有准入），Gateway 进程身份发布前后一致，未重启。",
+    "正式入口 HTTPS 资产（app-bundle、ui-bundle、changelog、styles、feishu-desktop、feishu-client-login）与产物逐文件 hash 一致；首页日志含 voice-feishu-mac-window.20261201.1。",
+    "发布前根因实测（Mac 飞书 8.9.7，本人账号）：私信「打给 V」标签 UA 无 WebApp，sdk-missing 与不弹框的 NotAllowedError 均复现；同一正式域名在飞书独立窗口（web_url mode=window）里拨号直接接通；网页容器里 window.open(AppLink) 会弹出新的飞书窗口。"
+  ],
+  "notVerified": [
+    "发布后在真实「打给 V」会话标签里点拨号 → 弹出独立窗口 → 接通：发布时 Mac 屏幕不可操作，待 Tianyi 在场时验收。",
+    "外部租户（车脉）账号在独立窗口里的卡片确认与接通；Windows 飞书桌面端。"
+  ]
+}
