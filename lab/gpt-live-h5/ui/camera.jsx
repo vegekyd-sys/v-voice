@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {frameJpeg} from '../camera-photo.mjs';
+import {frameJpeg, liveFrameJpeg, nextLiveFrameDelay} from '../camera-photo.mjs';
 
 function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
@@ -7,7 +7,7 @@ function FlipIcon() {
 
 export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
-  const lastFrameRequest = useRef(0);
+  const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
   close.current = onClose;
   const [lens,setLens] = useState({facing:'environment',deviceId:''});
@@ -17,6 +17,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
 
   useEffect(() => {
     const cameraID = crypto.randomUUID();
+    currentCamera.current = cameraID;
     let closed = false, stream, timer, stopDrawing;
     setReady(false); setDelivered(false); setError(''); latest.current = null;
     async function refresh() {
@@ -29,7 +30,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
           setPreview('data:image/jpeg;base64,' + jpeg);
           setReady(true);
         }
-        timer = setTimeout(refresh,500);
+        // Under the App's live layer this picture is only what is shared and shown at the edges.
+        timer = setTimeout(refresh,nativePreview.layer ? 1000 : 500);
       } catch { if (!closed) { setReady(false); setError('相机画面已中断'); setDelivered(false); } }
     }
     async function open() {
@@ -105,30 +107,65 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     };
   }, [owner,nativePreview,lens]);
 
+  // The App's live layer (cameraLayer): where the camera is on the page, with its buttons cut out, every
+  // frame it changes; hidden while anything else on the page lies over the camera.
+  const section = useRef(null);
+  useEffect(() => {
+    if (!nativePreview?.layer || !ready) return;
+    const cameraID = currentCamera.current;
+    let stopped = false, frameId, last = '', failures = 0;
+    const tick = () => {
+      if (stopped) return;
+      const el = section.current, box = el?.getBoundingClientRect();
+      if (el && box) {
+        const round = n => Math.round(n * 2) / 2;
+        const inside = (x,y) => { const top = document.elementFromPoint(x,y); return !top || el.contains(top); };
+        const visible = !document.hidden && box.width > 2 && box.height > 2 &&
+          [[0.5,0.5],[0.15,0.15],[0.85,0.15],[0.15,0.85],[0.85,0.85]].every(([fx,fy]) => inside(box.left + box.width*fx, box.top + box.height*fy));
+        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-actions button')].slice(0,8).map(item => {
+          const r = item.getBoundingClientRect(), radius = parseFloat(getComputedStyle(item).borderTopLeftRadius) || 0;
+          return [round(r.left),round(r.top),round(r.width),round(r.height),Math.min(radius,r.height/2)];
+        });
+        const layout = {rect:[round(box.left),round(box.top),round(box.width),round(box.height)],radius:parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0,holes,visible};
+        const key = JSON.stringify(layout);
+        if (key !== last) {
+          last = key;
+          nativePreview.layout(owner,cameraID,layout).then(() => { failures = 0; }, () => { last = ''; if (++failures > 5) stopped = true; });
+        }
+      }
+      frameId = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => { stopped = true; cancelAnimationFrame(frameId); };
+  }, [ready,owner,nativePreview,lens]);
   const frame = () => nativePreview ? latest.current : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight);
+  // What is shared with the model is a small frame (liveFrameJpeg), paced by how the uplink copes
+  // (nextLiveFrameDelay); the shutter still takes a full photo.
+  const liveFrame = () => nativePreview ? (latest.current && liveFrameJpeg(latest.current)) : liveFrameJpeg(video.current);
   useEffect(() => {
     if (!onFrame || !ready) return;
-    let stopped = false, timer, missed = false;
+    let stopped = false, timer, failures = 0;
     const capture = new AbortController();
     const send = async () => {
+      const started = performance.now();
       try {
-        const jpeg = await frame();
+        const jpeg = await liveFrame();
         if (stopped) return;
         lastFrameRequest.current = performance.now();
         if (!jpeg) throw Error();
         const accepted = await onFrame(jpeg,owner,{signal:capture.signal});
         if (stopped) return;
-        // Switching lenses may coincide with the last frame from the former
-        // lens or a board photo. Give the next video slot one chance.
-        if (!accepted && missed) throw Error();
-        missed = !accepted;
+        failures = 0;
         if (accepted) setDelivered(true);
-        if (!stopped) timer = setTimeout(send,500);
+        timer = setTimeout(send,nextLiveFrameDelay({tookMs:performance.now() - started,accepted}));
       } catch {
-        if (!stopped) { setDelivered(false); setError('画面发送中断，请重试'); }
+        if (stopped) return;
+        // A lens switch or a busy moment can lose one frame; only a run of failures is reported.
+        if (++failures >= 3) { setDelivered(false); setError('画面发送中断，请重试'); }
+        else timer = setTimeout(send,3000);
       }
     };
-    timer = setTimeout(send,Math.max(0,550 - (performance.now() - lastFrameRequest.current)));
+    timer = setTimeout(send,Math.max(0,1050 - (performance.now() - lastFrameRequest.current)));
     return () => { stopped = true; capture.abort(); clearTimeout(timer); };
   }, [ready,owner,onFrame,lens]);
   async function capture() {
@@ -145,7 +182,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     setReady(false);
     setLens({facing:lens.facing === 'user' ? 'environment' : 'user',deviceId:nativePreview ? '' : nextDevice.current || ''});
   }
-  return <section className="photo-camera" aria-label="相机取景" data-sharing={delivered} data-mirrored={mirrored}>
+  // While a lens opens (or the other one takes over) the last picture, if any, stays under frosted glass.
+  return <section ref={section} className="photo-camera" aria-label="相机取景" aria-busy={!ready && !error} data-ready={ready} data-sharing={delivered} data-mirrored={mirrored}>
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <><video ref={video} muted playsInline aria-hidden="true"/><canvas ref={canvas} role="img" aria-label="相机预览"/></>}
     <div className="camera-top">
       {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
@@ -153,7 +191,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
       </button> : <button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
-    {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <p className="camera-message" role="status">正在打开相机…</p>}
+    {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍照并提问" title="拍照并提问"><span/></button>
     </div>}

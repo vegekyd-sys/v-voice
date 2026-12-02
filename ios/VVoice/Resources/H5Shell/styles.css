@@ -2389,6 +2389,17 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .photo-camera video { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
 .photo-camera canvas,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
 .photo-camera[data-mirrored="true"] :is(canvas,img) { transform:scaleX(-1); }
+/* Opening or switching a lens: frosted glass over the last picture (or over nothing yet), no words. */
+.photo-camera :is(canvas,img) { transition:filter .4s ease,transform .4s ease; }
+.photo-camera[data-ready="false"] :is(canvas,img) { filter:blur(22px) saturate(1.15) brightness(1.05); transform:scale(1.12); }
+.photo-camera[data-ready="false"][data-mirrored="true"] :is(canvas,img) { transform:scale(-1.12,1.12); }
+.photo-camera::before { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:0; transition:opacity .4s ease;
+  background:linear-gradient(110deg,transparent 32%,rgba(255,255,255,.34) 50%,transparent 68%) 0 0/260% 100% no-repeat,
+    radial-gradient(60% 45% at 28% 30%,rgba(222,205,236,.55),transparent 70%),radial-gradient(55% 50% at 75% 72%,rgba(246,226,236,.5),transparent 72%),
+    linear-gradient(160deg,rgba(255,251,255,.4),rgba(233,224,242,.3)); }
+.photo-camera[data-ready="false"]::before { opacity:1; animation:camera-glass 2.4s ease-in-out infinite; }
+@keyframes camera-glass { from { background-position:130% 0,0 0,0 0,0 0; } to { background-position:-30% 0,0 0,0 0,0 0; } }
+@media (prefers-reduced-motion: reduce) { .photo-camera::before { animation:none; } .photo-camera :is(canvas,img) { transition:none; } }
 .camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
 .camera-top { top:14px; }
 .camera-actions { bottom:18px; justify-content:center; }

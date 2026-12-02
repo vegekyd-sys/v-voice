@@ -38,7 +38,7 @@ button:focus-visible, input:focus-visible, a:focus-visible, [role="button"]:focu
   outline: 3px solid #a28eb7;
   outline-offset: 4px;
 }
-button svg, .status svg, .entry-notice-icon svg, .task-icon svg {
+button svg, .reference-picker svg, .status svg, .entry-notice-icon svg, .task-icon svg {
   width: 22px;
   height: 22px;
   stroke: currentColor;
@@ -99,6 +99,7 @@ p, h1, h2, h3 { margin: 0; }
 }
 
 /* ---------- avatar: one circle, state in the light behind it ---------- */
+.avatar[hidden] { display: none; }
 .avatar {
   position: relative;
   flex: 0 0 auto;
@@ -357,6 +358,10 @@ p, h1, h2, h3 { margin: 0; }
   display: flex;
   flex-direction: column;
 }
+.conversation-photos { display:flex; flex:none; gap:8px; overflow-x:auto; padding:4px 64px 6px 10px; }
+.conversation-photos:empty { display:none; }
+.conversation-photos .board-thumb { flex:0 0 auto; width:78px; height:68px; border-radius:10px; overflow:hidden; }
+.conversation-photos img { display:block; width:100%; height:100%; object-fit:contain; }
 .conversation-toggle {
   position: absolute;
   top: 0;
@@ -445,6 +450,12 @@ p, h1, h2, h3 { margin: 0; }
 .turns.now .turn.assistant .turn-text { font-size: 17.5px; line-height: 1.72; }
 .turn[data-listen-only="true"] .turn-text { opacity: .6; }
 .turn[data-listen-only="true"] .turn-who { color: #9a93a3; font-weight: 500; }
+/* A line V only listened to steps back smoothly when it is marked. */
+.turn.user .turn-text, .turn.user .turn-who { transition: opacity .5s ease, color .5s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .turn.user .turn-text, .turn.user .turn-who { transition: none; }
+}
+
 .turn-text p { margin: 0 0 10px; }
 .turn-text > :last-child { margin-bottom: 0; }
 .turn-text h1 { font-size: 22px; margin: 0 0 10px; }
@@ -537,7 +548,7 @@ body[data-reading="true"] .content-card { opacity: 0; }
   backdrop-filter: blur(12px) saturate(145%);
   -webkit-backdrop-filter: blur(12px) saturate(145%);
 }
-.pill button {
+.pill button, .pill .reference-picker {
   width: 46px;
   height: 46px;
   border-radius: 50%;
@@ -1080,15 +1091,18 @@ body[data-reading="true"] .changelog-trigger { visibility: hidden; pointer-event
 
 .conversation-name { font-size: 13px; color: var(--muted, #727881); max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.ios-binding-trigger{position:fixed;z-index:5;top:max(16px,env(safe-area-inset-top));right:max(24px,env(safe-area-inset-right));min-height:44px;border:0;background:transparent;padding:0 4px;color:#8e809d;font-size:12px;cursor:pointer}
-.ios-binding-trigger:hover{color:#4e365f}
+/* Settings sits opposite the changelog and is as quiet as it is. */
+.settings-trigger{position:fixed;z-index:5;top:max(16px,env(safe-area-inset-top));right:max(24px,env(safe-area-inset-right));min-height:44px;display:inline-flex;align-items:center;gap:7px;border:0;background:transparent;padding:0 4px;color:#8e809d;font-size:12px;cursor:pointer;transition:color .18s}
+.settings-trigger svg{width:15px;height:15px}
+.settings-trigger:hover{color:#4e365f}
+body[data-reading="true"] .settings-trigger{visibility:hidden;pointer-events:none}
 .binding-choice{padding:20px 0;border-top:1px solid rgba(125,99,146,.12)}
 .binding-choice h3{font-size:15px;font-weight:500;margin:0 0 8px}
 .binding-choice .session-primary{display:inline-block;text-decoration:none;margin-top:12px}
 .binding-download{color:#735782;font-size:14px;text-underline-offset:4px}
 .binding-fallback,.binding-devices{margin-top:12px;color:#8e809d;font-size:12px}
 .binding-fallback summary,.binding-devices summary{cursor:pointer}
-@media(max-width:700px){.ios-binding-trigger{top:max(8px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right))}}
+@media(max-width:700px){.settings-trigger{top:max(8px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right))}}
 .session-dialog{width:min(640px,calc(100vw - 28px));max-height:88dvh;padding:0;border:1px solid #e6e1eb;border-radius:24px;color:#302a37;background:#fbfafc;box-shadow:0 24px 100px #26173530}.session-dialog::backdrop{background:#21172e66;backdrop-filter:blur(6px)}.session-dialog>header{display:flex;align-items:center;justify-content:space-between;padding:24px 26px 18px;border-bottom:1px solid #e9e4ed}.session-dialog h2{font-size:22px;margin:5px 0 0}.session-eyebrow{font-size:11px;letter-spacing:.1em;color:#867b93}.session-dialog button{cursor:pointer;font:inherit}.session-dialog>header button{border:0;border-radius:50%;width:32px;height:32px;background:#eeebf1;font-size:22px}.session-dialog-body{padding:20px 26px 28px;line-height:1.7;font-size:14px}.session-muted{color:#837a8e;font-size:12px}.binding-steps{padding-left:22px;margin:24px 0}.binding-steps li{margin:12px 0}.session-primary{border:0;background:#6b4b91;color:white;padding:12px 18px;border-radius:12px}.session-primary:disabled{opacity:.55}.binding-link{display:grid;gap:10px;margin-top:16px}.binding-link textarea{width:100%;box-sizing:border-box;min-height:76px;border:1px solid #ded6e6;border-radius:10px;padding:10px;font-size:12px;resize:none}.binding-link button,.binding-devices button{border:1px solid #ddd4e7;border-radius:9px;padding:8px 12px;background:white;color:#684c85}.binding-devices{margin-top:28px;border-top:1px solid #e6e0eb}.binding-devices>div{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0;font-size:12px}.session-error{color:#a34040;background:#fff0f0;padding:12px;border-radius:10px}.call-report-summary{background:#f0eaf6;border-radius:16px;padding:18px 20px;margin:22px 0}.call-report-summary h3{font-size:13px;margin:0;color:#6c5286}.call-report-summary p{white-space:pre-wrap;margin-bottom:0}.report-transcript-heading{font-size:13px;color:#83758f;margin-top:28px}.report-transcript{display:flex;flex-direction:column;gap:18px}.report-transcript article{max-width:90%;align-self:flex-start}.report-transcript article>span{font-size:11px;color:#958a9e;padding:0 4px}.report-transcript article>p{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:16px 16px 16px 4px;background:#eeebf1;padding:13px 17px;line-height:1.8}.report-transcript article[data-role=user]{align-self:flex-end}.report-transcript article[data-role=user]>span{display:block;text-align:right}.report-transcript article[data-role=user]>p{background:#41374d;color:#fff;border-radius:16px 16px 4px 16px}
 
 /* iPhone handoff: the conversation is the thing being carried across. */
@@ -1152,7 +1166,6 @@ button.access-summary{cursor:pointer;border-radius:12px}button.access-summary:ho
 .access-summary>span{display:flex;align-items:center;gap:6px;justify-content:center;color:#93849d;font-size:11px}
 .access-summary svg{width:13px;height:13px;flex:none;stroke:currentColor;stroke-width:1.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .identity-connect{border:0;background:none;cursor:pointer;padding:6px 12px;font:inherit;font-size:11px;color:#8e759d}
-.ios-binding-trigger:disabled{opacity:.4;cursor:default}
 .access-dialog{width:min(430px,calc(100vw - 32px));border-radius:28px;background:#fcfafd}
 .access-dialog>header{padding:28px 28px 12px;border:0}.access-dialog h2{font-size:25px;font-weight:600;letter-spacing:-.5px}.access-dialog .session-dialog-body{padding:12px 28px 20px}
 .access-identity{display:flex;align-items:center;gap:14px;margin:8px 0 14px}.access-monogram{display:grid;place-items:center;width:48px;height:48px;flex:none;background:#eee5f3;border-radius:17px;color:#80628f;font-size:21px}
@@ -1169,13 +1182,37 @@ button.access-summary{cursor:pointer;border-radius:12px}button.access-summary:ho
 .dial.confirmation-dial:disabled{opacity:.72;box-shadow:0 8px 22px #d7497026}
 @media(max-height:700px){.identity-confirmation{margin-top:10px}.identity-confirmation h2{font-size:14px}.confirmation-actions{margin-top:3px}}
 
+/* Settings: the account card's shape. The header stays; a long list of voices scrolls under it. */
+.settings-dialog[open]{display:flex;flex-direction:column;overflow:hidden;max-height:calc(100dvh - 32px)}
+.settings-dialog>header{flex:none}
+.settings-dialog .session-dialog-body{overflow-y:auto;overscroll-behavior:contain;padding-top:6px}
+.settings-section+.settings-section{margin-top:26px}
+.settings-section h3{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 10px;font-size:13px;font-weight:600;color:#6c5286}
+.settings-section h3 small{font-size:11px;font-weight:400;color:#a08eaa}
+.voice-options{display:grid;gap:2px;padding:5px;border:1px solid #e9e2ed;border-radius:18px;background:#fff}
+.voice-option{display:flex;align-items:center;gap:12px;width:100%;min-height:46px;padding:6px 12px;border:0;border-radius:13px;background:none;color:#5f4d6b;text-align:left}
+.voice-option[aria-checked="true"]{background:#f1eaf7;color:#4e365f}
+/* (Hover only where there is a pointer: on a phone it would stay on the row last touched.) */
+@media(hover:hover){.voice-option:hover:not(:disabled):not([aria-checked="true"]){background:#f7f3fa}}
+.voice-option-mark{display:grid;place-items:center;flex:none;width:18px;height:18px;border:1.5px solid #cdbfd6;border-radius:50%}
+.voice-option[aria-checked="true"] .voice-option-mark{border-color:#7d5b93}
+.voice-option[aria-checked="true"] .voice-option-mark::after{content:"";width:8px;height:8px;border-radius:50%;background:#7d5b93}
+.voice-option-copy{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;min-width:0}
+.voice-option strong{font-size:14px;font-weight:500}
+.voice-option small{font-size:12px;color:#a08eaa}
+.voice-option:disabled{opacity:.55;cursor:default}
+.settings-note{margin:10px 2px 0;font-size:12px;line-height:1.7;color:#91829a}
+.settings-single{margin-top:0}
+.settings-dialog .access-option:disabled{opacity:.5;cursor:default}
+
 /* TV: the shared page stays mounted behind a small, transparent companion. */
 html[data-tv="true"]{--voice-height:100dvh;--island-ink:#111014;--island-lilac:#d6c2ed;--island-rose:#c96385}
 html[data-tv="true"] #app{transition:opacity .16s ease}
 html[data-tv-transition="true"] #app{opacity:0}
-html[data-tv="true"] .ios-binding-trigger{display:none}
+html[data-tv="true"] .settings-trigger{display:none}
 html[data-tv="true"][data-tv-layout="full"] .call-page:is([data-call="connected"],[data-call="ending"]){padding-top:64px}
-.tv-return{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:6px;border:0;background:#ebe6efb3;color:#796c87;border-radius:24px;padding:9px 16px;font:inherit;font-size:13px;cursor:pointer}
+.tv-return{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:6px;border:0;border-radius:22px;padding:8px 18px;background:#f4eef6;color:#584660;font:inherit;font-size:18px;cursor:pointer}
+html[data-tv-layout="full"] .chat-panel .turns .turn-text{font-size:21px}
 .tv-return svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none}
 html[data-tv="true"] :is(button,a[href],input,select,textarea,[tabindex]):focus-visible{outline:2px solid #b9cddd;outline-offset:4px}
 :root[data-tv="true"] #readerBack,:root[data-tv="true"] #readerDownload{border-radius:14px}
@@ -1211,7 +1248,9 @@ html[data-tv="true"] .tv-compact:focus-visible{outline:0}
 .tv-dock-status.is-error{font-size:11px;color:#e4d6d9}
 .tv-dock-actions{position:absolute;right:112px;top:184px;transform:translateX(50%);display:flex;gap:14px;padding:5px;border:1px solid #d9edf522;border-radius:28px;background:#16233299;box-shadow:0 8px 20px #0003,inset 0 1px #fff08;backdrop-filter:blur(20px);animation:tv-controls-arrive .28s .18s ease-out both}
 .tv-avatar-dock .tv-round{display:flex;align-items:center;justify-content:center;width:38px;height:38px;padding:10px;border-radius:50%;background:#ffffff0b;color:#e6eef6;transition:background .18s,transform .18s}
-html[data-tv="true"] .tv-avatar-dock .tv-round:focus-visible{outline:1px solid #dceaf2;outline-offset:3px}
+/* The native overlay owns the D-pad, so its initial programmatic focus
+   need not match Chromium's keyboard-only :focus-visible heuristic. */
+html[data-tv="true"] .tv-avatar-dock .tv-round:is(:focus,[data-remote-focus]){outline:2px solid #edf6ff;outline-offset:2px;box-shadow:0 0 0 2px #162332}
 .tv-avatar-dock .tv-round:active{transform:scale(.94)}
 .tv-avatar-dock .tv-end{background:#c94862;color:#fff;box-shadow:inset 0 1px #ffffff20}
 .tv-text-action{height:36px;padding:0 18px;border-radius:22px!important;background:transparent;color:#e6eef6;font-size:12px!important;white-space:nowrap}
@@ -1761,18 +1800,37 @@ html[data-tv-overlay="true"]:not([data-tv-layout="full"]) #app {background:trans
 
 /* a sketch: plain shapes, each drawn when V gets to it */
 .board-draw { display: block; width: 100%; max-height: 62vh; overflow: visible; }
-.board-draw-piece :is(rect, circle, polygon, path) { fill: #fffdfb; stroke: #4a3d57; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.board-draw-piece :is(rect, circle, ellipse, polygon, path) { fill: #fffdfb; stroke: #4a3d57; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .board-draw-piece .board-draw-line { fill: none; }
-.board-draw-piece[data-tone="butter"] :is(rect, circle, polygon) { fill: var(--butter); }
-.board-draw-piece[data-tone="peach"] :is(rect, circle, polygon) { fill: var(--peach); }
-.board-draw-piece[data-tone="sky"] :is(rect, circle, polygon) { fill: var(--sky); }
-.board-draw-piece[data-tone="lilac"] :is(rect, circle, polygon) { fill: var(--lilac); }
-.board-draw-piece[data-tone="blush"] :is(rect, circle, polygon) { fill: var(--blush); }
+.board-draw-piece[data-tone="butter"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--butter); }
+.board-draw-piece[data-tone="peach"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--peach); }
+.board-draw-piece[data-tone="sky"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--sky); }
+.board-draw-piece[data-tone="lilac"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--lilac); }
+.board-draw-piece[data-tone="blush"] :is(rect, circle:not(.board-draw-dot), ellipse, polygon, path:not(.board-draw-line)) { fill: var(--blush); }
 .board-draw-piece[data-tone] .board-draw-line { stroke: var(--pen); }
+/* curves, arcs and graphs (drawn on by the page as V gets to them); a graph's colours stay apart */
+.board-draw-piece[data-dash] :is(rect, circle, ellipse, polygon, path) { stroke-dasharray: 5 4; fill: none; }
+.board-draw-piece[data-k="plot"] .board-draw-line { stroke-width: 2.6; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="sky"] .board-draw-line { stroke: #3d78c9; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="peach"] .board-draw-line { stroke: #e06a3a; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="lilac"] .board-draw-line { stroke: #8a5fc8; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="butter"] .board-draw-line { stroke: #c99a00; }
+.board-draw-piece:is([data-k="plot"], [data-k="curve"], [data-k="arc"])[data-tone="blush"] .board-draw-line { stroke: var(--accent); }
+.board-draw-piece .board-draw-dot { fill: currentColor; stroke: #fbf8fd; stroke-width: 1; color: #4a3d57; }
+.board-draw-piece[data-tone="sky"] .board-draw-dot { color: #3d78c9; }
+.board-draw-piece[data-tone="peach"] .board-draw-dot { color: #e06a3a; }
+.board-draw-piece[data-tone="lilac"] .board-draw-dot { color: #8a5fc8; }
+.board-draw-piece[data-tone="butter"] .board-draw-dot { color: #c99a00; }
+.board-draw-piece[data-tone="blush"] .board-draw-dot { color: var(--accent); }
+.board-draw-piece .board-draw-axis { stroke: #8b7f99; stroke-width: 1.4; }
+.board-draw-piece .board-draw-line.board-draw-guide { stroke: #8b7f99; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.board-draw-piece[data-dash] .board-draw-dot { stroke-dasharray: none; fill: currentColor; }
+.board-draw-piece text.board-draw-tick { font-family: var(--board-sans, system-ui, sans-serif); font-size: 3.1px; font-weight: 500; fill: #8b7f99; stroke-width: .8px; }
+.board-draw-piece text.board-draw-name { font-size: 3.6px; fill: #6d6080; }
 .board-draw-piece text { font-family: var(--hand); font-size: 4.2px; font-weight: 600; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #fbf8fd; stroke-width: 1.1px; stroke-linejoin: round; }
 .board-draw-piece { transition: opacity .45s ease-out; }
 .board-draw-piece[data-ink="true"] { animation: board-in .5s ease-out both; }
-.board-draw-piece[data-now] :is(rect, circle, polygon, path) { stroke: var(--pen); stroke-width: 3; }
+.board-draw-piece[data-now] :is(rect, circle, ellipse, polygon, path):not(.board-draw-axis, .board-draw-dot) { stroke: var(--pen); stroke-width: 3; }
 .board-page[data-lesson] .board-draw-piece[data-ink="false"] { opacity: .22; }
 .board-draw-piece[data-ink="false"] { opacity: .28; }
 
@@ -1815,7 +1873,8 @@ html[data-tv-overlay="true"]:not([data-tv-layout="full"]) #app {background:trans
 .board-work-frame > :is(img, video) { display: block; object-fit: cover; background: #ece4f3; }
 /* The picture develops: out of the grey of a print just pulled, into its colours. */
 .board-work-print { opacity: 0; }
-.board-work-print[data-loaded] { opacity: 1; animation: board-work-develop 1.5s cubic-bezier(.2, .7, .2, 1) both; }
+/* (0.7 s: the picture has already waited long enough to arrive; at 1.5 s it was still blurred a second after it came.) */
+.board-work-print[data-loaded] { opacity: 1; animation: board-work-develop .7s cubic-bezier(.2, .7, .2, 1) both; }
 video.board-work-print[data-loaded] { animation: board-in .7s ease-out both; }
 .board-work-frame > .board-work-sketch { z-index: 1; }
 .board-work-frame > .board-work-print { z-index: 2; }
@@ -2281,3 +2340,93 @@ video.board-work-print[data-loaded] { animation: board-in .7s ease-out both; }
 .board-body[data-lay="top"]:is([data-lead], :has(> .board-block[data-type="stage"])) > .board-block:not([data-type="stage"], [data-hero]) { grid-column: auto; max-width: 100%; width: auto; justify-self: stretch; }
 /* The large picture of a list is larger on a wide panel. */
 .board-body[data-lay] :is(.board-list, .board-steps) { --open: 320px; }
+
+/* Keep small print legible on the software-rendered TV WebView. */
+html[data-tv-layout="full"] .board-block{transform:none;animation:none}
+html[data-tv-layout="full"] .board-item .board-key{font-size:25px}
+html[data-tv-layout="full"] .board-item > span{font-size:20px}
+html[data-tv-layout="full"] .board{mask-image:none;-webkit-mask-image:none}
+/* The live picture sits where a made picture sits: the page's own body, centred. */
+.board-live-media { justify-items: center; }
+.improv-stage { gap: 10px; }
+.improv-stage .board-work-frame > video { background: #1d1722; }
+.improv-stage .board-work-frame > video:not([data-loaded]) { opacity: 0; }
+.improv-stage figcaption { align-items: center; }
+.improv-end { min-height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: #fffdfb; color: #4a3a56; font: 600 13px/1 var(--hand); box-shadow: 0 0 0 1px #4d35601f, 0 6px 12px -8px #4d356066; cursor: pointer; }
+.improv-end:hover { box-shadow: 0 0 0 1px var(--pen), 0 6px 12px -8px #4d356066; }
+/* The shot that is on screen now, written on the board in the lesson's hand. */
+.improv-cue { min-height: 1.6em; max-width: 30em; margin: 0; font-family: var(--hand); font-size: 20px; font-weight: 600; line-height: 1.5; color: #4a3a56; text-align: center; animation: board-in .5s ease-out both; }
+.improv-cue:empty { animation: none; }
+.reference-picker { position: relative; cursor: pointer; }
+.composer .reference-picker { flex: 0 0 auto; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink); cursor: pointer; }
+.composer .reference-picker:hover { background: #4d35600f; }
+.reference-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.reference-picker:focus-within { outline: 2px solid var(--pen); }
+.board-dots { pointer-events: auto; gap: 0; bottom: 0; }
+.board-dots button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.improv-rec { position: absolute; z-index: 3; top: 18px; left: 18px; display: inline-flex; align-items: center; gap: .4em; padding: .24em .55em; border-radius: 4px; background: #181219b0; color: #fff; font: 600 12px/1.4 system-ui; letter-spacing: .04em; pointer-events: none; }
+.improv-rec i { width: .6em; height: .6em; border-radius: 50%; background: #ff515b; animation: improv-rec 1.6s ease-in-out infinite; }
+.improv-rec time { font-variant-numeric: tabular-nums; }
+@keyframes improv-rec { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .improv-rec i { animation: none; } }
+
+/* Home already enlarges the portrait during dialing. Its first WebView frame is at that final size. */
+html[data-tv-overlay="true"][data-tv-layout="medium"]:not([data-tv-revealed="true"]) .call-page .avatar{transform:none;transition:none!important}
+.tv-landing-portrait{will-change:transform;position:fixed;z-index:100;object-fit:cover;border-radius:50%;transform-origin:0 0;pointer-events:none}
+html[data-tv-landing],html[data-tv-landing] body{background:transparent!important}
+html[data-tv-landing] #app{opacity:0;pointer-events:none}
+
+html[data-tv-entering="true"] .call-page .avatar{visibility:hidden!important}
+
+/* Focus the entire sheet when reading. Its controls use the usual TV focus ring. */
+.board[data-tv-board]:has(.board-scroll:focus) { background-color: #fffaf0; }
+html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; }
+
+/* The camera occupies the same stage as the lesson. The conversation and
+   call controls remain mounted while the user takes a photo or shares video. */
+.camera-slot:not([hidden]) { position:relative; min-width:0; min-height:0; flex:1 1 0; margin:8px 14px 0; }
+.photo-camera { position:absolute; inset:0; isolation:isolate; overflow:hidden; border-radius:22px; background:#eee9f1; color:#52445f; box-shadow:0 8px 26px #37264216; }
+.photo-camera video { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
+.photo-camera canvas,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
+.photo-camera[data-mirrored="true"] :is(canvas,img) { transform:scaleX(-1); }
+/* Opening or switching a lens: frosted glass over the last picture (or over nothing yet), no words. */
+.photo-camera :is(canvas,img) { transition:filter .4s ease,transform .4s ease; }
+.photo-camera[data-ready="false"] :is(canvas,img) { filter:blur(22px) saturate(1.15) brightness(1.05); transform:scale(1.12); }
+.photo-camera[data-ready="false"][data-mirrored="true"] :is(canvas,img) { transform:scale(-1.12,1.12); }
+.photo-camera::before { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:0; transition:opacity .4s ease;
+  background:linear-gradient(110deg,transparent 32%,rgba(255,255,255,.34) 50%,transparent 68%) 0 0/260% 100% no-repeat,
+    radial-gradient(60% 45% at 28% 30%,rgba(222,205,236,.55),transparent 70%),radial-gradient(55% 50% at 75% 72%,rgba(246,226,236,.5),transparent 72%),
+    linear-gradient(160deg,rgba(255,251,255,.4),rgba(233,224,242,.3)); }
+.photo-camera[data-ready="false"]::before { opacity:1; animation:camera-glass 2.4s ease-in-out infinite; }
+@keyframes camera-glass { from { background-position:130% 0,0 0,0 0,0 0; } to { background-position:-30% 0,0 0,0 0,0 0; } }
+@media (prefers-reduced-motion: reduce) { .photo-camera::before { animation:none; } .photo-camera :is(canvas,img) { transition:none; } }
+.camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
+.camera-top { top:14px; }
+.camera-actions { bottom:18px; justify-content:center; }
+.photo-camera button { cursor:pointer; color:inherit; border:0; font:inherit; }
+.photo-camera button:focus-visible { outline:3px solid #ae4774; outline-offset:3px; }
+.photo-camera :is(.camera-round,.camera-share,.camera-message) { color:#51435d; background:rgba(255,251,255,.93); border:1px solid #ffffffb8; border-radius:999px; box-shadow:0 2px 12px #49325420; }
+.camera-indicator { width:7px; height:7px; border-radius:50%; background:#ad9cb3; }
+.photo-camera[data-sharing="true"] .camera-indicator { background:#438268; }
+.photo-camera .camera-round { display:grid; place-items:center; width:44px; height:44px; padding:11px; }
+.camera-round svg { display:block; width:22px; height:22px; }
+.camera-flip { margin-left:auto; }
+.photo-camera .camera-share { display:inline-flex; align-items:center; gap:8px; padding:8px 15px; font-weight:600; font-size:14px; min-height:44px; }
+.photo-camera .camera-shutter { display:grid; place-items:center; width:54px; height:54px; padding:4px; border:2px solid white; border-radius:50%; background:#28212d55; }
+.camera-shutter span { width:100%; height:100%; border-radius:50%; background:white; }
+.photo-camera button:disabled { opacity:.45; cursor:default; }
+.photo-camera .camera-message { padding:12px 16px; border-radius:16px; position:absolute; top:50%; left:12%; right:12%; transform:translateY(-50%); margin:0; text-align:center; }
+.camera-message button { display:block; margin:10px auto; padding:6px 15px; border-radius:16px; background:#ede4ed; }
+.camera-who { margin-right:8px; color:var(--muted); font-size:12px; font-weight:600; }
+/* A work finished while the camera is up: above the camera, under its top row. */
+.camera-work { position:absolute; z-index:3; top:68px; left:50%; transform:translateX(-50%); min-height:40px; padding:8px 16px; border-radius:999px; border:1px solid #ffffffb8; background:rgba(255,251,255,.95); color:var(--lav-strong); font:inherit; font-size:14px; font-weight:600; box-shadow:0 2px 12px #49325420; cursor:pointer; white-space:nowrap; }
+.camera-work:focus-visible { outline:3px solid #ae4774; outline-offset:3px; }
+@media(min-width:701px) {
+  .camera-slot:not([hidden]) { grid-column:1; grid-row:1 / 4; margin:0; }
+}
+@media(max-width:700px) {
+  .call-page[data-camera="true"] .board-now { padding:8px 22px; min-height:44px; margin-bottom:var(--controls-height,76px); }
+  .call-page[data-camera="true"] .conversation:empty { min-height:calc(var(--controls-height,76px) + 12px); }
+  .call-page[data-camera="true"][data-history="true"] .camera-slot { flex:0 1 30%; min-height:96px; }
+  .call-page[data-camera="true"][data-history="true"] .conversation { flex:1 1 0; max-height:none; }
+}

@@ -25,10 +25,13 @@
  *                 said (SeedRealtime, raw API 12/02: a create_visual prompt of ~100 characters came at 0.96 s, every
  *                 longer one was canceled at 0.93-1.03 s). Creation goes through create_visual with a short prompt;
  *                 a makaron command written into exec does not fit.
+ * selfInterrupts: the provider stops its own reply on whatever its voice detection hears in the uplink (no echo
+ *                 filter of ours in between). The iOS App's echo canceller has not yet heard V when the greeting
+ *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,shortToolCalls:true}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,shortToolCalls:true,selfInterrupts:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
 });

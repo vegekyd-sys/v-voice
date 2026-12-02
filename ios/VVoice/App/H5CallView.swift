@@ -106,8 +106,10 @@ struct H5WebSurface: UIViewRepresentable {
     private var camera: CameraPreview?
     private var cameraID: UUID?
     private var cameraOwner: String?
+    private var cameraLayer: CameraLayerView?
     private func stopCamera() {
         camera?.stop(); camera = nil; cameraID = nil; cameraOwner = nil
+        cameraLayer?.removeFromSuperview(); cameraLayer = nil
     }
     private var pageID = UUID().uuidString
     private let cacheRoot: URL?
@@ -292,7 +294,7 @@ struct H5WebSurface: UIViewRepresentable {
         case "service":
             guard let route = payload["route"] as? String, let body = payload["body"] as? [String: Any] else { throw VoiceError.protocolMismatch }
             return try await call.pageRequest(route, body: body, owner: owner)
-        case "cameraStart", "cameraFrame", "cameraStop":
+        case "cameraStart", "cameraFrame", "cameraStop", "cameraLayout":
             guard owned, foreground, call.active, latest["visible"] as? Bool == true,
                   let id = (payload["cameraID"] as? String).flatMap(UUID.init(uuidString:)) else { throw CancellationError() }
             if action == "cameraStart" {
@@ -309,6 +311,20 @@ struct H5WebSurface: UIViewRepresentable {
             }
             guard cameraID == id, cameraOwner == owner, let preview = camera else { throw CancellationError() }
             if action == "cameraStop" { stopCamera(); return [:] }
+            if action == "cameraLayout" {
+                guard let web = webView else { throw CancellationError() }
+                func box(_ v: Any?) -> CGRect? {
+                    guard let n = v as? [Double], n.count >= 4, n.allSatisfy({ $0.isFinite && abs($0) < 20_000 }), n[2] >= 0, n[3] >= 0 else { return nil }
+                    return CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+                }
+                guard let rect = box(payload["rect"]) else { throw VoiceError.protocolMismatch }
+                let holes = ((payload["holes"] as? [[Double]]) ?? []).prefix(8).compactMap { v in box(v).map { ($0, CGFloat(min(max(v.count > 4 ? v[4] : 0, 0), 200))) } }
+                if cameraLayer == nil, let (session, device) = preview.previewSession() {
+                    let view = CameraLayerView(session: session, device: device); web.addSubview(view); cameraLayer = view
+                }
+                cameraLayer?.apply(frame: rect, radius: CGFloat(min(max(payload["radius"] as? Double ?? 0, 0), 200)), holes: holes, visible: payload["visible"] as? Bool == true)
+                return ["layer": cameraLayer != nil]
+            }
             let jpeg = try await preview.jpeg()
             guard camera === preview, call.active, call.presentationID == owner, foreground else { throw CancellationError() }
             return jpeg.map { ["jpeg":$0.base64EncodedString()] } ?? [:]
@@ -316,7 +332,10 @@ struct H5WebSurface: UIViewRepresentable {
             guard owned, foreground, let jpeg = payload["jpeg"] as? String, jpeg.utf8.count <= 1_398_104,
                   let bytes = Data(base64Encoded: jpeg), bytes.count <= 1024 * 1024,
                   bytes.starts(with: [0xff, 0xd8, 0xff]) else { throw VoiceError.protocolMismatch }
-            return try await call.uploadReference(bytes, owner: owner, still: payload["still"] as? Bool == true, attachment: payload["attachment"] as? Bool == true)
+            let still = payload["still"] as? Bool == true
+            // A live camera frame waits while the call's own audio is queued: the audio goes first.
+            if !still, call.uplinkBusy { return ["id": "camera-frame", "direct": false] }
+            return try await call.uploadReference(bytes, owner: owner, still: still, attachment: payload["attachment"] as? Bool == true)
         case "saveMedia":
             guard owned, let text = payload["url"] as? String, let url = URL(string: text), let kind = payload["kind"] as? String else { throw VoiceError.protocolMismatch }
             try await MediaLibrarySaver.save(url: url, kind: kind)

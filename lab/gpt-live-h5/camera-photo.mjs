@@ -24,3 +24,37 @@ export async function frameJpeg(source, width, height) {
   }
   throw Error('照片太大，请重拍。');
 }
+
+// A frame of live camera sharing: what the model needs to see, not a photo. A full-quality VGA frame
+// from the App is 90–170 KB and the web path's 1600 px frame larger; at two a second that is more than
+// the call's own audio and, on a phone's cross-border uplink, starves it (12/02 17:41: the App's audio
+// stalled 12 s with the camera on and the call reconnected). 640 px at JPEG 0.55 is about 30–50 KB.
+export const LIVE_FRAME_EDGE = 640;
+export async function liveFrameJpeg(source) {
+  let image = source, width = source?.videoWidth ?? source?.naturalWidth, height = source?.videoHeight ?? source?.naturalHeight, close;
+  if (source instanceof Blob) {
+    const bitmap = await createImageBitmap(source);
+    image = bitmap; width = bitmap.width; height = bitmap.height; close = () => bitmap.close?.();
+  }
+  try {
+    if (!width || !height) throw Error('没有拍到画面');
+    const scale = Math.min(1, LIVE_FRAME_EDGE / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.55, 0.4]) {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (blob && blob.size <= 80 * 1024) return blob;
+    }
+    throw Error('画面太大');
+  } finally { close?.(); }
+}
+
+// When to send the next live frame. At most one a second; an upload that took long means the phone's
+// uplink is busy, so wait several times as long and leave it to the call's audio. A frame the service
+// did not take (it saw the caller's audio arrive late, or the model was still busy) waits 3 s.
+export function nextLiveFrameDelay({tookMs = 0, accepted = true} = {}) {
+  if (!accepted) return 3000;
+  return Math.min(6000, Math.max(1000, Math.round(tookMs * 4)));
+}
