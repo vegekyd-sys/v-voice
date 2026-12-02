@@ -1,7 +1,10 @@
 // Safari can leave residual loudspeaker audio in an echoCancellation-enabled
 // track. Feed the actual rendered signal to AEC3 before sending PCM to Seed.
+import {modelTraits} from './model-traits.mjs';
+// Only for a model that stops itself on whatever it hears (`selfInterrupts`, today SeedRealtime alone);
+// Doubao and GPT Live keep the browser's own echo cancellation exactly as before.
 export function iphoneBrowserEcho(provider, navigator) {
-  return provider === 'seedrealtime' && (/iPhone|iPad|iPod/.test(navigator?.userAgent || '') ||
+  return modelTraits(provider).selfInterrupts === true && (/iPhone|iPad|iPod/.test(navigator?.userAgent || '') ||
     (navigator?.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 }
 

@@ -26,6 +26,7 @@ import { createPageMicrophoneSession } from "./microphone-session.mjs";
 import { createCallSounds } from "./call-sounds.mjs";
 import { createH5DuplexPlaybackGate } from "./duplex-playback.mjs";
 import { createRelayAudio } from "./relay-audio.mjs";
+import { modelTraits, RELAY_MODELS } from "./model-traits.mjs";
 import { createDialConnection } from "./dial-connection.mjs";
 import { createScreenWakeLock } from "./screen-wake-lock.mjs";
 import { mountChangelog } from "./changelog.mjs";
@@ -842,12 +843,14 @@ async function microphoneGranted() {
 let redials = 0;
 async function redialLostCall(active, failure, closed = {}) {
   const heldMs = active.readyAt == null ? 0 : Math.round(performance.now() - active.readyAt);
-  const recoverSeed = active.provider === 'seedrealtime' && (closed.clean !== true || [1006,1011,1012,1013].includes(closed.code)) && !active.remoteEnding;
-  if ((!recoverSeed && active.provider !== 'gpt-live-11') || heldMs < 3000 || view.get().confirmation) return stopCall({failure});
+  // Which models dial again after a lost link is their `redial` trait (capabilities.mjs), not their names.
+  const {redial} = modelTraits(active.provider);
+  const linkLost = redial === 'link-loss' && (closed.clean !== true || [1006,1011,1012,1013].includes(closed.code)) && !active.remoteEnding;
+  if ((!linkLost && redial !== 'any') || heldMs < 3000 || view.get().confirmation) return stopCall({failure});
   if (heldMs > 30000) redials = 0;
   if (redials >= 2) return stopCall({failure});
   redials++;
-  const lost = {...(recoverSeed ? {previousCall:active.voiceSessionId} : {}),code: closed.code ?? null, clean: closed.clean === true, quietMs: closed.quietMs ?? null, silentMs: closed.silentMs ?? null, heldMs, online: navigator.onLine !== false, hidden: document.hidden === true, net: String(navigator.connection?.effectiveType ?? '').slice(0, 12)};
+  const lost = {...(linkLost ? {previousCall:active.voiceSessionId} : {}),code: closed.code ?? null, clean: closed.clean === true, quietMs: closed.quietMs ?? null, silentMs: closed.silentMs ?? null, heldMs, online: navigator.onLine !== false, hidden: document.hidden === true, net: String(navigator.connection?.effectiveType ?? '').slice(0, 12)};
   // The audio context is kept: one made without a tap may never start on a phone.
   const context = active.context; active.context = null;
   // The lost call is not closed from here: the service saw its socket go, and an explicit close is a hang-up
@@ -882,7 +885,7 @@ async function startCall(options = {}) {
     active.dialConnection=desktopRequest.connection;
     desktopRequest=null;
   }
-  if (speakerCandidate()||['seeduplex','seedrealtime','grok','gpt-live-11'].includes(chosenModel)) {
+  if (speakerCandidate()||RELAY_MODELS.includes(chosenModel)) {
     // Create/resume in the dial gesture, before microphone and network awaits.
     active.context = options.context ?? new AudioContext({latencyHint:"interactive"});
     active.contextResume = active.context.resume();
@@ -941,11 +944,11 @@ async function startCall(options = {}) {
     }
     if(call!==active)return;
     const withCapture=async pending=>captureReady?(await Promise.all([pending,captureReady]))[0]:pending;
-    const selectedModel = ['seeduplex','seedrealtime','grok','gpt-live-11'].includes(chosenModel)?chosenModel:'gpt-live';
+    const selectedModel = RELAY_MODELS.includes(chosenModel)?chosenModel:'gpt-live';
     const nativeDeviceActions=active.dialConnection?desktopDeviceActions:await browserDeviceActions();
     const params = callParameters(selectedModel, nativeDeviceActions);
     let reservation;
-    if(webDialVersion===2&&(phoneEntry||tvHost&&location.protocol==='https:')&&['seeduplex','seedrealtime','grok','gpt-live-11'].includes(selectedModel)){
+    if(webDialVersion===2&&(phoneEntry||tvHost&&location.protocol==='https:')&&RELAY_MODELS.includes(selectedModel)){
       if(!active.dialConnection){
         const endpoint=dialEndpoint(params,options.resumed,tvHost&&dialGreeting&&!fixtureId);
         active.dialConnection=createDialConnection({url:endpoint,standby:standbyEnabled?takeTvTransport():null,signal:active.captureAbort.signal});
@@ -1066,7 +1069,7 @@ async function startCall(options = {}) {
         onError:error=>{
           // WebSocket reports an error before close. Keep the call and audio
           // context alive until close can distinguish a hangup from link loss.
-          if(active.provider==='seedrealtime' && active.readyAt!=null && error.code==='RELAY_TRANSPORT')return;
+          if(modelTraits(active.provider).redial==='link-loss' && active.readyAt!=null && error.code==='RELAY_TRANSPORT')return;
           if(call===active)void stopCall({failure:error});
         },
         onClosed:closed=>{if(call!==active)return;if(active.remoteEnding)void stopCall();else void redialLostCall(active,Object.assign(Error("连接已中断，请重新呼叫"),{code:"RELAY_CLOSED"}),closed);},

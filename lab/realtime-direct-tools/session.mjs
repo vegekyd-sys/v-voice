@@ -1,4 +1,5 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
+import {createUplinkLag} from './uplink-lag.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
@@ -30,7 +31,7 @@ import {LESSON_ROUTING,LESSON_TOOL,PARALLEL_ROUTING,asksForLesson,lessonResearch
 import {GrokVoiceBridge,GROK_VOICE_MODEL,GROK_VOICES,grokVoice,grokVoiceModel,grokVoiceLabel,grokVoiceSpeed} from './grok-provider.mjs';
 import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_LABEL,GPT_LIVE_VOICE,GPT_LIVE_VOICE_CHOICES,GPT_LIVE_IDENTITY,gptLiveVoice} from './gpt-live-provider.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
-import {modelTraits} from './capabilities.mjs';
+import {modelTraits,RELAY_MODELS} from './capabilities.mjs';
 import {createTaskDelivery} from './task-delivery.mjs';
 import {createConversationReplyDelivery} from '../../lib/conversation-replies.mjs';
 import {createBackendDelegation} from './backend.mjs';
@@ -133,7 +134,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,typedSpeech,typedLookWaitMs=5000}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS}) {
   // What the caller types, said aloud for a model that answers speech only (capabilities.mjs, typedInput).
   typedSpeech=typedSpeech===undefined?createTypedSpeech({apiKey:apiKeys.seeduplex}):typedSpeech;
   const NARRATION={...NARRATION_DEFAULTS,...narration};
@@ -348,7 +349,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
-      s.closed=true;s.audioDelivery?.finish('closed');s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
+      s.closed=true;s.audioDelivery?.finish('closed');if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
       for(const finish of [...s.contentWaiters.values()])finish(false);
       s.delivery?.close();
@@ -609,10 +610,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     }
     return e.type==='device.result'?s.deviceRequests?.receive(e)??false:false;
   }
-  async function reserve({model,sessionKey,improv=null,ownerMedia=false,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null}) {
+  async function reserve({model,sessionKey,improv=null,ownerMedia=false,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null}) {
     if(nativeRuntimeVersion!==undefined&&(nativeRuntimeVersion!==1||surface!=='phone'))throw Error('Unsupported native runtime');
     const deviceActions=normalizeDeviceActions(terminalAdapter?{version:1,capabilities:terminalAdapter.capabilities()}:nativeDeviceActions??(nativeLocationVersion===1?{version:1,capabilities:{'location.current':{status:'prompt'}}}:undefined));
     if(nativeLocationVersion!==undefined&&(nativeLocationVersion!==1||surface!=='phone'||nativeRuntimeVersion!==1))throw Error('Unsupported native location');
+    if(nativeMediaVersion!==undefined&&(nativeMediaVersion!==1||nativeRuntimeVersion!==1))throw Error('Unsupported native media');
     if(!['phone','speaker'].includes(surface))throw Error('不支持的语音终端');
     if(![16000,24000].includes(inputSampleRate))throw Error('不支持的输入采样率');
     if([...sessions.values()].some(s=>s.cleanupFailed))throw Error('上一通电话的后台任务正在确认退出，请稍后重试');
@@ -659,7 +661,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.nativeDuplex=modelTraits(model).nativeDuplex&&!route;
     audit({type:'call.media',voiceSessionId:s.id,surface:s.surface,nativeDuplex:s.nativeDuplex,
       playbackPolicy:s.nativeDuplex?nativePlaybackPolicy:'standard',inputSampleRate});
-    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy});
+    // App media (docs/terminal-media.md): the service picks the codec per model. Opus and shedding a late
+    // uplink for `appMediaModels` (every relay model unless VOICE_APP_MEDIA_MODELS narrows it); a model left
+    // out keeps PCM, and every App that asks still measures its uplink and playback.
+    if(nativeMediaVersion===1){const opus=appMediaModels.includes(model);s.nativeMedia={version:1,input:opus?'opus24-v1':'pcm16',output:opus?'opus24-v1':'pcm16',markMS:1000,statsMS:2000,shed:opus};if(opus){s.micDecoder=createMicDecoder();s.outputEncoder=createOpusDownlink();}}
+    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null});
     // An admitted call can load its environment while the HTTP response and
     // authenticated relay handshake travel. No provider or microphone is opened.
     if(s.actorScoped&&s.sessionBound&&!s.unidentified){
@@ -670,7 +676,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.preparation=prepareConnectionEnvironment(s,adopted);
       if(adopted)recordConnectionStage(s,'admitted');
     }
-    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{}};
+    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeMedia?{nativeMedia:s.nativeMedia}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{}};
   }
   function attachClient(s,client){
     client.on('error',()=>void close(s.id,'client-error').catch(()=>{}));
@@ -1338,6 +1344,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         emit(s,{type:'input.codec.ready',codec:'opus24-v1'});
       }
       else if(e.type==='input.opus' && s.micDecoder)inputAudio(s.micDecoder.decode(e.audio));
+      // How late the page's microphone audio arrives (see uplink-lag.mjs); the page stops adding to a queue that has fallen behind.
+      else if(e.type==='uplink.mark'){
+        const change=(s.uplinkLag??=createUplinkLag()).mark(e.at);
+        if(change){emit(s,{type:'uplink.lag',behind:change.behind,lagMs:change.lagMs});
+          audit({type:'call.uplink-lag',voiceSessionId:s.id,phase:change.behind?'behind':change.rebased?'rebased':'caught-up',lagMs:change.lagMs});}
+      }
       else if(e.type==='barge-in'&&!traitsOf(s).providerTurnEvents) {
         // Only a speaker endpoint can mark a barge-in as confirmed speech (device echo cancellation).
         const device=s.surface==='speaker'&&typeof e.deviceId==='string'?e.deviceId:null,confirmed=Boolean(device&&e.confirmed===true);
@@ -1345,7 +1357,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}s.lookup.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){if(s.playing!==e.speaking)s.playbackStateAt=Date.now();s.playing=e.speaking;s.bridge?.playbackState?.(e.speaking);if(s.greetingQuiet){if(e.speaking)s.greetingQuiet.heard=true;else if(s.greetingQuiet.heard)s.greetingQuiet=null;}if(!e.speaking){s.playback.drained();if(s.floor?.state==='dropped')s.floor=null;}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){
-        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
+        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);
         for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof e[key]==='boolean')stats[key]=e[key];
         if(['running','suspended','interrupted','closed'].includes(e.contextState))stats.contextState=e.contextState;

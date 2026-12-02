@@ -195,6 +195,9 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
     init(store: BindingStore, configuration: URLSessionConfiguration? = nil) { self.store = store; self.configuration = configuration; record = store.load() }
     var isBound: Bool { record != nil }
     var supportsFastDial: Bool { record?.nativeDialVersion == 1 }
+    /// The service's App media contract (docs/terminal-media.md), from its latest status. An older service
+    /// rejects an unknown dial parameter, so the App declares media only to a service that says it knows it.
+    private(set) var nativeMediaVersion: Int?
     func disableFastDial() { guard var r = record else { return }; r.nativeDialVersion = nil; record = r; try? store.save(r) }
     func reloadIfAvailable() { if record == nil { record = store.load() } }
 
@@ -348,6 +351,7 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         try validate(http.statusCode, data: data)
         guard data.count < 2_000_000, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw VoiceError.protocolMismatch }
         if route == "status", var current = self.record, current.binding == record.binding, current.cookie == record.cookie {
+            nativeMediaVersion = value["nativeMediaVersion"] as? Int
             current.nativeDialVersion = value["nativeDialVersion"] as? Int
             if current.nativeDialVersion != self.record?.nativeDialVersion { self.record = current; try? store.save(current) }
         }
@@ -431,6 +435,7 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         let actions = try JSONSerialization.data(withJSONObject: DeviceLocation.declaration)
         c.queryItems?.append(URLQueryItem(name: "nativeDeviceActions", value: String(decoding: actions, as: UTF8.self)))
         if let voice { c.queryItems?.append(URLQueryItem(name: "voice", value: voice)) }
+        if nativeMediaVersion == 1 { c.queryItems?.append(URLQueryItem(name: "nativeMediaVersion", value: "1")) }
         req.url = c.url; req.timeoutInterval = 60; req.networkServiceType = .responsiveAV
         return req
     }

@@ -73,6 +73,40 @@ import VVoiceCore
         let second = try await stats(); XCTAssertEqual(second["fastDials"] as? Int, 2)
         XCTAssertEqual(second["sessionRequests"] as? Int, 0)
     }
+    func testAppMediaSendsOpusMarksAndStatsAndWaitsWhileTheUplinkIsBehind() async throws {
+        let audio = VoiceAudio(), call = try await client(audio: audio)
+        try await fixture("fast-mode"); try await fixture("runtime-mode"); try await fixture("media-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let dial = try await stats()
+        XCTAssertEqual((dial["lastSessionRequest"] as? [String: Any])?["nativeMediaVersion"] as? String, "1")
+        // The microphone goes up as Opus packets, not binary PCM, and the greeting arrives as Opus and plays.
+        try await until { (try await self.stats())["opusPackets"] as? Int ?? 0 > 10 }
+        try await until { (try await self.stats())["playbackStarts"] as? Int ?? 0 > 0 }
+        let afterGreeting = try await stats(); XCTAssertEqual(afterGreeting["inputFrames"] as? Int, 0)
+        try await until({ let s = try await self.stats(); return s["uplinkMarks"] as? Int ?? 0 >= 2 && s["mediaStats"] as? Int ?? 0 >= 1 }, timeout: 8)
+        let reported = try await stats(); let report = try XCTUnwrap(reported["lastPlaybackStats"] as? [String: Any])
+        XCTAssertGreaterThan(report["inputOpusPackets"] as? Int ?? 0, 0); XCTAssertGreaterThan(report["outputBytes"] as? Int ?? 0, 0)
+        // Told the uplink is behind, the App sends no microphone audio until it is told it caught up.
+        try await fixture("uplink-lag", ["behind": true, "lagMs": 2400])
+        try await Task.sleep(for: .milliseconds(300))
+        let heldStats = try await stats(); let held = heldStats["opusPackets"] as? Int ?? 0
+        try await Task.sleep(for: .milliseconds(1000))
+        let whileBehind = try await stats(); XCTAssertLessThanOrEqual(whileBehind["opusPackets"] as? Int ?? 0, held + 1)
+        try await fixture("uplink-lag", ["behind": false, "lagMs": 300])
+        try await until { (try await self.stats())["opusPackets"] as? Int ?? 0 > held + 10 }
+        XCTAssertTrue(call.active)
+    }
+    func testAnOlderServiceNeverSeesTheMediaDeclaration() async throws {
+        let call = try await client()
+        try await fixture("fast-mode"); try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        try await until { (try await self.stats())["inputFrames"] as? Int ?? 0 > 3 }
+        let s = try await stats()
+        XCTAssertNil((s["lastSessionRequest"] as? [String: Any])?["nativeMediaVersion"])
+        XCTAssertEqual(s["opusPackets"] as? Int, 0); XCTAssertEqual(s["uplinkMarks"] as? Int, 0)
+    }
     func testFastDialCancellationBeforeReservationDoesNotResurrectOrRedial() async throws {
         let audio = VoiceAudio(), call = try await client(audio: audio); try await fixture("fast-mode"); await call.refreshOptions(); call.model = .seeduplex
         try await fixture("slow-session", ["ms": 500])

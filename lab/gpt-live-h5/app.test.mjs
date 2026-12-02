@@ -1,3 +1,4 @@
+import {modelTraits,RELAY_MODELS} from "./model-traits.mjs";
 import {phoneModelOptions} from "./model-options.mjs";
 import {createFeishuConfirmation} from "./feishu-confirmation-client.mjs";
 import {feishuDesktopContainer,feishuWindowLink,feishuWindowPage,microphoneDeniedMessage} from "./feishu-desktop.mjs";
@@ -124,7 +125,7 @@ async function fixture(t, options = {}) {
     createMediaWarmer: () => options.mediaWarmer ?? { warm() {}, stop() {} },
     createCallView: (...values) => (view = createCallView(...values)), VOICE_SLOTS, mountCallUi: (...values) => options.mountCallUi?.(...values),
     ...(options.localStorage ? { localStorage: options.localStorage } : {}),
-    phoneModelOptions, installTvHost, createFeishuConfirmation, feishuDesktopContainer, feishuWindowLink, feishuWindowPage, microphoneDeniedMessage, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,
+    modelTraits, RELAY_MODELS, phoneModelOptions, installTvHost, createFeishuConfirmation, feishuDesktopContainer, feishuWindowLink, feishuWindowPage, microphoneDeniedMessage, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,
     createRelayAudio: values => options.relayFactory(values),
     mountAvatar: () => options.avatar,
     createAvatarReactions: () => options.reactions,

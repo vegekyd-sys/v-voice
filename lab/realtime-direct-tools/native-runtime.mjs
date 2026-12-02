@@ -9,7 +9,7 @@ export const NATIVE_RUNTIME_OPERATIONS = Object.freeze([
   'audio.append','audio.clear','audio.complete','playback.hold','playback.release',
   'conversation.row','conversation.speakers','conversation.mode','surface.notice',
   'surface.phase','task.upsert','task.remove','document.present','call.endWhenDrained',
-  'call.cancelEnd','connection.wait','connection.ready','avatar.expression',
+  'call.cancelEnd','connection.wait','connection.ready','avatar.expression','uplink.lag',
 ]);
 export const DEFAULT_NATIVE_RUNTIME_POLICY = Object.freeze({
   version:1,
@@ -38,7 +38,9 @@ export function documentPresentation(id,body,serverOwned=true){
 
 /** Session-local projection. New provider events and product rules are added here,
  * once, without teaching the binary another model/speaker/tool vocabulary. */
-export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse=duplex,assisted=false,speakerRouted=false,policy=DEFAULT_NATIVE_RUNTIME_POLICY}={}){
+// `media`: what this App negotiated (docs/terminal-media.md). Without it the App gets PCM and no
+// `uplink.lag`, exactly as before, because an older App rejects an operation it does not know.
+export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse=duplex,assisted=false,speakerRouted=false,policy=DEFAULT_NATIVE_RUNTIME_POLICY,media=null}={}){
   let revision=0, listenOnly=false, lastSpeakerId=null;
   const rows=[], people=[], documents=new Map();
   // Caller lines the floor judge heard as not said to V are shown as listen-only rows, the same
@@ -59,7 +61,8 @@ export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse
       const effects=[], push=(op,rest={})=>effects.push({op,...rest});
       switch(value.type){
       case 'audio':
-        push('audio.append',{audio:value.audio,sampleRate:value.sampleRate,sequence:value.sequence,responseId:value.responseId,localBargeIn:!duplex&&value.source==='injected-speech'});break;
+        push('audio.append',{...(value.codec&&media?.output===value.codec?{codec:value.codec,packets:value.packets,samples:value.samples}:{audio:value.audio}),sampleRate:value.sampleRate,sequence:value.sequence,responseId:value.responseId,localBargeIn:!duplex&&value.source==='injected-speech'});break;
+      case 'uplink.lag':if(media?.shed)push('uplink.lag',{behind:value.behind===true,lagMs:Number.isFinite(value.lagMs)?Math.max(0,Math.round(value.lagMs)):0});break;
       case 'audio.clear':push('audio.clear',{retiredResponseId:value.retiredResponseId});break;
       case 'audio.done':push('audio.complete',{responseId:value.responseId});break;
       case 'input.speech.started':if(assisted)push('playback.hold');break;

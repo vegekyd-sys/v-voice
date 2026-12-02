@@ -2,6 +2,8 @@
 // is actually available the call uses the ordinary PCM transport.
 let loading;
 export function warmTvOpus() {
+  // Every call page encodes its microphone with it now; a page without a document keeps PCM.
+  if (typeof document === 'undefined') return Promise.resolve(null);
   if (!loading) {
     const base = new URL('./assets/opus-0.1.1/', document.baseURI);
     loading = Promise.all([

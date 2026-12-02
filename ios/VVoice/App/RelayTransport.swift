@@ -21,7 +21,7 @@ final class RelayPingCompletion: @unchecked Sendable {
     private var pinger: Task<Void, Never>?
     private var ready: CheckedContinuation<Void, Error>?
     private var closed = false
-    private var queue: [(URLSessionWebSocketTask.Message, Int)] = []
+    private var queue: [(URLSessionWebSocketTask.Message, Int, Bool)] = []
     private var bufferedBytes = 0
     private var uploadedFrames = 0
     private var uploadedBytes = 0
@@ -35,6 +35,11 @@ final class RelayPingCompletion: @unchecked Sendable {
     private(set) var isConnected = false
     /// Bytes waiting to go up (audio and control); more than a fraction of a second of audio means the uplink is full.
     var queuedBytes: Int { bufferedBytes }
+    /// The service hears the microphone more than 2 s late (`uplink.lag`, docs/terminal-media.md): the rest
+    /// waits in this phone's own socket buffer, which `queuedBytes` cannot see. Send none until it drains.
+    var uplinkBehind = false
+    private(set) var lagShedFrames = 0
+    var sentBytes: Int { uploadedBytes }
     private(set) var id: String?
     var onReservation: (([String: Any]) throws -> Void)?
     init(id: String? = nil) { self.id = id }
@@ -91,26 +96,37 @@ final class RelayPingCompletion: @unchecked Sendable {
         } onCancel: { Task { @MainActor [weak self] in self?.close() } }
     }
     func sendAudio(_ data: Data) {
-        guard !closed, socket != nil else { return }
+        guard admitAudio() else { return }
+        enqueue(.data(data), bytes: data.count)
+    }
+    /// One Opus packet of the microphone, for a call whose service chose Opus input.
+    func sendOpus(_ packet: Data) {
+        guard admitAudio(), let data = try? JSONSerialization.data(withJSONObject: ["type": "input.opus", "audio": packet.base64EncodedString()]),
+              let text = String(data: data, encoding: .utf8) else { return }
+        // A JSON text frame, but microphone audio for the counters and the upload rule.
+        enqueue(.string(text), bytes: data.count, audio: true)
+    }
+    private func admitAudio() -> Bool {
+        guard !closed, socket != nil else { return false }
+        if uplinkBehind { lagShedFrames += 1; return false }
         switch upload.decide(waiting: bufferedBytes, nowMS: ProcessInfo.processInfo.systemUptime * 1000) {
-        case .send: break
-        case .resumed(let shedMS, let frames): CallDiagnostics.record("audio.upload-resumed", code: "shedMS=\(shedMS) frames=\(frames)")
+        case .send: return true
+        case .resumed(let shedMS, let frames): CallDiagnostics.record("audio.upload-resumed", code: "shedMS=\(shedMS) frames=\(frames)"); return true
         case .shed(let first):
             if first { CallDiagnostics.record("audio.upload-shed", code: "queued=\(bufferedBytes)") }
-            return
-        case .fail: CallDiagnostics.record("audio.upload-overflow"); fail(VoiceError.bufferOverflow); return
+            return false
+        case .fail: CallDiagnostics.record("audio.upload-overflow"); fail(VoiceError.bufferOverflow); return false
         }
-        enqueue(.data(data), bytes: data.count)
     }
     func send(_ value: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: value), let text = String(data: data, encoding: .utf8) else { return }
         enqueue(.string(text), bytes: data.count)
     }
-    private func enqueue(_ message: URLSessionWebSocketTask.Message, bytes: Int) {
+    private func enqueue(_ message: URLSessionWebSocketTask.Message, bytes: Int, audio: Bool = false) {
         guard !closed, socket != nil else { return }
         // Audio is held back by `upload` above; this bounds what a control message may add on top.
         guard bufferedBytes + bytes <= upload.policy.shedBytes + 256_000 else { CallDiagnostics.record("audio.upload-overflow"); fail(VoiceError.bufferOverflow); return }
-        queue.append((message, bytes)); bufferedBytes += bytes
+        queue.append((message, bytes, audio)); bufferedBytes += bytes
         maxBufferedBytes = max(maxBufferedBytes, bufferedBytes)
         guard sender == nil else { return }
         sender = Task { [weak self] in
@@ -118,12 +134,12 @@ final class RelayPingCompletion: @unchecked Sendable {
             defer { self.sender = nil }
             do {
                 while !self.closed, !self.queue.isEmpty {
-                    let (m, count) = self.queue.removeFirst()
+                    let (m, count, isAudio) = self.queue.removeFirst()
                     let started = ProcessInfo.processInfo.systemUptime
                     try await self.socket?.send(m)
                     self.maxSendMS = max(self.maxSendMS, (ProcessInfo.processInfo.systemUptime - started) * 1000)
                     self.bufferedBytes = max(0, self.bufferedBytes - count)
-                    if case .data = m {
+                    if isAudio || { if case .data = m { return true }; return false }() {
                         self.uploadedFrames += 1; self.uploadedBytes += count
                         if self.uploadedFrames == 1 || self.uploadedFrames % 250 == 0 {
                             CallDiagnostics.record("audio.upload", code: "frames=\(self.uploadedFrames) bytes=\(self.uploadedBytes) queued=\(self.bufferedBytes) peak=\(self.maxBufferedBytes) sendMS=\(Int(self.maxSendMS))")

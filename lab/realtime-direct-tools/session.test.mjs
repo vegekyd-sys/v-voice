@@ -27,7 +27,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
+ const reservation=await service.reserve({model,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -132,6 +132,25 @@ test('browser audio lifecycle counters reach the audit through a fixed scalar wh
  assert(!JSON.stringify(row).includes('SECRET'));
  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputFrames:-1,contextState:'SECRET',trackLive:'SECRET'})),false);
  assert.deepEqual(f.audit.filter(e=>e.type==='client.playback-stats').at(-1).stats,{});
+});
+
+test('microphone audio that arrives seconds late stops the page until its queue drains, with numbers only in the audit',async t=>{
+ const f=await fixture();t.after(()=>f.service.dispose());
+ const mark=lateMs=>f.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:performance.now()+100000-lateMs})),false);
+ mark(0);mark(300);assert.equal(f.client.sent.filter(e=>e.type==='uplink.lag').length,0);
+ mark(2600)
+ const behind=f.client.sent.find(e=>e.type==='uplink.lag');
+ assert.equal(behind.behind,true);assert.ok(behind.lagMs>=2000);
+ mark(1200);assert.equal(f.client.sent.filter(e=>e.type==='uplink.lag').length,1,'still behind');
+ mark(100);
+ assert.deepEqual(f.client.sent.filter(e=>e.type==='uplink.lag').map(e=>e.behind),[true,false]);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:'SECRET'})),false);
+ assert.equal(f.client.readyState,1);
+ assert.deepEqual(f.audit.filter(e=>e.type==='call.uplink-lag').map(e=>e.phase),['behind','caught-up']);
+ f.client.close();
+ assert(await until(()=>f.audit.some(e=>e.type==='call.uplink-lag'&&e.phase==='summary')));
+ const summary=f.audit.find(e=>e.type==='call.uplink-lag'&&e.phase==='summary');
+ assert.equal(summary.marks,5);assert.equal(summary.episodes,1);assert.ok(summary.maxLagMs>=2000);
 });
 
 test('a background result after a speaker switch is shown without speaking to the new person',async t=>{
@@ -3250,3 +3269,37 @@ for(const client of ['web','app']){
     });
   }
 }
+test('App media: every relay model gets Opus and uplink shedding unless the service leaves it out; older Apps keep PCM',async t=>{
+ // Older App: no media declaration, nothing changes.
+ const old=await fixture(undefined,'grok',{nativeRuntimeVersion:1});t.after(()=>old.service.dispose());
+ assert.equal(old.reservation.nativeMedia,undefined);
+ // A model left on PCM still measures, but is never told to shed and never gets Opus.
+ const pcm=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1,appMediaModels:['seedrealtime']});t.after(()=>pcm.service.dispose());
+ assert.deepEqual(pcm.reservation.nativeMedia,{version:1,input:'pcm16',output:'pcm16',markMS:1000,statsMS:2000,shed:false});
+ pcm.event({type:'response.created',response:{id:'reply-pcm'}});
+ pcm.event({type:'response.output_audio.delta',response_id:'reply-pcm',delta:Buffer.alloc(1920).toString('base64')});
+ const pcmAudio=pcm.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).filter(e=>e.op==='audio.append');
+ assert(pcmAudio.length&&pcmAudio.every(e=>typeof e.audio==='string'&&!e.codec));
+ pcm.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:1000})),false);
+ await delay(5);
+ pcm.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:1001})),false);
+ assert(!pcm.client.sent.some(v=>v.type==='native.runtime'&&v.effects.some(e=>e.op==='uplink.lag')));
+ await assert.rejects(pcm.service.reserve({model:'grok',sessionKey:'fixture',nativeMediaVersion:1}),/Unsupported native media/u);
+ // A named model: Opus both ways, and a late uplink is told to wait.
+ const opus=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1});t.after(()=>opus.service.dispose());
+ assert.deepEqual(opus.reservation.nativeMedia,{version:1,input:'opus24-v1',output:'opus24-v1',markMS:1000,statsMS:2000,shed:true});
+ opus.event({type:'response.created',response:{id:'reply-opus'}});
+ opus.event({type:'response.output_audio.delta',response_id:'reply-opus',delta:Buffer.alloc(4800).toString('base64')});
+ const chunk=opus.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).find(e=>e.op==='audio.append');
+ assert.equal(chunk.codec,'opus24-v1');assert.equal(chunk.samples,2400);assert.equal(chunk.audio,undefined);
+ assert.equal(chunk.packets.length,Math.ceil((2400+636)/480));
+ const {createOpusDownlink}=await import('./opus-downlink.mjs');
+ // The App's microphone packet is decoded into the same input path as PCM.
+ const mic=createOpusDownlink().encode(Buffer.alloc(960));
+ opus.client.emit('message',Buffer.from(JSON.stringify({type:'input.opus',audio:mic.packets[1]})),false);
+ opus.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:5000})),false);
+ await delay(2300);
+ opus.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:5001})),false);
+ const lag=opus.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).find(e=>e.op==='uplink.lag');
+ assert.equal(lag.behind,true);assert(lag.lagMs>=2000);
+});
