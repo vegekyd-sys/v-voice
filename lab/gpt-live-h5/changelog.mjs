@@ -229,6 +229,17 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-camera-smooth.20261202.1',date:'2026-12-02',
+    title:'开着镜头通话更顺，开场白不再被打断',
+    items:[
+      '开着镜头时，分享给 V 的画面变小、变慢，网络不好时先保证说话的声音，不再卡住或断线重连。',
+      '打开或翻转镜头时，不再显示「正在打开相机」，换成一层柔和的模糊玻璃，画面出来后自然变清楚。网页和 App 都一样。',
+      'App 首页模型下面不再显示「就绪」，和网页一致。',
+      '在 App 里用豆包 SeedRealtime 1.0，开场白不会再被 V 自己的回声打断。',
+      'App 更新到 TestFlight 1.0.0 (53) 后，镜头画面是流畅的实时视频，翻转到前置镜头后方向也是正的。',
+    ],
+  },
+  {
     version:'voice-seedrealtime.20261202.1',date:'2026-12-02',
     title:'可以选豆包 SeedRealtime 1.0，边看边聊',
     items:[

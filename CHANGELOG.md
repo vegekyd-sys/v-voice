@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Calls with the camera on stay smooth (`voice-camera-smooth.20261202.1`)
+
+- On 12/02 (build 51) turning the camera on stalled the App's audio for 12 s and the call reconnected: two full-quality VGA frames a second (90–170 KB each) went up the phone's cross-border uplink. Frames for the model are now 640 px JPEG 0.55 (about 30–50 KB), at most one a second, waiting four times as long as the last upload took (up to 6 s); the service does not take a live frame while the caller's audio is 400 ms or more late (`frame-yield`); a chosen photo is always taken (#313).
+- Opening or flipping a lens shows the last picture (or nothing yet) under frosted glass instead of the words 正在打开相机, on the web and in the App.
+- A bound App at rest no longer shows 就绪 under the model, as on the web (decided in the served page).
+- On the App, SeedRealtime hears silence from the caller until its greeting has played on the phone (8 s at most, new model trait `selfInterrupts`): the phone's echo canceller had not yet heard V, V's own voice leaked back and Seed cancelled the greeting about a second in (2 of 3 App calls).
+- iOS build 53 (TestFlight): the camera is a live native preview layer under the page (`cameraLayer`) instead of a JPEG every 500 ms; a live frame waits while more than 16 KB of the call's audio is queued; each lens is turned upright by `AVCaptureDevice.RotationCoordinator` (the iPhone 17's front camera came out sideways after a flip). Older Apps keep the JPEG preview.
+- Checked by Tianyi on the Candidate with build 53 (12/02): smooth preview, no uplink stall or reconnect in the logs, greeting not cut off, front camera upright.
+
 ## 2026-12-02 — SeedRealtime 1.0 on the personal entry (`voice-seedrealtime.20261202.1`)
 
 - SeedRealtime 1.0 (camera, live vision) is offered on the personal entry; Duplex stays the default model (`VOICE_DEFAULT_MODEL=seeduplex` unchanged). Enabled with `VOICE_SEED_REALTIME=1`; other entries are still refused the model (`visionAllowed`).
