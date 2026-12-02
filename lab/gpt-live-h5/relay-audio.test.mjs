@@ -530,6 +530,20 @@ test('a congested uplink sheds microphone frames and only a stuck one ends the c
  sock.bufferedAmount=96001;frame();clock+=31000;frame();assert.deepEqual(f.errors,['音频上传积压，请重新拨号']);assert(f.events.some(e=>e.type==='upload.backpressure'));
 });
 
+test('marks go out behind the microphone audio, and audio the service reports seconds late is held until that queue drains',async t=>{
+ t.mock.timers.enable({apis:['setInterval']});
+ const f=await fixture(t,'seeduplex'),mic=f.nodes.find(n=>n.name==='v-direct-mic');
+ const binary=()=>f.sent.filter(e=>e instanceof ArrayBuffer).length,frame=()=>mic.port.onmessage({data:new Int16Array(480).buffer});
+ t.mock.timers.tick(1000);t.mock.timers.tick(1000);
+ const marks=f.sent.filter(e=>typeof e==='string'&&JSON.parse(e).type==='uplink.mark').map(JSON.parse);
+ assert.equal(marks.length,2);assert.ok(marks.every(m=>Number.isFinite(m.at)));
+ frame();assert.equal(binary(),1);
+ f.event({type:'uplink.lag',behind:true,lagMs:2400});frame();frame();
+ assert.equal(binary(),1);assert.equal(f.relay.stats.lagShedFrames,2);assert.equal(f.relay.stats.uplinkLagMs,2400);assert.deepEqual(f.errors,[]);
+ f.event({type:'uplink.lag',behind:false,lagMs:300});frame();assert.equal(binary(),2);assert.equal(f.relay.stats.lagShedFrames,2);
+ f.relay.dispose();const before=f.sent.length;t.mock.timers.tick(3000);assert.equal(f.sent.length,before,'no marks after the call');
+});
+
 test('one TV hardware batch reaches the relay in order without waiting for another packet',async t=>{
  let receive;const f=await fixture(t,'seeduplex',false,{stream:{getAudioTracks:()=>[]},subscribePcm:fn=>{receive=fn;}});
  for(let i=1;i<=3;i++)receive(new Int16Array(480).fill(i).buffer,i===3);
