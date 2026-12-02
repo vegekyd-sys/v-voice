@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-seedrealtime-feishu.20261202.1',date:'2026-12-02',
+    title:'飞书群和私聊的电话也能选豆包 SeedRealtime 1.0',
+    items:[
+      '在飞书群或私聊里打开的电话，模型菜单里也有「豆包 SeedRealtime 1.0」了，可以开相机让 V 边看边聊。默认模型还是原来的豆包。',
+      '只对飞书确认过身份的来电者开放；没确认身份的访客和 Public 入口看不到。',
+      '在群和私聊里，作图、做视频和保存参考图仍只在本人入口可用，镜头画面只交给这通电话的模型。',
+    ],
+  },
+  {
     version:'voice-camera-smooth.20261202.1',date:'2026-12-02',
     title:'开着镜头通话更顺，开场白不再被打断',
     items:[
