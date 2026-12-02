@@ -33,6 +33,8 @@ final class RelayPingCompletion: @unchecked Sendable {
     var onFailure: ((Error) -> Void)?
     var onClose: (() -> Void)?
     private(set) var isConnected = false
+    /// Bytes waiting to go up (audio and control); more than a fraction of a second of audio means the uplink is full.
+    var queuedBytes: Int { bufferedBytes }
     private(set) var id: String?
     var onReservation: (([String: Any]) throws -> Void)?
     init(id: String? = nil) { self.id = id }

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import Foundation
+import UIKit
 
 /// A video-only preview. All AVFoundation operations and the latest frame belong to this queue.
 final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
@@ -46,12 +47,18 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             queue.async {
                 guard !self.stopped, self.session?.isRunning == true else { continuation.resume(throwing: CameraUnavailable()); return }
                 guard let frame = self.frame else { continuation.resume(returning: nil); return }
-                let data = self.context.jpegRepresentation(of: CIImage(cvPixelBuffer: frame), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [:])
+                // The page only needs a frame to show under the live layer and to share small (the page re-encodes
+                // it to 640 px); full quality was 90–170 KB a frame across the bridge.
+                let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+                let data = self.context.jpegRepresentation(of: CIImage(cvPixelBuffer: frame), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [quality: 0.5])
                 guard let data, data.count <= 1024 * 1024 else { continuation.resume(throwing: CameraUnavailable()); return }
                 continuation.resume(returning: data)
             }
         }
     }
+
+    /// The running session, for a live preview layer; nil before `start` returns or after `stop`.
+    func previewSession() -> AVCaptureSession? { queue.sync { stopped ? nil : session } }
 
     func stop() {
         queue.async {
@@ -62,6 +69,34 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 }
+/// The camera's own live picture, laid over the page where the page shows its camera (`cameraLayout`).
+/// It never takes touches: the page's buttons under it are cut out of it and stay usable.
+@MainActor final class CameraLayerView: UIView {
+    private let preview: AVCaptureVideoPreviewLayer
+    init(session: AVCaptureSession) {
+        preview = AVCaptureVideoPreviewLayer(session: session)
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false; isHidden = true; clipsToBounds = true
+        preview.videoGravity = .resizeAspectFill
+        if let connection = preview.connection, connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        layer.addSublayer(preview)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+    /// `frame` in the web view's coordinates (CSS pixels at zoom 1); `holes` are the page's controls, cut out.
+    func apply(frame box: CGRect, radius: CGFloat, holes: [(CGRect, CGFloat)], visible: Bool) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        frame = box; layer.cornerRadius = radius; preview.frame = bounds
+        if holes.isEmpty { layer.mask = nil } else {
+            let path = UIBezierPath(rect: bounds)
+            for (rect, r) in holes { path.append(UIBezierPath(roundedRect: rect.offsetBy(dx: -box.minX, dy: -box.minY), cornerRadius: r)) }
+            let mask = CAShapeLayer(); mask.frame = bounds; mask.path = path.cgPath; mask.fillRule = .evenOdd
+            layer.mask = mask
+        }
+        isHidden = !visible || box.width < 2 || box.height < 2
+        CATransaction.commit()
+    }
+}
+
 struct CameraUnavailable: LocalizedError {
     var errorDescription: String? { "摄像头不可用，请检查权限或选择相册图片。" }
 }

@@ -261,10 +261,11 @@ import VVoiceCore
             _ = try await web.evaluateJavaScript("""
                 const native = window.webkit.messageHandlers.voice;
                 const originalPost = native.postMessage.bind(native);
-                window.lenses = [];
+                window.lenses = []; window.layouts = [];
                 Object.defineProperty(window.webkit.messageHandlers, 'voice', {configurable:true, value:{postMessage(msg) {
                     if (msg.action === 'cameraStart') { window.lenses.push(msg.payload.facing); return Promise.resolve({canFlip:true}); }
                     if (msg.action === 'cameraStop') return Promise.resolve({});
+                    if (msg.action === 'cameraLayout') { window.layouts.push(msg.payload); return Promise.resolve({layer:true}); }
                     if (msg.action === 'cameraFrame') {
                         const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 120;
                         const ctx = canvas.getContext('2d'); ctx.fillStyle = window.lenses.at(-1) === 'user' ? 'orange' : 'navy';
@@ -275,6 +276,8 @@ import VVoiceCore
                 document.querySelector('#callPill button[aria-label=分享相机]').click();
                 """)
             try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('.camera-slot .photo-camera img')?.naturalWidth && document.querySelector('.camera-flip:enabled'))") as? Bool == true }
+            // This App draws the live picture itself: the page says where, with its two buttons cut out.
+            try await until { try await web.evaluateJavaScript("window.layouts.some(l => l.visible && l.rect[2] > 100 && l.rect[3] > 100 && l.holes.length >= 2 && l.radius > 0)") as? Bool == true }
             _ = try await web.evaluateJavaScript("document.querySelector('.camera-flip').click()")
             try await until { try await web.evaluateJavaScript("""
                 window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter') === null && document.querySelector('.camera-share:enabled') !== null &&

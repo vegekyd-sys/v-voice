@@ -55,6 +55,9 @@ mountCallUi(document,view,{
       start: (id,cameraID,facing) => post('cameraStart',{cameraID,facing},id),
       frame: async (id,cameraID) => (await post('cameraFrame',{cameraID},id)).jpeg,
       stop: (id,cameraID) => post('cameraStop',{cameraID},id),
+      // An App that draws the camera's live picture over the page (cameraLayer) is told where.
+      get layer() { return current?.capabilities?.cameraLayer === 1; },
+      layout: (id,cameraID,box) => post('cameraLayout',{cameraID,...box},id),
     },
     async cameraFrame(blob,id,{still=false}={}) {
       const jpeg = await encodePhoto(blob);

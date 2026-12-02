@@ -1316,6 +1316,8 @@ import VVoiceCore
         if route == "avatar", fromH5 { response["revision"] = body["revision"] }
         return response
     }
+    /// The call's audio is queued for upload (about half a second or more): camera frames wait.
+    var uplinkBusy: Bool { (transport?.queuedBytes ?? 0) > 16_000 }
     func uploadReference(_ jpeg: Data, owner: String, still: Bool, attachment: Bool = false) async throws -> [String: Any] {
         guard active, presentationID == owner, let voiceID else { throw VoiceError.connection }
         let result = try await api.uploadReference(jpeg, voiceID: voiceID, still: still, attachment: attachment)

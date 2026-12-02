@@ -7,7 +7,7 @@ function FlipIcon() {
 
 export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
-  const lastFrameRequest = useRef(0);
+  const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
   close.current = onClose;
   const [lens,setLens] = useState({facing:'environment',deviceId:''});
@@ -17,6 +17,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
 
   useEffect(() => {
     const cameraID = crypto.randomUUID();
+    currentCamera.current = cameraID;
     let closed = false, stream, timer, stopDrawing;
     setReady(false); setDelivered(false); setError(''); latest.current = null;
     async function refresh() {
@@ -29,7 +30,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
           setPreview('data:image/jpeg;base64,' + jpeg);
           setReady(true);
         }
-        timer = setTimeout(refresh,500);
+        // Under the App's live layer this picture is only what is shared and shown at the edges.
+        timer = setTimeout(refresh,nativePreview.layer ? 1000 : 500);
       } catch { if (!closed) { setReady(false); setError('相机画面已中断'); setDelivered(false); } }
     }
     async function open() {
@@ -105,6 +107,37 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     };
   }, [owner,nativePreview,lens]);
 
+  // The App's live layer (cameraLayer): where the camera is on the page, with its buttons cut out, every
+  // frame it changes; hidden while anything else on the page lies over the camera.
+  const section = useRef(null);
+  useEffect(() => {
+    if (!nativePreview?.layer || !ready) return;
+    const cameraID = currentCamera.current;
+    let stopped = false, frameId, last = '', failures = 0;
+    const tick = () => {
+      if (stopped) return;
+      const el = section.current, box = el?.getBoundingClientRect();
+      if (el && box) {
+        const round = n => Math.round(n * 2) / 2;
+        const inside = (x,y) => { const top = document.elementFromPoint(x,y); return !top || el.contains(top); };
+        const visible = !document.hidden && box.width > 2 && box.height > 2 &&
+          [[0.5,0.5],[0.15,0.15],[0.85,0.15],[0.15,0.85],[0.85,0.85]].every(([fx,fy]) => inside(box.left + box.width*fx, box.top + box.height*fy));
+        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-actions button')].slice(0,8).map(item => {
+          const r = item.getBoundingClientRect(), radius = parseFloat(getComputedStyle(item).borderTopLeftRadius) || 0;
+          return [round(r.left),round(r.top),round(r.width),round(r.height),Math.min(radius,r.height/2)];
+        });
+        const layout = {rect:[round(box.left),round(box.top),round(box.width),round(box.height)],radius:parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0,holes,visible};
+        const key = JSON.stringify(layout);
+        if (key !== last) {
+          last = key;
+          nativePreview.layout(owner,cameraID,layout).then(() => { failures = 0; }, () => { last = ''; if (++failures > 5) stopped = true; });
+        }
+      }
+      frameId = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => { stopped = true; cancelAnimationFrame(frameId); };
+  }, [ready,owner,nativePreview,lens]);
   const frame = () => nativePreview ? latest.current : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight);
   // What is shared with the model is a small frame (liveFrameJpeg), paced by how the uplink copes
   // (nextLiveFrameDelay); the shutter still takes a full photo.
@@ -149,7 +182,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     setReady(false);
     setLens({facing:lens.facing === 'user' ? 'environment' : 'user',deviceId:nativePreview ? '' : nextDevice.current || ''});
   }
-  return <section className="photo-camera" aria-label="相机取景" data-sharing={delivered} data-mirrored={mirrored}>
+  return <section ref={section} className="photo-camera" aria-label="相机取景" data-sharing={delivered} data-mirrored={mirrored}>
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <><video ref={video} muted playsInline aria-hidden="true"/><canvas ref={canvas} role="img" aria-label="相机预览"/></>}
     <div className="camera-top">
       {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
