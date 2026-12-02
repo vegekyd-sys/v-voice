@@ -11,6 +11,7 @@
 //   VOICE_TEST_OUT=<result.json> [VOICE_TEST_BASE=http://127.0.0.1:<port>] node app-media-eval.mjs <model> <opus|pcm> <kbps|0> <rounds>
 //   VOICE_TEST_COOKIE=<cookie> instead of the entry file for a local fixture (ios/scripts/fixture-server.mjs).
 import {readFile, writeFile} from 'node:fs/promises';
+import http from 'node:http';
 import WebSocket from 'ws';
 import OpusScript from 'opusscript';
 import {createMicDecoder} from '../../lab/realtime-direct-tools/opus-downlink.mjs';
@@ -28,14 +29,26 @@ if (entryFile) {
   const link = new URL((await readFile(entryFile, 'utf8')).trim());
   host = link.host; base = process.env.VOICE_TEST_BASE ?? link.origin;
   const access = new URLSearchParams(link.hash.slice(1)).get('access');
-  const response = await fetch(`${base}/voice/api/access?entry=tianyi`, {method: 'POST', headers: {host, 'content-type': 'application/json', 'x-forwarded-proto': 'https'}, body: JSON.stringify({access})});
-  if (!response.ok) throw Error('access ' + response.status);
-  cookie = response.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  const response = await request('POST', '/voice/api/access?entry=tianyi', {host, origin: link.origin, 'content-type': 'application/json'}, JSON.stringify({access}));
+  if (response.status !== 200) throw Error('access ' + response.status);
+  cookie = (response.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).join('; ');
 } else { base = process.env.VOICE_TEST_BASE; host = new URL(base).host; cookie = process.env.VOICE_TEST_COOKIE; }
-const headers = {host, cookie, 'x-forwarded-proto': 'https'};
-const status = await (await fetch(`${base}/voice/api/status`, {headers})).json();
+const headers = {host, cookie};
+// node:http, not fetch: fetch drops a Host header, and the Candidate answers only for its own origin.
+function request(method, path, headers, body) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(new URL(path, base), {method, headers}, res => {
+      const chunks = []; res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString()}));
+    });
+    req.on('error', reject); req.end(body);
+  });
+}
+const status = JSON.parse((await request('GET', '/voice/api/status', headers)).body);
 if (status.nativeDialVersion !== 1) throw Error('Candidate has no one-connection dial');
 const declare = media === 'opus' && status.nativeMediaVersion === 1;
+// VOICE_TEST_DRY=1: check the entry and the service's media contract, place no call.
+if (process.env.VOICE_TEST_DRY === '1') { console.log(JSON.stringify({ready: status.ready, nativeMediaVersion: status.nativeMediaVersion, models: status.models?.map(m => m.id + (m.available === false ? '(off)' : ''))})); process.exit(0); }
 
 const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
 const log = [], turns = [];
