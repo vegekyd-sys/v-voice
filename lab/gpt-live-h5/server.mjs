@@ -230,7 +230,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     return issued;
   };
   const conversationPresentation=binding=>{const context=voiceAccessContext(binding,{publicEnabled:iosPublicEntry,publicTools});return {name:context.conversationLabel,kind:binding.kind,replySync:binding.replySync,accountLabel:context.accountLabel,entryKind:context.entryKind,scopeNote:context.scopeNote};};
-  const visionAllowed = binding => binding.permissionProfile === 'personal-tianyi' && phoneModels().some(m => m.directVision && m.available);
+  // SeedRealtime and its live camera: the owner's entry and every Feishu group or DM phone (a caller Gateway admitted).
+  // Unidentified guests and Public do not get it. Making pictures and keeping reference images stay with the owner (ownerMedia, referenceAllowed).
+  const visionAllowed = binding => ['personal-tianyi','feishu-current'].includes(binding.permissionProfile) && phoneModels().some(m => m.directVision && m.available);
   const entryModels = binding => phoneModels().filter(m => !m.directVision || visionAllowed(binding));
   const referenceAllowed = binding => binding.permissionProfile === 'personal-tianyi' && director?.uploadReference && boardAssets && boardAllowed(binding);
   const improvAllowed = binding => Boolean(director) && binding.permissionProfile === 'personal-tianyi';

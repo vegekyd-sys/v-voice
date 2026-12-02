@@ -12,7 +12,7 @@ import {createIosBindings} from '../lib/ios-bindings.mjs';
 const phone=feishuConversationPhone('lab','oc_groupa');
 const group={id:'feishu-group-fixture',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_groupa',accountId:'cli_fixture',kind:'group',callerId:'tianyi',permissionProfile:'personal-tianyi',accessToken:'group-only-token'.repeat(4)};
 const dm={...group,id:'feishu-dm-fixture',kind:'dm',sessionKey:'agent:makaron:feishu:direct:ou_alice',accessToken:'dm-only-token'.repeat(4)};
-async function fixture(t,{file,legacyEntries=[],extra={}}={}) {
+async function fixture(t,{file,legacyEntries=[],extra={},models=[{id:'seeduplex',available:true},{id:'grok',available:true}],frames=[]}={}) {
  let subject={open_id:'ou_alice',tenant_key:'fixture',name:'Alice Fixture'},reject=false,n=0;
  const calls=[],reservations=[],providerCalls=[];
  const gateway={request:async(method,p)=>{
@@ -26,7 +26,7 @@ async function fixture(t,{file,legacyEntries=[],extra={}}={}) {
   return {ok:true};
  }};
  const server=createLiveH5Server({...extra,enableGrok:true,gateway,iosBindingsFile:file,publicOrigin:'https://voice.example',basePath:'/voice',accessToken:'private-fixture-token'.repeat(4),conversationEntries:[group,dm,...legacyEntries],
-  directVoice:{models:()=>[{id:'seeduplex',available:true},{id:'grok',available:true}],reserve:async p=>{reservations.push(p);return {voiceSessionId:'fixture-call-'+(++n),relayTicket:'fixture',provider:p.model};},attach:()=>true,close:async()=>{},dispose:async()=>{}},
+  directVoice:{models:()=>models,sendImage:(id,bytes)=>{frames.push({id,bytes});return true;},reserve:async p=>{reservations.push(p);return {voiceSessionId:'fixture-call-'+(++n),relayTicket:'fixture',provider:p.model};},attach:()=>true,close:async()=>{},dispose:async()=>{}},
   feishuLogin:{appId:'cli_fixture',appSecret:'fixture-private-secret',accountId:'lab',conversations:true,allowUnidentified:true,admissionReuseMs:0,
    actors:[{openId:'ou_alice',tenantKey:'fixture',callerId:'tianyi',defaultPhoneId:dm.id,phoneIds:[group.id,dm.id,...legacyEntries.map(x=>x.id)]}],
    fetchImpl:async(url,init)=>{
@@ -400,4 +400,30 @@ test('client verify mode starts the page at once and reloads only for another ac
  await run({verified:true,changed:false,status:{ready:true}});assert.deepEqual(reloads,[]);
  await run({verified:true,changed:true,status:{ready:true}});assert.deepEqual(reloads,['reload']);
  await run({verified:false,revoked:true,location:'/voice/feishu?phone=x&guest=1',status:{ready:true,unidentified:true}});assert.deepEqual(reloads,['reload','/voice/feishu?phone=x&guest=1']);
+});
+
+test('SeedRealtime and its camera are open on Feishu group and DM phones; guests still cannot dial it',async t=>{
+ const frames=[],models=[{id:'seeduplex',available:true},{id:'seedrealtime',directVision:true,available:true}];
+ const f=await fixture(t,{models,frames});
+ const {location}=await f.clientLogin();await f.send(location,{ua:'Lark/7.0'});
+ const status=(await f.send('/voice/api/status?phone='+phone)).json();
+ assert.equal(status.directVision,true);assert(status.models.some(m=>m.id==='seedrealtime'));
+ assert.equal(status.referenceUpload,undefined,'reference images stay with the owner');
+ const call=await f.send('/voice/api/session?phone='+phone,{body:{model:'seedrealtime'}});assert.equal(call.status,200,call.text);
+ const reservation=f.reservations.at(-1);assert.equal(reservation.actorScoped,true);assert.equal(reservation.ownerMedia,undefined);
+ const id=call.json().voiceSessionId,jpg=Buffer.from([255,216,255,217]);
+ const upload=flag=>new Promise((resolve,reject)=>{
+  const req=request({host:'127.0.0.1',port:f.port,path:'/voice/api/reference-image?phone='+phone+'&call='+id+flag,method:'POST',headers:{host:'voice.example',origin:'https://voice.example',cookie:[...f.jar].map(([k,v])=>k+'='+v).join('; '),'content-type':'image/jpeg'}},res=>{let text='';res.on('data',b=>text+=b);res.on('end',()=>resolve({status:res.statusCode,json:()=>JSON.parse(text)}));});
+  req.on('error',reject);req.end(jpg);
+ });
+ const live=await upload('');assert.equal(live.status,200);assert.deepEqual(live.json(),{id:'camera-frame',direct:true});
+ const attached=await upload('&attachment=1&still=1');assert.equal(attached.status,200);assert.equal(attached.json().referenceSaved,undefined);
+ assert.equal(frames.length,2);assert.equal(frames[0].id,id);
+ await f.send('/voice/api/close?phone='+phone,{body:{voiceSessionId:id}});
+ f.setSubject({open_id:'ou_external',tenant_key:'external',name:'External Fixture'});f.setDenied(true);
+ const guest=await f.clientLogin();await f.send(guest.location);
+ const guestStatus=(await f.send('/voice/api/status?phone='+phone)).json();
+ assert.equal(guestStatus.unidentified,true);assert.equal(guestStatus.directVision,undefined);
+ assert(!(guestStatus.models??[]).some(m=>m.id==='seedrealtime'));
+ const refused=await f.send('/voice/api/session?phone='+phone,{body:{model:'seedrealtime'}});assert.equal(refused.status,403);
 });
