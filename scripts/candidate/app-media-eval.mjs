@@ -24,15 +24,15 @@ const kbps = Number(kbpsText), rounds = Number(roundsText);
 const questions = await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)})));
 
 // Where to connect, and as which host: the Candidate's own origin, reached on V itself.
-let base, host, cookie;
+let base, host, cookie, origin;
 if (entryFile) {
   const link = new URL((await readFile(entryFile, 'utf8')).trim());
-  host = link.host; base = process.env.VOICE_TEST_BASE ?? link.origin;
+  host = link.host; origin = link.origin; base = process.env.VOICE_TEST_BASE ?? link.origin;
   const access = new URLSearchParams(link.hash.slice(1)).get('access');
   const response = await request('POST', '/voice/api/access?entry=tianyi', {host, origin: link.origin, 'content-type': 'application/json'}, JSON.stringify({access}));
   if (response.status !== 200) throw Error('access ' + response.status);
   cookie = (response.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).join('; ');
-} else { base = process.env.VOICE_TEST_BASE; host = new URL(base).host; cookie = process.env.VOICE_TEST_COOKIE; }
+} else { base = process.env.VOICE_TEST_BASE; host = new URL(base).host; origin = new URL(base).origin; cookie = process.env.VOICE_TEST_COOKIE; }
 const headers = {host, cookie};
 // node:http, not fetch: fetch drops a Host header, and the Candidate answers only for its own origin.
 function request(method, path, headers, body) {
@@ -53,7 +53,8 @@ if (process.env.VOICE_TEST_DRY === '1') { console.log(JSON.stringify({ready: sta
 const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
 const log = [], turns = [];
 const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion: '1', ...(declare ? {nativeMediaVersion: '1'} : {})});
-const ws = new WebSocket(`${base.replace(/^http/u, 'ws')}/voice/api/dial?${query}`, {headers});
+// The dial must come from the Candidate's own origin, as the App's and the page's do.
+const ws = new WebSocket(`${base.replace(/^http/u, 'ws')}/voice/api/dial?${query}`, {headers: {...headers, origin}});
 
 // The phone's uplink: everything queued, drained at `kbps`.
 const link = {queue: [], bytes: 0, peak: 0, sent: 0};
