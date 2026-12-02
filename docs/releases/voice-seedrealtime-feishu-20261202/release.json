@@ -1,0 +1,38 @@
+{
+  "version": "voice-seedrealtime-feishu.20261202.1",
+  "verifiedAt": "2026-12-02T23:20:00+08:00",
+  "sourceCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
+  "mergePRs": [
+    314
+  ],
+  "previousRunningCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
+  "filesSha256": "9cf7e1fe2196bd2c7bb1145f1a1ddc479ccb9151cae76c18f0981634b4981e25",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/46911439745",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "c0d69fe899b25157c6399591ab87e256135a230390cab33f867576b674e1c025",
+  "configuration": [
+    "两个节点的配置都没改。"
+  ],
+  "changes": [
+    "SeedRealtime 1.0 和实时相机从本人入口扩大到所有飞书群和私聊电话中经 Gateway 确认的来电者（visionAllowed 加入 feishu-current，#314）。",
+    "未确认身份的访客和 Public 仍看不到、拨打返回 403；作图和做视频（ownerMedia）、保存参考图（referenceAllowed）仍只限本人入口；镜头画面只交给这通电话的模型。"
+  ],
+  "acceptance": [
+    "tests/feishu-caller-identity.test.mjs：已确认的飞书来电者能看到并拨打 SeedRealtime（actorScoped、没有 ownerMedia），实时画面和所选照片都交给了模型，照片没有存成参考图；被拒的访客看不到，拨打返回 403。npm test 1692/1692，main CI 通过。",
+    "正式服务：两个节点都在 817114df，filesSha256 一致，matrix complete；Gateway InvocationID 前后相同；正式入口的 /changelog.mjs 已包含本版本。"
+  ],
+  "notVerified": [
+    "Candidate 没配飞书登录，没在真实飞书群或私聊里拨打过；等 Tianyi 实际拨打验收。",
+    "发布后没在正式入口自动拨号。"
+  ]
+}

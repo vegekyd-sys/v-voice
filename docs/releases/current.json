@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-camera-smooth-20261202",
-  "version": "voice-camera-smooth.20261202.1",
-  "entryCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
-  "deviceEntryCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
-  "filesSha256": "cde33ef4a39d13f1ab1916d21656d1abbe7ea7b378ab4acaa4e15fbb3fa1b562",
-  "registration": "voice-camera-smooth-20261202/release.json",
-  "previousEntryCommit": "ad4723d3679cdd85184d1ad1856dc9f6514e2831",
+  "release": "voice-seedrealtime-feishu-20261202",
+  "version": "voice-seedrealtime-feishu.20261202.1",
+  "entryCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
+  "deviceEntryCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
+  "filesSha256": "9cf7e1fe2196bd2c7bb1145f1a1ddc479ccb9151cae76c18f0981634b4981e25",
+  "registration": "voice-seedrealtime-feishu-20261202/release.json",
+  "previousEntryCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-02T22:25:00+08:00",
-  "runtimeDifference": "开着相机时画面更小、让路给音频；打开镜头时显示模糊玻璃；App 首页不显示就绪；App 上 SeedRealtime 的开场白不被回声打断。iOS build 53 在内部 TestFlight。配置没变。"
+  "validatedAt": "2026-12-02T23:20:00+08:00",
+  "runtimeDifference": "飞书群和私聊里经确认的来电者也能选 SeedRealtime 1.0 并开相机；访客和 Public 不变，作图仍只限本人入口。配置没变。"
 }
