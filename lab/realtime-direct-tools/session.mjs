@@ -45,6 +45,7 @@ import {compactSearchResult,isSearchTool,searchMetrics,searchResultText,datedQue
 import {createAudioDeliveryMetrics} from './audio-delivery-metrics.mjs';
 import {createPlaybackText,playbackEchoLike} from './playback-echo.mjs';
 import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
+import {createPacedDownlink} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
 
 // The one line between what the voice model does itself and what goes to V's backend, for every kind
@@ -773,7 +774,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // (The waiting lines were recorded in the default voice: a call in another voice waits quietly instead of hearing a second voice.)
     const noticeClips=traitsOf(s).hostToolSpeech?loadToolStartClips():null,progressClips=traitsOf(s).hostToolSpeech&&[SEEDUPLEX_VOICE,SEED_REALTIME_VOICE].includes(s.voice)?toolProgressClips??loadToolProgressClips():[];
     s.audioDelivery=createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})});
-    const deliverAudio=(audio,metadata={})=>{if(!current(s))return;emit(s,{type:'audio',sequence:++s.audioSequence,...(s.outputEncoder?.encode(audio) ?? {audio:audio.toString('base64')}),sampleRate:24000,...metadata});onOutputAudio(s.id,audio);s.audioDelivery.packet(audio.length,metadata.responseId);s.playback.sent(metadata.responseId,audio.length,{scripted:metadata.source==='injected-speech'});audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});};
+    // SeedRealtime's audio reaches the phone at the pace it plays (paced-downlink.mjs); other models as before.
+    s.downlink=createPacedDownlink({paced:traitsOf(s).providerTurnEvents===true,live:()=>current(s),send:(audio,metadata={})=>{emit(s,{type:'audio',sequence:++s.audioSequence,...(s.outputEncoder?.encode(audio) ?? {audio:audio.toString('base64')}),sampleRate:24000,...metadata});onOutputAudio(s.id,audio);s.audioDelivery.packet(audio.length,metadata.responseId);s.playback.sent(metadata.responseId,audio.length,{scripted:metadata.source==='injected-speech'});audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});}});
+    const deliverAudio=(audio,metadata={})=>{if(!current(s))return;s.downlink.audio(audio,metadata);};
     // A slow native lookup gets a cached "still looking" line, delivered like the
     // start notice: never upstream TTS, which can cost the pending function its turn.
     s.progressNotice=index=>{
@@ -782,7 +785,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!clip||!noticeClips||s.ending||s.speakerRouting||!waiting.length||waiting.some(([name,args])=>name==='exec'&&s.mediaCliAvailable&&/^\s*makaron(?:\s|$)/u.test(args.command??'')||!toolStartClip({name,args},noticeClips)))return false;
       emit(s,{type:'transcript',role:'assistant',text:clip.text,final:true,source:'tool-progress'});
       audit({type:'transcript',voiceSessionId:s.id,role:'assistant',text:clip.text,final:true,source:'tool-progress'});
-      deliverAudio(clip.pcm,{source:clip.source,sha256:clip.sha256});emit(s,{type:'audio.done'});return true;
+      deliverAudio(clip.pcm,{source:clip.source,sha256:clip.sha256});s.downlink.after(undefined,()=>emit(s,{type:'audio.done'}));return true;
     };
     const invoke=async(name,args,callId,signal)=>{
       if(signal.aborted||!current(s))throw Error('本次任务已取消');
@@ -1225,12 +1228,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         };
         if(role==='assistant'&&!source)floorGate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },
-      onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{s.audioDelivery?.finish('clear');s.playback.cleared(metadata?.retiredResponseId);endYield(s,metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
+      onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{s.audioDelivery?.finish('clear');s.playback.cleared(metadata?.retiredResponseId);endYield(s,metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
       onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.audioDelivery?.finish('segment-done');s.responseActive=false;}),
-      onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{s.audioDelivery?.finish('done');if(e.status==='completed')s.playback.generated(e.responseId);void s.replyDelivery?.finish(e);s.responseActive=false;s.narrationBusyUntil=0;if(e.status==='completed')emit(s,{type:'audio.done',...(e.responseId?{responseId:e.responseId}:{})});audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
+      onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{s.audioDelivery?.finish('done');if(e.status==='completed')s.playback.generated(e.responseId);void s.replyDelivery?.finish(e);s.responseActive=false;s.narrationBusyUntil=0;if(e.status==='completed'){const ended=()=>emit(s,{type:'audio.done',...(e.responseId?{responseId:e.responseId}:{})});if(s.downlink)s.downlink.after(e.responseId,ended);else ended();}audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
         // (A voice path that hears the caller still speaking is waited for: what they are saying may undo the hang-up.)
         const ending=s.ending,after=()=>{if(!current(s)||s.ending!==ending)return;ending.completed=true;emit(s,{type:'end.after-playback',callId:ending.callId});};
-        const held=s.bridge?.endingHeld?.();if(typeof held?.then==='function')void held.then(after,after);else after();
+        const held=s.bridge?.endingHeld?.();const finish=()=>s.downlink?s.downlink.after(e.responseId,after):after();if(typeof held?.then==='function')void held.then(finish,finish);else finish();
       }})),
       onEvent:e=>{if(e.type==='response.created'){s.responseActive=true;s.responseActivityAt=Date.now();s.replyDelivery?.begin(e.responseId);}
         if(e.type==='native.listening-aside')s.replyDelivery?.ignore(e.responseId);

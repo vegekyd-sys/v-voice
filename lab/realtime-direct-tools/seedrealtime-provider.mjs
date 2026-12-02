@@ -45,6 +45,7 @@ const UNANSWERED_LINE = '刚才那句我没接上，你再说一遍？';
 // keeps playing until the caller's words confirm the interruption. Words that are V's own are not that.
 const CONFIRM_MS = 1800; // inside HESITATION_MS: settled before the empty turn is closed
 const SEED_ECHO = Object.freeze({maxUnits:40,minShare:0.8});
+const VOICED_CANCEL_MS = 400;
 const ECHO_MEMORY_MS = 20000;
 // A cut lesson is said on from the sentence V had reached; it starts when what was made of it has played.
 const RESUME_LEAD_MS = 800;
@@ -410,6 +411,9 @@ export class SeedRealtimeBridge {
           // The draft is the whole phrase so far: a few characters of it that are not V's own confirm the caller.
           const echo = this.echo(text);
           if (this.interruption && !echo && units(text) >= 3) this.confirmInterruption();
+          // The model has finished making V's line and does not cancel it, but it is still playing: the
+          // caller's own words stop it (call 21a8ac6e: a 46 s lesson had been made in 6 s).
+          else if (!this.interruption && this.clientPlaying && this.spoken && !echo && units(text) >= 3 && !this.typed) this.interruptPlayback('caller-speech');
           r.onInputCaption?.(echo ? '' : text);
         }
         break;
@@ -575,6 +579,30 @@ export class SeedRealtimeBridge {
     if (this.interruption) this.confirmInterruption();
     const items = new Set(this.turn?.item ? [this.turn.item] : []);
     this.interruption = {retiredResponseId,host,retry,generated,items,timer:setTimeout(() => this.releaseInterruption('no-words'),CONFIRM_MS)};
+    // A voice in the caller's audio as the model cancels is the caller: no need to wait for the words.
+    // (The phantom cancels came with the App's microphone silent.)
+    if (performance.now() - (this.voiceAt ?? -Infinity) < VOICED_CANCEL_MS) this.confirmInterruption();
+  }
+  // Stop what V is saying for the caller, whether or not the model still makes it.
+  interruptPlayback(reason) {
+    const spoken = this.spoken;
+    if (!spoken) return;
+    this.spoken = null;
+    if (this.responseActive && this.audioResponseId === spoken.id) {
+      this.retire(spoken.id);
+      if (this.outputId) this.retiredOutput.add(this.outputId);
+      this.outputId = null;
+      this.responseActive = false;
+      this.hostResponse = null;
+      this.send({type:'response.cancel'});
+      this.request.onResponseDone?.({status:'cancelled',responseId:spoken.id});
+    }
+    this.hostQueue = this.hostQueue.filter(line => !line.resume);
+    this.phantom = null;
+    const rest = spoken.host && this.hostRemainder(spoken.host,{heard:true});
+    if (rest) this.cutLine = {text:rest,source:spoken.host.source,at:performance.now()};
+    this.request.onDiagnostic?.({stage:'caller-interrupted',reason});
+    this.request.onClearAudio?.('provider-canceled',{retiredResponseId:spoken.id});
   }
   // How far into a host line V got: what was made of it (generated) or what has played (heard).
   hostRemainder(host,{heard=false}={}) {

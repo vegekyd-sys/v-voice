@@ -2534,6 +2534,7 @@ test('SeedRealtime sends JPEG and microphone to one session, only a provider can
   assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,0);
   assert(f.client.sent.some(e=>e.type==='transcript'&&e.text==='嗯'));
   const cancel=()=>f.event({type:'response.canceled',question_id});
+  await delay(450); // (the microphone frame above is no longer a voice in the uplink)
   cancel(); audio(); cancel();
   // The cancel alone is not the caller: what is on the phone plays until their words confirm it.
   assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,0);
@@ -3134,5 +3135,77 @@ for(const client of ['web','app']){
     f.event({type:'conversation.item.input_audio_transcription.started',item_id:'stop'});
     f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'stop',delta:'等一下我问你'});
     assert.equal(clears(),1,'the caller\'s words stop V');
+  });
+}
+
+test('a SeedRealtime cancel that comes with the caller\'s voice in the uplink stops V at once',async t=>{
+  const {bridge,cleared}=seedBridge(t);
+  const loud=Buffer.alloc(640);for(let i=0;i<loud.length;i+=2)loud.writeInt16LE(i%4?6000:-6000,i);
+  bridge.receive({type:'response.created',question_id:'reply'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'reply',response_id:'v',delta:pcmOfChars(10)});
+  for(let i=0;i<5;i++){bridge.sendAudio(loud);await delay(20);}
+  bridge.receive({type:'response.canceled',question_id:'reply'});
+  assert.equal(cleared.length,1);
+});
+
+test('the caller\'s words stop a finished SeedRealtime lesson still playing, without the model\'s cancel',async t=>{
+  const {bridge,sent,cleared,diagnostics}=seedBridge(t);
+  const script='长城建在山脊上。每隔一段有一座烽火台。烽火台用来传递消息。'.repeat(3);
+  bridge.adoptBackgroundTool('lesson','讲讲长城');
+  bridge.completeBackgroundTool('lesson',{result:script},{spokenText:script,displayedFullResult:true});
+  await delay(60);
+  bridge.receive({type:'response.created',question_id:'lesson'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:pcmOfChars(30)});
+  bridge.receive({type:'response.done',question_id:'lesson'});
+  bridge.playbackState(true);
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'ask'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.delta',item_id:'ask',delta:'太和'});
+  assert.equal(cleared.length,0,'two characters of V\'s own are not enough');
+  bridge.receive({type:'conversation.item.input_audio_transcription.delta',item_id:'ask',delta:'等一下那八达岭呢'});
+  assert.equal(cleared.length,1);
+  assert(diagnostics.includes('caller-interrupted'));
+  assert.equal(bridge.takeCutLine(),script,'kept for "go on" (nothing of it had played yet)');
+  assert(!sent.some(e=>e.type==='response.cancel'),'nothing upstream to cancel: it was finished');
+});
+
+test('SeedRealtime audio reaches the phone at the pace it plays, and a stop drops what is held back',async t=>{
+  const {createPacedDownlink}=await import('./paced-downlink.mjs');
+  let clock=0;const sent=[],ran=[];
+  const link=createPacedDownlink({send:(audio,meta)=>sent.push(meta.n),now:()=>clock,leadMs:1500});
+  t.after(()=>link.close());
+  // A 10 s lesson made in one go, in one-second pieces.
+  for(let n=0;n<10;n++)link.audio(Buffer.alloc(48000),{responseId:'lesson',n});
+  link.after('lesson',()=>ran.push('done'));
+  assert.deepEqual(sent,[0,1],'two seconds ahead at most');
+  clock=1000;link.audio(Buffer.alloc(0),{responseId:'lesson',n:'tick'});
+  assert.deepEqual(sent.slice(0,3),[0,1,2]);
+  assert.deepEqual(ran,[],'the end waits behind its audio');
+  link.drop('lesson');
+  assert.equal(link.heldMs,0);
+  assert.deepEqual(ran,[],'the end of a cleared response is not sent');
+  const plain=createPacedDownlink({paced:false,send:(audio,meta)=>sent.push(meta.n),now:()=>clock});
+  plain.audio(Buffer.alloc(480000),{n:'whole'});plain.audio(Buffer.alloc(480000),{n:'whole-2'});
+  assert(sent.includes('whole-2'),'other models are not paced');
+});
+
+for(const client of ['web','app']){
+  test(`${client}: SeedRealtime's end of a lesson reaches the phone after its paced audio`,async t=>{
+    const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},...(client==='app'?{nativeRuntimeVersion:1}:{})});
+    t.after(()=>f.service.dispose());
+    const audio=()=>clientEffects(f,client==='app'?'audio.append':'audio').length;
+    const done=()=>clientEffects(f,client==='app'?'audio.complete':'audio.done').length;
+    f.event({type:'response.created',question_id:'lesson'});
+    for(let i=0;i<10;i++)f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+    f.event({type:'response.done',question_id:'lesson'});
+    assert(audio()<=3,'not the whole lesson at once');
+    assert.equal(done(),0);
+    // The caller stops it: what was held back never goes out.
+    f.event({type:'conversation.item.input_audio_transcription.started',item_id:'stop'});
+    f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+    f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'stop',delta:'停一下我问你'});
+    const sentBefore=audio();
+    await delay(1200);
+    assert.equal(audio(),sentBefore);
+    assert.equal(clientEffects(f,'audio.clear').length,1);
   });
 }
