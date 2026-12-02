@@ -28,10 +28,16 @@ let base, host, cookie, origin;
 if (entryFile) {
   const link = new URL((await readFile(entryFile, 'utf8')).trim());
   host = link.host; origin = link.origin; base = process.env.VOICE_TEST_BASE ?? link.origin;
-  const access = new URLSearchParams(link.hash.slice(1)).get('access');
-  const response = await request('POST', '/voice/api/access?entry=tianyi', {host, origin: link.origin, 'content-type': 'application/json'}, JSON.stringify({access}));
-  if (response.status !== 200) throw Error('access ' + response.status);
-  cookie = (response.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).join('; ');
+  // /api/access is rate limited: exchange the link once, keep the cookie for the next calls of a run.
+  const saved = process.env.VOICE_TEST_COOKIE_FILE;
+  cookie = saved ? await readFile(saved, 'utf8').then(v => v.trim()).catch(() => '') : '';
+  if (!cookie) {
+    const access = new URLSearchParams(link.hash.slice(1)).get('access');
+    const response = await request('POST', '/voice/api/access?entry=tianyi', {host, origin: link.origin, 'content-type': 'application/json'}, JSON.stringify({access}));
+    if (response.status !== 200) throw Error('access ' + response.status);
+    cookie = (response.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).join('; ');
+    if (saved) await writeFile(saved, cookie, {mode: 0o600});
+  }
 } else { base = process.env.VOICE_TEST_BASE; host = new URL(base).host; origin = new URL(base).origin; cookie = process.env.VOICE_TEST_COOKIE; }
 const headers = {host, cookie};
 // node:http, not fetch: fetch drops a Host header, and the Candidate answers only for its own origin.
