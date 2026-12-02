@@ -17,6 +17,10 @@ export function seedRealtimeVoice(voice = SEED_REALTIME_VOICE) {
 }
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
+const BACKLOG_BYTES = frameBytes * 3; // more than 60 ms waiting is a backlog
+const CATCH_UP_FRAMES = 3;
+// A burst longer than this is cut from its oldest end (caught up at four frames a beat, it drains in a third of its length).
+const MIC_CAP_BYTES = 32000;
 // The model decides when the caller has finished, and waits through a pause in an unfinished
 // sentence (call of 12/01: five pauses of about 0.9 s in one request, none taken as its end).
 // A turn the caller trails off in, or one the service never closes, is closed after this much
@@ -181,13 +185,26 @@ export class SeedRealtimeBridge {
       }));
     });
   }
+  // One 20 ms frame from the front of the caller's audio (a backlog being caught up).
+  sendFrame(source) {
+    const bytes = source.subarray(0,frameBytes);
+    this.send({type:'input_audio_buffer.append',audio:Buffer.from(bytes).toString('base64')});
+    this.watchTurn(bytes);
+    this.microphone = source.subarray(frameBytes);
+  }
   sendAudio(pcm) {
     if (!this.ready || this.typed) return;
     const input = this.resampler ? this.resampler.push(pcm) : pcm;
-    this.microphone = Buffer.concat([this.microphone,input]).subarray(-16000);
+    this.microphone = Buffer.concat([this.microphone,input]).subarray(-MIC_CAP_BYTES);
   }
   tick() {
     if (!this.ready || this.socket.bufferedAmount > 1024*1024) return;
+    // The caller's audio can arrive in a burst after the phone's uplink stalls (camera frames, cross-border
+    // Wi-Fi), and a late timer skips a beat that is never made up. One frame a beat then kept a backlog for
+    // the rest of the call: half a second behind, the oldest audio dropped at the cap, and the model no
+    // longer heard where a sentence ended (App calls of 12/02: the buffer was full 65% of a camera call,
+    // nearly every turn was closed by our own two-second commit). Catch up a few frames a beat instead.
+    if (!this.typed) for (let extra = 0; extra < CATCH_UP_FRAMES && this.microphone.length >= frameBytes + BACKLOG_BYTES; extra++) this.sendFrame(this.microphone);
     const source = this.typed?.pcm ?? this.microphone;
     const bytes = Buffer.alloc(frameBytes);
     source.copy(bytes,0,0,frameBytes);

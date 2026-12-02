@@ -3093,3 +3093,46 @@ test('a lesson does not wait out a phone that reports speaking with nothing left
   assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script.say),4000));
   assert(Date.now()-started<4000,'not the 8 s cap');
 });
+
+test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',async t=>{
+  const {bridge,sent}=seedBridge(t);
+  const appended=()=>sent.filter(e=>e.type==='input_audio_buffer.append').length;
+  const before=appended();
+  // 800 ms of audio arrives at once (a stalled phone uplink flushing), then the caller goes on in real time.
+  bridge.sendAudio(Buffer.alloc(640*40,1));
+  const live=setInterval(()=>bridge.sendAudio(Buffer.alloc(640,1)),20);
+  await delay(600);
+  clearInterval(live);
+  assert(bridge.microphone.length<=640*3,'the backlog is gone within the burst\'s own length');
+  assert(appended()-before>=40+25,'every frame of the burst went upstream');
+});
+
+// The web page and the iOS App are two clients of one service. Whatever the service decides about
+// SeedRealtime's interruptions and lessons must reach both the same way: the App was where the
+// 12/02 calls went wrong while the web page looked right.
+const clientEffects=(f,op)=>f.client.sent.flatMap(e=>e.type==='native.runtime'?e.effects.filter(x=>x.op===op):e.type===op?[e]:[]);
+for(const client of ['web','app']){
+  test(`${client}: a SeedRealtime cancel with nobody speaking leaves V playing, the caller's words stop it`,async t=>{
+    const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},...(client==='app'?{nativeRuntimeVersion:1}:{})});
+    t.after(()=>f.service.dispose());
+    const clears=()=>clientEffects(f,'audio.clear').length;
+    f.event({type:'response.created',question_id:'reply'});
+    f.event({type:'response.output_audio.delta',question_id:'reply',response_id:'v',delta:pcmOfChars(20)});
+    f.event({type:'response.done',question_id:'reply'});
+    // Seed's late cancel of a finished reply, a turn on silence, nothing said.
+    f.event({type:'response.canceled',question_id:'reply'});
+    f.event({type:'conversation.item.input_audio_transcription.started',item_id:'ghost'});
+    await delay(2000);
+    assert.equal(clears(),0,'V keeps playing');
+    f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ghost',transcript:''});
+    f.event({type:'response.created',question_id:'ghost'});
+    assert(f.upstream.sent.some(e=>e.type==='response.cancel'),'the reply to nothing is not played');
+    // A real interruption.
+    f.event({type:'response.created',question_id:'second'});
+    f.event({type:'response.output_audio.delta',question_id:'second',response_id:'v2',delta:pcmOfChars(20)});
+    f.event({type:'response.canceled',question_id:'second'});
+    f.event({type:'conversation.item.input_audio_transcription.started',item_id:'stop'});
+    f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'stop',delta:'等一下我问你'});
+    assert.equal(clears(),1,'the caller\'s words stop V');
+  });
+}
