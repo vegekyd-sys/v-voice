@@ -19,9 +19,9 @@ what it can do; it never turns a feature on by itself.
 {"nativeMedia": {"version": 1, "input": "opus24-v1", "output": "opus24-v1", "markMS": 1000, "statsMS": 2000, "shed": true}}
 ```
 
-- `input` / `output`: `opus24-v1` or `pcm16`. Which models get Opus is the service's choice
-  (`VOICE_APP_MEDIA_MODELS`, default `seedrealtime`). Doubao Duplex and GPT Live 1.1 keep PCM until an A/B against
-  production says Opus is no worse for them.
+- `input` / `output`: `opus24-v1` or `pcm16`. Which models get Opus is the service's choice: every relay model by
+  default (Tianyi agreed 12/03 that all models may use Opus); `VOICE_APP_MEDIA_MODELS=seedrealtime,grok` narrows it,
+  and a model left out goes back to PCM with no App build.
 - `markMS` / `statsMS`: how often the terminal sends `uplink.mark` and `playback.stats`. These only measure; they
   change nothing the caller hears, so every App call sends them.
 - `shed`: whether the service may tell this terminal to stop sending microphone audio while the uplink is behind
@@ -47,6 +47,6 @@ against a chunk made by the service's own encoder.
 ## Compatibility
 
 - An App without `nativeMediaVersion` gets exactly what it got before: PCM both ways, no `uplink.lag`.
-- An App from this build on ignores native-runtime operations it does not know, so later services can add
-  operations without breaking it.
+- An App rejects a native-runtime operation it does not know (by design), so the service sends a new operation
+  such as `uplink.lag` only to an App that declared the version that has it.
 - If Opus fails on the App (no encoder), it keeps sending binary PCM; the service accepts both in the same call.

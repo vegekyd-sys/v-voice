@@ -112,6 +112,12 @@ import VVoiceCore
     private(set) var speakerNoticeKind = "notice"
     @ObservationIgnored private var nativeRuntime: NativeRuntimePolicy?
     @ObservationIgnored private var nativeRuntimeRevision = 0
+    /// The service's media choice for this call (docs/terminal-media.md); nil keeps PCM and sends no marks.
+    @ObservationIgnored private var nativeMedia: NativeMedia?
+    @ObservationIgnored private var micEncoder: OpusMicEncoder?
+    @ObservationIgnored private var micEncoderMisses = 0
+    @ObservationIgnored private var mediaTask: Task<Void, Never>?
+    @ObservationIgnored private var mediaStats = (inputFrames: 0, opusPackets: 0, uplinkLagMS: 0.0)
     @ObservationIgnored private let location: any DeviceLocationProviding
     @ObservationIgnored private var locationTask: Task<Void, Never>?
     @ObservationIgnored private var deviceCapabilityRevision = 0
@@ -446,6 +452,10 @@ import VVoiceCore
             CallDiagnostics.record("call.runtime", code: "v=1 policy=\(fingerprint) onsetMS=\(nativeRuntime!.pause.onsetMS) thinkingMS=\(nativeRuntime!.timing.thinkingMS)")
         } else { nativeRuntime = nil }
         nativeRuntimeRevision = 0
+        nativeMedia = nativeRuntime == nil ? nil : try NativeMedia.decode(reservation["nativeMedia"])
+        micEncoder = nativeMedia?.opusInput == true ? OpusMicEncoder() : nil
+        micEncoderMisses = 0; mediaStats = (0, 0, 0)
+        if let m = nativeMedia { CallDiagnostics.record("call.media", code: "opusIn=\(m.opusInput) encoder=\(micEncoder != nil) opusOut=\(m.opusOutput) shed=\(m.shed)") }
         nativeLocationEnabled = (reservation["nativeDeviceActions"] as? [String: Any])?["version"] as? Int == 1
         locationRequests.removeAll(); deviceCapabilityRevision = 0
         nativeDuplex = reservation["nativeDuplex"] as? Bool == true
@@ -538,6 +548,7 @@ import VVoiceCore
             if let models = status["models"] as? [[String: Any]], !models.contains(where: { $0["id"] as? String == model.rawValue && $0["available"] as? Bool != false }) { throw VoiceError.unavailable }
             applyOptions(status)
             var request: [String: Any] = ["model": model.rawValue, "nativeRuntimeVersion": 1, "nativeDeviceActions": DeviceLocation.declaration]
+            if api.nativeMediaVersion == 1 { request["nativeMediaVersion"] = NativeMedia.declaration }
             if model == .grok, !grokVoices.isEmpty { request["voice"] = grokVoice }
             if model == .seeduplex, let policy = preferredPhoneInputPolicy, ["native", "speaker"].contains(policy) { request["inputPolicy"] = policy }
             if model == .gptLive { request["inputPolicy"] = "native" }
@@ -577,7 +588,7 @@ import VVoiceCore
                     relay.send(["type": "barge-in"])
                 }
             }
-            relay.sendAudio(self.muted ? Data(count: data.count) : data)
+            self.sendMicrophone(self.muted ? Data(count: data.count) : data, relay: relay)
         }
         audio.onPlayback = { [weak self] playing in
             guard let self, self.owned(owner), self.phase != .interrupted, self.providerReady, self.audioReady else { return }
@@ -600,6 +611,7 @@ import VVoiceCore
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: "已接通，可以开口") }
         if greeting { relay.send(["type": "greeting"]) }
+        startMediaReports(relay: relay, owner: owner)
         publish(connected: greeting)
         heartbeat?.cancel()
         heartbeat = Task { [weak self] in
@@ -887,7 +899,9 @@ import VVoiceCore
     private func applyNativeEffect(_ e: NativeRuntimeEffect, owner: UUID) throws {
         switch e.op {
         case "audio.append":
-            var value: [String: Any] = ["sampleRate":e.sampleRate!,"audio":e.audio!]
+            var value: [String: Any] = ["sampleRate":e.sampleRate!]
+            if let packets = e.packets, let samples = e.samples { value["pcm"] = try OpusChunkDecoder.decode(packets: packets, samples: samples) }
+            else { value["audio"] = e.audio! }
             value["sequence"] = e.sequence; value["responseId"] = e.responseId
             try appendPCM(value, localBargeIn: e.localBargeIn == true)
         case "audio.clear":
@@ -897,6 +911,10 @@ import VVoiceCore
                 if nativeDuplex { responseID = nil }
             }
             clearOutput()
+        case "uplink.lag":
+            guard nativeMedia?.shed == true else { return }
+            transport?.uplinkBehind = e.behind == true; mediaStats.uplinkLagMS = e.lagMs ?? 0
+            CallDiagnostics.record(e.behind == true ? "audio.uplink-behind" : "audio.uplink-caught-up", code: "lagMS=\(Int(e.lagMs ?? 0)) shed=\(transport?.lagShedFrames ?? 0)")
         case "audio.complete":
             if let completed = e.responseId, retiredResponses.contains(completed) { return }
             if let completed = e.responseId, let current = responseID, completed != current { return }
@@ -956,7 +974,7 @@ import VVoiceCore
     private func appendPCM(_ v: [String: Any], localBargeIn: Bool) throws {
             guard providerReady else { return }
             if let response = v["responseId"] as? String, retiredResponses.contains(response) { return }
-            guard v["sampleRate"] as? Int == 24_000, let encoded = v["audio"] as? String, let bytes = Data(base64Encoded: encoded) else { throw VoiceError.protocolMismatch }
+            guard v["sampleRate"] as? Int == 24_000, let bytes = (v["pcm"] as? Data) ?? (v["audio"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw VoiceError.protocolMismatch }
             if nativeDuplex, let next = v["responseId"] as? String, let previous = responseID, next != previous {
                 retireResponse(previous)
                 clearOutput()
@@ -1144,12 +1162,12 @@ import VVoiceCore
         speakerNoticeTask?.cancel(); speakerNoticeTask = nil; speakerNotice = ""; speakerAction = ""
         thinkingNoticeTask?.cancel(); thinkingNoticeTask = nil; thinkingVisible = false
         routeChangeTask?.cancel(); routeChangeTask = nil
-        nativeRuntime = nil; nativeRuntimeRevision = 0; speakerActionID = ""; speakerNoticeKind = "notice"
+        nativeRuntime = nil; nativeRuntimeRevision = 0; nativeMedia = nil; micEncoder = nil; speakerActionID = ""; speakerNoticeKind = "notice"
         speechClassifier?.stop(); speechClassifier = nil
         nativeDuplex = false; nativeAssisted = false; nativePause.reset(); nativeOutputDone = false; responseID = nil
         audioReady = false; earlyAudio.removeAll(); earlyAudioBytes = 0; earlyOutputDone = false
         providerDeadline?.cancel(); providerDeadline = nil
-        heartbeat?.cancel(); heartbeat = nil; naturalEnd?.cancel(); naturalEnd = nil
+        heartbeat?.cancel(); heartbeat = nil; naturalEnd?.cancel(); naturalEnd = nil; mediaTask?.cancel(); mediaTask = nil
         pendingEndID = nil; transport?.close(); transport = nil
         gptGreeting?.cancel(); gptGreeting = nil; gptEvents?.cancel(); gptEvents = nil
         let hadGPT = gpt != nil; gpt?.close(); gpt = nil
@@ -1317,7 +1335,42 @@ import VVoiceCore
         return response
     }
     /// The call's audio is queued for upload (about half a second or more): camera frames wait.
-    var uplinkBusy: Bool { (transport?.queuedBytes ?? 0) > 16_000 }
+    var uplinkBusy: Bool { (transport?.queuedBytes ?? 0) > 16_000 || transport?.uplinkBehind == true }
+    /// One 20 ms microphone frame: Opus when the service chose it, PCM otherwise or if the encoder fails.
+    private func sendMicrophone(_ frame: Data, relay: RelayTransport) {
+        mediaStats.inputFrames += 1
+        guard let encoder = micEncoder else { relay.sendAudio(frame); return }
+        let packets = encoder.encode(frame)
+        if packets.isEmpty {
+            micEncoderMisses += 1
+            // A converter that has produced nothing for 10 frames is broken; the service takes PCM in the same call.
+            if micEncoderMisses >= 10 { micEncoder = nil; CallDiagnostics.record("audio.opus-fallback"); relay.sendAudio(frame) }
+            return
+        }
+        micEncoderMisses = 0; mediaStats.opusPackets += packets.count
+        for packet in packets { relay.sendOpus(packet) }
+    }
+    /// The same measurements the web page sends (docs/terminal-media.md): a mark queued behind the microphone
+    /// audio, so the service sees how late it arrives, and playback counters on one schema.
+    private func startMediaReports(relay: RelayTransport, owner: UUID) {
+        mediaTask?.cancel(); mediaTask = nil
+        guard let media = nativeMedia else { return }
+        mediaTask = Task { [weak self] in
+            var lastStats = ProcessInfo.processInfo.systemUptime * 1000
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(Int(media.markMS))) } catch { return }
+                guard let self, self.owned(owner), self.transport === relay else { return }
+                let now = ProcessInfo.processInfo.systemUptime * 1000
+                relay.send(["type": "uplink.mark", "at": Int(now)])
+                guard now - lastStats >= media.statsMS else { continue }
+                lastStats = now
+                relay.send(["type": "playback.stats", "contextTimeMs": Int(now), "inputFrames": self.mediaStats.inputFrames,
+                            "inputBytes": relay.sentBytes, "inputOpusPackets": self.mediaStats.opusPackets,
+                            "outputBytes": self.audio.outputFrames * 2, "queuedOutputBytes": self.audio.queuedFrames * 2,
+                            "lagShedFrames": relay.lagShedFrames, "uplinkLagMs": Int(self.mediaStats.uplinkLagMS)])
+            }
+        }
+    }
     func uploadReference(_ jpeg: Data, owner: String, still: Bool, attachment: Bool = false) async throws -> [String: Any] {
         guard active, presentationID == owner, let voiceID else { throw VoiceError.connection }
         let result = try await api.uploadReference(jpeg, voiceID: voiceID, still: still, attachment: attachment)

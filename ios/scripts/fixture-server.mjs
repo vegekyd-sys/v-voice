@@ -7,6 +7,7 @@ import {readFile} from 'node:fs/promises';
 import {hash,releaseRevision} from './h5-release.mjs';
 import {WebSocketServer} from 'ws';
 import {createNativeRuntime} from '../../lab/realtime-direct-tools/native-runtime.mjs';
+import {createMicDecoder,createOpusDownlink} from '../../lab/realtime-direct-tools/opus-downlink.mjs';
 import {normalizeAvatarEvent} from '../../lab/gpt-live-h5/avatar-telemetry.mjs';
 const port=Number(process.env.VVOICE_FIXTURE_PORT??29837);
 let active=null,client=null,sequence=0,sessions=0,inputBytes=0,zeroBytes=0,playbackDrained=0,playbackStarts=0,greetings=0,heartbeats=0,earlyAudio=false,slowSession=false;
@@ -28,6 +29,9 @@ let filmURL='',filmPicked='', uploadedPhotoBytes=0;
 let boardMode=false,boardRequests=[],boardImages=[],avatarRequests=[],avatarEvents=[],avatarReply="reaction-0",avatarContinuations=["reaction-1","listen-5"],slowAvatar=false;
 let shellVariant='none',shellRequests=[],shellRedirects=0,servedPage='same',pageVersionRequests=0;
 let inputFrames=0,inputActiveFrames=0,peakInputRMS=0;
+// App media (docs/terminal-media.md): off unless a test turns it on, so every older test sees PCM.
+let mediaMode=false,media=null,micDecoder=null,downlink=null,opusPackets=0,opusActivePackets=0,uplinkMarks=0,mediaStats=0,lastPlaybackStats=null;
+const mediaFor=asked=>mediaMode&&asked?{version:1,input:'opus24-v1',output:'opus24-v1',markMS:1000,statsMS:2000,shed:true}:null;
 async function shellRelease(variant){
  const release=JSON.parse(await readFile(new URL('../../lab/gpt-live-h5/ios-shell-release.json',import.meta.url),'utf8'));
  for(const file of release.files){
@@ -52,7 +56,7 @@ const emit=v=>{
 const audio=(ms=240,responseId)=>{
  const pcm=Buffer.alloc(ms*48);
  for(let i=0;i<pcm.length/2;i++)pcm.writeInt16LE(Math.round(Math.sin(2*Math.PI*440*i/24000)*1800),i*2);
- emit({type:'audio',...(responseId?{responseId}:{}),sequence:++sequence,audio:pcm.toString('base64'),sampleRate:24000});emit({type:'audio.done',...(responseId?{responseId}:{})});
+ emit({type:'audio',...(responseId?{responseId}:{}),sequence:++sequence,...(downlink?.encode(pcm)??{audio:pcm.toString('base64')}),sampleRate:24000});emit({type:'audio.done',...(responseId?{responseId}:{})});
 };
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
@@ -61,7 +65,7 @@ const server=createServer(async(req,res)=>{
  const bytes=Buffer.concat(chunks);
  let body={}; if(req.headers['content-type']!=='image/jpeg')try{body=JSON.parse(bytes.toString()||'{}');}catch{}
  const send=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
- if(path==='/fixture/state')return send(200,{uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
+ if(path==='/fixture/state')return send(200,{uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,opusPackets,opusActivePackets,uplinkMarks,mediaStats,lastPlaybackStats,media,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
  if(path==='/fixture/redirect-target'){shellRedirects++;return send(200,{});}
  if(path==='/voice/ios-shell-release.json'){
    shellRequests.push({cookie:!!req.headers.cookie,authorization:!!req.headers.authorization});
@@ -88,7 +92,7 @@ const server=createServer(async(req,res)=>{
    if(body.command==='shell-delay')shellDelayMS=Math.max(0,Math.min(2000,Number(body.ms)||0));
    if(body.command==='shell-release')shellVariant=body.variant??'none';
    if(body.command==='served-page')servedPage=body.variant??'same';
-   if(body.command==='reset'){shellDelayMS=0;shellVariant='none';shellRequests=[];shellRedirects=0;servedPage='same';pageVersionRequests=0;inputFrames=0;inputActiveFrames=0;peakInputRMS=0;}
+   if(body.command==='reset'){shellDelayMS=0;shellVariant='none';shellRequests=[];shellRedirects=0;servedPage='same';pageVersionRequests=0;inputFrames=0;inputActiveFrames=0;peakInputRMS=0;mediaMode=false;media=null;micDecoder=null;downlink=null;opusPackets=0;opusActivePackets=0;uplinkMarks=0;mediaStats=0;lastPlaybackStats=null;}
    if(body.command==='fast-mode')fastMode=true;
    if(body.command==='fast-reject')fastReject=true;
    if(body.command==='fast-wrong-owner')fastWrongOwner=true;
@@ -99,6 +103,8 @@ const server=createServer(async(req,res)=>{
    if(body.command==='native-mode')nativeMode=true;
    if(body.command==='speaker-mode')speakerMode=true;
    if(body.command==='runtime-mode')runtimeMode=true;
+   if(body.command==='media-mode')mediaMode=true;
+   if(body.command==='uplink-lag')emit({type:'uplink.lag',behind:body.behind===true,lagMs:Number(body.lagMs)||0});
    if(body.command==='speakers-demo'){
      const a={speakerId:'local0',text:'V，帮我们排一下今天的安排。',startMs:0,endMs:1200},b={speakerId:'local1',text:'我下午三点有空，可以一起讨论。',startMs:1500,endMs:2800};
      const participants=[{id:'speaker:local0',label:'Speaker A',name:'天懿',certainty:'confirmed'},{id:'speaker:local1',label:'Speaker B',name:'小林',certainty:'suggested'}];
@@ -215,7 +221,7 @@ const server=createServer(async(req,res)=>{
    supplements.push({text:body.text,mode:body.mode});return send(200,{ok:true,forwardedToVoice:true,queued:false});
  }
  if(path==='/voice/api/status')statusRequests++;
- if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay'},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
+ if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(mediaMode?{nativeMediaVersion:1}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay'},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
  if(path==='/voice/api/session'){
    sessionRequests++;
    lastSessionRequest=body;
@@ -223,8 +229,10 @@ const server=createServer(async(req,res)=>{
    if(active)return send(409,{error:'Existing owner'});
    active=randomUUID();sequence=0;sessions++;documents=[];pending=[];acknowledgements=[];
    const reservation=body.model==='gpt-live'?{voiceSessionId:active,model:'gpt-live-1-codex',transport:'webrtc'}:{voiceSessionId:active,transport:'gateway-relay',provider:body.model??'seeduplex',relayTicket:'fixture-ticket',...(nativeMode&&body.inputPolicy==='native'?{nativeDuplex:true,nativePlaybackPolicy:'assisted'}:speakerMode?{speakerRouting:{policy:'speaker'}}:{})};
-   nativeRuntime=runtimeMode&&body.nativeRuntimeVersion===1?createNativeRuntime({voiceSessionId:active,duplex:nativeMode,assisted:nativeMode,speakerRouted:speakerMode}):null;
+   media=runtimeMode&&body.nativeRuntimeVersion===1?mediaFor(body.nativeMediaVersion===1):null;micDecoder=media?createMicDecoder():null;downlink=media?createOpusDownlink():null;
+   nativeRuntime=runtimeMode&&body.nativeRuntimeVersion===1?createNativeRuntime({voiceSessionId:active,duplex:nativeMode,assisted:nativeMode,speakerRouted:speakerMode,media}):null;
    if(nativeRuntime)reservation.nativeRuntime=nativeRuntime.descriptor;
+   if(media)reservation.nativeMedia=media;
    if((body.nativeLocationVersion===1||body.nativeDeviceActions?.version===1)&&body.model!=='gpt-live'){reservation.nativeLocationVersion=1;reservation.nativeDeviceActions=body.nativeDeviceActions??{version:1,capabilities:{'location.current':{status:'prompt'}}};deviceLocation=createDeviceLocation({voiceSessionId:active,send:e=>client?.send(JSON.stringify(e))});}
    if(slowSession){slowSession=false;setTimeout(()=>send(200,reservation),slowSessionMS);return;}
    return send(200,reservation);
@@ -256,6 +264,9 @@ function observeClient(ws){
        peakInputRMS=Math.max(peakInputRMS,rms);return;
      }
      const v=JSON.parse(bytes.toString());
+     if(v.type==='input.opus'&&micDecoder){const pcm=micDecoder.decode(v.audio);opusPackets++;let e=0;for(let i=0;i+1<pcm.length;i+=2)e+=(pcm.readInt16LE(i)/32768)**2;if(Math.sqrt(e/(pcm.length/2))>=0.002)opusActivePackets++;}
+     if(v.type==='uplink.mark'&&Number.isFinite(v.at))uplinkMarks++;
+     if(v.type==='playback.stats'){mediaStats++;lastPlaybackStats=v;}
      if(v.type==='device.result')deviceLocation?.receive(v);
      if(v.type==='greeting'){greetings++;emit({type:'transcript',role:'assistant',text:'本地音频测试，欢迎。',final:true});audio();}
      if(v.type==='playback.state'&&v.speaking===true)playbackStarts++;
@@ -272,8 +283,9 @@ server.on('upgrade',(req,socket,head)=>{
    wss.handleUpgrade(req,socket,head,ws=>{
      active=randomUUID();const owned=active;sequence=0;sessions++;documents=[];pending=[];acknowledgements=[];client=ws;
      ws.on('close',()=>{if(active===owned){active=null;client=null;}});
-     nativeRuntime=runtimeMode?createNativeRuntime({voiceSessionId:active,duplex:nativeMode,assisted:nativeMode,speakerRouted:speakerMode}):null;
-     const reservation={type:'reservation',dialVersion:1,voiceSessionId:active,transport:'gateway-relay',model:'1.2.6.1',provider:'seeduplex',...(nativeMode?{nativeDuplex:true,nativePlaybackPolicy:'assisted'}:{}),...(nativeRuntime?{nativeRuntime:nativeRuntime.descriptor}:{})};
+     media=runtimeMode?mediaFor(url.searchParams.get('nativeMediaVersion')==='1'):null;micDecoder=media?createMicDecoder():null;downlink=media?createOpusDownlink():null;
+     nativeRuntime=runtimeMode?createNativeRuntime({voiceSessionId:active,duplex:nativeMode,assisted:nativeMode,speakerRouted:speakerMode,media}):null;
+     const reservation={type:'reservation',dialVersion:1,voiceSessionId:active,transport:'gateway-relay',model:'1.2.6.1',provider:'seeduplex',...(media?{nativeMedia:media}:{}),...(nativeMode?{nativeDuplex:true,nativePlaybackPolicy:'assisted'}:{}),...(nativeRuntime?{nativeRuntime:nativeRuntime.descriptor}:{})};
      const complete=()=>{
        if(ws.readyState!==1||active!==owned)return;
        ws.send(JSON.stringify(reservation));

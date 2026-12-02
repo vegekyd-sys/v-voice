@@ -12,9 +12,13 @@ export const VOICE_CAPABILITY_POLICY = [
   '取消对象：先核对用户要取消的任务是否仍在执行且与当前后台任务相同。已完成的视频、图片或旧任务不能通过取消另一个正在执行的任务来代替；说明原任务已完成，保留无关任务，仍可执行新的快速查询。对象不明确时补问，不能声称未发生的取消。',
 ].join('\n');
 
+import {modelTraits} from '../realtime-direct-tools/capabilities.mjs';
+// By how the model reaches tools (its trait), not by its name: a new function-tool model gets the
+// function-tool wording with no edit here. The old GPT Live One keeps its own native client delegation.
 export function voiceCapabilityInstructions(provider) {
   if (provider === 'gpt-live') return `${VOICE_CAPABILITY_POLICY}\n本模型使用 native client delegation 委派后台。需要真实工具的查询或动作都实际委派；不要伪造 delegate_to_v 或 JSON 调用。通话控制沿用原有主机控制协议。`;
-  if (['seeduplex','seedrealtime','grok'].includes(provider)) return `${VOICE_CAPABILITY_POLICY}\n本模型通过 delegate_to_v({question, context}) 实际委派后台，question 保留完整当前目标，context 带上已有资料、约束和失败状态。挂断调用 end_call；本地飞书只读工具不能发送或修改。`;
-  if (provider === 'gpt-live-11') return `${VOICE_CAPABILITY_POLICY}\n本模型用自己的话把要办的事委派给后台；短查询由本通电话的直接工具当场办完，长任务和写操作交后台 V。`;
+  const {tools} = modelTraits(provider);
+  if (tools === 'function') return `${VOICE_CAPABILITY_POLICY}\n本模型通过 delegate_to_v({question, context}) 实际委派后台，question 保留完整当前目标，context 带上已有资料、约束和失败状态。挂断调用 end_call；本地飞书只读工具不能发送或修改。`;
+  if (tools === 'delegation') return `${VOICE_CAPABILITY_POLICY}\n本模型用自己的话把要办的事委派给后台；短查询由本通电话的直接工具当场办完，长任务和写操作交后台 V。`;
   throw new Error('Unknown Voice capability adapter');
 }

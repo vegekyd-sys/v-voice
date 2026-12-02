@@ -2970,12 +2970,12 @@ test('a made picture goes up on the board without waiting for the conversation r
  assert.equal(f.audit.find(e=>e.type==='tool.media-cli'&&e.phase==='published').shown,true);
 });
 
-test('App media: only the models the service names get Opus and uplink shedding; others and older Apps keep PCM',async t=>{
+test('App media: every relay model gets Opus and uplink shedding unless the service leaves it out; older Apps keep PCM',async t=>{
  // Older App: no media declaration, nothing changes.
  const old=await fixture(undefined,'grok',{nativeRuntimeVersion:1});t.after(()=>old.service.dispose());
  assert.equal(old.reservation.nativeMedia,undefined);
  // A model left on PCM still measures, but is never told to shed and never gets Opus.
- const pcm=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1});t.after(()=>pcm.service.dispose());
+ const pcm=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1,appMediaModels:['seedrealtime']});t.after(()=>pcm.service.dispose());
  assert.deepEqual(pcm.reservation.nativeMedia,{version:1,input:'pcm16',output:'pcm16',markMS:1000,statsMS:2000,shed:false});
  pcm.event({type:'response.created',response:{id:'reply-pcm'}});
  pcm.event({type:'response.output_audio.delta',response_id:'reply-pcm',delta:Buffer.alloc(1920).toString('base64')});
@@ -2987,7 +2987,7 @@ test('App media: only the models the service names get Opus and uplink shedding;
  assert(!pcm.client.sent.some(v=>v.type==='native.runtime'&&v.effects.some(e=>e.op==='uplink.lag')));
  await assert.rejects(pcm.service.reserve({model:'grok',sessionKey:'fixture',nativeMediaVersion:1}),/Unsupported native media/u);
  // A named model: Opus both ways, and a late uplink is told to wait.
- const opus=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1,appMediaModels:['grok']});t.after(()=>opus.service.dispose());
+ const opus=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1});t.after(()=>opus.service.dispose());
  assert.deepEqual(opus.reservation.nativeMedia,{version:1,input:'opus24-v1',output:'opus24-v1',markMS:1000,statsMS:2000,shed:true});
  opus.event({type:'response.created',response:{id:'reply-opus'}});
  opus.event({type:'response.output_audio.delta',response_id:'reply-opus',delta:Buffer.alloc(4800).toString('base64')});
