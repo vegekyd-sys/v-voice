@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {frameJpeg} from '../camera-photo.mjs';
+import {frameJpeg, liveFrameJpeg, nextLiveFrameDelay} from '../camera-photo.mjs';
 
 function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
@@ -106,29 +106,33 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   }, [owner,nativePreview,lens]);
 
   const frame = () => nativePreview ? latest.current : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight);
+  // What is shared with the model is a small frame (liveFrameJpeg), paced by how the uplink copes
+  // (nextLiveFrameDelay); the shutter still takes a full photo.
+  const liveFrame = () => nativePreview ? (latest.current && liveFrameJpeg(latest.current)) : liveFrameJpeg(video.current);
   useEffect(() => {
     if (!onFrame || !ready) return;
-    let stopped = false, timer, missed = false;
+    let stopped = false, timer, failures = 0;
     const capture = new AbortController();
     const send = async () => {
+      const started = performance.now();
       try {
-        const jpeg = await frame();
+        const jpeg = await liveFrame();
         if (stopped) return;
         lastFrameRequest.current = performance.now();
         if (!jpeg) throw Error();
         const accepted = await onFrame(jpeg,owner,{signal:capture.signal});
         if (stopped) return;
-        // Switching lenses may coincide with the last frame from the former
-        // lens or a board photo. Give the next video slot one chance.
-        if (!accepted && missed) throw Error();
-        missed = !accepted;
+        failures = 0;
         if (accepted) setDelivered(true);
-        if (!stopped) timer = setTimeout(send,500);
+        timer = setTimeout(send,nextLiveFrameDelay({tookMs:performance.now() - started,accepted}));
       } catch {
-        if (!stopped) { setDelivered(false); setError('画面发送中断，请重试'); }
+        if (stopped) return;
+        // A lens switch or a busy moment can lose one frame; only a run of failures is reported.
+        if (++failures >= 3) { setDelivered(false); setError('画面发送中断，请重试'); }
+        else timer = setTimeout(send,3000);
       }
     };
-    timer = setTimeout(send,Math.max(0,550 - (performance.now() - lastFrameRequest.current)));
+    timer = setTimeout(send,Math.max(0,1050 - (performance.now() - lastFrameRequest.current)));
     return () => { stopped = true; capture.abort(); clearTimeout(timer); };
   }, [ready,owner,onFrame,lens]);
   async function capture() {

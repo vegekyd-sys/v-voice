@@ -50,6 +50,8 @@ import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from 
 // The one line between what the voice model does itself and what goes to V's backend, for every kind
 // of request (docs/research/voice-routing/handbook.md). It was a rule per kind of task, each added
 // after a call went wrong; a request of a new shape ("use your own image") then fell between them.
+// How late the caller's audio may be before a live camera frame waits for it (sendImage).
+const MIC_LATE_MS = 400;
 export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用户点名要后台做的（“交给后台”“用后台”），直接用 delegate_to_v 交后台，不用再问下面三件。其余任何请求都按同一顺序问三件事，有一件答“否”就用 delegate_to_v 交后台。① 东西都在手上吗：要用的素材和工具你此刻都有——用户这句话、屏幕素材现状和常驻素材里列着的图、你自己的查询工具（记忆、联网、日历、讲解找图）；没有能办这件事的直接工具，也算不在手上。用户点名的照片、文件、以前的作品、品牌资料不在这些里面，就是不在手上。② 一口气能做完吗：一两步、中间不用看结果再做判断、半分钟左右有结果；要规划、要先出方案、反复试、比较取舍的不算（行程规划、调研报告、对比分析）。③ 只影响这通电话吗：结果只是说给用户听、放到屏幕上；要发出去、写进去、改掉别处的东西（消息、日程、提醒、文档、下单）不算。三件都是“是”就自己做，不交后台：查一件事再讲给用户听（新闻、比分、阵容名单、攻略和小提示）、讲一件事、找图、聊天、出图、做一条短视频都属于这种；用户说不用后台、直接告诉我，就自己答。一句话里有两件事就各问各的：能自己做的自己做，要交后台的那一半照样交，不能丢。前台可以快，但不能“差不多”：缺一样东西时不凭文字硬做、不拿别的顶替、不猜；工具回复查不了、没权限、没有这张图时，交后台接着办，不是说一句“查不了”就停。用户没说清要办什么（“帮我安排一下”）先问一句，不派任务。';
 // A lookup the voice model's own tool cannot make (no permission, not set up) is not the end of the
 // request: the backend has its own access. Said with the refusal itself, where the model reads it.
@@ -1274,6 +1276,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const greet=()=>{if(s.greeted)return;s.greeted=true;if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
     client.removeListener('message',earlyGreeting);
     const inputAudio = pcm => {
+      s.lastMicAt = Date.now();
       if (s.speakerRouting) {
         if (!speakerRouting.has(s.id)) throw Error('说话人识别已中断，请结束后重拨');
         speakerRouting.audio(s.id, Buffer.from(pcm));
@@ -1410,7 +1413,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     lostCall:id=>lostCalls.has(id),
     // A disconnected client is not proof its cleanup or final reply delivery finished.
     backgroundTaskCount:()=>[...new Set([...sessions.values(),...detached])].filter(s=>s.backend.snapshot() || s.replyDelivery?.pending || s.delivery?.pending || s.closePromise || s.cleanupFailed || (s.closed && s.localCleanups.size)).length,
-    sendImage(id,jpeg,options){const s=sessions.get(id);return current(s)&&traitsOf(s).directVision===true&&s.bridge?.sendImage(jpeg,options)===true;},
+    // A live camera frame waits while the caller's audio is arriving late: the phone's uplink is full and
+    // the call's audio goes first (12/02 17:41: two VGA frames a second stalled the App's audio for 12 s).
+    // A photo the caller chose (still) is always taken. A muted phone sends no audio, so a gap of 10 s or
+    // more is not counted.
+    sendImage(id,jpeg,options){
+      const s=sessions.get(id);if(!current(s)||traitsOf(s).directVision!==true)return false;
+      const late=Date.now()-(s.lastMicAt??0);
+      if(!options?.still&&s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000){
+        if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
+        return false;
+      }
+      return s.bridge?.sendImage(jpeg,options)===true;
+    },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
     contentShown(id,callId){const s=sessions.get(id);if(!current(s)||!s.presentation.documents.has(callId))return false;s.contentWaiters.get(callId)?.(true);return true;},
     handleEvent(event){for(const s of new Set([...sessions.values(),...detached])){s.backend.handleEvent(event);if(s.closed&&!s.backend.snapshot())detached.delete(s);}},

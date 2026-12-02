@@ -2546,6 +2546,27 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,jpeg),false);
 });
 
+test('a live camera frame waits while the caller\'s audio arrives late; a chosen photo does not',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,jpeg=Buffer.from([255,216,255,217]);
+  const frames=()=>f.upstream.sent.filter(e=>e.type==='input_image_buffer.append').length;
+  f.client.emit('message',Buffer.alloc(960),true);
+  assert.equal(f.service.sendImage(id,jpeg),true);
+  assert.equal(frames(),1);
+  await delay(450);
+  assert.equal(f.service.sendImage(id,jpeg),false,'audio 450 ms late: the frame waits');
+  assert.equal(frames(),1);
+  assert.equal(f.audit.filter(e=>e.stage==='frame-yield').length,1);
+  f.client.emit('message',Buffer.alloc(960),true);
+  await delay(80);
+  f.client.emit('message',Buffer.alloc(960),true);
+  assert.equal(f.service.sendImage(id,jpeg),true,"audio on time again, after the model's 500 ms frame gap");
+  assert.equal(frames(),2);
+  await delay(450);
+  assert.equal(f.service.sendImage(id,jpeg,{still:true}),true,'a chosen photo is taken even with audio late');
+});
+
 test('a SeedRealtime reply that continues the question after a cancel keeps its words and tool calls',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
   t.after(()=>f.service.dispose());
