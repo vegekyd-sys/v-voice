@@ -21,6 +21,9 @@
  *                 (typed-speech.mjs), as the caller's own turn, with the exact words as text beside it.
  * compactResults: the service compacts a search before handing it over (a delegation bridge words results itself).
  * nativeDuplex:   full-duplex audio with the provider's own end-of-turn, where no speaker routing is in front.
+ * providerTurnEvents: the provider reports the caller's turns and cancels its own reply itself (no speaker routing in
+ *                 front). Such a model takes part in SeedDuplex's yield and floor judge all the same: the phone holds V's
+ *                 speech while the caller speaks, and what is said over a lesson is weighed (session.mjs, floorModel).
  * shortToolCalls: the provider cancels a reply whose function call is not out within about a second, with nothing
  *                 said (SeedRealtime, raw API 12/02: a create_visual prompt of ~100 characters came at 0.96 s, every
  *                 longer one was canceled at 0.93-1.03 s). Creation goes through create_visual with a short prompt;

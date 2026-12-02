@@ -2510,7 +2510,8 @@ test('SeedRealtime sends JPEG and microphone to one session, only a provider can
   });
   t.after(()=>f.service.dispose());
   assert.equal(f.reservation.providerTurnEvents,true);
-  assert.equal(f.reservation.nativePlaybackPolicy,'provider');
+  // The phone holds V's speech for the caller as it does for SeedDuplex (the service's own policy).
+  assert.equal(f.reservation.nativePlaybackPolicy,'courtesy');
   const creation=f.upstream.sent.find(e=>e.type==='session.create');
   assert.equal(creation.session.model,'1.3.0.0');
   assert.deepEqual(creation.extension.video,{frame_format:'JPEG',frame_rate:2});
@@ -2963,7 +2964,7 @@ function seedBridge(t,request={}){
   const sent=[],cleared=[],diagnostics=[],transcripts=[];
   const bridge=new SeedRealtimeBridge({instructions:'',inputSampleRate:16000,onAudio(){},
     onClearAudio:(reason,meta)=>cleared.push({reason,...meta}),onDiagnostic:e=>diagnostics.push(e.stage),
-    onTranscript:(role,text,final)=>{if(final)transcripts.push({role,text});},...request},{createWebSocket:async()=>{throw Error('unused');},apiKey:'k'});
+    onTranscript:(role,text,final,source,meta)=>{if(final&&!meta?.playbackEcho)transcripts.push({role,text});},...request},{createWebSocket:async()=>{throw Error('unused');},apiKey:'k'});
   bridge.socket={readyState:1,bufferedAmount:0,send:raw=>sent.push(JSON.parse(raw)),close(){}};
   bridge.ready=true;
   const clock=setInterval(()=>bridge.tick(),20);
@@ -3208,4 +3209,44 @@ for(const client of ['web','app']){
     assert.equal(audio(),sentBefore);
     assert.equal(clientEffects(f,'audio.clear').length,1);
   });
+}
+
+// SeedRealtime takes part in SeedDuplex's yield and floor judge: what the caller says over a lesson is
+// weighed (said to V: it stops; side talk: it plays on and the model's answer is not played).
+for(const client of ['web','app']){
+  for(const toV of [true,false]){
+    test(`${client}: over a SeedRealtime lesson, words ${toV?'said to V stop it':'not said to V leave it playing'}`,async t=>{
+      const judged=[];
+      const script='长城建在山脊上。每隔一段有一座烽火台。烽火台用来传递消息。'.repeat(3);
+      const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativePlaybackPolicy:'assisted',
+        lesson:{available:true,audience:'all',prepare:async()=>({say:script})},
+        floorJudge:async input=>{judged.push(input);return {toV,probability:toV?0.9:0.1,ms:5};},
+        ...(client==='app'?{nativeRuntimeVersion:1}:{})});
+      t.after(()=>f.service.dispose());
+      const clears=()=>clientEffects(f,'audio.clear').length;
+      // V's lesson, read from a script: made in one go, still playing on the phone.
+      f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲长城'});
+      f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'长城'})}]});
+      assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script)));
+      f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+      f.event({type:'response.created',question_id:'lesson'});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.done',question_id:'lesson'});
+      // The caller speaks; Seed cancels the finished line and answers.
+      f.event({type:'response.canceled',question_id:'lesson'});
+      f.event({type:'conversation.item.input_audio_transcription.started',item_id:'over'});
+      f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'over',delta:toV?'停一下我问你':'妈妈你看这个'});
+      f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'over',transcript:toV?'停一下我问你':'妈妈你看这个'});
+      f.event({type:'response.created',question_id:'over'});
+      f.event({type:'response.output_audio.delta',question_id:'over',response_id:'answer',delta:pcmOfChars(5)});
+      assert(await until(()=>judged.length===1,2000),'the floor judge weighs the words');
+      assert(client==='app'?clientEffects(f,'playback.hold').length>0:f.client.sent.some(e=>e.type==='input.speech.started'),'the phone holds V while the caller speaks');
+      await delay(50);
+      assert.equal(clears(),toV?1:0);
+      const answered=f.client.sent.some(e=>e.type==='audio'&&e.responseId==='over'||e.type==='native.runtime'&&e.effects.some(x=>x.op==='audio.append'&&x.responseId==='over'));
+      assert.equal(answered,toV,'the model\'s answer plays only if the words were for V');
+    });
+  }
 }

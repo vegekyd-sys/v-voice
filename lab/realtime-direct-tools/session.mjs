@@ -381,10 +381,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // none comes, the phone is released and plays on. It used to wait, with no limit, for an answer the
   // model nearly always gave (11/24–25: of ten lessons cut, three by side talk and one by a backchannel).
   // (Speech read out from a script, a lesson above all: what was measured, and what runs furthest ahead.)
+  // Whose speech the yield and the floor judge look after: SeedDuplex's, and any model that reports the
+  // caller's turns itself (SeedRealtime). One mechanism for both, not a second one per model (12/03).
+  const floorModel=s=>Boolean(s.nativeDuplex||traitsOf(s).providerTurnEvents===true);
   const stillPlaying=s=>{const position=s.playing?s.playback.snapshot({chars:Array.from(s.playbackText.text).length}):null;return position?.scripted&&position.remainingMs>=(speechYield?.minRemainingMs??2000)?position:null;};
   // (A typed message is never weighed as side talk: typing it is addressing V. Its speech already stopped V.)
   const yieldSpeech=(s,active,detail)=>{
-    if(!s.nativeDuplex||detail?.typed)return;
+    if(!floorModel(s)||detail?.typed)return;
     if(active){
       endYield(s);
       const position=stillPlaying(s);
@@ -424,7 +427,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // someone speaks again or the speech has played out. The speech's own audio never waits.
   const IGNORED_TURN={ignored:true,instruction:'刚才那句话不是对你说的，这次没有执行。保持安静，不要回应，你正在讲的内容会继续播完。'};
   const floorSpeech=(s,active,detail)=>{
-    if(!floorJudge||!s.nativeDuplex||s.speakerRouting||detail?.typed)return;
+    if(!floorJudge||!floorModel(s)||s.speakerRouting||detail?.typed)return;
     if(active){
       if(s.floor&&s.floor.state!=='dropped')return;
       const position=stillPlaying(s);
@@ -432,7 +435,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       return;
     }
     const floor=s.floor;if(!floor||floor.state!=='heard')return;
-    if(detail?.recognized!==true)return void openFloor(s);
+    if(detail?.recognized!==true){openFloor(s);s.bridge?.floorVerdict?.('none');return;}
     // The words come with the end of speech; nothing waits long for words that do not come.
     floor.timer=setTimeout(()=>{if(s.floor===floor&&floor.state==='heard')openFloor(s);},2500);floor.timer.unref?.();
   };
@@ -440,7 +443,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
   const dropReply=(s,responseId)=>{(s.droppedReplies??=new Set()).add(responseId);if(s.droppedReplies.size>8)s.droppedReplies.delete(s.droppedReplies.values().next().value);};
   const stopSpeech=(s,responseId)=>{
-    endYield(s);s.playback.cleared(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);
+    endYield(s);s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);
     audit({type:'audio.clear',voiceSessionId:s.id,reason:'addressed',retiredResponseId:responseId});
     emit(s,{type:'audio.clear',reason:'addressed',retiredResponseId:responseId});
   };
@@ -463,7 +466,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const outcome=stale?'stale':verdict?.toV===true?'cut':verdict?.toV===false?'dropped':'fallback';
       audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,toV:verdict?.toV??null,probability:verdict?.probability??null,ms:verdict?.ms??null,outcome,held:floor.held.length});
       if(outcome==='stale')return;
-      if(outcome==='cut'){stopSpeech(s,floor.responseId);openFloor(s);return;}
+      // (A model whose answer does not replace the speech on the phone, SeedRealtime, has the speech stopped
+      // for an answer the judge could not weigh, rather than read on to its end first.)
+      if(outcome==='cut'||outcome==='fallback'&&traitsOf(s).providerTurnEvents===true){stopSpeech(s,floor.responseId);openFloor(s);s.bridge?.floorVerdict?.('cut');return;}
       if(outcome==='fallback'){openFloor(s);if(s.yieldWait)armYield(s,speechYield?.addressedMs);return;}
       asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);
     });
@@ -473,7 +478,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const floor=s.floor;if(!floor||floor.state==='dropped')return;
     floor.state='dropped';clearTimeout(floor.timer);for(const item of floor.held)if(item.responseId!=null)dropReply(s,item.responseId);floor.held=[];
     for(const call of floor.calls)ignoreCall(s,call);
-    endYield(s);s.playback.paused(false);
+    endYield(s);s.playback.paused(false);s.bridge?.floorVerdict?.('dropped');
     // Which line was not for V, so the page can show it as such (judged; V's own echo is never shown).
     emit(s,{type:'input.speech.ignored',preservedResponseId:floor.responseId,...(floor.heard?{reason:'not-addressed',text:floor.heard,...(floor.turnId?{turnId:floor.turnId}:{})}:{})});
   };
@@ -654,7 +659,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.nativeDuplex=modelTraits(model).nativeDuplex&&!route;
     audit({type:'call.media',voiceSessionId:s.id,surface:s.surface,nativeDuplex:s.nativeDuplex,
       playbackPolicy:s.nativeDuplex?nativePlaybackPolicy:'standard',inputSampleRate});
-    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:s.nativeDuplex&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy});
+    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy});
     // An admitted call can load its environment while the HTTP response and
     // authenticated relay handshake travel. No provider or microphone is opened.
     if(s.actorScoped&&s.sessionBound&&!s.unidentified){
@@ -665,7 +670,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.preparation=prepareConnectionEnvironment(s,adopted);
       if(adopted)recordConnectionStage(s,'admitted');
     }
-    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy:'provider',providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{}};
+    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{}};
   }
   function attachClient(s,client){
     client.on('error',()=>void close(s.id,'client-error').catch(()=>{}));
@@ -1187,6 +1192,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。':'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:text=>playbackEchoGuard&&s.surface==='phone'&&s.playing===true&&playbackEchoLike(text,s.playbackText.text),
+      // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
+      scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients continue to receive their versioned frames.
       onInputCaption: s.surface === 'phone' && !s.nativeRuntime && !s.speakerRouting
