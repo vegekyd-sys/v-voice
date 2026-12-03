@@ -239,7 +239,8 @@ import VVoiceCore
             call = try await client()
             try await command("runtime-mode")
         }
-        call.model = try XCTUnwrap(VoiceModel(rawValue: "seedrealtime"))
+        if candidatePort != nil { await call.refreshOptions() }
+        call.model = try XCTUnwrap(VoiceModel(rawValue: candidatePort == nil ? "seedrealtime" : "gemini-4-live"))
         try await call.startOrContinue()
         let host = H5WebHost(call: call, onError: { XCTFail($0) })
         host.latest = H5Snapshot.make(call, visible: true)
@@ -250,7 +251,11 @@ import VVoiceCore
         window.rootViewController!.view.addSubview(web); web.frame = window.rootViewController!.view.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         defer { window.isHidden = true; previous?.makeKeyAndVisible(); host.dispose(); web.configuration.userContentController.removeScriptMessageHandler(forName: "voice", contentWorld: .page) }
-        try await until { host.ready }
+        try await until {
+            guard host.ready else { return false }
+            host.update(H5Snapshot.make(call, visible: true), foreground: true)
+            return try await web.evaluateJavaScript("!!document.querySelector('[aria-label=分享相机]')") as? Bool == true
+        }
         _ = try await web.evaluateJavaScript("""
           const candidate = \(candidatePort != nil);
           const handler=window.webkit.messageHandlers.voice;

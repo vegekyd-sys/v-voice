@@ -2447,6 +2447,13 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-camera="true"] .camera-slot:not([hidden]) { min-height:130px; }
   .call-page[data-camera="true"] .board-now { padding:8px 22px; min-height:44px; margin-bottom:var(--controls-height,76px); }
   .call-page[data-camera="true"] .conversation:empty { min-height:calc(var(--controls-height,76px) + 12px); }
+  /* The camera leaves a short conversation strip. Fit the media inside the
+     visible strip so following the latest turn cannot scroll its top away. */
+  .call-page[data-camera="true"]:not([data-history="true"]) .conversation .inline-media { width:fit-content; max-width:100%; }
+  .call-page[data-camera="true"]:not([data-history="true"]) .conversation .inline-media .media-asset {
+    width:auto; max-width:100%; height:auto; max-height:clamp(54px,calc(21dvh - 58px),160px);
+    object-fit:contain;
+  }
   .call-page[data-camera="true"][data-history="true"] .camera-slot { flex:0 1 30%; min-height:130px; }
   .call-page[data-camera="true"][data-history="true"] .conversation { flex:1 1 0; max-height:none; }
 }
