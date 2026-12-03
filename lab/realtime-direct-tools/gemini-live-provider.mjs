@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
+import {ACTIVE_CAMERA_POLICY,freshCameraFrame} from './live-frame.mjs';
 
 export const GEMINI_LIVE_MODEL = 'gemini-4-live';
 export const GEMINI_LIVE_VOICE = 'Aoede';
@@ -11,7 +12,7 @@ export const GEMINI_LIVE_VOICES = Object.freeze([
 ].map(Object.freeze));
 
 const UPSTREAM = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
-const IMAGE_INTERVAL_MS = 1000;
+const IMAGE_INTERVAL_MS = 850;
 const IMAGE_QUEUE_BYTES = 64 * 1024;
 const MIC_QUEUE_BYTES = 128 * 1024;
 const SWITCH_WAIT_MS = 8000;
@@ -104,9 +105,11 @@ export class GeminiLiveBridge {
         thinkingConfig:{thinkingLevel:'MINIMAL'},
         speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:this.voice}}},
       },
-      systemInstruction:instruction(history.length
-        ? this.instructions + '\n以下是本通电话的近期对话，继续沿用语境和来电者语言：\n' + JSON.stringify(history)
-        : this.instructions),
+      systemInstruction:instruction([
+        this.instructions,
+        ...(proactive?[ACTIVE_CAMERA_POLICY]:[]),
+        ...(history.length?['以下是本通电话的近期对话，继续沿用语境和来电者语言：\n'+JSON.stringify(history)]:[]),
+      ].join('\n')),
       ...(declarations.length ? {tools:[{functionDeclarations:declarations}]} : {}),
       realtimeInputConfig:{
         activityHandling:this.request.judgedBargeIn&&!this.request.manualVoiceActivity?'NO_INTERRUPTION':'START_OF_ACTIVITY_INTERRUPTS',
@@ -119,7 +122,7 @@ export class GeminiLiveBridge {
       },
       inputAudioTranscription:{},
       outputAudioTranscription:{},
-      ...(proactive ? {proactivity:{proactiveVideo:true}} : {}),
+      ...(proactive ? {proactivity:{proactiveAudio:true,proactiveVideo:true}} : {}),
       sessionResumption:handle ? {handle} : {},
       contextWindowCompression:{slidingWindow:{}},
     };
@@ -295,24 +298,26 @@ export class GeminiLiveBridge {
     this.send({contextUpdate:{systemInstruction:instruction(this.instructions)}});
   }
 
-  sendImage(jpeg, {still = false} = {}) {
+  sendImage(jpeg, {still = false,frame} = {}) {
     if (!this.ready) return false;
     if (still) this.still = {jpeg,expires:this.now() + 10000};
     else this.still = null;
-    this.heldFrame = {jpeg,expires:this.now() + 10000};
+    this.heldFrame = {jpeg,expires:this.now() + 10000,frame};
     return this.flushImage() || still;
   }
 
-  holdFrame(jpeg) {
+  holdFrame(jpeg,{frame} = {}) {
     this.still = null;
-    this.heldFrame = {jpeg,expires:this.now() + 10000};
+    this.heldFrame = {jpeg,expires:this.now() + 10000,frame};
   }
 
   flushImage(forQuestion = false) {
     const now = this.now();
-    const image = this.heldFrame?.expires > now ? this.heldFrame.jpeg : forQuestion && this.still?.expires > now ? this.still.jpeg : null;
+    const image = this.heldFrame?.expires > now && freshCameraFrame(this.heldFrame.frame) ? this.heldFrame :
+      forQuestion && this.still?.expires > now ? this.still : null;
     if (!image || now - this.lastImageAt < IMAGE_INTERVAL_MS || this.socket?.bufferedAmount >= IMAGE_QUEUE_BYTES) return false;
-    if (!this.send({realtimeInput:{video:blob('image/jpeg',image)}})) return false;
+    if (!this.send({realtimeInput:{video:blob('image/jpeg',image.jpeg)}})) return false;
+    this.request.onCameraFrameSent?.(image.frame);
     this.lastImageAt = now;
     this.heldFrame = null;
     return true;

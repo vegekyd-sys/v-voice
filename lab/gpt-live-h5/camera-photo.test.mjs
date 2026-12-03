@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nextLiveFrameDelay, LIVE_FRAME_EDGE} from './camera-photo.mjs';
+import {createPacedFramePlanner, nextLiveFrameDelay, LIVE_FRAME_EDGE} from './camera-photo.mjs';
 
 test('live camera frames: at most one a second, slower when the uplink is busy, 3 s after a refused frame', () => {
   assert.equal(LIVE_FRAME_EDGE, 640);
@@ -18,6 +18,21 @@ test('a photo is the part of the camera picture the viewfinder showed', async ()
   assert.deepEqual(coverCrop(1920, 1080, 3 / 4), {sx: 555, sy: 0, sw: 810, sh: 1080});
   // No viewfinder shape known: the whole picture.
   assert.deepEqual(coverCrop(1080, 1920, 0), {sx: 0, sy: 0, sw: 1080, sh: 1920});
+});
+
+test('the first JPEG fits the narrow uplink and repeated fast uploads alone can raise the budget', () => {
+  const plan=createPacedFramePlanner();
+  assert.equal(plan.liveSize.maxBytes,2400);
+  for(let i=0;i<4;i++){
+    assert.equal(plan.done({kind:'live',bytes:2300,tookMs:280}),670);
+    assert.equal(plan.liveSize.maxBytes,2400);
+  }
+  plan.done({kind:'live',bytes:2350,tookMs:100});
+  assert.equal(plan.liveSize.maxBytes,2400);
+  plan.done({kind:'live',bytes:2350,tookMs:100});
+  assert.equal(plan.liveSize.maxBytes,4800);
+  plan.done({kind:'live',bytes:4000,accepted:false,tookMs:30});
+  assert.equal(plan.liveSize.maxBytes,2400);
 });
 
 // Made-up signatures: a picture of one brightness, and the same with a little hand shake.

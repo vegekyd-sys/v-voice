@@ -30,6 +30,13 @@ test('a Buffer (the service side) reads the same', () => {
   assert.deepEqual([...read.jpeg], [...jpeg]);
 });
 
+test('capture timestamps are stripped with live camera metadata, while old marks still work', () => {
+  const capturedAt=1796380000001;
+  const read=readJpegMark(markJpeg(jpeg,'live',{capturedAt}));
+  assert.deepEqual(read,{kind:'live',jpeg,capturedAt});
+  assert.deepEqual(readJpegMark(markJpeg(jpeg,'detail')),{kind:'detail',jpeg});
+});
+
 test('a Blob ready to send: live as it is, the others marked', async () => {
   const blob = new Blob([jpeg], {type: 'image/jpeg'});
   assert.equal(await markedFrame(blob, 'live'), blob);

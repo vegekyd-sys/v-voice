@@ -55,6 +55,13 @@ const DETAIL_MID = {edge: 960, qualities: [0.8, 0.65], maxBytes: 180 * 1024};
 // "Still on, nothing changed": a thumbnail, a couple of KB.
 const SAME = {edge: 96, qualities: [0.5], maxBytes: 16 * 1024};
 export const FRAME_SIZES = Object.freeze({live: LIVE, detail: DETAIL, detailMid: DETAIL_MID, same: SAME});
+// Keep the first request below a third of a second of a 64 kbit/s uplink.
+// Waiting for the server to notice late microphone packets is too late: the
+// JPEG is already in another HTTP socket's queue at that point.
+const MIN_CAMERA_KBPS = 64;
+const FIRST_UPLOAD_MS = 300;
+const NARROW_FRAME_BYTES = MIN_CAMERA_KBPS * FIRST_UPLOAD_MS / 8;
+const COMPACT_LIVE = Object.freeze({edge:256,qualities:[0.55,0.42],maxBytes:NARROW_FRAME_BYTES,shrink:true});
 
 /** The camera's current picture, decoded once for whatever is taken from it. `close` when done. */
 export async function cameraPicture(source) {
@@ -73,14 +80,16 @@ export async function encodeFrame(picture, kind = 'live', {aspect = 0, size = FR
   // The App's own frame already is the whole picture, small enough and encoded once on the phone: sent as it is
   // (another encode only loses detail).
   if (kind === 'detail' && blob?.type === 'image/jpeg' && sw === width && sh === height && Math.max(width, height) <= size.edge && blob.size <= size.maxBytes) return blob;
-  const scale = Math.min(1, size.edge / Math.max(sw, sh));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(sw * scale));
-  canvas.height = Math.max(1, Math.round(sh * scale));
-  canvas.getContext('2d').drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  for (const quality of size.qualities) {
-    const out = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-    if (out && out.size <= size.maxBytes) return out;
+  for (let edge = size.edge; edge >= 64; edge = size.shrink ? Math.floor(edge*.75) : 0) {
+    const scale = Math.min(1, edge / Math.max(sw, sh));
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    canvas.getContext('2d').drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    for (const quality of size.qualities) {
+      const out = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (out && out.size <= size.maxBytes) return out;
+    }
   }
   throw Error('画面太大');
 }
@@ -169,6 +178,35 @@ export function createFramePlanner({now = () => performance.now(), pace = FRAME_
       // A thumbnail the service did not take: it no longer has the sharp frame; start again with live frames.
       if (!accepted) { scene = null; steadySince = at; }
       return pace.lookMs;
+    },
+  };
+}
+
+/** Pick the live-frame budget before writing a JPEG to the uplink socket. */
+export function createPacedFramePlanner({now = () => performance.now()} = {}) {
+  const scene = createFramePlanner({now});
+  let ceiling = NARROW_FRAME_BYTES, clean = 0;
+  return {
+    get detailSize() { return scene.detailSize; },
+    get liveSize() {
+      const edge = Math.min(LIVE.edge, Math.round(COMPACT_LIVE.edge * Math.sqrt(ceiling/NARROW_FRAME_BYTES)));
+      return {...COMPACT_LIVE,edge,maxBytes:ceiling};
+    },
+    next(signature) { return scene.next(signature); },
+    done(report) {
+      const delay = scene.done(report);
+      const {kind,accepted=true,tookMs=0,bytes=0}=report;
+      if (kind !== 'live') return delay;
+      if (!accepted || tookMs > 500) {
+        clean=0;
+        ceiling=Math.max(NARROW_FRAME_BYTES,Math.floor(ceiling/2));
+      } else if (bytes*8/Math.max(1,tookMs) >= MIN_CAMERA_KBPS*2) {
+        // Require two fast transfers before allowing a large request.
+        if (++clean >= 2) { clean=0; ceiling=Math.min(LIVE.maxBytes,ceiling*2); }
+      } else clean=0;
+      // Keep the capture clock near 1 fps on a slow but healthy connection.
+      // The small request already reserved room for audio; don't multiply its RTT.
+      return Math.max(180,(accepted ? 950 : 1250)-tookMs);
     },
   };
 }

@@ -19,6 +19,10 @@ export const LIVE_FRAME_MAX_AGE_MS = 3 * 60_000;
 // sharing, or opened the board): its last frame is no longer what they see (candidate call of 12/03: a backend
 // task was handed the frame from before the camera closed, 35 s old).
 export const LIVE_FRAME_STALE_MS = 20_000;
+/** Bound live camera data in the service queue independently of the sender's clock. */
+export const LIVE_FRAME_DELIVERY_MS = 1750;
+export const freshCameraFrame = frame => !frame?.capturedAt || Date.now()-frame.receivedAt < LIVE_FRAME_DELIVERY_MS;
+export const ACTIVE_CAMERA_POLICY = '只有对方交代了持续观察的任务，才因画面主动说话。发现与任务有关的变化就尽快简短说一次；同一变化不要复述。看不清时不要猜。';
 /** How long a lent frame's address stays valid (and never past the call). */
 export const LIVE_FRAME_LEND_MS = 10 * 60_000;
 const MAX_FRAME_BYTES = 1024 * 1024;

@@ -138,6 +138,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
+    if(event.type==='call.camera-frame'&&['received','sent'].includes(event.phase)&&['live','detail','same'].includes(event.kind)){
+      const safe={phase:event.phase,kind:event.kind};
+      for(const key of ['sequence','ageMs','serverMs','bytes'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      return enqueue({...owner,type:event.type,...safe});
+    }
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
     if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)

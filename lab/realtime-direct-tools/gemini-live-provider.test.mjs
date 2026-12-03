@@ -154,7 +154,7 @@ test('Gemini switches the video mode only after setup succeeds and keeps one dow
   let sent = once(enabled,'sent');
   let setting = bridge.setProactive(true);
   await sent;
-  assert.deepEqual(enabled.sent[0].setup.proactivity,{proactiveVideo:true});
+  assert.deepEqual(enabled.sent[0].setup.proactivity,{proactiveAudio:true,proactiveVideo:true});
   assert.match(enabled.sent[0].setup.systemInstruction.parts[0].text,/What is on the card\?/u);
   assert.equal(first.readyState,1);
   enabled.receive({setupComplete:{}});

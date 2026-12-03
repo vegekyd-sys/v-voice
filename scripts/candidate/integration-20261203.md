@@ -11,3 +11,9 @@ Runtime evidence and synthetic audio live under the Candidate's private eval dir
 The offline prompt comparison takes two source trees and an output JSON path. Give both trees access to dependencies and run integration-stable-prompts.mjs MAIN_TREE INTEGRATION_TREE OUTPUT. It captures actual audio adapter inputs under fixed time and IDs with a synthetic tool catalog, without contacting a provider.
 
 The Opus harness measures estimated playback using timestamps and decoded sample counts. It can check server behavior for a socket cut and reconnect, but iOS system recovery, a physical microphone, speaker acoustics and accent listening are separate device checks.
+
+### Camera and microphone over one limited uplink
+
+Generate invented hand poses, a moving clip, and speech with `app-camera-material.py`. Give `app-media-eval.mjs` the material path in `VOICE_TEST_CAMERA_DIR` and run with the App Opus mode at 64 or 96 kbit/s. Set `VOICE_TEST_CAMERA_MODE` to `main` for the mainline camera behavior, `previous` for the old still-frame planner, or `paced` for the new planner. Use a loopback Candidate, its own entry and cookie file, and a private destination for the output.
+
+The harness forwards actual TCP data from both the App WebSocket and the JPEG POST through one bounded-rate uplink. The report covers at least three minutes of simultaneous camera and microphone traffic. When the Candidate confirms the proactive switch, it adds a sequence of five synthetic hand poses with two seconds per pose. Camera capture does not run outside the private evaluation. The server's `call.camera-frame` receipts identify the frame at HTTP receipt and when sent over the model's WebSocket, without retaining pixels. Keep the three phases' build IDs and use the same source material and link rates. Place one paid call at a time and wait for any real call to finish.

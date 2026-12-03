@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 import {playbackEchoLike} from './playback-echo.mjs';
 import {SPOKEN_MS_PER_CHAR} from './playback-position.mjs';
+import {ACTIVE_CAMERA_POLICY,freshCameraFrame} from './live-frame.mjs';
 
 export const SEED_REALTIME_MODEL = '1.3.0.0';
 export const SEED_REALTIME_VOICE = 'zh_female_xiaohe_jupiter_bigtts';
@@ -230,7 +231,8 @@ export class SeedRealtimeBridge {
       const instructions = [this.request.instructions ?? '','日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。',
         // (A line telling Seed to guess and ask when the caller trailed off also made it describe instead of
         // drawing a plain request, call of 12/02 00:54; Seed's own "你慢慢说，我听着" is left to it.)
-        '闲聊一次说一两句，口语、直接：不复述对方刚说的话，不堆形容词。',...(this.carried ? [this.carried] : [])];
+        '闲聊一次说一两句，口语、直接：不复述对方刚说的话，不堆形容词。',
+        ...(this.proactive ? [ACTIVE_CAMERA_POLICY] : []),...(this.carried ? [this.carried] : [])];
       const tools = this.request.tools ?? [];
       socket.once('open', () => this.send({
         type:'session.create',
@@ -325,7 +327,7 @@ export class SeedRealtimeBridge {
     this.releaseQuestionPhoto();
     return new Promise(finish => { this.typed = {pcm,finish,commit}; this.typedTranscript = text; });
   }
-  sendImage(jpeg, {still = false, sharp = false} = {}) {
+  sendImage(jpeg, {still = false, sharp = false, frame} = {}) {
     if (!this.ready) return false;
     // Selecting an attachment while V is answering isn't another question.
     // Keep one JPEG locally until the caller speaks or sends the typed question.
@@ -335,7 +337,7 @@ export class SeedRealtimeBridge {
       this.questionPhoto = jpeg;
       return true;
     }
-    return this.queueImage(jpeg,still,sharp);
+    return this.queueImage(jpeg,still,sharp,frame);
   }
   releaseQuestionPhoto() {
     const jpeg = this.questionPhoto;
@@ -343,17 +345,17 @@ export class SeedRealtimeBridge {
     this.questionPhoto = null;
     this.queueImage(jpeg,true);
   }
-  queueImage(jpeg,still,sharp = false) {
+  queueImage(jpeg,still,sharp = false,frame) {
     const now = performance.now();
     this.heldFrame = null;
     this.still = still ? {jpeg,at:now} : null;
     if (still) {
       this.liveFrame = this.detailFrame = null;
     } else if (sharp) {
-      this.detailFrame = {jpeg,at:now,sent:false};
+      this.detailFrame = {jpeg,at:now,sent:false,frame};
       if (this.liveFrame && now - this.liveFrame.at < LIVE_REPEAT_MS) this.liveFrame.at = now;
     } else {
-      this.liveFrame = {jpeg,at:now,sent:false};
+      this.liveFrame = {jpeg,at:now,sent:false,frame};
       this.detailFrame = null;
     }
     const sent = this.flushVideo(now);
@@ -373,10 +375,11 @@ export class SeedRealtimeBridge {
     // session more video during that wait can create another unsolicited answer.
     if (this.proactive && this.wantProactive === false) return false;
     const still = this.still && now - this.still.at < 10000 ? this.still : null;
-    const detail = this.detailFrame && !this.detailFrame.sent && now - this.detailFrame.at < LIVE_REPEAT_MS ? this.detailFrame : null;
-    const live = this.liveFrame && (!this.liveFrame.sent || this.proactive) && now - this.liveFrame.at < LIVE_REPEAT_MS ? this.liveFrame : null;
+    const detail = this.detailFrame && !this.detailFrame.sent && now - this.detailFrame.at < LIVE_REPEAT_MS && freshCameraFrame(this.detailFrame.frame) ? this.detailFrame : null;
+    const live = this.liveFrame && (!this.liveFrame.sent || this.proactive) && now - this.liveFrame.at < LIVE_REPEAT_MS && freshCameraFrame(this.liveFrame.frame) ? this.liveFrame : null;
     const frame = still ?? detail ?? live;
     if (!frame || !this.send({type:'input_image_buffer.append',frame_id:randomUUID(),image:frame.jpeg.toString('base64')})) return false;
+    this.request.onCameraFrameSent?.(frame.frame);
     this.lastImageAt = now;
     frame.sent = true;
     return true;
@@ -902,16 +905,16 @@ export class SeedRealtimeBridge {
     if (this.callLog.length > CALL_LOG_LINES) this.callLog.shift();
   }
   /** A live frame the service held back while the caller's audio was late: shown when they start to speak. */
-  holdFrame(jpeg,{sharp = false} = {}) {
-    this.heldFrame = {jpeg,at:performance.now(),sharp};
+  holdFrame(jpeg,{sharp = false,frame} = {}) {
+    this.heldFrame = {jpeg,at:performance.now(),sharp,frame};
     this.liveFrame = this.detailFrame = null;
   }
   releaseHeldFrame() {
     const held = this.heldFrame;
     if (!held || !this.ready) return;
     const now = performance.now();
-    if (now - held.at > 10000) { this.heldFrame = null; return; }
-    this.queueImage(held.jpeg,false,held.sharp);
+    if (now - held.at > 10000 || !freshCameraFrame(held.frame)) { this.heldFrame = null; return; }
+    this.queueImage(held.jpeg,false,held.sharp,held.frame);
   }
   note(text) {
     this.send({type:'conversation.item.create',items:[{role:'assistant',content:[{type:'input_text',text}]}]});

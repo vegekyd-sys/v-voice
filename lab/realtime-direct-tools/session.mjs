@@ -1318,7 +1318,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const learnCaller=judgedPlayback(s)&&s.surface==='phone'&&!s.unidentified&&callerVoice?.available();
     const request={providerConfig:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
-      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
+      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。没有持续观察任务时，不因画面变化开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:text=>playbackEchoGuard&&s.surface==='phone'&&s.playing===true&&playbackEchoLike(text,s.playbackText.text),
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
@@ -1326,6 +1326,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       judgedBargeIn:judgedPlayback(s),
+      onCameraFrameSent:frame=>{
+        if(!current(s)||!frame)return;
+        const at=Date.now();
+        audit({type:'call.camera-frame',voiceSessionId:s.id,phase:'sent',kind:frame.kind,sequence:frame.sequence,bytes:frame.bytes,
+          serverMs:at-frame.receivedAt,...(frame.capturedAt?{ageMs:Math.max(0,at-frame.capturedAt)}:{})});
+      },
       ...(learnCaller?{manualVoiceActivity:true}:{}),
       onInputCaption:(text,isFinal)=>{
         const echo=Boolean(text)&&request.isPlaybackEcho(text);
@@ -1684,6 +1690,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     sendImage(id,jpeg,options){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).directVision!==true)return false;
       const still=options?.still===true,kind=still?'live':['detail','same'].includes(options?.kind)?options.kind:'live';
+      const now=Date.now(), receivedAt=options?.receivedAt ?? now;
+      const capturedAt=options?.capturedAt;
+      const frame=still?undefined:{kind,sequence:(s.cameraSequence=(s.cameraSequence??0)+1),receivedAt,bytes:jpeg.length,
+        ...(Number.isSafeInteger(capturedAt)&&Math.abs(capturedAt-now)<60000?{capturedAt}:{})};
+      if(frame){
+        audit({type:'call.camera-frame',voiceSessionId:s.id,phase:'received',kind,sequence:frame.sequence,bytes:options?.uploadBytes??jpeg.length,
+          serverMs:now-receivedAt,...(frame.capturedAt?{ageMs:Math.max(0,now-frame.capturedAt)}:{})});
+        if(now-receivedAt>1500)return false;
+      }
       const late=Date.now()-(s.lastMicAt??0), micLate=s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000;
       if(kind==='same'){
         // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
@@ -1700,10 +1715,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!still&&micLate){
         if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
         // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
-        s.bridge?.holdFrame?.(jpeg,{sharp:kind==='detail'});
+        s.bridge?.holdFrame?.(jpeg,{sharp:kind==='detail',frame});
         return kind==='detail';
       }
-      return s.bridge?.sendImage?.(jpeg,{still,sharp:kind==='detail'})===true||kind==='detail';
+      return s.bridge?.sendImage?.(jpeg,{still,sharp:kind==='detail',frame})===true||kind==='detail';
     },
     /**
      * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Resolves

@@ -1096,7 +1096,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const nativeVision = modelTraits(active?.reservation?.provider).directVision === true;
         if (!active?.direct || !(nativeVision ? visionAllowed(binding) : referenceAllowed(binding)) ||
             active.reservation.voiceSessionId !== url.searchParams.get('call')) return json(res,409,{error:'参考图需要当前通话'});
-        const type = req.headers['content-type'], chunks = [];
+        const type = req.headers['content-type'], chunks = [], receivedAt = Date.now();
         let size = 0;
         if (nativeVision && type !== 'image/jpeg') return json(res,415,{error:'实时画面需要 JPEG 格式'});
         if (!['image/jpeg','image/png','image/webp'].includes(type)) return json(res,415,{error:'请选择 JPG、PNG 或 WebP 图片'});
@@ -1106,9 +1106,13 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           if (size > 8*1024*1024) return json(res,413,{error:'请选择小于 8 MB 的图片'});
           chunks.push(chunk);
         }
-        let bytes = Buffer.concat(chunks), frameKind = 'live';
+        let bytes = Buffer.concat(chunks), frameKind = 'live', capturedAt;
         // A camera frame says what kind it is inside the JPEG (frame-mark.mjs): taken off here, before it goes anywhere.
-        if (nativeVision) { const mark = readJpegMark(bytes); frameKind = mark.kind; if (mark.jpeg !== bytes) bytes = Buffer.from(mark.jpeg.buffer, mark.jpeg.byteOffset, mark.jpeg.length); }
+        if (nativeVision) {
+          const mark = readJpegMark(bytes);
+          frameKind = mark.kind; capturedAt = mark.capturedAt;
+          if (mark.jpeg !== bytes) bytes = Buffer.from(mark.jpeg.buffer, mark.jpeg.byteOffset, mark.jpeg.length);
+        }
         const matches = type==='image/jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255])) :
           type==='image/png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) :
           bytes.toString('ascii',0,4)==='RIFF' && bytes.toString('ascii',8,12)==='WEBP';
@@ -1116,7 +1120,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
           const still = url.searchParams.get('still')==='1';
-          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind});
+          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind,receivedAt,capturedAt,uploadBytes:size});
           if (!sent) return json(res,409,{error:'画面尚未送达，请稍后重试'});
           if (url.searchParams.get('attachment') !== '1' || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.

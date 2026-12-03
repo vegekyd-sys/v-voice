@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {frameJpeg, cameraPicture, encodeFrame, pictureSignature, createFramePlanner} from '../camera-photo.mjs';
+import {frameJpeg, cameraPicture, encodeFrame, pictureSignature, createPacedFramePlanner} from '../camera-photo.mjs';
 
 function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
@@ -195,19 +195,18 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
   // On the App the picture shared is taken from the camera at that moment: the preview copy refreshes once
   // a second, and a frame up to a second old showed the model what had just been taken away (12/02 22:47).
   const freshNative = async () => {
-    try {
-      const jpeg = await nativePreview.frame(owner,currentCamera.current);
-      if (jpeg) latest.current = new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
-    } catch {}
-    return latest.current;
+    const jpeg = await nativePreview.frame(owner,currentCamera.current);
+    if (!jpeg) return null;
+    return new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
   };
   useEffect(() => {
     if (!onFrame || !ready) return;
     let stopped = false, timer, failures = 0;
-    const capture = new AbortController(), planner = createFramePlanner();
+    const capture = new AbortController(), planner = createPacedFramePlanner();
     const send = async () => {
       let kind = 'live';
       try {
+        const capturedAt = Date.now();
         const source = nativePreview ? await freshNative() : video.current;
         if (stopped) return;
         if (!source) throw Error();
@@ -216,13 +215,16 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         try {
           const aspect = shape();
           kind = planner.next(pictureSignature(picture,{aspect}));
-          if (kind !== 'skip') jpeg = await encodeFrame(picture,kind,{aspect,...(kind === 'detail' ? {size:planner.detailSize} : {})});
+          if (kind !== 'skip') {
+            const size = kind === 'detail' ? planner.detailSize : kind === 'live' ? planner.liveSize : undefined;
+            jpeg = await encodeFrame(picture,kind,{aspect,size});
+          }
         } finally { picture.close(); }
         if (stopped) return;
         if (kind === 'skip') { timer = setTimeout(send,planner.done({kind})); return; }
         lastFrameRequest.current = performance.now();
         const started = performance.now();
-        const accepted = await onFrame(jpeg,owner,{signal:capture.signal,kind});
+        const accepted = await onFrame(jpeg,owner,{signal:capture.signal,kind,capturedAt});
         if (stopped) return;
         failures = 0;
         if (accepted) setDelivered(true);
