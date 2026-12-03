@@ -72,6 +72,9 @@ const PAGE_FEATURES = Object.freeze({
   'board-assets': params => ({pathname: '/api/board-assets', params}),
   // Which page the service serves the App now (its build), so the page can say whether it is the latest.
   version: () => ({pathname: '/api/page-version', params: {}}),
+  // The service's default model, the one /api/status names: the App page starts on it as the web page does
+  // (model-options.mjs), so a call from the island or the Action Button uses it too.
+  'default-model': () => ({pathname: '/api/page-default-model', params: {}}),
 });
 export const callAttemptLimit = binding => binding.permissionProfile === 'unidentified' ? 6 : 30;
 
@@ -1135,6 +1138,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!feature) return json(res,404,{error:'没有这个入口'});
         ({pathname, params} = feature(params));
       }
+      if (pathname === "/api/page-default-model") return json(res, 200, {defaultModel});
       if (pathname === "/api/page-version") {
         servedPageBuild ??= readFile(join(here, "ios-shell-release.json"), "utf8").then(text => {const {build = null, updated = null} = JSON.parse(text);return {build, updated};}).catch(() => ({build: null, updated: null}));
         return json(res, 200, await servedPageBuild);

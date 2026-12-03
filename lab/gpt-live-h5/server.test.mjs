@@ -636,3 +636,14 @@ test('SeedRealtime can be the default where it is offered; a node without it def
   const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
   assert.equal((await (await fetch(g.url+'/api/status',{headers:{cookie:g.cookie}})).json()).defaultModel,'seeduplex');
 });
+test('the App page reads the same default model as /api/status, with no call (page feature default-model)',async t=>{
+  const offered={models:()=>[{id:'seeduplex',available:true},{id:'seedrealtime',directVision:true,available:true}],dispose:async()=>{},close:async()=>{}};
+  const f=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:offered});
+  const reply=await f.request('page/default-model',{});assert.equal(reply.status,200);
+  assert.deepEqual(await reply.json(),{defaultModel:'seedrealtime'});
+  assert.equal(f.calls.length,0);
+  const without={models:()=>[{id:'seeduplex',available:true}],dispose:async()=>{},close:async()=>{}};
+  const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
+  assert.deepEqual(await (await g.request('page/default-model',{})).json(),{defaultModel:'seeduplex'});
+  assert.equal((await f.request('page/no-such-feature',{})).status,404);
+});
