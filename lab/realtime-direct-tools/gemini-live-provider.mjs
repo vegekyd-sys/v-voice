@@ -38,7 +38,8 @@ function appendCaption(caption, text, final = false) {
     if (key !== caption.previous || caption.emitted) {
       delta += sentence.slice(caption.emitted);
       caption.text += sentence;
-      caption.previous = key;
+      // Keep short, naturally repeated replies such as 好的。好的。
+      caption.previous = (key.match(/\p{Script=Han}|[\p{L}\p{N}]+/gu)?.length ?? 0) > 2 ? key : undefined;
     }
     caption.pending = caption.pending.slice(length);
     caption.emitted = 0;

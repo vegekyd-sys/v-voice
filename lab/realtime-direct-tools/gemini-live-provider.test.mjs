@@ -121,6 +121,13 @@ test('Gemini suppresses a repeated streamed sentence in both App captions and th
   output('À demain, garde le reçu !');
   done();
   assert.equal(finals.at(-1),'À demain, garde le reçu !');
+  partials.length = 0;
+  output('好的。');
+  output('好的。');
+  done();
+  assert.equal(partials.join(''),'好的。好的。');
+  assert.equal(finals.at(-1),'好的。好的。');
+
   bridge.close();
 });
 
