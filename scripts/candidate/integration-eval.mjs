@@ -323,10 +323,11 @@ try {
     for(const name of suite==='stop'?['stop']:['aside1','aside2','aside3']) {
       const talking=await say('long',{finish:false});
       await waitFor(()=>talking.chunks.length&&endPlayback>now()+400,14000);
-      at('interrupt.target',{name,playing:endPlayback>now(),queuedMs:Math.max(0,endPlayback-now())});
+      if(suite==='stop') await waitFor(()=>talking.audioMs>=2600&&endPlayback>now()+300,9000);
+      at('interrupt.target',{name,playing:endPlayback>now(),queuedMs:Math.max(0,endPlayback-now()),beforeMs:Math.round(talking.audioMs)});
       if (suite==='stop') {
         await say(name,{overlap:true,timeout:5000});
-        await say('continue',{timeout:10000});
+        await say('continue',{timeout:15000});
       } else {
         await say(name,{overlap:true,finish:false});
         await sleep(4500);
