@@ -225,3 +225,39 @@ GitHub 本文是完整流程的维护入口，`AGENTS.md` 和 README 指向它�
 - 同一批发布要带上首页 `changelog.mjs` 和 `CHANGELOG.md` 的条目；改了首页日志要跑 `npm run build:ui` 和 `npm run build:tv`，提交生成的打包文件。
 - 发布后提交 `docs/releases/<release>/release.json` 并更新 `current.json`，单独开一个 PR。
 - 发布不重启 Gateway；需要重启必须先问用户。
+
+## 11. 2026 年 12 月补充：网页和 App 一套行为，接新模型的清单
+
+### 网页和 App 一套行为
+
+- App 的通话界面就是共用 H5 页面（WKWebView），服务端发布的页面包在 App 空闲、前台时更新，通话中不换。网页界面改了，App 不用重新打包。
+- 声音、麦克风、连接、灵动岛、锁屏、Siri 是原生的。服务端事件给 App 时，先由 `lab/realtime-direct-tools/native-runtime.mjs` 翻译成指令，`NativeRuntime.swift` 校验后执行。网页目前还在 `app.js` / `relay-audio.mjs` 里自己解释同样的事件；之后让网页也改用这套指令，只留一份解释。
+- 给 App 加网页已有的行为：在服务端共用层实现，在 `native-runtime.mjs` 加指令，再写 Swift 执行。**不要写只属于 App 的产品逻辑**，也不要在 Swift 里按模型名或中文关键词分支。
+- 新指令必须走 `nativeFeatures` 声明（见 [终端媒体](terminal-media.md)）：旧 App 遇到不认识的指令会拒掉整帧，旧服务端会拒掉不认识的拨号参数。`/status` 列出服务端提供的项，App 只回报其中自己认识的，服务端只给声明过的 App 发新指令。运行规则里多出的字段（例如 `playback.speechYield`）旧 App 会忽略，可以直接加。
+- 先发服务端，再发 App。服务端上线不影响已安装的 App；新 App 打包只是加执行。
+- 改了行为，不要放宽已有断言：老规则保留原测试（必要时在测试里显式设成老规则），新规则另加测试（见 `docs/ios/stable-baseline-build32.md`）。
+- App 测试用的假服务（`ios/scripts/fixture-server.mjs`）要和真实服务端一致。曾经它对已有通话一律回 409，掩盖了“App 重连前先挂断旧通话、讲解板和 V 最后几句都丢”的问题。
+- 真机验收先确认测的是哪一端：候选审计里 `call.entry` 的 `terminal` 是 `web` 还是 `ios`。绑定 App 要先在 Safari 打开链接，测试很容易不知不觉在网页上打了电话。
+
+### 接新模型的清单
+
+目标是：一个新模型 = 一个连接适配 + 一条能力声明，四端自动用上，通常不用发 App。
+
+1. **连接适配**：放在 `lab/realtime-direct-tools/`，负责连接、音频格式和事件，输出共用的事件：文字、来电者实时字幕（`input.caption`）、音频、`audio.clear`、工具调用、`reply.sync`。
+2. **能力声明**：在 `capabilities.mjs` 的 `MODEL_TRAITS` 加一条。差别都写在这里，不写 `model==='…'`。常用字段：
+   - `tools`（自己调工具还是交给后台）、`explains`（讲稿还是自己讲）、`hostToolSpeech`、`typedTurns`、`typedInput`、`compactResults`；
+   - `nativeDuplex` / `providerTurnEvents`：决定是不是“辅助播放”，也就决定了来电者开口时网页和 App 是否都压低 V；
+   - `directVision`（模型自己看相机画面和照片）、`shortToolCalls`、`selfInterrupts`；
+   - `redial`（`link-loss` 或 `any`）：断线后要接着说，适配还要提供 `lastWords()`。
+   - 没写的模型按 `PLAIN` 处理。
+3. **工具说明只写一份**：`toolChoicePolicy` 和 `TOOL_BRIEFS`；新工具写简介或列进 `UNBRIEFED`。
+4. **状态里的模型条目**：App 只从 `/status` 的 `models`（`id`、`label`、`nativeTransport`）知道有哪些模型。走 relay 的模型 App 不用改；新的传输方式（像 GPT Live 的 WebRTC）才需要原生版本。App 内置的备用模型列表只在 `/status` 还没回来时显示，不能当作模型清单。
+5. **什么时候要发 App**：只有新指令或新传输。新指令按上一节走 `nativeFeatures`，并用 `ios/scripts/runtime-contract-fixture.mjs` 重新生成 `ios/Fixtures/native-runtime-v1.json`。
+
+验收按第 10 节“只能比线上更好”：
+
+- 合成输入：候选和线上跑同一组，对比第一声、工具耗时、喊停多久停下等数字；声称不影响的模型，指令逐字比对；路由评测不低于线上；`session.test.mjs` 的四端矩阵通过。
+- 真机网页和 App 各测一遍（先看 `terminal`）。至少过一遍：喊停和继续、旁边有人说话不打断、压低音量、实时字幕、飞行模式几秒后接回、开相机作图、出图后接着要视频。
+- 一个模型的补丁不要推给已经稳定的模型（目前是豆包 SeedDuplex 和 GPT Live 1.1）；要扩到它们，先和线上做 A/B，证明更好。
+
+还缺的结构：网页改用 `native-runtime` 指令（只留一份解释）；一套新适配必须通过、网页和 App 连接方式各跑一遍的统一测试；断线重连在两端都可测、与模型无关。
