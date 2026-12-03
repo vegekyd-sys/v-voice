@@ -124,6 +124,20 @@ test('Gemini suppresses a repeated streamed sentence in both App captions and th
   bridge.close();
 });
 
+test('Gemini respects a non-Chinese transcription language even for shared Han characters',async () => {
+  const captions = [];
+  const {bridge,ws} = await fixture({onTranscript:(role,text,final)=>captions.push({text,final})});
+  for (const [word,languageCode] of [['萬年筆。','ja-JP'],['萬年筆。','zh-TW']]) {
+    ws.receive({serverContent:{outputTranscription:{text:word,languageCode}}});
+    ws.receive({serverContent:{turnComplete:true}});
+  }
+  assert.deepEqual(captions,[
+    {text:'萬年筆。',final:false},{text:'萬年筆。',final:true},
+    {text:'万年笔。',final:false},{text:'万年笔。',final:true},
+  ]);
+  bridge.close();
+});
+
 test('Gemini switches the video mode only after setup succeeds and keeps one downstream call',async () => {
   const [first,enabled,failed,disabled] = Array.from({length:4},()=>new Socket());
   let ready = 0, closed = 0;

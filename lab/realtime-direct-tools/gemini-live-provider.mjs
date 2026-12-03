@@ -22,6 +22,8 @@ const LIVE_INSTRUCTIONS = [
   '媒体只有拿到已生成的实际结果才可以说做好了。提交成功、排队或渲染中只说正在做，完成状态不明就如实说明。屏幕显示以显示回执为准。',
 ].join('\n');
 const SENTENCE = /[。！？!?]+[”’」』"')\]]*|\.(?=\s|$)/u;
+const CHINESE_LANGUAGE = /^(?:zh|cmn|yue)(?:-|$)/iu;
+const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 let captionConverter;
 const instruction = text => ({parts:[{text}]});
 const blob = (mimeType, bytes) => ({mimeType,data:bytes.toString('base64')});
@@ -75,7 +77,10 @@ export class GeminiLiveBridge {
 
   async openWithResume() {
     const convert = await (captionConverter ??= import('opencc-js/t2cn').then(({Converter}) => Converter({from:'t',to:'cn'})));
-    this.simplifyCaption = text => text.replace(/\p{Script=Han}+/gu,convert);
+    this.simplifyCaption = (text, language) => {
+      if (language && language !== 'und' && !CHINESE_LANGUAGE.test(language)) return text;
+      return text.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu,phrase=>KANA.test(phrase) ? phrase : convert(phrase));
+    };
     try {
       await this.open(this.resume?.handle);
     } catch (error) {
@@ -336,7 +341,7 @@ export class GeminiLiveBridge {
 
   finishInput() {
     if (!this.input) return;
-    const {id,text} = this.input;
+    const {id,text,language} = this.input;
     this.input = null;
     const recognized = Boolean(text.trim());
     this.request.onInputCaption?.('');
@@ -344,7 +349,7 @@ export class GeminiLiveBridge {
     this.request.onEvent?.({type:'input_audio_buffer.speech_stopped'});
     if (recognized) {
       const playbackEcho = this.request.isPlaybackEcho?.(text) === true;
-      const caption = this.simplifyCaption(text);
+      const caption = this.simplifyCaption(text,language);
       if (!playbackEcho) this.recordTurn('user',caption);
       this.request.onTranscript?.('user',caption,true,undefined,{turnId:id,playbackEcho});
     }
@@ -379,6 +384,7 @@ export class GeminiLiveBridge {
     if (partial || input?.text) {
       this.startInput();
       if (input?.text) this.input.text += input.text;
+      if (input?.languageCode) this.input.language = input.languageCode;
       this.request.onInputCaption?.(partial || this.input.text);
     }
     if (input?.finished || this.input?.ended && input?.text) this.finishInput();
@@ -386,7 +392,7 @@ export class GeminiLiveBridge {
       this.clearResponse('barge-in');
       this.interrupted = true;
     }
-    const output = content.outputTranscription?.text;
+    const {text:output,languageCode} = content.outputTranscription ?? {};
     const audio = (content.modelTurn?.parts ?? []).filter(part => !part.thought && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data);
     if (!this.interrupted && (output || audio.length)) {
       this.finishInput();
@@ -395,8 +401,9 @@ export class GeminiLiveBridge {
       if (response.id !== this.clearedResponseId) {
         for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
         if (output) {
+          if (languageCode) response.caption.language = languageCode;
           const delta = appendCaption(response.caption,output);
-          if (delta) this.request.onTranscript?.('assistant',this.simplifyCaption(delta),false,response.notice?.source,metadata);
+          if (delta) this.request.onTranscript?.('assistant',this.simplifyCaption(delta,response.caption.language),false,response.notice?.source,metadata);
         }
       }
     }
@@ -408,7 +415,7 @@ export class GeminiLiveBridge {
         if (!cancelled) {
           const {caption:parts} = response;
           appendCaption(parts,'',true);
-          const caption = this.simplifyCaption(parts.text + parts.pending);
+          const caption = this.simplifyCaption(parts.text + parts.pending,parts.language);
           if (caption) {
             this.assistant = caption.slice(-800);
             this.recordTurn('assistant',caption);
@@ -434,7 +441,7 @@ export class GeminiLiveBridge {
 
   lastWords() {
     const parts = this.response?.caption;
-    const partial = parts ? this.simplifyCaption(parts.text + parts.pending.slice(0,parts.emitted)).slice(-800) : '';
+    const partial = parts ? this.simplifyCaption(parts.text + parts.pending.slice(0,parts.emitted),parts.language).slice(-800) : '';
     return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:partial || this.assistant || this.resume?.assistant,proactive:this.proactive,history:this.history.slice()};
   }
 
