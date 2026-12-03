@@ -499,9 +499,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const floor=s.floor;
     if(!floor||floor.state==='dropped'||responseId&&responseId!==floor.responseId)return;
     if(!managed&&floor.state!=='heard')return;
+    const comparable=value=>value?.replace(/[\s\p{P}]+/gu,'').toLowerCase();
     if(partial){
       if(!managed||floor.final||(floor.partialCount??0)>=4||!heard.trim())return;
-      const comparable=value=>value.replace(/[\s\p{P}]+/gu,'').toLowerCase();
       if(floor.partial&&comparable(floor.partial)===comparable(heard))return;
       floor.partial=heard;floor.partialCount=(floor.partialCount??0)+1;
     }else{
@@ -513,7 +513,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const asked=s.floorAsked?.responseId===floor.responseId?s.floorAsked:(s.floorAsked={responseId:floor.responseId,request:s.latestUserTurn?.text??'',passed:[]});
     const recent=[asked.request,...asked.passed].filter(Boolean).slice(-4).map(text=>({role:'user',text}));
     const submitted=Date.now();
-    let decision=!partial&&floor.partial===heard?floor.partialDecision:null;
+    let decision=!partial&&comparable(floor.partial)===comparable(heard)?floor.partialDecision:null;
     if(!decision){
       let timer;
       const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
@@ -1475,7 +1475,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // (A voice opens the gate for a moment, so the quiet frames inside a word still go through.)
       if (s.nativeRuntime && traitsOf(s).selfInterrupts && (s.playing || Date.now() - (s.playbackStateAt ?? 0) < PLAYBACK_GATE_TAIL_MS)) {
         if ((level??pcmRms(pcm)) >= PLAYBACK_GATE_RMS) s.gateOpenUntil = Date.now() + PLAYBACK_GATE_HOLD_MS;
-        else if (Date.now() >= (s.gateOpenUntil ?? 0)) { muteInput(pcm.length); return; }
+        else if (Date.now() >= (s.gateOpenUntil ?? 0)) {
+          s.bridge.sendAudio(Buffer.alloc(pcm.length));
+          if(judgedPlayback(s))s.interruptDetector?.append(pcm);
+          return;
+        }
       }
       if (s.speakerRouting) {
         if (!speakerRouting.has(s.id)) throw Error('说话人识别已中断，请结束后重拨');
@@ -1530,7 +1534,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(judgedPlayback(s)&&nativeInterrupt&&current(s)){
         // Race independent and provider transcripts to the same semantic
         // judge. This recognizer does not admit a user turn.
-        const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,endWindowMs:300,
+        const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,realtime:true,endWindowMs:150,
           isSpeaking:()=>current(s)&&Boolean(stillPlaying(s)),
           getResponseId:()=>current(s)?stillPlaying(s)?.responseId:null,
           onUtterance:({text,final,responseId})=>{

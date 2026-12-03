@@ -38,3 +38,16 @@ test('a secondary send failure recovers without throwing away the primary call',
  const f=fixture();t.after(()=>f.detector.close());await f.detector.connect();f.peers[0].append=()=>{throw Error('private vendor detail');};
  assert.doesNotThrow(()=>f.detector.append(Buffer.alloc(960)));assert.equal(f.detector.ready,false);assert.deepEqual(f.status,['ready','reconnecting']);assert.equal(f.detector.closed,false);
 });
+
+test('realtime recognition keeps vendor drafts tied to the originating speech activity',async()=>{
+ const {VolcRealtimeAsrStream}=await import('../volc-speaker/volc-realtime-asr.mjs');
+ const heard=[];
+ const stream=new VolcRealtimeAsrStream({apiKey:'fixture',onResult:event=>heard.push(...event.body.result.utterances)});
+ stream.receive({type:'conversation.item.input_audio_transcription.partial',item_id:'missing',partial_transcript:'无对应活动'});
+ assert.equal(heard.length,0);
+ stream.receive({type:'input_audio_buffer.speech_started',item_id:'a',audio_start_ms:420});
+ stream.receive({type:'conversation.item.input_audio_transcription.partial',item_id:'a',partial_transcript:'上一句'});
+ stream.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'a',transcript:'上一句需要补充。'});
+ stream.receive({type:'conversation.item.input_audio_transcription.partial',item_id:'a',partial_transcript:'过期文本'});
+ assert.deepEqual(heard,[{start_time:420,text:'上一句',definite:false},{start_time:420,text:'上一句需要补充。',definite:true}]);
+});

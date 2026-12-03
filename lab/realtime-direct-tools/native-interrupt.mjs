@@ -1,10 +1,11 @@
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
+import {VolcRealtimeAsrStream} from '../volc-speaker/volc-realtime-asr.mjs';
 import {Pcm24To16Resampler} from '../seeduplex-realtime-provider.mjs';
 
 // The auxiliary recognizer reports words and the response that was playing.
 // The service decides whether that utterance is addressed to V.
 export class NativeInterruptAsr{
-  constructor({apiKey,inputSampleRate=24000,isSpeaking=()=>false,getResponseId,onUtterance=()=>{},onStatus=()=>{},endWindowMs,createAsr=o=>new VolcAsrStream(o)}){
+  constructor({apiKey,inputSampleRate=24000,isSpeaking=()=>false,getResponseId,onUtterance=()=>{},onStatus=()=>{},endWindowMs,realtime=false,createAsr=o=>realtime?new VolcRealtimeAsrStream(o):new VolcAsrStream(o)}){
     if(!apiKey)throw Error('Native interruption ASR credential missing');
     if(![16000,24000].includes(inputSampleRate))throw Error('Unsupported speech-control input rate');
     this.apiKey=apiKey;this.inputSampleRate=inputSampleRate;this.isSpeaking=isSpeaking;this.getResponseId=getResponseId;this.windows=[];this.emitted=new Map();

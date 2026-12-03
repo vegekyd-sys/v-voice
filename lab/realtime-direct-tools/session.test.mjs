@@ -3574,7 +3574,8 @@ test('the native speech-control stream keeps its clock through greeting and play
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1,
     floorJudge:async()=>({toV:false}),
     nativeInterrupt:options=>{
-      assert.equal(options.endWindowMs,300);
+      assert.equal(options.endWindowMs,150);
+      assert.equal(options.realtime,true);
       return {connect:async()=>{},append:audio=>frames.push(audio),close(){}};
     }});
   t.after(()=>f.service.dispose());
