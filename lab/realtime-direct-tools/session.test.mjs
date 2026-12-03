@@ -3634,4 +3634,13 @@ test('SeedRealtime with 主动说话 on shows the model the newest camera frame 
   assert.equal(video.at(-1),one.toString('base64'),'only the small frame is repeated in proactive mode');
   assert(!video.includes(same.toString('base64')),'same-scene thumbnail stays on the server');
 
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  const count=video.length;
+  const disabling=f.service.setProactive(id,false);
+  f.service.sendImage(id,two);
+  await delay(600);
+  assert.equal(frames(f.peers[1]).length,count,'pending disable does not feed more video to the old session');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert.equal(await disabling,false);
+
 });

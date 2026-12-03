@@ -112,7 +112,7 @@ export class SeedRealtimeBridge {
     this.ready = false;
     this.said = [];
     this.ignoredQuestions = new Set();
-    this.proactive = request.proactive ?? PROACTIVE;
+    this.proactive = this.appliedProactive = request.proactive ?? PROACTIVE;
     this.callLog = [];
   }
   send(message) {
@@ -203,6 +203,7 @@ export class SeedRealtimeBridge {
           this.abortConnect = null;
           this.ready = true;
           this.dialogId = event.session?.id || this.dialogId;
+          this.appliedProactive = this.proactive;
           // A fresh 20 ms delay after each callback slowly falls behind a
           // continuously recording microphone. Pace against the monotonic clock.
           let deadline = performance.now() + 20;
@@ -356,6 +357,9 @@ export class SeedRealtimeBridge {
     // Every image uses this one pacing gate, after the microphone on each tick.
     if (!this.ready || this.socket.bufferedAmount > 256*1024 || this.microphone.length >= frameBytes + BACKLOG_BYTES ||
         now - this.lastImageAt < FRAME_GAP_MS) return false;
+    // Let the last answer finish before disabling proactive mode. Feeding the old
+    // session more video during that wait can create another unsolicited answer.
+    if (this.proactive && this.wantProactive === false) return false;
     const still = this.still && now - this.still.at < 10000 ? this.still : null;
     const detail = this.detailFrame && !this.detailFrame.sent && now - this.detailFrame.at < LIVE_REPEAT_MS ? this.detailFrame : null;
     const live = this.liveFrame && (!this.liveFrame.sent || this.proactive) && now - this.liveFrame.at < LIVE_REPEAT_MS ? this.liveFrame : null;
@@ -811,23 +815,27 @@ export class SeedRealtimeBridge {
    *   What was said so far in this call goes with it as text; a rule given that way is not acted on (0/3),
    *   so the caller says what to watch for once it is on (the camera says so).
    * - off: the same dialog, which keeps what was said.
-   * Resolves to the setting the call has (or will have, if the line is not free within SWITCH_WAIT_MS).
+   * Resolves to the mode that has been acknowledged by the upstream session.
    */
   setProactive(on) {
     if (this.closed) return Promise.resolve(false);
     this.wantProactive = on === true;
     const done = new Promise(resolve => {
-      this.switchWaiters ??= [];
-      this.switchWaiters.push(resolve);
-      setTimeout(() => resolve(this.wantProactive ?? this.proactive), SWITCH_WAIT_MS).unref?.();
+      this.switchWaiters ??= new Set();
+      const finish = () => {
+        clearTimeout(timer);
+        this.switchWaiters.delete(finish);
+        resolve(this.appliedProactive);
+      };
+      const timer = setTimeout(finish,SWITCH_WAIT_MS);
+      timer.unref?.();
+      this.switchWaiters.add(finish);
     });
     this.switchProactive(performance.now());
     return done;
   }
   switchSettled() {
-    const waiters = this.switchWaiters ?? [];
-    this.switchWaiters = [];
-    for (const resolve of waiters) resolve(this.wantProactive ?? this.proactive);
+    for (const finish of this.switchWaiters ?? []) finish();
   }
   switchProactive(now) {
     if (this.wantProactive === this.proactive) { this.wantProactive = undefined; if (!this.reopening) this.switchSettled(); return; }
@@ -927,6 +935,7 @@ export class SeedRealtimeBridge {
     this.closed = true;
     this.abortConnect?.();
     this.abortConnect = null;
+    this.switchSettled();
     this.ready = false;
     clearTimeout(this.clock);
     for (const question of this.pendingQuestions.values()) clearTimeout(question.timer);
