@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-03 — The App behaves like the web page during a call (`voice-app-web-parity.20261203.1`)
+
+- New App behaviour is declared per dial: `/status` lists `nativeFeatures` (`caption`, `resume`); the App sends back only what was offered, and the native runtime emits only declared ops. Older Apps send nothing and see no new ops; a new App against an older service sends nothing either.
+- Assisted calls (SeedDuplex, SeedRealtime) carry `playback.speechYield:'duck'` in the runtime policy: the App lowers V to a quarter of its volume while the caller speaks instead of pausing, as the web page does. Older Apps ignore the key and keep pausing. GPT Live 1.1 is not assisted and is unchanged on both.
+- `conversation.caption` shows the caller's words while they speak (not while muted, not on speaker-routed calls); `reply.sync` failures become a notice.
+- The one-socket dial accepts `resumed` (at most 1000 characters) on both dial versions. The web page's own auto-redial sent it and was refused with 400, so a dropped web call could not reconnect; the App now sends it too, so V continues the interrupted sentence after a redial.
+- When the App reconnects a dropped call it no longer sends a close request for it first. That request ended the old call as a hang-up, so its board and V's last words were kept only when the service had already noticed the drop; now the new dial closes it as a redial, as the web page's does. A redial that never connects still has the old ID saved and is closed later.
+- App build 56 is needed for the App side; the service side changes nothing for builds up to 55.
+
 ## 2026-12-03 — SeedRealtime starts without a conversation record upstream refuses (`voice-live-frame.20261203.3`)
 
 - After `.2` every SeedRealtime call on the owner's busy Feishu group failed with 55000000 just after the greeting (production and candidate alike; a bare session on the same key worked). Upstream refuses some conversation-record text with a transient-looking code every time. As SeedDuplex already does, SeedRealtime now starts a new dialog without the record before V has spoken and greets again; the session leaves that record out of later calls (`context-dropped`, `call.record-skipped`). Checked on the candidate: the first call recovered, the next skipped the record from the start, both answered.

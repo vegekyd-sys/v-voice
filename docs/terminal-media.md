@@ -50,3 +50,28 @@ against a chunk made by the service's own encoder.
 - An App rejects a native-runtime operation it does not know (by design), so the service sends a new operation
   such as `uplink.lag` only to an App that declared the version that has it.
 - If Opus fails on the App (no encoder), it keeps sending binary PCM; the service accepts both in the same call.
+
+## Same behaviour as the web page (`nativeFeatures`)
+
+The App's call screen is the web page itself; what differed was what the App does with the service's events.
+The service closes those gaps here, once, and an App takes each piece only when it says it knows it. Fictional
+values only.
+
+- The service's status lists what it offers: `"nativeFeatures":["caption","resume"]`. An App dials with the ones
+  it also knows: `nativeFeatures=caption,resume`. An older service has no such list, and the App sends nothing
+  (an older service refuses a dial with a parameter it does not know). The web page never sends it.
+- `caption`: the caller's words while they are still speaking reach the App as the
+  `{"op":"conversation.caption","text":"帮我查"}` effect (500 characters at most; `""` clears it), from the same
+  `input.caption` events the web page shows. Calls with several speakers keep their own captions and get none.
+- `resume`: after a lost connection the App dials again by itself with
+  `resumed={"previousCall":"<voice session id>","heldMs":900,"online":true,"clean":false}`, as the web page does,
+  so V goes on from the words it was cut off at. The web page's own `resumed` was refused by the one-socket dial
+  until this change; both dials now accept it (at most 1000 characters).
+
+Two web behaviours need no declaration, because every App already understands the form they take:
+
+- While the caller speaks over V, the web page softens V to a quarter (about −12 dB) instead of pausing. The
+  runtime policy says so with `"playback":{…,"speechYield":"duck"}`; an older App ignores the field and keeps
+  pausing.
+- When the main reply could not be copied to the conversation's chat, the web page says so; the App gets the
+  same words as a `surface.notice` (`kind:"warn"`, 8 s).

@@ -353,7 +353,8 @@ import VVoiceCore
         try await until { !(try await self.stats()["supplements"] as? [[String: Any]] ?? []).isEmpty }
         let result = try await stats()
         XCTAssertGreaterThan(result["uploadedPhotoBytes"] as? Int ?? 0, 0)
-        XCTAssertEqual((result["supplements"] as? [[String: String]])?.map { $0["text"] }, ["这是什么？"])
+        // The typed question when one was typed; otherwise the page's own default for a model without the camera.
+        XCTAssertEqual((result["supplements"] as? [[String: String]])?.map { $0["text"] }, [direct ? "这是什么？" : "你看看我拍的这张照片。"])
         await call.end()
     }
     func testCallBoardReachesThePageThroughTheBridge() async throws {
@@ -660,9 +661,29 @@ import VVoiceCore
         try await until { call.phase == .listening }
         let snapshot6 = try await stats()
         XCTAssertEqual(snapshot6["greetings"] as? Int, 1)
+        XCTAssertEqual(snapshot6["closeAttempts"] as? Int, 0); XCTAssertEqual(snapshot6["redialCloses"] as? Int, 1)
         let starts = snapshot6["playbackStarts"] as? Int ?? 0
         try await fixture("audio")
         try await until { try await self.stats()["playbackStarts"] as? Int ?? 0 > starts }
+        await call.end(); call.forget()
+    }
+    func testDroppedCallRedialsAsARedialWithWhereVLeftOff() async throws {
+        let call = try await client()
+        try await fixture("fast-mode"); try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let before = try await stats()
+        let first = try XCTUnwrap(before["active"] as? String)
+        try await fixture("drop")
+        try await until { try await self.stats()["sessions"] as? Int == 2 }
+        try await until { call.phase == .listening }
+        let after = try await stats()
+        // The service's dial closes the dropped call as a redial; a close request first would end it as a hang-up.
+        XCTAssertEqual(after["closeAttempts"] as? Int, 0)
+        let request = try XCTUnwrap(after["lastSessionRequest"] as? [String: Any])
+        XCTAssertEqual(request["nativeFeatures"] as? String, "caption,resume")
+        let resumed = try XCTUnwrap((request["resumed"] as? String)?.data(using: .utf8))
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: resumed) as? [String: Any])?["previousCall"] as? String, first)
         await call.end(); call.forget()
     }
     func testEndDuringConnectionDoesNotResurrectCall() async throws {

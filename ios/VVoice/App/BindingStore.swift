@@ -198,6 +198,8 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
     /// The service's App media contract (docs/terminal-media.md), from its latest status. An older service
     /// rejects an unknown dial parameter, so the App declares media only to a service that says it knows it.
     private(set) var nativeMediaVersion: Int?
+    /// What the service offers beyond runtime 1 (status `nativeFeatures`) that this App also knows.
+    private(set) var nativeFeatures: [String] = []
     func disableFastDial() { guard var r = record else { return }; r.nativeDialVersion = nil; record = r; try? store.save(r) }
     func reloadIfAvailable() { if record == nil { record = store.load() } }
 
@@ -352,6 +354,8 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         guard data.count < 2_000_000, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw VoiceError.protocolMismatch }
         if route == "status", var current = self.record, current.binding == record.binding, current.cookie == record.cookie {
             nativeMediaVersion = value["nativeMediaVersion"] as? Int
+            let offered = Set(value["nativeFeatures"] as? [String] ?? [])
+            nativeFeatures = NativeRuntimeEffect.features.filter(offered.contains)
             current.nativeDialVersion = value["nativeDialVersion"] as? Int
             if current.nativeDialVersion != self.record?.nativeDialVersion { self.record = current; try? store.save(current) }
         }
@@ -426,7 +430,8 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         req.timeoutInterval = 30
         return req
     }
-    func fastDialRequest(model: String, voice: String?) throws -> URLRequest {
+    /// `resumed`: what this App saw of the call it lost (numbers and the call's ID only), sent when it dials again by itself.
+    func fastDialRequest(model: String, voice: String?, resumed: [String: Any]? = nil) throws -> URLRequest {
         guard let r = record else { throw VoiceError.unbound }
         var req = request("dial", binding: r.binding, cookie: r.cookie)
         var c = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
@@ -436,6 +441,11 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         c.queryItems?.append(URLQueryItem(name: "nativeDeviceActions", value: String(decoding: actions, as: UTF8.self)))
         if let voice { c.queryItems?.append(URLQueryItem(name: "voice", value: voice)) }
         if nativeMediaVersion == 1 { c.queryItems?.append(URLQueryItem(name: "nativeMediaVersion", value: "1")) }
+        // Only what the service offered: an older one refuses a dial with a parameter it does not know.
+        if !nativeFeatures.isEmpty { c.queryItems?.append(URLQueryItem(name: "nativeFeatures", value: nativeFeatures.joined(separator: ","))) }
+        if let resumed, nativeFeatures.contains("resume"), let data = try? JSONSerialization.data(withJSONObject: resumed), data.count <= 1000 {
+            c.queryItems?.append(URLQueryItem(name: "resumed", value: String(decoding: data, as: UTF8.self)))
+        }
         req.url = c.url; req.timeoutInterval = 60; req.networkServiceType = .responsiveAV
         return req
     }

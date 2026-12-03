@@ -11,7 +11,12 @@ public struct NativeRuntimePolicy: Codable, Sendable {
     public let bargeIn: BargeIn
     /// Absent from older services: the App then uses `Upload.standard`, the web page's numbers.
     public let upload: Upload?
-    public struct Playback: Codable, Sendable { public let replaceResponse: Bool; public let localPause: Bool }
+    /// `speechYield`: "duck" softens V while the caller speaks instead of pausing, as the web page does.
+    /// Absent from older services; any other value keeps pausing.
+    public struct Playback: Codable, Sendable {
+        public let replaceResponse: Bool; public let localPause: Bool; public let speechYield: String?
+        public var ducks: Bool { speechYield == "duck" }
+    }
     public struct Timing: Codable, Sendable { public let thinkingMS: Double; public let providerRecoveryMS: Double; public let endDrainMS: Double }
     public struct Copy: Codable, Sendable { public let connected: String; public let reconnected: String; public let recovering: String; public let recovered: String }
     public struct BargeIn: Codable, Sendable { public let rms: Double; public let frames: Int }
@@ -103,7 +108,10 @@ public struct NativeRuntimeEffect: Decodable, Sendable {
     /// `uplink.lag`: the service hears the microphone too late; send none until it says otherwise.
     public let behind: Bool?
     public let lagMs: Double?
-    public static let operations: Set<String> = ["audio.append","audio.clear","audio.complete","playback.hold","playback.release","conversation.row","conversation.speakers","conversation.mode","surface.notice","surface.phase","task.upsert","task.remove","document.present","call.endWhenDrained","call.cancelEnd","connection.wait","connection.ready","avatar.expression","uplink.lag"]
+    /// What this App declares on dial when the service offers it (`nativeFeatures`, lab/realtime-direct-tools/native-runtime.mjs).
+    /// caption: `conversation.caption`; resume: a redial says which call it lost.
+    public static let features: [String] = ["caption", "resume"]
+    public static let operations: Set<String> = ["conversation.caption","audio.append","audio.clear","audio.complete","playback.hold","playback.release","conversation.row","conversation.speakers","conversation.mode","surface.notice","surface.phase","task.upsert","task.remove","document.present","call.endWhenDrained","call.cancelEnd","connection.wait","connection.ready","avatar.expression","uplink.lag"]
     fileprivate var valid: Bool {
         guard Self.operations.contains(op), [responseId,retiredResponseId,id,lastSpeakerId].allSatisfy({ ($0?.count ?? 0) <= 160 }) else { return false }
         switch op {
@@ -121,6 +129,7 @@ public struct NativeRuntimeEffect: Decodable, Sendable {
         case "task.remove", "call.endWhenDrained": return id?.isEmpty == false
         case "document.present": return document.map { !$0.id.isEmpty && $0.id.count <= 160 && !$0.text.isEmpty && $0.text.count <= 60_000 && $0.title.count <= 100 && $0.preview.count <= 200 } == true
         case "connection.wait", "connection.ready": return text != nil && text!.count <= 200
+        case "conversation.caption": return text != nil && text!.count <= 500
         case "avatar.expression": return (expression?.count ?? 0) <= 80
         default: return true
         }

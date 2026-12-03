@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-live-frame-20261203",
-  "version": "voice-live-frame.20261203.3",
-  "entryCommit": "51cf90f92959d1883c2632c281c5bd919cb94cb7",
-  "deviceEntryCommit": "51cf90f92959d1883c2632c281c5bd919cb94cb7",
-  "filesSha256": "bca6cd05d804b6820e0ac361e0d189502da0cd28909873da61efca043d96ab0f",
-  "registration": "voice-live-frame-20261203/release.json",
-  "previousEntryCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
+  "release": "voice-app-web-parity-20261203",
+  "version": "voice-app-web-parity.20261203.1",
+  "entryCommit": "2163ba7d33b7a9594e610cdf456112dcd29ff1ab",
+  "deviceEntryCommit": "2163ba7d33b7a9594e610cdf456112dcd29ff1ab",
+  "filesSha256": "27c2aabdaf25f158474ad743890939e91fe413e1fdb15ceacd00033d9ffc9889",
+  "registration": "voice-app-web-parity-20261203/release.json",
+  "previousEntryCommit": "51cf90f92959d1883c2632c281c5bd919cb94cb7",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-03T16:50:00+08:00",
-  "runtimeDifference": "镜头画面能交给作图、后台和讲解；拍照 3:4、传图更快；SeedDuplex 做图改图统一走 create_visual；网页节点默认模型 seedrealtime（VOICE_DEFAULT_MODEL 附加配置已改）；SeedRealtime 被拒的会话记录会不带记录重开。"
+  "validatedAt": "2026-12-03T20:20:00+08:00",
+  "runtimeDifference": "App 按 nativeFeatures 声明拿到网页的行为：插话时压低 V、边说边出字、同步失败提示、重拨带 resumed（build 56 起）；单连接拨号接受 resumed，网页重拨不再 400。断线重连在真机上仍未接上，另修。"
 }

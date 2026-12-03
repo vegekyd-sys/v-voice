@@ -86,6 +86,13 @@ private final class CaptureHandoff: @unchecked Sendable {
     private var outputFinished = false
     private var startingOutput = false
     private(set) var playbackPaused = false
+    /// The service's rule while the caller speaks over V (`speechYield`): soften V to a quarter
+    /// (about −12 dB, as the web page does) instead of pausing. Set per call.
+    var ducksForSpeech = false
+    private(set) var playbackDucked = false
+    /// V is giving way to the caller: paused, or softened under `ducksForSpeech`.
+    var yieldedToSpeech: Bool { playbackPaused || playbackDucked }
+    static let duckGain: Float = 0.25
     private var ownsSessionActivation = false
     var onInput: ((Data, Double) -> Void)?
     var onPlayback: ((Bool) -> Void)?
@@ -244,6 +251,13 @@ private final class CaptureHandoff: @unchecked Sendable {
             CallDiagnostics.record("audio.output-start", code: "waitMS=\(Int((ProcessInfo.processInfo.systemUptime - (outputFirstAt ?? ProcessInfo.processInfo.systemUptime)) * 1000)) queuedMS=\(ledger.queuedFrames / 24)")
         }
     }
+    /// The caller is speaking over V: pause, or soften V when the call's rule says so.
+    func yieldToSpeech(_ held: Bool) {
+        guard ducksForSpeech else { setPlaybackPaused(held); return }
+        guard playbackDucked != held else { return }; playbackDucked = held
+        CallDiagnostics.record(held ? "audio.output-duck" : "audio.output-unduck", code: "queuedMS=\(ledger.queuedFrames / 24)")
+        player?.volume = held ? Self.duckGain : 1
+    }
     /// Pause the render cursor without removing scheduled buffers or stopping capture.
     func setPlaybackPaused(_ paused: Bool) {
         guard playbackPaused != paused else { return }; playbackPaused = paused
@@ -280,6 +294,7 @@ private final class CaptureHandoff: @unchecked Sendable {
         outputFirstAt = nil; outputStartedOnce = false
         outputEnvelope.reset()
         ledger.clear(); playbackPaused = false; player?.stop(); startingOutput = false; outputFinished = false; onPlayback?(false)
+        if playbackDucked { playbackDucked = false; player?.volume = 1 }
     }
     func beginStream() {
         clear(); ledger.beginStream()

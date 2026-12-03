@@ -1,9 +1,10 @@
 // Reviewed, synthetic cross-language wire fixture. No provider/network access.
 import {writeFile,mkdir} from 'node:fs/promises';
-import {createNativeRuntime} from '../../lab/realtime-direct-tools/native-runtime.mjs';
+import {createNativeRuntime,nativeFeatures} from '../../lab/realtime-direct-tools/native-runtime.mjs';
 import {createOpusDownlink} from '../../lab/realtime-direct-tools/opus-downlink.mjs';
-const r=createNativeRuntime({voiceSessionId:'native-contract-fixture',duplex:true,assisted:true});
+const r=createNativeRuntime({voiceSessionId:'native-contract-fixture',duplex:true,assisted:true,speechYield:'duck',features:nativeFeatures('caption,resume')});
 const events=[
+  {type:'input.caption',text:'帮我查一下'},
   {type:'transcript',role:'assistant',text:'先自然接话',final:false},
   {type:'transcript',role:'assistant',text:'先自然接话，再查询。',final:true},
   {type:'speaker.utterance',turn:{speakerId:1,startMs:0,endMs:300,text:'我叫甲'},participants:[{id:'speaker:1',label:'Speaker A',name:'甲'}]},
@@ -20,6 +21,7 @@ const events=[
   {type:'provider.reconnecting'}, {type:'provider.recovered'},
   {type:'avatar.expression',expression:'happy'},
   {type:'end.after-playback',callId:'end'}, {type:'end.cancelled'},
+  {type:'reply.sync',status:'failed',message:'这条主要回复暂未同步到飞书，语音聊天可以继续。'},
 ];
 // App media (docs/terminal-media.md): an Opus chunk made by the service's own encoder (a 0.2 s chirp the
 // Swift test rebuilds from the same formula) and the uplink lag effect, for an App that negotiated them.
