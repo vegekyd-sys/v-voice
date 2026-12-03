@@ -47,7 +47,7 @@ async function run(item) {
     if (method === 'sessions.resolve') return {key: args.key};
     if (method === 'sessions.describe') return {session: {key: args.key, agentId: 'makaron'}};
     if (method === 'chat.history') return {messages: []};
-    if (method === 'voice.product.task.start') { record.tasks.push({at: stamp(), sessionKey: args.sessionKey, question: String(args.question ?? '').slice(-900)}); lastActivity = Date.now(); return {taskId: 'task-eval', runId: 'run-eval'}; }
+    if (method === 'voice.product.task.start') { record.tasks.push({at: stamp(), sessionKey: args.sessionKey, question: String(args.question ?? '').slice(0, 20000)}); lastActivity = Date.now(); return {taskId: 'task-eval', runId: 'run-eval'}; }
     if (method === 'voice.product.task.read') return {taskId: 'task-eval', status: 'running', runs: ['run-eval'], progress: []};
     if (method === 'voice.product.task.lookup') return {found: false};
     if (method === 'voice.product.task.cancel') return {ok: true, cancelled: true};

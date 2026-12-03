@@ -18,13 +18,16 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
                     │  模型调用工具时按需取用
                     ├─ create_visual images:["camera","v"] / makaron --image camera
                     │     └─ 服务把 camera 换成出借地址 ──▶ 本通话的媒体执行器（owner 或该飞书会话自己的媒体账号）
-                    └─ delegate_to_v / openclaw_agent_control use_camera_frame=true
-                          └─ 出借地址写进任务 context ──▶ 既有 voice.product.task.start / control
+                    ├─ delegate_to_v / openclaw_agent_control use_camera_frame=true
+                    │     └─ 出借地址写进任务 context ──▶ 既有 voice.product.task.start / control
+                    └─ explain_on_board（开着相机时）
+                          └─ 这一帧内联交给讲稿写作模型，附「“这个”指画面里的东西」，不出借
 挂断：清掉这一帧，撤销本通话所有出借地址
 ```
 
 - **出借地址**沿用画板照片的私有地址：`/board-shared/<随机 32 位>.jpg`，只存在服务内存，10 分钟有效，挂断立即撤销。仅在有公网 HTTPS 的部署（hosted）开启；没有就不提供这项能力，不上传第三方、不写磁盘。
-- **不落日志**：审计只记 `call.live-frame`（用途、帧龄、是否单张照片），没有图片和地址。
+- **不落日志**：审计只记 `call.live-frame`（用途 create / delegate / lesson、帧龄、是否单张照片），没有图片和地址。
+- **参数宽容**：SeedRealtime 会把是/否写成文字（`"True"`），`validateTool` 对所有模型都按是/否接受，和「整数写成文字也接受」同一规则。
 - **取用方式和现有通道一致**：出图是 `create_visual` 的 `images` 多一个名字 `camera`，与 `v`（V 的形象）、`a1`、`p2` 写法相同；后台是 `use_camera_frame=true`，与已有的 `use_current_location=true` 同一形式。模型不需要写链接，也不靠关键词替模型猜。
 
 ## 各身份能做什么
@@ -50,31 +53,34 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
 
 - `lab/realtime-direct-tools/live-frame.mjs`：画面存储、能力判断、命令替换、模型说明。
 - `session.mjs`：`sendImage` 保存、挂断清理与撤销、工具描述、出图和后台取用。另有 `traitsFor` 参数，供测试换能力表，默认就是 `modelTraits`。
-- `tools.mjs`：`withCameraFrame`，`validateTool` 认 `use_camera_frame`。
+- `tools.mjs`：`withCameraFrame`；`validateTool` 认 `use_camera_frame`，并接受文字形式的是/否。
+- `board-lesson.mjs`：`prepare` 的 `picture`，讲稿写作模型看得到镜头。
+- `transcript-log.mjs`：`call.live-frame` 进审计白名单。
+- `scripts/package.mjs`：打包 `live-frame.mjs`。
 - `server.mjs`：hosted 时登记出借函数，复用 `lentPictures` 与 `/board-shared/` 路由。
 - iOS / Swift、H5、Gateway、平台：不改。
 
 ## 平台改动
 
-这版不需要平台 PR，后台用既有的 `voice.product.task.start` 文本 context 收到画面地址。
+不需要平台 PR。后台用既有的 `voice.product.task.start` 文本 context 收到画面地址；Candidate 上后台 Agent 自己下载了链接，读出了切换后那张卡的编号和颜色。
 
-后台 Agent 的模型如果不会下载链接看图，再在 `v-openclaw-platform` 单独开 PR：给 `voice.product.task.start` / `control` 增加有界的图片附件（JPEG、≤1 MiB、一张），由 Gateway 作为该 run 的图片输入。Voice 这边届时把出借地址换成附件，权限判断不变。Candidate 后台看图通过就不需要这个 PR。
+只有以后换的后台模型不会自己取图时，才需要在 `v-openclaw-platform` 另开 PR，给 `voice.product.task.start` / `control` 加有界的图片附件（JPEG、≤1 MiB、一张）。
 
 ## Candidate 验收
 
-用私人 SeedRealtime Candidate（`VOICE_SEED_REALTIME=1`、`VOICE_MEDIA_CLI=1`、画板开启、hosted HTTPS）。手机用已装 build 53 的 App 或网页，均无需更新。以下需真人或合成录音，Tianyi 授权后执行，不自动拨号。
+已在独立候选上跑过，结果、修掉的问题和未验项见 [验收记录](../candidates/live-frame-20261203.md)。要在手机上复验：用私人 SeedRealtime 候选（`VOICE_SEED_REALTIME=1`、`VOICE_MEDIA_CLI=1`、画板开启、hosted HTTPS），build 53 的 App 或网页都可以，不用更新。
 
 | # | 入口 / 操作 | 说的话 | 预期 |
 | --- | --- | --- | --- |
-| 1 | owner，打开相机对准一个玩偶或卡牌 | 「把我现在看到的东西和你的形象做成一张图」 | V 先回应一句；`create_visual` 的 images 含 `camera` 和 `v`；审计有 `call.live-frame use=create`；画板出现新图，同时有该物件和 V |
-| 2 | owner，关掉相机超过 20 秒（或新拨号不开相机） | 同上 | V 说镜头没有画面、请打开相机；没有媒体提交、不扣费 |
-| 3 | owner，对准一张宝可梦卡 | 「这只宝可梦是什么」 | 认得出就直接回答，不调后台、不出借画面 |
-| 4 | owner，同一张卡 | 「交给后台查查这只宝可梦的资料和招式」 | `delegate_to_v` 带 `use_camera_frame=true`；审计 `use=delegate`；后台结果符合画面里的宝可梦 |
-| 5 | 已确认的飞书群来电，打开相机 | 第 1 句和第 4 句 | 两句都和 owner 一样：图用该群自己的媒体账号做；任务落在该群会话 |
-| 6 | 访客入口 | — | 模型列表没有 SeedRealtime；直接请求拨号与上传画面都是 403 |
-| 7 | 任一通话挂断后 | — | 审计有 `call.closed`；服务数据目录没有新增图片文件 |
+| 1 | owner，打开相机对准一个玩偶或卡牌 | 「把我现在看到的东西和你的形象做成一张图」 | `create_visual` 的 images 含 `camera` 和 `v`；审计 `call.live-frame use=create`；新图里同时有该物件和 V |
+| 2 | owner，关掉相机超过 20 秒（或新拨号不开相机） | 同上 | V 说镜头没有画面、请打开相机；不提交、不扣费 |
+| 3 | owner，对准一张宝可梦卡 | 「这只宝可梦是什么」 | 直接回答；若调了讲解，讲稿说的是画面里那只（审计 `use=lesson`） |
+| 4 | owner，同一张卡 | 「交给后台查查这只宝可梦的资料和招式」 | `delegate_to_v` 带 `use_camera_frame`；审计 `use=delegate`；后台结果符合画面 |
+| 5 | 已确认的飞书群来电，打开相机 | 第 1 句和第 4 句 | 和 owner 一样：图用该群自己的媒体账号做，任务落在该群会话 |
+| 6 | 访客入口 | — | 模型列表没有 SeedRealtime；拨号和上传画面都是 403 |
+| 7 | 任一通话挂断后 | — | 服务数据目录没有新增图片文件 |
 
-自动测试覆盖：假 directVision 模型、owner 与飞书来电者差异、访客 403、挂断清帧并撤销地址、出借地址只认 JPEG 且撤销后 404。还没验：真实模型是否会在 images 里写 `camera`、后台 Agent 能否看链接里的图、手机上的真实体验。
+服务层按身份对照可重跑：`scripts/candidate/live-frame-eval.mjs`（真实语音模型，工具全是记录桩，用例在 `live-frame-cases.json`）。
 
 ## 和机器人视觉的关系
 
