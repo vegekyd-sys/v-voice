@@ -490,7 +490,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const floor=s.floor;if(!floor||floor.state==='dropped')return;
     stopSpeech(s,floor.responseId);
     openFloor(s);
-    s.bridge?.floorVerdict?.('cut',floor.responseId);
+    s.bridge?.floorVerdict?.('cut',floor.responseId,{heard:floor.heard??floor.partial});
   };
   const judgeFloor=(s,heard,turnId,{partial=false,responseId,source='provider'}={})=>{
     const managed=judgedPlayback(s);
@@ -524,7 +524,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     void decision.then(verdict=>{
       const stale=!current(s)||s.floor!==floor||floor.state==='dropped';
       if(partial){
-        const stillRelevant=!floor.final&&(floor.partial===heard||floor.partial?.startsWith(heard));
+        const stillRelevant=comparable(floor.heard??floor.partial)===comparable(heard);
         const cut=!stale&&stillRelevant&&verdict?.toV===true&&(verdict.probability??1)>=.84;
         audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,source,toV:verdict?.toV??null,
           probability:verdict?.probability??null,ms:Date.now()-submitted,inputMs:submitted-floor.at,outcome:cut?'cut':stale?'stale':'pending',partial:true});

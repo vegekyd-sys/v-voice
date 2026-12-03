@@ -327,18 +327,19 @@ try {
     await frame('detail-live'); await sleep(1250); await frame('detail','detail'); await say('detail');
   }
   if(suite==='floor-aside'||suite.startsWith('floor-stop')) {
+    let lastInterrupt;
     for(let attempt=1,trial=1;attempt<=7&&trial<=5;attempt++) {
       const talking=await say('floor-long',{finish:false});
       const audible=await waitFor(()=>talking.audioMs>=1700&&endPlayback>now()+420,12000);
       if(!audible) { at('invalid.interrupt',{attempt,trial,reason:'no overlap'}); continue; }
       const name=suite==='floor-aside'?'floor-aside'+trial:suite==='floor-stop-quick'?'floor-quick':'floor-stop';
       at('interrupt.target',{attempt,trial:trial++,name,playing:true,queuedMs:Math.round(endPlayback-now()),beforeMs:Math.round(talking.audioMs)});
-      const interrupted=await say(name,{overlap:true,finish:false});
+      const interrupted=lastInterrupt=await say(name,{overlap:true,finish:false});
       const deadline=interrupted.start+(suite.startsWith('floor-stop')?1600:4400);
       while(now()<deadline&&active()) await sleep(40);
       await waitFor(()=>endPlayback<now()-400,17000);
     }
-    if(suite.startsWith('floor-stop')&&cases.at(-1)?.clears.length)await say('continue',{timeout:14000});
+    if(suite.startsWith('floor-stop')&&lastInterrupt?.clears.length)await say('continue',{timeout:14000});
   }
   if(suite==='stop'||suite==='aside') {
     for(const name of suite==='stop'?['stop']:['aside1','aside2','aside3']) {
@@ -382,7 +383,10 @@ try {
     const resumed=caseStart('resumed-greeting');
     await dial({previousCall,heldMs:now()-cut,online:true,clean:false,code:1006});
     await heard(resumed,11000);
-    await say('check');
+    const drained=await waitFor(()=>resumed.rows.some(row=>row.role==='assistant'&&row.complete)&&endPlayback<now()-400,55000);
+    at('resumed.playback.drained',{drained});
+    if(!drained)throw Error('Resumed audio was still playing before code verification');
+    await say('check',{timeout:22000});
   }
 } catch(error) {
   failure=error.message.replace(/https?:\/\/\S+/gu,'[url]');

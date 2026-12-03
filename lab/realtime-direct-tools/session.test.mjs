@@ -3566,7 +3566,7 @@ test('microphone onset holds playback and a model decision on an interim transcr
   assert.equal(effects('audio.clear').length,0);
   pending[0].resolve({toV:true,probability:.96});
   assert(await until(()=>effects('audio.clear').length===1));
-  assert.deepEqual(f.upstream.sent.filter(e=>e.clientContent),[{clientContent:{turnComplete:false}}]);
+  assert.deepEqual(f.upstream.sent.filter(e=>e.clientContent),[{clientContent:{turns:[{role:'user',parts:[{text:'我没听懂前面那段'}]}],turnComplete:false}}]);
 });
 
 test('the native speech-control stream keeps its clock through greeting and playback muting',async t=>{
