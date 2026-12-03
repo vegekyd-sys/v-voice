@@ -3561,6 +3561,7 @@ test('a provider draft that expressly tells V to stop clears without waiting for
   f.event({serverContent:{interimInputTranscription:{text:'hold on'}}});
   assert(f.client.sent.some(e=>e.type==='audio.clear'));
   assert.equal(judgements,1);
+  assert.deepEqual(f.upstream.sent.filter(e=>e.clientContent),[{clientContent:{turnComplete:false}}]);
 });
 
 test('the native speech-control stream keeps its clock through greeting and playback muting',async t=>{

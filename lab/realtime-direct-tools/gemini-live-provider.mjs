@@ -331,7 +331,12 @@ export class GeminiLiveBridge {
   }
 
   floorVerdict(outcome,responseId) {
-    if (outcome==='cut' && responseId) this.clearedResponseId = responseId;
+    if (outcome!=='cut' || !responseId || responseId===this.clearedResponseId) return;
+    this.clearedResponseId = responseId;
+    // Playable audio was cleared locally. Interrupt an in-flight Google turn
+    // too, so the next microphone utterance can be heard as a fresh turn.
+    // Client content interrupts generation even with NO_INTERRUPTION for VAD.
+    if (this.response?.id===responseId) this.send({clientContent:{turnComplete:false}});
   }
 
   cancelPendingResponse() { this.clearResponse('cancelled'); }
