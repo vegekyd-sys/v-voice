@@ -181,12 +181,12 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
   const directVision = state.models?.some(m => m.id === state.model && m.directVision) && state.directVision;
   const liveCamera = directVision && (!state.nativeSettings || state.nativeCamera);
   const canUsePhotos = (directVision || state.referenceUpload) && state.model !== 'gpt-live';
-  async function addPhoto(file, ask = false) {
+  async function addPhoto(file, ask = false, options) {
     if (!file || pendingPhoto.current || !input.current) return;
     const field = input.current, draft = open ? field.value : '';
     // (Not "这是什么？": a model without the camera took that as a request for a lesson, seconds more before it answered.)
     const defaultQuestion = directVision ? '请看我刚拍的这张照片，告诉我画面里有什么。' : '你看看我拍的这张照片。';
-    const upload = actions.uploadReference(file, ask ? draft.trim() || defaultQuestion : undefined);
+    const upload = actions.uploadReference(file, ask ? draft.trim() || defaultQuestion : undefined, options);
     pendingPhoto.current = {upload, ask};
     setAdding(ask ? 'camera' : 'gallery');
     try {
@@ -262,7 +262,7 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
-      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} setProactive={liveCamera && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} />,cameraHost.current)}
+      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} setProactive={liveCamera && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined} onPhoto={(photo,options) => void addPhoto(photo,true,options)} onClose={() => onCamera(false)} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );

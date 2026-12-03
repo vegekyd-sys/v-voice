@@ -667,7 +667,10 @@ export class SeedRealtimeBridge {
   // reply). It goes out once the caller is not mid-turn and the model is not speaking.
   flushSpeech(now) {
     const line = this.hostQueue[0];
-    if (!line || !this.ready || this.closed || this.typed || this.responseActive) return;
+    if (!line || !this.ready || this.closed || this.typed) return;
+    const cameraLine = line.source === 'camera-observation';
+    const previousCameraDone = cameraLine && this.hostResponse?.source === line.source && this.audioDone === this.audioResponseId;
+    if (this.responseActive && !previousCameraDone) return;
     if (this.hostSent && now - this.hostSent.at < 3000) return;
     if (line.notBefore && now < line.notBefore) return;
     if (this.turn && !this.turn.phantom && (this.turn.voiced || now - this.turn.at < 1500) || now - (this.voiceAt ?? -Infinity) < HOST_QUIET_MS) return;

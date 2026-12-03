@@ -256,7 +256,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
     const current = generation.current;
     try {
       const jpeg = await frame();
-      if (jpeg && generation.current === current) { onPhoto(jpeg); onClose(); }
+      if (jpeg && generation.current === current) { onPhoto(jpeg,{mirrored:mirrorPreview.current}); onClose(); }
     } catch { if (generation.current === current) setError('没有拍到照片，请重试'); }
     finally { capturePending.current = false; }
   }

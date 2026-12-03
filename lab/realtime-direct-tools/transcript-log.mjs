@@ -142,6 +142,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       const safe={phase:event.phase};
       for(const key of ['sequence','frameAgeMs','elapsedMs','inputTokens','outputTokens','costNanoUsd'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       if(typeof event.spoken==='boolean')safe.spoken=event.spoken;
+      if(['stale','empty','duplicate','occupied'].includes(event.reason))safe.reason=event.reason;
       return enqueue({...owner,type:event.type,...safe});
     }
     if(event.type==='call.camera-frame'&&['received','sent'].includes(event.phase)&&['live','detail','same'].includes(event.kind)){
@@ -150,7 +151,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       return enqueue({...owner,type:event.type,...safe});
     }
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
-    if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
+    if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(event.mirrored===true?{mirrored:true}:{}),...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
     if(event.type==='tool.media-cli'&&['missing-material','refused'].includes(event.phase)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase});
     // (How long making and storing a picture took, its size and format, and how long the page took to

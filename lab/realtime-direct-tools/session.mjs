@@ -573,12 +573,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // Lends the call's current picture to one tool call. Only the address leaves the service; it is revoked when the call ends.
   const lendLiveFrame=async(s,use)=>{
     const frame=s.frameUse&&frames.latest(s.id);if(!frame)return null;
-    const bytes=use==='create'&&frame.mirrored?mirrorCameraJpeg(frame.bytes):frame.bytes;
+    const mirrored=use==='create'&&frame.mirrored===true;
+    const bytes=mirrored?mirrorCameraJpeg(frame.bytes):frame.bytes;
     const lent=await frameLender?.({bytes,type:frame.type,voiceSessionId:s.id});
     if(!lent?.url)return null;
     if(!current(s)){lent.revoke?.();return null;}
     (s.lentFrames??=new Set()).add(lent);
-    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still,sharp:frame.sharp,bytes:frame.bytes.length});
+    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still,sharp:frame.sharp,bytes:bytes.length,mirrored});
     return {...lent,ageMs:frame.ageMs};
   };
   // A task asked to see what the camera shows: refused before it starts when the call cannot hand it on or has none.
@@ -730,7 +731,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const cameraPolicy=traitsFor(model).cameraObservation;
     if(cameraObserver&&surface==='phone'&&!unidentified&&!publicVoice&&
        (cameraPolicy==='always'||cameraPolicy==='narrow'&&cameraObserveNarrow)){
-      s.cameraWatcher=createCameraWatcher({observer:cameraObserver,canSpeak:()=>current(s)&&!s.ending&&!s.userSpeaking&&!s.playing,
+      s.cameraWatcher=createCameraWatcher({observer:cameraObserver,canSpeak:()=>current(s)&&!s.ending&&!s.userSpeaking,
         speak:text=>{if(!s.bridge?.ready)return false;s.bridge.speakProgress(text,{caption:true,source:'camera-observation',script:true});return true;},
         onStop:()=>s.bridge?.discardCameraObservation?.(),audit:e=>audit({type:'call.camera-observation',voiceSessionId:s.id,...e})});
     }
@@ -1729,8 +1730,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(sampleBytes>=1250)s.cameraSlow=bitrate<90||s.cameraSlow===true&&bitrate<110;
         s.cameraLatest={jpeg,frame,at:now};
         if(s.cameraWatcher.active&&!micLate)s.cameraWatcher.frame(jpeg,frame);
-        if(s.cameraWatcher.active&&!s.userSpeaking||s.cameraHoldFrames&&kind==='live'&&now-(s.cameraVoiceAt??0)>=600){
-          s.bridge?.holdFrame?.(jpeg,{frame});
+        if((s.cameraWatcher.active&&!s.userSpeaking)||(s.cameraHoldFrames&&kind==='live'&&now-(s.cameraVoiceAt??0)>=600)){
+          s.bridge?.holdFrame?.(jpeg,{sharp:kind==='detail',frame});
           return true;
         }
       }

@@ -76,7 +76,7 @@ if (document.querySelector) mountCallUi(document, view, {
       try { const {on: next} = await api('proactive', {voiceSessionId: owner, on: on === true}); return call === active ? next === true : null; }
       catch { return null; }
     },
-    uploadReference: async (file, question) => {
+    uploadReference: async (file, question, {mirrored}={}) => {
       const active = call;
       if (!active?.voiceSessionId || !file || active.referenceUpload) return false;
       setStatus('正在添加图片');
@@ -92,7 +92,8 @@ if (document.querySelector) mountCallUi(document, view, {
           url.searchParams.set('still','1');
           if (!question) url.searchParams.set('attachment','1');
         }
-        const response = await fetch(url, {method: 'POST', body: photo, headers: {'content-type': photo.type}});
+        const body=active.directVision?await markedFrame(photo,'live',{mirrored}):photo;
+        const response = await fetch(url, {method: 'POST', body, headers: {'content-type': photo.type}});
         const receipt = await response.json();
         if (!response.ok || !receipt?.id) throw Error(receipt?.error || '添加图片失败');
         if (call !== active) return false;

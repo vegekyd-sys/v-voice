@@ -3331,15 +3331,25 @@ test('a model that only declares directVision hands the camera picture to creati
   assert(await until(()=>delivered('too-early')));
   assert.match(JSON.stringify(delivered('too-early').result),/镜头现在没有画面/u);
   assert.equal(commands.length,0);assert.equal(lent.length,0);
-  const jpeg=Buffer.from([255,216,255,1,2,3,255,217]);
-  f.service.sendImage(id,jpeg,{still:true});
+  const {default:jpg}=await import('jpeg-js');
+  const {markJpeg,readJpegMark}=await import('../gpt-live-h5/frame-mark.mjs');
+  const pixels=Buffer.alloc(32*16*4);
+  for(let i=0;i<pixels.length;i+=4){
+    pixels[(i/4)%32<16?i:i+2]=240;pixels[i+3]=255;
+  }
+  const jpeg=jpg.encode({data:pixels,width:32,height:16},90).data;
+  const frame=readJpegMark(markJpeg(jpeg,'live',{mirrored:true}));
+  f.service.sendImage(id,Buffer.from(frame.jpeg),{still:true,mirrored:frame.mirrored});
   assert.equal(f.service.hasLiveFrame(id),true);
   f.call('create_visual',{kind:'image',prompt:'我和你站在一起',images:['camera','v']},'together');
   assert(await until(()=>commands.length===1));
   assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
-  assert.deepEqual(lent[0].bytes,jpeg);assert.equal(lent[0].voiceSessionId,id);
+  const creation=jpg.decode(lent[0].bytes),left=(8*32+5)*4,right=(8*32+26)*4;
+  assert(creation.data[left+2]>180&&creation.data[right]>180,'generation receives the mirrored preview');
+  assert.equal(lent[0].voiceSessionId,id);
   f.call('delegate_to_v',{question:'查一下画面里这只宝可梦是什么',use_camera_frame:true},'which');
   assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-2.jpg'))));
+  assert.deepEqual(lent[1].bytes,jpeg,'visual reading receives the original orientation');
   assert(!JSON.stringify(f.audit).includes(jpeg.toString('base64')),'the picture itself is never logged');
   assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='create')&&f.audit.some(e=>e.type==='call.live-frame'&&e.use==='delegate'));
   await f.service.close(id);

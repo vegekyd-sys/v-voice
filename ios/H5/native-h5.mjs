@@ -73,12 +73,13 @@ mountCallUi(document,view,{
       if (owner !== id || !current?.active || !current.visible) return false;
       return (await post('uploadReference',{jpeg,still},id)).direct === true;
     },
-    async uploadReference(file, question) {
+    async uploadReference(file, question, {mirrored}={}) {
       const callID = owner;
       const live = () => current?.active && owner === callID;
       try {
         view.message('正在添加图片');
-        const encoded = await encodePhoto(file instanceof File ? await photoJpeg(file) : file);
+        const photo=file instanceof File?await photoJpeg(file):file;
+        const encoded=await encodePhoto(await markedFrame(photo,'live',{mirrored}));
         if (!live()) return false;
         const receipt = await post('uploadReference', {jpeg: encoded, still:true, attachment:!question}, callID);
         if (!live()) return false;
