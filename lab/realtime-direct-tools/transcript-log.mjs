@@ -76,6 +76,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(!/^[a-f0-9-]{36}$/u.test(event.reportId??'')||!/^om_[A-Za-z0-9_]+$/u.test(event.messageId??''))return false;
       return enqueue({...owner,type:event.type,reportId:event.reportId,messageId:event.messageId});
     }
+    // Which kind of entry and terminal a call came through (lib/voice-calls.mjs ENTRY_KINDS): words of the service's own, no names.
+    if(event.type==='call.entry'){
+      if(!['feishu-group','feishu-direct','fixed','public','guest','cli','device','other'].includes(event.entryKind)||!['web','ios','cli','device'].includes(event.terminal))return false;
+      return enqueue({...owner,type:event.type,entryKind:event.entryKind,terminal:event.terminal});
+    }
     if(event.type==='call.admission-timing'){
       const timing={};
       for(const key of ['resolveMs','verificationMs','previousCloseMs','reservationMs','toReservationMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)timing[key]=event[key];

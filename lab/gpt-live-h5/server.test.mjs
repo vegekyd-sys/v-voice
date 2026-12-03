@@ -17,7 +17,7 @@ async function fixture(t, overrides = {}) {
   } };
   if (overrides.gatewayReady !== undefined) gateway.ready = overrides.gatewayReady;
   const offers = [];
-  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, board:overrides.board,boardAssets:overrides.boardAssets,gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
+  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, board:overrides.board,boardAssets:overrides.boardAssets,gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.callControlAudit?{callControlAudit:overrides.callControlAudit}:{}),...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
   await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
   t.after(() => bridge.dispose());
   const url = `http://127.0.0.1:${bridge.server.address().port}`;
@@ -609,4 +609,21 @@ test('a SeedRealtime gallery attachment is also an editable reference; live fram
   assert.equal(uploads.length,0);
   assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
   assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
+});
+
+test('live call view: a live call shows entry kind, model, terminal and start; call.entry is audited without names', async t => {
+  const audits=[];let id=0;
+  const directVoice={models:()=>[{id:'seeduplex',available:true}],reserve:async params=>({voiceSessionId:'owner-view-'+(++id),provider:params.model}),close:async()=>{},dispose:async()=>{}};
+  const f=await fixture(t,{directVoice,callControlAudit:event=>audits.push(event),phoneInputPolicy:'native'});
+  assert.deepEqual(f.bridge.liveCalls().calls,[]);
+  const before=Date.now();
+  assert.equal((await f.request('session',{model:'seeduplex'})).status,200);
+  const [call]=f.bridge.liveCalls().calls;
+  assert.equal(call.voiceSessionId,'owner-view-1');assert.equal(call.model,'seeduplex');assert.equal(call.terminal,'web');
+  assert.equal(call.entryKind,'fixed');assert.equal(call.connecting,false);assert(call.startedAt>=before);assert(call.durationMs>=0);
+  assert.equal(typeof f.bridge.liveCalls().backgroundTasks,'number');
+  const entry=audits.find(e=>e.type==='call.entry');
+  assert.deepEqual(entry,{type:'call.entry',voiceSessionId:'owner-view-1',entryKind:'fixed',terminal:'web'});
+  assert.equal((await f.request('close',{voiceSessionId:'owner-view-1'})).status,200);
+  assert.deepEqual(f.bridge.liveCalls().calls,[]);
 });

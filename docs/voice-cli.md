@@ -63,12 +63,37 @@ VOICE_CLI_SOCKET=/absolute/private-run/voice-cli.sock
 | `links create/list/get/export/revoke` | 授权/邀请、列表、期限、回读、恢复私有输出、撤销 |
 | `auth check --id LINK_ID` | 服务端当前有效性、授权范围及撤销语义 |
 | `sessions status --entry ENTRY_ID` | 绑定、惰性会话和该入口活动计数；不读取会话正文 |
+| `calls active/list/messages` | 谁在打电话、会话列表、通话内容；访问控制依赖 Agent 层，见下文 |
 
 每个副作用都需 `--request-id`；相同 ID + 相同命令/参数返回相同对象，响应标记 `replayed`。相同 ID + 不同参数返回冲突。`links create` 的 `--out` 是本地交付位置，不影响服务幂等键。响应包含 `result.entry` 或 `result.link` 的服务端回读快照：ID、时间戳、绑定、scope、state、active。已撤销/过期不会通过重放恢复。
 
 退出码：0 成功；2 输入/本地路径错误；3 管理传输不可达（副作用可能已到达，先回读）；4 对象不存在；5 权限/可用模式拒绝；6 冲突/容量；7 服务/存储不可用；8 结果未知或副作用已完成但交付/清理待恢复。错误提供下一步，不打印原始网络异常、凭据或完整链接。
 
 当前有界容量：256 个入口、1024 个链接、4096 个请求日志。TTL 60–86400 秒。达到容量明确失败，不淘汰仍有效授权或自动删除用户上下文。关闭入口不可再开启；需要新上下文时创建新 ID。需要持久大规模运营时另行设计审计/保留策略。
+
+## 通话、会话列表和消息（calls.*）
+
+三条只读命令，看谁在打电话、最近的会话和通话内容：
+
+| 命令 | 内容 |
+| --- | --- |
+| `calls active` | 正在进行和正在建连的通话：入口类型、服务端已有的群名/对方名和来电人、模型、端（网页/App/设备/CLI）、开始时间和时长；外加后台任务数 |
+| `calls list [--since 24h] [--entry-kind KIND] [--limit N]` | 按 sessionKey 汇总的最近通话（类似 OpenClaw session list）：通话次数、最近一次、模型、总时长、最后怎么结束 |
+| `calls messages --session KEY \| --call ID [--since 7d] [--limit N]` | 按时间列出双方说的话；工具调用只列名字和结果状态（审计日志本来就不存参数和结果） |
+
+加 `--table` 输出给人看的表格，默认仍是一行 JSON。`--entry-kind` 取 `feishu-group`、`feishu-direct`、`fixed`（本人固定入口）、`public`、`guest`、`cli`、`device`、`other`。新通话开始时服务会记一条 `call.entry`（只有入口类型和端，没有名字）；更早的通话按 sessionKey 形状推断，设备按 `call.media` 的 surface 推断。时间窗最多 31 天。
+
+数据只读：服务内存里的在线通话、`RTC_H5_TRANSCRIPT_DIR` 下的 `voice-text-audit-v1` 日志（只取 final 的转写，回声去掉；被打断没说完的回复标 partial）、`VOICE_CALL_REPORTS_DIR` 的通话报告（只取名字）。不访问 Gateway、不调用模型、不写任何文件。每次读取在服务日志里记一行 `voice.cli-calls`，只有命令名。
+
+在 V 上本人直接看：
+
+```sh
+ssh v "sudo -n -u openclaw /home/openclaw/.local/bin/v-voice calls active --table"
+ssh v "sudo -n -u openclaw /home/openclaw/.local/bin/v-voice calls list --since 7d --table"
+ssh v "sudo -n -u openclaw /home/openclaw/.local/bin/v-voice calls messages --session SESSION_KEY --table"
+```
+
+**访问控制：通话内容的访问控制依赖 Agent 层。** CLI 和其他命令一样，能连上管理 socket 的人都能用，CLI 不按人限制。V（OpenClaw Agent）用它时，由 Agent 按发问人自己判断能不能说、说多少，例如只在本人私聊里回答通话内容；对应的技能说明见 `docs/drafts/voice-cli-skill-calls.md`。这条路以外，V 主机上的 Agent 本来也能直接读审计日志和会话历史，所以真正的边界在 Agent 层，不在 CLI。
 
 ## 可组合示例
 

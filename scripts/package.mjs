@@ -33,7 +33,7 @@ names.push('lib/call-summary.mjs','lib/ios-bindings.mjs','lib/relay-usage.mjs','
 names.push('lab/gpt-live-h5/caller-context.mjs','lib/feishu-caller-identity.mjs','lab/gpt-live-h5/feishu-client-login.mjs','lab/gpt-live-h5/feishu-desktop.mjs','lib/feishu-actor-gateway.mjs','lib/feishu-conversation-directory.mjs');
 names.push('lab/gpt-live-h5/feishu-confirmation-client.mjs','lib/access-context.mjs','lib/public-voice-gateway.mjs','lab/gpt-live-h5/public-instructions.mjs');
 names.push('lib/backend-device-bundle.mjs','scripts/install-backend-device-bundle.mjs');
-names.push('lib/voice-agent-control.mjs','lib/voice-cli-contract.mjs','bin/v-voice.mjs');
+names.push('lib/voice-agent-control.mjs','lib/voice-cli-contract.mjs','bin/v-voice.mjs','lib/voice-calls.mjs','lib/voice-calls-render.mjs');
 names.push(...run('ls-files','skills').split('\n').filter(Boolean));
 names.push('lab/gpt-live-h5/model-options.mjs');
 names.push('lab/gpt-live-h5/dial-connection.mjs');
