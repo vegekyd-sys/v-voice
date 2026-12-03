@@ -2421,6 +2421,7 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .photo-camera .camera-proactive .camera-indicator { background:#ad9cb3; }
 .photo-camera .camera-proactive[aria-pressed="true"] { color:#fff; background:#a2446dee; border-color:#ffffff66; }
 .photo-camera .camera-proactive[aria-pressed="true"] .camera-indicator { background:#fff; }
+.photo-camera .camera-hint { position:absolute; top:68px; left:16px; right:16px; margin:0; padding:10px 14px; border-radius:14px; color:#51435d; background:rgba(255,251,255,.93); font-size:14px; line-height:1.45; box-shadow:0 2px 12px #49325420; }
 .photo-camera .camera-shutter { display:grid; place-items:center; width:54px; height:54px; padding:4px; border:2px solid white; border-radius:50%; background:#28212d55; }
 .camera-shutter span { width:100%; height:100%; border-radius:50%; background:white; }
 .photo-camera button:disabled { opacity:.45; cursor:default; }

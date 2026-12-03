@@ -3447,23 +3447,29 @@ test('SeedRealtime refused on its conversation record before V has spoken starts
   assert(!f.client.sent.some(e=>e.type==='error'),'the caller sees no failure');
 });
 
-test('SeedRealtime 主动说话: the switch opens the session again on the same dialog once nobody is speaking',async t=>{
+test('SeedRealtime 主动说话: switched on, a new dialog that knows the call so far; switched off, the same dialog',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
   t.after(()=>f.service.dispose());
-  const id=f.reservation.voiceSessionId;
-  assert.equal(f.upstream.sent.find(e=>e.type==='session.create').extension.extra.enable_proactive_speak,false);
-  // V is answering: the switch waits for the line to be free.
+  const id=f.reservation.voiceSessionId,created=peer=>peer.sent.find(e=>e.type==='session.create');
+  assert.equal(created(f.upstream).extension.extra.enable_proactive_speak,false);
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'今天天气怎么样'});
+  // V is answering: the switch waits for the line to be free, and the page hears back once it is switched.
   f.event({type:'response.created',question_id:'q1'});
-  assert.equal(f.service.setProactive(id,true),true);
+  f.event({type:'response.output_text.done',question_id:'q1',text:'晴天，二十度。'});
+  let answered=null;
+  const asked=f.service.setProactive(id,true).then(on=>{answered=on;});
   await delay(80);
   assert.equal(f.peers.length,1);
+  assert.equal(answered,null);
   f.event({type:'response.done',question_id:'q1'});
-  for(let i=0;i<40&&f.peers.length<2;i++)await delay(10);
+  await asked;
+  assert.equal(answered,true);
   assert.equal(f.peers.length,2);
   assert.equal(f.upstream.readyState,3);
-  const again=f.peers[1].sent.find(e=>e.type==='session.create');
-  assert.equal(again.session.id,'fixture-dialog');
-  assert.equal(again.extension.extra.enable_proactive_speak,true);
+  const on=created(f.peers[1]);
+  assert.equal(on.session.id,undefined,'a new dialog');
+  assert.equal(on.extension.extra.enable_proactive_speak,true);
+  assert.match(on.session.instructions,/打开主动说话之前[\s\S]*来电者：今天天气怎么样\nV：晴天，二十度。/u);
   await delay(30);
   // Not a lost link: the call goes on, on the new session.
   assert.equal(f.client.readyState,1);
@@ -3472,16 +3478,32 @@ test('SeedRealtime 主动说话: the switch opens the session again on the same 
   assert(f.audit.some(e=>e.type==='call.proactive'&&e.on===true));
   assert(f.audit.some(e=>e.stage==='proactive-switched'&&e.on===true));
   // Asking for what the call already has changes nothing.
-  assert.equal(f.service.setProactive(id,true),true);
-  await delay(60);
+  assert.equal(await f.service.setProactive(id,true),true);
   assert.equal(f.peers.length,2);
-  assert.equal(f.service.setProactive('another-call',true),null);
+  // Off: the same dialog again.
+  f.peers[1].emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:'proactive-dialog'}})),false);
+  assert.equal(await f.service.setProactive(id,false),false);
+  assert.equal(f.peers.length,3);
+  const off=created(f.peers[2]);
+  assert.equal(off.extension.extra.enable_proactive_speak,false);
+  assert.equal(await f.service.setProactive('another-call',true),null);
+});
+
+test('SeedRealtime 主动说话 is switched once V\'s own line has been heard, though no response.done follows it',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  // The greeting (speech_text_buffer.commit): created, its audio, its audio done, and nothing more.
+  f.event({type:'response.created',question_id:'greeting'});
+  f.event({type:'response.output_audio.delta',question_id:'greeting',response_id:'g',delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_audio.done',question_id:'greeting',response_id:'g'});
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),true);
+  assert.equal(f.peers.length,2);
 });
 
 test('A model without the proactiveSpeech trait has no 主动说话 switch',async t=>{
   const f=await fixture(undefined,'seeduplex');
   t.after(()=>f.service.dispose());
-  assert.equal(f.service.setProactive(f.reservation.voiceSessionId,true),null);
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),null);
   assert(!f.audit.some(e=>e.type==='call.proactive'));
 });
 

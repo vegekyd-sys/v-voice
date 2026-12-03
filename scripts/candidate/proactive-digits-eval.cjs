@@ -55,13 +55,25 @@ const NUMERALS = '零一二三四五六七八九';
   }, {scenes});
   page.on('pageerror', e => print('pageerror', {message: String(e.message).slice(0, 200)}));
   page.on('request', q => { if (q.url().includes('/api/proactive')) print('proactive.request'); });
+  // Camera frames the page sent, and how many the service took (direct) or turned away.
+  const frames = {sent: 0, taken: 0, refused: 0};
+  // One frame of each scene as the page sent it (SHOT=1), to see what the model was shown.
+  const kept = new Set();
+  page.on('request', q => { if (!process.env.SHOT || !q.url().includes('/api/reference-image') || kept.has(scene)) return; kept.add(scene);
+    const body = q.postDataBuffer(); if (body) fs.writeFileSync(path.join(out, run + '-sent-' + (scene ?? 'start') + '.jpg'), body); });
+  page.on('response', async r => { if (!r.url().includes('/api/reference-image')) return; frames.sent++;
+    try { if ((await r.json()).direct === true) frames.taken++; else frames.refused++; } catch { frames.refused++; } });
   page.on('websocket', ws => ws.on('framereceived', v => { try {
     const e = JSON.parse(v.payload);
-    if (e.type === 'audio' && !speaking) { speaking = {at: Date.now(), scene, sceneAt}; print('v.audio', {scene, afterSceneMs: Date.now() - sceneAt}); }
-    if (e.type === 'audio.done' || e.type === 'audio.clear') speaking = null;
+    // V's first audio since its last line, and the scene then (the page gets no end of audio from every model).
+    if (e.type === 'audio' && !speaking) { speaking = {at: Date.now(), scene, sceneAt}; print('v.audio', {scene, afterSceneMs: sceneAt ? Date.now() - sceneAt : null}); }
     if (e.type === 'transcript' && e.final) {
       print('transcript', {role: e.role, text: e.text});
-      if (e.role === 'assistant') replies.push({text: e.text, scene: speaking?.scene ?? scene, firstAudioAfterSceneMs: speaking ? speaking.at - speaking.sceneAt : null, at: Date.now()});
+      if (e.role === 'assistant') {
+        const heard = speaking ?? {at: Date.now(), scene, sceneAt};
+        replies.push({text: e.text, scene: heard.scene, firstAudioAfterSceneMs: heard.sceneAt ? heard.at - heard.sceneAt : null, at: Date.now()});
+        speaking = null;
+      }
     }
     if (['ready', 'error', 'call.ended'].includes(e.type)) { print(e.type, {message: e.message}); if (e.type === 'call.ended') ended = true; }
   } catch {} }));
@@ -121,7 +133,7 @@ const NUMERALS = '零一二三四五六七八九';
       const r = replies.find(x => x.scene === 'digit' + d && new RegExp(`${d}|${NUMERALS[d]}`).test(x.text));
       return {digit: d, read: Boolean(r), latencyMs: r?.firstAudioAfterSceneMs ?? null, text: r?.text ?? null};
     });
-    const summary = {run, proactive: PROACTIVE, switchState, failure, ended, read, readCount: read.filter(r => r.read).length, replies: replies.map(r => ({scene: r.scene, text: r.text, ms: r.firstAudioAfterSceneMs}))};
+    const summary = {run, proactive: PROACTIVE, switchState, failure, ended, frames, read, readCount: read.filter(r => r.read).length, replies: replies.map(r => ({scene: r.scene, text: r.text, ms: r.firstAudioAfterSceneMs}))};
     print('summary', summary);
     fs.appendFileSync(path.join(out, 'summary.jsonl'), JSON.stringify({at: new Date().toISOString(), ...summary}) + '\n');
     await browser.close();

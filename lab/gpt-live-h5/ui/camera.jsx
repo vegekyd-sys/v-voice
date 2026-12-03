@@ -37,12 +37,16 @@ function useProactive(setProactive, owner, sharing) {
       if (live.current) { live.current = false; void setProactive(false, owner); }
     };
   }, [setProactive, owner, sharing]);
+  // Switched on, V starts a new conversation turn: what to watch for is said after it (seedrealtime-provider.mjs setProactive).
+  const [hint, setHint] = useState(false);
+  useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(false), 6000); return () => clearTimeout(id); }, [hint]);
   const toggle = async () => {
     if (pending) return;
     const next = await ask(!on);
     if (next !== null) storeProactive(next);
+    setHint(next === true);
   };
-  return {on, pending, toggle};
+  return {on, pending, toggle, hint};
 }
 
 export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive}) {
@@ -163,7 +167,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         const inside = (x,y) => { const top = document.elementFromPoint(x,y); return !top || el.contains(top); };
         const visible = !document.hidden && box.width > 2 && box.height > 2 &&
           [[0.5,0.5],[0.15,0.15],[0.85,0.15],[0.15,0.85],[0.85,0.85]].every(([fx,fy]) => inside(box.left + box.width*fx, box.top + box.height*fy));
-        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-actions button')].slice(0,8).map(item => {
+        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-hint,.camera-actions button')].slice(0,8).map(item => {
           const r = item.getBoundingClientRect(), radius = parseFloat(getComputedStyle(item).borderTopLeftRadius) || 0;
           return [round(r.left),round(r.top),round(r.width),round(r.height),Math.min(radius,r.height/2)];
         });
@@ -254,6 +258,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
       {onFrame ? null :<button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
+    {proactive.hint && !error && <p className="camera-hint" role="status">开了。先说一句要我看什么，比如「读出画面上的数字」，然后只举给我看。</p>}
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}

@@ -18,10 +18,13 @@ const key = process.env.KEY ?? Object.fromEntries(fs.readFileSync(`/proc/${proce
 const PROACTIVE = process.env.PROACTIVE !== '0';
 const FPS = Number(process.env.FPS ?? 2), HOLD = Number(process.env.HOLD ?? 6), GAP = Number(process.env.GAP ?? 2);
 const DIGITS = (process.env.DIGITS ?? '1,2,3,4').split(',').map(Number);
-const instructions = ['你是 V，一个语音助手。', process.env.PROMPT ?? ''].filter(Boolean).join('\n');
+// CREATE=<json file {instructions, tools}>: a call's own session settings (made with the test fixture, no private context).
+const created = process.env.CREATE ? JSON.parse(fs.readFileSync(process.env.CREATE, 'utf8')) : {};
+const instructions = [process.env.NO_INSTR || !created.instructions ? '你是 V，一个语音助手。' : created.instructions, process.env.PROMPT ?? ''].filter(Boolean).join('\n');
+const tools = process.env.NO_TOOLS ? [] : created.tools ?? [];
 const t0 = Date.now(); const at = () => Date.now() - t0;
 const log = (type, f = {}) => console.log(JSON.stringify({ms: at(), type, ...f}));
-let ws, sessionId, started = false;
+let ws, sessionId, started = false, reopened = false;
 const send = m => ws.readyState === 1 && ws.send(JSON.stringify({event_id: randomUUID(), ...m}));
 const rule = fs.readFileSync(path.join(dir, 'rule16.pcm'));
 const img = n => fs.readFileSync(path.join(dir, n === null ? 'empty.jpg' : `digit${n}.jpg`)).toString('base64');
@@ -30,7 +33,7 @@ const replies = []; let cur = null;
 function open(proactive, id) {
 ws = new WebSocket('wss://openspeech.bytedance.com/api/v3/realtime', {headers: {'X-Api-Key': key, 'X-Api-Connect-Id': randomUUID()}, maxPayload: 4 << 20});
 ws.on('open', () => send({type: 'session.create', session: {...(id ? {id} : {}), model: '1.3.0.0', instructions,
-  audio: {input: {format: {type: 'pcm', rate: 16000}}, output: {format: {type: 'pcm_s16le', rate: 24000}, voice: 'zh_female_xiaohe_jupiter_bigtts'}}, tools: []},
+  audio: {input: {format: {type: 'pcm', rate: 16000}}, output: {format: {type: 'pcm_s16le', rate: 24000}, voice: 'zh_female_xiaohe_jupiter_bigtts'}}, tools},
   extension: {video: {frame_format: 'JPEG', frame_rate: FPS}, extra: {enable_proactive_speak: proactive}}}));
 ws.on('message', raw => {
   const e = JSON.parse(raw);
@@ -42,6 +45,8 @@ ws.on('message', raw => {
   if (e.type === 'conversation.item.input_audio_transcription.completed') log('user.transcript', {text: e.transcript});
   if (e.type === 'input_audio_buffer.speech_started') log('speech_started');
   if (e.type === 'response.canceled') log('response.canceled');
+  // REOPEN_ON_DONE=<ms>: open the session again that long after the first reply ends (the rule's answer).
+  if (e.type === 'response.done' && process.env.REOPEN_ON_DONE && !reopened) { reopened = true; setTimeout(() => { log('reopen'); const old = ws; open(true, sessionId); old.close(); }, Number(process.env.REOPEN_ON_DONE)); }
   if (e.type === 'response.done' && cur) { log('response.done', {shown: cur.shown, text: cur.text, audioMs: Math.round(cur.audio / 48), firstAudioAfterShownMs: cur.firstAudio ? cur.firstAudio - cur.shownAt : null}); replies.push(cur); cur = null; }
   if (!/delta$/.test(e.type) && !['response.created','response.done','session.created'].includes(e.type) && process.env.ALL) log('ev', {t: e.type});
 });
@@ -63,13 +68,16 @@ function start() {
   // Camera: frames at FPS, a scene schedule.
   const schedule = [];
   let t = 1000; schedule.push([0, null]);
-  const ruleAt = 1500; const afterRule = ruleAt + rule.length / 32 + 4000;
+  const ruleAt = 1500; const afterRule = ruleAt + rule.length / 32 + Number(process.env.FIRST_AFTER ?? 4000);
   t = afterRule;
   for (const d of DIGITS) { schedule.push([t, d]); t += HOLD * 1000; if (GAP) { schedule.push([t, null]); t += GAP * 1000; } }
   const end = t + 6000;
-  setTimeout(() => { log('rule.start'); speech = rule; }, ruleAt);
+  // GREET=1: V greets first with a line of its own (speech_text_buffer.commit), as a call does.
+  if (process.env.GREET) send({type: 'speech_text_buffer.commit', text: '你好，我是 V，在呢。'});
+  // NO_RULE=1: the rule is not said (it is only in PROMPT, as the call so far).
+  if (!process.env.NO_RULE) setTimeout(() => { log('rule.start'); speech = rule; }, ruleAt);
   // Switch proactive speaking on mid-call (the session starts with PROACTIVE=0).
-  if (process.env.REOPEN) setTimeout(() => { log('reopen'); const old = ws; open(true, sessionId); old.close(); }, ruleAt + rule.length / 32 + 2500);
+  if (process.env.REOPEN) setTimeout(() => { log('reopen'); const old = ws; open(true, sessionId); old.close(); }, ruleAt + rule.length / 32 + Number(process.env.REOPEN_AFTER ?? 2500));
   if (process.env.TOGGLE) setTimeout(() => { const m = JSON.parse(process.env.TOGGLE); log('toggle', {type: m.type}); send(m); }, 800);
   // Client frames at CLIENT_FPS, re-sent to the model at FPS (the newest one repeated).
   const clientEvery = 1000 / Number(process.env.CLIENT_FPS ?? FPS);

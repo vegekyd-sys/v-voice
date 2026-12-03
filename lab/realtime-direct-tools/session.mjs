@@ -1536,13 +1536,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       return s.bridge?.sendImage?.(jpeg,options)===true;
     },
     /**
-     * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Returns
-     * the setting the call will have, or null where the call's model has no such switch.
+     * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Resolves
+     * to the setting the call has once it is switched, or null where the call's model has no such switch.
      */
-    setProactive(id,on){
+    async setProactive(id,on){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
-      const next=s.bridge.setProactive(on===true)===true;
-      audit({type:'call.proactive',voiceSessionId:s.id,on:next});
+      const next=(await s.bridge.setProactive(on===true))===true;
+      if(current(s))audit({type:'call.proactive',voiceSessionId:s.id,on:next});
       return next;
     },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
