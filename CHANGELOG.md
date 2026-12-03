@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03 — SeedRealtime starts without a conversation record upstream refuses (`voice-live-frame.20261203.3`)
+
+- After `.2` every SeedRealtime call on the owner's busy Feishu group failed with 55000000 just after the greeting (production and candidate alike; a bare session on the same key worked). Upstream refuses some conversation-record text with a transient-looking code every time. As SeedDuplex already does, SeedRealtime now starts a new dialog without the record before V has spoken and greets again; the session leaves that record out of later calls (`context-dropped`, `call.record-skipped`). Checked on the candidate: the first call recovered, the next skipped the record from the start, both answered.
+
 ## 2026-12-03 — SeedRealtime is the phone's default model (`voice-live-frame.20261203.2`)
 
 - The web node's `VOICE_DEFAULT_MODEL` is `seedrealtime` (its drop-in, backed up, was `seeduplex`), published with the release service's admission hold. The page and an App whose last model is unavailable start on it; an App keeps the model its caller chose; an entry that may not dial it (a guest's) falls back to the caller's own choice or SeedDuplex. The devices' node is unchanged.

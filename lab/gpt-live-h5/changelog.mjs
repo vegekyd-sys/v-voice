@@ -229,7 +229,7 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
-    version:'voice-live-frame.20261203.2',date:'2026-12-03',
+    version:'voice-live-frame.20261203.3',date:'2026-12-03',
     title:'默认用豆包 SeedRealtime；V 看到的画面能直接拿去作图、查东西，拍照传图更快',
     items:[
       '新打开的电话默认用豆包 SeedRealtime 1.0，开着相机能边看边聊。App 里之前选过别的模型的继续用原来的，可以在模型菜单里换；没有这个模型的入口照旧用豆包 SeedDuplex。',
@@ -239,6 +239,7 @@ export const VOICE_UPDATES = [
       '传照片更快：拍照到 V 开口从十秒左右降到六秒左右；手机里的原图先压缩再传，不再等半分钟还失败。',
       '点图片会选中它；现在点图片上的「这张 ×」或画面空白处就能取消。',
       '用豆包 SeedDuplex 让 V 拿你的照片改图，不再连续出错转后台。',
+      '修好了豆包 SeedRealtime 在聊天记录较多的群里接通就报「暂时不可用」的问题：遇到这种情况会先不带聊天记录接通。',
     ],
   },
   {
