@@ -12,6 +12,8 @@
 const fs = require('node:fs'), path = require('node:path');
 const {chromium} = require(process.env.PW || '/opt/openclaw-2026.9.1-v/openclaw/node_modules/playwright-core');
 const dir = process.env.DIR || __dirname, out = process.env.OUT || dir, run = process.env.RUN || String(Date.now());
+const MODEL = process.env.MODEL || 'SeedRealtime';
+const FRONT=process.env.FRONT==='1';
 const CARD = process.env.CARD || 'master-s09-0.jpg', HOLD = Number(process.env.HOLD || 5) * 1000;
 const truth = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).find(c => c.file.endsWith(CARD.replace(/^master-/, '')));
 const DIGIT = {零: '0', 〇: '0', 一: '1', 幺: '1', 二: '2', 两: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9'};
@@ -29,16 +31,19 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
   const replies = []; let asked = 0, cameraOn = 0;
   const print = (type, fields = {}) => console.log(JSON.stringify({ms: Date.now() - started, type, ...fields}));
   const scenes = Object.fromEntries([['room', 'room.jpg'], ['card', CARD]].map(([k, f]) => [k, fs.readFileSync(path.join(dir, f)).toString('base64')]));
-  await page.addInitScript(({scenes}) => {
+  await page.addInitScript(({scenes,old,front}) => {
     const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     const images = Object.fromEntries(Object.entries(scenes).map(([k, b64]) => { const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; return [k, im]; }));
     let output, ac; window.qaScene = 'room';
+    if(front)navigator.mediaDevices.enumerateDevices=async()=>['user','environment'].map(deviceId=>({kind:'videoinput',deviceId}));
     navigator.mediaDevices.getUserMedia = async constraints => {
       if (constraints.video && !constraints.audio) {
         // A phone held upright: 1080 x 1440 is the 3:4 part of its 1080 x 1920 picture.
         const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = 1440;
         const draw = () => { const im = images[window.qaScene]; if (im.complete) canvas.getContext('2d').drawImage(im, 0, 0, 1080, 1440); };
         draw(); const stream = canvas.captureStream(10), timer = setInterval(draw, 100);
+        if(front){const track=stream.getVideoTracks()[0],settings=track.getSettings.bind(track);
+          track.getSettings=()=>({...settings(),facingMode:constraints.video.facingMode?.ideal||'environment'});}
         stream.getVideoTracks()[0].addEventListener('ended', () => clearInterval(timer), {once: true}); return stream;
       }
       if (constraints.audio && !constraints.video) {
@@ -54,10 +59,20 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
     window.fetch = async (input, init) => {
       const url = String(input?.url ?? input);
       if (!url.includes('/api/reference-image') || !(init?.body instanceof Blob)) return send(input, init);
-      const head = new Uint8Array(await init.body.slice(0, 32).arrayBuffer());
+      const head = new Uint8Array(await init.body.slice(0, 64).arrayBuffer());
       const kind = head[3] === 0xfe ? (/v-frame:(\w+)/.exec(String.fromCharCode(...head.subarray(6)))?.[1] ?? 'live') : 'live';
       const at = performance.now(), row = {kind, bytes: init.body.size, still: url.includes('still=1')};
+      row.previewMirrored=head[3]===0xfe&&/:m\b/.test(String.fromCharCode(...head));
       window.qaFrames.push(row);
+      if(front&&kind!=='same'&&window.qaScene==='card'){
+        const stream=new Uint8Array(await init.body.arrayBuffer());
+        window.qaLastCamera=[...stream];
+      }
+      if(old && kind === 'detail'){
+        // A web control where only the live feed reaches the model.
+        row.status=409;
+        return new Response('{}',{status:409});
+      }
       const response = await send(input, init);
       row.tookMs = Math.round(performance.now() - at); row.status = response.status;
       return response;
@@ -69,7 +84,7 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
       const s = ac.createBufferSource(); s.buffer = buf; s.connect(output); await ac.resume();
       await new Promise(resolve => { s.onended = resolve; s.start(); });
     };
-  }, {scenes});
+  }, {scenes,old:process.env.LIVE_ONLY==='1',front:FRONT});
   page.on('pageerror', e => print('pageerror', {message: String(e.message).slice(0, 200)}));
   let frames = [];
   page.on('websocket', ws => ws.on('framereceived', v => { try {
@@ -84,7 +99,7 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
     await page.locator('#modelTrigger').waitFor({timeout: 30000});
     fs.writeFileSync(jar, JSON.stringify(await ctx.storageState()), {mode: 0o600});
     await page.locator('#modelTrigger').click();
-    await page.getByRole('menuitemradio', {name: /SeedRealtime/u}).click();
+    await page.getByRole('menuitemradio', {name: MODEL==='Gemini' ? /Gemini 4 Live/u : /SeedRealtime/u}).click();
     if (await page.locator('#stop:visible').count()) throw Error('candidate busy');
     await page.locator('#start').click(); opened = true;
     await page.waitForFunction(() => !!document.querySelector('#stop:not([hidden])'), null, {timeout: 30000});
@@ -92,10 +107,19 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
     await page.waitForTimeout(2500);
     await page.getByRole('button', {name: '分享相机', exact: true}).click();
     await page.waitForFunction(() => document.querySelector('.photo-camera[data-sharing=true]'), null, {timeout: 20000});
-    cameraOn = Date.now(); print('camera.sharing');
+    if(FRONT){
+      await page.getByRole('button',{name:'翻转镜头'}).click();
+      await page.locator('.photo-camera[data-mirrored=true][data-sharing=true]').waitFor();
+    }
+    cameraOn = Date.now(); print('camera.sharing',{front:FRONT});
     await page.waitForTimeout(3000);
     await page.evaluate(() => { window.qaScene = 'card'; }); print('scene', {name: 'card'});
     await page.waitForTimeout(HOLD);
+    if(process.env.SCREENSHOT==='1')await page.locator('.photo-camera').screenshot({path:path.join(out,run+'-camera.png')});
+    if(FRONT){
+      const frame=await page.evaluate(()=>window.qaLastCamera);
+      if(frame)fs.writeFileSync(path.join(out,run+'-wire.jpg'),Buffer.from(frame),{mode:0o600});
+    }
     print('ask.start'); asked = Date.now();
     await page.evaluate(b64 => window.qaSay(b64), fs.readFileSync(path.join(dir, 'ask24.pcm')).toString('base64'));
     print('ask.end');
@@ -111,7 +135,7 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
   for (const f of frames) { const k = byKind[f.kind] ??= {n: 0, bytes: 0, taken: 0, tookMs: []}; k.n++; k.bytes += f.bytes; k.taken += f.taken; k.tookMs.push(f.tookMs); }
   for (const k of Object.values(byKind)) { k.meanKB = Math.round(k.bytes / k.n / 102.4) / 10; k.medianTookMs = k.tookMs.sort((a, b) => a - b)[k.tookMs.length >> 1]; delete k.tookMs; }
   const total = frames.reduce((n, f) => n + f.bytes, 0);
-  const summary = {type: 'summary', run, card: CARD, failure, heard, codeRead: truth ? digits(heard).includes(truth.code) : null,
+  const summary = {type: 'summary', run, model:MODEL, card: CARD, failure, heard, codeRead: truth ? digits(heard).includes(truth.code) : null,
     phraseRead: truth ? han(heard).includes(truth.phrase) : null, truth: truth && {code: truth.code, phrase: truth.phrase, share: truth.share},
     frames: byKind, cameraSeconds: Math.round(cameraMs / 1000), uplinkKBps: cameraMs > 0 ? Math.round(total / cameraMs * 1000 / 102.4) / 10 : null};
   console.log(JSON.stringify(summary));

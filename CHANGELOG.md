@@ -3,7 +3,7 @@
 ## 2026-12-03 — Voice call integration (`voice-integration.20261203.1`)
 
 - SeedRealtime is the default on the phone and in the Dynamic Island. Allowed entries can choose Gemini 4 Live and its voice. Gemini follows the caller's language and shows simplified Chinese with adjacent repeated captions removed.
-- SeedRealtime and Gemini can speak up about camera changes when the caller enables the switch. The phone sends a sharp frame once when the scene steadies and the uplink can carry it. SeedRealtime repeats small frames on the server while proactive speech is on.
+- SeedRealtime and Gemini can report changes after the caller turns on proactive speech and asks V to keep watching. On narrow uplinks, the camera leaves room for speech. On faster links, one sharper frame can follow a steady scene. The front-camera image used for creation matches the preview. Build 59 increases the iPhone camera capture resolution where supported.
 - A dropped call can redial with its conversation and board. The new iOS recovery and default model behavior require build 58.
 - A video requested from the picture already made uses that picture when the camera has closed. Media tools report completion only after getting a result.
 - The candidate's regression calls send a heartbeat during the test.

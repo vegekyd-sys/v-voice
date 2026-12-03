@@ -28,10 +28,12 @@ const kbps = Number(kbpsText), rounds = Number(roundsText);
 const cameraDir = process.env.VOICE_TEST_CAMERA_DIR;
 const cameraMode = process.env.VOICE_TEST_CAMERA_MODE ?? 'previous';
 const cameraDiagnostic = process.env.VOICE_TEST_CAMERA_DIAGNOSTIC === '1';
+const cameraReadability=process.env.VOICE_TEST_CAMERA_READABILITY==='1';
 const gestureHold = cameraDiagnostic ? Number(process.env.VOICE_TEST_GESTURE_HOLD_MS ?? 2000) : 2000;
 if (!Number.isSafeInteger(gestureHold)||gestureHold<1000||gestureHold>8000) throw Error('Invalid gesture hold');
 if (cameraDir && !['main','previous','paced'].includes(cameraMode)) throw Error('Unexpected camera policy');
 const cameraData = cameraDir ? JSON.parse(await readFile(`${cameraDir}/fixtures.json`)) : null;
+if(cameraReadability&&!cameraData?.cards?.length)throw Error('Readability requires camera cards');
 const buildCommit = entryFile && await readFile(join(dirname(entryFile),'release.json'),'utf8')
   .then(raw=>JSON.parse(raw).sourceCommit).catch(()=>undefined);
 if (cameraData) for (const frame of Object.values(cameraData.frames)) for (const [key,value] of Object.entries(frame)) {
@@ -191,7 +193,7 @@ async function cameraRun() {
     turns.push({name,startedAt:now(),endedAt:null,userFinal:[],firstAudioAt:null});
     speech=pcm;offset=0;};
   const planner = cameraMode==='paced'?cameraPhoto.createPacedFramePlanner():cameraMode==='previous'?cameraPhoto.createFramePlanner():null, uploads=[];
-  let frameTask, running=true, scene='empty', phase=cameraDiagnostic?'P1':'P0', interval=1050;
+  let frameTask, running=true, scene='empty', phase=cameraReadability?'P2':cameraDiagnostic?'P1':'P0', interval=1050;
   let byteTotal=0, offeredFrames=0;
   const camera = async ()=>{
     if(!running||ws.readyState!==WebSocket.OPEN)return;
@@ -200,7 +202,7 @@ async function cameraRun() {
     const capture=Date.now(), at=now();
     const kind=planner?.next(image.signature,{proactive})??'live';
     if(kind==='skip'){frameTask=setTimeout(camera,planner.done({kind,proactive}));return;}
-    const file = kind==='live'&&cameraMode==='paced'?image['live-'+planner.liveSize.maxBytes]:image[kind];
+    const file = cameraReadability&&kind==='detail'&&planner?.detailSize.edge===960&&image.mid ? image.mid : kind==='live'&&cameraMode==='paced'?image['live-'+planner.liveSize.maxBytes]:image[kind];
     const body=markJpeg(file??image.live,kind,cameraMode==='paced'?{capturedAt:capture}:undefined);
     offeredFrames++;byteTotal+=body.length;
     const result=await new Promise(resolve=>{
@@ -219,7 +221,22 @@ async function cameraRun() {
   event('stress.start');
   shaped.reset();
   void camera();
-  if(cameraDiagnostic)await until(()=>uploads.some(frame=>frame.result===200),10000);
+  if(cameraReadability){
+    for(const card of cameraData.cards){
+      scene='empty';await wait(3500);
+      scene=card.name;event('card.shown',{card:card.name});
+      await wait(5500);
+      const after=now();
+      await voice('ask24');
+      await until(()=>speech===null,12000);
+      await until(()=>log.some(e=>e.type==='answer'&&e.at>after)&&play.until<now()-1200,16000);
+      const answers=log.filter(e=>e.type==='answer'&&e.at>after).map(e=>e.text);
+      event('card.result',{card:card.name,answers,code:card.code,phrase:card.phrase});
+    }
+    running=false;clearTimeout(frameTask);
+    return {mode:cameraMode,readability:true,uploads,offeredFrames,byteTotal,stressWire:shaped.metrics(),stressMic:{frames,opusPackets,shed},reservation:reservation.voiceSessionId};
+  }
+  await until(()=>uploads.some(frame=>frame.result===200),10000);
   proactive=await toggle(true);
   event('proactive',{on:proactive});
   const deadline=stressStart+(cameraDiagnostic?0:180000);
@@ -245,7 +262,7 @@ async function cameraRun() {
     }
     event('gesture.hold',{hand:5});await wait(4000);
     scene='empty';await wait(2500);
-    if(cameraDiagnostic){
+    {
       const disabled=await toggle(false);
       event('proactive.off',{disabled});
       if(disabled)proactive=false;
@@ -294,5 +311,5 @@ if(gestureAudio.length){
 await writeFile(out, JSON.stringify(result, null, 2),{mode:0o600});
 console.log(JSON.stringify({model, media, kbps, firstAudio: result.turns.map(t => t.endToFirstAudioMs), peakQueuedBytes: camera?.stressWire.maxQueuedBytes??link.peak,
   shedFrames: shed,...(cameraData?{camera:camera&&{actualUploadCount:camera.uploads.length,proactive:camera.proactive,relayMaxMs:camera.stressWire.maxRelayQueueMs}}:{heard:result.turns.map(t=>t.heard)})}));
-process.exit(ready&&(!cameraData||cameraDiagnostic&&camera?.proactive||
+process.exit(ready&&(!cameraData||cameraDiagnostic&&camera?.proactive||cameraReadability&&camera?.uploads?.some(frame=>frame.result===200)||
   log.some(e=>e.type==='stress.end'&&e.at-log.find(e=>e.type==='stress.start').at>=180000))?0:1);
