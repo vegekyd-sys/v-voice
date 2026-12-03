@@ -347,10 +347,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.closeWhy??=why;
     s.lost=lostReason(s.closeWhy);
     if(s.lost){lostCalls.add(id);while(lostCalls.size>64)lostCalls.delete(lostCalls.values().next().value);}
-    if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
+    // A redial that took up a lost call's words but was itself cut before it was ready (its socket failed on a
+    // network still coming back) never said them: they go back for the redial after it, which carries on as before.
+    if(s.resumedTail&&!s.readyAnnounced){
+      if(!lostTails.has(s.sessionKey)&&Date.now()-s.resumedTail.at<LOST_TAIL_MS)lostTails.set(s.sessionKey,s.resumedTail);
+    }else if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
       const bridge=s.bridge;lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords()});
       while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
     }
+    s.resumedTail=null;
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
@@ -676,7 +681,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(tail&&Date.now()-tail.at<LOST_TAIL_MS&&tail.model===model&&
         (!traitsFor(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall)){
         lostTails.delete(sessionKey);
-        s.resume=tail.words();
+        s.resume=tail.words();s.resumedTail=tail;
       }
     }
     // Receivers choose microphone routing explicitly; conversation policy is shared.

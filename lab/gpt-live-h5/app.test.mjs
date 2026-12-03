@@ -1446,3 +1446,47 @@ test("a picture being made keeps the way to the media CDN warm; other tools do n
   f.eventSources[0].onmessage({data: JSON.stringify({voiceSessionId: "voice-1", type: "tool.call", callId: "make", stage: "生成图片"})});
   assert.equal(warmed, 1);
 });
+
+test('a link that died without a close is dialled again once the phone is back online, and a redial that fails before it connects is tried again',async t=>{
+ // Invented flow: airplane mode for a few seconds in the middle of a SeedRealtime call on the phone.
+ const relays=[],dials=[];let failNext=false;
+ const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider:'seedrealtime'};}return result;},
+  relayFactory:values=>{const failing=failNext;failNext=false;relays.push(values);return {start:async()=>{if(failing)throw Object.assign(Error('实时语音连接已关闭'));},dispose(){}};}});
+ const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
+ const fire=delay=>{for(const [id,v] of [...f.timeouts])if(v.delay===delay){f.timeouts.delete(id);v.callback();}};
+ await f.context.startCall();await settle();assert.equal(dials.length,1);
+ // The page's own watchdog finds the link dead while the phone is offline: nothing is dialled yet.
+ f.context.navigator.onLine=false;
+ f.setNow(40000);relays[0].onClosed({code:null,clean:false,dead:true,offline:true,silentMs:7400});await settle();
+ assert.equal(dials.length,1,'no dial while offline');assert(!f.requests.some(r=>r.route==='close'),'the lost call is not hung up');
+ assert.equal(f.view.get().failureCode,'RELAY_REDIALING');
+ // Back online: dialled again with what the page saw, and this redial's socket fails before it is ready.
+ failNext=true;f.context.navigator.onLine=true;f.pageEvents.get('online')();await settle();
+ assert.equal(dials.length,2);assert.equal(dials[1].resumed.previousCall,'voice-1');assert.equal(dials[1].resumed.clean,false);
+ assert(!f.requests.some(r=>r.route==='close'),'the redial that never connected is not hung up either: the next dial closes it as a redial');
+ assert.equal(f.view.get().failureCode,'RELAY_REDIALING','still coming back, not an error');
+ fire(1500);await settle();
+ assert.equal(dials.length,3,'tried again after a moment');assert.equal(dials[2].resumed.previousCall,'voice-1','still the call that was lost');
+ assert.equal(f.body.dataset.callState,'connected');
+});
+
+test('a redial waiting for the network ends when the caller dials or hangs up; its window is half a minute',async t=>{
+ const relays=[],dials=[];
+ const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider:'seedrealtime'};}return result;},
+  relayFactory:values=>{relays.push(values);return {start:async()=>{},dispose(){}};}});
+ const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
+ await f.context.startCall();await settle();
+ f.context.navigator.onLine=false;f.setNow(40000);relays[0].onClosed({code:null,clean:false,dead:true});await settle();
+ // The caller dials by hand meanwhile: the waiting redial does not dial a second call when the network returns.
+ f.context.navigator.onLine=true;await f.context.startCall();await settle();assert.equal(dials.length,2);assert.equal(dials[1].resumed,undefined);
+ f.pageEvents.get('online')();await settle();assert.equal(dials.length,2,'no second dial');
+ // Lost again, and the caller hangs up while it waits: never dialled again.
+ f.context.navigator.onLine=false;f.setNow(60000);relays[1].onClosed({code:null,clean:false,dead:true});await settle();
+ await f.context.stopCall();f.context.navigator.onLine=true;f.pageEvents.get('online')();await settle();assert.equal(dials.length,2,'a hung-up call is not dialled again');
+ await f.context.startCall();await settle();assert.equal(dials.length,3);
+ // Offline for longer than the window: given up, nothing dialled.
+ f.context.navigator.onLine=false;f.setNow(100000);relays[2].onClosed({code:null,clean:false,dead:true});await settle();
+ const wait=[...f.timeouts.values()].find(v=>v.delay>20000&&v.delay<=30000);assert(wait,'the wait for the network is bounded by the window');
+ f.setNow(130001);wait.callback();await settle();
+ assert.equal(dials.length,3,'nothing dialled after the window');assert.equal(f.view.get().failureCode,'RELAY_CLOSED');
+});

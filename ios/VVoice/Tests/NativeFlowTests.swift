@@ -686,6 +686,68 @@ import VVoiceCore
         XCTAssertEqual((try JSONSerialization.jsonObject(with: resumed) as? [String: Any])?["previousCall"] as? String, first)
         await call.end(); call.forget()
     }
+    private func resumedCall(_ request: [String: Any]?) -> String? {
+        if let object = request?["resumed"] as? [String: Any] { return object["previousCall"] as? String }
+        guard let data = (request?["resumed"] as? String)?.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["previousCall"] as? String
+    }
+    /// 12/03 on a real iPhone (reproduced here with the local fixture, not a hardware test): after airplane mode new
+    /// sockets failed for several seconds while HTTP over a proxy's open connection still answered. The first
+    /// failure set the one-connection dial aside, the redial went the two-step way without `resumed`, and three
+    /// attempts in seven seconds ran out.
+    func testRedialKeepsTheOneConnectionDialWhileNewSocketsStillFail() async throws {
+        let call = try await client()
+        try await fixture("fast-mode"); try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let opened = try await stats(); let first = try XCTUnwrap(opened["active"] as? String)
+        try await fixture("fail-sockets", ["count": 3])
+        try await fixture("drop")
+        try await until({ try await self.stats()["sessions"] as? Int == 2 }, timeout: 25)
+        try await until { call.phase == .listening }
+        let after = try await stats()
+        XCTAssertEqual(after["failedSockets"] as? Int, 3)
+        XCTAssertEqual(after["sessionRequests"] as? Int, 0, "never the two-step dial")
+        XCTAssertEqual(after["closeAttempts"] as? Int, 0)
+        XCTAssertEqual(resumedCall(after["lastSessionRequest"] as? [String: Any]), first)
+        await call.end(); call.forget()
+    }
+    /// A redial whose call was reserved and then lost its socket: that call is not hung up (the next dial closes it
+    /// as a redial), and the call that connects still names the call that was lost first.
+    func testRedialAfterAReservedAttemptFailsStillResumesTheLostCall() async throws {
+        let call = try await client()
+        try await fixture("fast-mode"); try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let opened = try await stats(); let first = try XCTUnwrap(opened["active"] as? String)
+        try await fixture("fail-sockets", ["count": 1, "after": "reservation"])
+        try await fixture("drop")
+        try await until({ try await self.stats()["sessions"] as? Int == 3 }, timeout: 20)
+        try await until { call.phase == .listening }
+        let after = try await stats()
+        XCTAssertEqual(after["closeAttempts"] as? Int, 0, "the reserved attempt is not hung up")
+        XCTAssertEqual(resumedCall(after["lastSessionRequest"] as? [String: Any]), first)
+        await call.end(); call.forget()
+    }
+    /// The two-step dial (an older binding, or after the service set the one-connection dial aside) carries
+    /// `resumed` too, and a relay socket that fails after a good reservation is tried again without hanging up.
+    func testTwoStepRedialCarriesResumedAndSurvivesAFailedRelay() async throws {
+        let call = try await client()
+        try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let opened = try await stats(); let first = try XCTUnwrap(opened["active"] as? String)
+        try await fixture("fail-sockets", ["count": 1])
+        try await fixture("drop")
+        try await until({ try await self.stats()["sessions"] as? Int == 3 }, timeout: 20)
+        try await until { call.phase == .listening }
+        let after = try await stats()
+        XCTAssertEqual(after["failedSockets"] as? Int, 1)
+        XCTAssertEqual(after["closeAttempts"] as? Int, 0, "the reserved call whose relay failed is not hung up")
+        XCTAssertEqual(after["redialCloses"] as? Int, 2)
+        XCTAssertEqual(resumedCall(after["lastSessionRequest"] as? [String: Any]), first)
+        await call.end(); call.forget()
+    }
     func testEndDuringConnectionDoesNotResurrectCall() async throws {
         let call = try await client()
         try await fixture("slow-session")

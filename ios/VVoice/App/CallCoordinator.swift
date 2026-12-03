@@ -28,6 +28,9 @@ import VVoiceCore
     private(set) var callerCaption = ""
     /// The call this App lost and is dialling again by itself; the service lets V go on from where it was cut off.
     @ObservationIgnored private var lostCall: (id: String, at: TimeInterval)?
+    /// A call this recovery reserved whose socket then failed (a network still coming back). It is not hung up:
+    /// the next dial closes it as a redial, so the board and V's last words still go on to the call that connects.
+    @ObservationIgnored private var redialedCall: String?
     private(set) var publicPreparing = false
     private(set) var publicError = ""
     private(set) var bound = false
@@ -437,6 +440,12 @@ import VVoiceCore
         }
     }
     private func normalized(_ error: Error) -> Error { error is VoiceError ? error : VoiceError.connection }
+    /// What failed, without content: the system's error domain and code, or the App's own reason.
+    static func failureCode(_ error: Error) -> String {
+        if let reason = error as? VoiceError { return "reason=\(reason)" }
+        let ns = error as NSError
+        return "domain=\(ns.domain == NSURLErrorDomain ? "url" : ns.domain == NSPOSIXErrorDomain ? "posix" : "other") code=\(ns.code)"
+    }
     private func owned(_ owner: UUID) -> Bool { state.generation == owner && active && phase != .ending }
     private func acceptReservation(_ reservation: [String: Any], owner: UUID) throws -> String {
         guard owned(owner) else { throw CancellationError() }
@@ -521,11 +530,14 @@ import VVoiceCore
         // Reconnecting a dropped call: the service's dial closes the old call as a redial, which keeps its board and
         // the words V was saying for this one. A close request first would end it as a hang-up and lose both. The
         // saved ID stays until the new call replaces it, so a redial that never connects is still closed later.
-        if !(recoveryOwner == owner && lostCall != nil && api.record?.pendingVoiceID == lostCall?.id) {
+        let pending = api.record?.pendingVoiceID
+        if !(recoveryOwner == owner && lostCall != nil && pending != nil && (pending == lostCall?.id || pending == redialedCall)) {
             try await api.recoverPreviousCall()
         }
         guard owned(owner) else { throw CancellationError() }
         let fast = allowFast && api.supportsFastDial && model != .gptLive
+        // A redial after a lost connection says which call it lost (numbers and its ID only), as the web page does.
+        let resumed: [String: Any]? = (recoveryOwner == owner ? lostCall : nil).map { ["previousCall": $0.id, "heldMs": Int((ProcessInfo.processInfo.systemUptime - $0.at) * 1000), "online": networkAvailable, "clean": false] }
         let relay: RelayTransport, id: String
         if fast {
             audio.beginStream()
@@ -536,8 +548,6 @@ import VVoiceCore
             }
             CallDiagnostics.record("dial.fast")
             do {
-                // A redial after a lost connection says which call it lost (numbers and its ID only), as the web page does.
-                let resumed: [String: Any]? = (recoveryOwner == owner ? lostCall : nil).map { ["previousCall": $0.id, "heldMs": Int((ProcessInfo.processInfo.systemUptime - $0.at) * 1000), "online": networkAvailable, "clean": false] }
                 try await relay.connect(session: api.session, request: api.fastDialRequest(model: model.rawValue, voice: model == .grok ? grokVoice : nil, resumed: resumed))
             } catch {
                 // Only a definite rejection before a reservation may retry.
@@ -548,7 +558,11 @@ import VVoiceCore
                     try await dial(owner: owner, greeting: greeting, allowFast: false)
                     return
                 }
-                if relay.id == nil { api.disableFastDial() }
+                CallDiagnostics.record("dial.failed", code: Self.failureCode(error) + " reserved=\(relay.id != nil)")
+                // Only an answer from the service sets the one-connection dial aside until the next status. A socket
+                // that never got through (offline, a network still coming back) says nothing about the service: on
+                // 12/03 that set it aside for the rest of a redial, which then went the two-step way without `resumed`.
+                if relay.id == nil, let reason = error as? VoiceError, reason != .connection { api.disableFastDial() }
                 throw error
             }
             guard let assigned = relay.id, assigned == voiceID else { throw VoiceError.protocolMismatch }
@@ -564,6 +578,8 @@ import VVoiceCore
             if model == .grok, !grokVoices.isEmpty { request["voice"] = grokVoice }
             if model == .seeduplex, let policy = preferredPhoneInputPolicy, ["native", "speaker"].contains(policy) { request["inputPolicy"] = policy }
             if model == .gptLive { request["inputPolicy"] = "native" }
+            // The two-step dial carries the lost call too, to a service that offers it (status `nativeFeatures`).
+            if let resumed, api.nativeFeatures.contains("resume") { request["resumed"] = resumed }
             let reservation = try await api.call("session", body: request)
             guard owned(owner) else {
                 if let retired = reservation["voiceSessionId"] as? String { _ = try? await api.call("close", body: ["voiceSessionId": retired], refresh: false) }
@@ -577,7 +593,8 @@ import VVoiceCore
             guard reservation["transport"] as? String == "gateway-relay", let ticket = reservation["relayTicket"] as? String else { throw VoiceError.protocolMismatch }
             audio.beginStream(); relay = makeRelay(owner: owner, id: id)
             CallDiagnostics.record("relay.start")
-            try await relay.connect(session: api.session, request: api.relayRequest(id: id, ticket: ticket))
+            do { try await relay.connect(session: api.session, request: api.relayRequest(id: id, ticket: ticket)) }
+            catch { CallDiagnostics.record("relay.failed", code: Self.failureCode(error)); throw error }
         }
         CallDiagnostics.record("relay.ready")
         guard owned(owner) else { relay.close(); throw CancellationError() }
@@ -1204,10 +1221,16 @@ import VVoiceCore
     func resume() async {
         guard phase == .interrupted else { return }; reconnect(); await recovery?.value
     }
+    static let reconnectDelays: [TimeInterval] = [1, 2, 2, 3, 3, 4, 4, 5, 5]
+    static let reconnectWindow: TimeInterval = 29
     private func reconnect() {
         guard active, phase != .ending, recovery == nil else { return }
         let wasMuted = muted
-        lostCall = voiceID.map { ($0, ProcessInfo.processInfo.systemUptime) }
+        // Resumed after a recovery ran out on a call it reserved that never connected: the call that was lost is
+        // still the one before it.
+        if !(voiceID != nil && voiceID == redialedCall && lostCall != nil) {
+            lostCall = voiceID.map { ($0, ProcessInfo.processInfo.systemUptime) }; redialedCall = nil
+        }
         let owner = state.finish(.reconnecting); state.setMuted(wasMuted); stopMedia(keepAudio: audio.isRunning); detail = "恢复后会提示你继续说；不会重放刚才的话"; publish()
         recoveryOwner = owner
         recoveryDeadline?.cancel()
@@ -1221,11 +1244,17 @@ import VVoiceCore
             defer {
                 if self.recoveryOwner == owner { self.recovery = nil; self.recoveryOwner = nil; self.recoveryDeadline?.cancel(); self.recoveryDeadline = nil }
             }
-            for delay in [1, 2, 4] {
+            // Attempts for as long as the recovery lasts (30 s), not three in seven seconds: Wi-Fi coming back after
+            // airplane mode takes longer than that, and a proxy's open connection can answer `status` before any new
+            // connection gets through (12/03: the third and last attempt's relay socket failed 180 ms after a good
+            // reservation). An offline phone spends no attempt.
+            let begun = ProcessInfo.processInfo.systemUptime
+            for delay in Self.reconnectDelays {
+                guard ProcessInfo.processInfo.systemUptime - begun + delay < Self.reconnectWindow else { break }
                 do {
                     try await Task.sleep(for: .seconds(delay))
                     guard self.owned(owner) else { return }
-                    guard self.networkAvailable else { continue }
+                    guard self.networkAvailable else { CallDiagnostics.record("reconnect.offline"); continue }
                     self.permission = AVAudioApplication.shared.recordPermission
                     guard self.permission == .granted else { throw VoiceError.microphone }
                     try await self.dial(owner: owner, greeting: false)
@@ -1233,6 +1262,7 @@ import VVoiceCore
                     return
                 } catch {
                     guard self.owned(owner), !Task.isCancelled else { return }
+                    if let id = self.voiceID, id != self.lostCall?.id { self.redialedCall = id }
                     self.stopMedia(keepAudio: self.audio.isRunning)
                     if let reason = error as? VoiceError, [.expired,.unbound,.protocolMismatch,.busy,.rateLimited].contains(reason) { self.fail(error); return }
                     if error as? VoiceError == .audio || error as? VoiceError == .microphone { self.pause(error.localizedDescription); return }

@@ -238,8 +238,15 @@ export function observeAudioMeters({context,input,output,onLevel,inputLevel}) {
   const timer=setInterval(()=>onLevel(context.state==='running'?{input:inputLevel?inputLevel():rms(mic,a),output:rms(speaker,b)}:{input:0,output:0}),100);
   return ()=>{clearInterval(timer);try{input?.disconnect(mic);output.disconnect(speaker);}catch{}mic.disconnect();speaker.disconnect();};
 }
+// A link that died without a close frame (airplane mode, a Wi-Fi switch): the phone's browser can sit on the dead
+// socket for a minute while the service's side, behind its proxy, looks open too (12/03: a page went quiet for
+// 54 s until the service's idle check hung it up). The service sends a keepalive line every 5 s, so nothing at all
+// for 12 s means the link is gone; after the phone said it was offline, 7 s. Checked only once a keepalive has
+// arrived (a service that sends none is never judged by it), and not across a gap in the check itself, which is
+// the page being suspended rather than the link.
+export const LINK_WATCH={silentMs:12000,afterOfflineMs:7000,tickMs:1000,frozenMs:3000};
 const {shedBytes:UPLOAD_SHED_BYTES,resumeBytes:UPLOAD_RESUME_BYTES,stallMS:UPLOAD_STALL_MS}=UPLOAD_BACKPRESSURE;
-export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,inputGated=false}) {
+export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,inputGated=false,linkWatch=LINK_WATCH,clock=()=>performance.now()}) {
   let phoneEcho,stopMeter,stopPcm,pcmLevel=0,pcmLevelAt=0,outputMuted=false;
   const timing=name=>{try{onTiming(name);}catch{}};
   // Recorded Grok packets: 245ms of speech, then a 595ms arrival gap.
@@ -262,7 +269,8 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const phone=new URLSearchParams(location.search).get('phone');if(phone)endpoint.searchParams.set('phone',phone);
   const socket=connection?.socket??new WebSocket(endpoint);socket.binaryType='arraybuffer';
   let recoveryAttempted=false;
-  let lastMessageAt=null;
+  let lastMessageAt=null,keepaliveSeen=false,sawOffline=false,linkDead=false,linkTimer,lastLinkCheck=null,lastHeardAt=clock();
+  const offline=()=>{sawOffline=true;};
   let closed=false,ready=false,node,speaker,source,quietGain,ending=null,tailTimer,epoch=0,written=0,lastPlayedAt=null,lastSequence=0,blocked=false,outputComplete=false,playbackActive=false,busy=false,lastReceiveAt=null,statsTimer,markTimer,uploadFailed=false,uplinkBehind=false;
   let opusDecoder, micEncoder, micCodecReady = false;
   const pendingOutput=[];
@@ -354,11 +362,12 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(context.state!=='running')stateChanged();
   };
   const promise=new Promise((resolve,reject)=>{
-    socket.onmessage=e=>{if(closed)return;lastMessageAt=performance.now();try{
-      const value=JSON.parse(e.data);if(value.voiceSessionId!==reservation.voiceSessionId)return;
+    socket.onmessage=e=>{if(closed||linkDead)return;lastMessageAt=performance.now();lastHeardAt=clock();try{
+      const value=JSON.parse(e.data);if(value.type==='keepalive')keepaliveSeen=true;if(value.voiceSessionId!==reservation.voiceSessionId)return;
       if(value.type==='ready'&&!ready){ready=true;stats.dialToReadyMs=Math.round(performance.now()-dialStartedAt);resolve();if(greeting)send({type:'greeting'});reportBusy();statsTimer=setInterval(reportStats,2000);
         // A mark queued behind the microphone audio tells the service how late that audio arrives.
-        markTimer=setInterval(()=>send({type:'uplink.mark',at:Math.round(performance.now())}),UPLINK_LAG.markMS);}
+        markTimer=setInterval(()=>send({type:'uplink.mark',at:Math.round(performance.now())}),UPLINK_LAG.markMS);
+        lastLinkCheck=clock();linkTimer=setInterval(checkLink,linkWatch.tickMs);globalThis.addEventListener?.('offline',offline);}
       if(value.type==='input.codec.ready' && value.codec==='opus24-v1')micCodecReady=true;
       if(value.type==='uplink.lag'){uplinkBehind=value.behind===true;if(Number.isFinite(value.lagMs))stats.uplinkLagMs=value.lagMs;}
       if(value.type==='audio')play(value);
@@ -377,10 +386,21 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     }catch(error){reject(error);onError(error);}};
     socket.onerror=()=>{const error=Object.assign(Error('实时语音连接失败'),{code:'RELAY_TRANSPORT'});reject(error);onError(error);};
     // (How it closed goes with the report: a call cut off is dialled again, and the next call's record says what the page saw.)
-    socket.onclose=event=>{reject(Error('实时语音连接已关闭'));if(!closed)onClosed({code:Number.isInteger(event?.code)?event.code:null,clean:event?.wasClean===true,quietMs:lastReceiveAt==null?null:Math.round(performance.now()-lastReceiveAt),
+    socket.onclose=event=>{reject(Error('实时语音连接已关闭'));if(!closed&&!linkDead)onClosed({code:Number.isInteger(event?.code)?event.code:null,clean:event?.wasClean===true,quietMs:lastReceiveAt==null?null:Math.round(performance.now()-lastReceiveAt),
       // (`quietMs` counts from V's last sound; this from the last line of anything, the service's keepalive included.)
       silentMs:lastMessageAt==null?null:Math.round(performance.now()-lastMessageAt)});};
   });void promise.catch(()=>{});
+  function checkLink(){
+    if(closed||linkDead)return;
+    const now=clock(),gap=now-lastLinkCheck;lastLinkCheck=now;
+    // The check itself stalled: the page was suspended, not the link. Count from now.
+    if(gap>linkWatch.frozenMs){lastHeardAt=Math.max(lastHeardAt,now);return;}
+    if(!keepaliveSeen||now-lastHeardAt<=(sawOffline?linkWatch.afterOfflineMs:linkWatch.silentMs))return;
+    linkDead=true;clearInterval(linkTimer);
+    // Reported like a close nobody sent (it is one): the call is dialled again with what the page saw.
+    onClosed({code:null,clean:false,dead:true,offline:sawOffline,quietMs:lastReceiveAt==null?null:Math.round(performance.now()-lastReceiveAt),
+      silentMs:lastMessageAt==null?null:Math.round(performance.now()-lastMessageAt)});
+  }
   connection?.adopt();
   // Received PCM is retained until the speaker node exists, so a dial that
   // already owns its socket asks for the greeting now; the server speaks it at
@@ -490,5 +510,5 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       }).catch(() => {}); // Keep PCM if this WebView cannot instantiate libopus.
       if(!closed)await capture();if(!closed)await startCapture?.();
     },sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
-    dispose(){if(closed)return;phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
+    dispose(){if(closed)return;phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
 }

@@ -789,8 +789,11 @@ function providerMessage(event) {
   if(!routedUserCaption)renderTranscript(presentation.consume(data, Date.now()));
   if (data.type === "error") setStatus("语音服务报告错误，请结束通话后重试。", { tone: "error" });
 }
+// The redial in progress after a lost call (see redialLostCall), if any.
+let redialing = null;
 async function stopCall({failure}={}) {
   const active = call; call = null;
+  if (failure?.code !== 'RELAY_REDIALING') redialing = null;
   if (active && !failure && tvHost) {tvHost.landPortrait?.();warmTvAudio();warmTvTransport();}
   if (starting === active) starting = null;
   if (active) {
@@ -842,7 +845,40 @@ async function microphoneGranted() {
 // its board for the next call, and V is told to take up where it stopped. Twice in a row at most;
 // a call that held for half a minute starts the count again. What the page saw goes with the dial.
 let redials = 0;
+// A redial is tried for half a minute from the loss: it waits for the phone to be online again, and one that fails
+// before it connects (a network still coming back) is tried again. The caller dialling or hanging up ends it.
+const REDIAL_WINDOW_MS = 30000, REDIAL_RETRY_MS = 1500;
+function waitForNetwork(ms) {
+  return new Promise(resolve => {
+    if (navigator.onLine !== false || ms <= 0) { resolve(navigator.onLine !== false); return; }
+    let timer;
+    const done = value => { clearTimeout(timer); window.removeEventListener?.('online', online); resolve(value); };
+    const online = () => done(true);
+    window.addEventListener?.('online', online);
+    timer = setTimeout(() => done(false), ms);
+  });
+}
+async function redialWhenOnline(pending, context, lost) {
+  const online = await waitForNetwork(Math.max(0, pending.until - performance.now()));
+  if (redialing !== pending || call || starting) { await context?.close().catch(() => {}); return; }
+  if (!online || performance.now() >= pending.until) {
+    redialing = null; await context?.close().catch(() => {});
+    view.set({failureCode: 'RELAY_CLOSED'}); setStatus('连接已中断，请重新呼叫', {tone: 'error'});
+    return;
+  }
+  await startCall({context, resumed: lost, redial: pending});
+}
+// This redial never connected: not hung up on the service (its next dial closes it as a redial, so the board
+// and V's last words still go on), and tried again after a moment while the window lasts.
+async function retryRedial(active, pending, lost) {
+  const context = active.context; active.context = null; active.voiceSessionId = null;
+  await stopCall({failure: Object.assign(Error('连接断了一下，正在接回…'), {code: 'RELAY_REDIALING'})});
+  await new Promise(resolve => setTimeout(resolve, REDIAL_RETRY_MS));
+  await redialWhenOnline(pending, context, lost);
+}
+const redialRetryable = (pending, error) => Boolean(pending) && redialing === pending && performance.now() < pending.until && !['NotAllowedError', 'AbortError'].includes(error?.name);
 async function redialLostCall(active, failure, closed = {}) {
+  if (active.redial && active.readyAt == null && redialRetryable(active.redial, failure)) return retryRedial(active, active.redial, active.resumed);
   const heldMs = active.readyAt == null ? 0 : Math.round(performance.now() - active.readyAt);
   // Which models dial again after a lost link is their `redial` trait (capabilities.mjs), not their names.
   const {redial} = modelTraits(active.provider);
@@ -858,11 +894,12 @@ async function redialLostCall(active, failure, closed = {}) {
   // there (it lets the call's board go, which the call that follows is to carry on).
   active.voiceSessionId = null;
   await stopCall({failure: Object.assign(Error('连接断了一下，正在接回…'), {code: 'RELAY_REDIALING'})});
-  if (call || starting) { await context?.close().catch(() => {}); return; }
-  await startCall({context, resumed: lost});
+  const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS};
+  await redialWhenOnline(pending, context, lost);
 }
 async function startCall(options = {}) {
   if (starting || call || view.get().confirmation) return;
+  if (options.redial !== redialing) redialing = null;
   if (feishuDesktop === "embedded" && phoneEntry && !options.resumed) {
     if (checkingFeishuTab) return;
     checkingFeishuTab = true;
@@ -879,7 +916,7 @@ async function startCall(options = {}) {
   setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
   resetTranscript();view.set({failureCode:null});
   const chosenModel = view.get().model;
-  const active = { directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
+  const active = { redial:options.redial ?? null, resumed:options.resumed ?? null, directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
   if(desktopRequest&&desktopRequest.id===options.homeRequest){
     clearTimeout(desktopRequest.timeout);
@@ -1263,7 +1300,7 @@ async function startCall(options = {}) {
     await active.pc.setRemoteDescription({ type: "answer", sdp: result.sdp });
     if (call !== active) return;
     active.heartbeat = setInterval(() => { if (call === active) void api("heartbeat", { voiceSessionId: active.voiceSessionId }).catch(() => {}); }, 15000);
-  } catch (error) { if (call === active) { await stopCall({failure:Object.assign(Error(error.name === "NotAllowedError" ? microphoneDeniedMessage(feishuDesktop) : error.message),{code:error.code??"CALL_START_FAILED"})}); } }
+  } catch (error) { if (call === active && redialRetryable(active.redial, error)) { await retryRedial(active, active.redial, active.resumed); return; } if (call === active) { await stopCall({failure:Object.assign(Error(error.name === "NotAllowedError" ? microphoneDeniedMessage(feishuDesktop) : error.message),{code:error.code??"CALL_START_FAILED"})}); } }
   finally { if (starting === active) starting = null; if (!call) view.set(state => ({ dial: { ...state.dial, disabled: false } })); }
 }
 // A tap anywhere can restore browser playback. Never gate/stop the microphone
