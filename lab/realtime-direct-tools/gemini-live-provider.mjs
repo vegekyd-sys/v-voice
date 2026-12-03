@@ -176,7 +176,7 @@ export class GeminiLiveBridge {
           if (replace) {
             this.handle = null;
             this.resume = null;
-            this.heldFrame = null;
+            this.heldFrame = this.detail = null;
             this.lastImageAt = -Infinity;
           }
           this.resumed = Boolean(handle);
@@ -302,23 +302,32 @@ export class GeminiLiveBridge {
     this.send({contextUpdate:{systemInstruction:instruction(this.instructions)}});
   }
 
-  sendImage(jpeg, {still = false,frame} = {}) {
+  sendImage(jpeg, {still = false,sharp=false,frame} = {}) {
     if (!this.ready) return false;
     if (still) this.still = {jpeg,expires:this.now() + 10000};
     else this.still = null;
     this.heldFrame = {jpeg,expires:this.now() + 10000,frame};
+    this.detail=sharp?this.heldFrame:null;
     return this.flushImage() || still;
   }
 
-  holdFrame(jpeg,{frame} = {}) {
+  holdFrame(jpeg,{sharp=false,frame} = {}) {
     this.still = null;
     this.heldFrame = {jpeg,expires:this.now() + 10000,frame};
+    this.detail=sharp?this.heldFrame:null;
+  }
+
+  repeatImage(confirmation){
+    if(!this.detail||!confirmation)return;
+    this.detail.expires=this.now()+10000;
+    this.detail.frame={...confirmation,kind:'detail',bytes:this.detail.jpeg.length};
   }
 
   flushImage(forQuestion = false) {
     const now = this.now();
     const image = this.heldFrame?.expires > now && freshCameraFrame(this.heldFrame.frame) ? this.heldFrame :
-      forQuestion && this.still?.expires > now ? this.still : null;
+      forQuestion && this.still?.expires > now ? this.still :
+      forQuestion && this.detail?.expires > now && freshCameraFrame(this.detail.frame) ? this.detail : null;
     if (!image || now - this.lastImageAt < IMAGE_INTERVAL_MS || this.socket?.bufferedAmount >= IMAGE_QUEUE_BYTES) return false;
     if (!this.send({realtimeInput:{video:blob('image/jpeg',image.jpeg)}})) return false;
     this.request.onCameraFrameSent?.(image.frame);

@@ -387,10 +387,11 @@ export class SeedRealtimeBridge {
   // The page's thumbnail confirms the same scene. In proactive mode only the
   // small live frame repeats at 2 fps. A sharp frame goes through the same
   // scheduler once, and is eligible for refresh at the thumbnail pace when off.
-  repeatImage() {
+  repeatImage(confirmation) {
     const now = performance.now();
     if (this.heldFrame || !this.detailFrame) return false;
     this.detailFrame.at = now;
+    if(confirmation)this.detailFrame.frame={...confirmation,kind:'detail',bytes:this.detailFrame.jpeg.length};
     if (this.proactive && this.liveFrame) this.liveFrame.at = now;
     if (!this.proactive) this.detailFrame.sent = false;
     return this.flushVideo(now);

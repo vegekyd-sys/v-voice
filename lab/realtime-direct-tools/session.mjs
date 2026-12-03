@@ -1718,7 +1718,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
         if(!s.sharpFrameAt||Date.now()-s.sharpFrameAt>LIVE_FRAME_STALE_MS)return false;
         s.sharpFrameAt=Date.now();if(s.frameUse)frames.touch(s.id);
-        if(!micLate&&!s.cameraWatcher?.active)s.bridge?.repeatImage?.();
+        if(!micLate&&!s.cameraWatcher?.active)s.bridge?.repeatImage?.(frame);
         return true;
       }
       s.sharpFrameAt=kind==='detail'?Date.now():null;
