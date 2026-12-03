@@ -5,7 +5,8 @@ function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
 }
 
-export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
+/** `watcher`: in photo mode, the name of a model on this entry that would watch the camera live (said so the caller can choose it). */
+export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, watcher = null}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
@@ -206,7 +207,9 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     </div>
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
-      <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍照并提问" title="拍照并提问"><span/></button>
+      {/* Photo mode: nothing here reaches V until the shutter is pressed (the model in this call does not watch the camera). */}
+      <p className="camera-hint">V 看不到取景画面，按快门拍一张发给 V{watcher ? `；想让 V 实时看，换成「${watcher}」` : ''}</p>
+      <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍一张发给 V" title="拍一张发给 V"><span/></button>
     </div>}
   </section>;
 }

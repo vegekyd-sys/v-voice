@@ -21,6 +21,9 @@ const HANG = 'M3 11.8c5.1-4.4 12.9-4.4 18 0v3.7l-4.5.5-.7-3.2a12.3 12.3 0 0 0-7.
 const SPARK = 'M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1';
 const GEAR = <Icon><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></Icon>;
 const CAMERA_ICON = <Icon><path d="M3 8a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><circle cx="12" cy="12.5" r="3.5"/></Icon>;
+// A model that does not watch the camera takes one photo at a time: a still camera with its shutter pressed, not the live-share camera.
+const PHOTO_ICON = <Icon><path d="M3 8a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><circle cx="12" cy="12.5" r="3.5"/><circle cx="12" cy="12.5" r="1.2" fill="currentColor"/><path d="M17.5 9h1"/></Icon>;
+const PHOTO_LABEL = '拍一张给 V 看';
 const WAVE = 'M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4';
 const ACTIVITY_ICON = {
   web: <Icon><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" /></Icon>,
@@ -244,11 +247,11 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
           </button>
         )}
         {active && canUsePhotos && (systemCamera && !liveCamera && (state.nativeSettings || !navigator.mediaDevices?.getUserMedia)
-          ? <label className="reference-picker" title="拍照提问">
-              <input aria-label="拍照提问" type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
-              {CAMERA_ICON}
+          ? <label className="reference-picker" title={PHOTO_LABEL}>
+              <input aria-label={PHOTO_LABEL} type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
+              {PHOTO_ICON}
             </label>
-          : <button type="button" aria-label={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : "拍照提问"} title={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : "拍照提问"} disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{CAMERA_ICON}</button>
+          : <button type="button" aria-label={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : PHOTO_LABEL} title={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : PHOTO_LABEL} disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{liveCamera ? CAMERA_ICON : PHOTO_ICON}</button>
         )}
         {active && (
           <button id="mute" type="button" aria-pressed={state.muted} aria-label={state.muted ? '打开麦克风' : '静音麦克风'} onClick={() => actions.mute()}>
@@ -257,7 +260,7 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
-      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} />,cameraHost.current)}
+      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} watcher={liveCamera ? null : state.directVision ? state.models.find(m => m.directVision && m.available)?.label ?? null : null} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );
