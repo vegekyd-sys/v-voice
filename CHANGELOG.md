@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03 — A video asked for after a picture made from the camera is made from that picture (`voice-video-from-picture.20261203.1`)
+
+- After V made a picture from the camera, asking for a video was refused with "open the camera" again and again (App, SeedRealtime, 12/03 20:08). The model named `camera` for the picture it had just made, and by then the camera had been off longer than a live frame lasts (20 s). Now, when the camera has no current frame and the call has made a picture on its board, that picture (the one the caller picked, else the newest) is used instead; no frame is lent and nothing about the camera changes for guests. `call.live-frame` records `lapsed:true` with the picture's id.
+- `create_visual` and the camera policy now tell the model to name a picture already made by its id when changing it or making a video of it.
+
 ## 2026-12-03 — The App behaves like the web page during a call (`voice-app-web-parity.20261203.1`)
 
 - New App behaviour is declared per dial: `/status` lists `nativeFeatures` (`caption`, `resume`); the App sends back only what was offered, and the native runtime emits only declared ops. Older Apps send nothing and see no new ops; a new App against an older service sends nothing either.
