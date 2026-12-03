@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-seedrealtime-feishu-20261202",
-  "version": "voice-seedrealtime-feishu.20261202.1",
-  "entryCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
-  "deviceEntryCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
-  "filesSha256": "9cf7e1fe2196bd2c7bb1145f1a1ddc479ccb9151cae76c18f0981634b4981e25",
-  "registration": "voice-seedrealtime-feishu-20261202/release.json",
-  "previousEntryCommit": "3a19001193e3ebf8aa998d7e1506d875c3180b40",
+  "release": "voice-seedrealtime-interrupt-20261203",
+  "version": "voice-seedrealtime-interrupt.20261203.1",
+  "entryCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
+  "deviceEntryCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
+  "filesSha256": "b6fe030fbdbf5f51a644264f27b05708890f63784b298309769590c784a47174",
+  "registration": "voice-seedrealtime-interrupt-20261203/release.json",
+  "previousEntryCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-02T23:20:00+08:00",
-  "runtimeDifference": "飞书群和私聊里经确认的来电者也能选 SeedRealtime 1.0 并开相机；访客和 Public 不变，作图仍只限本人入口。配置没变。"
+  "validatedAt": "2026-12-03T10:00:00+08:00",
+  "runtimeDifference": "SeedRealtime 讲解喊停立即停、旁人说话不打断；网页和 build 55 起的 App 麦克风走 Opus 并有上行积压保护，旧 App 不变。配置没变。"
 }

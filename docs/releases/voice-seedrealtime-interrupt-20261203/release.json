@@ -1,0 +1,56 @@
+{
+  "version": "voice-seedrealtime-interrupt.20261203.1",
+  "verifiedAt": "2026-12-03T10:00:00+08:00",
+  "sourceCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
+  "mergePRs": [
+    317
+  ],
+  "supersedes": [
+    316,
+    303
+  ],
+  "previousRunningCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
+  "filesSha256": "b6fe030fbdbf5f51a644264f27b05708890f63784b298309769590c784a47174",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/47015221640",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "979a606351cea38d613d8cf40cccdb0f78febf1171e85aafc727cf875db12485",
+  "ios": {
+    "build": 55,
+    "sourceCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
+    "testflightInternal": "IN_BETA_TESTING",
+    "testflightExternal": "WAITING_FOR_REVIEW",
+    "ownerDeviceInstalled": true
+  },
+  "configuration": [
+    "两个节点的配置都没改。"
+  ],
+  "changes": [
+    "SeedRealtime 加入 SeedDuplex 的让出和插话判断：来电者一开口先压低音量，判断是对 V 说话才停，旁人说话不打断讲解。",
+    "讲解音频按播放速度下发（最多提前 1.5 秒），不再一次推完，「停」立即生效；停下的讲解可以「继续」；上行积压会追上而不是延后播放。",
+    "网页麦克风改 Opus 并加上行积压保护（#303）；App 带 nativeMediaVersion=1（build 55 起）时走同一套 Opus 和上行/播放上报，旧 App 仍是 PCM（#316）。",
+    "看图、重拨和 iPhone 回声阶段按能力表决定，不再按模型名。"
+  ],
+  "acceptance": [
+    "npm test 1721/1721、speaker-native、release_fleet 15 项；PR #317 与 main CI 通过。",
+    "Candidate 33b584ce 上 Tianyi 真机通话一次，体验良好（含一次打断）。",
+    "正式服务：两个节点 0bc14623，filesSha256 一致，matrix complete；Gateway 未重启；首页第一条更新日志已截图核对。",
+    "上线后正式环境合成回归 7 通（三个模型 × 网页/App wire，加一通旧 App PCM）：停止词被听清时都能停（说完后约 1.2 秒），「继续」1.0–1.6 秒开口，上行无积压。"
+  ],
+  "knownIssues": [
+    "合成语音的「停」被识别错时：Duplex 一次判为旁人说话没停；SeedRealtime 一次误调 end_call，随后「继续」取消。",
+    "一通 Duplex App wire 被服务端以 requested 关闭，原因未查明，仅一次。Tianyi 决定暂不修。"
+  ],
+  "notVerified": [
+    "回归是合成输入，不算真机验收；build 55 外部测试待 Apple 审核。"
+  ]
+}
