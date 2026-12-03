@@ -4,7 +4,7 @@ import {createTvMicEncoder, createTvOpusDecoder, warmTvOpus} from './tv-opus.mjs
 // or arbitrary tool request is accepted from this browser audio channel.
 // Runs inside the audio rendering thread. A consumed sample is never replayed
 // during starvation: silence and a short rebuffer replace the old waveform.
-import {UPLOAD_BACKPRESSURE} from './upload-backpressure.mjs';
+import {UPLOAD_BACKPRESSURE,UPLINK_LAG} from './upload-backpressure.mjs';
 
 export class PcmPlaybackQueue {
   // `growMs` / `maxMs`: a voice that arrives no faster than it plays (GPT Live) never gets ahead of
@@ -263,7 +263,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const socket=connection?.socket??new WebSocket(endpoint);socket.binaryType='arraybuffer';
   let recoveryAttempted=false;
   let lastMessageAt=null;
-  let closed=false,ready=false,node,speaker,source,quietGain,ending=null,tailTimer,epoch=0,written=0,lastPlayedAt=null,lastSequence=0,blocked=false,outputComplete=false,playbackActive=false,busy=false,lastReceiveAt=null,statsTimer,uploadFailed=false;
+  let closed=false,ready=false,node,speaker,source,quietGain,ending=null,tailTimer,epoch=0,written=0,lastPlayedAt=null,lastSequence=0,blocked=false,outputComplete=false,playbackActive=false,busy=false,lastReceiveAt=null,statsTimer,markTimer,uploadFailed=false,uplinkBehind=false;
   let opusDecoder, micEncoder, micCodecReady = false;
   const pendingOutput=[];
   const inputBatch=[];let inputBatchBytes=0;
@@ -285,7 +285,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   let inputTrack=stream?.getAudioTracks?.()[0];
   const inputStartedAt=performance.now();let lastInputAt=null;
   let uploadStalledAt=null;
-  const stats={inputOpusPackets:0,inputOpusChars:0,opusChunks:0,audioPayloadChars:0,droppedInputFrames:0,inputFrames:0,inputActiveFrames:0,maxInputGapMs:0,inputIdleMs:0,inputBytes:0,outputBytes:0,queuedOutputBytes:0,peakQueuedOutputBytes:0,clears:0,duplicateFrames:0,underflows:0,maxReceiveGapMs:0,startBufferMs,contextState:context.state,contextSampleRate:context.sampleRate,playbackDrained:false,peakInputBufferedBytes:0,inputBatches:0,nativePauses:0,nativeResumes:0};
+  const stats={inputOpusPackets:0,inputOpusChars:0,opusChunks:0,audioPayloadChars:0,droppedInputFrames:0,inputFrames:0,inputActiveFrames:0,maxInputGapMs:0,inputIdleMs:0,inputBytes:0,outputBytes:0,queuedOutputBytes:0,peakQueuedOutputBytes:0,clears:0,duplicateFrames:0,underflows:0,maxReceiveGapMs:0,startBufferMs,contextState:context.state,contextSampleRate:context.sampleRate,playbackDrained:false,peakInputBufferedBytes:0,inputBatches:0,nativePauses:0,nativeResumes:0,lagShedFrames:0};
   const activity=value=>{if(playbackActive!==value){playbackActive=value;onPlaybackActivity(value);}};
   const send=e=>{if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify(e));};
   const reportBusy=()=>{const next=stats.queuedOutputBytes>0||playbackActive;if(next!==busy){busy=next;send({type:'playback.state',speaking:busy});}};
@@ -356,8 +356,11 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const promise=new Promise((resolve,reject)=>{
     socket.onmessage=e=>{if(closed)return;lastMessageAt=performance.now();try{
       const value=JSON.parse(e.data);if(value.voiceSessionId!==reservation.voiceSessionId)return;
-      if(value.type==='ready'&&!ready){ready=true;stats.dialToReadyMs=Math.round(performance.now()-dialStartedAt);resolve();if(greeting)send({type:'greeting'});reportBusy();statsTimer=setInterval(reportStats,2000);}
+      if(value.type==='ready'&&!ready){ready=true;stats.dialToReadyMs=Math.round(performance.now()-dialStartedAt);resolve();if(greeting)send({type:'greeting'});reportBusy();statsTimer=setInterval(reportStats,2000);
+        // A mark queued behind the microphone audio tells the service how late that audio arrives.
+        markTimer=setInterval(()=>send({type:'uplink.mark',at:Math.round(performance.now())}),UPLINK_LAG.markMS);}
       if(value.type==='input.codec.ready' && value.codec==='opus24-v1')micCodecReady=true;
+      if(value.type==='uplink.lag'){uplinkBehind=value.behind===true;if(Number.isFinite(value.lagMs))stats.uplinkLagMs=value.lagMs;}
       if(value.type==='audio')play(value);
       if(value.type==='audio.clear'){
         if(typeof value.retiredResponseId==='string'){retiredResponses.add(value.retiredResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);if(nativeDuplex&&currentResponseId&&currentResponseId!==value.retiredResponseId)return;if(nativeDuplex)currentResponseId=null;}
@@ -445,6 +448,9 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
         if(!nativeDuplex&&!inputGated&&backendOnset.observe(frame,backendPlayback&&stats.queuedOutputBytes>0)){
           if(backendResponseId){retiredResponses.add(backendResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);}
           flush();send({type:'barge-in'});}
+        // Audio the service says is already seconds late waits behind the rest in this phone's own
+        // socket buffer, which `bufferedAmount` does not count. Send none until that queue drains.
+        if(uplinkBehind){stats.lagShedFrames++;return;}
         stats.peakInputBufferedBytes=Math.max(stats.peakInputBufferedBytes,socket.bufferedAmount);
         // A slow uplink (a large download on the same link, say) sheds microphone
         // frames so speech stays current; only an uplink that never drains ends the call.
@@ -474,10 +480,15 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       // Keep the page-owned microphone grant; attach audio nodes only after
       // the actual upstream ready event. Greeting PCM is retained above.
       await promise;
-      if (!closed && bufferedOutput) void warmTvOpus().then(module => {
-        if (!closed && module) { opusDecoder = createTvOpusDecoder(module); send({type:'output.codec',codec:'opus24-v1'}); micEncoder = createTvMicEncoder(module); send({type:'input.codec',codec:'opus24-v1'}); }
+      // The microphone goes as 24 kbit/s Opus on every page, not 384 kbit/s PCM: on a lossy route TCP
+      // carries less than PCM needs, and the rest piled up for the whole call (see uplink-lag.mjs).
+      // V's speech is Opus only on the TV, whose buffered player was made for it.
+      if (!closed) void warmTvOpus().then(module => {
+        if (closed || !module) return;
+        if (bufferedOutput) { opusDecoder = createTvOpusDecoder(module); send({type:'output.codec',codec:'opus24-v1'}); }
+        micEncoder = createTvMicEncoder(module); send({type:'input.codec',codec:'opus24-v1'});
       }).catch(() => {}); // Keep PCM if this WebView cannot instantiate libopus.
       if(!closed)await capture();if(!closed)await startCapture?.();
     },sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
-    dispose(){if(closed)return;phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
+    dispose(){if(closed)return;phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
 }

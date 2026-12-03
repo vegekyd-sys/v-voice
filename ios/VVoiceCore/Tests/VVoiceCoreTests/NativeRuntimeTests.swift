@@ -22,6 +22,11 @@ private func fixture() throws -> [String: Any] {
             if e.op == "conversation.mode" { conversation.projectMode(lastSpeakerID: e.lastSpeakerId, listenOnly: e.listenOnly!) }
         }
     }
+    var mediaRevision = 0
+    for value in f["mediaFrames"] as! [[String: Any]] {
+        let frame = try NativeRuntimeFrame.decode(value, owner: "native-media-fixture", after: mediaRevision)
+        mediaRevision = frame.revision; for e in frame.effects { ops.insert(e.op) }
+    }
     #expect(ops == NativeRuntimeEffect.operations)
     #expect(conversation.turns.filter { $0.role == "assistant" && $0.documentID == nil }.map(\.text) == ["先自然接话，再查询。"])
     #expect(conversation.turns.filter { $0.role == "user" }.count == 1)

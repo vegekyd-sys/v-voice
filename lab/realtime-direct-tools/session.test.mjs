@@ -27,7 +27,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
+ const reservation=await service.reserve({model,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -132,6 +132,25 @@ test('browser audio lifecycle counters reach the audit through a fixed scalar wh
  assert(!JSON.stringify(row).includes('SECRET'));
  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputFrames:-1,contextState:'SECRET',trackLive:'SECRET'})),false);
  assert.deepEqual(f.audit.filter(e=>e.type==='client.playback-stats').at(-1).stats,{});
+});
+
+test('microphone audio that arrives seconds late stops the page until its queue drains, with numbers only in the audit',async t=>{
+ const f=await fixture();t.after(()=>f.service.dispose());
+ const mark=lateMs=>f.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:performance.now()+100000-lateMs})),false);
+ mark(0);mark(300);assert.equal(f.client.sent.filter(e=>e.type==='uplink.lag').length,0);
+ mark(2600)
+ const behind=f.client.sent.find(e=>e.type==='uplink.lag');
+ assert.equal(behind.behind,true);assert.ok(behind.lagMs>=2000);
+ mark(1200);assert.equal(f.client.sent.filter(e=>e.type==='uplink.lag').length,1,'still behind');
+ mark(100);
+ assert.deepEqual(f.client.sent.filter(e=>e.type==='uplink.lag').map(e=>e.behind),[true,false]);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:'SECRET'})),false);
+ assert.equal(f.client.readyState,1);
+ assert.deepEqual(f.audit.filter(e=>e.type==='call.uplink-lag').map(e=>e.phase),['behind','caught-up']);
+ f.client.close();
+ assert(await until(()=>f.audit.some(e=>e.type==='call.uplink-lag'&&e.phase==='summary')));
+ const summary=f.audit.find(e=>e.type==='call.uplink-lag'&&e.phase==='summary');
+ assert.equal(summary.marks,5);assert.equal(summary.episodes,1);assert.ok(summary.maxLagMs>=2000);
 });
 
 test('a background result after a speaker switch is shown without speaking to the new person',async t=>{
@@ -2500,7 +2519,7 @@ test('SeedRealtime replaces the live caption with one final row and preserves a 
   assert.equal(captions().at(-1),'');
 });
 
-test('SeedRealtime sends JPEG and microphone to one session, only provider cancellation clears playback',async t=>{
+test('SeedRealtime sends JPEG and microphone to one session, only a provider cancellation the caller\'s words confirm clears playback',async t=>{
   const forbidden=()=>assert.fail('legacy interruption or asset path used');
   const f=await fixture(undefined,'seedrealtime',{
     apiKeys:{seedrealtime:'test',seeduplex:'test'},
@@ -2510,7 +2529,8 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
   });
   t.after(()=>f.service.dispose());
   assert.equal(f.reservation.providerTurnEvents,true);
-  assert.equal(f.reservation.nativePlaybackPolicy,'provider');
+  // The phone holds V's speech for the caller as it does for SeedDuplex (the service's own policy).
+  assert.equal(f.reservation.nativePlaybackPolicy,'courtesy');
   const creation=f.upstream.sent.find(e=>e.type==='session.create');
   assert.equal(creation.session.model,'1.3.0.0');
   assert.deepEqual(creation.extension.video,{frame_format:'JPEG',frame_rate:2});
@@ -2534,7 +2554,12 @@ test('SeedRealtime sends JPEG and microphone to one session, only provider cance
   assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,0);
   assert(f.client.sent.some(e=>e.type==='transcript'&&e.text==='嗯'));
   const cancel=()=>f.event({type:'response.canceled',question_id});
+  await delay(450); // (the microphone frame above is no longer a voice in the uplink)
   cancel(); audio(); cancel();
+  // The cancel alone is not the caller: what is on the phone plays until their words confirm it.
+  assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,0);
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'barge'});
+  f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'barge',delta:'等一下我想问'});
   assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,1);
   assert.equal(f.client.sent.filter(e=>e.type==='audio').length,1);
   assert(!f.upstream.sent.some(e=>e.type==='response.cancel'));
@@ -2649,14 +2674,10 @@ test('a SeedRealtime turn the caller trails off in is closed after two quiet sec
   assert.equal(commits(),1);
   await delay(900);
   assert.equal(commits(),2);
-  // Still nothing from the model after that: V asks for the words again, once.
+  // Nobody spoke into that turn: V does not ask for words that were never said (call 6462905b, 12/02).
   const asked=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&/再说一遍/u.test(e.text)).length;
-  await delay(3000);
-  assert.equal(asked(),0);
-  await delay(1500);
-  assert.equal(asked(),1);
   await delay(4500);
-  assert.equal(asked(),1);
+  assert.equal(asked(),0);
 });
 
 test('V\'s own SeedRealtime lines wait until the caller is done, and a result cut off at its first word is said again once',async t=>{
@@ -2688,10 +2709,13 @@ test('V\'s own SeedRealtime lines wait until the caller is done, and a result cu
   bridge.receive({type:'response.created',question_id:'host'});
   bridge.receive({type:'response.output_audio.delta',question_id:'host',response_id:'host-voice',delta:Buffer.alloc(640).toString('base64')});
   bridge.receive({type:'response.canceled',question_id:'host'});
+  const caller=(item,words)=>{bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:item});bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:item,transcript:words});};
+  caller('cut','等一下');
   await delay(1000);
   assert.equal(said().length,2);
   bridge.receive({type:'response.created',question_id:'host-again'});
   bridge.receive({type:'response.canceled',question_id:'host-again'});
+  caller('cut-again','我说完了吗');
   await delay(1000);
   assert.equal(said().length,2);
   // A lesson script stopped by the caller is not started over.
@@ -2702,7 +2726,8 @@ test('V\'s own SeedRealtime lines wait until the caller is done, and a result cu
   assert.equal(said().at(-1),script);
   bridge.receive({type:'response.created',question_id:'lesson'});
   bridge.receive({type:'response.canceled',question_id:'lesson'});
-  await delay(1000);
+  caller('stop-lesson','好了我知道了');
+  await delay(2500);
   assert.equal(said().filter(text=>text===script).length,1);
 });
 
@@ -2949,4 +2974,332 @@ test('a made picture goes up on the board without waiting for the conversation r
  assert(f.service.contentShown(owner,shown.callId));
  for(let i=0;i<200&&!f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='published');i++)await delay(5);
  assert.equal(f.audit.find(e=>e.type==='tool.media-cli'&&e.phase==='published').shown,true);
+});
+
+// Call 6462905b (12/02 22:47, App, camera on): SeedRealtime canceled V's lesson with the App's microphone
+// near silent, V then asked for words nobody said, heard its own voice back as the caller, and rewrote the
+// lesson when asked to go on. What follows is the SeedDuplex treatment of the same things, on SeedRealtime.
+function seedBridge(t,request={}){
+  const sent=[],cleared=[],diagnostics=[],transcripts=[];
+  const bridge=new SeedRealtimeBridge({instructions:'',inputSampleRate:16000,onAudio(){},
+    onClearAudio:(reason,meta)=>cleared.push({reason,...meta}),onDiagnostic:e=>diagnostics.push(e.stage),
+    onTranscript:(role,text,final,source,meta)=>{if(final&&!meta?.playbackEcho)transcripts.push({role,text});},...request},{createWebSocket:async()=>{throw Error('unused');},apiKey:'k'});
+  bridge.socket={readyState:1,bufferedAmount:0,send:raw=>sent.push(JSON.parse(raw)),close(){}};
+  bridge.ready=true;
+  const clock=setInterval(()=>bridge.tick(),20);
+  t.after(()=>{clearInterval(clock);bridge.close();});
+  const said=()=>sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  return {bridge,sent,cleared,diagnostics,transcripts,said};
+}
+const pcmOfChars=chars=>Buffer.alloc(48*180*chars).toString('base64');
+
+test('a SeedRealtime lesson canceled with nobody speaking plays on and is said on from its sentence',async t=>{
+  const {bridge,sent,cleared,diagnostics,said}=seedBridge(t);
+  const script='第一句讲尾巴。第二句讲颜色和花纹。第三句讲它的属性。第四句讲怎么搭配。';
+  bridge.adoptBackgroundTool('lesson','讲讲这只小动物');
+  bridge.completeBackgroundTool('lesson',{result:script},{spokenText:script,displayedFullResult:true});
+  await delay(60);
+  assert.deepEqual(said(),[script]);
+  bridge.receive({type:'response.created',question_id:'lesson'});
+  // The model had made the first sentence and a bit (10 characters) when it canceled, on nothing.
+  bridge.receive({type:'response.output_audio.delta',question_id:'lesson',response_id:'lesson-voice',delta:pcmOfChars(10)});
+  bridge.receive({type:'response.canceled',question_id:'lesson'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'ghost'});
+  await delay(500);
+  assert.deepEqual(cleared,[],'what is on the phone keeps playing');
+  await delay(1500);
+  assert(diagnostics.includes('cancel-unconfirmed'));
+  assert(diagnostics.includes('host-resumed'));
+  assert.equal(said().length,2);
+  assert.equal(said()[1],'第二句讲颜色和花纹。第三句讲它的属性。第四句讲怎么搭配。');
+  // The turn opened on nothing is closed, and the model's answer to it is never played; nobody is asked to repeat.
+  assert(await until(()=>sent.some(e=>e.type==='input_audio_buffer.commit')));
+  bridge.receive({type:'response.created',question_id:'ghost'});
+  assert(sent.some(e=>e.type==='response.cancel'));
+  assert.equal(bridge.responseActive,false);
+  await delay(4500);
+  assert(!said().some(text=>/再说一遍/u.test(text)));
+  assert.deepEqual(cleared,[]);
+});
+
+test('a SeedRealtime lesson the caller speaks into stops, and "go on" resumes it without writing a new one',async t=>{
+  let prepared=0;const script={say:'海龟靠前鳍划水。它会回到出生的沙滩产卵。'+'它吃海草和水母，能潜水很久，壳很硬也很重。'.repeat(5)};
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson:{available:true,audience:'all',prepare:async()=>{prepared++;return script;}}});
+  t.after(()=>f.service.dispose());
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('回到出生的沙滩'));
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'说说海龟的故事'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-1',name:'explain_on_board',arguments:JSON.stringify({topic:'海龟的故事'})}]});
+  assert(await until(()=>commits().length===1));
+  f.event({type:'response.created',question_id:'narration'});
+  f.event({type:'response.output_audio.delta',question_id:'narration',response_id:'v',delta:pcmOfChars(4)});
+  f.event({type:'response.canceled',question_id:'narration'});
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'stop'});
+  assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,0);
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'stop',transcript:'你接着讲，刚才断了'});
+  assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,1,'the caller\'s words stop V');
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-2',name:'explain_on_board',arguments:JSON.stringify({topic:'海龟的一生'})}]});
+  assert(await until(()=>commits().length===2));
+  assert.equal(prepared,1,'the rest of the same script, no second one');
+  assert(f.audit.some(e=>e.type==='lesson.resumed'));
+});
+
+test('V\'s own words heard back while it plays are not the caller; an answer in V\'s words after it stopped is',async t=>{
+  const {bridge,sent,cleared,transcripts}=seedBridge(t);
+  bridge.playbackState(true);
+  bridge.receive({type:'response.created',question_id:'reply'});
+  bridge.receive({type:'response.output_text.done',question_id:'reply',response_id:'r',text:'火山喷发时，岩浆会从山口涌出来，流进山下的村子。你觉得它是好事，还是坏事？'});
+  bridge.receive({type:'response.done',question_id:'reply'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'echo'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'echo',transcript:'火山喷发时岩浆会从山口涌出'});
+  assert.deepEqual(transcripts.filter(e=>e.role==='user'),[]);
+  bridge.receive({type:'response.created',question_id:'echo'});
+  assert(sent.some(e=>e.type==='response.cancel'),'the model\'s answer to V\'s own voice is dropped');
+  assert.deepEqual(cleared,[]);
+  bridge.playbackState(false);
+  await delay(1600);
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'answer'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'answer',transcript:'是坏事'});
+  assert.deepEqual(transcripts.filter(e=>e.role==='user').map(e=>e.text),['是坏事']);
+});
+
+test('SeedRealtime screen notes wait while the phone still plays V\'s voice',async t=>{
+  const {bridge,sent}=seedBridge(t,{instructions:'屏幕：无'});
+  const notes=()=>sent.filter(e=>e.type==='conversation.item.create').length;
+  bridge.playbackState(true);
+  bridge.updateTerminalContext('屏幕：a1','屏幕：无',{notice:'屏幕素材通知'});
+  await delay(1200);
+  assert.equal(notes(),0);
+  bridge.playbackState(false);
+  assert.equal(notes(),1);
+});
+
+test('a live frame held back for late audio is shown when the caller starts to speak',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,frames=()=>f.upstream.sent.filter(e=>e.type==='input_image_buffer.append');
+  f.client.emit('message',Buffer.alloc(960),true);
+  assert.equal(f.service.sendImage(id,Buffer.from('old')),true);
+  await delay(550);
+  assert.equal(f.service.sendImage(id,Buffer.from('card')),false,'audio late: the frame waits');
+  f.event({type:'input_audio_buffer.speech_started'});
+  assert.deepEqual(frames().map(e=>Buffer.from(e.image,'base64').toString()),['old','card']);
+});
+
+test('on the App, while V plays, SeedRealtime hears silence below a voice; a voice goes through whole',async t=>{
+  const tone=amp=>{const b=Buffer.alloc(960);for(let i=0;i<b.length;i+=2)b.writeInt16LE(i%4?amp:-amp,i);return b;};
+  const appended=f=>f.upstream.sent.filter(e=>e.type==='input_audio_buffer.append').map(e=>Buffer.from(e.audio,'base64'));
+  const loudest=frames=>Math.max(0,...frames.map(b=>{let m=0;for(let i=0;i+1<b.length;i+=2)m=Math.max(m,Math.abs(b.readInt16LE(i)));return m;}));
+  const run=async(f,amp)=>{const before=appended(f).length;for(let i=0;i<5;i++){f.client.emit('message',tone(amp),true);await delay(25);}await delay(60);return loudest(appended(f).slice(before));};
+  const app=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1});
+  t.after(()=>app.service.dispose());
+  app.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  assert.equal(await run(app,200),0,'a residue under V is not sent');
+  assert(await run(app,4000)>1000,'the caller talking over V is');
+  app.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  await delay(800);
+  assert(await run(app,200)>0,'with V quiet, everything is heard');
+  const web=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>web.service.dispose());
+  web.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  assert(await run(web,200)>0,'the web page filters echo itself');
+});
+
+test('a lesson does not wait out a phone that reports speaking with nothing left to play',async t=>{
+  const script={say:'小火龙用火，杰尼龟用水。'};
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson:{available:true,audience:'all',prepare:async()=>script}});
+  t.after(()=>f.service.dispose());
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  const started=Date.now();
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'宝可梦的属性'})}]});
+  assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script.say),4000));
+  assert(Date.now()-started<4000,'not the 8 s cap');
+});
+
+test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',async t=>{
+  const {bridge,sent}=seedBridge(t);
+  const appended=()=>sent.filter(e=>e.type==='input_audio_buffer.append').length;
+  const before=appended();
+  // 800 ms of audio arrives at once (a stalled phone uplink flushing), then the caller goes on in real time.
+  bridge.sendAudio(Buffer.alloc(640*40,1));
+  const live=setInterval(()=>bridge.sendAudio(Buffer.alloc(640,1)),20);
+  await delay(600);
+  clearInterval(live);
+  assert(bridge.microphone.length<=640*3,'the backlog is gone within the burst\'s own length');
+  assert(appended()-before>=40+25,'every frame of the burst went upstream');
+});
+
+// The web page and the iOS App are two clients of one service. Whatever the service decides about
+// SeedRealtime's interruptions and lessons must reach both the same way: the App was where the
+// 12/02 calls went wrong while the web page looked right.
+const clientEffects=(f,op)=>f.client.sent.flatMap(e=>e.type==='native.runtime'?e.effects.filter(x=>x.op===op):e.type===op?[e]:[]);
+for(const client of ['web','app']){
+  test(`${client}: a SeedRealtime cancel with nobody speaking leaves V playing, the caller's words stop it`,async t=>{
+    const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},...(client==='app'?{nativeRuntimeVersion:1}:{})});
+    t.after(()=>f.service.dispose());
+    const clears=()=>clientEffects(f,'audio.clear').length;
+    f.event({type:'response.created',question_id:'reply'});
+    f.event({type:'response.output_audio.delta',question_id:'reply',response_id:'v',delta:pcmOfChars(20)});
+    f.event({type:'response.done',question_id:'reply'});
+    // Seed's late cancel of a finished reply, a turn on silence, nothing said.
+    f.event({type:'response.canceled',question_id:'reply'});
+    f.event({type:'conversation.item.input_audio_transcription.started',item_id:'ghost'});
+    await delay(2000);
+    assert.equal(clears(),0,'V keeps playing');
+    f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ghost',transcript:''});
+    f.event({type:'response.created',question_id:'ghost'});
+    assert(f.upstream.sent.some(e=>e.type==='response.cancel'),'the reply to nothing is not played');
+    // A real interruption.
+    f.event({type:'response.created',question_id:'second'});
+    f.event({type:'response.output_audio.delta',question_id:'second',response_id:'v2',delta:pcmOfChars(20)});
+    f.event({type:'response.canceled',question_id:'second'});
+    f.event({type:'conversation.item.input_audio_transcription.started',item_id:'stop'});
+    f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'stop',delta:'等一下我问你'});
+    assert.equal(clears(),1,'the caller\'s words stop V');
+  });
+}
+
+test('a SeedRealtime cancel that comes with the caller\'s voice in the uplink stops V at once',async t=>{
+  const {bridge,cleared}=seedBridge(t);
+  const loud=Buffer.alloc(640);for(let i=0;i<loud.length;i+=2)loud.writeInt16LE(i%4?6000:-6000,i);
+  bridge.receive({type:'response.created',question_id:'reply'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'reply',response_id:'v',delta:pcmOfChars(10)});
+  for(let i=0;i<5;i++){bridge.sendAudio(loud);await delay(20);}
+  bridge.receive({type:'response.canceled',question_id:'reply'});
+  assert.equal(cleared.length,1);
+});
+
+test('the caller\'s words stop a finished SeedRealtime lesson still playing, without the model\'s cancel',async t=>{
+  const {bridge,sent,cleared,diagnostics}=seedBridge(t);
+  const script='长城建在山脊上。每隔一段有一座烽火台。烽火台用来传递消息。'.repeat(3);
+  bridge.adoptBackgroundTool('lesson','讲讲长城');
+  bridge.completeBackgroundTool('lesson',{result:script},{spokenText:script,displayedFullResult:true});
+  await delay(60);
+  bridge.receive({type:'response.created',question_id:'lesson'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:pcmOfChars(30)});
+  bridge.receive({type:'response.done',question_id:'lesson'});
+  bridge.playbackState(true);
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'ask'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.delta',item_id:'ask',delta:'太和'});
+  assert.equal(cleared.length,0,'two characters of V\'s own are not enough');
+  bridge.receive({type:'conversation.item.input_audio_transcription.delta',item_id:'ask',delta:'等一下那八达岭呢'});
+  assert.equal(cleared.length,1);
+  assert(diagnostics.includes('caller-interrupted'));
+  assert.equal(bridge.takeCutLine(),script,'kept for "go on" (nothing of it had played yet)');
+  assert(!sent.some(e=>e.type==='response.cancel'),'nothing upstream to cancel: it was finished');
+});
+
+test('SeedRealtime audio reaches the phone at the pace it plays, and a stop drops what is held back',async t=>{
+  const {createPacedDownlink}=await import('./paced-downlink.mjs');
+  let clock=0;const sent=[],ran=[];
+  const link=createPacedDownlink({send:(audio,meta)=>sent.push(meta.n),now:()=>clock,leadMs:1500});
+  t.after(()=>link.close());
+  // A 10 s lesson made in one go, in one-second pieces.
+  for(let n=0;n<10;n++)link.audio(Buffer.alloc(48000),{responseId:'lesson',n});
+  link.after('lesson',()=>ran.push('done'));
+  assert.deepEqual(sent,[0,1],'two seconds ahead at most');
+  clock=1000;link.audio(Buffer.alloc(0),{responseId:'lesson',n:'tick'});
+  assert.deepEqual(sent.slice(0,3),[0,1,2]);
+  assert.deepEqual(ran,[],'the end waits behind its audio');
+  link.drop('lesson');
+  assert.equal(link.heldMs,0);
+  assert.deepEqual(ran,[],'the end of a cleared response is not sent');
+  const plain=createPacedDownlink({paced:false,send:(audio,meta)=>sent.push(meta.n),now:()=>clock});
+  plain.audio(Buffer.alloc(480000),{n:'whole'});plain.audio(Buffer.alloc(480000),{n:'whole-2'});
+  assert(sent.includes('whole-2'),'other models are not paced');
+});
+
+for(const client of ['web','app']){
+  test(`${client}: SeedRealtime's end of a lesson reaches the phone after its paced audio`,async t=>{
+    const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},...(client==='app'?{nativeRuntimeVersion:1}:{})});
+    t.after(()=>f.service.dispose());
+    const audio=()=>clientEffects(f,client==='app'?'audio.append':'audio').length;
+    const done=()=>clientEffects(f,client==='app'?'audio.complete':'audio.done').length;
+    f.event({type:'response.created',question_id:'lesson'});
+    for(let i=0;i<10;i++)f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+    f.event({type:'response.done',question_id:'lesson'});
+    assert(audio()<=3,'not the whole lesson at once');
+    assert.equal(done(),0);
+    // The caller stops it: what was held back never goes out.
+    f.event({type:'conversation.item.input_audio_transcription.started',item_id:'stop'});
+    f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+    f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'stop',delta:'停一下我问你'});
+    const sentBefore=audio();
+    await delay(1200);
+    assert.equal(audio(),sentBefore);
+    assert.equal(clientEffects(f,'audio.clear').length,1);
+  });
+}
+
+// SeedRealtime takes part in SeedDuplex's yield and floor judge: what the caller says over a lesson is
+// weighed (said to V: it stops; side talk: it plays on and the model's answer is not played).
+for(const client of ['web','app']){
+  for(const toV of [true,false]){
+    test(`${client}: over a SeedRealtime lesson, words ${toV?'said to V stop it':'not said to V leave it playing'}`,async t=>{
+      const judged=[];
+      const script='长城建在山脊上。每隔一段有一座烽火台。烽火台用来传递消息。'.repeat(3);
+      const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativePlaybackPolicy:'assisted',
+        lesson:{available:true,audience:'all',prepare:async()=>({say:script})},
+        floorJudge:async input=>{judged.push(input);return {toV,probability:toV?0.9:0.1,ms:5};},
+        ...(client==='app'?{nativeRuntimeVersion:1}:{})});
+      t.after(()=>f.service.dispose());
+      const clears=()=>clientEffects(f,'audio.clear').length;
+      // V's lesson, read from a script: made in one go, still playing on the phone.
+      f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲长城'});
+      f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'长城'})}]});
+      assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script)));
+      f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+      f.event({type:'response.created',question_id:'lesson'});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.done',question_id:'lesson'});
+      // The caller speaks; Seed cancels the finished line and answers.
+      f.event({type:'response.canceled',question_id:'lesson'});
+      f.event({type:'conversation.item.input_audio_transcription.started',item_id:'over'});
+      f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'over',delta:toV?'停一下我问你':'妈妈你看这个'});
+      f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'over',transcript:toV?'停一下我问你':'妈妈你看这个'});
+      f.event({type:'response.created',question_id:'over'});
+      f.event({type:'response.output_audio.delta',question_id:'over',response_id:'answer',delta:pcmOfChars(5)});
+      assert(await until(()=>judged.length===1,2000),'the floor judge weighs the words');
+      assert(client==='app'?clientEffects(f,'playback.hold').length>0:f.client.sent.some(e=>e.type==='input.speech.started'),'the phone holds V while the caller speaks');
+      await delay(50);
+      assert.equal(clears(),toV?1:0);
+      const answered=f.client.sent.some(e=>e.type==='audio'&&e.responseId==='over'||e.type==='native.runtime'&&e.effects.some(x=>x.op==='audio.append'&&x.responseId==='over'));
+      assert.equal(answered,toV,'the model\'s answer plays only if the words were for V');
+    });
+  }
+}
+test('App media: every relay model gets Opus and uplink shedding unless the service leaves it out; older Apps keep PCM',async t=>{
+ // Older App: no media declaration, nothing changes.
+ const old=await fixture(undefined,'grok',{nativeRuntimeVersion:1});t.after(()=>old.service.dispose());
+ assert.equal(old.reservation.nativeMedia,undefined);
+ // A model left on PCM still measures, but is never told to shed and never gets Opus.
+ const pcm=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1,appMediaModels:['seedrealtime']});t.after(()=>pcm.service.dispose());
+ assert.deepEqual(pcm.reservation.nativeMedia,{version:1,input:'pcm16',output:'pcm16',markMS:1000,statsMS:2000,shed:false});
+ pcm.event({type:'response.created',response:{id:'reply-pcm'}});
+ pcm.event({type:'response.output_audio.delta',response_id:'reply-pcm',delta:Buffer.alloc(1920).toString('base64')});
+ const pcmAudio=pcm.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).filter(e=>e.op==='audio.append');
+ assert(pcmAudio.length&&pcmAudio.every(e=>typeof e.audio==='string'&&!e.codec));
+ pcm.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:1000})),false);
+ await delay(5);
+ pcm.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:1001})),false);
+ assert(!pcm.client.sent.some(v=>v.type==='native.runtime'&&v.effects.some(e=>e.op==='uplink.lag')));
+ await assert.rejects(pcm.service.reserve({model:'grok',sessionKey:'fixture',nativeMediaVersion:1}),/Unsupported native media/u);
+ // A named model: Opus both ways, and a late uplink is told to wait.
+ const opus=await fixture(undefined,'grok',{nativeRuntimeVersion:1,nativeMediaVersion:1});t.after(()=>opus.service.dispose());
+ assert.deepEqual(opus.reservation.nativeMedia,{version:1,input:'opus24-v1',output:'opus24-v1',markMS:1000,statsMS:2000,shed:true});
+ opus.event({type:'response.created',response:{id:'reply-opus'}});
+ opus.event({type:'response.output_audio.delta',response_id:'reply-opus',delta:Buffer.alloc(4800).toString('base64')});
+ const chunk=opus.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).find(e=>e.op==='audio.append');
+ assert.equal(chunk.codec,'opus24-v1');assert.equal(chunk.samples,2400);assert.equal(chunk.audio,undefined);
+ assert.equal(chunk.packets.length,Math.ceil((2400+636)/480));
+ const {createOpusDownlink}=await import('./opus-downlink.mjs');
+ // The App's microphone packet is decoded into the same input path as PCM.
+ const mic=createOpusDownlink().encode(Buffer.alloc(960));
+ opus.client.emit('message',Buffer.from(JSON.stringify({type:'input.opus',audio:mic.packets[1]})),false);
+ opus.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:5000})),false);
+ await delay(2300);
+ opus.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:5001})),false);
+ const lag=opus.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).find(e=>e.op==='uplink.lag');
+ assert.equal(lag.behind,true);assert(lag.lagMs>=2000);
 });

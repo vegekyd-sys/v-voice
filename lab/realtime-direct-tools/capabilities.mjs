@@ -21,23 +21,33 @@
  *                 (typed-speech.mjs), as the caller's own turn, with the exact words as text beside it.
  * compactResults: the service compacts a search before handing it over (a delegation bridge words results itself).
  * nativeDuplex:   full-duplex audio with the provider's own end-of-turn, where no speaker routing is in front.
+ * providerTurnEvents: the provider reports the caller's turns and cancels its own reply itself (no speaker routing in
+ *                 front). Such a model takes part in SeedDuplex's yield and floor judge all the same: the phone holds V's
+ *                 speech while the caller speaks, and what is said over a lesson is weighed (session.mjs, floorModel).
  * shortToolCalls: the provider cancels a reply whose function call is not out within about a second, with nothing
  *                 said (SeedRealtime, raw API 12/02: a create_visual prompt of ~100 characters came at 0.96 s, every
  *                 longer one was canceled at 0.93-1.03 s). Creation goes through create_visual with a short prompt;
  *                 a makaron command written into exec does not fit.
+ * directVision:   the model takes the camera's frames and photos itself (input images); without it a photo is
+ *                 described by a vision model and reaches the model as screen text.
+ * providerTurnEvents: the provider reports its own turns (cancel, done) and barges in by itself.
+ * redial:         after a lost link the page dials again and hands the model the call so far:
+ *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
  * selfInterrupts: the provider stops its own reply on whatever its voice detection hears in the uplink (no echo
  *                 filter of ours in between). The iOS App's echo canceller has not yet heard V when the greeting
  *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,shortToolCalls:true,selfInterrupts:true}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
-  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
+  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */
 export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
+/** The relay models a page or the App may dial, in one list (a new model is added above, nowhere else). */
+export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
 
 /**
  * What each tool lets V do, in one line, for a model that never sees schemas (a delegation model is told

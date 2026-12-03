@@ -141,7 +141,20 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const frame = () => nativePreview ? latest.current : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight);
   // What is shared with the model is a small frame (liveFrameJpeg), paced by how the uplink copes
   // (nextLiveFrameDelay); the shutter still takes a full photo.
-  const liveFrame = () => nativePreview ? (latest.current && liveFrameJpeg(latest.current)) : liveFrameJpeg(video.current);
+  // On the App the picture shared is taken from the camera at that moment: the preview copy refreshes once
+  // a second, and a frame up to a second old showed the model what had just been taken away (12/02 22:47).
+  const freshNative = async () => {
+    try {
+      const jpeg = await nativePreview.frame(owner,currentCamera.current);
+      if (jpeg) latest.current = new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+    } catch {}
+    return latest.current;
+  };
+  const liveFrame = async () => {
+    if (!nativePreview) return liveFrameJpeg(video.current);
+    const source = await freshNative();
+    return source && liveFrameJpeg(source);
+  };
   useEffect(() => {
     if (!onFrame || !ready) return;
     let stopped = false, timer, failures = 0;

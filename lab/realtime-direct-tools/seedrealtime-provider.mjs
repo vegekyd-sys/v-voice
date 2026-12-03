@@ -1,5 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
+import {playbackEchoLike} from './playback-echo.mjs';
+import {SPOKEN_MS_PER_CHAR} from './playback-position.mjs';
 
 export const SEED_REALTIME_MODEL = '1.3.0.0';
 export const SEED_REALTIME_VOICE = 'zh_female_xiaohe_jupiter_bigtts';
@@ -15,6 +17,10 @@ export function seedRealtimeVoice(voice = SEED_REALTIME_VOICE) {
 }
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/realtime';
 const frameBytes = 640; // 20 ms of 16 kHz mono PCM16.
+const BACKLOG_BYTES = frameBytes * 3; // more than 60 ms waiting is a backlog
+const CATCH_UP_FRAMES = 3;
+// A burst longer than this is cut from its oldest end (caught up at four frames a beat, it drains in a third of its length).
+const MIC_CAP_BYTES = 32000;
 // The model decides when the caller has finished, and waits through a pause in an unfinished
 // sentence (call of 12/01: five pauses of about 0.9 s in one request, none taken as its end).
 // A turn the caller trails off in, or one the service never closes, is closed after this much
@@ -32,11 +38,34 @@ const HOST_RETRY_CHARS = 120;
 // commit acknowledged, then 120 s of silence). V then asks once for the words again.
 const UNANSWERED_MS = 4000;
 const UNANSWERED_LINE = '刚才那句我没接上，你再说一遍？';
+// The model cancels its reply on whatever its voice detection takes for the caller: a rustle, the
+// phone's own speaker, or nothing we can measure (call 6462905b, 12/02 22:47: a lesson canceled twice
+// with the App's microphone near silent, and V's own words heard back once as "the caller"). SeedDuplex
+// learned the same in November (playback-echo.mjs, playback-position.mjs): what is already on the phone
+// keeps playing until the caller's words confirm the interruption. Words that are V's own are not that.
+const CONFIRM_MS = 1800; // inside HESITATION_MS: settled before the empty turn is closed
+const SEED_ECHO = Object.freeze({maxUnits:40,minShare:0.8});
+const VOICED_CANCEL_MS = 400;
+// How long a lesson the model canceled waits for the floor judge before it is said on regardless.
+const FLOOR_WAIT_MS = 6000;
+const ECHO_MEMORY_MS = 20000;
+// A cut lesson is said on from the sentence V had reached; it starts when what was made of it has played.
+const RESUME_LEAD_MS = 800;
+const PCM24_BYTES_PER_MS = 48;
 // Opt-in protocol trace for a Candidate: event names, ids and sizes only, never text or audio.
 const TRACE = process.env.VOICE_SEED_REALTIME_TRACE === '1';
 // The model speaking up on its own (what it sees change, a pause): on in Volcengine's own web
 // demo (extension.extra.enable_proactive_speak), off here unless a Candidate opts in for comparison.
 const PROACTIVE = process.env.VOICE_SEED_REALTIME_PROACTIVE === '1';
+const units = text => (String(text ?? '').match(/\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? []).length;
+// The part of a line from the start of the sentence that `chars` characters reach into.
+function fromSentence(text, chars) {
+  const all = Array.from(text);
+  const at = Math.max(0, Math.min(all.length, Math.floor(chars)));
+  let start = at;
+  while (start > 0 && !/[。！？!?；;\n]/u.test(all[start - 1])) start--;
+  return all.slice(start).join('').trim();
+}
 function trace(direction, e) {
   if (!TRACE || e.type === 'input_audio_buffer.append' || e.type === 'input_image_buffer.append' ||
       /\.delta$/u.test(e.type ?? '')) return;
@@ -65,6 +94,8 @@ export class SeedRealtimeBridge {
     this.hostQueue = [];
     this.lastImageAt = -Infinity;
     this.ready = false;
+    this.said = [];
+    this.ignoredQuestions = new Set();
   }
   send(message) {
     if (this.socket?.readyState !== 1 || this.closed) return false;
@@ -157,13 +188,26 @@ export class SeedRealtimeBridge {
       }));
     });
   }
+  // One 20 ms frame from the front of the caller's audio (a backlog being caught up).
+  sendFrame(source) {
+    const bytes = source.subarray(0,frameBytes);
+    this.send({type:'input_audio_buffer.append',audio:Buffer.from(bytes).toString('base64')});
+    this.watchTurn(bytes);
+    this.microphone = source.subarray(frameBytes);
+  }
   sendAudio(pcm) {
     if (!this.ready || this.typed) return;
     const input = this.resampler ? this.resampler.push(pcm) : pcm;
-    this.microphone = Buffer.concat([this.microphone,input]).subarray(-16000);
+    this.microphone = Buffer.concat([this.microphone,input]).subarray(-MIC_CAP_BYTES);
   }
   tick() {
     if (!this.ready || this.socket.bufferedAmount > 1024*1024) return;
+    // The caller's audio can arrive in a burst after the phone's uplink stalls (camera frames, cross-border
+    // Wi-Fi), and a late timer skips a beat that is never made up. One frame a beat then kept a backlog for
+    // the rest of the call: half a second behind, the oldest audio dropped at the cap, and the model no
+    // longer heard where a sentence ended (App calls of 12/02: the buffer was full 65% of a camera call,
+    // nearly every turn was closed by our own two-second commit). Catch up a few frames a beat instead.
+    if (!this.typed) for (let extra = 0; extra < CATCH_UP_FRAMES && this.microphone.length >= frameBytes + BACKLOG_BYTES; extra++) this.sendFrame(this.microphone);
     const source = this.typed?.pcm ?? this.microphone;
     const bytes = Buffer.alloc(frameBytes);
     source.copy(bytes,0,0,frameBytes);
@@ -191,7 +235,7 @@ export class SeedRealtimeBridge {
     let energy = 0;
     for (let i = 0; i + 1 < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
     const rms = Math.sqrt(energy / (frame.length / 2));
-    if (rms > VOICE_RMS && !this.typed) { this.voiceAt = now; if (this.turn) this.turn.voiced = true; }
+    if (rms > VOICE_RMS && !this.typed) { this.voiceAt = now; if (this.turn) { this.turn.voiced = true; this.reportSpeech(this.turn); } }
     if (TRACE) {
       // Microphone level as the model hears it: one line per 200 ms window, peak RMS.
       this.levelPeak = Math.max(this.levelPeak ?? 0, rms);
@@ -209,7 +253,8 @@ export class SeedRealtimeBridge {
       turn.committed = true;
       this.send({type:'input_audio_buffer.commit'});
       this.request.onDiagnostic?.({stage:'turn-committed'});
-      this.unanswered = {at:now};
+      // A turn that opened on nothing the caller said is closed quietly: V goes on with its own line.
+      this.unanswered = turn.phantom ? null : {at:now};
     }
     if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed) {
       this.unanswered = null;
@@ -256,6 +301,7 @@ export class SeedRealtimeBridge {
   }
   appendImage(jpeg,now) {
     this.lastImageAt = now;
+    this.heldFrame = null;
     return this.send({type:'input_image_buffer.append',frame_id:randomUUID(),image:jpeg.toString('base64')});
   }
   rememberQuestion(id) {
@@ -283,10 +329,20 @@ export class SeedRealtimeBridge {
     const r = this.request;
     if (e.type === 'response.created') {
       if (id && this.retired.has(id)) return;
+      // The model's answer to V's own voice heard back, or to a turn that opened on nothing: never played.
+      if (id && this.ignoredQuestions.has(id)) {
+        this.ignoredQuestions.delete(id);
+        this.retire(id);
+        this.send({type:'response.cancel'});
+        r.onDiagnostic?.({stage:'echo-reply-dropped'});
+        return;
+      }
       this.audioResponseId = id ?? randomUUID();
       this.outputId = null;
       // With V's line just sent and nobody mid-turn, this response is that line.
       this.hostResponse = this.hostSent && !this.turn?.voiced && performance.now() - this.hostSent.at < 3000 ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
+      this.spoken = {id:this.audioResponseId,text:this.hostResponse?.text ?? '',host:this.hostResponse,generated:false};
+      if (this.hostResponse) this.remember(this.hostResponse.text);
       this.hostSent = null;
       this.turn = null;
       this.unanswered = null;
@@ -314,8 +370,17 @@ export class SeedRealtimeBridge {
       this.canceledAt = performance.now();
       const host = this.hostResponse;
       this.hostResponse = null;
-      if (host?.again && host.bytes < HOST_RETRY_BYTES) this.hostQueue.unshift({...host,again:false});
-      r.onClearAudio?.('provider-canceled',{retiredResponseId});
+      // What is already on the phone plays on until the caller's words confirm the interruption.
+      const spoken = this.spoken?.id === retiredResponseId ? this.spoken : null;
+      const line = spoken?.host ?? host ?? null;
+      // A lesson still playing is the floor judge's (session.mjs): said to V it stops, side talk does not.
+      if (r.scriptedPlaying?.()) {
+        clearTimeout(this.floorHold?.timer);
+        const held = this.floorHold = {retiredResponseId,host:line,generated:spoken?.generated === true,items:new Set(this.turn?.item ? [this.turn.item] : [])};
+        // No verdict (nobody spoke, so the judge was never asked): the lesson is said on all the same.
+        held.timer = setTimeout(() => { if (this.floorHold === held) this.floorVerdict('timeout'); },FLOOR_WAIT_MS);
+      }
+      else this.holdInterruption({retiredResponseId,host:line,retry:Boolean(line?.again && line.bytes < HOST_RETRY_BYTES),generated:spoken?.generated === true});
       r.onResponseDone?.({status:'cancelled',responseId:retiredResponseId});
       return;
     }
@@ -335,12 +400,16 @@ export class SeedRealtimeBridge {
       case 'input_audio_buffer.speech_started':
         this.receivingSpeech = true;
         this.releaseQuestionPhoto();
+        this.releaseHeldFrame();
         break;
       case 'conversation.item.input_audio_transcription.started':
         this.inputOpen = inputItem;
         if (!this.turn || this.turn.item !== inputItem) this.turn = {item:inputItem,at:performance.now(),voiced:false,committed:false,afterCancel:performance.now() - (this.canceledAt ?? -Infinity) < 600};
         this.receivingSpeech = true;
         this.releaseQuestionPhoto();
+        this.releaseHeldFrame();
+        this.interruption?.items.add(inputItem);
+        this.floorHold?.items.add(inputItem);
         this.rememberQuestion(inputItem);
         break;
       case 'conversation.item.input_audio_transcription.delta':
@@ -349,7 +418,15 @@ export class SeedRealtimeBridge {
         this.rememberQuestion(inputItem);
         if (!this.typedTranscript && typeof text === 'string') {
           this.captionItem = inputItem;
-          r.onInputCaption?.(text);
+          // The draft is the whole phrase so far: a few characters of it that are not V's own confirm the caller.
+          const echo = this.echo(text);
+          if (!echo && units(text) >= 1 && this.turn?.item === inputItem) this.reportSpeech(this.turn);
+          if (this.interruption && !echo && units(text) >= 3) this.confirmInterruption();
+          // The model has finished making V's line and does not cancel it, but it is still playing: the
+          // caller's own words stop it (call 21a8ac6e: a 46 s lesson had been made in 6 s).
+          // (While a lesson plays, the floor judge decides: the caller may be talking to someone else.)
+          else if (!this.interruption && this.clientPlaying && this.spoken && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
+          r.onInputCaption?.(echo ? '' : text);
         }
         break;
       case 'conversation.item.input_audio_transcription.failed':
@@ -361,8 +438,27 @@ export class SeedRealtimeBridge {
           this.captionItem = undefined;
         }
         if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
-          r.onTranscript?.('user',text,true,undefined,{turnId:e.question_id || e.item_id});
+          const question = e.question_id || e.item_id;
+          const echo = Boolean(text.trim()) && this.echo(text);
+          if (this.turn && this.turn.item === inputItem && this.turn.reported) r.onInputSpeech?.(false,{recognized:Boolean(text.trim()) && !echo});
+          if (echo) {
+            // V's own voice heard back: not the caller's turn (the service keeps it as such), and the model's
+            // answer to it is dropped.
+            if (question) this.ignoredQuestions.add(question);
+            if (this.ignoredQuestions.size > 64) this.ignoredQuestions.delete(this.ignoredQuestions.values().next().value);
+            r.onDiagnostic?.({stage:'playback-echo'});
+            if (this.turn?.item === inputItem) this.turn.phantom = true;
+            r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
+          } else {
+            if (text.trim()) {
+              if (this.interruption) this.confirmInterruption();
+              else if (this.phantom && question && this.phantom.items.has(question)) this.confirmLate();
+            }
+            r.onTranscript?.('user',text,true,undefined,{turnId:question});
+          }
         }
+        if (e.type.endsWith('.failed') && this.turn && this.turn.item === inputItem && this.turn.reported) r.onInputSpeech?.(false,{recognized:false});
+        if (e.type.endsWith('.completed') && this.interruption && !(typeof text === 'string' && text.trim())) this.releaseInterruption('no-words');
         this.typedTranscript = null;
         this.receivingSpeech = false;
         if (!inputItem || this.turn?.item === inputItem) this.turn = null;
@@ -371,6 +467,10 @@ export class SeedRealtimeBridge {
         break;
       case 'response.output_text.delta':
       case 'response.output_text.done':
+        if (this.responseActive && typeof text === 'string' && this.spoken && !this.spoken.host) {
+          this.spoken.text = e.type.endsWith('.done') ? text : this.spoken.text + text;
+          this.remember(this.spoken.text,this.spoken.id);
+        }
         if (this.responseActive && typeof text === 'string') {
           const chunk = [text,e.type.endsWith('.done'),undefined,meta];
           this.afterQuestion(e.question_id,()=>r.onTranscript?.('assistant',...chunk));
@@ -384,11 +484,14 @@ export class SeedRealtimeBridge {
             r.onTranscript?.('assistant',text,true,source,meta);
           }
           const pcm = Buffer.from(e.audio ?? e.delta,'base64');
-          if (this.hostResponse) this.hostResponse.bytes += pcm.length;
-          r.onAudio(pcm,meta);
+          if (this.hostResponse) { this.hostResponse.firstAudioAt ??= performance.now(); this.hostResponse.bytes += pcm.length; }
+          // V's own line (a lesson, a result) is speech read out from a script, as on SeedDuplex: the service
+          // tracks where the phone is in it and lets the floor judge weigh what the caller says over it.
+          r.onAudio(pcm,this.hostResponse ? {...meta,source:'injected-speech'} : meta);
         }
         break;
       case 'response.done':
+        if (this.spoken?.id === this.audioResponseId) this.spoken.generated = true;
         if (this.responseActive) r.onResponseDone?.({status:'completed',...meta});
         this.responseActive = false;
         this.hostResponse = null;
@@ -465,11 +568,168 @@ export class SeedRealtimeBridge {
     const line = this.hostQueue[0];
     if (!line || !this.ready || this.closed || this.typed || this.responseActive) return;
     if (this.hostSent && now - this.hostSent.at < 3000) return;
-    if (this.turn && (this.turn.voiced || now - this.turn.at < 1500) || now - (this.voiceAt ?? -Infinity) < HOST_QUIET_MS) return;
+    if (line.notBefore && now < line.notBefore) return;
+    if (this.turn && !this.turn.phantom && (this.turn.voiced || now - this.turn.at < 1500) || now - (this.voiceAt ?? -Infinity) < HOST_QUIET_MS) return;
     this.hostQueue.shift();
     if (line.caption) this.speechCaption = {text:line.text,source:line.source};
     this.hostSent = {...line,at:now};
     this.send({type:'speech_text_buffer.commit',text:line.text});
+  }
+  // What V has said lately, to tell its own voice heard back from the caller.
+  remember(text,id) {
+    if (!text) return;
+    const now = performance.now();
+    this.said = this.said.filter(item => now - item.at < ECHO_MEMORY_MS && (!id || item.id !== id));
+    this.said.push({text,at:now,id});
+  }
+  // Only while V's voice is on the phone (or just was): an answer that borrows V's words after it
+  // finished ("用水的" to "它用火还是用水？") is the caller's.
+  echo(text) {
+    const now = performance.now();
+    if (!this.clientPlaying && !this.interruption && now - (this.clientStoppedAt ?? -Infinity) > 1500) return false;
+    const said = this.said.filter(item => now - item.at < ECHO_MEMORY_MS).map(item => item.text).join('');
+    return Boolean(said) && playbackEchoLike(text,said,SEED_ECHO);
+  }
+  retire(id) {
+    this.retired.add(id);
+    if (this.retired.size > 128) this.retired.delete(this.retired.values().next().value);
+  }
+  holdInterruption({retiredResponseId,host,retry,generated}) {
+    if (this.interruption) this.confirmInterruption();
+    const items = new Set(this.turn?.item ? [this.turn.item] : []);
+    this.interruption = {retiredResponseId,host,retry,generated,items,timer:setTimeout(() => this.releaseInterruption('no-words'),CONFIRM_MS)};
+    // A voice in the caller's audio as the model cancels is the caller: no need to wait for the words.
+    // (The phantom cancels came with the App's microphone silent.)
+    if (performance.now() - (this.voiceAt ?? -Infinity) < VOICED_CANCEL_MS) this.confirmInterruption();
+  }
+  // The caller is speaking in this turn (a voice in the uplink, or words that are not V's): told once, as
+  // SeedDuplex tells it, so the phones hold V's speech and the service weighs the turn.
+  reportSpeech(turn) {
+    if (!turn || turn.reported || this.typed) return;
+    turn.reported = true;
+    this.request.onInputSpeech?.(true);
+  }
+  /** What the floor judge made of the caller's words over a lesson: 'cut', 'dropped' or 'none' (no words). */
+  floorVerdict(outcome) {
+    const held = this.floorHold;
+    clearTimeout(held?.timer);
+    this.floorHold = null;
+    if (outcome === 'cut') {
+      const spoken = held?.host ? {host:held.host} : this.spoken;
+      this.spoken = null;
+      this.hostQueue = this.hostQueue.filter(line => !line.resume);
+      const rest = spoken?.host && this.hostRemainder(spoken.host,{heard:true});
+      if (rest) this.cutLine = {text:rest,source:spoken.host.source,at:performance.now()};
+      return;
+    }
+    if (!held) return;
+    // Not for V (or nothing said): the lesson plays on, and what the model had not yet made of it is said on.
+    if (outcome === 'none') for (const item of held.items) this.ignoredQuestions.add(item);
+    if (held.host && !held.generated && held.host.text) {
+      const rest = this.hostRemainder(held.host);
+      if (rest) {
+        const playsUntil = (held.host.firstAudioAt ?? performance.now()) + held.host.bytes / PCM24_BYTES_PER_MS;
+        this.hostQueue.unshift({text:rest,caption:false,source:held.host.source,again:false,resume:true,notBefore:playsUntil - RESUME_LEAD_MS});
+        this.request.onDiagnostic?.({stage:'host-resumed',chars:Array.from(rest).length});
+      }
+    }
+  }
+  // Stop what V is saying for the caller, whether or not the model still makes it.
+  interruptPlayback(reason) {
+    const spoken = this.spoken;
+    if (!spoken) return;
+    this.spoken = null;
+    if (this.responseActive && this.audioResponseId === spoken.id) {
+      this.retire(spoken.id);
+      if (this.outputId) this.retiredOutput.add(this.outputId);
+      this.outputId = null;
+      this.responseActive = false;
+      this.hostResponse = null;
+      this.send({type:'response.cancel'});
+      this.request.onResponseDone?.({status:'cancelled',responseId:spoken.id});
+    }
+    this.hostQueue = this.hostQueue.filter(line => !line.resume);
+    this.phantom = null;
+    const rest = spoken.host && this.hostRemainder(spoken.host,{heard:true});
+    if (rest) this.cutLine = {text:rest,source:spoken.host.source,at:performance.now()};
+    this.request.onDiagnostic?.({stage:'caller-interrupted',reason});
+    this.request.onClearAudio?.('provider-canceled',{retiredResponseId:spoken.id});
+  }
+  // How far into a host line V got: what was made of it (generated) or what has played (heard).
+  hostRemainder(host,{heard=false}={}) {
+    if (!host?.text) return '';
+    let ms = host.bytes / PCM24_BYTES_PER_MS;
+    if (heard) ms = Math.min(ms, host.firstAudioAt ? performance.now() - host.firstAudioAt : 0);
+    return fromSentence(host.text, ms / SPOKEN_MS_PER_CHAR);
+  }
+  confirmInterruption() {
+    const held = this.interruption;
+    if (!held) return;
+    clearTimeout(held.timer);
+    this.interruption = null;
+    // A short result cut at its first word is said again once after the caller; a lesson is kept for "go on".
+    if (held.retry) this.hostQueue.unshift({...held.host,again:false,notBefore:undefined});
+    else {
+      const rest = held.host && this.hostRemainder(held.host,{heard:true});
+      if (rest) this.cutLine = {text:rest,source:held.host.source,at:performance.now()};
+    }
+    this.request.onClearAudio?.('provider-canceled',{retiredResponseId:held.retiredResponseId});
+  }
+  // No words from the caller: the line plays on, and a lesson the model stopped making is said on.
+  releaseInterruption(reason) {
+    const held = this.interruption;
+    if (!held) return;
+    clearTimeout(held.timer);
+    this.interruption = null;
+    this.request.onDiagnostic?.({stage:'cancel-unconfirmed',reason});
+    // A turn with sound in it may still be the caller (slow words): it stays theirs, and V asks again if
+    // the model then says nothing. One on silence is closed quietly and the model's answer to it dropped.
+    const silent = !this.turn?.voiced;
+    if (this.turn && held.items.has(this.turn.item)) {
+      this.turn.phantom = silent;
+      if (silent && this.turn.committed) this.unanswered = null;
+    }
+    if (silent) for (const item of held.items) this.ignoredQuestions.add(item);
+    this.phantom = {retiredResponseId:held.retiredResponseId,items:held.items,host:held.host};
+    if (held.host && !held.generated && held.host.text) {
+      const rest = this.hostRemainder(held.host);
+      if (rest) {
+        const playsUntil = (held.host.firstAudioAt ?? performance.now()) + held.host.bytes / PCM24_BYTES_PER_MS;
+        this.hostQueue.unshift({text:rest,caption:false,source:held.host.source,again:false,resume:true,notBefore:playsUntil - RESUME_LEAD_MS});
+        this.request.onDiagnostic?.({stage:'host-resumed',chars:Array.from(rest).length});
+      }
+    }
+  }
+  // The caller's words arrive after the line was let go on: it stops now, and is not said on.
+  confirmLate() {
+    const phantom = this.phantom;
+    this.phantom = null;
+    for (const item of phantom.items) this.ignoredQuestions.delete(item);
+    this.hostQueue = this.hostQueue.filter(line => !line.resume);
+    const rest = phantom.host && this.hostRemainder(phantom.host,{heard:true});
+    if (rest) this.cutLine = {text:rest,source:phantom.host.source,at:performance.now()};
+    this.request.onClearAudio?.('provider-canceled',{retiredResponseId:phantom.retiredResponseId});
+  }
+  /** The rest of V's line the caller stopped, when they ask for it within `maxAgeMs`. */
+  takeCutLine(maxAgeMs = 90000) {
+    const cut = this.cutLine;
+    this.cutLine = null;
+    return cut && performance.now() - cut.at <= maxAgeMs ? cut.text : null;
+  }
+  /** What the phone reports: V's voice is still playing there. */
+  playbackState(speaking) {
+    if (this.clientPlaying && speaking !== true) this.clientStoppedAt = performance.now();
+    this.clientPlaying = speaking === true;
+    if (!this.clientPlaying) this.flushContext();
+  }
+  /** A live frame the service held back while the caller's audio was late: shown when they start to speak. */
+  holdFrame(jpeg) { this.heldFrame = {jpeg,at:performance.now()}; }
+  releaseHeldFrame() {
+    const held = this.heldFrame;
+    if (!held || !this.ready) return;
+    const now = performance.now();
+    if (now - held.at > 10000) { this.heldFrame = null; return; }
+    if ((this.socket?.bufferedAmount ?? 0) <= 256*1024 && now - this.lastImageAt >= 500) this.appendImage(held.jpeg,now);
   }
   note(text) {
     this.send({type:'conversation.item.create',items:[{role:'assistant',content:[{type:'input_text',text}]}]});
@@ -485,7 +745,9 @@ export class SeedRealtimeBridge {
   flushContext() {
     if (!this.pendingContext || !this.ready || this.closed) return;
     const now = performance.now();
-    if (this.responseActive || this.receivingSpeech || this.typed || [...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item)) ||
+    // (Nor while the phone still plays what the model has finished making: a note then was followed, 2-3 s
+    // later, by the model canceling that line and opening a turn on silence, 12/01 Candidate trace.)
+    if (this.responseActive || this.clientPlaying || this.interruption || this.receivingSpeech || this.typed || [...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item)) ||
         now - (this.contextAt ?? -Infinity) < 5000) {
       this.contextTimer ??= setTimeout(() => { this.contextTimer = null; this.flushContext(); }, 1000);
       return;
@@ -522,6 +784,12 @@ export class SeedRealtimeBridge {
     this.turn = null;
     this.hostQueue = [];
     clearTimeout(this.contextTimer);
+    clearTimeout(this.interruption?.timer);
+    this.interruption = null;
+    clearTimeout(this.floorHold?.timer);
+    this.floorHold = null;
+    this.phantom = null;
+    this.heldFrame = null;
     this.pendingContext = null;
     this.questionPhoto = null;
     this.typed?.finish(false);

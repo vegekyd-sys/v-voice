@@ -96,11 +96,22 @@ public struct NativeRuntimeEffect: Decodable, Sendable {
     public let outcome: String?
     public let document: NativeRuntimeDocument?
     public let expression: String?
-    public static let operations: Set<String> = ["audio.append","audio.clear","audio.complete","playback.hold","playback.release","conversation.row","conversation.speakers","conversation.mode","surface.notice","surface.phase","task.upsert","task.remove","document.present","call.endWhenDrained","call.cancelEnd","connection.wait","connection.ready","avatar.expression"]
+    /// Opus speech for an App that negotiated it (docs/terminal-media.md), in place of `audio`.
+    public let codec: String?
+    public let packets: [String]?
+    public let samples: Int?
+    /// `uplink.lag`: the service hears the microphone too late; send none until it says otherwise.
+    public let behind: Bool?
+    public let lagMs: Double?
+    public static let operations: Set<String> = ["audio.append","audio.clear","audio.complete","playback.hold","playback.release","conversation.row","conversation.speakers","conversation.mode","surface.notice","surface.phase","task.upsert","task.remove","document.present","call.endWhenDrained","call.cancelEnd","connection.wait","connection.ready","avatar.expression","uplink.lag"]
     fileprivate var valid: Bool {
         guard Self.operations.contains(op), [responseId,retiredResponseId,id,lastSpeakerId].allSatisfy({ ($0?.count ?? 0) <= 160 }) else { return false }
         switch op {
-        case "audio.append": return sampleRate == 24000 && (sequence == nil || sequence! > 0) && audio.flatMap { Data(base64Encoded: $0) }.map { !$0.isEmpty && $0.count % 2 == 0 && $0.count <= 480_000 } == true
+        case "audio.append":
+            guard sampleRate == 24000, sequence == nil || sequence! > 0 else { return false }
+            if let codec { return codec == "opus24-v1" && audio == nil && packets.map { OpusChunkDecoder.valid(packets: $0, samples: samples ?? 0) } == true }
+            return audio.flatMap { Data(base64Encoded: $0) }.map { !$0.isEmpty && $0.count % 2 == 0 && $0.count <= 480_000 } == true
+        case "uplink.lag": return behind != nil && (0...600_000).contains(lagMs ?? 0)
         case "conversation.row": return row.map { ["user","assistant"].contains($0.role) && $0.text.count <= 8000 && ($0.speakerLabel?.count ?? 0) <= 200 && ($0.documentId?.count ?? 0) <= 160 && ($0.speakerId?.count ?? 0) <= 160 && (0...4).contains($0.speakerTone ?? 0) } == true
         case "conversation.speakers": return people.map { $0.count <= 32 && $0.allSatisfy { !$0.id.isEmpty && $0.id.count <= 160 && $0.label.count <= 80 && ($0.name?.count ?? 0) <= 80 } } == true
         case "conversation.mode": return listenOnly != nil

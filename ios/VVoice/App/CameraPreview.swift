@@ -63,10 +63,11 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             queue.async {
                 guard !self.stopped, self.session?.isRunning == true else { continuation.resume(throwing: CameraUnavailable()); return }
                 guard let frame = self.frame else { continuation.resume(returning: nil); return }
-                // The page only needs a frame to show under the live layer and to share small (the page re-encodes
-                // it to 640 px); full quality was 90–170 KB a frame across the bridge.
+                // The page re-encodes this frame once (640 px, liveFrameJpeg) before it is shared; only that encode
+                // crosses the network. At 0.5 here a card held up to the lens was compressed twice and the model
+                // misread it (12/02 22:47); 0.8 stays on the device, about 60-90 KB across the local bridge.
                 let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-                let data = self.context.jpegRepresentation(of: CIImage(cvPixelBuffer: frame), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [quality: 0.5])
+                let data = self.context.jpegRepresentation(of: CIImage(cvPixelBuffer: frame), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [quality: 0.8])
                 guard let data, data.count <= 1024 * 1024 else { continuation.resume(throwing: CameraUnavailable()); return }
                 continuation.resume(returning: data)
             }
