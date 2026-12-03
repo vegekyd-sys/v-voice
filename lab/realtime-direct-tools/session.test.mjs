@@ -3446,3 +3446,24 @@ test('SeedRealtime refused on its conversation record before V has spoken starts
   assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='context-dropped'));
   assert(!f.client.sent.some(e=>e.type==='error'),'the caller sees no failure');
 });
+
+test('a redial cut before it was ready gives the lost call back to the redial after it',async t=>{
+  // Invented flow: a phone loses its link, its first redial reserves a call whose socket then fails on a network
+  // still coming back, and the second redial connects. V takes up the first call, not the empty one between.
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const sessionKey='agent:makaron:explicit:personal-fixture',lost=f.reservation.voiceSessionId;
+  f.client.emit('close',1006);await delay(5);
+  assert(f.service.lostCall(lost),'the call whose link went is a lost call');
+  const cut=await f.service.reserve({model:'seedrealtime',sessionKey,ownerMedia:true,resumed:{previousCall:lost,clean:false}});
+  await f.service.close(cut.voiceSessionId,'client-closed:1006');
+  const next=await f.service.reserve({model:'seedrealtime',sessionKey,ownerMedia:true,resumed:{previousCall:lost,clean:false}});
+  const client=new EventEmitter();client.readyState=1;client.sent=[];client.send=raw=>client.sent.push(JSON.parse(raw));client.close=()=>{client.readyState=3;client.emit('close');};
+  const before=f.peers.length;
+  f.service.upgrade({},client,Buffer.alloc(0),next.voiceSessionId,next.relayTicket);
+  for(let i=0;i<200&&!client.sent.some(e=>e.type==='ready');i++)await delay(5);
+  assert(client.sent.some(e=>e.type==='ready'));
+  const created=f.peers.slice(before).flatMap(p=>p.sent).find(e=>e.type==='session.create');
+  assert.equal(created?.session?.id,'fixture-dialog','the connected redial continues the lost call\'s dialog');
+  assert.equal(f.audit.filter(e=>e.type==='call.resumed').length,2);
+});

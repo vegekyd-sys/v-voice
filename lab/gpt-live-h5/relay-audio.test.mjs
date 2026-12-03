@@ -580,3 +580,32 @@ test('without the service asking, speech over V still pauses it (iOS and older p
  const mic=f.nodes.find(n=>n.name==='v-direct-mic');for(let i=0;i<7;i++)mic.port.onmessage({data:voiceFrame()});
  assert(f.events.some(e=>e.type==='playback.duplex-paused'&&e.mode==='pause'));assert(f.pump(4800).every(x=>x===0));
 });
+test('a link that goes silent is reported as cut once the service has shown it sends keepalives',async t=>{
+ t.mock.timers.enable({apis:['setInterval']});
+ let now=0;const closes=[];
+ const f=await fixture(t,'seedrealtime',false,{clock:()=>now,onClosed:c=>closes.push(c)});
+ const tick=ms=>{for(let i=0;i<ms/1000;i++){now+=1000;t.mock.timers.tick(1000);}};
+ // No keepalive yet (an older service): a quiet call is never judged.
+ tick(30000);assert.equal(closes.length,0);
+ f.socket().onmessage({data:'{"type":"keepalive"}'});
+ tick(11000);assert.equal(closes.length,0,'a keepalive every 5 s keeps the call');
+ f.socket().onmessage({data:'{"type":"keepalive"}'});tick(12000);assert.equal(closes.length,0);
+ tick(1000);assert.equal(closes.length,1,'13 s of nothing: the link is gone');
+ assert.equal(closes[0].clean,false);assert.equal(closes[0].dead,true);
+ f.socket().close();assert.equal(closes.length,1,'the late close of the dead socket is not reported again');
+});
+test('after the phone said it was offline, a silent link is given up sooner; a suspended page is not a dead link',async t=>{
+ t.mock.timers.enable({apis:['setInterval']});
+ let now=0;const closes=[],handlers=new Map(),old={add:globalThis.addEventListener,remove:globalThis.removeEventListener};
+ globalThis.addEventListener=(name,cb)=>handlers.set(name,cb);globalThis.removeEventListener=name=>handlers.delete(name);
+ t.after(()=>{globalThis.addEventListener=old.add;globalThis.removeEventListener=old.remove;});
+ const f=await fixture(t,'seedrealtime',false,{clock:()=>now,onClosed:c=>closes.push(c)});
+ f.socket().onmessage({data:'{"type":"keepalive"}'});
+ // The page is frozen for 40 s and wakes up: the check restarts the count rather than calling the link dead.
+ now+=40000;t.mock.timers.tick(1000);assert.equal(closes.length,0);
+ for(let i=0;i<5;i++){now+=1000;t.mock.timers.tick(1000);}assert.equal(closes.length,0);
+ handlers.get('offline')();
+ for(let i=0;i<3&&!closes.length;i++){now+=1000;t.mock.timers.tick(1000);}
+ assert.equal(closes.length,1);assert.equal(closes[0].offline,true);
+ f.relay.dispose();assert(!handlers.has('offline'),'the listener goes with the call');
+});
