@@ -1,0 +1,37 @@
+{
+  "version": "voice-live-frame.20261203.1",
+  "verifiedAt": "2026-12-03T15:50:00+08:00",
+  "sourceCommit": "3a092011b2dbdc1de3fe706ae860d941832c40fa",
+  "mergePRs": [
+    318
+  ],
+  "previousRunningCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
+  "filesSha256": "1ffd550af6765c9f74c7d291bec087285b51f4a14bf5d3c5588e50c83bb6290d",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/47060209927",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "725e9a3f5a59274e57cf798278066f1e99375508e2245190e5c22cad4bbdb1ed",
+  "configuration": [
+    "两个节点的服务配置都没改。默认模型在第二步（voice-live-frame.20261203.2）才切换：先发新代码，旧代码不认 seedrealtime，这样回滚也安全。"
+  ],
+  "changes": [
+    "镜头画面交给这通电话的工具：create_visual 的 camera、交后台的 use_camera_frame、讲解写稿时内联画面；只在内存，挂断即清，出借地址最长 10 分钟、挂断撤销（#318）。",
+    "SeedDuplex 等没有实时画面的模型：拍摄按钮改为「拍一张给 V 看」；取景框固定 3:4，拍照和实时帧都截取景框里看到的部分。",
+    "传图提速：先压缩；照片立刻上画板、用原始数据看图，转存放后台；SeedRealtime 附件不等转存；打字提问的语音和看图并行。",
+    "所有有 create_visual 的模型做图改图都用它；--prompt 当作画面描述接受。",
+    "选中的图可以取消；布尔值写成文字也接受（SeedRealtime 会发 \"True\"）；审计记 call.live-frame。"
+  ],
+  "acceptance": [
+    "候选 live-frame-20261203 验收记录见 docs/candidates/live-frame-20261203.md。生产验收在第二步完成后统一进行，结果补在第二步的登记里。"
+  ],
+  "notVerified": []
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03 — SeedRealtime is the phone's default model (`voice-live-frame.20261203.2`)
+
+- The web node's `VOICE_DEFAULT_MODEL` is `seedrealtime` (its drop-in, backed up, was `seeduplex`), published with the release service's admission hold. The page and an App whose last model is unavailable start on it; an App keeps the model its caller chose; an entry that may not dial it (a guest's) falls back to the caller's own choice or SeedDuplex. The devices' node is unchanged.
+
 ## 2026-12-03 — What the camera shows goes to the call's tools; photos are faster and the shape they were seen in (`voice-live-frame.20261203.1`)
 
 - A call whose model looks at the camera itself (`directVision`) keeps its newest frame in memory until hang-up (`live-frame.mjs`). `camera` in `create_visual` images makes or changes a picture from it (with `v`, V's own look); `use_camera_frame` on `delegate_to_v` / `openclaw_agent_control` hands it to the call's own V task; an `explain_on_board` writer is shown it inline. The frame is lent under a private in-memory address for at most ten minutes and revoked at hang-up; the audit log records only `call.live-frame` (use, age). The owner and confirmed Feishu callers alike; guests and Public have no picture. A new model gets it by declaring the trait.

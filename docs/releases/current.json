@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-cli-calls-20261203",
-  "version": "voice-cli-calls.20261203.1",
-  "entryCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
-  "deviceEntryCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
-  "filesSha256": "58c915fec1d4e4b8b28e41404928559301cf8d67c78c8ed375e6d8e0cf5621ae",
-  "registration": "voice-cli-calls-20261203/release.json",
-  "previousEntryCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
+  "release": "voice-live-frame-20261203",
+  "version": "voice-live-frame.20261203.1",
+  "entryCommit": "3a092011b2dbdc1de3fe706ae860d941832c40fa",
+  "deviceEntryCommit": "3a092011b2dbdc1de3fe706ae860d941832c40fa",
+  "filesSha256": "1ffd550af6765c9f74c7d291bec087285b51f4a14bf5d3c5588e50c83bb6290d",
+  "registration": "voice-live-frame-20261203/release.json",
+  "previousEntryCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-03T11:27:00+08:00",
-  "runtimeDifference": "v-voice CLI 能看谁在打电话、最近的通话和通话内容；新通话多记一条 call.entry。服务配置没变。"
+  "validatedAt": "2026-12-03T15:50:00+08:00",
+  "runtimeDifference": "镜头画面能交给作图、后台和讲解；拍照 3:4、传图更快；SeedDuplex 做图改图统一走 create_visual。服务配置没变，默认模型在第二步切换。"
 }
