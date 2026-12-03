@@ -1,0 +1,81 @@
+# 通话中的「当前画面」交给工具
+
+2026-12-03。按[模型能力层](../model-capabilities.md)和[更新指南](../UPDATE-GUIDE.md)的约定：写在共用 Voice 服务，按能力判断，不改 iOS、不改平台。
+
+## 要解决的事
+
+能直接看镜头的模型（`directVision`）看得到画面，但工具拿不到。用户说「把我现在看到的东西和你的形象做成一张图」或「查一下画面里这只宝可梦是什么」，出图和后台只能拿到模型的文字描述。现在由服务截取最新一帧，交给这通电话已有的工具。
+
+## 数据流
+
+```text
+手机相机 / 选图 ──POST /api/reference-image──▶ server.mjs（visionAllowed 已校验身份与当前通话）
+        │
+        ▼
+directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
+        │
+        └──▶ live-frame.mjs：本通话最新一帧（内存，只留一帧，3 分钟内算「当前」）
+                    │  模型调用工具时按需取用
+                    ├─ create_visual images:["camera","v"] / makaron --image camera
+                    │     └─ 服务把 camera 换成出借地址 ──▶ 媒体执行器（owner 自己的媒体账号）
+                    └─ delegate_to_v / openclaw_agent_control use_camera_frame=true
+                          └─ 出借地址写进任务 context ──▶ 既有 voice.product.task.start / control
+挂断：清掉这一帧，撤销本通话所有出借地址
+```
+
+- **出借地址**沿用画板照片的私有地址：`/board-shared/<随机 32 位>.jpg`，只存在服务内存，10 分钟有效，挂断立即撤销。仅在有公网 HTTPS 的部署（hosted）开启；没有就不提供这项能力，不上传第三方、不写磁盘。
+- **不落日志**：审计只记 `call.live-frame`（用途、帧龄、是否单张照片），没有图片和地址。
+- **取用方式和现有通道一致**：出图是 `create_visual` 的 `images` 多一个名字 `camera`，与 `v`（V 的形象）、`a1`、`p2` 写法相同；后台是 `use_camera_frame=true`，与已有的 `use_current_location=true` 同一形式。模型不需要写链接，也不靠关键词替模型猜。
+
+## 各身份能做什么
+
+| 身份 | 有画面吗 | 用画面出图 / 存参考图 | 画面交给后台任务 |
+| --- | --- | --- | --- |
+| owner（`personal-tianyi`） | 有 | 可以：`ownerMedia` 的媒体执行器；附件存参考图仍走 `referenceAllowed` | 可以：任务跑在 owner 会话 |
+| 已确认的飞书来电者（`feishu-current`） | 有 | 不可以：不提供 `create_visual`，命令里的 `camera` 不会被解析 | 可以：任务跑在本通话绑定的会话，Gateway 按 actor-scoped 授权决定后台能用哪些工具 |
+| 访客 / Public | 没有：看图模型不在列表，拨号 403，上传画面 403 | — | — |
+
+所有判断都在服务端完成（`liveFrameUse`）：模型特征、通话身份、媒体执行器是否属于 owner、本通话是否有 `delegate_to_v`。网页参数（例如自报 `ownerMedia`、`permissionProfile`）不进入判断。
+
+## 新模型怎么接入
+
+1. 在 `capabilities.mjs` 的 `MODEL_TRAITS` 给它写 `directVision:true`，`DIRECT_MODELS` 照常登记，并写好 bridge 的 `sendImage`。
+2. 不用改别处。镜头入口、画面保存、工具说明、出借和清理都只看 `directVision`。bridge 暂时没有 `sendImage` 也不会出错：画面照常保存给工具，只是模型自己看不到。
+
+以上适用于自己调用函数工具的模型（`tools:'function'`）。委派型模型（`tools:'delegation'`，例如 GPT Live）由 `gpt-live-router.mjs` 选工具，目前还不会传 `camera` 或 `use_camera_frame`。到时要在路由说明里补一条，不需要改别处。
+
+单测「a model that only declares directVision…」用 Grok 的传输、只在能力表声明 `directVision`，验证出图和后台都能拿到画面。
+
+## 改动位置
+
+- `lab/realtime-direct-tools/live-frame.mjs`：画面存储、能力判断、命令替换、模型说明。
+- `session.mjs`：`sendImage` 保存、挂断清理与撤销、工具描述、出图和后台取用。另有 `traitsFor` 参数，供测试换能力表，默认就是 `modelTraits`。
+- `tools.mjs`：`withCameraFrame`，`validateTool` 认 `use_camera_frame`。
+- `server.mjs`：hosted 时登记出借函数，复用 `lentPictures` 与 `/board-shared/` 路由。
+- iOS / Swift、H5、Gateway、平台：不改。
+
+## 平台改动
+
+这版不需要平台 PR，后台用既有的 `voice.product.task.start` 文本 context 收到画面地址。
+
+后台 Agent 的模型如果不会下载链接看图，再在 `v-openclaw-platform` 单独开 PR：给 `voice.product.task.start` / `control` 增加有界的图片附件（JPEG、≤1 MiB、一张），由 Gateway 作为该 run 的图片输入。Voice 这边届时把出借地址换成附件，权限判断不变。Candidate 后台看图通过就不需要这个 PR。
+
+## Candidate 验收
+
+用私人 SeedRealtime Candidate（`VOICE_SEED_REALTIME=1`、`VOICE_MEDIA_CLI=1`、画板开启、hosted HTTPS）。手机用已装 build 53 的 App 或网页，均无需更新。以下需真人或合成录音，Tianyi 授权后执行，不自动拨号。
+
+| # | 入口 / 操作 | 说的话 | 预期 |
+| --- | --- | --- | --- |
+| 1 | owner，打开相机对准一个玩偶或卡牌 | 「把我现在看到的东西和你的形象做成一张图」 | V 先回应一句；`create_visual` 的 images 含 `camera` 和 `v`；审计有 `call.live-frame use=create`；画板出现新图，同时有该物件和 V |
+| 2 | owner，相机关掉超过 3 分钟（或新拨号不开相机） | 同上 | V 说镜头没有画面、请打开相机；没有媒体提交、不扣费 |
+| 3 | owner，对准一张宝可梦卡 | 「这只宝可梦是什么」 | 认得出就直接回答，不调后台、不出借画面 |
+| 4 | owner，同一张卡 | 「交给后台查查这只宝可梦的资料和招式」 | `delegate_to_v` 带 `use_camera_frame=true`；审计 `use=delegate`；后台结果符合画面里的宝可梦 |
+| 5 | 已确认的飞书群来电，打开相机 | 第 1 句和第 4 句 | 第 1 句不做图（V 说明这里不能做图，或按后台授权交后台）；第 4 句能交后台，任务落在该群会话 |
+| 6 | 访客入口 | — | 模型列表没有 SeedRealtime；直接请求拨号与上传画面都是 403 |
+| 7 | 任一通话挂断后 | — | 审计有 `call.closed`；服务数据目录没有新增图片文件 |
+
+自动测试覆盖：假 directVision 模型、owner 与飞书来电者差异、访客 403、挂断清帧并撤销地址、出借地址只认 JPEG 且撤销后 404。还没验：真实模型是否会在 images 里写 `camera`、后台 Agent 能否看链接里的图、手机上的真实体验。
+
+## 和机器人视觉的关系
+
+StackChan 的 `look` 是按需拍一张交给看图模型描述，照片不保存（`device-vision.mjs`）。它的语音模型没有 `directVision`，所以本版不对它开放。以后要让机器人拍的照片也能交给出图或后台，可以把 `look` 拍到的照片放进同一个 `createLiveFrames`，把判断条件从「模型能看」放宽到「本通话有画面来源」。工具接口（`camera`、`use_camera_frame`）不用变。

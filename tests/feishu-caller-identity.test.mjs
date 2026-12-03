@@ -12,7 +12,7 @@ import {createIosBindings} from '../lib/ios-bindings.mjs';
 const phone=feishuConversationPhone('lab','oc_groupa');
 const group={id:'feishu-group-fixture',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_groupa',accountId:'cli_fixture',kind:'group',callerId:'tianyi',permissionProfile:'personal-tianyi',accessToken:'group-only-token'.repeat(4)};
 const dm={...group,id:'feishu-dm-fixture',kind:'dm',sessionKey:'agent:makaron:feishu:direct:ou_alice',accessToken:'dm-only-token'.repeat(4)};
-async function fixture(t,{file,legacyEntries=[],extra={},models=[{id:'seeduplex',available:true},{id:'grok',available:true}],frames=[]}={}) {
+async function fixture(t,{file,legacyEntries=[],extra={},models=[{id:'seeduplex',available:true},{id:'grok',available:true}],frames=[],lenders=[]}={}) {
  let subject={open_id:'ou_alice',tenant_key:'fixture',name:'Alice Fixture'},reject=false,n=0;
  const calls=[],reservations=[],providerCalls=[];
  const gateway={request:async(method,p)=>{
@@ -26,7 +26,7 @@ async function fixture(t,{file,legacyEntries=[],extra={},models=[{id:'seeduplex'
   return {ok:true};
  }};
  const server=createLiveH5Server({...extra,enableGrok:true,gateway,iosBindingsFile:file,publicOrigin:'https://voice.example',basePath:'/voice',accessToken:'private-fixture-token'.repeat(4),conversationEntries:[group,dm,...legacyEntries],
-  directVoice:{models:()=>models,sendImage:(id,bytes)=>{frames.push({id,bytes});return true;},reserve:async p=>{reservations.push(p);return {voiceSessionId:'fixture-call-'+(++n),relayTicket:'fixture',provider:p.model};},attach:()=>true,close:async()=>{},dispose:async()=>{}},
+  directVoice:{models:()=>models,useFrameLender:fn=>lenders.push(fn),sendImage:(id,bytes)=>{frames.push({id,bytes});return true;},reserve:async p=>{reservations.push(p);return {voiceSessionId:'fixture-call-'+(++n),relayTicket:'fixture',provider:p.model};},attach:()=>true,close:async()=>{},dispose:async()=>{}},
   feishuLogin:{appId:'cli_fixture',appSecret:'fixture-private-secret',accountId:'lab',conversations:true,allowUnidentified:true,admissionReuseMs:0,
    actors:[{openId:'ou_alice',tenantKey:'fixture',callerId:'tianyi',defaultPhoneId:dm.id,phoneIds:[group.id,dm.id,...legacyEntries.map(x=>x.id)]}],
    fetchImpl:async(url,init)=>{
@@ -426,4 +426,32 @@ test('SeedRealtime and its camera are open on Feishu group and DM phones; guests
  assert.equal(guestStatus.unidentified,true);assert.equal(guestStatus.directVision,undefined);
  assert(!(guestStatus.models??[]).some(m=>m.id==='seedrealtime'));
  const refused=await f.send('/voice/api/session?phone='+phone,{body:{model:'seedrealtime'}});assert.equal(refused.status,403);
+});
+
+test('the camera picture a tool is handed is a private, short-lived in-memory address that hang-up revokes',async t=>{
+ const lenders=[],f=await fixture(t,{lenders,models:[{id:'seeduplex',available:true},{id:'seedrealtime',directVision:true,available:true}]});
+ assert.equal(lenders.length,1,'a hosted service lends the call\'s current picture');
+ const jpg=Buffer.from([255,216,255,0,1,2,255,217]);
+ assert.equal(await lenders[0]({bytes:Buffer.from('png'),type:'image/png',voiceSessionId:'call'}),null,'only the camera\'s JPEG frames');
+ const lent=await lenders[0]({bytes:jpg,type:'image/jpeg',voiceSessionId:'call'});
+ assert.match(lent.url,/^https:\/\/voice\.example\/voice\/board-shared\/[a-f0-9]{32}\.jpg$/u);
+ assert(lent.until<=Date.now()+10*60000);
+ const path=new URL(lent.url).pathname;
+ const shown=await f.send(path);assert.equal(shown.status,200);
+ lent.revoke();
+ assert.equal((await f.send(path)).status,404,'gone once the call ends');
+});
+
+test('a guest call cannot send camera frames, whatever the page asks for',async t=>{
+ const frames=[],f=await fixture(t,{frames,models:[{id:'seeduplex',available:true},{id:'seedrealtime',directVision:true,available:true}]});
+ f.setSubject({open_id:'ou_external',tenant_key:'external',name:'External Fixture'});f.setDenied(true);
+ const guest=await f.clientLogin();await f.send(guest.location);
+ assert.equal((await f.send('/voice/api/session?phone='+phone,{body:{model:'seedrealtime',ownerMedia:true,permissionProfile:'personal-tianyi'}})).status,403);
+ const call=await f.send('/voice/api/session?phone='+phone,{body:{model:'seeduplex'}});assert.equal(call.status,200,call.text);
+ const id=call.json().voiceSessionId;
+ const sent=await new Promise((resolve,reject)=>{
+  const req=request({host:'127.0.0.1',port:f.port,path:'/voice/api/reference-image?phone='+phone+'&call='+id+'&attachment=1',method:'POST',headers:{host:'voice.example',origin:'https://voice.example',cookie:[...f.jar].map(([k,v])=>k+'='+v).join('; '),'content-type':'image/jpeg'}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+  req.on('error',reject);req.end(Buffer.from([255,216,255,217]));
+ });
+ assert.equal(sent,403);assert.equal(frames.length,0);
 });

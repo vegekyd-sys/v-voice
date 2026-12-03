@@ -3,6 +3,7 @@ import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
 import {modelTraits,RELAY_MODELS} from '../realtime-direct-tools/capabilities.mjs';
+import {LIVE_FRAME_LEND_MS} from '../realtime-direct-tools/live-frame.mjs';
 import {voiceAccessContext} from '../../lib/access-context.mjs';
 import {createPublicVoiceGateway} from '../../lib/public-voice-gateway.mjs';
 import {createVoiceAgentControl,listenVoiceAgentControl} from '../../lib/voice-agent-control.mjs';
@@ -128,6 +129,17 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     lentPictures.set(token, {bytes: picture.bytes, type: picture.type, until});
     return {url: `${publicOrigin}${basePath}/board-shared/${token}.${kind}`, until};
   };
+  // The call's current camera picture (live-frame.mjs), lent to one tool call under the same private, in-memory
+  // address as a board photograph, for at most ten minutes and never past the call (`revoke` at hang-up).
+  // Only where the service has a public HTTPS origin; nothing is uploaded or written to disk.
+  if (hosted) directVoice?.useFrameLender?.(async ({bytes, type}) => {
+    if (type !== 'image/jpeg' || !bytes?.length) return null;
+    for (const [key, lent] of lentPictures) if (lent.until < Date.now()) lentPictures.delete(key);
+    while (lentPictures.size >= 40) lentPictures.delete(lentPictures.keys().next().value);
+    const token = randomBytes(16).toString('hex'), until = Date.now() + LIVE_FRAME_LEND_MS;
+    lentPictures.set(token, {bytes, type, until});
+    return {url: `${publicOrigin}${basePath}/board-shared/${token}.jpg`, until, revoke: () => lentPictures.delete(token)};
+  });
   if (boardAssets && !hosted && director?.uploadReference) boardAssets.share = async query => {
     const picture = await heldPicture(query);
     return picture?.bytes ? {url:await director.uploadReference(picture.bytes,picture.type),until:Date.now()+LEND_MS} : null;

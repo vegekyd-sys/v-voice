@@ -3303,3 +3303,81 @@ test('App media: every relay model gets Opus and uplink shedding unless the serv
  const lag=opus.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).find(e=>e.op==='uplink.lag');
  assert.equal(lag.behind,true);assert(lag.lagMs>=2000);
 });
+
+// The call's current picture (live-frame.mjs): a server-side lender stands in for the hosted private address.
+const fakeFrameLender=lent=>async({bytes,type,voiceSessionId})=>{
+  const item={url:`https://lent.test/frame-${lent.length+1}.jpg`,until:Date.now()+600000,bytes,type,voiceSessionId,revoked:false};
+  item.revoke=()=>{item.revoked=true;};lent.push(item);return item;
+};
+
+test('a model that only declares directVision hands the camera picture to creation and to V; hang-up clears it',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs');
+  const commands=[],lent=[];
+  // Grok's transport, with directVision declared in the traits table and nowhere else.
+  const f=await fixture(undefined,'grok',{ownerMedia:true,lendFrame:fakeFrameLender(lent),
+    traitsFor:model=>model==='grok'?{...modelTraits(model),directVision:true}:modelTraits(model),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const session=f.upstream.sent.find(e=>e.type==='session.update').session;
+  assert.match(session.instructions,/镜头画面可以交给工具[^]*images 写 camera[^]*use_camera_frame=true/u);
+  assert.match(session.tools.find(tool=>tool.name==='create_visual').parameters.properties.images.description,/camera/u);
+  assert.equal(session.tools.find(tool=>tool.name==='delegate_to_v').parameters.properties.use_camera_frame.type,'boolean');
+  const id=f.reservation.voiceSessionId,delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  // Nothing from the camera yet: nothing is made (or paid for) from words instead.
+  f.call('create_visual',{kind:'image',prompt:'我和你站在一起',images:['camera','v']},'too-early');
+  assert(await until(()=>delivered('too-early')));
+  assert.match(JSON.stringify(delivered('too-early').result),/镜头现在没有画面/u);
+  assert.equal(commands.length,0);assert.equal(lent.length,0);
+  const jpeg=Buffer.from([255,216,255,1,2,3,255,217]);
+  f.service.sendImage(id,jpeg,{still:true});
+  assert.equal(f.service.hasLiveFrame(id),true);
+  f.call('create_visual',{kind:'image',prompt:'我和你站在一起',images:['camera','v']},'together');
+  assert(await until(()=>commands.length===1));
+  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'v'/u);
+  assert.deepEqual(lent[0].bytes,jpeg);assert.equal(lent[0].voiceSessionId,id);
+  f.call('delegate_to_v',{question:'查一下画面里这只宝可梦是什么',use_camera_frame:true},'which');
+  assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-2.jpg'))));
+  assert(!JSON.stringify(f.audit).includes(jpeg.toString('base64')),'the picture itself is never logged');
+  assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='create')&&f.audit.some(e=>e.type==='call.live-frame'&&e.use==='delegate'));
+  await f.service.close(id);
+  assert.equal(f.service.hasLiveFrame(id),false,'the picture is gone with the call');
+  assert(lent.every(item=>item.revoked),'and so is every address it was lent under');
+  assert.equal(f.service.sendImage(id,jpeg),false);
+});
+
+test('a confirmed Feishu caller hands the camera picture only to its own V task, not to creation',async t=>{
+  const lent=[],sessionKey='agent:makaron:feishu:group:oc_fixture';
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},sessionBound:true,actorScoped:true,toolIdentity:'feishu:ou_fixture',sessionKey,
+    lendFrame:fakeFrameLender(lent),mediaCli:{forCall:async()=>assert.fail('a Feishu caller has no owner media')}});
+  t.after(()=>f.service.dispose());
+  const session=f.upstream.sent.find(e=>e.type==='session.create').session;
+  assert(!session.tools.some(tool=>tool.name==='create_visual'));
+  assert.equal(session.tools.find(tool=>tool.name==='delegate_to_v').parameters.properties.use_camera_frame.type,'boolean');
+  const told=JSON.stringify(f.upstream.sent);
+  assert.match(told,/use_camera_frame=true/u);assert.doesNotMatch(told,/images 写 camera/u);
+  const id=f.reservation.voiceSessionId;
+  assert.equal(f.service.sendImage(id,Buffer.from([255,216,255,217])),true);
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'pokemon',transcript:'查一下画面里这只宝可梦是什么'});
+  f.event({type:'response.function_call_arguments.done',question_id:'pokemon',items:[
+    {call_id:'which',name:'delegate_to_v',arguments:JSON.stringify({question:'识别画面里的宝可梦',use_camera_frame:true})}]});
+  assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-1.jpg'))));
+  assert.equal(f.invocations.find(v=>v.question?.includes('lent.test')).sessionKey,sessionKey,'the task runs as the call\'s own session');
+  assert.equal(lent.length,1);
+  await f.service.close(id);
+  assert.equal(f.service.hasLiveFrame(id),false);assert(lent[0].revoked);
+});
+
+test('guests, and models that do not see the camera, keep no picture and are told nothing about one',async t=>{
+  const lent=[];
+  const guest=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},unidentified:true,lendFrame:fakeFrameLender(lent)});
+  t.after(()=>guest.service.dispose());
+  guest.service.sendImage(guest.reservation.voiceSessionId,Buffer.from([255,216,255,217]),{still:true});
+  assert.equal(guest.service.hasLiveFrame(guest.reservation.voiceSessionId),false);
+  assert.doesNotMatch(JSON.stringify(guest.upstream.sent),/use_camera_frame|镜头画面可以交给工具/u);
+  const duplex=await fixture(undefined,'seeduplex',{ownerMedia:true,lendFrame:fakeFrameLender(lent),
+    mediaCli:{forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'fixture'}]})})}});
+  t.after(()=>duplex.service.dispose());
+  assert.equal(duplex.service.sendImage(duplex.reservation.voiceSessionId,Buffer.from([255,216,255,217])),false);
+  assert.doesNotMatch(JSON.stringify(duplex.upstream.sent),/use_camera_frame|镜头画面可以交给工具/u);
+  assert.equal(lent.length,0);
+});

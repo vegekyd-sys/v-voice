@@ -39,6 +39,9 @@ export const lessonResearch=text=>typeof text!=='string'?null:OWN.test(text)?'me
 const delegateTool=TOOLS.find(t=>t.name==='delegate_to_v');
 export const LOCATION_DELEGATE_TOOL={...delegateTool,description:delegateTool.description+'需要手机当前位置的任务，先调用 get_current_location 成功，再传 use_current_location=true；服务端会附入当前通话的新鲜定位，勿自行编造/抄写坐标。',parameters:object({...delegateTool.parameters.properties,use_current_location:{type:'boolean'}},delegateTool.parameters.required)};
 export const LOCATION_CONTROL_TOOL={...VOICE_TASK_CONTROL_TOOL,description:VOICE_TASK_CONTROL_TOOL.description+'用户要把手机位置补给正在执行的 V 任务时，先 get_current_location 成功，再用 steer/followup 并传 use_current_location=true。服务端附入当前通话的新鲜定位，不重复启动任务。',parameters:object({...VOICE_TASK_CONTROL_TOOL.parameters.properties,use_current_location:{type:'boolean'}},VOICE_TASK_CONTROL_TOOL.parameters.required)};
+// Only calls whose model sees the camera itself and whose caller may hand the picture on (live-frame.mjs).
+const FRAME_TOOLS=['delegate_to_v','openclaw_agent_control'];
+export const withCameraFrame=tool=>FRAME_TOOLS.includes(tool?.name)&&!tool.parameters.properties.use_camera_frame?{...tool,description:tool.description+(tool.name==='delegate_to_v'?'后台需要用户镜头里正看到的东西（识别、查找、拿它做事）时传 use_camera_frame=true；服务端附上最新一帧，勿自行描述画面代替。':'给正在执行的 V 任务补上用户镜头里正看到的东西时，用 steer/followup 并传 use_camera_frame=true；服务端附上最新一帧。'),parameters:object({...tool.parameters.properties,use_camera_frame:{type:'boolean'}},tool.parameters.required)}:tool;
 // Declared only on calls from a speaker whose firmware has a volume control.
 export const SPEAKER_VOLUME_TOOL={type:'function',name:'set_speaker_volume',description:'调节正在通话的这台音箱自身的播放音量，范围0-100。用户说“大声点”“小声点”时传 change=up/down（每次约15），说“音量调到70”时传 volume=70；volume 和 change 只给一个。收到结果后才能说已调好，并说出新的音量；confirmed=false 表示指令已发出但音箱没有回执。不能调手机、电视或其他设备。',parameters:object({volume:{type:'integer',minimum:0,maximum:100},change:{type:'string',enum:['up','down']}})};
 // Declared only on calls from a device with a camera (for example StackChan).
@@ -53,7 +56,8 @@ export function withExecutionLines(tool) {
   }}};
 }
 export function validateTool(name,args){
- const tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
+ let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
+ if(Object.hasOwn(args??{},'use_camera_frame'))tool=withCameraFrame(tool);
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数必须是对象');
  // Realtime models sometimes serialize a whole number as text ("120"). Accept the
  // same number for every model instead of failing the call on its type.

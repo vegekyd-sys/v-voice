@@ -1,0 +1,89 @@
+// The call's current picture: the newest camera frame (or chosen photo) the caller sent to a model that
+// looks at images itself (capabilities.mjs `directVision`). Kept only in memory, only the latest one per call,
+// and dropped when the call ends; never logged, never written to disk. A tool takes it when it is called:
+//   - create_visual / a makaron command names it `camera` (with `v`, V's own look) → the frame is lent
+//     to the generator under a short-lived private address, owner calls only (ownerMedia);
+//   - delegate_to_v / openclaw_agent_control pass use_camera_frame=true → the same address goes into the
+//     task's context; the backend runs with the call's own Gateway identity and tools.
+// Which calls have it follows the model's trait and the caller's identity, never the model's name:
+// a new model that declares `directVision` in MODEL_TRAITS gets all of this. (docs/capabilities/live-frame.md)
+
+/** The name a tool uses for the call's current picture (beside `v`, V's own look). */
+export const LIVE_FRAME_ID = 'camera';
+// Names a model writes for it as often as the id. Exact names only: no reading the caller's words.
+const ALIASES = new Set(['camera', '画面', '镜头', '镜头画面', '当前画面', '实时画面', '眼前', '眼前画面']);
+/** How long the newest frame counts as what the camera shows now. */
+export const LIVE_FRAME_MAX_AGE_MS = 3 * 60_000;
+/** How long a lent frame's address stays valid (and never past the call). */
+export const LIVE_FRAME_LEND_MS = 10 * 60_000;
+const MAX_FRAME_BYTES = 1024 * 1024;
+
+export const isLiveFrameName = name => typeof name === 'string' && ALIASES.has(name.trim().replace(/^@/u, '').toLowerCase());
+
+/** The newest frame of each call, in memory. */
+export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_MS, maxCalls = 64} = {}) {
+  const frames = new Map();
+  return {
+    /** Keep `bytes` as the call's current picture (a JPEG, as the camera endpoint takes it). */
+    put(id, bytes, {still = false} = {}) {
+      if (typeof id !== 'string' || !id || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MAX_FRAME_BYTES) return false;
+      frames.delete(id);
+      while (frames.size >= maxCalls) frames.delete(frames.keys().next().value);
+      frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still)});
+      return true;
+    },
+    /** The call's current picture, or null when there is none or it is too old to be "now". */
+    latest(id) {
+      const frame = frames.get(id);
+      if (!frame) return null;
+      const ageMs = now() - frame.at;
+      if (ageMs > maxAgeMs) { frames.delete(id); return null; }
+      return {...frame, ageMs};
+    },
+    has: id => frames.has(id),
+    clear(id) { frames.delete(id); },
+    get size() { return frames.size; },
+  };
+}
+
+/**
+ * What a call may do with its current picture: null when nothing. `traits` is the call's model traits;
+ * identity and tools are the call's own, already decided by the service (no page parameter reaches here).
+ */
+export function liveFrameUse({traits, unidentified = false, publicVoice = false, lend = false, ownerMedia = false, visualTool = false, delegate = false}) {
+  if (traits?.directVision !== true || unidentified || publicVoice || !lend) return null;
+  const use = {create: Boolean(ownerMedia && visualTool), delegate: Boolean(delegate)};
+  return use.create || use.delegate ? use : null;
+}
+
+// A creation command names the frame as `--image camera` / `--ref '画面'`.
+const FRAME_REFERENCE = /(--(?:image|ref)\s+)(?:'([^']*)'|"([^"]*)"|([^\s'"]+))/gu;
+/** Whether a makaron command names the call's current picture. */
+export const namesLiveFrame = command => [...String(command ?? '').matchAll(FRAME_REFERENCE)].some(match => isLiveFrameName(match[2] ?? match[3] ?? match[4]));
+/** The command with each name of the current picture replaced by its lent address. */
+export const withLiveFrameLink = (command, url) => String(command).replace(FRAME_REFERENCE, (whole, lead, single, double, bare) =>
+  isLiveFrameName(single ?? double ?? bare) ? `${lead}'${url}'` : whole);
+
+export const LIVE_FRAME_MISSING = '镜头现在没有画面（相机没开，或最新一帧已超过三分钟）；本次没有提交、未扣费。请用户打开相机对准要用的东西，再说一次。';
+
+/** The line a backend task is given with the frame (the address only: the bytes stay here). */
+export function liveFrameContext({url, ageMs, until, now = Date.now}) {
+  const seconds = Math.max(0, Math.round(ageMs / 1000));
+  const minutes = Math.max(1, Math.round((until - now()) / 60_000));
+  return `\n用户镜头的当前画面（通话中截取的最新一帧，${seconds} 秒前；JPEG 链接 ${minutes} 分钟内有效、通话结束即失效，先下载再用，不要转发或公开）：${url}`;
+}
+
+/** Told to the model, beside what it is told about seeing the camera, when its call may hand the picture on. */
+export function liveFramePolicy(use) {
+  if (!use) return '';
+  return [
+    '镜头画面可以交给工具，服务会在调用时截取最新一帧，你不用描述画面来代替它。',
+    use.create ? '用眼前的东西出图、改图、做视频，或把它和你自己的形象做成一张图（“把我看到的和你做成一张图”）时，create_visual 的 images 写 camera（要你的形象再加 v）。' : '',
+    use.delegate ? '要后台识别、查找或处理眼前的东西，而你看图答不了时，delegate_to_v 传 use_camera_frame=true；给正在进行的后台任务补上画面时，openclaw_agent_control 的 steer/followup 传 use_camera_frame=true。只看图就能回答的直接回答。' : '',
+    '工具说镜头没有画面时，请用户打开相机对准再说一次，不要编造画面。',
+  ].filter(Boolean).join('');
+}
+
+/** create_visual with `camera` among the pictures it may name. */
+export const withLiveFrameImages = tool => ({...tool, parameters: {...tool.parameters, properties: {...tool.parameters.properties,
+  images: {...tool.parameters.properties.images, description: `${tool.parameters.properties.images.description} 用户镜头里正看到的东西写 ${LIVE_FRAME_ID}。`}}}});
