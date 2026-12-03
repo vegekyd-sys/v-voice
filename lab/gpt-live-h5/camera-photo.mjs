@@ -61,7 +61,7 @@ export const FRAME_SIZES = Object.freeze({live: LIVE, detail: DETAIL, detailMid:
 const MIN_CAMERA_KBPS = 64;
 const FIRST_UPLOAD_MS = 300;
 const NARROW_FRAME_BYTES = MIN_CAMERA_KBPS * FIRST_UPLOAD_MS / 8;
-const SLOW_ROUTE_FRAME_BYTES = 2000;
+const SLOW_ROUTE_FRAME_BYTES = 1800;
 const COMPACT_LIVE = Object.freeze({edge:256,qualities:[0.55,0.42],maxBytes:NARROW_FRAME_BYTES,shrink:true});
 const CAMERA_LOOK_MS = 300;
 const STATIC_LIVE_REFRESH_MS = 8000;
@@ -244,7 +244,10 @@ export function createPacedFramePlanner({now = () => performance.now()} = {}) {
       } else clean=0;
       // Keep the capture clock near 1 fps on a slow but healthy connection.
       // The small request already reserved room for audio; don't multiply its RTT.
-      const rest=Math.max(180,(slow ? 1500 : 950)-tookMs);
+      // At the narrow rate, keep two JPEG bursts out of the same one-second
+      // interval even when both individual requests returned quickly.
+      const interval=slow ? 1500 : narrow ? 1200 : 950;
+      const rest=Math.max(180,interval-tookMs);
       nextAt=now()+rest;
       return rest;
     },

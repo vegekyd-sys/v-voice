@@ -24,8 +24,8 @@ test('the first JPEG fits the narrow uplink and repeated fast uploads alone can 
   const plan=createPacedFramePlanner();
   assert.equal(plan.liveSize.maxBytes,2400);
   for(let i=0;i<4;i++){
-    assert.equal(plan.done({kind:'live',bytes:2300,tookMs:280}),670);
-    assert.equal(plan.liveSize.maxBytes,2000);
+    assert.equal(plan.done({kind:'live',bytes:2300,tookMs:280}),920);
+    assert.equal(plan.liveSize.maxBytes,1800);
   }
   plan.done({kind:'live',bytes:2350,tookMs:100});
   assert.equal(plan.liveSize.maxBytes,2400);
@@ -34,9 +34,9 @@ test('the first JPEG fits the narrow uplink and repeated fast uploads alone can 
   plan.done({kind:'live',bytes:4000,accepted:false,tookMs:30});
   assert.equal(plan.liveSize.maxBytes,2400);
   assert.equal(plan.done({kind:'live',bytes:2300,tookMs:352}),1148);
-  assert.equal(plan.liveSize.maxBytes,2000);
+  assert.equal(plan.liveSize.maxBytes,1800);
   for(let i=0;i<3;i++)assert.equal(plan.done({kind:'live',bytes:2300,tookMs:260}),1240);
-  assert.equal(plan.done({kind:'live',bytes:2300,tookMs:260}),690);
+  assert.equal(plan.done({kind:'live',bytes:2300,tookMs:260}),940);
 });
 
 test('a small changed area is sent promptly, uniform light and an unchanged pose wait', () => {

@@ -14,7 +14,7 @@ out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 
 def compact_variants(stem, im, item):
-    for maximum in (2000, 2400, 4800, 9600, 19200, 38400, 76800, 81920):
+    for maximum in (1800, 2000, 2400, 4800, 9600, 19200, 38400, 76800, 81920):
         edge = min(640,round(256*(max(2400,maximum)/2400)**.5))
         while edge >= 64:
             for quality in (55, 42):
