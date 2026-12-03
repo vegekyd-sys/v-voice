@@ -16,7 +16,7 @@ test('observation waits for stability, limits inference, ignores the same scene 
   let time=0,timer=null,looks=0;
   const spoken=[];
   const watcher=createCameraWatcher({now:()=>time,schedule:(run,ms)=>{timer={run,at:time+ms};return timer;},cancel:id=>{if(id===timer)timer=null;},
-    observer:{look:async()=>({value:{key:String(++looks),say:'synthetic observation'},receipt:{}}),continues:async()=>({value:{continue:false},receipt:{}})},
+    observer:{look:async()=>({value:{key:String(++looks),say:'synthetic observation'},receipt:{}}),intent:async()=>({value:{action:'stop'},receipt:{}})},
     speak:text=>spoken.push(text),canSpeak:()=>true,audit:()=>{}});
   watcher.frame(picture(1),{sequence:1});
   assert.equal(timer,null);

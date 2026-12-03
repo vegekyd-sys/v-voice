@@ -1,4 +1,4 @@
-import {CAMERA_OBSERVATION_TOOL,createCameraWatcher} from './camera-observation.mjs';
+import {createCameraWatcher} from './camera-observation.mjs';
 import {mirrorCameraJpeg} from './camera-mirror.mjs';
 import {createCallerVoice} from './caller-voice.mjs';
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
@@ -1074,18 +1074,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit:event=>audit({...event,voiceSessionId:s.id})});
     const onToolCall=async call=>{
       if(!current(s))return;
-      if(call.name===CAMERA_OBSERVATION_TOOL.name){
-        const watcher=s.cameraWatcher;
-        let active=false;
-        if(call.args?.action==='stop'){watcher?.stop();s.bridge.discardCameraObservation?.();}
-        if(call.args?.action==='start'&&s.cameraProactive&&watcher){
-          s.cameraManaged=traitsOf(s).cameraObservation==='always'||s.cameraSlow===true;
-          if(s.cameraManaged){active=watcher.arm(call.args.task,call.args.language,s.cameraLatest?.jpeg);}
-        }
-        audit({type:'call.camera-observation',voiceSessionId:s.id,phase:active?'armed':'idle'});
-        s.bridge.submitToolResult(call.callId,{active});
-        return;
-      }
       // Asked to explain, the voice model sometimes hands the question to the
       // backend (a minute's wait, no picture). The caller's words decide.
       // The caller's words decide. Sometimes the model searches, asks its memory, hands the
@@ -1331,7 +1319,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='process')?SHORT_CALL_EXEC_ROUTE:'')+MEDIA_CLI_START_NOTICE});
     }
     s.visualTool=s.mediaCliAvailable&&traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process');
-    if(s.cameraWatcher)voiceTools.push(CAMERA_OBSERVATION_TOOL);
     if(s.visualTool)voiceTools.push(traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL);
     // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
@@ -1363,7 +1350,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           emit(s,{type:'input.caption',text:echo?'':text});
       },
       onInputSpeech:(active,detail)=>{
-        if(active)s.cameraWatcher?.speech();
+        if(active&&Date.now()-(s.cameraVoiceAt??0)<1200)s.cameraWatcher?.speech();
         else if(detail?.recognized!==true)s.cameraWatcher?.release();
         floorSpeech(s,active,detail);
         yieldSpeech(s,active,detail);
@@ -1392,7 +1379,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
-        if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user();}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){void s.cameraWatcher?.utterance(text);s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
+        if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user();}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){if(s.cameraManaged&&(metadata.typed||Date.now()-(s.cameraVoiceAt??0)<2600))void s.cameraWatcher?.utterance(text,()=>s.cameraLatest?.jpeg);s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
         // Speech from the caller while the call is being hung up is a change of mind, unless the voice path
         // can tell that it is only their own goodbye (a judgement it makes, never a list of words).
         if(role==='user'&&final&&s.ending){
@@ -1515,6 +1502,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if (s.greetingQuiet && s.lastMicAt >= s.greetingQuiet.until) s.greetingQuiet = null;
       if (s.greetingQuiet) { muteInput(pcm.length); return; }
       const level=s.playing&&judgedPlayback(s)?pcmRms(pcm):null;
+      if(s.cameraWatcher&&(level??pcmRms(pcm))>=PLAYBACK_GATE_RMS)s.cameraVoiceAt=s.lastMicAt;
       s.callerVoice?.push(pcm,stillPlaying(s)?.responseId);
       if(level!=null){
         // The same microphone signal used by the playback gate starts the
@@ -1737,10 +1725,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(s.frameUse)frames.put(s.id,jpeg,{still,sharp:kind==='detail',mirrored:options?.mirrored===true});
       if(frame&&s.cameraWatcher){
         const bitrate=jpeg.length*8/Math.max(1,now-receivedAt);
-        if(jpeg.length>=1250)s.cameraSlow=bitrate<90||s.cameraSlow===true&&bitrate<110;
+        const sampleBytes=options?.uploadBytes??jpeg.length;
+        if(sampleBytes>=1250)s.cameraSlow=bitrate<90||s.cameraSlow===true&&bitrate<110;
         s.cameraLatest={jpeg,frame,at:now};
         if(s.cameraWatcher.active&&!micLate)s.cameraWatcher.frame(jpeg,frame);
-        if(s.cameraWatcher.active&&!s.userSpeaking)return true;
+        if(s.cameraWatcher.active&&!s.userSpeaking||s.cameraHoldFrames&&kind==='live'&&now-(s.cameraVoiceAt??0)>=600){
+          s.bridge?.holdFrame?.(jpeg,{frame});
+          return true;
+        }
       }
       // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
       if(kind==='detail'&&traitsOf(s).sharpFrames!==true)return true;
@@ -1758,7 +1750,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
      */
     async setProactive(id,on){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
-      if(!on){s.cameraWatcher?.stop();s.cameraLatest=null;s.bridge.discardCameraObservation?.();}
+      if(!on){s.cameraHoldFrames=s.cameraManaged===true;s.cameraWatcher?.stop();s.cameraLatest=null;}
       const managed=Boolean(s.cameraWatcher)&&(traitsOf(s).cameraObservation==='always'||s.cameraSlow===true);
       let next=on===true;
       if(!managed||s.cameraNative===true){
