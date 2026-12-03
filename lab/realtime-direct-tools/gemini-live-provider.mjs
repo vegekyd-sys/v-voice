@@ -16,6 +16,7 @@ const IMAGE_QUEUE_BYTES = 64 * 1024;
 const MIC_QUEUE_BYTES = 128 * 1024;
 const SWITCH_WAIT_MS = 8000;
 const LIVE_INSTRUCTIONS = [
+  '来电者中断后如果要继续，沿用被中断的主题与进度，直接从自然的断点继续讲。',
   '没有明确的来电者语言时默认说普通话，中文文字用简体中文。每轮跟随来电者当前使用的语言，换语言就自然切换。英语、法语和其他语言都用地道的发音和表达。',
   '工具调用的垫话与回执后的回答都用当前对话语言，工具说明、结果或主机播报的文字语言不改变对话语言。',
   '查询很快就能返回时，直接调用并回答。如果确实需要垫话，每个用户请求最多说一句、只说一次，后续工具调用和等待期间不要重说。',
@@ -108,8 +109,8 @@ export class GeminiLiveBridge {
         : this.instructions),
       ...(declarations.length ? {tools:[{functionDeclarations:declarations}]} : {}),
       realtimeInputConfig:{
-        activityHandling:this.request.judgedBargeIn?'NO_INTERRUPTION':'START_OF_ACTIVITY_INTERRUPTS',
-        automaticActivityDetection:{
+        activityHandling:this.request.judgedBargeIn&&!this.request.manualVoiceActivity?'NO_INTERRUPTION':'START_OF_ACTIVITY_INTERRUPTS',
+        automaticActivityDetection:this.request.manualVoiceActivity?{disabled:true}:{
           startOfSpeechSensitivity:'START_SENSITIVITY_LOW',
           prefixPaddingMs:80,
           silenceDurationMs:350,
@@ -188,7 +189,7 @@ export class GeminiLiveBridge {
   }
 
   canSwitchProactive() {
-    return !this.input && !this.response && !this.clientPlaying && !this.calls.size && !this.backgroundTools.size && !this.nextNotice;
+    return !this.voiceActivity && !this.input && !this.response && !this.clientPlaying && !this.calls.size && !this.backgroundTools.size && !this.nextNotice;
   }
 
   setProactive(on) {
@@ -221,8 +222,21 @@ export class GeminiLiveBridge {
     return true;
   }
 
+  startVoiceActivity() {
+    if(!this.request.manualVoiceActivity||!this.ready||this.voiceActivity)return false;
+    this.voiceActivity=this.send({realtimeInput:{activityStart:{}}});
+    if(this.voiceActivity)this.request.onDiagnostic?.({stage:'voice-activity-start'});
+    return this.voiceActivity;
+  }
+
+  endVoiceActivity() {
+    if(!this.voiceActivity)return;
+    this.voiceActivity=false;
+    if(this.send({realtimeInput:{activityEnd:{}}}))this.request.onDiagnostic?.({stage:'voice-activity-end'});
+  }
+
   sendAudio(pcm) {
-    if (!this.ready || !this.socket || this.socket.bufferedAmount >= MIC_QUEUE_BYTES) return;
+    if (!this.ready || !this.socket || this.request.manualVoiceActivity&&!this.voiceActivity || this.socket.bufferedAmount >= MIC_QUEUE_BYTES) return;
     this.send({realtimeInput:{audio:blob(`audio/pcm;rate=${this.inputRate}`,pcm)}});
   }
 
@@ -233,11 +247,12 @@ export class GeminiLiveBridge {
   }
 
   triggerGreeting(text) {
-    if (this.resumed) {
-      this.sendUserMessage('电话刚重新接通。若刚才有话没说完，从自然的断点接下去；若已经说完，只简短说一声接上了。');
-    } else if (this.resume?.assistant) {
-      this.sendUserMessage(`电话刚重新接通。你上一句是：${JSON.stringify(this.resume.assistant)}。如果没有说完，从自然的断点继续。`);
-    } else this.sendUserMessage(text);
+    if(this.resume?.unfinished&&this.resume.checkpoint){
+      this.sendUserMessage('电话已重新连上，来电者刚才正在听你讲。直接从已播放的位置继续原讲解。这是断线前的对话和播放进度：\n'+JSON.stringify(this.resume.checkpoint));
+      this.request.onDiagnostic?.({stage:'resume-continuation'});
+    }else if(this.resumed||this.resume?.assistant){
+      this.sendUserMessage('电话已重新连上，沿用这通电话的语境。');
+    }else this.sendUserMessage(text);
   }
 
   speakProgress(text, {source = 'V-backend-summary', script = false} = {}) {
@@ -338,7 +353,7 @@ export class GeminiLiveBridge {
     // Supply the accepted utterance to the upstream turn. An empty content
     // update can leave the prior generation running in NO_INTERRUPTION mode.
     const text=heard?.trim();
-    if (this.response?.id===responseId&&text) {
+    if (!this.request.manualVoiceActivity&&this.response?.id===responseId&&text) {
       this.send({clientContent:{turns:[{role:'user',parts:[{text}]}],turnComplete:false}});
     }
   }
@@ -408,6 +423,7 @@ export class GeminiLiveBridge {
     if (content.interrupted) {
       this.clearResponse('barge-in');
       this.interrupted = true;
+      this.request.onDiagnostic?.({stage:'voice-activity-interrupted'});
     }
     const {text:output,languageCode} = content.outputTranscription ?? {};
     const audio = (content.modelTurn?.parts ?? []).filter(part => !part.thought && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data);
@@ -469,10 +485,14 @@ export class GeminiLiveBridge {
     this.send({toolResponse:{functionResponses:[{id,name,response}]}});
   }
 
-  lastWords() {
+  lastWords({position,lastCallerTurn}={}) {
     const parts = this.response?.caption;
-    const partial = parts ? this.simplifyCaption(parts.text + parts.pending.slice(0,parts.emitted),parts.language).slice(-800) : '';
-    return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:partial || this.assistant || this.resume?.assistant,proactive:this.proactive,history:this.history.slice()};
+    const partial = parts ? this.simplifyCaption(parts.text + parts.pending,parts.language).slice(-800) : '';
+    const assistant=partial||this.assistant||this.resume?.assistant;
+    const unfinished=Boolean(this.response&&!this.interrupted&&this.response.id!==this.clearedResponseId||position?.remainingMs>0);
+    const history=this.history.slice();
+    return {voice:this.voice,handle:this.handle??this.resume?.handle,assistant,proactive:this.proactive,history,unfinished,
+      ...(unfinished?{checkpoint:{history,lastCallerTurn,assistant,playedMs:position?.playedMs,totalMs:position?.totalMs}}:{})};
   }
 
   close() {

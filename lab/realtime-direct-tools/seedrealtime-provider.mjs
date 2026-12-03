@@ -101,7 +101,7 @@ export class SeedRealtimeBridge {
     this.resume = request.resume;
     if (this.resume?.history?.length || this.resume?.assistant) {
       this.carried = '这是同一通电话断线前的近期对话。接通后从已有进度继续，保留来电者交代的细节。\n' +
-        JSON.stringify({history:this.resume.history,unfinishedAssistant:this.resume.assistant});
+        JSON.stringify({history:this.resume.history,lastCallerTurn:this.resume.lastCallerTurn,unfinishedAssistant:this.resume.assistant});
     }
     this.createWebSocket = createWebSocket;
     this.apiKey = apiKey;
@@ -970,11 +970,11 @@ export class SeedRealtimeBridge {
     }
   }
   sendUserMessage(text) { this.send({type:'conversation.item.create',items:[{id:randomUUID(),type:'message',role:'user',content:[{type:'input_text',text}]}]}); }
-  lastWords({position}={}) {
+  lastWords({position,lastCallerTurn}={}) {
     const {spoken}=this;
     const host=spoken?.host;
     const playedChars=position && position.responseId===spoken?.id ? position.playedMs / SPOKEN_MS_PER_CHAR : null;
-    return {dialogId:this.dialogId,history:this.callLog.slice(-12),assistant:spoken?.text?.slice(-800),
+    return {dialogId:this.dialogId,history:this.callLog.slice(-12),lastCallerTurn,assistant:spoken?.text?.slice(-800),
       unfinished:Boolean(spoken&&!spoken.generated || position?.remainingMs>0),
       remaining:host ? (playedChars===null ? this.hostRemainder(host,{heard:true}) : fromSentence(host.text,playedChars)) : ''};
   }

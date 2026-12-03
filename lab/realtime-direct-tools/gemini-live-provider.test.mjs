@@ -243,9 +243,39 @@ test('Gemini redial passes a server-held handle only for the same voice',async (
   const sameVoice = await fixture({}, {resume});
   assert.deepEqual(sameVoice.ws.sent[0].setup.sessionResumption,{handle:'fixture-handle'});
   sameVoice.bridge.triggerGreeting('编造的拨号招呼');
-  assert.match(sameVoice.ws.sent.at(-1).realtimeInput.text,/重新接通/u);
+  assert.match(sameVoice.ws.sent.at(-1).realtimeInput.text,/重新连上/u);
   sameVoice.bridge.close();
   const anotherVoice = await fixture({}, {resume,voice:'Sulafat'});
   assert.deepEqual(anotherVoice.ws.sent[0].setup.sessionResumption,{});
   anotherVoice.bridge.close();
+});
+
+test('Gemini manually brackets an admitted voice activity to interrupt natively',async()=>{
+ const f=await fixture({judgedBargeIn:true,manualVoiceActivity:true});
+ const {ws,bridge}=f;
+ assert.deepEqual(ws.sent[0].setup.realtimeInputConfig.automaticActivityDetection,{disabled:true});
+ assert.equal(ws.sent[0].setup.realtimeInputConfig.activityHandling,'START_OF_ACTIVITY_INTERRUPTS');
+ bridge.sendAudio(Buffer.alloc(960));
+ assert.equal(ws.sent.length,1);
+ assert(bridge.startVoiceActivity());
+ bridge.sendAudio(Buffer.alloc(960));
+ bridge.endVoiceActivity();
+ bridge.sendAudio(Buffer.alloc(960));
+ assert.deepEqual(ws.sent.slice(1).map(m=>Object.keys(m.realtimeInput)[0]),['activityStart','audio','activityEnd']);
+ bridge.close();
+});
+
+test('Gemini redial carries the playback checkpoint even when the server accepts its resume handle',async()=>{
+ const first=await fixture();
+ first.ws.receive({sessionResumptionUpdate:{resumable:true,newHandle:'fixture-handle'}});
+ first.ws.receive({serverContent:{outputTranscription:{text:'先说明发条如何储存能量。还没讲到齿轮。'}}});
+ const resume=first.bridge.lastWords({position:{playedMs:400,totalMs:1700,remainingMs:1300},lastCallerTurn:'说说机械表'});
+ first.bridge.close();
+ const next=await fixture({}, {resume});
+ next.bridge.triggerGreeting('编造的拨号招呼');
+ const message=next.ws.sent.at(-1).realtimeInput.text;
+ assert.match(message,/发条如何储存能量/u);
+ assert.match(message,/"playedMs":400/u);
+ assert.match(message,/说说机械表/u);
+ next.bridge.close();
 });

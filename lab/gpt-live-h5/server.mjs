@@ -1585,7 +1585,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const preview = process.env.GPT_LIVE_H5_PREVIEW === "1";
   const port = Number(process.env.GPT_LIVE_H5_PORT ?? process.env.RTC_H5_PORT ?? 26244);
-  let gateway, bridge, transcriptLog, avatarLog, productionSpeaker, releaseControl, agentControl, agentSocket, historyDirectories = {};
+  let gateway, bridge, transcriptLog, avatarLog, productionSpeaker, callerEmbedding, startCallerEmbedding, releaseControl, agentControl, agentSocket, historyDirectories = {};
   if (!preview) {
     const configPath = process.env.OPENCLAW_CONFIG_PATH;
     if (!configPath) throw new Error("OPENCLAW_CONFIG_PATH is required");
@@ -1610,8 +1610,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     avatarLog=createAvatarTelemetryLog({directory:process.env.RTC_H5_AVATAR_LOG_DIR??join(process.env.OPENCLAW_STATE_DIR??dirname(configPath),'state','voice-avatar-events'),
       onError:({code})=>console.warn(JSON.stringify({type:'voice.avatar-write-error',code})),
     });
-    productionSpeaker=await (await import('../speaker-native/production.mjs')).createProductionSpeaker({audit:transcriptLog.audit});
+    const speakerModule=await import('../speaker-native/production.mjs');
+    productionSpeaker=await speakerModule.createProductionSpeaker({audit:transcriptLog.audit});
     const speakerRouting=productionSpeaker?.service;
+    const callerVoiceThreshold=Number(process.env.VOICE_CALLER_VOICE_THRESHOLD);
+    const callerVoice=callerVoiceThreshold>0&&callerVoiceThreshold<=1?{
+      threshold:callerVoiceThreshold,
+      available:()=>Boolean(callerEmbedding&&!callerEmbedding.closed),
+      embed:pcm=>callerEmbedding.compute(pcm),
+    }:null;
+    if(callerVoice)startCallerEmbedding=async()=>{
+      try{callerEmbedding=productionSpeaker?.embedding??await speakerModule.createVerifiedEmbedding();}
+      catch{console.warn(JSON.stringify({type:'voice.caller-embedding-unavailable'}));}
+    };
     const lark=createVoiceLarkReader({environment:process.env});
     const feishuLoginConfig=process.env.VOICE_FEISHU_LOGIN_FILE?await readFeishuPhoneLoginFile(process.env.VOICE_FEISHU_LOGIN_FILE):undefined;
     const personalLark=await personalLarkReader(lark,feishuLoginConfig);
@@ -1667,7 +1678,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Whether speech over a lesson still playing is said to V: the Decisions API (floor-judge.mjs),
     // with the board's text model as the fallback. VOICE_FLOOR_JUDGE=0 leaves it to the voice model.
     const floorJudge=process.env.VOICE_FLOOR_JUDGE==='0'?null:(floorJudgeFromEnv(process.env)??(()=>{const completion=boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'8'});return completion?createFloorJudge({complete:completion}):null;})());
-    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,
+    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,callerVoice,
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
@@ -1757,6 +1768,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if(Number(process.env.VOICE_RELEASE_BOOT_HOLD_UNTIL)>Date.now()) bridge.releaseGate.hold();
   if(process.env.VOICE_RELEASE_SOCKET) releaseControl = await listenReleaseControl({socketPath:process.env.VOICE_RELEASE_SOCKET,bridge,
     release:await readRelease(new URL('../../',import.meta.url))});
-  bridge.server.listen(port, "127.0.0.1", () => console.log(JSON.stringify({ ready: true, host: "127.0.0.1", port, preview })));
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => void bridge.dispose({drain:true}).finally(async () => { await agentSocket?.close();await agentControl?.close();await releaseControl?.close(); await transcriptLog?.close(); await avatarLog?.close(); productionSpeaker?.close(); gateway?.stop(); process.exit(0); }));
+  bridge.server.listen(port, "127.0.0.1", () => {
+    console.log(JSON.stringify({ ready: true, host: "127.0.0.1", port, preview }));
+    void startCallerEmbedding?.();
+  });
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => void bridge.dispose({drain:true}).finally(async () => { await agentSocket?.close();await agentControl?.close();await releaseControl?.close(); await transcriptLog?.close(); await avatarLog?.close(); if(callerEmbedding!==productionSpeaker?.embedding)callerEmbedding?.close(); productionSpeaker?.close(); gateway?.stop(); process.exit(0); }));
 }

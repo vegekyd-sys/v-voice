@@ -94,7 +94,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','frame-yield','proactive-switch','proactive-switched','proactivity-switch-failed','session-resumed','seed-dialog-resumed','seed-dialog-unconfirmed','seed-resume-cue','resume-rejected','go-away'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','frame-yield','proactive-switch','proactive-switched','proactivity-switch-failed','session-resumed','voice-activity-start','voice-activity-end','voice-activity-interrupted','resume-continuation','seed-dialog-resumed','seed-dialog-unconfirmed','seed-resume-cue','resume-rejected','go-away'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -191,6 +191,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
+    if(event.type==='floor.voice'){
+      if(!['reference','probe'].includes(event.phase))return false;
+      const timing={};
+      for(const key of ['sequence','windowMs','references','inferenceMs','elapsedMs','score','relativeDb'])
+        if(Number.isFinite(event[key]))timing[key]=Math.round(event[key]*10000)/10000;
+      return enqueue({...owner,type:event.type,phase:event.phase,...timing,...(typeof event.matched==='boolean'?{matched:event.matched}:{})});
+    }
     if(event.type==='floor.duck'){
       if(!['uplink','provider'].includes(event.source))return false;
       return enqueue({...owner,type:event.type,source:event.source,

@@ -16,14 +16,20 @@ export async function createProductionSpeaker(options={}){
   try{return await startProductionSpeaker(options);}
   catch(error){audit({type:'speaker.unavailable',voiceSessionId:'speaker',reason:String(error?.message??error).slice(0,200)});return null;}
 }
+export async function createVerifiedEmbedding({env=process.env,read=readFile,worker=createEmbeddingWorker}={}){
+  for(const key of ['VOICE_SPEAKER_PYTHON','VOICE_SPEAKER_MODEL'])if(!env[key])throw Error('Speaker configuration missing: '+key);
+  const digest=createHash('sha256').update(await read(env.VOICE_SPEAKER_MODEL)).digest('hex');
+  if(digest!==SPEAKER_MODEL_SHA256)throw Error('Speaker model checksum mismatch');
+  const embedding=worker({python:env.VOICE_SPEAKER_PYTHON,model:env.VOICE_SPEAKER_MODEL});
+  try{await embedding.ready;return embedding;}
+  catch(error){embedding.close();throw error;}
+}
 async function startProductionSpeaker({env=process.env,audit=()=>{},read=readFile,worker=createEmbeddingWorker,routing=createStreamingSpeakerRoutingService}={}){
   for(const key of ['VOICE_SPEAKER_PYTHON','VOICE_SPEAKER_MODEL','VOLCENGINE_ASR_API_KEY'])if(!env[key])throw Error('Speaker configuration missing: '+key);
   if(!env.VOICE_JEV_API_KEY&&!env.OPENROUTER_API_KEY)throw Error('Speaker decision credential missing');
-  const digest=createHash('sha256').update(await read(env.VOICE_SPEAKER_MODEL)).digest('hex');
-  if(digest!==SPEAKER_MODEL_SHA256)throw Error('Speaker model checksum mismatch');
   const diagnostics=createSpeakerDiagnostics({directory:env.VOICE_SPEAKER_DIAGNOSTICS_DIR});
   const record=event=>{audit(event);diagnostics.audit(event);};
-  const embedding=worker({python:env.VOICE_SPEAKER_PYTHON,model:env.VOICE_SPEAKER_MODEL});
-  try{await embedding.ready;const service=routing({env,embedding,onAudit:record,limits:{durationMs:7200000,inputSeconds:7200,decisionCalls:3000}});return {service,audit:record,close(){service.dispose();embedding.close();}};}
+  const embedding=await createVerifiedEmbedding({env,read,worker});
+  try{const service=routing({env,embedding,onAudit:record,limits:{durationMs:7200000,inputSeconds:7200,decisionCalls:3000}});return {service,embedding,audit:record,close(){service.dispose();embedding.close();}};}
   catch(error){embedding.close();throw error;}
 }

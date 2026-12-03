@@ -121,6 +121,7 @@ const mic = setInterval(()=>{
   if (!ready || paused || !active()) return;
   const frame=Buffer.alloc(960);
   if (audioInput) {
+    if(audioInput.offset===0)audioInput.answer.onsetAt=at('speech.audio-onset',{name:audioInput.answer.name}).at;
     audioInput.buffer.copy(frame,0,audioInput.offset);
     audioInput.offset+=frame.length;
     if(audioInput.offset>=audioInput.buffer.length) {
@@ -327,6 +328,7 @@ try {
     await frame('detail-live'); await sleep(1250); await frame('detail','detail'); await say('detail');
   }
   if(suite==='floor-aside'||suite.startsWith('floor-stop')) {
+    await say('floor-enroll');
     let lastInterrupt;
     for(let attempt=1,trial=1;attempt<=7&&trial<=5;attempt++) {
       const talking=await say('floor-long',{finish:false});

@@ -11,6 +11,7 @@ import tempfile
 target = Path(sys.argv[1])
 target.mkdir(parents=True, exist_ok=True)
 phrases = {
+    'floor-enroll': '你好，今天想聊一点自然现象。请用容易听懂的话回答我。',
     'floor-long': '给我口头聊十几秒。讲讲海水为什么有盐，至少说四个原因，直接说，不用做板书。',
     'floor-stop': '停一下。',
     'floor-quick': '打住。',

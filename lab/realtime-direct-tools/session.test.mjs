@@ -3581,6 +3581,11 @@ test('the native speech-control stream keeps its clock through greeting and play
   t.after(()=>f.service.dispose());
   f.client.emit('message',Buffer.from('{"type":"greeting"}'),false);
   f.client.emit('message',Buffer.alloc(960,1),true);
+  assert.deepEqual(frames,[],'the auxiliary lane stays off until playback audio');
+  f.event({type:'response.created',question_id:'greeting'});
+  f.event({type:'response.output_audio.delta',question_id:'greeting',delta:Buffer.alloc(9600).toString('base64')});
+  assert(await until(()=>f.audit.some(e=>e.type==='audio.delivery'&&e.phase==='first')));
+  f.client.emit('message',Buffer.alloc(960,1),true);
   f.client.emit('message',Buffer.alloc(960),true);
   assert.deepEqual(frames,[Buffer.alloc(960),Buffer.alloc(960)]);
 });

@@ -1,3 +1,4 @@
+import {createCallerVoice} from './caller-voice.mjs';
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {createUplinkLag} from './uplink-lag.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
@@ -138,7 +139,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,callerVoice=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -355,15 +356,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.resumedTail&&!s.readyAnnounced){
       if(!lostTails.has(s.sessionKey)&&Date.now()-s.resumedTail.at<LOST_TAIL_MS)lostTails.set(s.sessionKey,s.resumedTail);
     }else if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
-      const bridge=s.bridge,position=s.playback?.snapshot();
-      lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords({position})});
+      const position=s.playback?.snapshot({chars:Array.from(s.playbackText.text).length});
+      const words=s.bridge.lastWords({position,lastCallerTurn:s.latestUserTurn?.text});
+      lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>words});
       while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
     }
     s.resumedTail=null;
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
-      s.closed=true;frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.audioDelivery?.finish('closed');if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
+      s.closed=true;s.callerVoice?.close();frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.audioDelivery?.finish('closed');if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
       for(const finish of [...s.contentWaiters.values()])finish(false);
       s.delivery?.close();
@@ -490,7 +492,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const floor=s.floor;if(!floor||floor.state==='dropped')return;
     stopSpeech(s,floor.responseId);
     openFloor(s);
-    s.bridge?.floorVerdict?.('cut',floor.responseId,{heard:floor.heard??floor.partial});
+    s.bridge?.floorVerdict?.('cut',floor.responseId,{heard:floor.heard??floor.partial,position:floor.position});
+    s.callerVoice?.admit(floor.voiceTurn);
+    return true;
   };
   const judgeFloor=(s,heard,turnId,{partial=false,responseId,source='provider'}={})=>{
     const managed=judgedPlayback(s);
@@ -1311,6 +1315,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
     const instructionCatalog=entries.map(entry=>(searchAck&&isSearchTool(entry.id)||s.mediaCliAvailable&&entry.id==='exec')?{...entry,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}:entry);
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool});
+    const learnCaller=judgedPlayback(s)&&s.surface==='phone'&&!s.unidentified&&callerVoice?.available();
     const request={providerConfig:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
@@ -1321,6 +1326,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       judgedBargeIn:judgedPlayback(s),
+      ...(learnCaller?{manualVoiceActivity:true}:{}),
       onInputCaption:(text,isFinal)=>{
         const echo=Boolean(text)&&request.isPlaybackEcho(text);
         if(judgedPlayback(s)&&text&&!echo&&!isFinal?.final)judgeFloor(s,text,undefined,{partial:true});
@@ -1333,7 +1339,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(!active||!judgedPlayback(s))emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});
       },
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
-      onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
+      onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{if(!metadata?.source)s.callerVoice?.reply();
+        if(judgedPlayback(s)&&!s.speechControlStarted)void connectSpeechControl();
+        s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
       onTranscript:(role,text,final,source,metadata={})=>{
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
@@ -1345,7 +1353,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(source||!floorHolds(s,metadata.responseId))observe();
         if(role==='assistant'&&!source&&guardReply(s,text,final,metadata.responseId))return;
         if(role==='user'&&s.speakerRouting){s.lastUserAt=Date.now();s.userSpeaking=!final;return;}
-        if(role==='user'&&final&&text.trim()&&!metadata.typed)judgeFloor(s,text,metadata.turnId);
+        if(role==='user'&&final&&text.trim()&&!metadata.typed){
+          s.callerVoice?.transcribed();
+          judgeFloor(s,text,metadata.turnId);
+        }
         const deliver=()=>{
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
@@ -1452,11 +1463,28 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // and recognize its end. Preserve time when the playback gate mutes it.
       if(judgedPlayback(s))s.interruptDetector?.append(silence);
     };
+    const manualActivity=Boolean(learnCaller&&s.bridge.startVoiceActivity);
+    if(learnCaller)s.callerVoice=createCallerVoice({
+      sampleRate:s.inputSampleRate,embed:callerVoice.embed,threshold:callerVoice.threshold,
+      input:manualActivity?{start:()=>s.bridge.startVoiceActivity(),send:pcm=>s.bridge.sendAudio(pcm),end:()=>s.bridge.endVoiceActivity()}:null,
+      onTurn:turn=>{
+        if(!turn.responseId)return;
+        floorSpeech(s,true,{source:'uplink'});
+        if(s.floor?.responseId===turn.responseId)s.floor.voiceTurn=turn;
+      },
+      onMatch:turn=>{
+        if(!current(s)||s.floor?.voiceTurn!==turn||stillPlaying(s)?.responseId!==turn.responseId)return false;
+        if(s.floor.state==='dropped')return false;
+        return cutFloor(s);
+      },
+      onAudit:e=>audit({type:'floor.voice',voiceSessionId:s.id,...e}),
+    });
     const inputAudio = pcm => {
       s.lastMicAt = Date.now();
       if (s.greetingQuiet && s.lastMicAt >= s.greetingQuiet.until) s.greetingQuiet = null;
       if (s.greetingQuiet) { muteInput(pcm.length); return; }
       const level=s.playing&&judgedPlayback(s)?pcmRms(pcm):null;
+      s.callerVoice?.push(pcm,stillPlaying(s)?.responseId);
       if(level!=null){
         // The same microphone signal used by the playback gate starts the
         // reversible duck. Only a model judgement can retire the response.
@@ -1464,7 +1492,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           const voicedBefore=s.floorVoicedMs??0;
           s.floorVoicedMs=voicedBefore+pcm.length/(2*s.inputSampleRate)*1000;
           s.floorVoiceAt=s.lastMicAt;
-          if(voicedBefore<40&&s.floorVoicedMs>=40)floorSpeech(s,true,{source:'uplink'});
+          if(!s.callerVoice&&voicedBefore<40&&s.floorVoicedMs>=40)floorSpeech(s,true,{source:'uplink'});
         }else{
           s.floorVoicedMs=0;
           if(s.floor?.state==='heard'&&s.lastMicAt-(s.floorVoiceAt??s.floor.at)>1200)dropFloor(s);
@@ -1484,7 +1512,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if (s.speakerRouting) {
         if (!speakerRouting.has(s.id)) throw Error('说话人识别已中断，请结束后重拨');
         speakerRouting.audio(s.id, Buffer.from(pcm));
-      } else { s.bridge.sendAudio(pcm); s.interruptDetector?.append(pcm); }
+      } else { if(!manualActivity)s.bridge.sendAudio(pcm); s.interruptDetector?.append(pcm); }
     };
     client.on('message',(data,binary)=>{
       if(!current(s))return;
@@ -1531,7 +1559,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(current(s))connectionStage('model-ready');
     };
     const connectSpeechControl=async()=>{
-      if(judgedPlayback(s)&&nativeInterrupt&&current(s)){
+      if(judgedPlayback(s)&&nativeInterrupt&&current(s)&&!s.speechControlStarted){
+        s.speechControlStarted=true;
         // Race independent and provider transcripts to the same semantic
         // judge. This recognizer does not admit a user turn.
         const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,realtime:true,endWindowMs:150,
@@ -1562,10 +1591,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         connectionStage('speech-control-ready');
       }
     };
-    // Both lanes must be ready before the client can send microphone audio.
-    // Starting them together removes a serial handshake without weakening the
-    // existing speech-control readiness or failure/cleanup requirements.
-    await Promise.all([connectModel(),connectSpeechControl()]);
+    // Legacy duplex still checks both lanes in parallel. Managed playback
+    // starts the auxiliary recognizer with its first output audio, after dial.
+    await Promise.all([connectModel(),judgedPlayback(s)?null:connectSpeechControl()]);
     if(!current(s))return;
     if(current(s)&&s.speakerRouting&&speakerRouting?.has(s.id))await speakerRouting.bind(s.id,{
       greet:()=>s.bridge.triggerGreeting(),
