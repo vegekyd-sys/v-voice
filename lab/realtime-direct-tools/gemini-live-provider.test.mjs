@@ -233,7 +233,7 @@ test('Gemini preserves tool call IDs, suppresses cancelled responses and lets a 
   ws.receive(call('two','delegate_to_v'));
   bridge.beginBackgroundTool('two');
   assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].name,'delegate_to_v');
-  assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].scheduling,undefined);
+  assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].response.scheduling,'SILENT');
   bridge.completeBackgroundTool('two',{result:'编造的后台结果'},{displayedFullResult:true});
   assert.match(ws.sent.at(-1).realtimeInput.text,/编造的后台结果/u);
   assert.match(ws.sent.at(-1).realtimeInput.text,/用来电者当前的语言简短播报/u);
@@ -313,5 +313,18 @@ test('a delegated result keeps the request language when supplied in another lan
   assert.equal(delivery.languageCode,'en-US');
   assert.equal(delivery.result,'先去天文馆。');
   assert(!ws.sent.some(message=>message.clientContent?.turns?.some(turn=>JSON.stringify(turn).includes('完整中文报告'))));
+  bridge.close();
+});
+
+test('Gemini handles background control quietly and speaks a grounded receipt in the caller language',async () => {
+  const {bridge,ws}=await fixture();
+  const caller='Please add a break to the classroom trip.';
+  ws.receive({serverContent:{inputTranscription:{text:caller,languageCode:'en-US',finished:true}}});
+  ws.receive({toolCall:{functionCalls:[{id:'control',name:'openclaw_agent_control',args:{mode:'followup'}}]}});
+  bridge.submitToolResult('control',{active:false,reason:'no_active_run'});
+  assert.equal(ws.sent.at(-2).toolResponse.functionResponses[0].response.scheduling,'SILENT');
+  const context=JSON.parse(ws.sent.at(-1).realtimeInput.text);
+  assert.equal(context.callerUtterance,caller);
+  assert.equal(JSON.parse(context.result).reason,'no_active_run');
   bridge.close();
 });
