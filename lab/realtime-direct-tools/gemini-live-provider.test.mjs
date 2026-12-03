@@ -206,8 +206,9 @@ test('Gemini preserves tool call IDs, suppresses cancelled responses and lets a 
   bridge.beginBackgroundTool('two');
   assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].name,'delegate_to_v');
   assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].scheduling,undefined);
-  bridge.completeBackgroundTool('two',{result:'编造的后台结果'});
+  bridge.completeBackgroundTool('two',{result:'编造的后台结果'},{displayedFullResult:true});
   assert.match(ws.sent.at(-1).realtimeInput.text,/编造的后台结果/u);
+  assert.match(ws.sent.at(-1).realtimeInput.text,/用来电者当前的语言简短播报/u);
   bridge.close();
 });
 
