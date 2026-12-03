@@ -1435,16 +1435,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // until the greeting has played out on the phone, or GREETING_QUIET_MS at most.
     const greet=()=>{if(s.greeted)return;s.greeted=true;if(s.nativeRuntime&&traitsOf(s).selfInterrupts&&!s.resume)s.greetingQuiet={until:Date.now()+GREETING_QUIET_MS,heard:false};if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
     client.removeListener('message',earlyGreeting);
+    const muteInput=bytes=>{
+      const silence=Buffer.alloc(bytes);
+      s.bridge.sendAudio(silence);
+      // The control recognizer needs continuous audio to time an utterance
+      // and recognize its end. Preserve time when the playback gate mutes it.
+      if(judgedPlayback(s))s.interruptDetector?.append(silence);
+    };
     const inputAudio = pcm => {
       s.lastMicAt = Date.now();
       if (s.greetingQuiet && s.lastMicAt >= s.greetingQuiet.until) s.greetingQuiet = null;
-      if (s.greetingQuiet) { s.bridge.sendAudio(Buffer.alloc(pcm.length)); return; }
+      if (s.greetingQuiet) { muteInput(pcm.length); return; }
       // While V's voice plays on the App, what is left after the phone's echo canceller (a rustle, a
       // residue of V) is below a voice: the model hears silence there instead of canceling V for it.
       // (A voice opens the gate for a moment, so the quiet frames inside a word still go through.)
       if (s.nativeRuntime && traitsOf(s).selfInterrupts && (s.playing || Date.now() - (s.playbackStateAt ?? 0) < PLAYBACK_GATE_TAIL_MS)) {
         if (pcmRms(pcm) >= PLAYBACK_GATE_RMS) s.gateOpenUntil = Date.now() + PLAYBACK_GATE_HOLD_MS;
-        else if (Date.now() >= (s.gateOpenUntil ?? 0)) { s.bridge.sendAudio(Buffer.alloc(pcm.length)); return; }
+        else if (Date.now() >= (s.gateOpenUntil ?? 0)) { muteInput(pcm.length); return; }
       }
       if (s.speakerRouting) {
         if (!speakerRouting.has(s.id)) throw Error('说话人识别已中断，请结束后重拨');
@@ -1499,7 +1506,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(judgedPlayback(s)&&nativeInterrupt&&current(s)){
         // Keep the existing explicit stop recognizer independent of provider
         // cancellation and endpoint timing. It never admits a user turn.
-        const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,settleMs:0,
+        const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,settleMs:0,endWindowMs:300,
           isSpeaking:()=>current(s)&&Boolean(stillPlaying(s)),
           getResponseId:()=>current(s)?stillPlaying(s)?.responseId:null,
           onUtterance:({text,final,responseId})=>{

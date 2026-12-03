@@ -16,18 +16,18 @@ export function explicitSpeechStop(text,final=false){
 }
 
 export class NativeInterruptAsr{
-  constructor({apiKey,inputSampleRate=24000,isSpeaking=()=>false,getResponseId,onInterrupt=()=>{},onUtterance,onStatus=()=>{},settleMs=400,createAsr=o=>new VolcAsrStream(o)}){
+  constructor({apiKey,inputSampleRate=24000,isSpeaking=()=>false,getResponseId,onInterrupt=()=>{},onUtterance,onStatus=()=>{},settleMs=400,endWindowMs,createAsr=o=>new VolcAsrStream(o)}){
     if(!apiKey)throw Error('Native interruption ASR credential missing');
     if(![16000,24000].includes(inputSampleRate))throw Error('Unsupported speech-control input rate');
     this.apiKey=apiKey;this.inputSampleRate=inputSampleRate;this.isSpeaking=isSpeaking;this.getResponseId=getResponseId;this.windows=[];
-    this.onInterrupt=onInterrupt;this.onUtterance=onUtterance;this.onStatus=onStatus;this.createAsr=createAsr;this.settleMs=settleMs;
+    this.onInterrupt=onInterrupt;this.onUtterance=onUtterance;this.onStatus=onStatus;this.createAsr=createAsr;this.settleMs=settleMs;this.endWindowMs=endWindowMs;
     this.resampler=new Pcm24To16Resampler();this.inputBytes=0;this.offsetMs=0;
     this.lastControlStart=-Infinity;this.epoch=0;this.ready=false;this.closed=false;this.retries=[];
   }
   async connect(){
     if(this.closed)throw Error('Speech control is closed');
     const epoch=++this.epoch;
-    const asr=this.createAsr({apiKey:this.apiKey,speakerInfo:false,nonstream:false,
+    const asr=this.createAsr({apiKey:this.apiKey,speakerInfo:false,nonstream:false,endWindowMs:this.endWindowMs,
       onResult:e=>{if(!this.closed&&epoch===this.epoch)this.result(e);},
       onError:()=>this.lost(epoch),onClose:()=>this.lost(epoch)});
     this.asr=asr;

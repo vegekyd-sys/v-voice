@@ -3545,6 +3545,21 @@ test('ordinary Gemini speech uses the shared floor decision and a confirmed stop
   assert.equal(f.client.sent.filter(e=>e.type==='audio').length,before);
 });
 
+test('the native speech-control stream keeps its clock through greeting and playback muting',async t=>{
+  const frames=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1,
+    floorJudge:async()=>({toV:false}),
+    nativeInterrupt:options=>{
+      assert.equal(options.endWindowMs,300);
+      return {connect:async()=>{},append:audio=>frames.push(audio),close(){}};
+    }});
+  t.after(()=>f.service.dispose());
+  f.client.emit('message',Buffer.from('{"type":"greeting"}'),false);
+  f.client.emit('message',Buffer.alloc(960,1),true);
+  f.client.emit('message',Buffer.alloc(960),true);
+  assert.deepEqual(frames,[Buffer.alloc(960),Buffer.alloc(960)]);
+});
+
 test('SeedRealtime redial carries the provider dialog and recent words after an unfinished answer',async t=>{
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},typedSpeech:async()=>Buffer.alloc(640,1)});
   t.after(()=>f.service.dispose());
