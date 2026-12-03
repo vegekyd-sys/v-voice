@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-03 — A call cut by a few seconds without network comes back by itself (`voice-redial-link-loss.20261203.1`)
+
+- Web page: the service's 5 s keepalive is now watched. If nothing arrives for 12 s (7 s after an `offline` event), the link counts as cut, as on 12/03, when Safari and the service's proxy both kept a dead socket open until the 45 s no-HTTP check hung the call up. The page then redials with `resumed`: it waits up to 30 s for `online`, and a redial that fails before connecting is tried again. A reserved call that never connected is not hung up. Dialling or hanging up by hand cancels the redial.
+- App (build 57): only an answer from the service sets the one-connection dial aside, not a socket that never got through. Recovery keeps trying for its 30 s instead of three attempts in 7 s. The two-step dial carries `resumed` too, and a reserved attempt that failed is closed by the next dial as a redial, not hung up. New `dial.failed` / `relay.failed` diagnostics record the error code.
+- Service: a resumed call that closes before `ready` gives the lost call's last words back for the next redial.
+
 ## 2026-12-03 — The App behaves like the web page during a call (`voice-app-web-parity.20261203.1`)
 
 - New App behaviour is declared per dial: `/status` lists `nativeFeatures` (`caption`, `resume`); the App sends back only what was offered, and the native runtime emits only declared ops. Older Apps send nothing and see no new ops; a new App against an older service sends nothing either.
