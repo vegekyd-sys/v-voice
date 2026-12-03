@@ -518,7 +518,12 @@ import VVoiceCore
         await closing?.value
         CallDiagnostics.record("dial.recover")
         guard owned(owner) else { throw CancellationError() }
-        try await api.recoverPreviousCall()
+        // Reconnecting a dropped call: the service's dial closes the old call as a redial, which keeps its board and
+        // the words V was saying for this one. A close request first would end it as a hang-up and lose both. The
+        // saved ID stays until the new call replaces it, so a redial that never connects is still closed later.
+        if !(recoveryOwner == owner && lostCall != nil && api.record?.pendingVoiceID == lostCall?.id) {
+            try await api.recoverPreviousCall()
+        }
         guard owned(owner) else { throw CancellationError() }
         let fast = allowFast && api.supportsFastDial && model != .gptLive
         let relay: RelayTransport, id: String
