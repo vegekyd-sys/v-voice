@@ -567,6 +567,7 @@ export class SeedRealtimeBridge {
             this.logTurn('V',text);
           }
           const pcm = Buffer.from(e.audio ?? e.delta,'base64');
+          this.lastOutputAt = performance.now();
           if (this.hostResponse) { this.hostResponse.firstAudioAt ??= performance.now(); this.hostResponse.bytes += pcm.length; }
           // V's own line (a lesson, a result) is speech read out from a script, as on SeedDuplex: the service
           // tracks where the phone is in it and lets the floor judge weigh what the caller says over it.
@@ -841,8 +842,14 @@ export class SeedRealtimeBridge {
     if (this.wantProactive === this.proactive) { this.wantProactive = undefined; if (!this.reopening) this.switchSettled(); return; }
     // (A line V says for the service ends with its audio: no response.done follows it.)
     const speaking = this.responseActive && this.audioDone !== this.audioResponseId;
-    if (!this.ready || this.closed || speaking || this.receivingSpeech || this.typed || this.clientPlaying || this.interruption ||
-        this.floorHold || this.turn || this.hostQueue.length || this.hostSent && now - this.hostSent.at < 3000 ||
+    // Video-only turns can leave an upstream turn open without a matching
+    // terminal event. Once frames, PCM and playback are quiet the off switch
+    // must not wait indefinitely for that event.
+    const stoppingVideo = this.proactive && this.wantProactive === false;
+    const providerBusy = (speaking || this.receivingSpeech || this.turn) &&
+      (!stoppingVideo || now - (this.lastOutputAt ?? -Infinity) < HOST_QUIET_MS);
+    if (!this.ready || this.closed || providerBusy || this.typed || this.clientPlaying || this.interruption ||
+        this.floorHold || this.hostQueue.length || this.hostSent && now - this.hostSent.at < 3000 ||
         now - (this.voiceAt ?? -Infinity) < HOST_QUIET_MS || [...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item))) return;
     this.proactive = this.wantProactive;
     this.wantProactive = undefined;
