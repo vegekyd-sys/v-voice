@@ -3315,6 +3315,7 @@ test('a model that only declares directVision hands the camera picture to creati
   const commands=[],lent=[];
   // Grok's transport, with directVision declared in the traits table and nowhere else.
   const f=await fixture(undefined,'grok',{ownerMedia:true,lendFrame:fakeFrameLender(lent),
+    assets:{available:false,share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null},
     traitsFor:model=>model==='grok'?{...modelTraits(model),directVision:true}:modelTraits(model),
     mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
   t.after(()=>f.service.dispose());
@@ -3333,7 +3334,7 @@ test('a model that only declares directVision hands the camera picture to creati
   assert.equal(f.service.hasLiveFrame(id),true);
   f.call('create_visual',{kind:'image',prompt:'我和你站在一起',images:['camera','v']},'together');
   assert(await until(()=>commands.length===1));
-  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'v'/u);
+  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
   assert.deepEqual(lent[0].bytes,jpeg);assert.equal(lent[0].voiceSessionId,id);
   f.call('delegate_to_v',{question:'查一下画面里这只宝可梦是什么',use_camera_frame:true},'which');
   assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-2.jpg'))));
@@ -3345,26 +3346,33 @@ test('a model that only declares directVision hands the camera picture to creati
   assert.equal(f.service.sendImage(id,jpeg),false);
 });
 
-test('a confirmed Feishu caller hands the camera picture only to its own V task, not to creation',async t=>{
-  const lent=[],sessionKey='agent:makaron:feishu:group:oc_fixture';
+test('a confirmed Feishu caller uses the camera picture like the owner: creation on its own media account and its own V task',async t=>{
+  const lent=[],commands=[],scopes=[],sessionKey='agent:makaron:feishu:group:oc_fixture';
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},sessionBound:true,actorScoped:true,toolIdentity:'feishu:ou_fixture',sessionKey,
-    lendFrame:fakeFrameLender(lent),mediaCli:{forCall:async()=>assert.fail('a Feishu caller has no owner media')}});
+    lendFrame:fakeFrameLender(lent),
+    // No board shelf for this caller (the board is the owner's): V's own look is lent from the server's standing picture.
+    assets:{available:true,audience:'owner',share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg',until:Date.now()+600000}:null},
+    mediaCli:{sessionAccounts:true,forCall:async({scope}={})=>{scopes.push(scope);return {execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/together.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}};}}});
   t.after(()=>f.service.dispose());
   const session=f.upstream.sent.find(e=>e.type==='session.create').session;
-  assert(!session.tools.some(tool=>tool.name==='create_visual'));
+  assert.match(session.tools.find(tool=>tool.name==='create_visual').parameters.properties.images.description,/camera/u);
   assert.equal(session.tools.find(tool=>tool.name==='delegate_to_v').parameters.properties.use_camera_frame.type,'boolean');
-  const told=JSON.stringify(f.upstream.sent);
-  assert.match(told,/use_camera_frame=true/u);assert.doesNotMatch(told,/images 写 camera/u);
+  assert.match(JSON.stringify(f.upstream.sent),/images 写 camera[^]*use_camera_frame=true/u);
   const id=f.reservation.voiceSessionId;
   assert.equal(f.service.sendImage(id,Buffer.from([255,216,255,217])),true);
-  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'pokemon',transcript:'查一下画面里这只宝可梦是什么'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'together',transcript:'把我现在看到的东西和你的形象做成一张图'});
+  f.event({type:'response.function_call_arguments.done',question_id:'together',items:[
+    {call_id:'make',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'V 和桌上的玩偶合影',images:['camera','v']})}]});
+  assert(await until(()=>commands.length===1));
+  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.deepEqual(scopes,[{chat:'oc_fixture'}],'made on the group\'s own media account, not the owner\'s');
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'pokemon',transcript:'交给后台查一下画面里这只宝可梦是什么'});
   f.event({type:'response.function_call_arguments.done',question_id:'pokemon',items:[
     {call_id:'which',name:'delegate_to_v',arguments:JSON.stringify({question:'识别画面里的宝可梦',use_camera_frame:true})}]});
-  assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-1.jpg'))));
-  assert.equal(f.invocations.find(v=>v.question?.includes('lent.test')).sessionKey,sessionKey,'the task runs as the call\'s own session');
-  assert.equal(lent.length,1);
+  assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-2.jpg'))));
+  assert.equal(f.invocations.find(v=>v.question?.includes('lent.test/frame-2')).sessionKey,sessionKey,'the task runs as the call\'s own session');
   await f.service.close(id);
-  assert.equal(f.service.hasLiveFrame(id),false);assert(lent[0].revoked);
+  assert.equal(f.service.hasLiveFrame(id),false);assert(lent.every(item=>item.revoked));
 });
 
 test('guests, and models that do not see the camera, keep no picture and are told nothing about one',async t=>{

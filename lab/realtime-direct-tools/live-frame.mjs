@@ -2,7 +2,8 @@
 // looks at images itself (capabilities.mjs `directVision`). Kept only in memory, only the latest one per call,
 // and dropped when the call ends; never logged, never written to disk. A tool takes it when it is called:
 //   - create_visual / a makaron command names it `camera` (with `v`, V's own look) → the frame is lent
-//     to the generator under a short-lived private address, owner calls only (ownerMedia);
+//     to the generator under a short-lived private address, on any confirmed call that has its media runner
+//     (the owner's, or a confirmed Feishu caller's own media account);
 //   - delegate_to_v / openclaw_agent_control pass use_camera_frame=true → the same address goes into the
 //     task's context; the backend runs with the call's own Gateway identity and tools.
 // Which calls have it follows the model's trait and the caller's identity, never the model's name:
@@ -50,19 +51,24 @@ export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_
  * What a call may do with its current picture: null when nothing. `traits` is the call's model traits;
  * identity and tools are the call's own, already decided by the service (no page parameter reaches here).
  */
-export function liveFrameUse({traits, unidentified = false, publicVoice = false, lend = false, ownerMedia = false, visualTool = false, delegate = false}) {
+export function liveFrameUse({traits, unidentified = false, publicVoice = false, lend = false, visualTool = false, delegate = false}) {
   if (traits?.directVision !== true || unidentified || publicVoice || !lend) return null;
-  const use = {create: Boolean(ownerMedia && visualTool), delegate: Boolean(delegate)};
+  const use = {create: Boolean(visualTool), delegate: Boolean(delegate)};
   return use.create || use.delegate ? use : null;
 }
 
 // A creation command names the frame as `--image camera` / `--ref '画面'`.
 const FRAME_REFERENCE = /(--(?:image|ref)\s+)(?:'([^']*)'|"([^"]*)"|([^\s'"]+))/gu;
+const names = (command, test) => [...String(command ?? '').matchAll(FRAME_REFERENCE)].some(match => test(match[2] ?? match[3] ?? match[4]));
+const linked = (command, test, url) => String(command).replace(FRAME_REFERENCE, (whole, lead, single, double, bare) => test(single ?? double ?? bare) ? `${lead}'${url}'` : whole);
 /** Whether a makaron command names the call's current picture. */
-export const namesLiveFrame = command => [...String(command ?? '').matchAll(FRAME_REFERENCE)].some(match => isLiveFrameName(match[2] ?? match[3] ?? match[4]));
+export const namesLiveFrame = command => names(command, isLiveFrameName);
 /** The command with each name of the current picture replaced by its lent address. */
-export const withLiveFrameLink = (command, url) => String(command).replace(FRAME_REFERENCE, (whole, lead, single, double, bare) =>
-  isLiveFrameName(single ?? double ?? bare) ? `${lead}'${url}'` : whole);
+export const withLiveFrameLink = (command, url) => linked(command, isLiveFrameName, url);
+// V's own look (`v`), where no board shelf turns it into a link (a call without the board, such as a Feishu caller's).
+const isSelfName = name => typeof name === 'string' && name.trim().replace(/^@/u, '').toLowerCase() === 'v';
+export const namesSelfImage = command => names(command, isSelfName);
+export const withSelfImageLink = (command, url) => linked(command, isSelfName, url);
 
 export const LIVE_FRAME_MISSING = '镜头现在没有画面（相机没开，或最新一帧已超过三分钟）；本次没有提交、未扣费。请用户打开相机对准要用的东西，再说一次。';
 

@@ -48,7 +48,7 @@ import {createPlaybackText,playbackEchoLike} from './playback-echo.mjs';
 import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
 import {createPacedDownlink} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,withLiveFrameImages,LIVE_FRAME_ID,LIVE_FRAME_MISSING} from './live-frame.mjs';
+import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,LIVE_FRAME_ID,LIVE_FRAME_MISSING} from './live-frame.mjs';
 
 // The one line between what the voice model does itself and what goes to V's backend, for every kind
 // of request (docs/research/voice-routing/handbook.md). It was a rule per kind of task, each added
@@ -850,6 +850,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(!lent)throw Error(LIVE_FRAME_MISSING);
           if(signal.aborted||!current(s))throw Error('本次任务已取消');
           args={...args,command:withLiveFrameLink(args.command,lent.url)};
+          // Without the board's shelf nothing turns V's own look into a link: lend it the way the shelf does.
+          if(!shelfFor(s)&&namesSelfImage(args.command)){
+            let self=null;try{self=await assets?.share?.('standing:v');}catch{self=null;}
+            if(!self?.url)throw Error('这次没能取到你自己的形象，本次没有提交、未扣费；可以只用镜头画面来做。');
+            if(signal.aborted||!current(s))throw Error('本次任务已取消');
+            args={...args,command:withSelfImageLink(args.command,self.url)};
+          }
         }
         if(shelfFor(s)){
           await assets.lend(s.id,args.command);
@@ -1227,8 +1234,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     }
     s.visualTool=s.mediaCliAvailable&&traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process');
     if(s.visualTool)voiceTools.push(traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL);
-    // The call's current picture, for the tools this call already has (live-frame.mjs). Creation is the owner's own media.
-    s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),ownerMedia:s.mediaScope?.owner===true,visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
+    // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
+    s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
     const instructionCatalog=entries.map(entry=>(searchAck&&isSearchTool(entry.id)||s.mediaCliAvailable&&entry.id==='exec')?{...entry,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}:entry);
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool});

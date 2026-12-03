@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,namesLiveFrame,withLiveFrameLink,liveFrameContext,LIVE_FRAME_MAX_AGE_MS} from './live-frame.mjs';
+import {createLiveFrames,liveFrameUse,liveFramePolicy,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,liveFrameContext,LIVE_FRAME_MAX_AGE_MS} from './live-frame.mjs';
 import {MODEL_TRAITS,modelTraits} from './capabilities.mjs';
 import {validateTool} from './tools.mjs';
 
@@ -24,11 +24,11 @@ test('a call keeps only its newest picture, for a few minutes, until it is clear
 test('who may hand the picture on follows the model trait and the call identity, not the model name',()=>{
   const eyes={...modelTraits('a-model-not-yet-written'),directVision:true};
   assert.equal(Object.hasOwn(MODEL_TRAITS,'a-model-not-yet-written'),false);
-  const owner={traits:eyes,lend:true,ownerMedia:true,visualTool:true,delegate:true};
+  // The owner and a confirmed Feishu caller alike: whatever media runner and V task the call has.
+  const owner={traits:eyes,lend:true,visualTool:true,delegate:true};
   assert.deepEqual(liveFrameUse(owner),{create:true,delegate:true});
-  // A confirmed Feishu caller: their own V task, no owner media.
-  assert.deepEqual(liveFrameUse({...owner,ownerMedia:false}),{create:false,delegate:true});
-  for(const denied of [{unidentified:true},{publicVoice:true},{lend:false},{traits:modelTraits('seeduplex')},{traits:modelTraits('grok')},{ownerMedia:false,delegate:false}])
+  assert.deepEqual(liveFrameUse({...owner,visualTool:false}),{create:false,delegate:true},'no media runner on this call');
+  for(const denied of [{unidentified:true},{publicVoice:true},{lend:false},{traits:modelTraits('seeduplex')},{traits:modelTraits('grok')},{visualTool:false,delegate:false}])
     assert.equal(liveFrameUse({...owner,...denied}),null,JSON.stringify(denied));
   assert.deepEqual(liveFrameUse({...owner,traits:modelTraits('seedrealtime')}),{create:true,delegate:true});
   assert.equal(liveFramePolicy(null),'');
@@ -41,6 +41,8 @@ test('the picture is named in a creation command by its name, and only there rep
   assert.equal(namesLiveFrame(command),true);
   assert.equal(namesLiveFrame("makaron edit --image a1 'camera 在桌上'"),false,'the word in a prompt is not the picture');
   assert.equal(withLiveFrameLink(command,'https://lent.test/f.jpg'),"makaron edit --image-model x --image 'https://lent.test/f.jpg' --ref v --ref 'https://lent.test/f.jpg' '我和你'");
+  assert.equal(namesSelfImage(command),true);assert.equal(namesSelfImage("makaron edit --image a1 'v 字形'"),false);
+  assert.equal(withSelfImageLink(command,'https://lent.test/v.jpg'),"makaron edit --image-model x --image 'camera' --ref 'https://lent.test/v.jpg' --ref \"画面\" '我和你'");
   const line=liveFrameContext({url:'https://lent.test/f.jpg',ageMs:4200,until:10*60000,now:()=>0});
   assert.match(line,/4 秒前[^]*10 分钟内有效[^]*https:\/\/lent\.test\/f\.jpg/u);
 });

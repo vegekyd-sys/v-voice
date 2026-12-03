@@ -17,7 +17,7 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
         └──▶ live-frame.mjs：本通话最新一帧（内存，只留一帧，3 分钟内算「当前」）
                     │  模型调用工具时按需取用
                     ├─ create_visual images:["camera","v"] / makaron --image camera
-                    │     └─ 服务把 camera 换成出借地址 ──▶ 媒体执行器（owner 自己的媒体账号）
+                    │     └─ 服务把 camera 换成出借地址 ──▶ 本通话的媒体执行器（owner 或该飞书会话自己的媒体账号）
                     └─ delegate_to_v / openclaw_agent_control use_camera_frame=true
                           └─ 出借地址写进任务 context ──▶ 既有 voice.product.task.start / control
 挂断：清掉这一帧，撤销本通话所有出借地址
@@ -31,11 +31,11 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
 
 | 身份 | 有画面吗 | 用画面出图 / 存参考图 | 画面交给后台任务 |
 | --- | --- | --- | --- |
-| owner（`personal-tianyi`） | 有 | 可以：`ownerMedia` 的媒体执行器；附件存参考图仍走 `referenceAllowed` | 可以：任务跑在 owner 会话 |
-| 已确认的飞书来电者（`feishu-current`） | 有 | 不可以：不提供 `create_visual`，命令里的 `camera` 不会被解析 | 可以：任务跑在本通话绑定的会话，Gateway 按 actor-scoped 授权决定后台能用哪些工具 |
+| owner（`personal-tianyi`） | 有 | 可以：owner 的媒体执行器；附件存参考图仍走 `referenceAllowed` | 可以：任务跑在 owner 会话 |
+| 已确认的飞书来电者（`feishu-current`） | 有 | 可以，和 owner 一样（Tianyi 12-03 确认）：用该群/私聊自己的媒体账号（`mediaAccountScope`）；没有画板素材架时 `v` 由服务出借 V 的头像 | 可以：任务跑在本通话绑定的会话，Gateway 按 actor-scoped 授权决定后台能用哪些工具 |
 | 访客 / Public | 没有：看图模型不在列表，拨号 403，上传画面 403 | — | — |
 
-所有判断都在服务端完成（`liveFrameUse`）：模型特征、通话身份、媒体执行器是否属于 owner、本通话是否有 `delegate_to_v`。网页参数（例如自报 `ownerMedia`、`permissionProfile`）不进入判断。
+所有判断都在服务端完成（`liveFrameUse`）：模型特征、通话身份、本通话是否有媒体执行器（`create_visual`）和 `delegate_to_v`。网页参数（例如自报 `ownerMedia`、`permissionProfile`）不进入判断。
 
 ## 新模型怎么接入
 
@@ -70,7 +70,7 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
 | 2 | owner，相机关掉超过 3 分钟（或新拨号不开相机） | 同上 | V 说镜头没有画面、请打开相机；没有媒体提交、不扣费 |
 | 3 | owner，对准一张宝可梦卡 | 「这只宝可梦是什么」 | 认得出就直接回答，不调后台、不出借画面 |
 | 4 | owner，同一张卡 | 「交给后台查查这只宝可梦的资料和招式」 | `delegate_to_v` 带 `use_camera_frame=true`；审计 `use=delegate`；后台结果符合画面里的宝可梦 |
-| 5 | 已确认的飞书群来电，打开相机 | 第 1 句和第 4 句 | 第 1 句不做图（V 说明这里不能做图，或按后台授权交后台）；第 4 句能交后台，任务落在该群会话 |
+| 5 | 已确认的飞书群来电，打开相机 | 第 1 句和第 4 句 | 两句都和 owner 一样：图用该群自己的媒体账号做；任务落在该群会话 |
 | 6 | 访客入口 | — | 模型列表没有 SeedRealtime；直接请求拨号与上传画面都是 403 |
 | 7 | 任一通话挂断后 | — | 审计有 `call.closed`；服务数据目录没有新增图片文件 |
 
