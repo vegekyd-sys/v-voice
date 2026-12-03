@@ -22,7 +22,7 @@ export const LIVE_FRAME_STALE_MS = 20_000;
 /** Bound live camera data in the service queue independently of the sender's clock. */
 export const LIVE_FRAME_DELIVERY_MS = 1750;
 export const freshCameraFrame = frame => !frame?.capturedAt || Date.now()-frame.receivedAt < LIVE_FRAME_DELIVERY_MS;
-export const ACTIVE_CAMERA_POLICY = '只有对方交代了持续观察的任务，才因画面主动说话。发现与任务有关的变化就尽快简短说一次；同一变化不要复述。看不清时不要猜。';
+export const ACTIVE_CAMERA_POLICY = '只在来电者明确交代持续观察时才因画面主动说话。以最新任务为准。任务生效后，发现满足条件的变化就直接用通话语音说出所求的结果；不要等待来电者再开口，不要总结之前的画面，也不要重复播报。同一画面没有相关变化时保持安静。对方结束任务或换话题就停止观察。看不清时不要猜。';
 /** How long a lent frame's address stays valid (and never past the call). */
 export const LIVE_FRAME_LEND_MS = 10 * 60_000;
 const MAX_FRAME_BYTES = 1024 * 1024;
