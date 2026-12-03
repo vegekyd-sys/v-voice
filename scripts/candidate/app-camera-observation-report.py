@@ -34,7 +34,9 @@ for path in sorted((root/'transcripts').glob('*.jsonl'))[-3:]:
         if identifier not in events:
             continue
         typ=event['type']
-        if typ in ('call.camera-observation','call.camera-frame','call.closed') or typ=='transcript' and event.get('role')=='assistant' and event.get('final'):
+        final_caption=typ=='transcript' and event.get('role')=='assistant' and event.get('final')
+        caption_fallback=typ=='call.provider-status' and event.get('stage')=='visual-caption-only'
+        if typ in ('call.camera-observation','call.camera-frame','call.closed') or final_caption or caption_fallback:
             events[identifier].append({**event, 'file':str(path),'line':n,'relativeMs':event['at']-runs[identifier][1]['startedWall']})
 
 report={}
@@ -45,6 +47,8 @@ for identifier,(path,run) in runs.items():
     cleared=next((e['at'] for e in log if e['type']=='proactive.off' and e['disabled']),None)
     audio={e['id']:e['playAt'] for e in log if e['type']=='audio.first' and e['at']>=first}
     used=set()
+    direct_ids={e.get('responseId') for e in events[identifier] if e['type']=='transcript'}
+    fallback_markers=[e['relativeMs'] for e in events[identifier] if e.get('stage')=='visual-caption-only']
     answers=[]
     receipts=[]
     for event in events[identifier]:
@@ -54,16 +58,21 @@ for identifier,(path,run) in runs.items():
             continue
         response=event.get('responseId')
         played=audio.get(response)
-        if played is None:
-            window=250 if event.get('source')=='camera-observation' else 2400
-            match=min((e for e in log if e['type']=='audio.first' and e['id'] not in used and e['at']>=first and -window<=e['at']-event['relativeMs']<=50),
+        fallback=played is None and any(0<=at-event['relativeMs']<=25 for at in fallback_markers)
+        if fallback:
+            # The audible readback has a fresh response ID and suppresses its duplicate caption.
+            response=min((key for key,at in audio.items() if key not in direct_ids and key not in used and 0<=at-event['relativeMs']<=3000),
+                key=audio.get,default=None)
+            played=audio.get(response)
+        elif played is None and run['model']=='seedrealtime' and event.get('source')=='camera-observation':
+            match=min((e for e in log if e['type']=='audio.first' and e['id'] not in used and e['at']>=first and -250<=e['at']-event['relativeMs']<=50),
                 key=lambda e:abs(e['at']-event['relativeMs']),default=None)
             response=match and match['id']
             played=match and match['playAt']
         if response is not None:
             used.add(response)
         answers.append({'text':event['text'],'number':numeral(event['text']),'audioMs':played,'captionMs':event['relativeMs'],'source':event.get('source'),
-                        'file':event['file'],'line':event['line']})
+                        'file':event['file'],'line':event['line'],'voiceFallback':fallback})
     poses={}
     duplicates=0
     wrong=0
