@@ -273,6 +273,10 @@ export class GeminiLiveBridge {
     if (this.response || this.input || this.nextNotice || !this.notices.length) return;
     const notice = this.notices.shift();
     this.nextNotice = notice;
+    if(notice.source==='camera-observation'){
+      this.send({realtimeInput:{text:'Read this aloud verbatim once. Add nothing. Do not call tools.\n'+notice.text}});
+      return;
+    }
     const wording = notice.script ? '用来电者当前的语言朗读稿件。稿件本来就是当前语言时逐字读' : '用来电者当前的语言简短播报这条消息';
     this.send({realtimeInput:{text:'这是 V 的通话播报。请' + wording + '，不要调用工具：' + notice.text}});
   }
