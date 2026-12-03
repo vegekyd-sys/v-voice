@@ -355,7 +355,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.resumedTail&&!s.readyAnnounced){
       if(!lostTails.has(s.sessionKey)&&Date.now()-s.resumedTail.at<LOST_TAIL_MS)lostTails.set(s.sessionKey,s.resumedTail);
     }else if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
-      const bridge=s.bridge;lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords()});
+      const bridge=s.bridge,position=s.playback?.snapshot();
+      lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords({position})});
       while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
     }
     s.resumedTail=null;
@@ -401,7 +402,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // Whose speech the yield and the floor judge look after: SeedDuplex's, and any model that reports the
   // caller's turns itself (SeedRealtime). One mechanism for both, not a second one per model (12/03).
   const floorModel=s=>Boolean(s.nativeDuplex||traitsOf(s).providerTurnEvents===true);
-  const stillPlaying=s=>{const position=s.playing?s.playback.snapshot({chars:Array.from(s.playbackText.text).length}):null;return position?.scripted&&position.remainingMs>=(speechYield?.minRemainingMs??2000)?position:null;};
+  const judgedPlayback=s=>Boolean(floorJudge&&traitsOf(s).providerTurnEvents&&!s.speakerRouting);
+  const stillPlaying=s=>{
+    const position=s.playing?s.playback.snapshot({chars:Array.from(s.playbackText.text).length}):null;
+    if(!position?.responseId)return null;
+    if(judgedPlayback(s))return position;
+    return position.scripted&&position.remainingMs>=(speechYield?.minRemainingMs??2000)?position:null;
+  };
   // (A typed message is never weighed as side talk: typing it is addressing V. Its speech already stopped V.)
   const yieldSpeech=(s,active,detail)=>{
     if(!floorModel(s)||detail?.typed)return;
@@ -449,12 +456,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(s.floor&&s.floor.state!=='dropped')return;
       const position=stillPlaying(s);
       s.floor=position?{state:'heard',responseId:position.responseId,position,held:[],calls:[],timer:null}:null;
+      if(s.floor&&judgedPlayback(s)){
+        const floor=s.floor;
+        floor.timer=setTimeout(()=>{if(current(s)&&s.floor===floor&&!floor.final)dropFloor(s);},9000);
+        floor.timer.unref?.();
+      }
       return;
     }
     const floor=s.floor;if(!floor||floor.state!=='heard')return;
-    if(detail?.recognized!==true){openFloor(s);s.bridge?.floorVerdict?.('none');return;}
+    if(detail?.recognized!==true){
+      if(judgedPlayback(s)){dropFloor(s);return;}
+      openFloor(s);s.bridge?.floorVerdict?.('none');return;
+    }
     // The words come with the end of speech; nothing waits long for words that do not come.
-    floor.timer=setTimeout(()=>{if(s.floor===floor&&floor.state==='heard')openFloor(s);},2500);floor.timer.unref?.();
+    clearTimeout(floor.timer);
+    floor.timer=setTimeout(()=>{if(s.floor===floor&&floor.state==='heard'){
+      if(judgedPlayback(s))dropFloor(s);else openFloor(s);
+    }},2500);floor.timer.unref?.();
   };
   const openFloor=s=>{const floor=s.floor;if(!floor)return;s.floor=null;clearTimeout(floor.timer);for(const item of floor.held)item.deliver();};
   // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
@@ -465,28 +483,49 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     emit(s,{type:'audio.clear',reason:'addressed',retiredResponseId:responseId});
   };
   const ignoreCall=(s,call)=>{try{s.bridge.submitToolResult(call.callId,IGNORED_TURN);}catch{}};
-  const judgeFloor=(s,heard,turnId)=>{
-    const floor=s.floor;if(!floor||floor.state!=='heard')return;
-    floor.state='judging';clearTimeout(floor.timer);floor.heard=heard;floor.turnId=turnId;
+  const cutFloor=s=>{
+    const floor=s.floor;if(!floor||floor.state==='dropped')return;
+    stopSpeech(s,floor.responseId);
+    openFloor(s);
+    s.bridge?.floorVerdict?.('cut',floor.responseId);
+  };
+  const judgeFloor=(s,heard,turnId,{partial=false,responseId}={})=>{
+    const managed=judgedPlayback(s);
+    if(!s.floor&&managed&&stillPlaying(s)&&(!responseId||stillPlaying(s).responseId===responseId))floorSpeech(s,true);
+    const floor=s.floor;
+    if(!floor||floor.state==='dropped'||responseId&&responseId!==floor.responseId)return;
+    if(!managed&&floor.state!=='heard')return;
+    if(partial){
+      if(!managed||floor.final||(floor.partialCount??0)>=2||floor.partial&&heard.length<floor.partial.length+4)return;
+      if(heard.replace(/[\s\p{P}\p{S}]/gu,'').length<2)return;
+      floor.partial=heard;floor.partialCount=(floor.partialCount??0)+1;
+    }else{
+      if(floor.final)return;
+      floor.final=true;floor.heard=heard;floor.turnId=turnId;
+    }
+    floor.state='judging';if(!partial)clearTimeout(floor.timer);
     const {said,ahead}=splitSpoken(s.playbackText.text,floor.position.playedMs,floor.position.totalMs);
-    // Before it: the request this speech answers, then what was said over it and judged not for V (the
-    // caller's latest turn would be the last such line, standing in for the request; one asking again
-    // after being passed over is likely asking V).
     const asked=s.floorAsked?.responseId===floor.responseId?s.floorAsked:(s.floorAsked={responseId:floor.responseId,request:s.latestUserTurn?.text??'',passed:[]});
     const recent=[asked.request,...asked.passed].filter(Boolean).slice(-4).map(text=>({role:'user',text}));
-    // A judge that does not answer in time is no judgement: the model's answer goes through.
     let timer;const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
-    void Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late]).then(verdict=>{clearTimeout(timer);
-      const stale=!current(s)||s.floor!==floor;
-      // Said to V: the speech stops now, not once the model has finished looking things up (it often
-      // calls a tool or two first: 4–10 s on the 11/24–25 requests). No judgement: as before.
+    void Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late]).then(verdict=>{
+      clearTimeout(timer);
+      const stale=!current(s)||s.floor!==floor||floor.state==='dropped';
+      if(partial){
+        if(!stale&&verdict?.toV===true&&(verdict.probability??1)>=.9){
+          audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,toV:true,ms:verdict.ms,outcome:'cut',partial:true});
+          cutFloor(s);
+        }
+        return;
+      }
       const outcome=stale?'stale':verdict?.toV===true?'cut':verdict?.toV===false?'dropped':'fallback';
       audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,toV:verdict?.toV??null,probability:verdict?.probability??null,ms:verdict?.ms??null,outcome,held:floor.held.length});
       if(outcome==='stale')return;
-      // (A model whose answer does not replace the speech on the phone, SeedRealtime, has the speech stopped
-      // for an answer the judge could not weigh, rather than read on to its end first.)
-      if(outcome==='cut'||outcome==='fallback'&&traitsOf(s).providerTurnEvents===true){stopSpeech(s,floor.responseId);openFloor(s);s.bridge?.floorVerdict?.('cut');return;}
-      if(outcome==='fallback'){openFloor(s);if(s.yieldWait)armYield(s,speechYield?.addressedMs);return;}
+      if(outcome==='cut'){cutFloor(s);return;}
+      if(outcome==='fallback'){
+        if(managed){dropFloor(s);return;}
+        openFloor(s);if(s.yieldWait)armYield(s,speechYield?.addressedMs);return;
+      }
       asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);
     });
   };
@@ -1267,8 +1306,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
-      onInputCaption: s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting
-        ? text => emit(s, {type:'input.caption', text:request.isPlaybackEcho(text) ? '' : text}) : undefined,
+      judgedBargeIn:judgedPlayback(s),
+      onInputCaption:text=>{
+        const echo=Boolean(text)&&request.isPlaybackEcho(text);
+        if(judgedPlayback(s)&&text&&!echo)judgeFloor(s,text,undefined,{partial:true});
+        if(s.surface==='phone'&&(!s.nativeRuntime||s.nativeRuntime.features.has('caption'))&&!s.speakerRouting)
+          emit(s,{type:'input.caption',text:echo?'':text});
+      },
       onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
       onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
@@ -1306,7 +1350,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         };
         if(role==='assistant'&&!source)floorGate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },
-      onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{s.audioDelivery?.finish('clear');s.playback.cleared(metadata?.retiredResponseId);endYield(s,metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
+      onClearAudio:(reason,metadata)=>{
+        if(judgedPlayback(s)&&s.droppedReplies?.has(metadata?.retiredResponseId))return;
+        if(judgedPlayback(s)&&!s.floor&&stillPlaying(s)&&['barge-in','provider-canceled','response-replaced'].includes(reason))floorSpeech(s,true);
+        floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{
+          if(judgedPlayback(s)&&s.droppedReplies?.has(metadata?.retiredResponseId))return;s.audioDelivery?.finish('clear');s.playback.cleared(metadata?.retiredResponseId);endYield(s,metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});}));},
       onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.audioDelivery?.finish('segment-done');s.responseActive=false;}),
       onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{s.audioDelivery?.finish('done');if(e.status==='completed')s.playback.generated(e.responseId);void s.replyDelivery?.finish(e);s.responseActive=false;s.narrationBusyUntil=0;if(e.status==='completed'){const ended=()=>emit(s,{type:'audio.done',...(e.responseId?{responseId:e.responseId}:{})});if(s.downlink)s.downlink.after(e.responseId,ended);else ended();}audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
         // (A voice path that hears the caller still speaking is waited for: what they are saying may undo the hang-up.)
@@ -1337,7 +1385,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume});
-      if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
+      if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId,resume:s.resume,
+        synthesizeResume:typedSpeech?text=>typedSpeech(text,{speaker:callerSpeaker(SEEDUPLEX_VOICES[s.voice])}):null},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
@@ -1376,7 +1425,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     }
     // On the App, a model that stops itself on what it hears (selfInterrupts) hears silence from the caller
     // until the greeting has played out on the phone, or GREETING_QUIET_MS at most.
-    const greet=()=>{if(s.greeted)return;s.greeted=true;if(s.nativeRuntime&&traitsOf(s).selfInterrupts)s.greetingQuiet={until:Date.now()+GREETING_QUIET_MS,heard:false};if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
+    const greet=()=>{if(s.greeted)return;s.greeted=true;if(s.nativeRuntime&&traitsOf(s).selfInterrupts&&!s.resume)s.greetingQuiet={until:Date.now()+GREETING_QUIET_MS,heard:false};if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
     client.removeListener('message',earlyGreeting);
     const inputAudio = pcm => {
       s.lastMicAt = Date.now();
@@ -1439,7 +1488,24 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(current(s))connectionStage('model-ready');
     };
     const connectSpeechControl=async()=>{
-      if(s.nativeDuplex&&nativePlaybackPolicy!=='provider'&&nativeInterrupt&&current(s)){
+      if(judgedPlayback(s)&&nativeInterrupt&&current(s)){
+        // Keep the existing explicit stop recognizer independent of provider
+        // cancellation and endpoint timing. It never admits a user turn.
+        const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,settleMs:0,
+          isSpeaking:()=>current(s)&&Boolean(stillPlaying(s)),
+          getResponseId:()=>current(s)?stillPlaying(s)?.responseId:null,
+          onUtterance:({text,final,responseId})=>{
+            if(current(s)&&!request.isPlaybackEcho(text))judgeFloor(s,text,undefined,{partial:!final,responseId});
+          },
+          onInterrupt:()=>{
+            if(!current(s)||!stillPlaying(s))return;
+            if(!s.floor||s.floor.state==='dropped')floorSpeech(s,true);
+            cutFloor(s);
+            audit({type:'speech.control',voiceSessionId:s.id,stage:'interrupted'});
+          },
+          onStatus:stage=>audit({type:'speech.control',voiceSessionId:s.id,stage})});
+        void detector.connect().catch(()=>{if(s.interruptDetector===detector)s.interruptDetector=null;detector.close();});
+      }else if(s.nativeDuplex&&nativePlaybackPolicy!=='provider'&&nativeInterrupt&&current(s)){
         connectionStage('speech-control-connecting');
         s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,
           isSpeaking:()=>current(s)&&Boolean(s.playing||s.bridge?.responseActive),

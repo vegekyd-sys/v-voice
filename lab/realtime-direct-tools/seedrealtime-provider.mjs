@@ -98,6 +98,11 @@ export class SeedRealtimeBridge {
   constructor(request, {createWebSocket, apiKey}) {
     this.request = request;
     this.dialogId = request.previousDialog;
+    this.resume = request.resume;
+    if (this.resume?.history?.length || this.resume?.assistant) {
+      this.carried = '这是同一通电话断线前的近期对话。接通后从已有进度继续，保留来电者交代的细节。\n' +
+        JSON.stringify({history:this.resume.history,unfinishedAssistant:this.resume.assistant});
+    }
     this.createWebSocket = createWebSocket;
     this.apiKey = apiKey;
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
@@ -122,6 +127,7 @@ export class SeedRealtimeBridge {
     return true;
   }
   async connect() {
+    const resumeDialogId=this.dialogId;
     const socket = await this.createWebSocket(endpoint, {headers:{'X-Api-Key':this.apiKey,'X-Api-Connect-Id':randomUUID()}, maxPayload:2*1024*1024});
     if (this.closed) { socket.on('error',()=>{}); socket.close(); throw Error('通话已结束'); }
     this.socket = socket;
@@ -203,6 +209,9 @@ export class SeedRealtimeBridge {
           this.abortConnect = null;
           this.ready = true;
           this.dialogId = event.session?.id || this.dialogId;
+          if (this.resume && resumeDialogId && !this.greeted) this.request.onDiagnostic?.({
+            stage:event.session?.id===resumeDialogId?'seed-dialog-resumed':'seed-dialog-unconfirmed',
+          });
           this.appliedProactive = this.proactive;
           // A fresh 20 ms delay after each callback slowly falls behind a
           // continuously recording microphone. Pace against the monotonic clock.
@@ -264,6 +273,7 @@ export class SeedRealtimeBridge {
     this.typed.pcm = source.subarray(frameBytes);
     if (!this.typed.pcm.length) {
       // Leave end-of-turn detection to the model, just like a microphone utterance.
+      if(this.typed.commit)this.send({type:'input_audio_buffer.commit'});
       this.typed.finish(true);
       this.typed = null;
     }
@@ -288,8 +298,10 @@ export class SeedRealtimeBridge {
     // (A turn opened the moment the model canceled its own reply, with nobody talking, never
     // closes either: regression of 12/01, 120 s of silence until the idle hang-up.)
     const turn = this.turn;
-    if (turn && (turn.voiced || turn.afterCancel && now - turn.at >= HESITATION_MS) && !turn.committed && !this.responseActive && !this.typed &&
-        now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
+    const speakingOverV = this.request.judgedBargeIn && this.clientPlaying && turn?.voiced;
+    const quietMs = speakingOverV ? 320 : HESITATION_MS;
+    if (turn && (turn.voiced || turn.afterCancel && now - turn.at >= HESITATION_MS) && !turn.committed &&
+        (!this.responseActive || speakingOverV) && !this.typed && now - (this.voiceAt ?? -Infinity) >= quietMs) {
       turn.committed = true;
       this.send({type:'input_audio_buffer.commit'});
       this.request.onDiagnostic?.({stage:'turn-committed'});
@@ -305,13 +317,13 @@ export class SeedRealtimeBridge {
     }
     this.flushSpeech(now);
   }
-  async sendTypedSpeech(text, audio) {
+  async sendTypedSpeech(text, audio, {commit=false}={}) {
     const pcm = await audio;
     if (!this.ready || this.typed || !pcm?.length) return false;
     // The synthesized utterance is the input. A history insertion would add a second user turn.
     this.microphone = Buffer.alloc(0);
     this.releaseQuestionPhoto();
-    return new Promise(finish => { this.typed = {pcm,finish}; this.typedTranscript = text; });
+    return new Promise(finish => { this.typed = {pcm,finish,commit}; this.typedTranscript = text; });
   }
   sendImage(jpeg, {still = false, sharp = false} = {}) {
     if (!this.ready) return false;
@@ -450,7 +462,7 @@ export class SeedRealtimeBridge {
       const spoken = this.spoken?.id === retiredResponseId ? this.spoken : null;
       const line = spoken?.host ?? host ?? null;
       // A lesson still playing is the floor judge's (session.mjs): said to V it stops, side talk does not.
-      if (r.scriptedPlaying?.()) {
+      if (r.scriptedPlaying?.() || r.judgedBargeIn && this.clientPlaying) {
         clearTimeout(this.floorHold?.timer);
         const held = this.floorHold = {retiredResponseId,host:line,generated:spoken?.generated === true,items:new Set(this.turn?.item ? [this.turn.item] : [])};
         // No verdict (nobody spoke, so the judge was never asked): the lesson is said on all the same.
@@ -501,7 +513,7 @@ export class SeedRealtimeBridge {
           // The model has finished making V's line and does not cancel it, but it is still playing: the
           // caller's own words stop it (call 21a8ac6e: a 46 s lesson had been made in 6 s).
           // (While a lesson plays, the floor judge decides: the caller may be talking to someone else.)
-          else if (!this.interruption && this.clientPlaying && this.spoken && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
+          else if (!this.interruption && this.clientPlaying && this.spoken && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.() && !r.judgedBargeIn) this.interruptPlayback('caller-speech');
           r.onInputCaption?.(echo ? '' : text);
         }
         break;
@@ -685,7 +697,7 @@ export class SeedRealtimeBridge {
     this.interruption = {retiredResponseId,host,retry,generated,items,timer:setTimeout(() => this.releaseInterruption('no-words'),CONFIRM_MS)};
     // A voice in the caller's audio as the model cancels is the caller: no need to wait for the words.
     // (The phantom cancels came with the App's microphone silent.)
-    if (performance.now() - (this.voiceAt ?? -Infinity) < VOICED_CANCEL_MS) this.confirmInterruption();
+    if (!this.request.judgedBargeIn && performance.now() - (this.voiceAt ?? -Infinity) < VOICED_CANCEL_MS) this.confirmInterruption();
   }
   // The caller is speaking in this turn (a voice in the uplink, or words that are not V's): told once, as
   // SeedDuplex tells it, so the phones hold V's speech and the service weighs the turn.
@@ -695,10 +707,14 @@ export class SeedRealtimeBridge {
     this.request.onInputSpeech?.(true);
   }
   /** What the floor judge made of the caller's words over a lesson: 'cut', 'dropped' or 'none' (no words). */
-  floorVerdict(outcome) {
+  floorVerdict(outcome, responseId) {
     const held = this.floorHold;
     clearTimeout(held?.timer);
     this.floorHold = null;
+    if (outcome === 'cut' && responseId && this.spoken?.id===responseId && !held) {
+      this.interruptPlayback('addressed');
+      return;
+    }
     if (outcome === 'cut') {
       const spoken = held?.host ? {host:held.host} : this.spoken;
       this.spoken = null;
@@ -932,10 +948,36 @@ export class SeedRealtimeBridge {
   triggerGreeting() {
     if (!this.ready || this.greeted) return;
     this.greeted = true;
-    this.speakProgress(this.request.greetingText ?? DOUBAO_PERSONAL_GREETING,{caption:true,source:'greeting'});
+    if (this.resume?.remaining) {
+      this.speakProgress(this.resume.remaining,{caption:true,source:'resumed-lesson'});
+      return;
+    }
+    if (this.resume?.unfinished && this.request.synthesizeResume) {
+      void this.resumeSpeech();
+      return;
+    }
+    this.speakProgress(this.resume?.history?.length ? '接上了。' : this.request.greetingText ?? DOUBAO_PERSONAL_GREETING,{caption:true,source:'greeting'});
+  }
+  async resumeSpeech() {
+    const cue='电话接上了，请接着讲。';
+    try {
+      const audio=await this.request.synthesizeResume(cue);
+      if (!this.ready || this.closed || this.turn?.voiced || this.receivingSpeech) return;
+      this.request.onDiagnostic?.({stage:'seed-resume-cue'});
+      await this.sendTypedSpeech(cue,audio,{commit:true});
+    } catch {
+      if (this.ready&&!this.closed) this.speakProgress('接上了。',{caption:true,source:'greeting'});
+    }
   }
   sendUserMessage(text) { this.send({type:'conversation.item.create',items:[{id:randomUUID(),type:'message',role:'user',content:[{type:'input_text',text}]}]}); }
-  lastWords() { return {dialogId:this.dialogId}; }
+  lastWords({position}={}) {
+    const {spoken}=this;
+    const host=spoken?.host;
+    const playedChars=position && position.responseId===spoken?.id ? position.playedMs / SPOKEN_MS_PER_CHAR : null;
+    return {dialogId:this.dialogId,history:this.callLog.slice(-12),assistant:spoken?.text?.slice(-800),
+      unfinished:Boolean(spoken&&!spoken.generated || position?.remainingMs>0),
+      remaining:host ? (playedChars===null ? this.hostRemainder(host,{heard:true}) : fromSentence(host.text,playedChars)) : ''};
+  }
   close() {
     if (this.closed) return;
     if (this.ready) this.send({type:'session.close'});

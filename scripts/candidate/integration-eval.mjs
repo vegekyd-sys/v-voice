@@ -9,14 +9,17 @@ import OpusScript from 'opusscript';
 import {createMicDecoder} from '../../lab/realtime-direct-tools/opus-downlink.mjs';
 import {markJpeg} from '../../lab/gpt-live-h5/frame-mark.mjs';
 
-const root = '/var/lib/v-voice-candidates/integration-20261203';
-const base = 'http://127.0.0.1:29736';
+const candidate = process.env.VOICE_TEST_CANDIDATE ?? 'integration-20261203';
+const port = {'integration-20261203':29736,'app-web-parity-20261203':29724}[candidate];
+if (!port) throw Error('Only the two isolated Voice Candidates are supported');
+const root = '/var/lib/v-voice-candidates/'+candidate;
+const base = 'http://127.0.0.1:'+port;
 const [model='seedrealtime',suite='latency',rate='0'] = process.argv.slice(2);
 const kbps = Number(rate);
-const dir = path.join(root,'eval');
+const dir = '/var/lib/v-voice-candidates/integration-20261203/eval';
 const material = path.join(dir,'material');
 const allowedModels = ['gemini-4-live','seedrealtime','seeduplex','gpt-live-11'];
-const suites = ['health','latency','language','vision','tools','lookup','stop','aside','proactive','redial','captions','smoke'];
+const suites = ['health','latency','language','vision','tools','lookup','stop','aside','proactive','redial','captions','smoke','floor-aside','floor-stop'];
 if (!allowedModels.includes(model) || !suites.includes(suite) || ![0,96].includes(kbps)) throw Error('Invalid suite, model or rate');
 if (suite !== 'health' && process.env.VOICE_TEST_ALLOW_PAID !== '1') throw Error('Explicit authorization for a paid Candidate call required');
 if ((process.env.VOICE_TEST_RUN ?? '').match(/[^a-zA-Z0-9_-]/u)) throw Error('Invalid run name');
@@ -46,7 +49,7 @@ const api = (route,body) => new Promise((resolve,reject) => {
   req.on('timeout',()=>req.destroy(Error('Candidate API timed out')));
   req.end(bytes);
 });
-const cookieFile = path.join(dir,'session-cookie.private');
+const cookieFile = path.join(dir,candidate==='integration-20261203'?'session-cookie.private':'parity-cookie.private');
 headers.cookie = await readFile(cookieFile,'utf8').catch(()=>'');
 if (!headers.cookie) {
   const exchange=await api('access?entry=tianyi',{access});
@@ -56,7 +59,7 @@ if (!headers.cookie) {
 }
 const {value:status} = await api('status');
 const {sourceCommit:buildCommit}=JSON.parse(await readFile(path.join(root,'release.json'),'utf8'));
-if (status?.nativeDialVersion!==1 || status?.nativeMediaVersion!==1 || status?.defaultModel!=='seedrealtime') throw Error('Unexpected Candidate contract');
+if (status?.nativeDialVersion!==1 || status?.nativeMediaVersion!==1 || (candidate==='integration-20261203' && status?.defaultModel!=='seedrealtime')) throw Error('Unexpected Candidate contract');
 if (suite==='health') {
   const defaults=await api('page/default-model',{});
   const publicResponse=await fetch(origin+'/voice/',{redirect:'manual',signal:AbortSignal.timeout(12000)}).catch(()=>null);
@@ -198,6 +201,7 @@ function receive(message) {
 async function dial(resumed) {
   reservation=null; revision=0; lagged=false; ready=false; paused=false; closedUnexpectedly=false;
   const query=new URLSearchParams({model,dialVersion:'1',nativeRuntimeVersion:'1',nativeMediaVersion:'1',nativeFeatures:'resume,caption'});
+  if(candidate==='app-web-parity-20261203') query.set('nativeFeatures',(status.nativeFeatures??[]).filter(x=>['resume','caption'].includes(x)).join(',')||'caption');
   if(resumed) query.set('resumed',JSON.stringify(resumed));
   const socket=new WebSocket(base.replace('http:','ws:')+'/voice/api/dial?'+query,{headers});
   ws=socket;
@@ -321,6 +325,19 @@ try {
     await frame('camera'); await sleep(1100); await frame('camera'); await say('camera');
     await frame('photo','live',true); await sleep(1250); await say('photo');
     await frame('detail-live'); await sleep(1250); await frame('detail','detail'); await say('detail');
+  }
+  if(suite==='floor-aside'||suite==='floor-stop') {
+    for(let trial=1;trial<=5;trial++) {
+      const talking=await say('floor-long',{finish:false});
+      const audible=await waitFor(()=>talking.audioMs>=1700&&endPlayback>now()+420,12000);
+      if(!audible) { at('invalid.interrupt',{trial,reason:'no overlap'}); continue; }
+      const name=suite==='floor-stop'?'floor-stop':'floor-aside'+trial;
+      at('interrupt.target',{trial,name,playing:true,queuedMs:Math.round(endPlayback-now()),beforeMs:Math.round(talking.audioMs)});
+      const interrupted=await say(name,{overlap:true,finish:false});
+      const deadline=interrupted.start+(suite==='floor-stop'?1600:4400);
+      while(now()<deadline&&active()) await sleep(40);
+      await waitFor(()=>endPlayback<now()-400,17000);
+    }
   }
   if(suite==='stop'||suite==='aside') {
     for(const name of suite==='stop'?['stop']:['aside1','aside2','aside3']) {

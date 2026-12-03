@@ -108,7 +108,7 @@ export class GeminiLiveBridge {
         : this.instructions),
       ...(declarations.length ? {tools:[{functionDeclarations:declarations}]} : {}),
       realtimeInputConfig:{
-        activityHandling:'START_OF_ACTIVITY_INTERRUPTS',
+        activityHandling:this.request.judgedBargeIn?'NO_INTERRUPTION':'START_OF_ACTIVITY_INTERRUPTS',
         automaticActivityDetection:{
           startOfSpeechSensitivity:'START_SENSITIVITY_LOW',
           prefixPaddingMs:80,
@@ -307,7 +307,7 @@ export class GeminiLiveBridge {
     if (this.response) return this.response;
     // A turn can finish generating while its PCM is still playing. If Google
     // answers the caller's new turn, retire only that old audio still on the phone.
-    if (this.clientPlaying) this.clearResponse('response-replaced');
+    if (this.clientPlaying && !this.request.judgedBargeIn) this.clearResponse('response-replaced');
     const response = {id:randomUUID(),caption:{text:'',pending:'',emitted:0},notice:this.nextNotice};
     this.nextNotice = null;
     this.response = response;
@@ -328,6 +328,10 @@ export class GeminiLiveBridge {
   handleBargeIn({confirmed = false} = {}) {
     if (!confirmed) return;
     this.clearResponse('barge-in');
+  }
+
+  floorVerdict(outcome,responseId) {
+    if (outcome==='cut' && responseId) this.clearedResponseId = responseId;
   }
 
   cancelPendingResponse() { this.clearResponse('cancelled'); }

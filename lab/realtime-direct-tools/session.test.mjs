@@ -15,7 +15,7 @@ import {VOICE_CAPABILITY_POLICY} from '../gpt-live-h5/capability-policy.mjs';
 async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}),model='grok',options={}) {
  const peers=[],audit=[],invocations=[];let sdkTask;
  class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));}
-  send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
+  send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.setup)queueMicrotask(()=>this.emit('message',Buffer.from('{"setupComplete":{}}'),false));if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
   close(){this.readyState=3;this.emit('close');}}
  class Server {handleUpgrade(req,socket,head,done){done(socket);}close(){}}
  const gateway={request:async(method,args)=>{
@@ -2524,7 +2524,7 @@ test('SeedRealtime sends JPEG and microphone to one session, only a provider can
   const f=await fixture(undefined,'seedrealtime',{
     apiKeys:{seedrealtime:'test',seeduplex:'test'},
     speakerRouting:{reserve:forbidden,close(){},has:()=>false},
-    nativeInterrupt:forbidden,floorJudge:forbidden,
+    nativeInterrupt:forbidden,floorJudge:null,
     assets:{available:true,audience:'all',watch:()=>()=>{},context:()=>'',digest:()=>[]}
   });
   t.after(()=>f.service.dispose());
@@ -3522,6 +3522,51 @@ test('SeedRealtime refused on its conversation record before V has spoken starts
   assert(second.sent.some(e=>e.type==='speech_text_buffer.commit'),'and V greets on it');
   assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='context-dropped'));
   assert(!f.client.sent.some(e=>e.type==='error'),'the caller sees no failure');
+});
+
+test('ordinary Gemini speech uses the shared floor decision and a confirmed stop retires its audio',async t=>{
+  let detector;
+  const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},floorJudge:async()=>({toV:false,ms:20}),
+    nativeInterrupt:options=>{detector=options;return {connect:async()=>{},append(){},close(){}};}});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.upstream.sent[0].setup.realtimeInputConfig.activityHandling,'NO_INTERRUPTION');
+  const audio={inlineData:{mimeType:'audio/pcm;rate=24000',data:Buffer.alloc(9600).toString('base64')}};
+  f.event({serverContent:{modelTurn:{parts:[audio]},outputTranscription:{text:'先说潮汐。'}}});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  f.event({voiceActivity:{type:'ACTIVITY_START'}});
+  f.event({serverContent:{inputTranscription:{text:'阿明，书在桌上。',finished:true}}});
+  assert(await until(()=>f.client.sent.some(e=>e.type==='input.speech.ignored')));
+  assert(!f.client.sent.some(e=>e.type==='audio.clear'));
+  f.event({voiceActivity:{type:'ACTIVITY_START'}});
+  detector.onInterrupt();
+  assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,1);
+  const before=f.client.sent.filter(e=>e.type==='audio').length;
+  f.event({serverContent:{modelTurn:{parts:[audio]}}});
+  assert.equal(f.client.sent.filter(e=>e.type==='audio').length,before);
+});
+
+test('SeedRealtime redial carries the provider dialog and recent words after an unfinished answer',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},typedSpeech:async()=>Buffer.alloc(640,1)});
+  t.after(()=>f.service.dispose());
+  const lost=f.reservation.voiceSessionId;
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'caller',transcript:'暗号是小松果八三一'});
+  f.event({type:'response.created',question_id:'reply'});
+  f.event({type:'response.output_text.delta',question_id:'reply',text:'第一点是陆地上的岩石。'});
+  f.client.emit('close',1006);
+  assert(await until(()=>f.service.lostCall(lost)));
+  const call=await f.service.reserve({model:'seedrealtime',sessionKey:'agent:makaron:explicit:personal-fixture',ownerMedia:true,resumed:{previousCall:lost,clean:false}});
+  const client=new EventEmitter();client.readyState=1;client.sent=[];
+  client.send=raw=>client.sent.push(JSON.parse(raw));
+  client.close=()=>{client.readyState=3;client.emit('close');};
+  f.service.upgrade({},client,Buffer.alloc(0),call.voiceSessionId,call.relayTicket);
+  assert(await until(()=>client.sent.some(e=>e.type==='ready')));
+  const upstream=f.peers.at(-1), setup=upstream.sent.find(e=>e.type==='session.create');
+  assert.equal(setup.session.id,'fixture-dialog');
+  assert.match(setup.session.instructions,/暗号是小松果八三一[\s\S]*第一点是陆地上的岩石/u);
+  client.emit('message',Buffer.from('{"type":"greeting"}'),false);
+  assert(await until(()=>upstream.sent.some(e=>e.type==='input_audio_buffer.commit')));
+  assert(f.audit.some(e=>e.stage==='seed-dialog-resumed'));
+  assert(f.audit.some(e=>e.stage==='seed-resume-cue'));
 });
 
 test('a redial cut before it was ready gives the lost call back to the redial after it',async t=>{

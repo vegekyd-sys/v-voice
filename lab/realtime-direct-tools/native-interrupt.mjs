@@ -16,11 +16,11 @@ export function explicitSpeechStop(text,final=false){
 }
 
 export class NativeInterruptAsr{
-  constructor({apiKey,inputSampleRate=24000,isSpeaking=()=>false,getResponseId,onInterrupt=()=>{},onStatus=()=>{},settleMs=400,createAsr=o=>new VolcAsrStream(o)}){
+  constructor({apiKey,inputSampleRate=24000,isSpeaking=()=>false,getResponseId,onInterrupt=()=>{},onUtterance,onStatus=()=>{},settleMs=400,createAsr=o=>new VolcAsrStream(o)}){
     if(!apiKey)throw Error('Native interruption ASR credential missing');
     if(![16000,24000].includes(inputSampleRate))throw Error('Unsupported speech-control input rate');
     this.apiKey=apiKey;this.inputSampleRate=inputSampleRate;this.isSpeaking=isSpeaking;this.getResponseId=getResponseId;this.windows=[];
-    this.onInterrupt=onInterrupt;this.onStatus=onStatus;this.createAsr=createAsr;this.settleMs=settleMs;
+    this.onInterrupt=onInterrupt;this.onUtterance=onUtterance;this.onStatus=onStatus;this.createAsr=createAsr;this.settleMs=settleMs;
     this.resampler=new Pcm24To16Resampler();this.inputBytes=0;this.offsetMs=0;
     this.lastControlStart=-Infinity;this.epoch=0;this.ready=false;this.closed=false;this.retries=[];
   }
@@ -39,13 +39,15 @@ export class NativeInterruptAsr{
     if(!this.ready)return;
     for(const turn of event.body?.result?.utterances??[]){
       const start=this.offsetMs+(turn.start_time??0);
+      const owner=this.getResponseId?this.windows.findLast(x=>x.startMs<=start)?.responseId:null;
+      if(this.onUtterance&&Number.isFinite(start)&&owner&&owner===this.getResponseId()&&this.isSpeaking()&&turn.text)
+        this.onUtterance({text:turn.text,final:turn.definite===true,responseId:owner});
       const early=explicitSpeechStop(turn.text,false),final=turn.definite===true&&explicitSpeechStop(turn.text,true);
       if(this.pending&&start>=this.pending.start-750&&(!final||Math.abs(start-this.pending.start)>750)){clearTimeout(this.settle);this.pending=null;}
       if(!Number.isFinite(start)||start<=this.lastControlStart+750||!explicitSpeechStop(turn.text,turn.definite===true))continue;
       // Mark even an idle control: replayed ASR history cannot later cancel a
       // new response just because V started speaking after the original words.
       // A delayed transcript must not cancel the answer to a newer user turn.
-      const owner=this.getResponseId?this.windows.findLast(x=>x.startMs<=start)?.responseId:null;
       if(!this.isSpeaking()||this.getResponseId&&(!owner||owner!==this.getResponseId())){this.lastControlStart=start;continue;}
       const fire=()=>{this.lastControlStart=start;if(!this.closed&&this.ready&&this.isSpeaking()&&(!this.getResponseId||owner===this.getResponseId()))this.onInterrupt();};
       if(early||this.settleMs===0){clearTimeout(this.settle);this.pending=null;fire();}

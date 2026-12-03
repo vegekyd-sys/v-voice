@@ -94,7 +94,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','frame-yield','proactive-switch','proactive-switched','proactivity-switch-failed','session-resumed','resume-rejected','go-away'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','frame-yield','proactive-switch','proactive-switched','proactivity-switch-failed','session-resumed','seed-dialog-resumed','seed-dialog-unconfirmed','seed-resume-cue','resume-rejected','go-away'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -193,7 +193,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;
-      return enqueue({...owner,type:event.type,outcome:event.outcome,toV:typeof event.toV==='boolean'?event.toV:null,
+      return enqueue({...owner,type:event.type,outcome:event.outcome,...(event.partial===true?{partial:true}:{}),toV:typeof event.toV==='boolean'?event.toV:null,
         probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
         ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{}),
         ...(typeof event.heard==='string'?{heard:event.heard.slice(0,300)}:{}),
