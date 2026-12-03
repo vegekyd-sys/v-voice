@@ -69,6 +69,7 @@ test('calls and session list: entry kind, label, duration, how it ended, device 
   assert.equal(calls.length,3);
   const a=calls.find(c=>c.voiceSessionId===CALL_A);
   assert.deepEqual([a.entryKind,a.terminal,a.label,a.durationMs,a.ended,a.userTurns,a.assistantTurns,a.toolCalls],['feishu-group','ios','示例群',60000,'requested',1,1,1]);
+  assert.deepEqual([a.model,a.modelVersion],['seeduplex','demo-duplex'],'the id a caller picks, with the provider version beside it');
   const c=calls.find(x=>x.voiceSessionId===CALL_C);
   assert.deepEqual([c.entryKind,c.terminal,c.ended],['device','device',null]);
   const list=groupSessions(calls);
