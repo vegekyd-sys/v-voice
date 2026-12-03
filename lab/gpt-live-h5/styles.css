@@ -2418,6 +2418,9 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .camera-round svg { display:block; width:22px; height:22px; }
 .camera-flip { margin-left:auto; }
 .photo-camera .camera-share { display:inline-flex; align-items:center; gap:8px; padding:8px 15px; font-weight:600; font-size:14px; min-height:44px; }
+.photo-camera .camera-proactive .camera-indicator { background:#ad9cb3; }
+.photo-camera .camera-proactive[aria-pressed="true"] { color:#fff; background:#a2446dee; border-color:#ffffff66; }
+.photo-camera .camera-proactive[aria-pressed="true"] .camera-indicator { background:#fff; }
 .photo-camera .camera-shutter { display:grid; place-items:center; width:54px; height:54px; padding:4px; border:2px solid white; border-radius:50%; background:#28212d55; }
 .camera-shutter span { width:100%; height:100%; border-radius:50%; background:white; }
 .photo-camera button:disabled { opacity:.45; cursor:default; }

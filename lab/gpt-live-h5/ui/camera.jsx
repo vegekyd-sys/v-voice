@@ -5,7 +5,47 @@ function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
 }
 
-export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
+// The caller's last choice for V speaking up on its own while the camera is shared (this browser or App page).
+const PROACTIVE_STORAGE = 'v.camera.proactive';
+const storedProactive = () => { try { return localStorage.getItem(PROACTIVE_STORAGE) === '1'; } catch { return false; } };
+const storeProactive = on => { try { localStorage.setItem(PROACTIVE_STORAGE, on ? '1' : '0'); } catch {} };
+
+// 主动说话: with the camera shared, V speaks up on its own when what it sees changes ("read the digits I hold
+// up", then only the camera). A switch of the call's model (trait proactiveSpeech), on only while sharing:
+// the service turns it on when the caller does, and off again when the camera closes.
+function useProactive(setProactive, owner, sharing) {
+  const [on, setOn] = useState(false), [pending, setPending] = useState(false);
+  const live = useRef(false), shown = useRef(false);
+  const ask = async want => {
+    setPending(true);
+    try {
+      const next = await setProactive(want, owner);
+      if (next !== true && next !== false) return null;
+      live.current = next;
+      // (Switched on as the camera was closing: off again.)
+      if (!shown.current) { if (next) { live.current = false; void setProactive(false, owner); } return null; }
+      setOn(next);
+      return next;
+    } finally { if (shown.current) setPending(false); }
+  };
+  useEffect(() => {
+    if (!setProactive || !sharing) return;
+    shown.current = true;
+    if (storedProactive()) void ask(true);
+    return () => {
+      shown.current = false;
+      if (live.current) { live.current = false; void setProactive(false, owner); }
+    };
+  }, [setProactive, owner, sharing]);
+  const toggle = async () => {
+    if (pending) return;
+    const next = await ask(!on);
+    if (next !== null) storeProactive(next);
+  };
+  return {on, pending, toggle};
+}
+
+export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
@@ -14,6 +54,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const [ready,setReady] = useState(false), [canFlip,setCanFlip] = useState(false);
   const [mirrored,setMirrored] = useState(false), [error,setError] = useState('');
   const [delivered,setDelivered] = useState(false), [preview,setPreview] = useState('');
+  const proactive = useProactive(onFrame ? setProactive : undefined, owner, Boolean(onFrame));
 
   useEffect(() => {
     const cameraID = crypto.randomUUID();
@@ -205,7 +246,12 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     <div className="camera-top">
       {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
         <span className="camera-indicator" aria-hidden="true"/>停止分享
-      </button> : <button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
+      </button> : null}
+      {onFrame && setProactive && <button className="camera-share camera-proactive" type="button" aria-pressed={proactive.on} data-pending={proactive.pending}
+        disabled={proactive.pending} onClick={() => void proactive.toggle()} title="打开后不用开口，V 看到画面变化会主动说">
+        <span className="camera-indicator" aria-hidden="true"/>{proactive.pending ? '切换中…' : proactive.on ? '主动说话 · 开' : '主动说话'}
+      </button>}
+      {onFrame ? null :<button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}

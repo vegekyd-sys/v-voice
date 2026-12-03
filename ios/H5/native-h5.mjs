@@ -51,6 +51,12 @@ mountCallUi(document,view,{
     mute:()=>void send('mute').catch(()=>{}),
     composerOpen:()=>view.get().composer.open,compose:open=>view.set(s=>({composer:{...s.composer,open}})),
     cameraOwner: () => owner,
+    // 主动说话 while the camera is shared: a page feature, relayed by the App's `service` command.
+    async setProactive(on,id) {
+      if (owner !== id || !current?.active || !pageRequests()) return null;
+      try { const receipt = await page('proactive',{on:on === true},id); return owner === id ? receipt?.on === true : null; }
+      catch { return null; }
+    },
     nativePreview: {
       start: (id,cameraID,facing) => post('cameraStart',{cameraID,facing},id),
       frame: async (id,cameraID) => (await post('cameraFrame',{cameraID},id)).jpeg,

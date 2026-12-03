@@ -55,8 +55,16 @@ const PCM24_BYTES_PER_MS = 48;
 // Opt-in protocol trace for a Candidate: event names, ids and sizes only, never text or audio.
 const TRACE = process.env.VOICE_SEED_REALTIME_TRACE === '1';
 // The model speaking up on its own (what it sees change, a pause): on in Volcengine's own web
-// demo (extension.extra.enable_proactive_speak), off here unless a Candidate opts in for comparison.
+// demo (extension.extra.enable_proactive_speak). Off unless the caller switches it on during a call
+// (setProactive) or a Candidate starts every call with it.
 const PROACTIVE = process.env.VOICE_SEED_REALTIME_PROACTIVE === '1';
+// Speaking up about a change takes a steady two frames a second (raw API 12/03, a rule said once and four
+// digit cards shown with nobody talking: at 2 fps 12/12 read in 2.3-4.4 s; at the phone's 1 fps 3/4,
+// 4.8 s). The phone sends at most one a second (its uplink is the call's), so with proactive speaking on
+// the newest frame is sent to the model again between the phone's frames: 12/12, 3.8 s. Not past this
+// age (the phone's slowest pace is one in 6 s), so a camera that stopped is not shown on.
+const LIVE_REPEAT_MS = 6500;
+const FRAME_GAP_MS = 500;
 const units = text => (String(text ?? '').match(/\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? []).length;
 // The part of a line from the start of the sentence that `chars` characters reach into.
 function fromSentence(text, chars) {
@@ -96,6 +104,7 @@ export class SeedRealtimeBridge {
     this.ready = false;
     this.said = [];
     this.ignoredQuestions = new Set();
+    this.proactive = request.proactive ?? PROACTIVE;
   }
   send(message) {
     if (this.socket?.readyState !== 1 || this.closed) return false;
@@ -209,7 +218,7 @@ export class SeedRealtimeBridge {
         session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:instructions.join('\n'),
           audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:this.request.voice ?? SEED_REALTIME_VOICE}},
           tools:tools.map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
-        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:PROACTIVE}}
+        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:this.proactive}}
       }));
     });
   }
@@ -240,11 +249,13 @@ export class SeedRealtimeBridge {
     this.watchTurn(bytes);
     // A photo is one capture. Keep it in the video stream while the caller's
     // question is reaching the model, including the time needed to synthesize it.
+    const now = performance.now();
     if (this.still) {
-      const now = performance.now();
       if (now >= this.still.until) this.still = null;
       else if ((this.socket.bufferedAmount ?? 0) <= 256*1024 && now - this.lastImageAt >= 500) this.appendImage(this.still.jpeg,now);
-    }
+    } else if (this.proactive && this.liveFrame && now - this.liveFrame.at < LIVE_REPEAT_MS && now - this.lastImageAt >= FRAME_GAP_MS &&
+               (this.socket.bufferedAmount ?? 0) <= 256*1024) this.appendImage(this.liveFrame.jpeg,now);
+    if (this.wantProactive !== undefined) this.switchProactive(now);
     if (!this.typed) { this.microphone = source.subarray(frameBytes); return; }
     this.typed.pcm = source.subarray(frameBytes);
     if (!this.typed.pcm.length) {
@@ -321,7 +332,9 @@ export class SeedRealtimeBridge {
     // Keep the newest selection for the next video tick even if the previous
     // picture has just been sent. Live video supplies its own next frame.
     this.still = still ? {jpeg,until:now+10000} : null;
-    if (this.socket.bufferedAmount > 256*1024 || now-this.lastImageAt < 500) return still;
+    this.liveFrame = still ? null : {jpeg,at:now};
+    // (With proactive speaking on, a live frame that comes just after a repeat is still the newest: it goes next.)
+    if (this.socket.bufferedAmount > 256*1024 || now-this.lastImageAt < 500) return still || this.proactive;
     return this.appendImage(jpeg,now);
   }
   appendImage(jpeg,now) {
@@ -581,7 +594,8 @@ export class SeedRealtimeBridge {
     else this.speakProgress(spoken,{caption:true,again:Array.from(spoken).length <= HOST_RETRY_CHARS});
   }
   speakProgress(text,{caption=false,source='V-backend-summary',again=false}={}) {
-    if (!text || !this.ready) return;
+    // (A line that comes while the session is opened again for the proactive switch waits for it.)
+    if (!text || !this.ready && !this.reopening) return;
     // Only the newest progress line is worth saying; results and scripts all are.
     if (source === 'task-progress') this.hostQueue = this.hostQueue.filter(line => line.source !== 'task-progress');
     this.hostQueue.push({text,caption,source,again});
@@ -747,6 +761,44 @@ export class SeedRealtimeBridge {
     if (this.clientPlaying && speaking !== true) this.clientStoppedAt = performance.now();
     this.clientPlaying = speaking === true;
     if (!this.clientPlaying) this.flushContext();
+  }
+  /**
+   * The caller's switch for the model speaking up on its own about what it sees. The service takes it only
+   * when a session is created (session.update leaves it as it was, raw API 12/03), so the session is opened
+   * again on the same dialog: the model keeps what was said (a rule said before the switch was followed
+   * after it, 12/12). That waits until nobody is speaking and no tool is waiting for its result.
+   * Returns the setting the call will have.
+   */
+  setProactive(on) {
+    if (this.closed) return false;
+    this.wantProactive = on === true;
+    this.switchProactive(performance.now());
+    return this.wantProactive ?? this.proactive;
+  }
+  switchProactive(now) {
+    if (this.wantProactive === this.proactive) { this.wantProactive = undefined; return; }
+    if (!this.ready || this.closed || this.responseActive || this.receivingSpeech || this.typed || this.clientPlaying || this.interruption ||
+        this.floorHold || this.turn || this.hostQueue.length || this.hostSent && now - this.hostSent.at < 3000 ||
+        now - (this.voiceAt ?? -Infinity) < HOST_QUIET_MS || [...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item))) return;
+    this.proactive = this.wantProactive;
+    this.wantProactive = undefined;
+    const old = this.socket;
+    this.ready = false;
+    this.reopening = true;
+    clearTimeout(this.clock);
+    // Out of this bridge's hands before it closes: its close is not a lost link.
+    this.socket = null;
+    this.microphone = Buffer.alloc(0);
+    this.unanswered = null;
+    old?.close();
+    this.request.onDiagnostic?.({stage:'proactive-switch',on:this.proactive});
+    void this.connect().then(() => {
+      this.reopening = false;
+      if (!this.closed) this.request.onDiagnostic?.({stage:'proactive-switched',on:this.proactive});
+    }).catch(error => {
+      this.reopening = false;
+      if (!this.closed) this.request.onError?.(error);
+    });
   }
   /** A live frame the service held back while the caller's audio was late: shown when they start to speak. */
   holdFrame(jpeg) { this.heldFrame = {jpeg,at:performance.now()}; }
