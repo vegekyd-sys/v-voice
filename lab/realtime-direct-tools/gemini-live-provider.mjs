@@ -1,5 +1,4 @@
 import {randomUUID} from 'node:crypto';
-import {Converter} from 'opencc-js/t2cn';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 
 export const GEMINI_LIVE_MODEL = 'gemini-4-live';
@@ -16,7 +15,7 @@ const IMAGE_QUEUE_BYTES = 64 * 1024;
 const MIC_QUEUE_BYTES = 128 * 1024;
 const SPEECH_LANGUAGE = 'zh-Hans';
 const SIMPLIFIED_CHINESE = '用普通话回答，中文回复和转写一律使用简体中文。';
-let simplifyCaption;
+let captionConverter;
 const instruction = text => ({parts:[{text}]});
 const blob = (mimeType, bytes) => ({mimeType,data:bytes.toString('base64')});
 
@@ -34,7 +33,6 @@ export class GeminiLiveBridge {
     this.backgroundTools = new Set();
     this.notices = [];
     this.instructions = [request.instructions,SIMPLIFIED_CHINESE].filter(Boolean).join('\n');
-    simplifyCaption ??= Converter({from:'t',to:'cn'});
     this.lastImageAt = -Infinity;
   }
 
@@ -43,6 +41,7 @@ export class GeminiLiveBridge {
   }
 
   async openWithResume() {
+    this.simplifyCaption = await (captionConverter ??= import('opencc-js/t2cn').then(({Converter}) => Converter({from:'t',to:'cn'})));
     try {
       await this.open(this.resume?.handle);
     } catch (error) {
@@ -55,7 +54,7 @@ export class GeminiLiveBridge {
 
   setup(handle) {
     const declarations = (this.request.tools ?? []).map(({name,description,parameters}) => ({
-      name,description,behavior:name === 'current_time' ? 'NON_BLOCKING' : 'BLOCKING',...(parameters ? {parametersJsonSchema:parameters} : {}),
+      name,description,behavior:'BLOCKING',...(parameters ? {parametersJsonSchema:parameters} : {}),
     }));
     return {
       model:'models/' + GEMINI_LIVE_MODEL,
@@ -306,7 +305,7 @@ export class GeminiLiveBridge {
         if (output) {
           response.text += output;
           // Convert the accumulated output so phrases split across WebSocket parts use the same dictionary.
-          response.caption = simplifyCaption(response.text);
+          response.caption = this.simplifyCaption(response.text);
           this.request.onTranscript?.('assistant',response.caption,false,response.notice?.source,metadata);
         }
         for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
@@ -335,14 +334,7 @@ export class GeminiLiveBridge {
     const response = result && typeof result === 'object' && !Array.isArray(result) ? result : {result};
     if (Buffer.byteLength(JSON.stringify(response)) > TOOL_RESULT_MAX_BYTES) throw Error('Gemini Live 工具结果过大');
     this.calls.delete(id);
-    // Only the immediate, local clock lookup should interrupt generation to read its result.
-    // An ignored aside is still acknowledged to Google without prompting an answer.
-    const reply = {id,name,response};
-    if (name === 'current_time') {
-      if (response.ignored) reply.scheduling = 'SILENT';
-      else if (typeof response.now === 'string') reply.scheduling = 'INTERRUPT';
-    }
-    this.send({toolResponse:{functionResponses:[reply]}});
+    this.send({toolResponse:{functionResponses:[{id,name,response}]}});
   }
 
   lastWords() {

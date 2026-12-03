@@ -37,7 +37,7 @@ test('Gemini retains shared tool schema and uses documented PCM, vision and quic
   assert.equal(setup.model,'models/' + GEMINI_LIVE_MODEL);
   assert.equal(setup.generationConfig.thinkingConfig.thinkingLevel,'MINIMAL');
   assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,'Leda');
-  assert.deepEqual(setup.tools,[{functionDeclarations:[{name:'web_search',description:'查公开资料',behavior:'BLOCKING',parametersJsonSchema:parameters},{name:'current_time',description:'查时间',behavior:'NON_BLOCKING'}]}]);
+  assert.deepEqual(setup.tools,[{functionDeclarations:[{name:'web_search',description:'查公开资料',behavior:'BLOCKING',parametersJsonSchema:parameters},{name:'current_time',description:'查时间',behavior:'BLOCKING'}]}]);
   assert.deepEqual(setup.sessionResumption,{});
   assert.deepEqual(setup.contextWindowCompression,{slidingWindow:{}});
   assert.equal(bridge.sendImage(Buffer.from('jpeg-a')),true);
@@ -114,11 +114,8 @@ test('Gemini preserves tool call IDs, suppresses cancelled responses and lets a 
   ws.receive(call('clock','current_time'));
   bridge.submitToolResult('clock',{now:'2030-01-02 03:04:00',timezone:'Asia/Shanghai'});
   assert.deepEqual(ws.sent.at(-1).toolResponse.functionResponses,[{
-    id:'clock',name:'current_time',response:{now:'2030-01-02 03:04:00',timezone:'Asia/Shanghai'},scheduling:'INTERRUPT',
+    id:'clock',name:'current_time',response:{now:'2030-01-02 03:04:00',timezone:'Asia/Shanghai'},
   }]);
-  ws.receive(call('aside','current_time'));
-  bridge.submitToolResult('aside',{ignored:true});
-  assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].scheduling,'SILENT');
   ws.receive(call('two','delegate_to_v'));
   bridge.beginBackgroundTool('two');
   assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].name,'delegate_to_v');
