@@ -44,6 +44,16 @@ test('both models keep exact dialogue, deltas and independent call identities wi
   assert.equal((await stat(f.directory)).mode&0o777,0o700);
   assert.equal((await stat(path.join(f.directory,'2026-10-09.jsonl'))).mode&0o777,0o600);
 });
+test('Gemini call resumption is auditable without persisting the handle',async t=>{
+  const f=await fixture(t);
+  assert(f.created('v1','gemini-4-live'));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'session-resumed',handle:'SECRET'}));
+  await f.log.close();
+  const rows=await f.rows();
+  assert.equal(rows[0].provider,'gemini-4-live');
+  assert.equal(rows[1].stage,'session-resumed');
+  assert(!JSON.stringify(rows).includes('SECRET'));
+});
 test('Shanghai day rollover, process restart and close preserve append-only identities',async t=>{
   const f=await fixture(t);f.created();f.speech('user','before');f.tick(2000);f.speech('assistant','after');f.log.audit({type:'call.closed',voiceSessionId:'v1'});
   assert.equal(f.speech('assistant','late'),false);await f.log.close();
