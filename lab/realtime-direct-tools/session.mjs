@@ -741,7 +741,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.playback=createPlaybackPosition();
     s.replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:s.id,audit,callReport:callReportFactory?.(s.id),onStatus:value=>emit(s,{type:'reply.sync',...value})});
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
-    s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
+    s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,followCallerLanguage:traitsFor(model).providerTurnEvents&&traitsFor(model).hostToolSpeech,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
     sessions.set(s.id,s);
@@ -1280,7 +1280,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           // The result is in hand while its script is written: a voice that answers by itself is told so,
           // or it answers "still looking" in those seconds.
           target.backgroundResultReady?.(call.callId);
-          try{const script=await lesson.prepare({result:true,quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.question??'',ask:s.latestUserTurn?.text,reference:String(presentation.text),signal:AbortSignal.timeout(9000)});
+          try{const script=await lesson.prepare({result:true,quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.question??'',ask:(traitsOf(s).providerTurnEvents&&traitsOf(s).hostToolSpeech?backgroundCaller?.text:null)??s.latestUserTurn?.text,reference:String(presentation.text),signal:AbortSignal.timeout(9000)});
             if(script?.say){spokenText=script.say;told=true;audit({type:'backend.result-lesson',voiceSessionId:s.id,callId:call.callId});}}
           catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
           if(!current(s)||s.epoch!==epoch)return;

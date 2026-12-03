@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {setTimeout as delay} from 'node:timers/promises';
-import {createBackendDelegation,visibleText} from './backend.mjs';
+import {backendQuestion,createBackendDelegation,visibleText} from './backend.mjs';
 function fixture(){let status='running',text='真实最终结果',runId='initial',cancelError=false;const calls=[],audit=[],progress=[],delivered=[];
 const gateway={request:async(method,args)=>{calls.push({method,args});if(method==='voice.product.task.start')return {taskId:'owned-task',runId:'initial'};if(method==='voice.product.task.read')return {taskId:'owned-task',status,text,runId,runs:['initial',runId],progress:[]};if(method==='voice.product.task.control')return {taskId:args.taskId,ok:true,queued:true};if(method==='voice.product.task.cancel'){if(cancelError)throw Error('cancel unconfirmed');status='cancelled';return {taskId:'owned-task',cancelled:true};}throw Error('Unexpected method '+method);}};
 const backend=createBackendDelegation({gateway,sessionKey:'agent:makaron:feishu:group:oc_test',ownerId:'call',pollMs:1,audit:x=>audit.push(x),onProgress:p=>progress.push(p),taskDelivery:{started(){},completed:async(run,text)=>delivered.push({run,text}),failed:async()=>{},cancelled:async()=>{}}});
@@ -54,4 +54,15 @@ test('status reads failing for the whole window still end the task',async()=>{
  const backend=createBackendDelegation({gateway,sessionKey:'agent:makaron:feishu:group:oc_test',ownerId:'call',pollMs:1,readFailureMs:30,audit:x=>audit.push(x)});
  await assert.rejects(backend.run({question:'目标',callId:'tool'}),/TIMEOUT/);
  assert(audit.some(x=>x.type==='backend.read-retry'));
+});
+
+test('verbatim spoken task results follow the caller language without changing stable task prompts',()=>{
+ const request={callerTurn:{text:'Please explain the fictional museum visit in English.'}};
+ const existing=backendQuestion('Museum visit', '', request);
+ const localized=backendQuestion('Museum visit', '', request,{followCallerLanguage:true});
+ assert.match(existing,/两到三句自然中文/u);
+ assert.doesNotMatch(localized,/两到三句自然中文/u);
+ assert(localized.includes('摘要、最终正文及进展用此次 callerTurn.text 的语言'));
+ assert(localized.includes(request.callerTurn.text));
+ assert(localized.includes('【语音摘要】'));
 });
