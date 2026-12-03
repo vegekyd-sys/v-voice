@@ -308,7 +308,8 @@ server.on('upgrade',(req,socket,head)=>{
    });return;
  }
  if(req.headers.cookie!=='v_voice_access=fixture-cookie'||url.searchParams.get('voiceSessionId')!==active||url.searchParams.get('ticket')!=='fixture-ticket'){socket.destroy();return;}
- if(failSockets>0){failSockets--;failedSockets++;socket.destroy();return;}
+ // (Refused with a status: a connection simply reset is retried once by URLSession, and that retry would get through.)
+ if(failSockets>0){failSockets--;failedSockets++;socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
  wss.handleUpgrade(req,socket,head,ws=>{
    client=ws;emit({type:'ready'});if(earlyAudio){earlyAudio=false;audio();}
    observeClient(ws);
