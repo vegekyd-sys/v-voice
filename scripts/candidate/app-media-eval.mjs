@@ -249,12 +249,15 @@ async function cameraRun() {
   const stressMic={frames,opusPackets,shed};
   phase='P1';
   if(proactive&&ws.readyState===WebSocket.OPEN) {
-    await until(()=>speech===null&&play.until<now()-600,12000);
-    const ruleAt=now();
+    const previous=turn();
+    const settled=await until(()=>speech===null&&play.until<now()-1400&&(!previous||previous.answer),24000);
+    event('stress.settled',{settled});
     await voice('camera-rule');
-    await until(()=>speech===null,12000);
-    const acknowledged=await until(()=>log.some(e=>e.type==='audio.first'&&e.at>=ruleAt)&&play.until<now()-600,12000);
-    event('rule.complete',{acknowledged});await wait(1000);
+    const instruction=turn();
+    await until(()=>speech===null&&instruction.userFinal.length>0,18000);
+    const accepted=instruction.userFinal.length>0;
+    const acknowledged=accepted&&await until(()=>Boolean(instruction.answer)&&log.some(e=>e.type==='audio.first'&&e.at>instruction.endedAt)&&play.until<now()-700,15000);
+    event('rule.complete',{accepted,acknowledged});await wait(1000);
     recordGestures=true;
     for (const hand of [1,2,3,4,5]) {
       scene='hand-'+hand;event('gesture',{hand});
