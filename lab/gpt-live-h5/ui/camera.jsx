@@ -267,22 +267,24 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
   // While a lens opens (or the other one takes over) the last picture, if any, stays under frosted glass.
   return <section ref={section} className="photo-camera" aria-label="相机取景" aria-busy={!ready && !error} data-ready={ready} data-sharing={delivered} data-mirrored={mirrored}>
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <><video ref={video} muted playsInline aria-hidden="true"/><canvas ref={canvas} role="img" aria-label="相机预览"/></>}
-    <div className="camera-top">
-      {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
-        <span className="camera-indicator" aria-hidden="true"/>停止分享
-      </button> : null}
-      {onFrame && setProactive && <button className="camera-share camera-proactive" type="button" aria-pressed={proactive.on} data-pending={proactive.pending}
-        disabled={proactive.pending} onClick={() => void proactive.toggle()} title="打开后不用开口，V 看到画面变化会主动说">
-        <span className="camera-indicator" aria-hidden="true"/>{proactive.pending ? '切换中…' : proactive.on ? '主动说话 · 开' : '主动说话'}
+    <div className="camera-overlay">
+      <div className="camera-top">
+        {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
+          <span className="camera-indicator" aria-hidden="true"/>停止分享
+        </button> : null}
+        {onFrame && setProactive && <button className="camera-share camera-proactive" type="button" aria-pressed={proactive.on} data-pending={proactive.pending}
+          disabled={proactive.pending} onClick={() => void proactive.toggle()} title="打开后不用开口，V 看到画面变化会主动说">
+          <span className="camera-indicator" aria-hidden="true"/>{proactive.pending ? '切换中…' : proactive.on ? '主动说话 · 开' : '主动说话'}
+        </button>}
+        {onFrame ? null :<button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
+        {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
+        {proactive.hint && !error && <p className="camera-hint" role="status">先说一句要 V 看什么，再把画面给 V 看。</p>}
+      </div>
+      {result && !error && <button type="button" className="camera-result" onClick={result.open}>
+        {result.url && (result.kind==='image' ? <img src={result.url} alt="" onLoad={result.shown}/> : <video src={result.url} muted playsInline preload="metadata" onLoadedMetadata={result.shown}/>)}
+        <span>{result.kind==='video'?'视频':'图'}做好了 · 查看</span>
       </button>}
-      {onFrame ? null :<button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
-      {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
-      {proactive.hint && !error && <p className="camera-hint" role="status">先说一句要 V 看什么，再把画面给 V 看。</p>}
     </div>
-    {result && !error && <button type="button" className="camera-result" onClick={result.open}>
-      {result.url && (result.kind==='image' ? <img src={result.url} alt="" onLoad={result.shown}/> : <video src={result.url} muted playsInline preload="metadata" onLoadedMetadata={result.shown}/>)}
-      <span>{result.kind==='video'?'视频':'图'}做好了 · 查看</span>
-    </button>}
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}
