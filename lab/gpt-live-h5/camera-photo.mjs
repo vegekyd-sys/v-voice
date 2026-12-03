@@ -61,6 +61,7 @@ export const FRAME_SIZES = Object.freeze({live: LIVE, detail: DETAIL, detailMid:
 const MIN_CAMERA_KBPS = 64;
 const FIRST_UPLOAD_MS = 300;
 const NARROW_FRAME_BYTES = MIN_CAMERA_KBPS * FIRST_UPLOAD_MS / 8;
+const SLOW_ROUTE_FRAME_BYTES = 2000;
 const COMPACT_LIVE = Object.freeze({edge:256,qualities:[0.55,0.42],maxBytes:NARROW_FRAME_BYTES,shrink:true});
 const CAMERA_LOOK_MS = 300;
 const STATIC_LIVE_REFRESH_MS = 8000;
@@ -195,13 +196,13 @@ export function createFramePlanner({now = () => performance.now(), pace = FRAME_
 /** Pick the live-frame budget before writing a JPEG to the uplink socket. */
 export function createPacedFramePlanner({now = () => performance.now()} = {}) {
   const scene = createFramePlanner({now});
-  let ceiling = NARROW_FRAME_BYTES, clean = 0, slow = false, recovered = 0;
+  let ceiling = NARROW_FRAME_BYTES, clean = 0, slow = false, recovered = 0, narrow = false;
   let nextAt=-Infinity, sharedAt=-Infinity, shared=null, offered=null;
   return {
     get detailSize() { return scene.detailSize; },
     get liveSize() {
       const edge = Math.min(LIVE.edge, Math.round(COMPACT_LIVE.edge * Math.sqrt(ceiling/NARROW_FRAME_BYTES)));
-      return {...COMPACT_LIVE,edge,maxBytes:ceiling};
+      return {...COMPACT_LIVE,edge,maxBytes:narrow ? SLOW_ROUTE_FRAME_BYTES : ceiling};
     },
     next(signature,{proactive=false} = {}) {
       const at=now();
@@ -217,6 +218,13 @@ export function createPacedFramePlanner({now = () => performance.now()} = {}) {
       if(kind==='skip')return proactive?CAMERA_LOOK_MS:delay;
       if(accepted&&kind!=='same'){shared=offered;sharedAt=now();}
       if(kind!=='live'){nextAt=now()+delay;return delay;}
+      const kbps=bytes*8/Math.max(1,tookMs);
+      if(accepted && bytes>=SLOW_ROUTE_FRAME_BYTES*.9){
+        // A narrow but otherwise clear link can still see a full JPEG burst
+        // in the same second as continuous voiced Opus. Reserve that space.
+        if(kbps<90)narrow=true;
+        else if(kbps>=110)narrow=false;
+      }
       // At 64 kbit/s, continuous voiced Opus can consume about 6 KB/s with
       // framing. A JPEG that starts to queue needs more space before the
       // next one, even when it fits the single-request byte cap.
@@ -230,7 +238,7 @@ export function createPacedFramePlanner({now = () => performance.now()} = {}) {
       if (!accepted || tookMs > 500) {
         clean=0;
         ceiling=Math.max(NARROW_FRAME_BYTES,Math.floor(ceiling/2));
-      } else if (bytes*8/Math.max(1,tookMs) >= MIN_CAMERA_KBPS*2) {
+      } else if (kbps >= MIN_CAMERA_KBPS*2) {
         // Require two fast transfers before allowing a large request.
         if (++clean >= 2) { clean=0; ceiling=Math.min(LIVE.maxBytes,ceiling*2); }
       } else clean=0;
