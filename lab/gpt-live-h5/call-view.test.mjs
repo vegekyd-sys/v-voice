@@ -21,6 +21,15 @@ test('direct media work keeps its actual stage and never presents itself as a ba
  tasks.consume({type:'tool.result',callId:'media'});assert.equal(tasks.size,0);
 });
 
+test('an already active stage keeps a single progress suffix and clears when it finishes', () => {
+  const view = connected({tasks: [task({stage: '正在生成图片中 ', startedAt: 1_000})]});
+  const status = resolveStatus(view.get(), 4_000);
+  assert.equal(status.text, '正在生成图片中');
+  assert.equal(status.time, '0:03');
+  view.set({tasks: []});
+  assert.equal(resolveStatus(view.get(), 5_000).key, 'voice');
+});
+
 test('status line is one short phrase, picked by priority, never stacked', () => {
   const view = connected({tasks: [task({stage: '上网搜索', startedAt: 0})]});
   assert.deepEqual(['task', '上网搜索中', '0:42'], [resolveStatus(view.get(), 42_000).key, resolveStatus(view.get(), 42_000).text, resolveStatus(view.get(), 42_000).time]);

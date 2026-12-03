@@ -77,9 +77,9 @@ export function resolveStatus(state, now = Date.now()) {
   const tasks = state.tasks;
   if (tasks.length) {
     const latest = tasks.at(-1);
-    const label = latest.stage ?? TASK_LABELS[latest.activity] ?? TASK_LABELS.background;
+    const label = (latest.stage ?? TASK_LABELS[latest.activity] ?? TASK_LABELS.background).trimEnd();
     const time = clock(now - Math.min(...tasks.map(task => task.startedAt)));
-    const text = tasks.length > 1 ? `${tasks.length} 个任务` : `${label}中`;
+    const text = tasks.length > 1 ? `${tasks.length} 个任务` : label.endsWith('中') ? label : `${label}中`;
     return {key: 'task', tone: 'task', text, time, tappable: true,
       full: `${tasks.every(task=>task.execution==='foreground')?'当前任务':'后台任务'}进行中：${tasks.length > 1 ? `${tasks.length} 个任务，最新` : ''}${label}，已进行 ${time}`};
   }

@@ -2391,6 +2391,7 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
    camera.jsx) is exactly what it shows, whichever phone and however long the captions grow (12/03: a 3:4-looking
    viewfinder sent 9:16 photos, and its shape changed as V spoke). */
 .photo-camera { position:absolute; inset:0; margin:auto; width:min(100cqw, 75cqh); height:min(100cqh, 133.333cqw); isolation:isolate; overflow:hidden; border-radius:22px; background:#eee9f1; color:#52445f; box-shadow:0 8px 26px #37264216; }
+.call-page[data-camera="true"] :is(.conversation,.turns) { mask-image:none; -webkit-mask-image:none; }
 .photo-camera > video { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
 .photo-camera > canvas,.photo-camera > img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
 .photo-camera[data-mirrored="true"] > :is(canvas,img) { transform:scaleX(-1); }

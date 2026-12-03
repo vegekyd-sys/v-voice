@@ -6,7 +6,7 @@
 - SeedRealtime and Gemini can report changes after the caller turns on proactive speech and asks V to keep watching. On narrow uplinks, the camera leaves room for speech. On faster links, one sharper frame can follow a steady scene. The front-camera image used for creation matches the preview. Build 59 increases the iPhone camera capture resolution where supported.
 - A dropped call can redial with its conversation and board. The new iOS recovery and default model behavior require build 58.
 - A video requested from the picture already made uses that picture when the camera has closed. Media tools report completion only after getting a result.
-- A finished picture or video appears separately from the camera controls. Its creation status clears when the artifact is ready, and the camera keeps sharing until the caller chooses to view the work.
+- A finished picture or video appears separately from the camera controls. Its creation status clears when the artifact is ready, and the camera keeps sharing until the caller chooses to view the work. The image stays fully visible in the conversation while the camera is open.
 - The candidate's regression calls send a heartbeat during the test.
 
 
