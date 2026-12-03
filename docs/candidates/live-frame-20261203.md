@@ -1,6 +1,6 @@
 # 镜头画面交给工具：Candidate 验收（2026-12-03 CST）
 
-对应 [设计说明](../capabilities/live-frame.md)。在 V 上开了独立候选 `live-frame-20261203`，没有动其他候选、生产服务和 Gateway。依次运行过 `43314629`、`2081d8c7`、`8aa7111d`，最后一版是 `8aa7111d`。运行配置照抄现有 SeedRealtime 候选，只把 `VOICE_BOARD_AUDIENCE` 改回生产的默认值（画板只给 owner），所以飞书来电者那条「没有画板素材架」的路径和生产一致。
+对应 [设计说明](../capabilities/live-frame.md)。在 V 上开了独立候选 `live-frame-20261203`，没有动其他候选、生产服务和 Gateway。依次运行过 `43314629`、`2081d8c7`、`8aa7111d`，最后一版是 `8aa7111d`。运行配置照抄现有 SeedRealtime 候选，只去掉了 `VOICE_BOARD_AUDIENCE`，于是画板只给 owner。更正（12-03 上线前核对）：生产的 systemd 附加配置里设了 `VOICE_BOARD_AUDIENCE=all`，飞书来电者在生产上也有画板素材架，`v` 由素材架解析；候选测到的是「没有素材架」那条备用路径。
 
 ## 两种验收
 
@@ -66,3 +66,17 @@
 - 取景框引导文案改为「给 V 拍张照，让 V 看看你在看什么」。
 - SeedRealtime 实时相机截成 3:4 后照常工作：问卡片编号，0.1 s 就答对。
 - 取消选中在改动后复测通过。
+
+## 12-03 补充：SeedDuplex 作图连续出错
+
+- **真人通话**：拿上传的照片加 V 的形象改图，SeedDuplex 三次都在 `exec` 里手写 makaron 命令。第 1 次没进入作图执行器，20 s 后报错；第 2 次用了不支持的 `--prompt`；第 3 次「创作参数不完整」。最后交后台，约 100 s 才出图。
+- **原因**：给 Duplex 和 Grok 的 `exec` 说明写着「修改已有图片用 exec」，和 `create_visual` 的说明（改图、用画面上的图都用它）互相矛盾。SeedRealtime 一直是「做图改图一律用 create_visual」。
+- **修复**：所有有 `create_visual` 的模型统一用这套说法；`--prompt` 写法也按画面描述接受。
+- **对照**：真实 SeedDuplex，工具全是记录桩，改前、改后各 7 次。
+
+| | 改前 | 改后 |
+| --- | --- | --- |
+| 改图走 `create_visual`（不再手写命令） | 0/4 | 4/4 |
+| 改图带上了照片和 V 的形象 | 3/4 | 3/4 |
+| 新作一张图走 `create_visual` | 1/3 | 2/3 |
+| 每组成功次数 | 6/7 | 6/7 |

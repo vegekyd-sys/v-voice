@@ -2863,7 +2863,8 @@ test('SeedRealtime is offered creation calls short enough to come out within its
   assert.match(described.seedrealtime.prompt,/40 字以内/u);
   assert.match(described.seedrealtime.images,/第二张[^]*a1、a2/u);
   assert.doesNotMatch(described.seeduplex.images,/第二张/u);
-  assert(!described.seeduplex.exec.includes(SHORT_CALL_EXEC_ROUTE));
+  // (Since 12/03 every model with create_visual is told to make and change pictures with it: SeedDuplex wrote edits by hand into exec and they were refused.)
+  assert(described.seeduplex.exec.includes(SHORT_CALL_EXEC_ROUTE));
   assert.doesNotMatch(described.seeduplex.prompt,/40 字以内/u);
 });
 

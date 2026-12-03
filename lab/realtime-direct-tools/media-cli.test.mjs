@@ -301,3 +301,11 @@ test('an image reports how long making and storing took, and the CLI skips its u
  assert.doesNotMatch(JSON.stringify(timings),/voice-media-|\//u);
  assert.deepEqual((await fs.readFile(seen,'utf8')).trim().split('\n'),['1','1']);
 });
+
+test('a picture described as --prompt, as models write it, is the description',()=>{
+ const argv=mediaArgv("makaron edit --image-model gpt-image-2.6-flare --image 'https://cdn.example/a.jpg' --ref 'https://cdn.example/v.jpg' --prompt '把 V 做成小玩偶放在桌上'");
+ const parsed=validateMediaArgv(argv);
+ assert.deepEqual(parsed.positionals,['把 V 做成小玩偶放在桌上']);
+ assert.equal(argv.at(-1),'把 V 做成小玩偶放在桌上');assert(!argv.includes('--prompt'));
+ assert.throws(()=>validateMediaArgv(mediaArgv("makaron edit --image-model gpt-image-2.6-flare --prompt 'a' 'b'")),/创作参数不完整/u);
+});

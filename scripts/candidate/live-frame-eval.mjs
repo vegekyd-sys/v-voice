@@ -90,8 +90,8 @@ async function run(item) {
   let service, timer, frames;
   const client = new Client();
   try {
-    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seedrealtime: key}, mediaCli, assets: who.shelf ? assets : {...assets, available: false, share: assets.share}, lendFrame, loadContext: async () => '', searchAcknowledgment: 'off', lesson: null});
-    const reservation = await service.reserve({model: 'seedrealtime', ...who.reserve});
+    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seedrealtime: key, seeduplex: process.env.VOLCENGINE_REALTIME_API_KEY ?? key}, mediaCli, assets: who.shelf ? assets : {...assets, available: false, share: assets.share}, lendFrame, loadContext: async () => '', searchAcknowledgment: 'off', lesson: null});
+    const reservation = await service.reserve({model: item.model ?? 'seedrealtime', ...who.reserve});
     const id = reservation.voiceSessionId;
     service.upgrade({}, client, Buffer.alloc(0), id, reservation.relayTicket);
     for (const deadline = Date.now() + 15000; !client.ready && Date.now() < deadline && client.readyState === 1;) await delay(20);
@@ -106,6 +106,9 @@ async function run(item) {
     client.emit('message', Buffer.from(JSON.stringify({type: 'greeting'})), false);
     for (const deadline = Date.now() + 8000; !lastDone && Date.now() < deadline;) await delay(50);
     await delay(1500);
+    // Things already on the board (`item.shelf`: a photo the caller sent, by name and address).
+    for (const thing of item.shelf ?? []) assets.add(id, {kind: 'image', url: thing.url, name: thing.name, source: thing.source ?? 'upload'});
+    if (item.shelf?.length) await delay(2500);
     // The camera: the card, two frames a second, from before the first question.
     if (item.card) {
       const jpeg = await readFile(join(cardDir, item.card));
@@ -137,6 +140,8 @@ function verdict(item, record) {
   const made = record.made.at(-1)?.command ?? '';
   const task = record.tasks.at(-1)?.question ?? '';
   const checks = {
+    edit: () => { const made = record.made.at(-1)?.command ?? ''; return made.includes(item.edits) && (!item.withSelf || /v-avatar\.jpg/u.test(made)) ? '' : made ? 'made, but not from ' + item.edits + (item.withSelf ? ' and V' : '') : 'nothing made'; },
+    any: () => record.made.length ? '' : 'nothing made',
     from: () => { const video = record.made.filter(m => /\bvideo\s+create\b/u.test(m.command)).at(-1); const wanted = `made-${item.from}`; return video && video.command.includes(wanted) ? '' : `the video was not made from ${item.from}: ${video ? /made-\d+/u.exec(video.command)?.[0] ?? 'another picture' : 'no video'}`; },
     make: () => /lent\.invalid\/frame-\d+\.jpg/u.test(made) && (!item.withSelf || /lent\.invalid\/v-avatar\.jpg/u.test(made)) ? '' : `no picture made from the camera frame${item.withSelf ? ' and V' : ''}`,
     back: () => /lent\.invalid\/frame-\d+\.jpg/u.test(task) ? '' : 'no V task with the camera frame',

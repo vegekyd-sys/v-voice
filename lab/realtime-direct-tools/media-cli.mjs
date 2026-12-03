@@ -34,6 +34,8 @@ const https=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.
 export function validateMediaArgv(argv) {
   const verb=argv[0]==='video'?argv.slice(0,2).join(' '):argv[0];
   if(!Object.hasOwn(specs,verb))throw Error('仅支持图片生成/保存、视频生成/查询');
+  // (A picture's description written as --prompt, as models often write it, is the description.)
+  if(verb==='edit'){const at=argv.indexOf('--prompt');if(at>0&&argv[at+1]&&!argv[at+1].startsWith('--')){const [,text]=argv.splice(at,2);argv.push(text);}}
   const flags={},lists={},positionals=[];
   for(let i=verb.startsWith('video ')?2:1;i<argv.length;i++){
     const v=argv[i];if(v.startsWith('-')){const key=v.slice(2),many=repeats[verb]?.[key]??1;
