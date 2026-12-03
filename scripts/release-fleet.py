@@ -67,7 +67,7 @@ def verify_artifact(directory):
                              'scripts/relay-usage/collect.py', 'scripts/relay-usage/v-voice-usage.service',
                              'scripts/relay-usage/v-voice-usage.timer',
                              'scripts/device-call.mjs', 'scripts/install-backend-device-bundle.mjs',
-                             'skills/device-use/SKILL.md', 'skills/voice-cli/SKILL.md',
+                             'skills/device-use/SKILL.md', 'skills/voice-cli/SKILL.md', 'skills/voice-calls/SKILL.md',
                              'bin/v-voice.mjs', 'backend-device-bundle.json'})
                 and '..' not in Path(name).parts and name not in names, 'Unsafe artifact path')
         names.add(name)

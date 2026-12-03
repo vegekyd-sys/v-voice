@@ -93,7 +93,7 @@ ssh v "sudo -n -u openclaw /home/openclaw/.local/bin/v-voice calls list --since 
 ssh v "sudo -n -u openclaw /home/openclaw/.local/bin/v-voice calls messages --session SESSION_KEY --table"
 ```
 
-**访问控制：通话内容的访问控制依赖 Agent 层。** CLI 和其他命令一样，能连上管理 socket 的人都能用，CLI 不按人限制。V（OpenClaw Agent）用它时，由 Agent 按发问人自己判断：本人问就回答，其他人问就不查不说；对应的规则写在 `skills/voice-cli/SKILL.md`「看通话」一节。这条路以外，V 主机上的 Agent 本来也能直接读审计日志和会话历史，所以真正的边界在 Agent 层，不在 CLI。
+**访问控制：通话内容的访问控制依赖 Agent 层。** CLI 和其他命令一样，能连上管理 socket 的人都能用，CLI 不按人限制。V（OpenClaw Agent）用它时，由 Agent 按发问人自己判断：本人问就回答，其他人问就不查不说；对应的规则写在独立技能 `skills/voice-calls/SKILL.md`：V 的技能目录是精简格式（只列名字、不带描述），名字要能让 V 对上「打电话」这类问题。这条路以外，V 主机上的 Agent 本来也能直接读审计日志和会话历史，所以真正的边界在 Agent 层，不在 CLI。
 
 ## 可组合示例
 
