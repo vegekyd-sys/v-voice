@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {Converter} from 'opencc-js/t2cn';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 
 export const GEMINI_LIVE_MODEL = 'gemini-4-live';
@@ -13,6 +14,9 @@ const UPSTREAM = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativ
 const IMAGE_INTERVAL_MS = 1000;
 const IMAGE_QUEUE_BYTES = 64 * 1024;
 const MIC_QUEUE_BYTES = 128 * 1024;
+const SPEECH_LANGUAGE = 'zh-Hans';
+const SIMPLIFIED_CHINESE = '用普通话回答，中文回复和转写一律使用简体中文。';
+let simplifyCaption;
 const instruction = text => ({parts:[{text}]});
 const blob = (mimeType, bytes) => ({mimeType,data:bytes.toString('base64')});
 
@@ -29,7 +33,8 @@ export class GeminiLiveBridge {
     this.calls = new Map();
     this.backgroundTools = new Set();
     this.notices = [];
-    this.instructions = request.instructions ?? '';
+    this.instructions = [request.instructions,SIMPLIFIED_CHINESE].filter(Boolean).join('\n');
+    simplifyCaption ??= Converter({from:'t',to:'cn'});
     this.lastImageAt = -Infinity;
   }
 
@@ -50,14 +55,14 @@ export class GeminiLiveBridge {
 
   setup(handle) {
     const declarations = (this.request.tools ?? []).map(({name,description,parameters}) => ({
-      name,description,behavior:'BLOCKING',...(parameters ? {parametersJsonSchema:parameters} : {}),
+      name,description,behavior:name === 'current_time' ? 'NON_BLOCKING' : 'BLOCKING',...(parameters ? {parametersJsonSchema:parameters} : {}),
     }));
     return {
       model:'models/' + GEMINI_LIVE_MODEL,
       generationConfig:{
         responseModalities:['AUDIO'],
         thinkingConfig:{thinkingLevel:'MINIMAL'},
-        speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:this.voice}}},
+        speechConfig:{languageCode:SPEECH_LANGUAGE,voiceConfig:{prebuiltVoiceConfig:{voiceName:this.voice}}},
       },
       systemInstruction:instruction(this.instructions),
       ...(declarations.length ? {tools:[{functionDeclarations:declarations}]} : {}),
@@ -71,7 +76,7 @@ export class GeminiLiveBridge {
         turnCoverage:'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO',
       },
       inputAudioTranscription:{},
-      outputAudioTranscription:{},
+      outputAudioTranscription:{languageCodes:[SPEECH_LANGUAGE]},
       sessionResumption:handle ? {handle} : {},
       contextWindowCompression:{slidingWindow:{}},
     };
@@ -217,7 +222,7 @@ export class GeminiLiveBridge {
     // A turn can finish generating while its PCM is still playing. If Google
     // answers the caller's new turn, retire only that old audio still on the phone.
     if (this.clientPlaying) this.clearResponse('response-replaced');
-    const response = {id:randomUUID(),text:'',notice:this.nextNotice};
+    const response = {id:randomUUID(),text:'',caption:'',notice:this.nextNotice};
     this.nextNotice = null;
     this.response = response;
     this.audioResponseId = response.id;
@@ -300,7 +305,9 @@ export class GeminiLiveBridge {
       if (response.id !== this.clearedResponseId) {
         if (output) {
           response.text += output;
-          this.request.onTranscript?.('assistant',response.text,false,response.notice?.source,metadata);
+          // Convert the accumulated output so phrases split across WebSocket parts use the same dictionary.
+          response.caption = simplifyCaption(response.text);
+          this.request.onTranscript?.('assistant',response.caption,false,response.notice?.source,metadata);
         }
         for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
       }
@@ -310,9 +317,9 @@ export class GeminiLiveBridge {
       this.response = null;
       if (response) {
         const cancelled = this.interrupted || response.id === this.clearedResponseId;
-        if (!cancelled && response.text) {
-          this.assistant = response.text.slice(-800);
-          this.request.onTranscript?.('assistant',response.text,true,response.notice?.source,{responseId:response.id});
+        if (!cancelled && response.caption) {
+          this.assistant = response.caption.slice(-800);
+          this.request.onTranscript?.('assistant',response.caption,true,response.notice?.source,{responseId:response.id});
         }
         this.request.onResponseDone?.({responseId:response.id,status:cancelled ? 'cancelled' : 'completed'});
       }
@@ -328,11 +335,18 @@ export class GeminiLiveBridge {
     const response = result && typeof result === 'object' && !Array.isArray(result) ? result : {result};
     if (Buffer.byteLength(JSON.stringify(response)) > TOOL_RESULT_MAX_BYTES) throw Error('Gemini Live 工具结果过大');
     this.calls.delete(id);
-    this.send({toolResponse:{functionResponses:[{id,name,response}]}});
+    // Only the immediate, local clock lookup should interrupt generation to read its result.
+    // An ignored aside is still acknowledged to Google without prompting an answer.
+    const reply = {id,name,response};
+    if (name === 'current_time') {
+      if (response.ignored) reply.scheduling = 'SILENT';
+      else if (typeof response.now === 'string') reply.scheduling = 'INTERRUPT';
+    }
+    this.send({toolResponse:{functionResponses:[reply]}});
   }
 
   lastWords() {
-    return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:this.response?.text.slice(-800) || this.assistant || this.resume?.assistant};
+    return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:this.response?.caption.slice(-800) || this.assistant || this.resume?.assistant};
   }
 
   close() {

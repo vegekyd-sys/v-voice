@@ -32,12 +32,12 @@ async function fixture(request = {}, options = {}) {
 test('Gemini retains shared tool schema and uses documented PCM, vision and quick setup',async () => {
   let now = 0;
   const parameters = {type:'object',properties:{query:{type:'string'}},additionalProperties:false};
-  const {bridge,ws} = await fixture({inputSampleRate:16000,instructions:'合成通话',tools:[{name:'web_search',description:'查公开资料',parameters}]},{voice:'Leda',now:() => now});
+  const {bridge,ws} = await fixture({inputSampleRate:16000,instructions:'合成通话',tools:[{name:'web_search',description:'查公开资料',parameters},{name:'current_time',description:'查时间'}]},{voice:'Leda',now:() => now});
   const {setup} = ws.sent[0];
   assert.equal(setup.model,'models/' + GEMINI_LIVE_MODEL);
   assert.equal(setup.generationConfig.thinkingConfig.thinkingLevel,'MINIMAL');
   assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,'Leda');
-  assert.deepEqual(setup.tools,[{functionDeclarations:[{name:'web_search',description:'查公开资料',behavior:'BLOCKING',parametersJsonSchema:parameters}]}]);
+  assert.deepEqual(setup.tools,[{functionDeclarations:[{name:'web_search',description:'查公开资料',behavior:'BLOCKING',parametersJsonSchema:parameters},{name:'current_time',description:'查时间',behavior:'NON_BLOCKING'}]}]);
   assert.deepEqual(setup.sessionResumption,{});
   assert.deepEqual(setup.contextWindowCompression,{slidingWindow:{}});
   assert.equal(bridge.sendImage(Buffer.from('jpeg-a')),true);
@@ -82,6 +82,25 @@ test('Gemini maps VAD, incremental captions, interruption and PCM to relay event
   bridge.close();
 });
 
+test('Gemini requests Simplified Chinese and normalizes mixed-script reply captions across chunks',async () => {
+  const captions = [];
+  const {bridge,ws} = await fixture({instructions:'合成通话',onTranscript:(role,text,final)=>captions.push({role,text,final})});
+  const {setup} = ws.sent[0];
+  assert.equal(setup.generationConfig.speechConfig.languageCode,'zh-Hans');
+  assert.deepEqual(setup.outputAudioTranscription.languageCodes,['zh-Hans']);
+  assert.match(setup.systemInstruction.parts[0].text,/简体中文/u);
+  ws.receive({serverContent:{outputTranscription:{text:'正好湊成滿滿的一'}}});
+  ws.receive({serverContent:{outputTranscription:{text:'雙手。刚才湊满。'}}});
+  ws.receive({serverContent:{turnComplete:true}});
+  assert.deepEqual(captions,[
+    {role:'assistant',text:'正好凑成满满的一',final:false},
+    {role:'assistant',text:'正好凑成满满的一双手。刚才凑满。',final:false},
+    {role:'assistant',text:'正好凑成满满的一双手。刚才凑满。',final:true},
+  ]);
+  assert.equal(bridge.lastWords().assistant,captions.at(-1).text);
+  bridge.close();
+});
+
 test('Gemini preserves tool call IDs, suppresses cancelled responses and lets a background result speak',async () => {
   const called = [];
   const {bridge,ws} = await fixture({onToolCall:call=>called.push(call)});
@@ -92,9 +111,18 @@ test('Gemini preserves tool call IDs, suppresses cancelled responses and lets a 
   ws.receive({toolCallCancellation:{ids:['one']}});
   bridge.submitToolResult('one',{time:'虚构时间'});
   assert.equal(ws.sent.length,1);
+  ws.receive(call('clock','current_time'));
+  bridge.submitToolResult('clock',{now:'2030-01-02 03:04:00',timezone:'Asia/Shanghai'});
+  assert.deepEqual(ws.sent.at(-1).toolResponse.functionResponses,[{
+    id:'clock',name:'current_time',response:{now:'2030-01-02 03:04:00',timezone:'Asia/Shanghai'},scheduling:'INTERRUPT',
+  }]);
+  ws.receive(call('aside','current_time'));
+  bridge.submitToolResult('aside',{ignored:true});
+  assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].scheduling,'SILENT');
   ws.receive(call('two','delegate_to_v'));
   bridge.beginBackgroundTool('two');
   assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].name,'delegate_to_v');
+  assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].scheduling,undefined);
   bridge.completeBackgroundTool('two',{result:'编造的后台结果'});
   assert.match(ws.sent.at(-1).realtimeInput.text,/编造的后台结果/u);
   bridge.close();

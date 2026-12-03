@@ -234,6 +234,7 @@ export const VOICE_UPDATES = [
     items:[
       '在已开放的电话入口，可以从模型菜单选择 Gemini 4 Live，再从设置选择音色。',
       'iPhone App 在新版的「设置」里也能选音色。',
+      'Gemini 4 Live 的回复字幕统一显示为简体中文。',
       '支持边看相机边聊，也可以发照片问 V。V 可以调用现有的查询、作图和后台办事工具。',
     ],
   },
