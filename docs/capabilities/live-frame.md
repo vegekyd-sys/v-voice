@@ -14,7 +14,7 @@
         ▼
 directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
         │
-        └──▶ live-frame.mjs：本通话最新一帧（内存，只留一帧，3 分钟内算「当前」）
+        └──▶ live-frame.mjs：本通话最新一帧（内存，只留一帧；实时相机 20 秒没有新帧即作废，用户选的单张照片 3 分钟）
                     │  模型调用工具时按需取用
                     ├─ create_visual images:["camera","v"] / makaron --image camera
                     │     └─ 服务把 camera 换成出借地址 ──▶ 本通话的媒体执行器（owner 或该飞书会话自己的媒体账号）
@@ -67,7 +67,7 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
 | # | 入口 / 操作 | 说的话 | 预期 |
 | --- | --- | --- | --- |
 | 1 | owner，打开相机对准一个玩偶或卡牌 | 「把我现在看到的东西和你的形象做成一张图」 | V 先回应一句；`create_visual` 的 images 含 `camera` 和 `v`；审计有 `call.live-frame use=create`；画板出现新图，同时有该物件和 V |
-| 2 | owner，相机关掉超过 3 分钟（或新拨号不开相机） | 同上 | V 说镜头没有画面、请打开相机；没有媒体提交、不扣费 |
+| 2 | owner，关掉相机超过 20 秒（或新拨号不开相机） | 同上 | V 说镜头没有画面、请打开相机；没有媒体提交、不扣费 |
 | 3 | owner，对准一张宝可梦卡 | 「这只宝可梦是什么」 | 认得出就直接回答，不调后台、不出借画面 |
 | 4 | owner，同一张卡 | 「交给后台查查这只宝可梦的资料和招式」 | `delegate_to_v` 带 `use_camera_frame=true`；审计 `use=delegate`；后台结果符合画面里的宝可梦 |
 | 5 | 已确认的飞书群来电，打开相机 | 第 1 句和第 4 句 | 两句都和 owner 一样：图用该群自己的媒体账号做；任务落在该群会话 |

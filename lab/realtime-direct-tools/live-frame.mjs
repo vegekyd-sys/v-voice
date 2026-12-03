@@ -13,8 +13,12 @@
 export const LIVE_FRAME_ID = 'camera';
 // Names a model writes for it as often as the id. Exact names only: no reading the caller's words.
 const ALIASES = new Set(['camera', '画面', '镜头', '镜头画面', '当前画面', '实时画面', '眼前', '眼前画面']);
-/** How long the newest frame counts as what the camera shows now. */
+/** How long a photo the caller chose counts as what they are showing now. */
 export const LIVE_FRAME_MAX_AGE_MS = 3 * 60_000;
+// A live camera sends a frame every second or few; this long without one, the camera is off (the caller stopped
+// sharing, or opened the board): its last frame is no longer what they see (candidate call of 12/03: a backend
+// task was handed the frame from before the camera closed, 35 s old).
+export const LIVE_FRAME_STALE_MS = 20_000;
 /** How long a lent frame's address stays valid (and never past the call). */
 export const LIVE_FRAME_LEND_MS = 10 * 60_000;
 const MAX_FRAME_BYTES = 1024 * 1024;
@@ -22,7 +26,7 @@ const MAX_FRAME_BYTES = 1024 * 1024;
 export const isLiveFrameName = name => typeof name === 'string' && ALIASES.has(name.trim().replace(/^@/u, '').toLowerCase());
 
 /** The newest frame of each call, in memory. */
-export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_MS, maxCalls = 64} = {}) {
+export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_MS, staleMs = LIVE_FRAME_STALE_MS, maxCalls = 64} = {}) {
   const frames = new Map();
   return {
     /** Keep `bytes` as the call's current picture (a JPEG, as the camera endpoint takes it). */
@@ -33,12 +37,12 @@ export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_
       frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still)});
       return true;
     },
-    /** The call's current picture, or null when there is none or it is too old to be "now". */
+    /** The call's current picture, or null when there is none or it is too old to be "now" (a live frame the camera stopped sending). */
     latest(id) {
       const frame = frames.get(id);
       if (!frame) return null;
       const ageMs = now() - frame.at;
-      if (ageMs > maxAgeMs) { frames.delete(id); return null; }
+      if (ageMs > (frame.still ? maxAgeMs : staleMs)) { frames.delete(id); return null; }
       return {...frame, ageMs};
     },
     has: id => frames.has(id),
@@ -70,7 +74,7 @@ const isSelfName = name => typeof name === 'string' && name.trim().replace(/^@/u
 export const namesSelfImage = command => names(command, isSelfName);
 export const withSelfImageLink = (command, url) => linked(command, isSelfName, url);
 
-export const LIVE_FRAME_MISSING = '镜头现在没有画面（相机没开，或最新一帧已超过三分钟）；本次没有提交、未扣费。请用户打开相机对准要用的东西，再说一次。';
+export const LIVE_FRAME_MISSING = '镜头现在没有画面（相机没开或已关上）；本次没有提交、未扣费。请用户打开相机对准要用的东西，再说一次。';
 
 /** The line a backend task is given with the frame (the address only: the bytes stay here). */
 export function liveFrameContext({url, ageMs, until, now = Date.now}) {

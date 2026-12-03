@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,liveFrameContext,LIVE_FRAME_MAX_AGE_MS} from './live-frame.mjs';
+import {createLiveFrames,liveFrameUse,liveFramePolicy,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,liveFrameContext,LIVE_FRAME_MAX_AGE_MS,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
 import {MODEL_TRAITS,modelTraits} from './capabilities.mjs';
 import {validateTool} from './tools.mjs';
 
@@ -14,7 +14,9 @@ test('a call keeps only its newest picture, for a few minutes, until it is clear
   assert.deepEqual(latest.bytes,second);assert.equal(latest.still,true);assert.equal(latest.ageMs,0);
   assert.equal(frames.size,1);
   clock+=LIVE_FRAME_MAX_AGE_MS+1;
-  assert.equal(frames.latest('call'),null,'too old to be what the camera shows now');
+  assert.equal(frames.latest('call'),null,'a chosen photo, too old to be what they show now');
+  frames.put('call',first);clock+=LIVE_FRAME_STALE_MS-1;assert(frames.latest('call'),'a live camera between frames');
+  clock+=2;assert.equal(frames.latest('call'),null,'a live camera that stopped sending');
   assert.equal(frames.has('call'),false);
   frames.put('call',first);frames.clear('call');assert.equal(frames.latest('call'),null);
   assert.equal(frames.put('call',Buffer.alloc(0)),false);
@@ -53,4 +55,7 @@ test('a task asks for the picture with a flag; other tools do not take it',()=>{
   assert.doesNotThrow(()=>validateTool('openclaw_agent_control',{mode:'followup',text:'补上画面',use_camera_frame:true}));
   assert.throws(()=>validateTool('web_search',{query:'x',use_camera_frame:true}),/未知工具参数/u);
   assert.throws(()=>validateTool('delegate_to_v',{question:'x',use_camera_frame:'yes'}),/无效布尔参数/u);
+  // A yes written as text, as SeedRealtime sends it, is the same yes (for every model, like a number as text).
+  assert.equal(validateTool('delegate_to_v',{question:'x',use_camera_frame:'True'}).use_camera_frame,true);
+  assert.equal(validateTool('delegate_to_v',{question:'x',use_camera_frame:'false'}).use_camera_frame,false);
 });

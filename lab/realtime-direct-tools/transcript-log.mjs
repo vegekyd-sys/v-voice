@@ -128,6 +128,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
+    if(event.type==='call.live-frame'&&['create','delegate'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true});
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
     if(event.type==='tool.media-cli'&&['missing-material','refused'].includes(event.phase)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase});
     // (How long making and storing a picture took, its size and format, and how long the page took to

@@ -63,6 +63,9 @@ export function validateTool(name,args){
  // same number for every model instead of failing the call on its type.
  if(Object.entries(args).some(([key,value])=>tool.parameters.properties[key]?.type==='integer'&&typeof value==='string'&&/^\d{1,6}$/u.test(value)))
   args=Object.fromEntries(Object.entries(args).map(([key,value])=>[key,tool.parameters.properties[key]?.type==='integer'&&typeof value==='string'&&/^\d{1,6}$/u.test(value)?Number(value):value]));
+ // The same for a yes or no sent as text ("True", "false": SeedRealtime, candidate calls of 12/03).
+ if(Object.entries(args).some(([key,value])=>tool.parameters.properties[key]?.type==='boolean'&&typeof value==='string'&&/^(?:true|false)$/iu.test(value.trim())))
+  args=Object.fromEntries(Object.entries(args).map(([key,value])=>[key,tool.parameters.properties[key]?.type==='boolean'&&typeof value==='string'&&/^(?:true|false)$/iu.test(value.trim())?value.trim().toLowerCase()==='true':value]));
  for(const key of Object.keys(args))if(!(key in tool.parameters.properties))throw Error('未知工具参数');
  for(const key of tool.parameters.required)if(!(key in args))throw Error('缺少工具参数');
  for(const [key,value] of Object.entries(args)){
