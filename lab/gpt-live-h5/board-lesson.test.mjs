@@ -248,3 +248,16 @@ test('an item hangs on the sentence that first tells it, not on a closing line t
     {id: 's3', h: '评级放行', d: 'AAA，养老基金买入', q: '评级放行房价一跌'}, {id: 's4', h: '房价一跌', d: '第一批人还不上钱', q: '房价一跌第一批人'}]}}, {said, trigger: 'assistant_end'});
   assert.deepEqual(op.block.items.map(item => item.q.slice(0, 4)), ['先从一笔', '银行不想', '评级机构', '房价一跌']);
 });
+
+test('with the caller\'s camera picture the writer is shown it, and told "this" is in it', async () => {
+  const asked = [];
+  const director = createBoardDirector({complete: async function* () { yield '{"op":"none"}\n'; }});
+  const writer = createLessonWriter({director, complete: async function* ({messages}) { asked.push(messages); yield reply; }});
+  await writer.prepare({owner: 'call-1', topic: '精灵球', ask: '你看我手里这个是什么', picture: {bytes: Buffer.from([255, 216, 255, 217]), type: 'image/jpeg'}});
+  const [text, image] = asked[0][1].content;
+  assert.match(JSON.parse(text.text).camera, /镜头的当前画面/u);
+  assert.equal(image.image_url.url, 'data:image/jpeg;base64,/9j/2Q==');
+  // Without a picture the request is the text it always was.
+  await writer.prepare({owner: 'call-2', topic: '精灵球'});
+  assert.equal(typeof asked[1][1].content, 'string');assert.equal(JSON.parse(asked[1][1].content).camera, undefined);
+});

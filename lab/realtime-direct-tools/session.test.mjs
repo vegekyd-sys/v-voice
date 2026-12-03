@@ -3389,3 +3389,22 @@ test('guests, and models that do not see the camera, keep no picture and are tol
   assert.doesNotMatch(JSON.stringify(duplex.upstream.sent),/use_camera_frame|镜头画面可以交给工具/u);
   assert.equal(lent.length,0);
 });
+
+test('a lesson asked about what the camera shows is written with the camera picture',async t=>{
+  const asked=[],lent=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lendFrame:fakeFrameLender(lent),
+    lesson:{available:true,audience:'all',prepare:async args=>{asked.push(args);return {say:'这是精灵球，用来收服宝可梦。'};}}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,jpeg=Buffer.from([255,216,255,9,255,217]);
+  const lesson=(callId,topic)=>f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'explain_on_board',arguments:JSON.stringify({topic})}]});
+  lesson('before','宝可梦的属性');
+  assert(await until(()=>asked.length===1));
+  assert.equal(asked[0].picture,undefined,'no camera, no picture');
+  f.service.sendImage(id,jpeg,{still:true});
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'ball',transcript:'你看我手里这个是宝可梦里的什么东西'});
+  lesson('ball','精灵球');
+  assert(await until(()=>asked.length===2));
+  assert.deepEqual(asked[1].picture,{bytes:jpeg,type:'image/jpeg'});
+  assert.equal(lent.length,0,'the writer is shown the picture itself: nothing is lent');
+  assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='lesson'));
+});
