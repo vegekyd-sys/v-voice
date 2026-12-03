@@ -48,7 +48,7 @@ names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');
 names.push('lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
 // The call's current camera picture, for its tools (docs/capabilities/live-frame.md).
-names.push('lab/realtime-direct-tools/live-frame.mjs');
+names.push('lab/realtime-direct-tools/live-frame.mjs','lab/realtime-direct-tools/camera-observation.mjs','lab/realtime-direct-tools/camera-mirror.mjs');
 // Which kind of camera frame a JPEG is (live, sharp, still the same), read by the server.
 names.push('lab/gpt-live-h5/frame-mark.mjs');
 names.push('lab/gpt-live-h5/upload-backpressure.mjs');

@@ -262,10 +262,12 @@ export class GeminiLiveBridge {
 
   speakProgress(text, {source = 'V-backend-summary', script = false} = {}) {
     if (!text || !this.ready) return;
-    if (source === 'task-progress') this.notices = this.notices.filter(notice => notice.source !== source);
+    if (source === 'task-progress' || source === 'camera-observation') this.notices = this.notices.filter(notice => notice.source !== source);
     this.notices.push({text,source,script});
     this.flushNotice();
   }
+
+  discardCameraObservation(){this.notices=this.notices.filter(notice=>notice.source!=='camera-observation');}
 
   flushNotice() {
     if (this.response || this.input || this.nextNotice || !this.notices.length) return;

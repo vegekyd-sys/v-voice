@@ -34,11 +34,11 @@ export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_
   const frames = new Map();
   return {
     /** Keep `bytes` as the call's current picture (a JPEG, as the camera endpoint takes it). `sharp`: the sharp frame of a still picture. */
-    put(id, bytes, {still = false, sharp = false} = {}) {
+    put(id, bytes, {still = false, sharp = false, mirrored = false} = {}) {
       if (typeof id !== 'string' || !id || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MAX_FRAME_BYTES) return false;
       frames.delete(id);
       while (frames.size >= maxCalls) frames.delete(frames.keys().next().value);
-      frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still), sharp: Boolean(sharp)});
+      frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still), sharp: Boolean(sharp),...(mirrored?{mirrored:true}:{})});
       return true;
     },
     /** The camera still shows what the call's sharp frame shows: it stays the current picture. False when there is none to keep. */

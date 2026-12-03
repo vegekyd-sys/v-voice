@@ -23,16 +23,28 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                     let input = try AVCaptureDeviceInput(device: device)
                     let session = AVCaptureSession(), output = AVCaptureVideoDataOutput()
                     session.automaticallyConfiguresApplicationAudioSession = false
-                    session.sessionPreset = .vga640x480
                     guard session.canAddInput(input) else { throw CameraUnavailable() }
                     session.addInput(input)
                     guard session.canAddOutput(output) else { throw CameraUnavailable() }
                     session.addOutput(output)
+                    // H5 still encodes the small paced stream. The larger local
+                    // sample is available when the scene has settled enough for detail.
+                    if session.canSetSessionPreset(.hd1920x1080) {
+                        session.sessionPreset = .hd1920x1080
+                    } else if session.canSetSessionPreset(.hd1280x720) {
+                        session.sessionPreset = .hd1280x720
+                    } else if session.canSetSessionPreset(.vga640x480) {
+                        session.sessionPreset = .vga640x480
+                    }
                     output.alwaysDiscardsLateVideoFrames = true
                     output.setSampleBufferDelegate(self, queue: self.queue)
                     // Each lens is mounted its own way (the iPhone 17 front camera is a square sensor), so the angle that
                     // keeps the picture upright comes from the system, per device, and follows how the phone is held.
                     if let connection = output.connection(with: .video) {
+                        if connection.isVideoMirroringSupported {
+                            connection.automaticallyAdjustsVideoMirroring = false
+                            connection.isVideoMirrored = false
+                        }
                         let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
                         let turn = { [weak connection] (angle: CGFloat) in
                             if let connection, connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
@@ -63,13 +75,20 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             queue.async {
                 guard !self.stopped, self.session?.isRunning == true else { continuation.resume(throwing: CameraUnavailable()); return }
                 guard let frame = self.frame else { continuation.resume(returning: nil); return }
-                // The page re-encodes this frame once (640 px, liveFrameJpeg) before it is shared; only that encode
+                // H5 picks the network encode after applying the viewfinder crop. Only that encode
                 // crosses the network. At 0.5 here a card held up to the lens was compressed twice and the model
                 // misread it (12/02 22:47); 0.8 stays on the device, about 60-90 KB across the local bridge.
                 let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-                let data = self.context.jpegRepresentation(of: CIImage(cvPixelBuffer: frame), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [quality: 0.8])
-                guard let data, data.count <= 1024 * 1024 else { continuation.resume(throwing: CameraUnavailable()); return }
-                continuation.resume(returning: data)
+                let image = CIImage(cvPixelBuffer: frame)
+                let colors = CGColorSpaceCreateDeviceRGB()
+                for compression in [0.8, 0.65] {
+                    if let data = self.context.jpegRepresentation(of: image, colorSpace: colors, options: [quality: compression]),
+                       data.count <= 1024 * 1024 {
+                        continuation.resume(returning: data)
+                        return
+                    }
+                }
+                continuation.resume(throwing: CameraUnavailable())
             }
         }
     }
@@ -101,6 +120,10 @@ final class CameraPreview: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         super.init(frame: .zero)
         isUserInteractionEnabled = false; isHidden = true; clipsToBounds = true
         preview.videoGravity = .resizeAspectFill
+        if let connection = preview.connection, connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = device.position == .front
+        }
         turn(rotation.videoRotationAngleForHorizonLevelPreview)
         rotationWatch = rotation.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] coordinator, _ in
             let angle = coordinator.videoRotationAngleForHorizonLevelPreview

@@ -1,3 +1,4 @@
+import {cameraObserverFromEnv} from '../realtime-direct-tools/camera-observation.mjs';
 #!/usr/bin/env node
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
@@ -1106,11 +1107,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           if (size > 8*1024*1024) return json(res,413,{error:'请选择小于 8 MB 的图片'});
           chunks.push(chunk);
         }
-        let bytes = Buffer.concat(chunks), frameKind = 'live', capturedAt;
+        let bytes = Buffer.concat(chunks), frameKind = 'live', capturedAt, mirrored;
         // A camera frame says what kind it is inside the JPEG (frame-mark.mjs): taken off here, before it goes anywhere.
         if (nativeVision) {
           const mark = readJpegMark(bytes);
-          frameKind = mark.kind; capturedAt = mark.capturedAt;
+          frameKind = mark.kind; capturedAt = mark.capturedAt; mirrored = mark.mirrored;
           if (mark.jpeg !== bytes) bytes = Buffer.from(mark.jpeg.buffer, mark.jpeg.byteOffset, mark.jpeg.length);
         }
         const matches = type==='image/jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255])) :
@@ -1120,7 +1121,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
           const still = url.searchParams.get('still')==='1';
-          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind,receivedAt,capturedAt,uploadBytes:size});
+          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind,receivedAt,capturedAt,mirrored,uploadBytes:size});
           if (!sent) return json(res,409,{error:'画面尚未送达，请稍后重试'});
           if (url.searchParams.get('attachment') !== '1' || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.
@@ -1682,7 +1683,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Whether speech over a lesson still playing is said to V: the Decisions API (floor-judge.mjs),
     // with the board's text model as the fallback. VOICE_FLOOR_JUDGE=0 leaves it to the voice model.
     const floorJudge=process.env.VOICE_FLOOR_JUDGE==='0'?null:(floorJudgeFromEnv(process.env)??(()=>{const completion=boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'8'});return completion?createFloorJudge({complete:completion}):null;})());
-    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,callerVoice,
+    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,callerVoice,cameraObserver:cameraObserverFromEnv(),cameraObserveNarrow:process.env.VOICE_CAMERA_OBSERVATION_NARROW==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',

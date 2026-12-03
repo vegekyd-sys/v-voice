@@ -184,9 +184,9 @@ const until = async (predicate, ms) => { const end = now() + ms; while (now() < 
 await until(() => ready || log.some(e=>e.type==='dial.error'||e.type==='error'), 20000);
 async function cameraRun() {
   const event = (type,value={})=>log.push({type,at:now(),...value});
-  const proactive = await request('POST','/voice/api/page/proactive',{...headers,origin,'content-type':'application/json'},
-    JSON.stringify({voiceSessionId:reservation.voiceSessionId,on:true})).then(r=>r.status===200&&JSON.parse(r.body).on===true);
-  event('proactive',{on:proactive});
+  const toggle = on => request('POST','/voice/api/page/proactive',{...headers,origin,'content-type':'application/json'},
+    JSON.stringify({voiceSessionId:reservation.voiceSessionId,on})).then(r=>r.status===200&&JSON.parse(r.body).on===on);
+  let proactive=false;
   const voice = async name=>{const pcm=await readFile(`${cameraDir}/${name}.pcm`);
     turns.push({name,startedAt:now(),endedAt:null,userFinal:[],firstAudioAt:null});
     speech=pcm;offset=0;};
@@ -219,6 +219,9 @@ async function cameraRun() {
   event('stress.start');
   shaped.reset();
   void camera();
+  if(cameraDiagnostic)await until(()=>uploads.some(frame=>frame.result===200),10000);
+  proactive=await toggle(true);
+  event('proactive',{on:proactive});
   const deadline=stressStart+(cameraDiagnostic?0:180000);
   for(let next=stressStart+4000; now()<deadline&&ws.readyState===WebSocket.OPEN;) {
     if(now()>=next){await voice('camera-conversation');next+=16000;}
@@ -242,10 +245,19 @@ async function cameraRun() {
     }
     event('gesture.hold',{hand:5});await wait(4000);
     scene='empty';await wait(2500);
+    if(cameraDiagnostic){
+      const disabled=await toggle(false);
+      event('proactive.off',{disabled});
+      if(disabled)proactive=false;
+      for(const hand of [2,4,1]){
+        scene='hand-'+hand;event('gesture.off',{hand});await wait(gestureHold);
+      }
+      await wait(2000);
+    }
     recordGestures=false;
   }
   running=false;clearTimeout(frameTask);
-  return {mode:cameraMode,diagnostic:cameraDiagnostic,gestureHold,proactive,uploads,offeredFrames,byteTotal,stressWire,stressMic,reservation:reservation.voiceSessionId};
+  return {mode:cameraMode,diagnostic:cameraDiagnostic,gestureHold,proactive:log.some(e=>e.type==='proactive'&&e.on),uploads,offeredFrames,byteTotal,stressWire,stressMic,reservation:reservation.voiceSessionId};
 }
 // The greeting plays out before the first question.
 if(ready){await until(() => play.firstAfter !== null, 10000); await until(() => play.until < now() - 800, 30000);}

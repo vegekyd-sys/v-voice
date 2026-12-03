@@ -67,9 +67,9 @@ mountCallUi(document,view,{
       get layer() { return current?.capabilities?.cameraLayer === 1; },
       layout: (id,cameraID,box) => post('cameraLayout',{cameraID,...box},id),
     },
-    async cameraFrame(blob,id,{still=false,kind,capturedAt}={}) {
+    async cameraFrame(blob,id,{still=false,kind,capturedAt,mirrored}={}) {
       // The App relays these bytes unchanged; the frame's kind travels inside them (frame-mark.mjs).
-      const jpeg = await encodePhoto(await markedFrame(blob,kind,{capturedAt}));
+      const jpeg = await encodePhoto(await markedFrame(blob,kind,{capturedAt,mirrored}));
       if (owner !== id || !current?.active || !current.visible) return false;
       return (await post('uploadReference',{jpeg,still},id)).direct === true;
     },

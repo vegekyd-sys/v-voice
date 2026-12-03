@@ -138,6 +138,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
+    if(event.type==='call.camera-observation'&&['look','look-error','intent','armed','idle'].includes(event.phase)){
+      const safe={phase:event.phase};
+      for(const key of ['sequence','frameAgeMs','elapsedMs','inputTokens','outputTokens','costNanoUsd'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      if(typeof event.spoken==='boolean')safe.spoken=event.spoken;
+      return enqueue({...owner,type:event.type,...safe});
+    }
     if(event.type==='call.camera-frame'&&['received','sent'].includes(event.phase)&&['live','detail','same'].includes(event.kind)){
       const safe={phase:event.phase,kind:event.kind};
       for(const key of ['sequence','ageMs','serverMs','bytes'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];

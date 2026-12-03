@@ -10,10 +10,10 @@ const TAG = 'v-frame:';
 const bytesOf = text => Uint8Array.from(text, c => c.charCodeAt(0));
 
 /** `jpeg` (bytes) with its kind written in. A live frame (unmarked means live) or an unknown kind is returned as it is. */
-export function markJpeg(jpeg, kind, {capturedAt} = {}) {
+export function markJpeg(jpeg, kind, {capturedAt,mirrored=false} = {}) {
   const stamped = Number.isSafeInteger(capturedAt) && capturedAt > 0;
-  if ((kind === 'live' && !stamped) || !FRAME_KINDS.includes(kind) || !(jpeg?.[0] === 0xff && jpeg[1] === 0xd8)) return jpeg;
-  const text = bytesOf(TAG + kind + (stamped ? ':' + capturedAt : '')), length = text.length + 2;
+  if ((kind === 'live' && !stamped && !mirrored) || !FRAME_KINDS.includes(kind) || !(jpeg?.[0] === 0xff && jpeg[1] === 0xd8)) return jpeg;
+  const text = bytesOf(TAG + kind + (stamped || mirrored ? ':' + (stamped ? capturedAt : '') : '') + (mirrored ? ':m' : '')), length = text.length + 2;
   const out = new Uint8Array(jpeg.length + 2 + length);
   out.set([0xff, 0xd8, 0xff, 0xfe, length >> 8, length & 0xff]);
   out.set(text, 6);
@@ -30,17 +30,17 @@ export function readJpegMark(jpeg) {
   const length = (jpeg[4] << 8) | jpeg[5];
   if (length < 2 || length > 64 || 4 + length > jpeg.length) return {kind: 'live', jpeg};
   const text = String.fromCharCode(...jpeg.subarray(6, 4 + length));
-  const [kind, timestamp] = text.startsWith(TAG) ? text.slice(TAG.length).split(':') : [];
+  const [kind, timestamp, orientation] = text.startsWith(TAG) ? text.slice(TAG.length).split(':') : [];
   if (!FRAME_KINDS.includes(kind)) return {kind: 'live', jpeg};
   const out = new Uint8Array(jpeg.length - 2 - length);
   out.set([0xff, 0xd8]);
   out.set(jpeg.subarray(4 + length), 2);
   const capturedAt = Number(timestamp);
-  return {kind, jpeg: out, ...(Number.isSafeInteger(capturedAt) && capturedAt > 0 ? {capturedAt} : {})};
+  return {kind, jpeg: out, ...(orientation==='m'?{mirrored:true}:{}), ...(Number.isSafeInteger(capturedAt) && capturedAt > 0 ? {capturedAt} : {})};
 }
 
 /** A camera frame (a JPEG Blob) ready to send: a live frame as it is, another kind with its mark written in. */
 export async function markedFrame(blob, kind, options) {
-  if (!FRAME_KINDS.includes(kind) || kind === 'live' && !options?.capturedAt) return blob;
+  if (!FRAME_KINDS.includes(kind) || kind === 'live' && !options?.capturedAt && !options?.mirrored) return blob;
   return new Blob([markJpeg(new Uint8Array(await blob.arrayBuffer()), kind, options)], {type: 'image/jpeg'});
 }

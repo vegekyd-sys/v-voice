@@ -657,10 +657,11 @@ export class SeedRealtimeBridge {
     // (A line that comes while the session is opened again for the proactive switch waits for it.)
     if (!text || !this.ready && !this.reopening) return;
     // Only the newest progress line is worth saying; results and scripts all are.
-    if (source === 'task-progress') this.hostQueue = this.hostQueue.filter(line => line.source !== 'task-progress');
+    if (source === 'task-progress' || source === 'camera-observation') this.hostQueue = this.hostQueue.filter(line => line.source !== source);
     this.hostQueue.push({text,caption,source,again});
     this.flushSpeech(performance.now());
   }
+  discardCameraObservation(){this.hostQueue=this.hostQueue.filter(line=>line.source!=='camera-observation');}
   // A completed tool has no open generation to replace, so V's line is a standalone spoken
   // turn, as for the greeting (speech_text_buffer.commit; .replacement.* says nothing outside a
   // reply). It goes out once the caller is not mid-turn and the model is not speaking.

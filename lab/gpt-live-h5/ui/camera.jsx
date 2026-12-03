@@ -57,6 +57,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
   const [lens,setLens] = useState({facing:'environment',deviceId:''});
   const [ready,setReady] = useState(false), [canFlip,setCanFlip] = useState(false);
   const [mirrored,setMirrored] = useState(false), [error,setError] = useState('');
+  const mirrorPreview=useRef(false);
+  mirrorPreview.current=mirrored;
   const [delivered,setDelivered] = useState(false), [preview,setPreview] = useState('');
   const proactive = useProactive(onFrame ? setProactive : undefined, owner, Boolean(onFrame));
   const proactiveOn=useRef(false);
@@ -232,7 +234,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         if (kind === 'skip') { timer = setTimeout(send,planner.done({kind,proactive:observing})); return; }
         lastFrameRequest.current = performance.now();
         const started = performance.now();
-        const accepted = await onFrame(jpeg,owner,{signal:capture.signal,kind,capturedAt});
+        const accepted = await onFrame(jpeg,owner,{signal:capture.signal,kind,capturedAt,mirrored:mirrorPreview.current});
         if (stopped) return;
         failures = 0;
         if (accepted) setDelivered(true);
