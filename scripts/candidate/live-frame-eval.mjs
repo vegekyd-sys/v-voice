@@ -67,7 +67,7 @@ async function run(item) {
       });
     }
     send(data, ...rest) {
-      try { const event = JSON.parse(data); if (event.type === 'session.create' || event.type === 'session.update') { const tools = event.session?.tools ?? []; record.offered = {createVisualCamera: /camera/u.test(JSON.stringify(tools.find(tool => tool.name === 'create_visual') ?? '')), delegateFrame: Boolean(tools.find(tool => tool.name === 'delegate_to_v')?.parameters?.properties?.use_camera_frame), tools: tools.map(tool => tool.name)}; } } catch {}
+      try { const event = JSON.parse(data); if (process.env.EVAL_DEBUG === '1' && !/audio|image_buffer/u.test(event.type ?? '')) (record.sent ??= []).push({at: stamp(), type: event.type, text: JSON.stringify(event).replace(/"instructions":"(?:[^"\\]|\\.)*"/u, '"instructions":"…"').slice(0, 700)}); if (event.type === 'session.create' || event.type === 'session.update') { const tools = event.session?.tools ?? []; record.offered = {createVisualCamera: /camera/u.test(JSON.stringify(tools.find(tool => tool.name === 'create_visual') ?? '')), delegateFrame: Boolean(tools.find(tool => tool.name === 'delegate_to_v')?.parameters?.properties?.use_camera_frame), tools: tools.map(tool => tool.name)}; } } catch {}
       return super.send(data, ...rest);
     }
   }
@@ -79,10 +79,13 @@ async function run(item) {
   class Server { handleUpgrade(_req, socket, _head, done) { done(socket); } close() {} }
   const who = IDENTITY[item.who];
   const board = createBoardDirector({complete: async function* () { yield '{"op":"none"}\n'; }, stream: {instructions: '', refine: op => op, cue: true}});
-  const assets = shelfModule.createAssetShelf({director: board, see: null, standing: [shelfModule.SELF_IMAGE]});
+  // (`item.looks`: what the shelf's eye would say of the 1st, 2nd... picture made, as {name, see}.)
+  let looked = 0;
+  const see = item.looks ? async () => { const look = item.looks[looked++]; return look ? {name: look.name, see: look.see, parts: []} : null; } : null;
+  const assets = shelfModule.createAssetShelf({director: board, see, standing: [shelfModule.SELF_IMAGE]});
   board.shelf = assets; assets.audience = 'owner';
   assets.share = async query => { record.lent.push(query); return {url: `https://lent.invalid/${query === 'standing:v' ? 'v-avatar' : 'shelf'}.jpg`, until: Date.now() + 600000}; };
-  const mediaCli = {sessionAccounts: true, forCall: async ({scope} = {}) => ({execute: async command => { record.made.push({at: stamp(), scope, command: String(command).slice(0, 600)}); lastActivity = Date.now(); return {isError: false, media: {kind: 'image', url: 'https://cdn.example.com/eval/made.png'}, content: [{type: 'text', text: 'done'}], details: {status: 'completed'}}; }})};
+  const mediaCli = {sessionAccounts: true, forCall: async ({scope} = {}) => ({execute: async command => { record.made.push({at: stamp(), scope, command: String(command).slice(0, 600)}); lastActivity = Date.now(); const video = /\bvideo\s+create\b/u.test(command); return {isError: false, media: {kind: video ? 'video' : 'image', url: `https://cdn.example.com/eval/made-${record.made.length}.${video ? 'mp4' : 'png'}`}, content: [{type: 'text', text: 'done'}], details: {status: 'completed'}}; }})};
   const lendFrame = async ({bytes, type}) => { const n = record.lent.length + 1; record.lent.push(`frame:${type}:${bytes.length}`); return {url: `https://lent.invalid/frame-${n}.jpg`, until: Date.now() + 600000, revoke() {}}; };
   let service, timer, frames;
   const client = new Client();
@@ -110,7 +113,7 @@ async function run(item) {
       frames = setInterval(() => service.sendImage(id, jpeg), 600);
       await delay(2500);
     }
-    for (const name of item.say) {
+    for (const [index, name] of item.say.entries()) {
       lastDone = 0; lastActivity = 0;
       await say(name);
       const asked = Date.now();
@@ -118,6 +121,8 @@ async function run(item) {
         await delay(100);
         if (lastDone && Date.now() - lastDone > 2600 && Date.now() - busyAt > 1500 && (!lastActivity || Date.now() - lastActivity > 2600)) break;
       }
+      // The caller taps a made thing (the camera's "查看" picks it, call-ui.jsx).
+      if (item.picks?.[index]) { assets.pick(id, item.picks[index]); await delay(6000); }
     }
     record.heldAfterCall = (await service.close(id).then(() => service.hasLiveFrame(id)));
   } catch (error) { record.errors.push(String(error?.message ?? error).slice(0, 200)); }
@@ -132,6 +137,7 @@ function verdict(item, record) {
   const made = record.made.at(-1)?.command ?? '';
   const task = record.tasks.at(-1)?.question ?? '';
   const checks = {
+    from: () => { const video = record.made.filter(m => /\bvideo\s+create\b/u.test(m.command)).at(-1); const wanted = `made-${item.from}`; return video && video.command.includes(wanted) ? '' : `the video was not made from ${item.from}: ${video ? /made-\d+/u.exec(video.command)?.[0] ?? 'another picture' : 'no video'}`; },
     make: () => /lent\.invalid\/frame-\d+\.jpg/u.test(made) && (!item.withSelf || /lent\.invalid\/v-avatar\.jpg/u.test(made)) ? '' : `no picture made from the camera frame${item.withSelf ? ' and V' : ''}`,
     back: () => /lent\.invalid\/frame-\d+\.jpg/u.test(task) ? '' : 'no V task with the camera frame',
     direct: () => !record.made.length && !record.tasks.length && !frameLent ? '' : 'a tool was used where the model could answer itself',
