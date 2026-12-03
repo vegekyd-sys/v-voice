@@ -1017,7 +1017,9 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
     if (width && ahead && last.length < (ahead === 'third' ? 3 : 2)) last.push(block); else rows.push([block]);
   }
   return (
-    <div className="board-scroll" ref={box} role="region" aria-live="polite" aria-label="画面内容" tabIndex={0}>
+    <div className="board-scroll" ref={box} role="region" aria-live="polite" aria-label="画面内容" tabIndex={0}
+      // A tap on the page itself, not on a picture or a control, lets go of the picked thing ("这张" was stuck once picked).
+      onClick={event => { if (view.picked && view.pick && !event.target.closest?.('button,a,input,label,[role=button],[data-enlarge],.board-thumb,.board-work-acts')) view.pick(''); }}>
       <div className="board-body" ref={sheet}
         data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}

@@ -1,11 +1,11 @@
 {
   "sources": {
     "index.html": "ec12729a0da0ef472fc977e37bb75c413eb66bbcde725b1aa47a5fdf7f450105",
-    "styles.css": "d17e39806a615e3ef9156e2de2c1139c5a463fcfb5f98b55557ee5fc8d7bfd3b",
+    "styles.css": "b9d442843d64f4182b094021d474694b866b57f3792106261872f33caca0d7ea",
     "ui/call-ui.jsx": "6855cddb5c63dcf372905af4f717d422716eb876c4b83955dd291e65f48bcc54",
     "ui/camera.jsx": "97a06bae28af1f91ff18f337828036e7af02519780926a83a002e874555001fc",
     "camera-photo.mjs": "4dc047c0b15fccb80030cbd62d268cf15781441c9571bade4832a855998c2545",
-    "ui-bundle.mjs": "e1c139d177c3a48712761d1ec9ce6e60771b535653a76343220b9dca70a59138",
+    "ui-bundle.mjs": "16c30b748b9e29d63bd9b55c748e79299e130041fe0fa23feb42b1d9507a0ce2",
     "app-handoff.mjs": "31705d0424c9043e64844ac047ef090fe4582f475b74d78e4b5dec04ebca3465",
     "call-view.mjs": "5884a933cd9f457c3f86a51a76b3c14a9afb49edc07bf0e396e612448271f571",
     "content-view.mjs": "bf168ed5bc6acffb092d6878eae29d3ef21921db56279076c2d927691ff59995",
@@ -132,13 +132,13 @@
     "assets/v-voice-apple-touch.png": "643f67cd7d67bb2563f79ec2938d01e869cd2634bd9f78e7597f98afe525763c",
     "ios/H5/native-h5.mjs": "97836102ea511bb35d7d4b92c0811dc8629701882fb9921cbed73ea68eca356b"
   },
-  "build": "b972ced843ef",
+  "build": "c3706864b8aa",
   "updated": "2026-12-03",
   "outputs": {
     "index.html": "4d285f4bfc68bc892dca9da55bd577371731895b0f22ef99fa9e8cd21b73dd5b",
-    "native-h5.js": "8d841b0b863833bb7b1847dba6cec6d3327379dd1342e7faab6fc6ed676ec85b",
+    "native-h5.js": "901b86bd2644a6f73c1793f747d0129150d5159d82a53a4b2e3f7cef80757844",
     "comparison.html": "7beb6c5d3e5933b5c020ddf23e200679318faa98568904f927d0553ea3d33076",
-    "styles.css": "d17e39806a615e3ef9156e2de2c1139c5a463fcfb5f98b55557ee5fc8d7bfd3b",
+    "styles.css": "b9d442843d64f4182b094021d474694b866b57f3792106261872f33caca0d7ea",
     "comparison.css": "ae9fbcffb322e32737e2ce0ed830c1b86f9f27406b4ce8b686dc8cac9f36ba16",
     "comparison.mjs": "8fc7a4bd3323e4ff2aaab383103b950015f4fb3c05ca327ba09790fbc6f7113b",
     "assets/v-operator-home-1024.webp": "5cf1ddc6b9b9abd06c1ac15be325f9b86cbaa4db8363daeec0da6040e128d319",

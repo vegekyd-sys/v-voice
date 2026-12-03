@@ -1884,6 +1884,8 @@ video.board-work-print[data-loaded] { animation: board-in .7s ease-out both; }
 .board-work-play path { fill: var(--ink); }
 .board-work-play p { margin: 0; padding: 3px 10px; border-radius: 999px; font-size: 13px; color: #fff; background: #2a203099; }
 .board-work-large, .board-work-this { z-index: 3; }
+button.board-work-this { border: 0; cursor: pointer; line-height: inherit; }
+button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offset: 2px; }
 .board-work-under { animation: board-work-drift 2.6s ease-in-out infinite alternate; }
 /* Being made: pencil lines hatched across the sheet, again and again, with what was asked for written over them. */
 .board-work-sketch { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; overflow: hidden; padding: 14px; box-sizing: border-box; text-align: center;
