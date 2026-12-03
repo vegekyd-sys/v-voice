@@ -135,11 +135,11 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
-  const frames=createLiveFrames();let frameLender=typeof lendFrame==='function'?lendFrame:null;
+  const frames=createLiveFrames({now:frameClock});let frameLender=typeof lendFrame==='function'?lendFrame:null;
   // What the caller types, said aloud for a model that answers speech only (capabilities.mjs, typedInput).
   typedSpeech=typedSpeech===undefined?createTypedSpeech({apiKey:apiKeys.seeduplex}):typedSpeech;
   const NARRATION={...NARRATION_DEFAULTS,...narration};
@@ -853,9 +853,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(namesLiveFrame(args.command)){
           if(!s.frameUse?.create)throw Error('这通电话不能把镜头画面用来创作；本次没有提交、未扣费。');
           const lent=await lendLiveFrame(s,'create');
-          if(!lent)throw Error(LIVE_FRAME_MISSING);
           if(signal.aborted||!current(s))throw Error('本次任务已取消');
-          args={...args,command:withLiveFrameLink(args.command,lent.url)};
+          // The camera is off and a picture was made in this call: "make it a video" is of that picture, which
+          // the model named `camera` because it was made from the camera (App call of 12/03 20:08: the video was
+          // refused three times with "open the camera"). The picture on the screen stands in; no frame is used.
+          const made=!lent&&shelfFor(s)?assets.current?.(s.id):null;
+          if(!lent&&!made)throw Error(LIVE_FRAME_MISSING);
+          if(made)audit({type:'call.live-frame',voiceSessionId:s.id,use:'create',lapsed:true,asset:made});
+          args={...args,command:withLiveFrameLink(args.command,lent?.url??made)};
           // Without the board's shelf nothing turns V's own look into a link: lend it the way the shelf does.
           if(!shelfFor(s)&&namesSelfImage(args.command)){
             let self=null;try{self=await assets?.share?.('standing:v');}catch{self=null;}

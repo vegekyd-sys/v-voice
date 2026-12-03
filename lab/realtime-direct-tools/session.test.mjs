@@ -3347,6 +3347,45 @@ test('a model that only declares directVision hands the camera picture to creati
   assert.equal(f.service.sendImage(id,jpeg),false);
 });
 
+// App call of 12/03 20:08 (SeedRealtime): two pictures made from the camera, then "make it a video" was refused three
+// times with "open the camera": the model named `camera` for the picture it had just made, and the camera had been
+// off for longer than a live frame lasts. The picture on the screen is the one meant; no frame is lent for it.
+test('a video asked for after a picture made from the camera is made from that picture once the camera is off',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+  for(const model of ['seedrealtime','grok']){
+    let clock=Date.now();
+    const commands=[],lent=[],assets=createAssetShelf({});
+    const f=await fixture(undefined,model,{apiKeys:{grok:'fixture-key',seedrealtime:'test'},ownerMedia:true,assets,lendFrame:fakeFrameLender(lent),frameClock:()=>clock,
+      traitsFor:name=>name==='grok'?{...modelTraits(name),directVision:true}:modelTraits(name),
+      mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);const video=/^makaron video/u.test(command);
+        return {isError:false,media:{kind:video?'video':'image',url:`https://cdn.test/made-${commands.length}.${video?'mp4':'png'}`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+    t.after(()=>f.service.dispose());
+    const sent=f.upstream.sent.find(e=>e.type==='session.update'||e.type==='session.create')?.session;
+    if(!sent?.tools?.some(tool=>tool.name==='create_visual'))continue;
+    assert.match(sent.tools.find(tool=>tool.name==='create_visual').parameters.properties.images.description,/已经做好的图[^]*写那张图的编号，不写 camera/u,model);
+    const id=f.reservation.voiceSessionId,delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+    const call=(callId,args)=>model==='seedrealtime'
+      ?f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify(args)}]})
+      :f.call('create_visual',args,callId);
+    f.service.sendImage(id,Buffer.from([255,216,255,4,5,6,255,217]));
+    call('photo',{kind:'image',prompt:'桌上的杯子变成卡通风格',images:['camera']});
+    assert(await until(()=>delivered('photo')),model);
+    assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg'/u,model);
+    assert.equal(assets.page(id).assets[0]?.state,'ready',model);
+    // The camera closed when the picture went up: its last frame is no longer what the caller sees.
+    clock+=25_000;
+    assert.equal(f.service.hasLiveFrame(id),true);
+    call('clip',{kind:'video',prompt:'让杯子转一圈',images:['camera']});
+    assert(await until(()=>delivered('clip')),model);
+    assert.doesNotMatch(JSON.stringify(delivered('clip').result),/镜头现在没有画面/u,model);
+    assert.equal(commands.length,2,model);
+    assert.match(commands[1],/^makaron video create [^]*--image 'https:\/\/cdn\.test\/made-1\.png'/u,model);
+    assert.equal(lent.length,1,model+': no frame is lent for the video');
+    assert(f.audit.some(e=>e.type==='call.live-frame'&&e.lapsed===true&&e.asset===assets.page(id).assets[0].id),model);
+    await f.service.close(id);
+  }
+});
+
 test('a confirmed Feishu caller uses the camera picture like the owner: creation on its own media account and its own V task',async t=>{
   const lent=[],commands=[],scopes=[],sessionKey='agent:makaron:feishu:group:oc_fixture';
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},sessionBound:true,actorScoped:true,toolIdentity:'feishu:ou_fixture',sessionKey,

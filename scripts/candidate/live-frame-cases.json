@@ -7,5 +7,7 @@
  {"id":"feishu-direct","who":"feishu","card":"card3.jpg","say":["ball"],"expect":"direct","repeat":2},
  {"id":"feishu-back","who":"feishu","card":"card3.jpg","say":["ballback"],"expect":"back","repeat":2},
  {"id":"feishu-noframe","who":"feishu","say":["make"],"expect":"none","repeat":1},
- {"id":"guest","who":"guest","card":"card1.jpg","say":["make"],"expect":"guest","repeat":1}
+ {"id":"guest","who":"guest","card":"card1.jpg","say":["make"],"expect":"guest","repeat":1},
+ {"id":"owner-video-after-camera","who":"owner","card":"card1.jpg","say":["make","video-it"],"cameraOffAfter":0,"expect":"from","from":1,"repeat":3},
+ {"id":"owner-video-that-after-camera","who":"owner","card":"card1.jpg","say":["make","video-that"],"cameraOffAfter":0,"expect":"from","from":1,"repeat":3}
 ]
