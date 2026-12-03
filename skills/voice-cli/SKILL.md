@@ -1,6 +1,6 @@
 ---
 name: voice-cli
-description: 用 V Voice CLI 管理对话入口、授权链接和会话状态。用户需要创建电话入口、生成或撤销链接、检查授权时使用。
+description: 用 V Voice CLI 管理对话入口、授权链接和会话状态。用户需要创建电话入口、生成或撤销链接、检查授权时使用；问起谁在打电话、通话记录或通话内容时用 voice-calls 技能。
 ---
 
 # V Voice CLI
@@ -49,3 +49,7 @@ v-voice auth check --id LINK_ID
 - 操作返回 JSON：检查退出码和 `ok`；失败按 `error.next` 处理。帮助加 `--json` 可供程序读取。
 - 每次新操作使用新的 `--request-id`；同一次操作重试时保留原 ID 和参数。结果不确定先用 `entries get` / `links get` 回读，不盲目重复创建。
 - 链接文件丢失，用 `links export --id LINK_ID --out 新文件` 恢复；查看会话活动用 `sessions status --entry 入口ID`。
+
+## 看通话
+
+谁在打电话、最近的语音通话、通话内容：用 `v-voice calls`，规则在 `voice-calls` 技能里（`~/.openclaw/skills/voice-calls/SKILL.md`），先读它。

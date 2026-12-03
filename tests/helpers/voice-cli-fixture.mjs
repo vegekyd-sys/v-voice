@@ -7,14 +7,15 @@ import {request} from 'node:http';
 import {createLiveH5Server} from '../../lab/gpt-live-h5/server.mjs';
 import {createVoiceAgentControl,listenVoiceAgentControl} from '../../lib/voice-agent-control.mjs';
 const exec=promisify(execFile);
-export async function voiceCliFixture({directory,now=Date.now,directVoice,publicTools=true}={}) {
+export async function voiceCliFixture({directory,now=Date.now,directVoice,publicTools=true,history={}}={}) {
   const dir=directory??await mkdtemp(join(tmpdir(),'vvoice-cli-')),file=join(dir,'registry.json'),socketPath=join(dir,'control.sock');
   const calls=[];
   const bridge=createLiveH5Server({publicOrigin:'https://voice-cli.example',basePath:'/voice',accessToken:'private-legacy-fixture'.repeat(3),iosPublicEntry:true,publicTools,
     feishuLogin:{conversations:true,allowUnidentified:true,appId:'cli_fixture',appSecret:'fixture-secret-not-production',accountId:'default',actors:[]},
     gateway:{ready:true,request:async(method,args)=>{calls.push({method,args});if(method==='tools.catalog')return {groups:[]};throw Error('Private Gateway must not be invoked');}},
     directVoice:{models:()=>[{id:'seeduplex',available:true}],reserve:async()=>{throw Error('No paid or real calls in CLI fixture');},close:async()=>{},dispose:async()=>{},...directVoice}});
-  const controller=await createVoiceAgentControl({file,...bridge.cliConfiguration(),now,status:bridge.cliStatus,activity:bridge.cliActivity,onInvalidate:bridge.invalidateManagedCalls});
+  const accessLog=[];
+  const controller=await createVoiceAgentControl({file,...bridge.cliConfiguration(),now,status:bridge.cliStatus,activity:bridge.cliActivity,onInvalidate:bridge.invalidateManagedCalls,liveCalls:bridge.liveCalls,accessLog:e=>accessLog.push(e),...history});
   bridge.setAgentControl(controller);
   const socket=await listenVoiceAgentControl({socketPath,controller});
   await new Promise(r=>bridge.server.listen(0,'127.0.0.1',r));
@@ -29,5 +30,5 @@ export async function voiceCliFixture({directory,now=Date.now,directVoice,public
     });req.on('error',reject);req.end(body===undefined?undefined:JSON.stringify(body));
   });
   const close=async({keep=false}={})=>{await socket.close();await bridge.dispose();await controller.close();if(!keep)await rm(dir,{recursive:true,force:true});};
-  return {dir,file,socketPath,bridge,controller,calls,cli,http,close};
+  return {dir,file,socketPath,bridge,controller,calls,cli,http,close,accessLog};
 }

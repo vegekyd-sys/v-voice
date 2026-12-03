@@ -8,6 +8,9 @@ Same shape as start-gpt-live-11.py, for any branch, by name and port.
 
   sudo python3 - --name one-codepath-20261203 --port 29703 --label '…' < start-relay-candidate.py
   sudo python3 - --name one-codepath-20261203 --port 29703 --stop < start-relay-candidate.py
+
+--cli: this Candidate gets its own CLI socket and registry (<root>/cli, never
+production's), for trying `v-voice` commands against it.
 """
 import hashlib, json, os, pathlib, pwd, re, secrets, socket, subprocess, sys, time
 
@@ -16,6 +19,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--name', required=True); parser.add_argument('--port', type=int, required=True)
 parser.add_argument('--label', default='Candidate'); parser.add_argument('--summary', default='只在这个候选入口生效，未上线。')
 parser.add_argument('--stop', action='store_true')
+parser.add_argument('--cli', action='store_true')
 args = parser.parse_args()
 assert re.fullmatch(r'[a-z0-9-]{4,48}', args.name) and 29000 < args.port < 30000
 NAME = args.name
@@ -55,7 +59,7 @@ account = pwd.getpwnam(run('systemctl', 'show', source_unit, '-p', 'User', '--va
 # Dependencies are copied, never linked: a Candidate must not write into production.
 if not (root / 'voice/node_modules').exists():
     run('cp', '-a', '--reflink=auto', str(pathlib.Path(entry).parents[2] / 'node_modules'), str(root / 'voice/node_modules'))
-for folder in ['state', 'transcripts', 'avatars', 'reports', 'tmp']:
+for folder in ['state', 'transcripts', 'avatars', 'reports', 'tmp'] + (['cli'] if args.cli else []):
     (root / folder).mkdir(mode=0o700, exist_ok=True)
 run('chown', '-R', f'{account.pw_name}:{account.pw_name}', str(root))
 os.chmod(root, 0o700)
@@ -84,6 +88,10 @@ env.update({'GPT_LIVE_H5_PORT': str(port), 'RTC_H5_PORT': str(port), 'GPT_LIVE_H
             'VOICE_STREAM_SPEAKER': '0',
             'RTC_H5_TRANSCRIPT_DIR': str(root / 'transcripts'), 'RTC_H5_AVATAR_LOG_DIR': str(root / 'avatars'), 'VOICE_CALL_REPORTS_DIR': str(root / 'reports'),
             'VOICE_IOS_BINDINGS_FILE': str(root / 'state/ios-grants.private.json'), 'VOICE_CANDIDATE_RELEASE_FILE': str(root / 'release.json'), 'TMPDIR': str(root / 'tmp')})
+if args.cli:
+    # A stale socket from an earlier start of this Candidate (the service refuses to take one over).
+    (root / 'cli/control.sock').unlink(missing_ok=True)
+    env.update({'VOICE_CLI_SOCKET': str(root / 'cli/control.sock'), 'VOICE_CLI_REGISTRY': str(root / 'cli/registry.json')})
 launcher = "const fs=require('node:fs'),cp=require('node:child_process');const env=JSON.parse(fs.readFileSync(process.argv[2]));const p=cp.spawn(process.argv[3],process.argv.slice(4),{env,stdio:'inherit'});p.on('error',()=>{process.exitCode=1;});p.on('exit',code=>{process.exitCode=code??1;});"
 release = {'version': NAME, 'label': args.label, 'summary': args.summary, 'sourceCommit': manifest['commit']}
 for name, value, mode in [('environment.private.json', json.dumps(env), 0o600), ('release.json', json.dumps(release, ensure_ascii=False), 0o600),

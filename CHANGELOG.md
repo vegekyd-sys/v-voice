@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-03 — The CLI shows who is calling, recent calls and what was said (`voice-cli-calls.20261203.1`)
+
+- `v-voice calls active`: calls in progress or connecting (entry kind, the conversation and caller names the service already holds, model, terminal, start and duration) and the background task count. `calls list`: recent calls grouped by sessionKey, like a session list, filtered by time and entry kind. `calls messages --session|--call`: what was said, in order, with tool names and outcomes (#321).
+- Read only, from the service's memory, the existing `voice-text-audit-v1` log and call reports; `--table` for a person, JSON otherwise. New calls record `call.entry` (entry kind and terminal, no names).
+- Access control for call content depends on the agent layer: the CLI does not restrict by person. V's voice-cli skill answers these questions only when Tianyi asks.
+
 ## 2026-12-03 — SeedRealtime stops when asked and the App shares the web's media path (`voice-seedrealtime-interrupt.20261203.1`)
 
 - SeedRealtime now takes part in SeedDuplex's yield and floor judge: when the caller starts talking V ducks first, and stops only when the words are meant for V, so a bystander no longer cuts a lesson short (#317).

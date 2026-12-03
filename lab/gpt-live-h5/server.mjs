@@ -5,6 +5,7 @@ import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-
 import {modelTraits,RELAY_MODELS} from '../realtime-direct-tools/capabilities.mjs';
 import {LIVE_FRAME_LEND_MS} from '../realtime-direct-tools/live-frame.mjs';
 import {voiceAccessContext} from '../../lib/access-context.mjs';
+import {bindingEntryKind} from '../../lib/voice-calls.mjs';
 import {createPublicVoiceGateway} from '../../lib/public-voice-gateway.mjs';
 import {createVoiceAgentControl,listenVoiceAgentControl} from '../../lib/voice-agent-control.mjs';
 import {backendDeviceBundleFromEnv} from '../../lib/backend-device-bundle.mjs';
@@ -426,6 +427,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       context.ip = ip;
     }
     context.creatingSession = true;
+    // For v-voice calls active: entry kind, names the server already holds, terminal.
+    const meta={entryKind:bindingEntryKind(binding),terminal:binding.cliManaged?'cli':iosBindings?.read(req,binding)?'ios':'web',
+      label:binding.permissionProfile==='unidentified'?null:binding.displayName??null,caller:binding.callerIdentity?.displayName??null,
+      model:params.model??'gpt-live',sessionKey:binding.sessionKey??null,startedAt:Date.now()};
+    context.dialing=meta;
     try {
       // New phone entries cannot create a guessed or stale conversation.
       // Keep the accepted legacy personal entry's startup path unchanged.
@@ -460,7 +466,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const improv = params.improvLive === true && !params.nativeRuntimeVersion && improvAllowed(binding) ? createImprovShow({run:director,story:process.env.VOICE_IMPROV_STORY!=='0'}) : null;
         // Tianyi's own entries pay for media like the session's background tasks do: with the owner's account.
         const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>callReports.begin(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{})});
-        context.active={improv,sessionKey,gateway:callGateway,reservation,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie};
+        context.active={improv,sessionKey,gateway:callGateway,reservation,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie,meta};
+        callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
         carryOn(context,reservation.voiceSessionId);
         if(cancelled()){await close(context);return reply(499,{error:"拨号已取消"});}
         rememberAvatarCall(context,context.active,params.model);
@@ -475,7 +482,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       nativeTaskOwners.add(taskDelivery);
       // Task audit only. Native GPT captions remain Gateway-owned.
       callControlAudit({type:'call.created',voiceSessionId:reservation.voiceSessionId,sessionKey,provider:'openai',model:reservation.model});
-      context.active = { sessionKey, gateway:callGateway, reservation, cookie:req.headers.cookie, touchedAt: Date.now(), taskDelivery, replyDelivery, presentation: { revision: 0, pending: new Map(), documents: new Map(), controls: [] } };
+      context.active = { sessionKey, gateway:callGateway, reservation, cookie:req.headers.cookie, touchedAt: Date.now(), taskDelivery, replyDelivery, meta, presentation: { revision: 0, pending: new Map(), documents: new Map(), controls: [] } };
+      callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
       nativeTasks.set(reservation.voiceSessionId,context.active.taskDelivery);
       if (reservation.model !== "gpt-live-1-codex" || reservation.transport !== "webrtc" || reservation.offerUrl !== "/plugins/openai/realtime/calls") {
         await close(context);
@@ -533,6 +541,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       return reply(200,{voiceSessionId:reservation.voiceSessionId,model:reservation.model,transport:reservation.transport,...(callerText?{callerContext:{voiceSessionId:reservation.voiceSessionId,text:callerText}}:{}),...(terminal?{nativeDeviceActions:{version:1,capabilities:terminal.capabilities},terminalContext:terminal}:{}),...speaker?{speakerRouting:speaker}:{}});
     } finally {
       context.creatingSession = false;
+      if(context.dialing===meta)context.dialing=null;
     }
   };
   const dialSockets = new WebSocketServer({noServer:true,maxPayload:70000,perMessageDeflate:false});
@@ -1519,6 +1528,19 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     invalidateManagedCalls,
     cliConfiguration:()=>({publicOrigin,basePath,accountId:feishuLogin?.conversations?feishuLogin.accountId:null,guestEnabled:!!guestAccess&&iosPublicEntry,publicTools:!!guestAccess&&iosPublicEntry&&publicTools}),
     cliStatus:()=>({ready:backendReady(),preview,models:directVoice?.models().map(({id,available})=>({id,available}))??[],readiness:releaseReadiness()}),
+    // v-voice calls active: every call in progress or connecting.
+    liveCalls:()=>{
+      const now=Date.now(),rows=[];
+      for(const context of [local,...contexts.values()]){
+        const meta=context.active?.meta,dialing=context.creatingSession?context.dialing:null;
+        if(meta)rows.push({voiceSessionId:context.active.reservation.voiceSessionId,...meta,durationMs:now-meta.startedAt,connecting:false});
+        else if(context.active)rows.push({voiceSessionId:context.active.reservation.voiceSessionId,entryKind:'other',terminal:null,label:null,caller:null,model:null,sessionKey:context.active.sessionKey??null,startedAt:null,durationMs:null,connecting:false});
+        if(dialing)rows.push({voiceSessionId:null,...dialing,durationMs:now-dialing.startedAt,connecting:true});
+      }
+      for(const call of deviceEndpoint?.callDetails?.()??[])rows.push({voiceSessionId:call.voiceSessionId,entryKind:'device',terminal:'device',label:call.deviceId,caller:null,model:call.model,sessionKey:call.sessionKey,startedAt:call.startedAt,durationMs:now-call.startedAt,connecting:call.connecting});
+      const readiness=releaseReadiness();
+      return {calls:rows.sort((a,b)=>(a.startedAt??0)-(b.startedAt??0)),backgroundTasks:readiness.backgroundTasks,deviceOperations:readiness.deviceOperations};
+    },
     cliActivity:entry=>({activeCalls:[...contexts.values()].filter(c=>c.active&&agentControl?.entryId(c.entry)===entry).length,creatingSessions:[...contexts.values()].filter(c=>c.creatingSession&&agentControl?.entryId(c.entry)===entry).length}),
     deviceInventory: () => deviceEndpoint?.inventory?.() ?? [], dispose: async ({drain=false}={}) => {
     stopping=true;clearInterval(timer);
@@ -1537,7 +1559,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const preview = process.env.GPT_LIVE_H5_PREVIEW === "1";
   const port = Number(process.env.GPT_LIVE_H5_PORT ?? process.env.RTC_H5_PORT ?? 26244);
-  let gateway, bridge, transcriptLog, avatarLog, productionSpeaker, releaseControl, agentControl, agentSocket;
+  let gateway, bridge, transcriptLog, avatarLog, productionSpeaker, releaseControl, agentControl, agentSocket, historyDirectories = {};
   if (!preview) {
     const configPath = process.env.OPENCLAW_CONFIG_PATH;
     if (!configPath) throw new Error("OPENCLAW_CONFIG_PATH is required");
@@ -1556,7 +1578,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const {endingJudgeFromEnv}=await import('../realtime-direct-tools/gpt-live-router.mjs');
     const wsModule=await import('ws');
     transcriptLog=createVoiceTranscriptLog({
-      directory:process.env.RTC_H5_TRANSCRIPT_DIR??join(process.env.OPENCLAW_STATE_DIR??dirname(configPath),'state','voice-transcripts'),
+      directory:historyDirectories.transcripts=process.env.RTC_H5_TRANSCRIPT_DIR??join(process.env.OPENCLAW_STATE_DIR??dirname(configPath),'state','voice-transcripts'),
       onError:({code})=>console.warn(JSON.stringify({type:'voice.transcript-write-error',code})),
     });
     avatarLog=createAvatarTelemetryLog({directory:process.env.RTC_H5_AVATAR_LOG_DIR??join(process.env.OPENCLAW_STATE_DIR??dirname(configPath),'state','voice-avatar-events'),
@@ -1678,7 +1700,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       feishuAccounts:process.env.VOICE_FEISHU_ACCOUNTS_FILE?JSON.parse(await readFile(process.env.VOICE_FEISHU_ACCOUNTS_FILE,'utf8')):config.channels?.feishu??{},
       personalReply: {groupChatId:process.env.VOICE_PERSONAL_GROUP_CHAT_ID,replySync:!!process.env.VOICE_PERSONAL_REPLY_ACCOUNT_ID,accountId:process.env.VOICE_PERSONAL_REPLY_ACCOUNT_ID},
       conversationEntries: process.env.VOICE_ENTRIES_FILE ? JSON.parse(await readFile(process.env.VOICE_ENTRIES_FILE,"utf8")) : [],
-      callReportsDirectory:process.env.VOICE_CALL_REPORTS_DIR??join(process.env.OPENCLAW_STATE_DIR??dirname(configPath),'state','voice-call-reports'),
+      callReportsDirectory:historyDirectories.reports=process.env.VOICE_CALL_REPORTS_DIR??join(process.env.OPENCLAW_STATE_DIR??dirname(configPath),'state','voice-call-reports'),
       iosAppDownloadUrl:process.env.VOICE_IOS_APP_DOWNLOAD_URL,
       iosPublicEntry:process.env.VOICE_IOS_PUBLIC_ENTRY==='1',
       publicTools:process.env.VOICE_PUBLIC_TOOLS!=='0',
@@ -1698,7 +1720,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if(process.env.VOICE_CLI_SOCKET||process.env.VOICE_CLI_REGISTRY){
     if(!process.env.VOICE_CLI_SOCKET||!process.env.VOICE_CLI_REGISTRY||preview)throw Error('CLI needs a hosted service, socket and persistent private registry');
     agentControl=await createVoiceAgentControl({file:process.env.VOICE_CLI_REGISTRY,
-      ...bridge.cliConfiguration(),status:bridge.cliStatus,activity:bridge.cliActivity,onInvalidate:bridge.invalidateManagedCalls});
+      ...bridge.cliConfiguration(),status:bridge.cliStatus,activity:bridge.cliActivity,onInvalidate:bridge.invalidateManagedCalls,
+      // calls.* (docs/voice-cli.md): live calls and the private call history, read only.
+      liveCalls:bridge.liveCalls,transcriptsDirectory:historyDirectories.transcripts??null,reportsDirectory:historyDirectories.reports??null,
+      accessLog:event=>console.log(JSON.stringify(event))});
     bridge.setAgentControl(agentControl);
     agentSocket=await listenVoiceAgentControl({socketPath:process.env.VOICE_CLI_SOCKET,controller:agentControl});
   }
