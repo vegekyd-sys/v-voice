@@ -241,6 +241,7 @@ struct SettingsView: View {
     private var preferencesContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             Menu { VoiceModelMenu(call: call) } label: { settingLine("对话声音", value: call.modelTitle, symbol: "chevron.up.chevron.down") }.disabled(call.active)
+            CatalogVoicePicker(call: call)
             GrokVoicePicker(call: call)
             Divider().overlay(VoiceStyle.line)
             settingLine("麦克风", value: call.permission == .granted ? "已允许" : "未允许")

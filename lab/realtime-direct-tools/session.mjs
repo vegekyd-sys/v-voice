@@ -100,7 +100,7 @@ import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOIC
 export const DIRECT_MODELS = [
   {id:'seeduplex',label:'豆包 SeedDuplex',model:'1.2.6.1',voice:'xiaohe'},
   {id:'seedrealtime',label:'豆包 SeedRealtime 1.0',model:SEED_REALTIME_MODEL,voice:SEED_REALTIME_VOICE,directVision:true},
-  {id:GEMINI_LIVE_MODEL,label:'Gemini 4 Live',model:GEMINI_LIVE_MODEL,voice:GEMINI_LIVE_VOICE,voices:GEMINI_LIVE_VOICES,directVision:true},
+  {id:GEMINI_LIVE_MODEL,label:'Gemini 4 Live',model:GEMINI_LIVE_MODEL,voice:GEMINI_LIVE_VOICE,voices:GEMINI_LIVE_VOICES,nativeVoiceSelection:true,directVision:true},
   {id:'grok',label:grokVoiceLabel(GROK_VOICE_MODEL),model:GROK_VOICE_MODEL,voice:'eve'},
   // GPT Live 1.1 on the ChatGPT (Codex) login; its delegations are answered by this call's own tools.
   {id:'gpt-live-11',label:GPT_LIVE_LABEL,model:GPT_LIVE_MODEL,voice:GPT_LIVE_VOICE},

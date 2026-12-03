@@ -595,6 +595,28 @@ import VVoiceCore
         await call.refreshOptions()
         XCTAssertTrue(call.modelOptions.contains { $0.id == "grok" && $0.available })
     }
+    func testRelayVoiceSelectionComesFromCatalogAndReachesFastDial() async throws {
+        let defaultsKey = "catalogVoiceSelections"
+        let previous = UserDefaults.standard.object(forKey: defaultsKey)
+        UserDefaults.standard.removeObject(forKey: defaultsKey)
+        defer { UserDefaults.standard.set(previous, forKey: defaultsKey) }
+
+        let call = try await client()
+        try await fixture("fast-mode")
+        await call.refreshOptions()
+        call.model = try XCTUnwrap(call.modelOptions.first { $0.id == "future-relay-model" }?.nativeModel)
+        XCTAssertEqual(call.catalogVoices.map(\.id), ["bright", "warm"])
+        XCTAssertEqual(call.catalogVoice, "bright")
+        call.catalogVoice = "warm"
+        call.catalogVoice = "missing"
+        XCTAssertEqual(call.catalogVoice, "warm")
+
+        try await call.startOrContinue()
+        let dial = try await stats()
+        XCTAssertEqual(dial["fastDials"] as? Int, 1)
+        XCTAssertEqual((dial["lastSessionRequest"] as? [String: Any])?["voice"] as? String, "warm")
+        await call.end()
+    }
     func testGrokVoiceChoiceIsSentAndGPTNativeOptionIsAvailable() async throws {
         let call = try await client()
         await call.refreshOptions()

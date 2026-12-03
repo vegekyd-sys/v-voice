@@ -7,6 +7,8 @@ struct VoiceModelOption: Identifiable {
     let available: Bool
     var nativeTransport: String? = nil
     var directVision = false
+    var voices: [VoiceChoice] = []
+    var defaultVoice: String? = nil
     var nativeModel: VoiceModel? {
         guard ["gateway-relay","webrtc"].contains(nativeTransport ?? "") || nativeTransport == nil && VoiceModel.allCases.contains(where: { $0.rawValue == id }) else { return nil }
         return VoiceModel(rawValue: id)
@@ -30,6 +32,22 @@ struct VoiceModelMenu: View {
         }
     }
 }
+struct CatalogVoicePicker: View {
+    @Bindable var call: CallCoordinator
+
+    var body: some View {
+        if call.catalogVoices.count > 1 {
+            Picker("V 的声音", selection: $call.catalogVoice) {
+                ForEach(call.catalogVoices) { voice in
+                    Text(voice.title).tag(Optional(voice.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(call.active)
+        }
+    }
+}
+
 private struct ComparisonSheet: Identifiable { let id = UUID() }
 struct GrokVoicePicker: View {
     @State private var preview: ComparisonSheet?
