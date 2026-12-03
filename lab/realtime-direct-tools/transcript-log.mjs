@@ -142,6 +142,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       const safe={phase:event.phase};
       for(const key of ['sequence','frameAgeMs','elapsedMs','inputTokens','outputTokens','costNanoUsd'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       if(typeof event.spoken==='boolean')safe.spoken=event.spoken;
+      if(['start','keep','stop'].includes(event.action))safe.action=event.action;
+      if(typeof event.grounded==='boolean')safe.grounded=event.grounded;
       if(['stale','empty','duplicate','occupied'].includes(event.reason))safe.reason=event.reason;
       return enqueue({...owner,type:event.type,...safe});
     }

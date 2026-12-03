@@ -49,7 +49,7 @@ for identifier,(path,run) in runs.items():
     receipts=[]
     for event in events[identifier]:
         if event['type']=='call.camera-observation':
-            receipts.append({k:event[k] for k in ('phase','elapsedMs','inputTokens','outputTokens','costNanoUsd','frameAgeMs','sequence','spoken','reason','file','line','relativeMs') if k in event})
+            receipts.append({k:event[k] for k in ('phase','action','grounded','elapsedMs','inputTokens','outputTokens','costNanoUsd','frameAgeMs','sequence','spoken','reason','file','line','relativeMs') if k in event})
         if event['type']!='transcript' or event['relativeMs']<first:
             continue
         response=event.get('responseId')
