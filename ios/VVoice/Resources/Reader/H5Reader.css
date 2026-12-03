@@ -1884,6 +1884,8 @@ video.board-work-print[data-loaded] { animation: board-in .7s ease-out both; }
 .board-work-play path { fill: var(--ink); }
 .board-work-play p { margin: 0; padding: 3px 10px; border-radius: 999px; font-size: 13px; color: #fff; background: #2a203099; }
 .board-work-large, .board-work-this { z-index: 3; }
+button.board-work-this { border: 0; cursor: pointer; line-height: inherit; }
+button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offset: 2px; }
 .board-work-under { animation: board-work-drift 2.6s ease-in-out infinite alternate; }
 /* Being made: pencil lines hatched across the sheet, again and again, with what was asked for written over them. */
 .board-work-sketch { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; overflow: hidden; padding: 14px; box-sizing: border-box; text-align: center;
@@ -2384,8 +2386,11 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 
 /* The camera occupies the same stage as the lesson. The conversation and
    call controls remain mounted while the user takes a photo or shares video. */
-.camera-slot:not([hidden]) { position:relative; min-width:0; min-height:0; flex:1 1 0; margin:8px 14px 0; }
-.photo-camera { position:absolute; inset:0; isolation:isolate; overflow:hidden; border-radius:22px; background:#eee9f1; color:#52445f; box-shadow:0 8px 26px #37264216; }
+.camera-slot:not([hidden]) { position:relative; min-width:0; min-height:0; flex:1 1 0; margin:8px 14px 0; container-type:size; }
+/* One shape for the viewfinder, 3:4, the largest that fits the space left: what is taken (a photo or a live frame,
+   camera.jsx) is exactly what it shows, whichever phone and however long the captions grow (12/03: a 3:4-looking
+   viewfinder sent 9:16 photos, and its shape changed as V spoke). */
+.photo-camera { position:absolute; inset:0; margin:auto; width:min(100cqw, 75cqh); height:min(100cqh, 133.333cqw); isolation:isolate; overflow:hidden; border-radius:22px; background:#eee9f1; color:#52445f; box-shadow:0 8px 26px #37264216; }
 .photo-camera video { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
 .photo-camera canvas,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
 .photo-camera[data-mirrored="true"] :is(canvas,img) { transform:scaleX(-1); }
@@ -2402,7 +2407,8 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 @media (prefers-reduced-motion: reduce) { .photo-camera::before { animation:none; } .photo-camera :is(canvas,img) { transition:none; } }
 .camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
 .camera-top { top:14px; }
-.camera-actions { bottom:18px; justify-content:center; }
+.camera-actions { bottom:18px; justify-content:center; flex-direction:column; gap:10px; }
+.photo-camera .camera-hint { margin:0; max-width:100%; padding:6px 12px; border-radius:14px; color:#51435d; background:rgba(255,251,255,.9); font-size:13px; line-height:1.4; text-align:center; }
 .photo-camera button { cursor:pointer; color:inherit; border:0; font:inherit; }
 .photo-camera button:focus-visible { outline:3px solid #ae4774; outline-offset:3px; }
 .photo-camera :is(.camera-round,.camera-share,.camera-message) { color:#51435d; background:rgba(255,251,255,.93); border:1px solid #ffffffb8; border-radius:999px; box-shadow:0 2px 12px #49325420; }
