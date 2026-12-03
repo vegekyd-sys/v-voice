@@ -104,6 +104,27 @@ test('Gemini sends two simplified fragments without duplicating the App caption'
   bridge.close();
 });
 
+test('a caption-only camera turn gets one voiced rendering and keeps a single caption',async () => {
+  const captions=[], audio=[];
+  const {bridge,ws}=await fixture({
+    onTranscript:(role,text,final)=>{if(final)captions.push(text);},
+    onAudio:data=>audio.push(data),
+  });
+  bridge.proactive=true;
+  assert.equal(bridge.sendImage(Buffer.from('camera')),true);
+  ws.receive({serverContent:{outputTranscription:{text:'银色'},turnComplete:true}});
+  assert.match(ws.sent.at(-1).realtimeInput.text,/银色/u);
+  ws.receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AQI='}}]},
+    outputTranscription:{text:'银色'},turnComplete:true}});
+  assert.deepEqual(captions,['银色']);
+  assert.equal(audio.length,1);
+  bridge.sendUserMessage('另一条问题');
+  ws.receive({serverContent:{outputTranscription:{text:'普通回答'},turnComplete:true}});
+  assert.deepEqual(captions,['银色','普通回答']);
+  assert.equal(ws.sent.at(-1).realtimeInput.text,'另一条问题');
+  bridge.close();
+});
+
 test('Gemini suppresses a repeated streamed sentence in both App captions and the final snapshot',async () => {
   const partials = [], finals = [];
   const {bridge,ws} = await fixture({onTranscript:(role,text,final)=>(final ? finals : partials).push(text)});

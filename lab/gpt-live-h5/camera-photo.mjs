@@ -62,6 +62,8 @@ const MIN_CAMERA_KBPS = 64;
 const FIRST_UPLOAD_MS = 300;
 const NARROW_FRAME_BYTES = MIN_CAMERA_KBPS * FIRST_UPLOAD_MS / 8;
 const COMPACT_LIVE = Object.freeze({edge:256,qualities:[0.55,0.42],maxBytes:NARROW_FRAME_BYTES,shrink:true});
+const CAMERA_LOOK_MS = 300;
+const STATIC_LIVE_REFRESH_MS = 8000;
 
 /** The camera's current picture, decoded once for whatever is taken from it. `close` when done. */
 export async function cameraPicture(source) {
@@ -119,6 +121,14 @@ export function signatureDistance(a, b) {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
   return sum / a.length / 255;
+}
+
+/** A small local change can matter even when the rest of the frame is static. */
+export function hasCameraChange(current, previous) {
+  if(!previous||previous.length!==current?.length)return true;
+  const deltas=Array.from(current,(value,i)=>value-previous[i]);
+  const brightness=[...deltas].sort((a,b)=>a-b)[Math.floor(deltas.length/2)];
+  return deltas.filter(diff=>Math.abs(diff-brightness)>=16).length>=3;
 }
 
 // When to send the next live frame. At most one a second; an upload that took long means the phone's
@@ -185,18 +195,38 @@ export function createFramePlanner({now = () => performance.now(), pace = FRAME_
 /** Pick the live-frame budget before writing a JPEG to the uplink socket. */
 export function createPacedFramePlanner({now = () => performance.now()} = {}) {
   const scene = createFramePlanner({now});
-  let ceiling = NARROW_FRAME_BYTES, clean = 0;
+  let ceiling = NARROW_FRAME_BYTES, clean = 0, slow = false, recovered = 0;
+  let nextAt=-Infinity, sharedAt=-Infinity, shared=null, offered=null;
   return {
     get detailSize() { return scene.detailSize; },
     get liveSize() {
       const edge = Math.min(LIVE.edge, Math.round(COMPACT_LIVE.edge * Math.sqrt(ceiling/NARROW_FRAME_BYTES)));
       return {...COMPACT_LIVE,edge,maxBytes:ceiling};
     },
-    next(signature) { return scene.next(signature); },
+    next(signature,{proactive=false} = {}) {
+      const at=now();
+      if(proactive&&at<nextAt)return 'skip';
+      const kind=scene.next(signature);
+      if(proactive&&kind==='live'&&!hasCameraChange(signature,shared)&&at-sharedAt<STATIC_LIVE_REFRESH_MS)return 'skip';
+      offered=signature;
+      return kind;
+    },
     done(report) {
       const delay = scene.done(report);
-      const {kind,accepted=true,tookMs=0,bytes=0}=report;
-      if (kind !== 'live') return delay;
+      const {kind,accepted=true,tookMs=0,bytes=0,proactive=false}=report;
+      if(kind==='skip')return proactive?CAMERA_LOOK_MS:delay;
+      if(accepted&&kind!=='same'){shared=offered;sharedAt=now();}
+      if(kind!=='live'){nextAt=now()+delay;return delay;}
+      // At 64 kbit/s, continuous voiced Opus can consume about 6 KB/s with
+      // framing. A JPEG that starts to queue needs more space before the
+      // next one, even when it fits the single-request byte cap.
+      if (!accepted || tookMs >= 350) {
+        slow=true;
+        recovered=0;
+      } else if (slow) {
+        if(tookMs>=285)recovered=0;
+        else if(++recovered===4)slow=false;
+      }
       if (!accepted || tookMs > 500) {
         clean=0;
         ceiling=Math.max(NARROW_FRAME_BYTES,Math.floor(ceiling/2));
@@ -206,7 +236,9 @@ export function createPacedFramePlanner({now = () => performance.now()} = {}) {
       } else clean=0;
       // Keep the capture clock near 1 fps on a slow but healthy connection.
       // The small request already reserved room for audio; don't multiply its RTT.
-      return Math.max(180,(accepted ? 950 : 1250)-tookMs);
+      const rest=Math.max(180,(slow ? 1500 : 950)-tookMs);
+      nextAt=now()+rest;
+      return rest;
     },
   };
 }

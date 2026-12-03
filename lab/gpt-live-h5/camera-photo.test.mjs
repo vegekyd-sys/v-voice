@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPacedFramePlanner, nextLiveFrameDelay, LIVE_FRAME_EDGE} from './camera-photo.mjs';
+import {createPacedFramePlanner, hasCameraChange, nextLiveFrameDelay, LIVE_FRAME_EDGE} from './camera-photo.mjs';
 
 test('live camera frames: at most one a second, slower when the uplink is busy, 3 s after a refused frame', () => {
   assert.equal(LIVE_FRAME_EDGE, 640);
@@ -33,6 +33,27 @@ test('the first JPEG fits the narrow uplink and repeated fast uploads alone can 
   assert.equal(plan.liveSize.maxBytes,4800);
   plan.done({kind:'live',bytes:4000,accepted:false,tookMs:30});
   assert.equal(plan.liveSize.maxBytes,2400);
+  assert.equal(plan.done({kind:'live',bytes:2300,tookMs:352}),1148);
+  for(let i=0;i<3;i++)assert.equal(plan.done({kind:'live',bytes:2300,tookMs:260}),1240);
+  assert.equal(plan.done({kind:'live',bytes:2300,tookMs:260}),690);
+});
+
+test('a small changed area is sent promptly, uniform light and an unchanged pose wait', () => {
+  let clock=0;
+  const planner=createPacedFramePlanner({now:()=>clock}), proactive=true;
+  const initial=picture(40);
+  const localChange=picture(46);
+  localChange.fill(70,12,16);
+  assert.equal(hasCameraChange(picture(45),initial),false);
+  assert.equal(hasCameraChange(localChange,initial),true);
+  assert.equal(planner.next(initial,{proactive}),'live');
+  clock+=165;
+  planner.done({kind:'live',bytes:2300,tookMs:165,proactive});
+  clock=950;
+  assert.equal(planner.next(picture(47),{proactive}),'skip');
+  assert.equal(planner.done({kind:'skip',proactive}),300);
+  clock=1250;
+  assert.equal(planner.next(localChange,{proactive}),'live');
 });
 
 // Made-up signatures: a picture of one brightness, and the same with a little hand shake.

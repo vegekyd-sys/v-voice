@@ -51,7 +51,7 @@ function useProactive(setProactive, owner, sharing) {
 
 export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
-  const lastFrameRequest = useRef(0), currentCamera = useRef('');
+  const lastFrameRequest = useRef(0), nativeFrameAt = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
   close.current = onClose;
   const [lens,setLens] = useState({facing:'environment',deviceId:''});
@@ -59,6 +59,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
   const [mirrored,setMirrored] = useState(false), [error,setError] = useState('');
   const [delivered,setDelivered] = useState(false), [preview,setPreview] = useState('');
   const proactive = useProactive(onFrame ? setProactive : undefined, owner, Boolean(onFrame));
+  const proactiveOn=useRef(false);
+  proactiveOn.current=proactive.on;
 
   useEffect(() => {
     const cameraID = crypto.randomUUID();
@@ -71,6 +73,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         if (closed) return;
         if (jpeg) {
           latest.current = new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+          nativeFrameAt.current=Date.now();
           setMirrored(lens.facing === 'user');
           setPreview('data:image/jpeg;base64,' + jpeg);
           setReady(true);
@@ -195,9 +198,12 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
   // On the App the picture shared is taken from the camera at that moment: the preview copy refreshes once
   // a second, and a frame up to a second old showed the model what had just been taken away (12/02 22:47).
   const freshNative = async () => {
+    if(latest.current && Date.now()-nativeFrameAt.current<180)return latest.current;
     const jpeg = await nativePreview.frame(owner,currentCamera.current);
     if (!jpeg) return null;
-    return new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+    latest.current=new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+    nativeFrameAt.current=Date.now();
+    return latest.current;
   };
   useEffect(() => {
     if (!onFrame || !ready) return;
@@ -206,29 +212,31 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
     const send = async () => {
       let kind = 'live';
       try {
-        const capturedAt = Date.now();
+        const observing=proactiveOn.current;
+        let capturedAt = Date.now();
         const source = nativePreview ? await freshNative() : video.current;
+        if(nativePreview)capturedAt=Math.min(capturedAt,nativeFrameAt.current);
         if (stopped) return;
         if (!source) throw Error();
         const picture = await cameraPicture(source);
         let jpeg = null;
         try {
           const aspect = shape();
-          kind = planner.next(pictureSignature(picture,{aspect}));
+          kind = planner.next(pictureSignature(picture,{aspect}),{proactive:observing});
           if (kind !== 'skip') {
             const size = kind === 'detail' ? planner.detailSize : kind === 'live' ? planner.liveSize : undefined;
             jpeg = await encodeFrame(picture,kind,{aspect,size});
           }
         } finally { picture.close(); }
         if (stopped) return;
-        if (kind === 'skip') { timer = setTimeout(send,planner.done({kind})); return; }
+        if (kind === 'skip') { timer = setTimeout(send,planner.done({kind,proactive:observing})); return; }
         lastFrameRequest.current = performance.now();
         const started = performance.now();
         const accepted = await onFrame(jpeg,owner,{signal:capture.signal,kind,capturedAt});
         if (stopped) return;
         failures = 0;
         if (accepted) setDelivered(true);
-        timer = setTimeout(send,planner.done({kind,tookMs:performance.now() - started,accepted,bytes:jpeg.size}));
+        timer = setTimeout(send,planner.done({kind,tookMs:performance.now() - started,accepted,bytes:jpeg.size,proactive:observing}));
       } catch {
         if (stopped) return;
         if (kind !== 'skip') planner.done({kind,accepted:false});

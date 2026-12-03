@@ -32,6 +32,8 @@ for folder in set(folders.values()):
                 if event["type"] == "transcript" and (event.get("role") != "assistant" or not event.get("final")):
                     continue
                 events[ident].append({**event, "line": line, "file": str(path), "caseAtMs": event["at"]-run["startedWall"]})
+            elif event.get("stage")=="visual-caption-only":
+                events[ident].append({"type":"visual-caption-only","caseAtMs":event["at"]-run["startedWall"]})
 
 def med(values):
     return round(statistics.median(values), 1) if values else None
@@ -56,13 +58,21 @@ for file, run in runs:
     sent = [e for e in rows if e["type"]=="call.camera-frame" and e["phase"]=="sent" and start<=e["caseAtMs"]<stop]
     ages = [e["ageMs"] for e in sent if "ageMs" in e]
     first_audio = {e["id"]:e["playAt"] for e in log if e["type"]=="audio.first"}
+    native_audio = {row.get("responseId") for row in rows if row["type"]=="transcript"}
+    unpaired_audio = sorted(at for ident,at in first_audio.items() if ident not in native_audio)
     gestures = [e for e in log if e["type"] in ("gesture","gesture.hold")]
     spoken = []
     if gestures:
         for row in rows:
             if row["type"] != "transcript" or row["caseAtMs"] < gestures[0]["at"]:
                 continue
-            spoken.append({"text": row.get("text"), "firstAudioMs": first_audio.get(row.get("responseId")), "finalMs": row["caseAtMs"],
+            audio_at=first_audio.get(row.get("responseId"))
+            fallback=audio_at is None and any(e["type"]=="visual-caption-only" and 0<=e["caseAtMs"]-row["caseAtMs"]<=25 for e in rows)
+            if fallback:
+                audio_at=next((at for at in unpaired_audio if 0<=at-row["caseAtMs"]<=3000),None)
+                if audio_at is not None:
+                    unpaired_audio.remove(audio_at)
+            spoken.append({"text": row.get("text"), "firstAudioMs": audio_at, "finalMs": row["caseAtMs"],"voiceFallback":fallback,
                            "source": row.get("source"), "line": row["line"], "file": row["file"]})
     report[file.stem] = {
         **base, "admitted": True, "seconds": seconds, "proactive": cam["proactive"],

@@ -246,7 +246,9 @@ export class GeminiLiveBridge {
   sendUserMessage(text) {
     if (!this.ready) return false;
     this.flushImage(true);
-    return this.send({realtimeInput:{text}});
+    const sent=this.send({realtimeInput:{text}});
+    if(sent)this.callerReplyPending=true;
+    return sent;
   }
 
   triggerGreeting(text) {
@@ -328,7 +330,10 @@ export class GeminiLiveBridge {
     // A turn can finish generating while its PCM is still playing. If Google
     // answers the caller's new turn, retire only that old audio still on the phone.
     if (this.clientPlaying && !this.request.judgedBargeIn) this.clearResponse('response-replaced');
-    const response = {id:randomUUID(),caption:{text:'',pending:'',emitted:0},notice:this.nextNotice};
+    const visual=this.proactive&&!this.callerReplyPending&&!this.nextNotice&&!this.calls.size&&
+      !this.voiceActivity&&this.now()-this.lastImageAt<2500;
+    const response = {id:randomUUID(),caption:{text:'',pending:'',emitted:0},notice:this.nextNotice,visual,audio:false};
+    this.callerReplyPending=false;
     this.nextNotice = null;
     this.response = response;
     this.audioResponseId = response.id;
@@ -386,6 +391,7 @@ export class GeminiLiveBridge {
       const caption = this.simplifyCaption(text,language);
       if (!playbackEcho) {
         this.callerTurn = {text:caption.slice(-800),language};
+        this.callerReplyPending=true;
         this.recordTurn('user',caption);
       }
       this.request.onTranscript?.('user',caption,true,undefined,{turnId:id,playbackEcho});
@@ -437,33 +443,40 @@ export class GeminiLiveBridge {
       const response = this.beginResponse();
       const metadata = {responseId:response.id};
       if (response.id !== this.clearedResponseId) {
+        response.audio ||= audio.length>0;
         for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
         if (output) {
           if (languageCode) response.caption.language = languageCode;
           const delta = appendCaption(response.caption,output);
-          if (delta) this.request.onTranscript?.('assistant',this.simplifyCaption(delta,response.caption.language),false,response.notice?.source,metadata);
+          if (delta&&response.notice?.source!=='camera-caption-voice') this.request.onTranscript?.('assistant',this.simplifyCaption(delta,response.caption.language),false,response.notice?.source,metadata);
         }
       }
     }
     if (content.turnComplete) {
       const response = this.response;
       this.response = null;
+      let cameraCaption;
       if (response) {
         const cancelled = this.interrupted || response.id === this.clearedResponseId;
         if (!cancelled) {
           const {caption:parts} = response;
           appendCaption(parts,'',true);
           const caption = this.simplifyCaption(parts.text + parts.pending,parts.language);
-          if (caption) {
+          if (caption&&response.notice?.source!=='camera-caption-voice') {
             this.assistant = caption.slice(-800);
             this.recordTurn('assistant',caption);
             this.request.onTranscript?.('assistant',caption,true,response.notice?.source,{responseId:response.id});
+            if(response.visual&&!response.audio&&caption.length<=160)cameraCaption=caption;
           }
         }
         this.request.onResponseDone?.({responseId:response.id,status:cancelled ? 'cancelled' : 'completed'});
       }
       this.interrupted = false;
       this.nextNotice = null;
+      if(cameraCaption&&!this.input&&!this.voiceActivity){
+        this.request.onDiagnostic?.({stage:'visual-caption-only'});
+        this.speakProgress(cameraCaption,{source:'camera-caption-voice',script:true});
+      }
       if (!this.input?.ended) this.flushNotice();
     }
   }
