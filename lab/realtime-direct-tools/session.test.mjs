@@ -3543,3 +3543,85 @@ test('a redial cut before it was ready gives the lost call back to the redial af
   assert.equal(created?.session?.id,'fixture-dialog','the connected redial continues the lost call\'s dialog');
   assert.equal(f.audit.filter(e=>e.type==='call.resumed').length,2);
 });
+
+test('SeedRealtime 主动说话: switched on, a new dialog that knows the call so far; switched off, the same dialog',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,created=peer=>peer.sent.find(e=>e.type==='session.create');
+  assert.equal(created(f.upstream).extension.extra.enable_proactive_speak,false);
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'今天天气怎么样'});
+  // V is answering: the switch waits for the line to be free, and the page hears back once it is switched.
+  f.event({type:'response.created',question_id:'q1'});
+  f.event({type:'response.output_text.done',question_id:'q1',text:'晴天，二十度。'});
+  let answered=null;
+  const asked=f.service.setProactive(id,true).then(on=>{answered=on;});
+  await delay(80);
+  assert.equal(f.peers.length,1);
+  assert.equal(answered,null);
+  f.event({type:'response.done',question_id:'q1'});
+  await asked;
+  assert.equal(answered,true);
+  assert.equal(f.peers.length,2);
+  assert.equal(f.upstream.readyState,3);
+  const on=created(f.peers[1]);
+  assert.equal(on.session.id,undefined,'a new dialog');
+  assert.equal(on.extension.extra.enable_proactive_speak,true);
+  assert.match(on.session.instructions,/打开主动说话之前[\s\S]*来电者：今天天气怎么样\nV：晴天，二十度。/u);
+  await delay(30);
+  // Not a lost link: the call goes on, on the new session.
+  assert.equal(f.client.readyState,1);
+  assert(!f.client.sent.some(e=>e.type==='error'));
+  assert(f.peers[1].sent.some(e=>e.type==='input_audio_buffer.append'));
+  assert(f.audit.some(e=>e.type==='call.proactive'&&e.on===true));
+  assert(f.audit.some(e=>e.stage==='proactive-switched'&&e.on===true));
+  // Asking for what the call already has changes nothing.
+  assert.equal(await f.service.setProactive(id,true),true);
+  assert.equal(f.peers.length,2);
+  // Off: the same dialog again.
+  f.peers[1].emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:'proactive-dialog'}})),false);
+  assert.equal(await f.service.setProactive(id,false),false);
+  assert.equal(f.peers.length,3);
+  const off=created(f.peers[2]);
+  assert.equal(off.extension.extra.enable_proactive_speak,false);
+  assert.equal(await f.service.setProactive('another-call',true),null);
+});
+
+test('SeedRealtime 主动说话 is switched once V\'s own line has been heard, though no response.done follows it',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  // The greeting (speech_text_buffer.commit): created, its audio, its audio done, and nothing more.
+  f.event({type:'response.created',question_id:'greeting'});
+  f.event({type:'response.output_audio.delta',question_id:'greeting',response_id:'g',delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_audio.done',question_id:'greeting',response_id:'g'});
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),true);
+  assert.equal(f.peers.length,2);
+});
+
+test('A model without the proactiveSpeech trait has no 主动说话 switch',async t=>{
+  const f=await fixture(undefined,'seeduplex');
+  t.after(()=>f.service.dispose());
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),null);
+  assert(!f.audit.some(e=>e.type==='call.proactive'));
+});
+
+test('SeedRealtime with 主动说话 on shows the model the newest camera frame twice a second between the phone\'s frames',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,frames=peer=>peer.sent.filter(e=>e.type==='input_image_buffer.append').map(e=>e.image);
+  const one=Buffer.from([255,216,255,1,255,217]),two=Buffer.from([255,216,255,2,255,217]);
+  assert.equal(f.service.sendImage(id,one),true);
+  await delay(1150);
+  // Off: what the phone sends, once.
+  assert.deepEqual(frames(f.upstream),[one.toString('base64')]);
+  f.service.setProactive(id,true);
+  for(let i=0;i<40&&f.peers.length<2;i++)await delay(10);
+  await delay(30);
+  assert.equal(f.service.sendImage(id,two),true);
+  // A frame from the phone right after a repeat is taken all the same: it is the next one shown.
+  assert.equal(f.service.sendImage(id,one),true);
+  await delay(1150);
+  const shown=frames(f.peers[1]);
+  assert(shown.length>=3,'expected the newest frame again every 500 ms, got '+shown.length);
+  // (Within half a second of each other, the newer of the two is the one shown.)
+  assert.deepEqual(shown.slice(-2),[one,one].map(image=>image.toString('base64')));
+});

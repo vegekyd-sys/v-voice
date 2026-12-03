@@ -69,6 +69,13 @@ if (document.querySelector) mountCallUi(document, view, {
       return response.ok && call === active && (await response.json()).direct === true;
     },
     cameraOwner: () => call?.voiceSessionId,
+    // 主动说话 while the camera is shared (camera.jsx): the setting the call now has, or null.
+    setProactive: async (on, owner) => {
+      const active = call;
+      if (!active || active.voiceSessionId !== owner || !modelTraits(active.provider).proactiveSpeech) return null;
+      try { const {on: next} = await api('proactive', {voiceSessionId: owner, on: on === true}); return call === active ? next === true : null; }
+      catch { return null; }
+    },
     uploadReference: async (file, question) => {
       const active = call;
       if (!active?.voiceSessionId || !file || active.referenceUpload) return false;

@@ -103,3 +103,16 @@ test('only an authorized current relay call can add a camera still, including th
   }
   assert.equal(picked.length, 1);
 });
+
+test('page features: 主动说话 is the call\'s own switch, for its own call only, on the web route and the App\'s page route alike',async t=>{
+ const asked=[];
+ const f=await fixture(t,'owner',{setProactive:async(id,on)=>{asked.push([id,on]);return id==='fixture-1'?on:null;}}),{phone,cookie}=await entries.owner(f);
+ const call=await f.send('/api/session?phone='+phone,{cookie,body:{model:'seeduplex'}});
+ const id=call.json().voiceSessionId;
+ const web=await f.send('/api/proactive?phone='+phone,{cookie,body:{voiceSessionId:id,on:true}});
+ assert.equal(web.status,200,web.text);assert.deepEqual(web.json(),{on:true});
+ const app=await f.send('/api/page/proactive?phone='+phone,{cookie,body:{voiceSessionId:id,on:'yes'}});
+ assert.deepEqual(app.json(),{on:false},'only a real true switches it on');
+ assert.equal((await f.send('/api/proactive?phone='+phone,{cookie,body:{voiceSessionId:'another-call',on:true}})).status,409);
+ assert.deepEqual(asked,[[id,true],[id,false]]);
+});

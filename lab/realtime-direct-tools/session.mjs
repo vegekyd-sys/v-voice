@@ -1538,11 +1538,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     sendImage(id,jpeg,options){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).directVision!==true)return false;
       const still=options?.still===true,kind=still?'live':['detail','same'].includes(options?.kind)?options.kind:'live';
+      const late=Date.now()-(s.lastMicAt??0), micLate=s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000;
       if(kind==='same'){
         // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
         if(!s.sharpFrameAt||Date.now()-s.sharpFrameAt>LIVE_FRAME_STALE_MS)return false;
         s.sharpFrameAt=Date.now();if(s.frameUse)frames.touch(s.id);
-        s.bridge?.repeatImage?.();
+        if(!micLate)s.bridge?.repeatImage?.();
         return true;
       }
       s.sharpFrameAt=kind==='detail'?Date.now():null;
@@ -1550,14 +1551,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(s.frameUse)frames.put(s.id,jpeg,{still,sharp:kind==='detail'});
       // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
       if(kind==='detail'&&traitsOf(s).sharpFrames!==true)return true;
-      const late=Date.now()-(s.lastMicAt??0);
-      if(!still&&s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000){
+      if(!still&&micLate){
         if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
         // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
-        s.bridge?.holdFrame?.(jpeg);
+        s.bridge?.holdFrame?.(jpeg,{sharp:kind==='detail'});
         return kind==='detail';
       }
-      return s.bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
+      return s.bridge?.sendImage?.(jpeg,{still,sharp:kind==='detail'})===true||kind==='detail';
+    },
+    /**
+     * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Resolves
+     * to the setting the call has once it is switched, or null where the call's model has no such switch.
+     */
+    async setProactive(id,on){
+      const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
+      const next=(await s.bridge.setProactive(on===true))===true;
+      if(current(s))audit({type:'call.proactive',voiceSessionId:s.id,on:next});
+      return next;
     },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
     contentShown(id,callId){const s=sessions.get(id);if(!current(s)||!s.presentation.documents.has(callId))return false;s.contentWaiters.get(callId)?.(true);return true;},
