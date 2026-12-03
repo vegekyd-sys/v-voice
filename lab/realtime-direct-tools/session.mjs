@@ -19,7 +19,7 @@ import {PUBLIC_VOICE_INSTRUCTIONS,PUBLIC_PRESENTATION_INSTRUCTIONS} from '../gpt
 import {feishuCallerIdentityInstructions} from '../../lib/feishu-caller-identity.mjs';
 import {createDeviceRequests} from '../../lib/device-requests.mjs';
 import {createDeviceLocation,LOCATION_TOOL,locationOperation} from './device-location.mjs';
-import {createNativeRuntime,DEFAULT_NATIVE_RUNTIME_POLICY} from './native-runtime.mjs';
+import {createNativeRuntime,DEFAULT_NATIVE_RUNTIME_POLICY,nativeFeatures as parseNativeFeatures} from './native-runtime.mjs';
 import { taskActivity } from '../gpt-live-h5/avatar-state.mjs';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {SEEDUPLEX_VOICE,SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES,seeduplexVoice,SeeduplexRealtimeVoiceBridge,preconnectSeeduplex} from '../seeduplex-realtime-provider.mjs';
@@ -610,7 +610,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     }
     return e.type==='device.result'?s.deviceRequests?.receive(e)??false:false;
   }
-  async function reserve({model,sessionKey,improv=null,ownerMedia=false,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null}) {
+  async function reserve({model,sessionKey,improv=null,ownerMedia=false,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null}) {
     if(nativeRuntimeVersion!==undefined&&(nativeRuntimeVersion!==1||surface!=='phone'))throw Error('Unsupported native runtime');
     const deviceActions=normalizeDeviceActions(terminalAdapter?{version:1,capabilities:terminalAdapter.capabilities()}:nativeDeviceActions??(nativeLocationVersion===1?{version:1,capabilities:{'location.current':{status:'prompt'}}}:undefined));
     if(nativeLocationVersion!==undefined&&(nativeLocationVersion!==1||surface!=='phone'||nativeRuntimeVersion!==1))throw Error('Unsupported native location');
@@ -665,7 +665,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // uplink for `appMediaModels` (every relay model unless VOICE_APP_MEDIA_MODELS narrows it); a model left
     // out keeps PCM, and every App that asks still measures its uplink and playback.
     if(nativeMediaVersion===1){const opus=appMediaModels.includes(model);s.nativeMedia={version:1,input:opus?'opus24-v1':'pcm16',output:opus?'opus24-v1':'pcm16',markMS:1000,statsMS:2000,shed:opus};if(opus){s.micDecoder=createMicDecoder();s.outputEncoder=createOpusDownlink();}}
-    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null});
+    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null,speechYield:speechYield?'duck':null,features:parseNativeFeatures(nativeFeatures)});
     // An admitted call can load its environment while the HTTP response and
     // authenticated relay handshake travel. No provider or microphone is opened.
     if(s.actorScoped&&s.sessionBound&&!s.unidentified){
@@ -1201,8 +1201,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
-      // and native-runtime clients continue to receive their versioned frames.
-      onInputCaption: s.surface === 'phone' && !s.nativeRuntime && !s.speakerRouting
+      // and native-runtime clients get them only when they declared `caption`.
+      onInputCaption: s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting
         ? text => emit(s, {type:'input.caption', text:request.isPlaybackEcho(text) ? '' : text}) : undefined,
       onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),

@@ -138,10 +138,10 @@ import VVoiceCore
             let samples = (0..<480).map { Int16(0.15 * sin(Double($0) * 2 * .pi * 440 / 24000) * 32767).littleEndian }
             let voice = samples.withUnsafeBytes { Data($0) }
             for _ in 0..<8 { input(voice, 0.1) }
-            XCTAssertFalse(audio.playbackPaused, "Local sound alone is not a hold command")
+            XCTAssertFalse(audio.yieldedToSpeech, "Local sound alone is not a hold command")
             try await command("speech-start")
             try await Task.sleep(for: .milliseconds(100))
-            XCTAssertEqual(audio.playbackPaused, version == 1, "The same binary executes the changed corroboration policy")
+            XCTAssertEqual(audio.yieldedToSpeech, version == 1, "The same binary executes the changed corroboration policy")
             try await command("caption")
             try await until { call.conversation.turns.contains { $0.text == "新服务端策略的字幕，无需修改安装包。" } }
             let requests = try await state()["sessionRequests"] as? [[String: Any]]
@@ -169,30 +169,36 @@ import VVoiceCore
         let voice = samples.withUnsafeBytes { Data($0) }
         try await command("old")
         try await until { audio.queuedFrames > 0 }
+        // The service's rule (as on the web page): soften V while the caller speaks; without it, pause.
+        let ducks = audio.ducksForSpeech
+        XCTAssertTrue(ducks, "The service's default rule for an assisted call is the web page's")
         for attempt in 0..<2 {
+            // Softened speech goes on playing and can run out; give the next attempt something to soften.
+            if ducks, audio.queuedFrames == 0 { try await command("old"); try await until { audio.queuedFrames > 0 } }
             for _ in 0..<8 { input(voice, 0.1) }
-            XCTAssertFalse(audio.playbackPaused)
+            XCTAssertFalse(audio.yieldedToSpeech)
             try await command("speech-start")
-            try await until { audio.playbackPaused }
+            try await until { audio.yieldedToSpeech }
+            XCTAssertEqual(audio.playbackDucked, ducks); XCTAssertEqual(audio.playbackPaused, !ducks)
             try await command("speech-complete")
             let retained = audio.queuedFrames
             for _ in 0..<32 {
                 try await Task.sleep(for: .milliseconds(100))
-                XCTAssertTrue(audio.playbackPaused, "Old speech must not resume at 1.8 seconds")
-                XCTAssertEqual(audio.queuedFrames, retained)
+                XCTAssertTrue(audio.yieldedToSpeech || ducks && audio.queuedFrames == 0, "Old speech must not come back at full voice at 1.8 seconds")
+                if !ducks { XCTAssertEqual(audio.queuedFrames, retained) }
             }
             XCTAssertTrue(audio.isRunning)
             if attempt == 0 {
                 try await command("ignored")
-                try await until { !audio.playbackPaused }
-                XCTAssertGreaterThan(audio.queuedFrames, 0, "Ignored speech retains the old queue")
+                try await until { !audio.yieldedToSpeech }
+                if !ducks { XCTAssertGreaterThan(audio.queuedFrames, 0, "Ignored speech retains the old queue") }
                 try await Task.sleep(for: .milliseconds(600))
             }
         }
         try await command("replace")
         try await until { audio.queuedFrames == 0 }
         try await command("next")
-        try await until { audio.queuedFrames > 0 && !audio.playbackPaused }
+        try await until { audio.queuedFrames > 0 && !audio.yieldedToSpeech }
         try await until { audio.queuedFrames == 0 }
         try await command("farewell")
         try await until({ call.phase == .ended }, seconds: 5)

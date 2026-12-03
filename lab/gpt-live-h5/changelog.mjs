@@ -229,6 +229,16 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-app-web-parity.20261203.1',date:'2026-12-03',
+    title:'App 和网页通话一个样：说话时压低 V、边说边出字、断线后接着说',
+    items:[
+      '在 App 里插话时，V 的声音先压低，不再直接停住，和网页一样。',
+      'App 里你说话的同时，屏幕上就出现你正在说的字。',
+      '网页和 App 断线后自动重拨，V 会接着刚才被打断的话往下说；之前网页断线重拨会失败。',
+      '回复没能同步到飞书时，App 也会提示。App 的前三项要装新版本才有。',
+    ],
+  },
+  {
     version:'voice-cli-calls.20261203.1',date:'2026-12-03',
     title:'V 能查谁在打电话、最近的通话和通话内容',
     items:[

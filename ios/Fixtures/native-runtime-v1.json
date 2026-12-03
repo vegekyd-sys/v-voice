@@ -46,7 +46,8 @@
     },
     "playback": {
       "replaceResponse": true,
-      "localPause": true
+      "localPause": true,
+      "speechYield": "duck"
     }
   },
   "frames": [
@@ -57,13 +58,8 @@
       "revision": 1,
       "effects": [
         {
-          "op": "conversation.row",
-          "row": {
-            "id": "681cde9c-273e-4264-bcfc-24de5675c000",
-            "role": "assistant",
-            "text": "先自然接话",
-            "complete": false
-          }
+          "op": "conversation.caption",
+          "text": "帮我查一下"
         }
       ]
     },
@@ -76,10 +72,10 @@
         {
           "op": "conversation.row",
           "row": {
-            "id": "681cde9c-273e-4264-bcfc-24de5675c000",
+            "id": "b327931d-fa4e-42b5-bf17-d23567582df6",
             "role": "assistant",
-            "text": "先自然接话，再查询。",
-            "complete": true
+            "text": "先自然接话",
+            "complete": false
           }
         }
       ]
@@ -91,33 +87,13 @@
       "revision": 3,
       "effects": [
         {
-          "op": "conversation.speakers",
-          "people": [
-            {
-              "id": "speaker:1",
-              "label": "Speaker A",
-              "name": "甲",
-              "displayLabel": "甲 · Speaker A"
-            }
-          ]
-        },
-        {
           "op": "conversation.row",
           "row": {
-            "id": "b58f2741-751f-40dd-9b52-6f3d6fdad28f",
-            "key": "speaker:0:300",
-            "role": "user",
-            "text": "我叫甲",
-            "complete": true,
-            "speakerId": "speaker:1",
-            "speakerLabel": "甲 · Speaker A",
-            "speakerTone": 0
+            "id": "b327931d-fa4e-42b5-bf17-d23567582df6",
+            "role": "assistant",
+            "text": "先自然接话，再查询。",
+            "complete": true
           }
-        },
-        {
-          "op": "conversation.mode",
-          "lastSpeakerId": "speaker:1",
-          "listenOnly": false
         }
       ]
     },
@@ -141,7 +117,44 @@
         {
           "op": "conversation.row",
           "row": {
-            "id": "b58f2741-751f-40dd-9b52-6f3d6fdad28f",
+            "id": "65d889f7-c6de-41d5-9bad-4e0eeac810eb",
+            "key": "speaker:0:300",
+            "role": "user",
+            "text": "我叫甲",
+            "complete": true,
+            "speakerId": "speaker:1",
+            "speakerLabel": "甲 · Speaker A",
+            "speakerTone": 0
+          }
+        },
+        {
+          "op": "conversation.mode",
+          "lastSpeakerId": "speaker:1",
+          "listenOnly": false
+        }
+      ]
+    },
+    {
+      "type": "native.runtime",
+      "version": 1,
+      "voiceSessionId": "native-contract-fixture",
+      "revision": 5,
+      "effects": [
+        {
+          "op": "conversation.speakers",
+          "people": [
+            {
+              "id": "speaker:1",
+              "label": "Speaker A",
+              "name": "甲",
+              "displayLabel": "甲 · Speaker A"
+            }
+          ]
+        },
+        {
+          "op": "conversation.row",
+          "row": {
+            "id": "65d889f7-c6de-41d5-9bad-4e0eeac810eb",
             "key": "speaker:0:300",
             "role": "user",
             "text": "我叫甲",
@@ -167,7 +180,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 5,
+      "revision": 6,
       "effects": [
         {
           "op": "surface.notice",
@@ -183,7 +196,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 6,
+      "revision": 7,
       "effects": [
         {
           "op": "task.upsert",
@@ -201,7 +214,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 7,
+      "revision": 8,
       "effects": [
         {
           "op": "task.upsert",
@@ -220,7 +233,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 8,
+      "revision": 9,
       "effects": [
         {
           "op": "task.remove",
@@ -233,7 +246,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 9,
+      "revision": 10,
       "effects": [
         {
           "op": "audio.append",
@@ -249,7 +262,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 10,
+      "revision": 11,
       "effects": [
         {
           "op": "playback.hold"
@@ -260,7 +273,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 11,
+      "revision": 12,
       "effects": [
         {
           "op": "playback.hold",
@@ -273,7 +286,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 12,
+      "revision": 13,
       "effects": [
         {
           "op": "playback.release",
@@ -285,7 +298,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 13,
+      "revision": 14,
       "effects": [
         {
           "op": "audio.clear",
@@ -297,7 +310,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 14,
+      "revision": 15,
       "effects": [
         {
           "op": "audio.complete",
@@ -309,12 +322,12 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 15,
+      "revision": 16,
       "effects": [
         {
           "op": "conversation.row",
           "row": {
-            "id": "cbb8cd32-376a-4dc5-b79b-13a3c8751184",
+            "id": "b3413c6f-906a-4b23-b81a-f3f2e8fb4db5",
             "key": "document:report",
             "role": "assistant",
             "text": "",
@@ -339,7 +352,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 16,
+      "revision": 17,
       "effects": [
         {
           "op": "connection.wait",
@@ -351,7 +364,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 17,
+      "revision": 18,
       "effects": [
         {
           "op": "connection.ready",
@@ -363,7 +376,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 18,
+      "revision": 19,
       "effects": [
         {
           "op": "avatar.expression",
@@ -375,7 +388,7 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 19,
+      "revision": 20,
       "effects": [
         {
           "op": "call.endWhenDrained",
@@ -387,10 +400,26 @@
       "type": "native.runtime",
       "version": 1,
       "voiceSessionId": "native-contract-fixture",
-      "revision": 20,
+      "revision": 21,
       "effects": [
         {
           "op": "call.cancelEnd"
+        }
+      ]
+    },
+    {
+      "type": "native.runtime",
+      "version": 1,
+      "voiceSessionId": "native-contract-fixture",
+      "revision": 22,
+      "effects": [
+        {
+          "op": "surface.notice",
+          "text": "这条主要回复暂未同步到飞书，语音聊天可以继续。",
+          "kind": "warn",
+          "action": "",
+          "actionLabel": "",
+          "ttlMS": 8000
         }
       ]
     }
