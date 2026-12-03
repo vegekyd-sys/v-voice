@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 
 export const GEMINI_LIVE_MODEL = 'gemini-4-live';
@@ -13,6 +14,7 @@ const UPSTREAM = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativ
 const IMAGE_INTERVAL_MS = 1000;
 const IMAGE_QUEUE_BYTES = 64 * 1024;
 const MIC_QUEUE_BYTES = 128 * 1024;
+const SWITCH_WAIT_MS = 8000;
 const LIVE_INSTRUCTIONS = [
   '没有明确的来电者语言时默认说普通话，中文文字用简体中文。每轮跟随来电者当前使用的语言，换语言就自然切换。英语、法语和其他语言都用地道的发音和表达。',
   '工具调用的垫话与回执后的回答都用当前对话语言，工具说明、结果或主机播报的文字语言不改变对话语言。',
@@ -187,6 +189,10 @@ export class GeminiLiveBridge {
     if (!this.ready || this.proactive === on && !this.proactiveSwitch) return Promise.resolve(this.proactive);
     const previous = this.proactiveSwitch ?? Promise.resolve();
     const next = previous.then(async () => {
+      const deadline = performance.now() + SWITCH_WAIT_MS;
+      while (this.ready && this.proactive !== on && !this.canSwitchProactive() && performance.now() < deadline) {
+        await delay(100);
+      }
       if (!this.ready || this.proactive === on || !this.canSwitchProactive()) return this.proactive;
       try {
         // Proactive video is a setup setting. Keep the old connection alive

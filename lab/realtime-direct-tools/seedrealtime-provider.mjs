@@ -343,7 +343,13 @@ export class SeedRealtimeBridge {
       this.liveFrame = {jpeg,at:now,sent:false};
       this.detailFrame = null;
     }
-    this.flushVideo(now);
+    const sent = this.flushVideo(now);
+    // Without proactive repeats, an ordinary live frame that misses its
+    // slot can be dropped. The phone will send a newer one.
+    if (!sent && !still && !sharp && !this.proactive) {
+      this.liveFrame = null;
+      return false;
+    }
     return true;
   }
   flushVideo(now) {

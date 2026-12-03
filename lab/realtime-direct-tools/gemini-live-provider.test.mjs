@@ -147,8 +147,12 @@ test('Gemini switches the video mode only after setup succeeds and keeps one dow
   assert.equal(await setting,true);
   assert.equal(enabled.readyState,1);
 
+  bridge.playbackState(true);
   sent = once(disabled,'sent');
   setting = bridge.setProactive(false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(disabled.sent.length,0);
+  bridge.playbackState(false);
   await sent;
   assert.equal(disabled.sent[0].setup.proactivity,undefined);
   disabled.receive({setupComplete:{}});
