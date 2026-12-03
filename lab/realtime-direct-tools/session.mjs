@@ -95,9 +95,12 @@ const HOST_CALL_ENDING='通话控制由主机负责：主机独立判断多人�
 
 import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALTIME_VOICES, seedRealtimeVoice} from './seedrealtime-provider.mjs';
 
+import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
+
 export const DIRECT_MODELS = [
   {id:'seeduplex',label:'豆包 SeedDuplex',model:'1.2.6.1',voice:'xiaohe'},
   {id:'seedrealtime',label:'豆包 SeedRealtime 1.0',model:SEED_REALTIME_MODEL,voice:SEED_REALTIME_VOICE,directVision:true},
+  {id:GEMINI_LIVE_MODEL,label:'Gemini 4 Live',model:GEMINI_LIVE_MODEL,voice:GEMINI_LIVE_VOICE,voices:GEMINI_LIVE_VOICES,nativeVoiceSelection:true,directVision:true},
   {id:'grok',label:grokVoiceLabel(GROK_VOICE_MODEL),model:GROK_VOICE_MODEL,voice:'eve'},
   // GPT Live 1.1 on the ChatGPT (Codex) login; its delegations are answered by this call's own tools.
   {id:'gpt-live-11',label:GPT_LIVE_LABEL,model:GPT_LIVE_MODEL,voice:GPT_LIVE_VOICE},
@@ -275,7 +278,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
   if(gptLive)gptLive={...gptLive,voice:gptLiveVoice(gptLive.voice)};
-  const configured=id=>id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='grok'&&Boolean(apiKeys.grok);
+  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='grok'&&Boolean(apiKeys.grok);
   const models=()=>DIRECT_MODELS.filter(m=>!m.directVision||configured(m.id)).map(m=>({...m,...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(m.id==='gpt-live-11'?{model:gptLive?.model??m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:m.id==='gpt-live-11'?'subscription':'api',nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   const emit=(s,value)=>{
@@ -367,7 +370,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // Retire local tools/audio only; the admitted Agent retains its controller.
       const result=await cancel(s,{includeBackend:false});
       for(const id of s.pending.keys())if(id!==s.backgroundCallId)s.pending.delete(id);
-      s.outputEncoder?.close();s.micDecoder?.close();clearInterval(s.progressTimer);s.interruptDetector?.close();if(!s.unidentified)speakerRouting?.close(id);for(const lane of s.stagedBridges??[])lane.discard();s.bridge?.close();for(const old of s.retiredBridges??[])old.close();s.retiredBridges?.clear();s.client?.close();
+      s.outputEncoder?.close();s.micDecoder?.close();clearInterval(s.progressTimer);s.interruptDetector?.close();if(!s.unidentified)speakerRouting?.close(id);for(const lane of s.stagedBridges??[])lane.discard();s.bridge?.close();for(const old of s.retiredBridges??[])old.close();s.retiredBridges?.clear();
+      // A remotely lost provider link must reach browser/iOS as a transport loss.
+      if(s.closeWhy==='provider-link-loss')s.client?.close(1012);
+      else s.client?.close();
       s.cleanupFailed=result.processCleanupFailures>0;
       if(s.cleanupFailed){audit({type:'call.cleanup-unconfirmed',voiceSessionId:id,result});throw Error('电话已结束，后台任务退出尚未确认');}
       sessions.delete(id);audit({type:'call.closed',voiceSessionId:id,why:s.closeWhy});
@@ -654,7 +660,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!configured(model))throw Error(`${spec.label} 尚未配置语音凭据`);
     // (Doubao: the caller's own choice on a phone page. An entry that sends none keeps the default, and so does a
     // speaker or a robot: a device record's `voice` may name another model's voice and was never applied to Doubao.)
-    const selectedVoice=model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):model==='gpt-live-11'&&voice!==undefined&&voice!==null?gptLiveVoice(voice):model==='seeduplex'&&surface==='phone'&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
+    const selectedVoice=model===GEMINI_LIVE_MODEL&&surface==='phone'?geminiLiveVoice(voice??spec.voice):model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):model==='gpt-live-11'&&voice!==undefined&&voice!==null?gptLiveVoice(voice):model==='seeduplex'&&surface==='phone'&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
     const publicVoice=Boolean(unidentified&&callGateway?.publicVoice===true);
     if(unidentified){
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
@@ -1330,6 +1336,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const generation=wrap?null:s.providerGeneration=(s.providerGeneration??0)+1;
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
+      if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),

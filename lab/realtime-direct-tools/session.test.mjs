@@ -3624,4 +3624,14 @@ test('SeedRealtime with 主动说话 on shows the model the newest camera frame 
   assert(shown.length>=3,'expected the newest frame again every 500 ms, got '+shown.length);
   // (Within half a second of each other, the newer of the two is the one shown.)
   assert.deepEqual(shown.slice(-2),[one,one].map(image=>image.toString('base64')));
+  const sharp=Buffer.from([255,216,255,3,255,217]),same=Buffer.from([255,216,255,4,255,217]);
+  assert.equal(f.service.sendImage(id,sharp,{kind:'detail'}),true);
+  await delay(600);
+  assert.equal(f.service.sendImage(id,same,{kind:'same'}),true);
+  await delay(1050);
+  const video=frames(f.peers[1]);
+  assert.equal(video.filter(frame=>frame===sharp.toString('base64')).length,1,'sharp image once');
+  assert.equal(video.at(-1),one.toString('base64'),'only the small frame is repeated in proactive mode');
+  assert(!video.includes(same.toString('base64')),'same-scene thumbnail stays on the server');
+
 });

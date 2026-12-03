@@ -156,7 +156,7 @@ function callParameters(model, nativeDeviceActions) {
     const policy = new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy;
     if (policy === 'native' || policy === 'speaker') params.inputPolicy = policy;
   }
-  const settings = model === 'seedrealtime' ? state.seedRealtime : model === 'seeduplex' ? state.doubao : model === 'grok' ? state.grok : model === 'gpt-live-11' ? state.live11 : null;
+  const settings = model === 'grok' ? state.grok : state[VOICE_SLOTS[model]?.state];
   if (settings?.voice) params.voice = settings.voice;
   return params;
 }
@@ -1407,6 +1407,10 @@ function applyEntryStatus(status) {
     const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];
     let liveVoice = null; try { liveVoice = localStorage.getItem('v.gptLive11.voice'); } catch {}
     const doubao = status.models?.find(item => item.id === "seeduplex"), doubaoVoices = doubao?.voices ?? [];
+    const geminiSlot = VOICE_SLOTS['gemini-4-live'];
+    const gemini = status.models?.find(item => VOICE_SLOTS[item.id] === geminiSlot);
+    const geminiVoices = gemini?.voices ?? [];
+    let geminiVoice = null; try { geminiVoice = localStorage.getItem(geminiSlot.storage); } catch {}
     const realtime = status.models?.find(item => item.id === 'seedrealtime');
     const realtimeVoices = realtime?.voices ?? [];
     let realtimeVoice = null;
@@ -1420,7 +1424,7 @@ function applyEntryStatus(status) {
     }, live11: {
       voices: liveVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: liveVoices.some(voice => voice.id === liveVoice) ? liveVoice : liveVoices.some(voice => voice.id === live11?.voice) ? live11.voice : liveVoices[0]?.id ?? null,
-    }, seedRealtime: {voices:realtimeVoices,voice:realtimeVoices.some(v => v.id === realtimeVoice) ? realtimeVoice : realtime?.voice ?? null}, doubao: {
+    }, geminiLive: {voices:geminiVoices,voice:geminiVoices.some(v => v.id === geminiVoice) ? geminiVoice : gemini?.voice ?? null}, seedRealtime: {voices:realtimeVoices,voice:realtimeVoices.some(v => v.id === realtimeVoice) ? realtimeVoice : realtime?.voice ?? null}, doubao: {
       // (A service that lists no voices for Doubao gets none sent: the dial is the one it always was.)
       voices: doubaoVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: doubaoVoices.some(voice => voice.id === doubaoVoice) ? doubaoVoice : doubaoVoices.some(voice => voice.id === doubao?.voice) ? doubao.voice : doubaoVoices[0]?.id ?? null,

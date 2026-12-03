@@ -1,11 +1,13 @@
 # Changelog
 
-## 2026-12-03 — A call cut by a few seconds without network comes back by itself (`voice-redial-link-loss.20261203.1`)
+## 2026-12-03 — Voice call integration (`voice-integration.20261203.1`)
 
-- Web page: the service's 5 s keepalive is now watched. If nothing arrives for 12 s (7 s after an `offline` event), the link counts as cut, as on 12/03, when Safari and the service's proxy both kept a dead socket open until the 45 s no-HTTP check hung the call up. The page then redials with `resumed`: it waits up to 30 s for `online`, and a redial that fails before connecting is tried again. A reserved call that never connected is not hung up. Dialling or hanging up by hand cancels the redial.
-- App (build 58): only an answer from the service sets the one-connection dial aside, not a socket that never got through. Recovery keeps trying for its 30 s instead of three attempts in 7 s. The two-step dial carries `resumed` too, and a reserved attempt that failed is closed by the next dial as a redial, not hung up. New `dial.failed` / `relay.failed` diagnostics record the error code.
-- Service: a resumed call that closes before `ready` gives the lost call's last words back for the next redial.
-- Correction to `voice-app-web-parity.20261203.1`: its homepage line said a cut call already came back by itself. That release only stopped the service refusing the page's redial (400) and made the App send `resumed`; a real airplane-mode test reconnected on neither. The line now says what that release delivered, and the entry above describes what now works.
+- SeedRealtime is the default on the phone and in the Dynamic Island. Allowed entries can choose Gemini 4 Live and its voice. Gemini follows the caller's language and shows simplified Chinese with adjacent repeated captions removed.
+- SeedRealtime and Gemini can speak up about camera changes when the caller enables the switch. The phone sends a sharp frame once when the scene steadies and the uplink can carry it. SeedRealtime repeats small frames on the server while proactive speech is on.
+- A dropped call can redial with its conversation and board. The new iOS recovery and default model behavior require build 58.
+- A video requested from the picture already made uses that picture when the camera has closed. Media tools report completion only after getting a result.
+- The candidate's regression calls send a heartbeat during the test.
+
 
 ## 2026-12-03 — The App behaves like the web page during a call (`voice-app-web-parity.20261203.1`)
 
