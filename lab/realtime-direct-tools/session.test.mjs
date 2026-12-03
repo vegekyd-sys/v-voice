@@ -881,19 +881,19 @@ test("the backend's own line also waits until the caller has been quiet a while"
 
 test('verified speech control stops the native generation while leaving its admitted backend task running',async t=>{
  let control,closed=false,frames=0;
- const f=await fixture(undefined,'seeduplex',{nativeInterrupt:callbacks=>{control=callbacks;return {connect:async()=>{},append:()=>frames++,close(){closed=true;}};}});t.after(()=>f.service.dispose());
+ const f=await fixture(undefined,'seeduplex',{floorJudge:async()=>({toV:true}),nativeInterrupt:callbacks=>{control=callbacks;return {connect:async()=>{},append:()=>frames++,close(){closed=true;}};}});t.after(()=>f.service.dispose());
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'admitted-task',name:'delegate_to_v',arguments:JSON.stringify({question:'安全的候选任务'})}]});
  for(let i=0;i<100&&f.service.backgroundTaskCount()!==1;i++)await delay(5);
  assert.equal(f.service.backgroundTaskCount(),1);
  f.event({type:'response.output_audio.started',response_id:'speaking-old',tts_type:'default'});
  f.client.emit('message',Buffer.alloc(960),true);assert.equal(frames,1);assert(f.upstream.sent.some(e=>e.type==='input_audio_buffer.append'),'main audio remains continuous');
- assert(control.isSpeaking());control.onInterrupt();
- assert(f.upstream.sent.some(e=>e.type==='response.cancel'));assert(f.client.sent.some(e=>e.type==='audio.clear'));
+ assert(control.isSpeaking());control.onUtterance({text:'我需要补充早些时候的细节',final:true,responseId:control.getResponseId()});
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='response.cancel')));assert(f.client.sent.some(e=>e.type==='audio.clear'));
  assert.equal(f.service.backgroundTaskCount(),1);assert(!f.invocations.some(x=>x?.action==='kill'));
  await f.service.close(f.reservation.voiceSessionId);assert(closed);
 });
 
-test('provider-owned playback never starts the auxiliary keyword ASR and keeps native microphone input continuous',async t=>{
+test('provider-owned playback never starts the auxiliary ASR and keeps native microphone input continuous',async t=>{
  let controls=0;
  const f=await fixture(undefined,'seeduplex',{nativePlaybackPolicy:'provider',nativeInterrupt:()=>{controls++;throw Error('Auxiliary ASR must remain off');}});t.after(()=>f.service.dispose());
  assert.equal(f.reservation.nativePlaybackPolicy,'provider');assert.equal(controls,0);
@@ -904,7 +904,7 @@ test('provider-owned playback never starts the auxiliary keyword ASR and keeps n
 
 test('assisted native playback reuses one existing control stream and does not gate native audio',async t=>{
  let controls=0,frames=0,closed=0;
- const f=await fixture(undefined,'seeduplex',{nativePlaybackPolicy:'assisted',nativeInterrupt:()=>{controls++;return {async connect(){},append(){frames++;},close(){closed++;}};}});
+ const f=await fixture(undefined,'seeduplex',{nativePlaybackPolicy:'assisted',floorJudge:async()=>({toV:false}),nativeInterrupt:()=>{controls++;return {async connect(){},append(){frames++;},close(){closed++;}};}});
  assert.equal(controls,1);assert.equal(f.reservation.nativePlaybackPolicy,'assisted');
  f.client.emit('message',Buffer.alloc(960),true);assert.equal(frames,1);assert(f.upstream.sent.some(e=>e.type==='input_audio_buffer.append'));
  await f.service.close(f.reservation.voiceSessionId);assert.equal(closed,1);await f.service.dispose();
@@ -912,7 +912,7 @@ test('assisted native playback reuses one existing control stream and does not g
 
 test('model and speech-control handshakes overlap but both must finish before ready',async t=>{
  let modelRelease,controlRelease;const stages=[];
- const pending=fixture(undefined,'seeduplex',{nativePlaybackPolicy:'assisted',audit:e=>{if(e.type==='call.connection-stage')stages.push(e);},
+ const pending=fixture(undefined,'seeduplex',{nativePlaybackPolicy:'assisted',floorJudge:async()=>({toV:false}),audit:e=>{if(e.type==='call.connection-stage')stages.push(e);},
   providerSetup:complete=>{modelRelease=complete;},
   nativeInterrupt:()=>({connect:()=>new Promise(resolve=>{controlRelease=resolve;}),append(){},close(){}})});
  assert(await until(()=>modelRelease&&controlRelease),'Both independent handshakes start before either finishes');
@@ -927,7 +927,7 @@ test('model and speech-control handshakes overlap but both must finish before re
 
 test('a failed parallel speech-control handshake closes the unfinished model without announcing ready',async t=>{
  let controlClosed=false;
- const f=await fixture(undefined,'seeduplex',{nativePlaybackPolicy:'assisted',expectConnectionFailure:true,
+ const f=await fixture(undefined,'seeduplex',{nativePlaybackPolicy:'assisted',floorJudge:async()=>({toV:false}),expectConnectionFailure:true,
   providerSetup:()=>{},nativeInterrupt:()=>({async connect(){throw Error('fixture speech control unavailable');},append(){},close(){controlClosed=true;}})});
  t.after(()=>f.service.dispose());assert.equal(controlClosed,true);
  assert(!f.client.sent.some(e=>e.type==='ready'));
@@ -3525,8 +3525,8 @@ test('SeedRealtime refused on its conversation record before V has spoken starts
 });
 
 test('ordinary Gemini speech uses the shared floor decision and a confirmed stop retires its audio',async t=>{
-  let detector;
-  const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},floorJudge:async()=>({toV:false,ms:20}),
+  let detector,addressed=false;
+  const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},floorJudge:async()=>({toV:addressed,ms:20}),
     nativeInterrupt:options=>{detector=options;return {connect:async()=>{},append(){},close(){}};}});
   t.after(()=>f.service.dispose());
   assert.equal(f.upstream.sent[0].setup.realtimeInputConfig.activityHandling,'NO_INTERRUPTION');
@@ -3538,29 +3538,34 @@ test('ordinary Gemini speech uses the shared floor decision and a confirmed stop
   assert(await until(()=>f.client.sent.some(e=>e.type==='input.speech.ignored')));
   assert(!f.client.sent.some(e=>e.type==='audio.clear'));
   f.event({voiceActivity:{type:'ACTIVITY_START'}});
-  detector.onUtterance({text:'停一下',final:true,responseId:detector.getResponseId()});
-  assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,1);
+  addressed=true;
+  detector.onUtterance({text:'我没听懂上一句',final:false,responseId:detector.getResponseId()});
+  assert(await until(()=>f.client.sent.filter(e=>e.type==='audio.clear').length===1));
   const before=f.client.sent.filter(e=>e.type==='audio').length;
   f.event({serverContent:{modelTurn:{parts:[audio]}}});
   assert.equal(f.client.sent.filter(e=>e.type==='audio').length,before);
 });
 
-test('a provider draft that expressly tells V to stop clears without waiting for a judge',async t=>{
-  let judgements=0;
-  const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},
-    floorJudge:async()=>{judgements++;return {toV:false};}});
+test('microphone onset holds playback and a model decision on an interim transcript can clear it',async t=>{
+  const pending=[];
+  const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},nativeRuntimeVersion:1,
+    floorJudge:input=>new Promise(resolve=>pending.push({input,resolve}))});
   t.after(()=>f.service.dispose());
+  const effects=op=>f.client.sent.flatMap(e=>e.effects??[]).filter(e=>e.op===op);
+  assert.equal(f.reservation.nativeRuntime.playback.speechYield,'duck');
   const audio={inlineData:{mimeType:'audio/pcm;rate=24000',data:Buffer.alloc(9600).toString('base64')}};
   f.event({serverContent:{modelTurn:{parts:[audio]},outputTranscription:{text:'我说到潮汐。'}}});
   f.client.emit('message',Buffer.from('{"type":"playback.state","speaking":true}'),false);
-  f.event({voiceActivity:{type:'ACTIVITY_START'}});
-  f.event({serverContent:{interimInputTranscription:{text:'停'}}});
-  f.event({serverContent:{interimInputTranscription:{text:'停车场'}}});
-  assert(!f.client.sent.some(e=>e.type==='audio.clear'));
-  assert(await until(()=>judgements===1));
-  f.event({serverContent:{interimInputTranscription:{text:'hold on'}}});
-  assert(f.client.sent.some(e=>e.type==='audio.clear'));
-  assert.equal(judgements,1);
+  f.client.emit('message',Buffer.alloc(960,5),true);
+  f.client.emit('message',Buffer.alloc(960,5),true);
+  assert.equal(effects('playback.hold').length,1);
+  assert.equal(effects('audio.clear').length,0);
+  f.event({serverContent:{interimInputTranscription:{text:'我没听懂前面那段'}}});
+  assert(await until(()=>pending.length===1));
+  assert.equal(pending[0].input.partial,true);
+  assert.equal(effects('audio.clear').length,0);
+  pending[0].resolve({toV:true,probability:.96});
+  assert(await until(()=>effects('audio.clear').length===1));
   assert.deepEqual(f.upstream.sent.filter(e=>e.clientContent),[{clientContent:{turnComplete:false}}]);
 });
 

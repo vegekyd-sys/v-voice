@@ -398,7 +398,7 @@ export class GeminiLiveBridge {
       this.startInput();
       if (input?.text) this.input.text += input.text;
       if (input?.languageCode) this.input.language = input.languageCode;
-      this.request.onInputCaption?.(partial || this.input.text);
+      this.request.onInputCaption?.(partial || this.input.text,{final:!partial&&input?.finished===true});
     }
     if (input?.finished || this.input?.ended && input?.text) this.finishInput();
     if (content.interrupted) {
@@ -453,13 +453,11 @@ export class GeminiLiveBridge {
     const bytes = Buffer.byteLength(JSON.stringify(response));
     if (bytes > TOOL_RESULT_MAX_BYTES) throw Error('Gemini Live 工具结果过大');
     const language = caller?.language === 'und' ? undefined : caller?.language;
-    const foreignLetters = caller?.text.match(/[\p{L}&&\P{Script=Han}]/gv)?.length ?? 0;
-    const han = caller?.text.match(/\p{Script=Han}/gu)?.length ?? 0;
-    if (caller && (language && !CHINESE_LANGUAGE.test(language) || foreignLetters > Math.max(4,han*3))) {
+    if (caller?.text) {
       const voiceReply = {
         instruction:'Reply aloud in the language of callerUtterance. Express the tool facts in that language, including any missing result.',
         callerUtterance:caller.text,
-        ...(language && !CHINESE_LANGUAGE.test(language) ? {languageCode:language} : {}),
+        ...(language ? {languageCode:language} : {}),
       };
       if (bytes+Buffer.byteLength(JSON.stringify({voiceReply})) <= TOOL_RESULT_MAX_BYTES) Object.assign(response,{voiceReply});
     }

@@ -1,6 +1,5 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {createUplinkLag} from './uplink-lag.mjs';
-import {streamingSpeechStop} from './native-interrupt.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
@@ -456,9 +455,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(active){
       if(s.floor&&s.floor.state!=='dropped')return;
       const position=stillPlaying(s);
-      s.floor=position?{state:'heard',responseId:position.responseId,position,held:[],calls:[],timer:null}:null;
+      s.floor=position?{state:'heard',responseId:position.responseId,position,held:[],calls:[],timer:null,at:Date.now()}:null;
       if(s.floor&&judgedPlayback(s)){
         const floor=s.floor;
+        emit(s,{type:'input.speech.started'});
+        audit({type:'floor.duck',voiceSessionId:s.id,responseId:floor.responseId,source:detail?.source??'provider'});
         floor.timer=setTimeout(()=>{if(current(s)&&s.floor===floor&&!floor.final)dropFloor(s);},9000);
         floor.timer.unref?.();
       }
@@ -491,28 +492,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     openFloor(s);
     s.bridge?.floorVerdict?.('cut',floor.responseId);
   };
-  const explicitFloorStop=(s,heard,{source,final=false,responseId}={})=>{
-    if(!judgedPlayback(s))return false;
-    const drafts=s.stopDrafts??=new Map();
-    drafts.delete(source);
-    const position=stillPlaying(s);
-    if(!position||responseId&&position.responseId!==responseId)return false;
-    // Prefer an exact command as soon as it is recognized. For single words,
-    // allow a short PCM pause so a draft "停" can grow into "停车场".
-    const boundary=final||s.controlVoiceAt!=null&&Date.now()-s.controlVoiceAt>=140;
-    if(!streamingSpeechStop(heard,boundary)){
-      if(boundary||!streamingSpeechStop(heard,true))return false;
-      drafts.set(source,{heard,responseId:position.responseId,at:Date.now()});
-      return true;
-    }
-    if(s.floor?.state==='dropped'||!s.floor)floorSpeech(s,true);
-    if(s.floor?.responseId!==position.responseId)return false;
-    drafts.clear();
-    cutFloor(s);
-    audit({type:'speech.control',voiceSessionId:s.id,stage:'interrupted',source,...(final?{final:true}:{})});
-    return true;
-  };
-  const judgeFloor=(s,heard,turnId,{partial=false,responseId}={})=>{
+  const judgeFloor=(s,heard,turnId,{partial=false,responseId,source='provider'}={})=>{
     const managed=judgedPlayback(s);
     const position=!s.floor&&managed?stillPlaying(s):null;
     if(position&&(!responseId||position.responseId===responseId))floorSpeech(s,true);
@@ -520,8 +500,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!floor||floor.state==='dropped'||responseId&&responseId!==floor.responseId)return;
     if(!managed&&floor.state!=='heard')return;
     if(partial){
-      if(!managed||floor.final||(floor.partialCount??0)>=2||floor.partial&&heard.length<floor.partial.length+4)return;
-      if(heard.replace(/[\s\p{P}\p{S}]/gu,'').length<2)return;
+      if(!managed||floor.final||(floor.partialCount??0)>=4||!heard.trim())return;
+      const comparable=value=>value.replace(/[\s\p{P}]+/gu,'').toLowerCase();
+      if(floor.partial&&comparable(floor.partial)===comparable(heard))return;
       floor.partial=heard;floor.partialCount=(floor.partialCount??0)+1;
     }else{
       if(floor.final)return;
@@ -531,25 +512,27 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const {said,ahead}=splitSpoken(s.playbackText.text,floor.position.playedMs,floor.position.totalMs);
     const asked=s.floorAsked?.responseId===floor.responseId?s.floorAsked:(s.floorAsked={responseId:floor.responseId,request:s.latestUserTurn?.text??'',passed:[]});
     const recent=[asked.request,...asked.passed].filter(Boolean).slice(-4).map(text=>({role:'user',text}));
+    const submitted=Date.now();
     let decision=!partial&&floor.partial===heard?floor.partialDecision:null;
     if(!decision){
       let timer;
       const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
-      decision=Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late])
+      decision=Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent,...(managed?{brief:true,partial}:{})})).catch(()=>null),late])
         .finally(()=>clearTimeout(timer));
     }
     if(partial)floor.partialDecision=decision;
     void decision.then(verdict=>{
       const stale=!current(s)||s.floor!==floor||floor.state==='dropped';
       if(partial){
-        if(!stale&&!floor.final&&verdict?.toV===true&&(verdict.probability??1)>=.9){
-          audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,toV:true,ms:verdict.ms,outcome:'cut',partial:true});
-          cutFloor(s);
-        }
+        const stillRelevant=!floor.final&&(floor.partial===heard||floor.partial?.startsWith(heard));
+        const cut=!stale&&stillRelevant&&verdict?.toV===true&&(verdict.probability??1)>=.84;
+        audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,source,toV:verdict?.toV??null,
+          probability:verdict?.probability??null,ms:Date.now()-submitted,inputMs:submitted-floor.at,outcome:cut?'cut':stale?'stale':'pending',partial:true});
+        if(cut)cutFloor(s);
         return;
       }
       const outcome=stale?'stale':verdict?.toV===true?'cut':verdict?.toV===false?'dropped':'fallback';
-      audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,toV:verdict?.toV??null,probability:verdict?.probability??null,ms:verdict?.ms??null,outcome,held:floor.held.length});
+      audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,source,inputMs:submitted-floor.at,toV:verdict?.toV??null,probability:verdict?.probability??null,ms:verdict?.ms??null,outcome,held:floor.held.length});
       if(outcome==='stale')return;
       if(outcome==='cut'){cutFloor(s);return;}
       if(outcome==='fallback'){
@@ -772,7 +755,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // uplink for `appMediaModels` (every relay model unless VOICE_APP_MEDIA_MODELS narrows it); a model left
     // out keeps PCM, and every App that asks still measures its uplink and playback.
     if(nativeMediaVersion===1){const opus=appMediaModels.includes(model);s.nativeMedia={version:1,input:opus?'opus24-v1':'pcm16',output:opus?'opus24-v1':'pcm16',markMS:1000,statsMS:2000,shed:opus};if(opus){s.micDecoder=createMicDecoder();s.outputEncoder=createOpusDownlink();}}
-    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null,speechYield:speechYield?'duck':null,features:parseNativeFeatures(nativeFeatures)});
+    const playbackPolicy=judgedPlayback(s)&&nativePlaybackPolicy!=='provider'?'assisted':nativePlaybackPolicy;
+    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&playbackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null,speechYield:speechYield?'duck':null,features:parseNativeFeatures(nativeFeatures)});
     // An admitted call can load its environment while the HTTP response and
     // authenticated relay handshake travel. No provider or microphone is opened.
     if(s.actorScoped&&s.sessionBound&&!s.unidentified){
@@ -783,7 +767,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.preparation=prepareConnectionEnvironment(s,adopted);
       if(adopted)recordConnectionStage(s,'admitted');
     }
-    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeMedia?{nativeMedia:s.nativeMedia}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{}};
+    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeMedia?{nativeMedia:s.nativeMedia}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy:playbackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{}};
   }
   function attachClient(s,client){
     client.on('error',()=>void close(s.id,'client-error').catch(()=>{}));
@@ -1337,13 +1321,17 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       judgedBargeIn:judgedPlayback(s),
-      onInputCaption:text=>{
+      onInputCaption:(text,isFinal)=>{
         const echo=Boolean(text)&&request.isPlaybackEcho(text);
-        if(judgedPlayback(s)&&text&&!echo&&!explicitFloorStop(s,text,{source:'provider'}))judgeFloor(s,text,undefined,{partial:true});
+        if(judgedPlayback(s)&&text&&!echo&&!isFinal?.final)judgeFloor(s,text,undefined,{partial:true});
         if(s.surface==='phone'&&(!s.nativeRuntime||s.nativeRuntime.features.has('caption'))&&!s.speakerRouting)
           emit(s,{type:'input.caption',text:echo?'':text});
       },
-      onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
+      onInputSpeech:(active,detail)=>{
+        floorSpeech(s,active,detail);
+        yieldSpeech(s,active,detail);
+        if(!active||!judgedPlayback(s))emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});
+      },
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
       onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
       onTranscript:(role,text,final,source,metadata={})=>{
@@ -1357,7 +1345,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(source||!floorHolds(s,metadata.responseId))observe();
         if(role==='assistant'&&!source&&guardReply(s,text,final,metadata.responseId))return;
         if(role==='user'&&s.speakerRouting){s.lastUserAt=Date.now();s.userSpeaking=!final;return;}
-        if(role==='user'&&final&&text.trim()&&!metadata.typed&&!explicitFloorStop(s,text,{source:'provider',final:true}))judgeFloor(s,text,metadata.turnId);
+        if(role==='user'&&final&&text.trim()&&!metadata.typed)judgeFloor(s,text,metadata.turnId);
         const deliver=()=>{
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
@@ -1468,20 +1456,25 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.lastMicAt = Date.now();
       if (s.greetingQuiet && s.lastMicAt >= s.greetingQuiet.until) s.greetingQuiet = null;
       if (s.greetingQuiet) { muteInput(pcm.length); return; }
-      if(judgedPlayback(s)&&s.playing){
-        if(pcmRms(pcm)>=PLAYBACK_GATE_RMS)s.controlVoiceAt=s.lastMicAt;
-        else if(s.controlVoiceAt!=null&&s.lastMicAt-s.controlVoiceAt>=140){
-          for(const [source,draft] of s.stopDrafts??[]){
-            if(s.lastMicAt-draft.at>500)s.stopDrafts.delete(source);
-            else if(explicitFloorStop(s,draft.heard,{source,responseId:draft.responseId}))break;
-          }
+      const level=s.playing&&judgedPlayback(s)?pcmRms(pcm):null;
+      if(level!=null){
+        // The same microphone signal used by the playback gate starts the
+        // reversible duck. Only a model judgement can retire the response.
+        if(level>=PLAYBACK_GATE_RMS){
+          const voicedBefore=s.floorVoicedMs??0;
+          s.floorVoicedMs=voicedBefore+pcm.length/(2*s.inputSampleRate)*1000;
+          s.floorVoiceAt=s.lastMicAt;
+          if(voicedBefore<40&&s.floorVoicedMs>=40)floorSpeech(s,true,{source:'uplink'});
+        }else{
+          s.floorVoicedMs=0;
+          if(s.floor?.state==='heard'&&s.lastMicAt-(s.floorVoiceAt??s.floor.at)>1200)dropFloor(s);
         }
-      }
+      }else s.floorVoicedMs=0;
       // While V's voice plays on the App, what is left after the phone's echo canceller (a rustle, a
       // residue of V) is below a voice: the model hears silence there instead of canceling V for it.
       // (A voice opens the gate for a moment, so the quiet frames inside a word still go through.)
       if (s.nativeRuntime && traitsOf(s).selfInterrupts && (s.playing || Date.now() - (s.playbackStateAt ?? 0) < PLAYBACK_GATE_TAIL_MS)) {
-        if (pcmRms(pcm) >= PLAYBACK_GATE_RMS) s.gateOpenUntil = Date.now() + PLAYBACK_GATE_HOLD_MS;
+        if ((level??pcmRms(pcm)) >= PLAYBACK_GATE_RMS) s.gateOpenUntil = Date.now() + PLAYBACK_GATE_HOLD_MS;
         else if (Date.now() >= (s.gateOpenUntil ?? 0)) { muteInput(pcm.length); return; }
       }
       if (s.speakerRouting) {
@@ -1535,23 +1528,30 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     };
     const connectSpeechControl=async()=>{
       if(judgedPlayback(s)&&nativeInterrupt&&current(s)){
-        // Keep the existing explicit stop recognizer independent of provider
-        // cancellation and endpoint timing. It never admits a user turn.
-        const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,settleMs:0,endWindowMs:300,
+        // Race independent and provider transcripts to the same semantic
+        // judge. This recognizer does not admit a user turn.
+        const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,endWindowMs:300,
           isSpeaking:()=>current(s)&&Boolean(stillPlaying(s)),
           getResponseId:()=>current(s)?stillPlaying(s)?.responseId:null,
           onUtterance:({text,final,responseId})=>{
-            if(current(s)&&!request.isPlaybackEcho(text)&&!explicitFloorStop(s,text,{source:'independent-asr',final,responseId}))
-              judgeFloor(s,text,undefined,{partial:!final,responseId});
+            if(current(s)&&!request.isPlaybackEcho(text))
+              judgeFloor(s,text,undefined,{partial:!final,responseId,source:'independent-asr'});
           },
           onStatus:stage=>audit({type:'speech.control',voiceSessionId:s.id,stage})});
         void detector.connect().catch(()=>{if(s.interruptDetector===detector)s.interruptDetector=null;detector.close();});
-      }else if(s.nativeDuplex&&nativePlaybackPolicy!=='provider'&&nativeInterrupt&&current(s)){
+      }else if(s.nativeDuplex&&nativePlaybackPolicy!=='provider'&&nativeInterrupt&&floorJudge&&current(s)){
         connectionStage('speech-control-connecting');
         s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,
           isSpeaking:()=>current(s)&&Boolean(s.playing||s.bridge?.responseActive),
           getResponseId:()=>current(s)?s.bridge.audioResponseId:null,
-          onInterrupt:()=>{if(!current(s))return;s.lastUserAt=Date.now();s.bridge.handleBargeIn({confirmed:true});audit({type:'speech.control',voiceSessionId:s.id,stage:'interrupted'});},
+          onUtterance:({text,final,responseId})=>{
+            if(!final||!current(s)||request.isPlaybackEcho(text))return;
+            void Promise.resolve(floorJudge({heard:text,said:s.playbackText.text})).then(verdict=>{
+              if(!current(s)||s.bridge.audioResponseId!==responseId||!(s.playing||s.bridge.responseActive)||verdict?.toV!==true)return;
+              s.lastUserAt=Date.now();s.bridge.handleBargeIn({confirmed:true});
+              audit({type:'speech.control',voiceSessionId:s.id,stage:'interrupted',source:'semantic'});
+            }).catch(()=>{});
+          },
           onStatus:stage=>audit({type:'speech.control',voiceSessionId:s.id,stage})});
         await s.interruptDetector.connect();
         if(!current(s)){s.interruptDetector.close();return;}

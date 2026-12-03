@@ -956,7 +956,7 @@ export class SeedRealtimeBridge {
       void this.resumeSpeech();
       return;
     }
-    this.speakProgress(this.resume?.history?.length ? '接上了。' : this.request.greetingText ?? DOUBAO_PERSONAL_GREETING,{caption:true,source:'greeting'});
+    this.speakProgress(this.request.greetingText ?? DOUBAO_PERSONAL_GREETING,{caption:true,source:'greeting'});
   }
   async resumeSpeech() {
     const cue='电话接上了，请接着讲。';
@@ -966,7 +966,7 @@ export class SeedRealtimeBridge {
       this.request.onDiagnostic?.({stage:'seed-resume-cue'});
       await this.sendTypedSpeech(cue,audio,{commit:true});
     } catch {
-      if (this.ready&&!this.closed) this.speakProgress('接上了。',{caption:true,source:'greeting'});
+      if (this.ready&&!this.closed) this.speakProgress(this.request.greetingText ?? DOUBAO_PERSONAL_GREETING,{caption:true,source:'greeting'});
     }
   }
   sendUserMessage(text) { this.send({type:'conversation.item.create',items:[{id:randomUUID(),type:'message',role:'user',content:[{type:'input_text',text}]}]}); }

@@ -20,7 +20,13 @@ export const FLOOR_JUDGE_INSTRUCTIONS = `你在帮语音助手 V 判断一件事
 拿不准时，看这句话是不是在对 V 讲话、要 V 有所回应。只回答一个字：是，或者否。`;
 
 /** The message for one judgement: what V was saying, what it says next, and what was heard. */
-export function floorJudgeMessages({said = '', ahead = '', heard, recent = []}) {
+const STREAMING_FLOOR_INSTRUCTIONS = '判断语音通话里听到的片段是否明确在向正在说话的助手提出需要现在回应或让话的要求。用上下文判断说话对象和意图，可考虑转写有误。旁人交谈、随口附和、或片段太短而无法判断时保留原播放。';
+
+export function floorJudgeMessages({said = '', ahead = '', heard, recent = [], brief = false, partial = false}) {
+  if(brief)return [
+    {role:'system',content:STREAMING_FLOOR_INSTRUCTIONS+' 只回答是或否。'},
+    {role:'user',content:JSON.stringify(floorDecisionState({said,ahead,heard,recent,brief,partial}))},
+  ];
   const lines = [
     recent.length ? `通话里前面几句：\n${recent.map(turn => `${turn.role === 'user' ? '有人' : 'V'}：${turn.text}`).join('\n')}` : '',
     `V 正在讲，刚讲到：“…${said}”`,
@@ -64,7 +70,10 @@ export const FLOOR_DECISION_INSTRUCTIONS = `state.heard 是房间里有人说的
 export const FLOOR_DECISION_PREDICATE = '这句话是不是在对 V 说，并且要 V 现在就停下来或改变正在讲的内容，或者回答它？';
 
 /** What the decision model sees: the judgement task, the utterance, and what V is saying around it. */
-export function floorDecisionState({said = '', ahead = '', heard, recent = [], speaker = null} = {}) {
+export function floorDecisionState({said = '', ahead = '', heard, recent = [], speaker = null, brief = false, partial = false} = {}) {
+  if(brief)return {heard:String(heard??'').slice(0,180),partial,speaker,
+    saidNow:String(said).slice(-130),saidAhead:String(ahead).slice(0,75),
+    recent:recent.slice(-1).map(turn=>String(turn.text).slice(0,120))};
   return {
     purpose: '判断 V 讲解时房间里有人说的这句话，是不是在对 V 说、要 V 停下或改变正在讲的内容。只做判断，不生成回复，不执行任何操作。',
     speaker: speaker == null ? null : String(speaker).slice(0, 40),
@@ -75,8 +84,8 @@ export function floorDecisionState({said = '', ahead = '', heard, recent = [], s
   };
 }
 
-export function floorDecisionQuestions() {
-  return {addressedNow: {type: 'noul', instructions: FLOOR_DECISION_INSTRUCTIONS}};
+export function floorDecisionQuestions({brief=false}={}) {
+  return {addressedNow: {type: 'noul', instructions: brief?STREAMING_FLOOR_INSTRUCTIONS:FLOOR_DECISION_INSTRUCTIONS}};
 }
 
 /**
@@ -91,7 +100,7 @@ export function createDecisionJudge({evaluate, threshold = 0.6, timeoutMs = 1200
     const started = now();
     let probability = null;
     try {
-      const raw = await evaluate(floorDecisionState(input), floorDecisionQuestions(), AbortSignal.timeout(timeoutMs));
+      const raw = await evaluate(floorDecisionState(input), floorDecisionQuestions(input), AbortSignal.timeout(timeoutMs));
       const answer = raw?.answers?.addressedNow;
       if (answer?.type === 'noul' && Number.isFinite(answer.noul) && answer.noul >= 0 && answer.noul <= 1) probability = answer.noul;
     } catch { /* timed out or failed: no judgement */ }

@@ -191,11 +191,18 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
+    if(event.type==='floor.duck'){
+      if(!['uplink','provider'].includes(event.source))return false;
+      return enqueue({...owner,type:event.type,source:event.source,
+        ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{})});
+    }
     if(event.type==='floor.judged'){
-      if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;
+      if(!['cut','dropped','fallback','stale','pending'].includes(event.outcome))return false;
       return enqueue({...owner,type:event.type,outcome:event.outcome,...(event.partial===true?{partial:true}:{}),toV:typeof event.toV==='boolean'?event.toV:null,
         probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
         ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{}),
+        ...(Number.isSafeInteger(event.inputMs)&&event.inputMs>=0?{inputMs:event.inputMs}:{}),
+        ...(['provider','independent-asr'].includes(event.source)?{source:event.source}:{}),
         ...(typeof event.heard==='string'?{heard:event.heard.slice(0,300)}:{}),
         ...(typeof event.turnId==='string'?{turnId:event.turnId.slice(0,160)}:{}),
         ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{})});
