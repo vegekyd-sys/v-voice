@@ -239,7 +239,10 @@ import VVoiceCore
             call = try await client()
             try await command("runtime-mode")
         }
-        if candidatePort != nil { await call.refreshOptions() }
+        if candidatePort != nil {
+            call.sceneChanged(.active)
+            await call.refreshOptions()
+        }
         call.model = try XCTUnwrap(VoiceModel(rawValue: candidatePort == nil ? "seedrealtime" : "gemini-4-live"))
         try await call.startOrContinue()
         let host = H5WebHost(call: call, onError: { XCTFail($0) })
