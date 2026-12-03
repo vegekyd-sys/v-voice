@@ -1,6 +1,6 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {createUplinkLag} from './uplink-lag.mjs';
-import {explicitSpeechStop} from './native-interrupt.mjs';
+import {streamingSpeechStop} from './native-interrupt.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
@@ -491,6 +491,27 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     openFloor(s);
     s.bridge?.floorVerdict?.('cut',floor.responseId);
   };
+  const explicitFloorStop=(s,heard,{source,final=false,responseId}={})=>{
+    if(!judgedPlayback(s))return false;
+    const drafts=s.stopDrafts??=new Map();
+    drafts.delete(source);
+    const position=stillPlaying(s);
+    if(!position||responseId&&position.responseId!==responseId)return false;
+    // Prefer an exact command as soon as it is recognized. For single words,
+    // allow a short PCM pause so a draft "停" can grow into "停车场".
+    const boundary=final||s.controlVoiceAt!=null&&Date.now()-s.controlVoiceAt>=140;
+    if(!streamingSpeechStop(heard,boundary)){
+      if(boundary||!streamingSpeechStop(heard,true))return false;
+      drafts.set(source,{heard,responseId:position.responseId,at:Date.now()});
+      return true;
+    }
+    if(s.floor?.state==='dropped'||!s.floor)floorSpeech(s,true);
+    if(s.floor?.responseId!==position.responseId)return false;
+    drafts.clear();
+    cutFloor(s);
+    audit({type:'speech.control',voiceSessionId:s.id,stage:'interrupted',source,...(final?{final:true}:{})});
+    return true;
+  };
   const judgeFloor=(s,heard,turnId,{partial=false,responseId}={})=>{
     const managed=judgedPlayback(s);
     const position=!s.floor&&managed?stillPlaying(s):null;
@@ -498,12 +519,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const floor=s.floor;
     if(!floor||floor.state==='dropped'||responseId&&responseId!==floor.responseId)return;
     if(!managed&&floor.state!=='heard')return;
-    // A clearly addressed stop, or a completed standalone stop, does not
-    // need a second semantic classifier. Either recognizer can deliver it.
-    if(managed&&explicitSpeechStop(heard,!partial)){
-      cutFloor(s);
-      return;
-    }
     if(partial){
       if(!managed||floor.final||(floor.partialCount??0)>=2||floor.partial&&heard.length<floor.partial.length+4)return;
       if(heard.replace(/[\s\p{P}\p{S}]/gu,'').length<2)return;
@@ -1324,7 +1339,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       judgedBargeIn:judgedPlayback(s),
       onInputCaption:text=>{
         const echo=Boolean(text)&&request.isPlaybackEcho(text);
-        if(judgedPlayback(s)&&text&&!echo)judgeFloor(s,text,undefined,{partial:true});
+        if(judgedPlayback(s)&&text&&!echo&&!explicitFloorStop(s,text,{source:'provider'}))judgeFloor(s,text,undefined,{partial:true});
         if(s.surface==='phone'&&(!s.nativeRuntime||s.nativeRuntime.features.has('caption'))&&!s.speakerRouting)
           emit(s,{type:'input.caption',text:echo?'':text});
       },
@@ -1342,7 +1357,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(source||!floorHolds(s,metadata.responseId))observe();
         if(role==='assistant'&&!source&&guardReply(s,text,final,metadata.responseId))return;
         if(role==='user'&&s.speakerRouting){s.lastUserAt=Date.now();s.userSpeaking=!final;return;}
-        if(role==='user'&&final&&text.trim()&&!metadata.typed)judgeFloor(s,text,metadata.turnId);
+        if(role==='user'&&final&&text.trim()&&!metadata.typed&&!explicitFloorStop(s,text,{source:'provider',final:true}))judgeFloor(s,text,metadata.turnId);
         const deliver=()=>{
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
@@ -1453,6 +1468,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.lastMicAt = Date.now();
       if (s.greetingQuiet && s.lastMicAt >= s.greetingQuiet.until) s.greetingQuiet = null;
       if (s.greetingQuiet) { muteInput(pcm.length); return; }
+      if(judgedPlayback(s)&&s.playing){
+        if(pcmRms(pcm)>=PLAYBACK_GATE_RMS)s.controlVoiceAt=s.lastMicAt;
+        else if(s.controlVoiceAt!=null&&s.lastMicAt-s.controlVoiceAt>=140){
+          for(const [source,draft] of s.stopDrafts??[]){
+            if(s.lastMicAt-draft.at>500)s.stopDrafts.delete(source);
+            else if(explicitFloorStop(s,draft.heard,{source,responseId:draft.responseId}))break;
+          }
+        }
+      }
       // While V's voice plays on the App, what is left after the phone's echo canceller (a rustle, a
       // residue of V) is below a voice: the model hears silence there instead of canceling V for it.
       // (A voice opens the gate for a moment, so the quiet frames inside a word still go through.)
@@ -1517,13 +1541,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           isSpeaking:()=>current(s)&&Boolean(stillPlaying(s)),
           getResponseId:()=>current(s)?stillPlaying(s)?.responseId:null,
           onUtterance:({text,final,responseId})=>{
-            if(current(s)&&!request.isPlaybackEcho(text))judgeFloor(s,text,undefined,{partial:!final,responseId});
-          },
-          onInterrupt:()=>{
-            if(!current(s)||!stillPlaying(s))return;
-            if(!s.floor||s.floor.state==='dropped')floorSpeech(s,true);
-            cutFloor(s);
-            audit({type:'speech.control',voiceSessionId:s.id,stage:'interrupted'});
+            if(current(s)&&!request.isPlaybackEcho(text)&&!explicitFloorStop(s,text,{source:'independent-asr',final,responseId}))
+              judgeFloor(s,text,undefined,{partial:!final,responseId});
           },
           onStatus:stage=>audit({type:'speech.control',voiceSessionId:s.id,stage})});
         void detector.connect().catch(()=>{if(s.interruptDetector===detector)s.interruptDetector=null;detector.close();});

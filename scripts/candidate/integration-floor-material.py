@@ -15,6 +15,11 @@ phrases = {
     'floor-stop': '停一下。',
     'floor-quick': '打住。',
     'floor-listen': '听一下。',
+    'floor-command1': '打住。',
+    'floor-command2': '停一下。',
+    'floor-command3': 'Hold on!',
+    'floor-command4': 'Stop!',
+    'floor-command5': 'Arrête !',
     'floor-stop1': '喂，停一下。',
     'floor-stop2': '微，先停。',
     'floor-stop3': '先停一下。',
@@ -36,7 +41,8 @@ metadata = {}
 with tempfile.TemporaryDirectory() as temp:
     for name, phrase in phrases.items():
         aside = 'aside' in name
-        voice = 'Meijia' if aside else 'Tingting'
+        voice = {'floor-command3':'Samantha','floor-command4':'Samantha','floor-command5':'Thomas'}.get(name,
+                 'Meijia' if aside else 'Tingting')
         wave = Path(temp)/'synthetic.aiff'
         subprocess.run(['say','-v',voice,'-r','185','-o',str(wave),phrase],check=True)
         raw = subprocess.check_output(['ffmpeg','-loglevel','error','-i',str(wave),'-af',

@@ -17,6 +17,15 @@ export function explicitSpeechStop(text,final=false){
   return final&&new RegExp('^(?:'+STOP_PATTERN+'|停|暂停){1,3}$','u').test(value);
 }
 
+// Evaluate complete command words, never a prefix of a longer word or clause.
+// A single word can still be the opening of a draft such as 停车场 or "stop sign".
+export function streamingSpeechStop(text,boundary=false){
+  const value=String(text??'').normalize('NFKC').trim().toLowerCase().replace(/[.!?,。！？、，…]+$/u,'').trim();
+  const chinese=value.replace(/\s+/gu,'').replace(/^(?:小?v|喂|微|维|小何)[,，、]?/u,'');
+  if(STOP_PHRASES.includes(chinese)||/^(?:hold on|one moment|stop talking|please stop|attends un peu|arrête de parler|un instant)$/u.test(value))return true;
+  return boundary&&/^(?:停|暂停|stop|wait|arr[eê]te|attends)$/u.test(chinese);
+}
+
 export class NativeInterruptAsr{
   constructor({apiKey,inputSampleRate=24000,isSpeaking=()=>false,getResponseId,onInterrupt=()=>{},onUtterance,onStatus=()=>{},settleMs=400,endWindowMs,createAsr=o=>new VolcAsrStream(o)}){
     if(!apiKey)throw Error('Native interruption ASR credential missing');
@@ -30,7 +39,7 @@ export class NativeInterruptAsr{
     if(this.closed)throw Error('Speech control is closed');
     const epoch=++this.epoch;
     const asr=this.createAsr({apiKey:this.apiKey,speakerInfo:false,nonstream:false,endWindowMs:this.endWindowMs,
-      ...(this.endWindowMs==null?{}:{hotwords:STOP_PHRASES}),
+      ...(this.endWindowMs==null?{}:{hotwords:[...STOP_PHRASES,'stop talking','hold on','arrête','attends']}),
       onResult:e=>{if(!this.closed&&epoch===this.epoch)this.result(e);},
       onError:()=>this.lost(epoch),onClose:()=>this.lost(epoch)});
     this.asr=asr;
@@ -43,8 +52,11 @@ export class NativeInterruptAsr{
     for(const turn of event.body?.result?.utterances??[]){
       const start=this.offsetMs+(turn.start_time??0);
       const owner=this.getResponseId?this.windows.findLast(x=>x.startMs<=start)?.responseId:null;
-      if(this.onUtterance&&Number.isFinite(start)&&owner&&owner===this.getResponseId()&&this.isSpeaking()&&turn.text)
-        this.onUtterance({text:turn.text,final:turn.definite===true,responseId:owner});
+      if(this.onUtterance){
+        if(Number.isFinite(start)&&owner&&owner===this.getResponseId()&&this.isSpeaking()&&turn.text)
+          this.onUtterance({text:turn.text,final:turn.definite===true,responseId:owner});
+        continue;
+      }
       const early=explicitSpeechStop(turn.text,false);
       // Use the audio clock for short, clean controls. Ordinary draft text
       // still needs the endpoint from the recognizer to reach the floor judge.

@@ -3538,7 +3538,7 @@ test('ordinary Gemini speech uses the shared floor decision and a confirmed stop
   assert(await until(()=>f.client.sent.some(e=>e.type==='input.speech.ignored')));
   assert(!f.client.sent.some(e=>e.type==='audio.clear'));
   f.event({voiceActivity:{type:'ACTIVITY_START'}});
-  detector.onInterrupt();
+  detector.onUtterance({text:'停一下',final:true,responseId:detector.getResponseId()});
   assert.equal(f.client.sent.filter(e=>e.type==='audio.clear').length,1);
   const before=f.client.sent.filter(e=>e.type==='audio').length;
   f.event({serverContent:{modelTurn:{parts:[audio]}}});
@@ -3554,9 +3554,13 @@ test('a provider draft that expressly tells V to stop clears without waiting for
   f.event({serverContent:{modelTurn:{parts:[audio]},outputTranscription:{text:'我说到潮汐。'}}});
   f.client.emit('message',Buffer.from('{"type":"playback.state","speaking":true}'),false);
   f.event({voiceActivity:{type:'ACTIVITY_START'}});
-  f.event({serverContent:{inputTranscription:{text:'喂，别讲了'}}});
+  f.event({serverContent:{interimInputTranscription:{text:'停'}}});
+  f.event({serverContent:{interimInputTranscription:{text:'停车场'}}});
+  assert(!f.client.sent.some(e=>e.type==='audio.clear'));
+  assert(await until(()=>judgements===1));
+  f.event({serverContent:{interimInputTranscription:{text:'hold on'}}});
   assert(f.client.sent.some(e=>e.type==='audio.clear'));
-  assert.equal(judgements,0);
+  assert.equal(judgements,1);
 });
 
 test('the native speech-control stream keeps its clock through greeting and playback muting',async t=>{

@@ -19,7 +19,7 @@ const kbps = Number(rate);
 const dir = '/var/lib/v-voice-candidates/integration-20261203/eval';
 const material = path.join(dir,'material');
 const allowedModels = ['gemini-4-live','seedrealtime','seeduplex','gpt-live-11'];
-const suites = ['health','latency','language','vision','tools','lookup','stop','aside','proactive','redial','captions','smoke','floor-aside','floor-stop','floor-stop-mixed','floor-stop-original','floor-stop-quick'];
+const suites = ['health','latency','language','vision','tools','lookup','stop','aside','proactive','redial','captions','smoke','floor-aside','floor-stop','floor-stop-mixed','floor-stop-original','floor-stop-quick','floor-stop-commands'];
 if (!allowedModels.includes(model) || !suites.includes(suite) || ![0,96].includes(kbps)) throw Error('Invalid suite, model or rate');
 if (suite !== 'health' && process.env.VOICE_TEST_ALLOW_PAID !== '1') throw Error('Explicit authorization for a paid Candidate call required');
 if ((process.env.VOICE_TEST_RUN ?? '').match(/[^a-zA-Z0-9_-]/u)) throw Error('Invalid run name');
@@ -331,14 +331,15 @@ try {
       const talking=await say('floor-long',{finish:false});
       const audible=await waitFor(()=>talking.audioMs>=1700&&endPlayback>now()+420,12000);
       if(!audible) { at('invalid.interrupt',{attempt,trial,reason:'no overlap'}); continue; }
-      const name=suite==='floor-aside'?'floor-aside'+trial:suite==='floor-stop-mixed'?'floor-stop'+trial:
-        ({'floor-stop-original':'stop','floor-stop-quick':'floor-quick'}[suite]??'floor-stop');
+      const prefix={'floor-aside':'floor-aside','floor-stop-mixed':'floor-stop','floor-stop-commands':'floor-command'}[suite];
+      const name=prefix?prefix+trial:({'floor-stop-original':'stop','floor-stop-quick':'floor-quick'}[suite]??'floor-stop');
       at('interrupt.target',{attempt,trial:trial++,name,playing:true,queuedMs:Math.round(endPlayback-now()),beforeMs:Math.round(talking.audioMs)});
       const interrupted=await say(name,{overlap:true,finish:false});
       const deadline=interrupted.start+(suite.startsWith('floor-stop')?1600:4400);
       while(now()<deadline&&active()) await sleep(40);
       await waitFor(()=>endPlayback<now()-400,17000);
     }
+    if(suite.startsWith('floor-stop')&&cases.at(-1)?.clears.length)await say('continue',{timeout:14000});
   }
   if(suite==='stop'||suite==='aside') {
     for(const name of suite==='stop'?['stop']:['aside1','aside2','aside3']) {

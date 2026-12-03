@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {NativeInterruptAsr,explicitSpeechStop} from './native-interrupt.mjs';
+import {NativeInterruptAsr,explicitSpeechStop,streamingSpeechStop} from './native-interrupt.mjs';
 
 for(const text of ['V，先停。','喂，等一下。','先停一下，不要讲故事了。','等等，我还没说完。','听我说，换个问题。'])test('explicit playback control: '+text,()=>assert(explicitSpeechStop(text)));
 for(const text of ['嗯。','对。','我想让你帮我想一个','欢迎收看本期节目。','小明，等一下。','我刚说的“先停”是个例子。','停','等一下，先停。','等一下，先停！你把这份文件放下，先别走。'])test('no early playback control: '+text,()=>assert.equal(explicitSpeechStop(text),false));
@@ -67,4 +67,15 @@ test('an overlapping bare stop can use a short PCM pause but ordinary speech can
  f.result('停一下');
  assert.equal(f.hits.length,1);
  assert(f.peers[0].config.hotwords.includes('停一下'));
+});
+
+test('live stop matching recognizes Chinese, English and French without matching word prefixes',()=>{
+ for(const text of ['停一下','等一下','别说了','hold on','stop talking','attends un peu','arrête de parler'])
+  assert(streamingSpeechStop(text),text);
+ for(const text of ['停','stop','wait','arrête','attends']){
+  assert(!streamingSpeechStop(text),text);
+  assert(streamingSpeechStop(text,true),text);
+ }
+ for(const text of ['听一下','停车场','V，停车场','停一下脚步','stop sign','wait time','arrête de courir','attends le bus','阿明，停一下'])
+  assert(!streamingSpeechStop(text,true),text);
 });
