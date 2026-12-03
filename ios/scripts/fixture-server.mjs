@@ -177,6 +177,8 @@ const server=createServer(async(req,res)=>{
    const {build,updated}=JSON.parse(await readFile(new URL('../../lab/gpt-live-h5/ios-shell-release.json',import.meta.url),'utf8'));
    return send(200,servedPage==='other'?{build:'0123456789ab',updated:'2026-12-01'}:{build,updated});
  }
+ // The service's default model, as /api/status names it (none here unless Grok is hidden): the page starts on it.
+ if(path==='/voice/api/page/default-model')return send(200,{defaultModel:hideGrok?'seeduplex':null});
  if(path==='/voice/api/page/board'){
    if(filmURL&&body.voiceSessionId===active)return send(200,{ops:[{op:'sync',scene:{serial:1,rev:1,title:'',blocks:[{id:'w1',t:'work',asset:'a1'}]}},{op:'done',reason:'making',rev:1}]});
    if(!boardMode)return send(404,{error:'没有这个入口'});
