@@ -17,8 +17,6 @@ const truth = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'
 const DIGIT = {零: '0', 〇: '0', 一: '1', 幺: '1', 二: '2', 两: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9'};
 const digits = text => String(text).replace(/[零〇一幺二两三四五六七八九]/gu, c => DIGIT[c]).replace(/\D/gu, '');
 const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
-// The kind a frame says it is (lab/gpt-live-h5/frame-mark.mjs); unmarked is a live frame.
-const kindOf = body => body?.[3] === 0xfe ? (/v-frame:(\w+)/.exec(body.subarray(6, 6 + 20).toString('latin1'))?.[1] ?? 'live') : 'live';
 (async () => {
   const browser = await chromium.launch({executablePath: '/usr/bin/google-chrome', args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--no-sandbox']});
   const ctx = await browser.newContext({permissions: ['microphone', 'camera'], viewport: {width: 390, height: 844}, isMobile: true,
@@ -50,6 +48,20 @@ const kindOf = body => body?.[3] === 0xfe ? (/v-frame:(\w+)/.exec(body.subarray(
       }
       return get(constraints);
     };
+    // What the page uploads as camera frames (a Blob body, which the browser's request log does not carry): kind and size.
+    window.qaFrames = [];
+    const send = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = String(input?.url ?? input);
+      if (!url.includes('/api/reference-image') || !(init?.body instanceof Blob)) return send(input, init);
+      const head = new Uint8Array(await init.body.slice(0, 32).arrayBuffer());
+      const kind = head[3] === 0xfe ? (/v-frame:(\w+)/.exec(String.fromCharCode(...head.subarray(6)))?.[1] ?? 'live') : 'live';
+      const at = performance.now(), row = {kind, bytes: init.body.size, still: url.includes('still=1')};
+      window.qaFrames.push(row);
+      const response = await send(input, init);
+      row.tookMs = Math.round(performance.now() - at); row.status = response.status;
+      return response;
+    };
     window.qaSay = async b64 => {
       const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       const arr = new Int16Array(bytes.buffer), buf = ac.createBuffer(1, arr.length, 24000);
@@ -59,13 +71,7 @@ const kindOf = body => body?.[3] === 0xfe ? (/v-frame:(\w+)/.exec(body.subarray(
     };
   }, {scenes});
   page.on('pageerror', e => print('pageerror', {message: String(e.message).slice(0, 200)}));
-  // Every camera upload: its kind, size, how long it took, whether the service took it.
-  const frames = [], pending = new Map();
-  page.on('request', q => { if (!q.url().includes('/api/reference-image')) return; const body = q.postDataBuffer();
-    pending.set(q, {kind: kindOf(body), bytes: body?.length ?? 0, at: Date.now()}); });
-  page.on('response', async r => { const f = pending.get(r.request()); if (!f) return; pending.delete(r.request());
-    f.tookMs = Date.now() - f.at; try { f.taken = (await r.json()).direct === true; } catch { f.taken = false; }
-    frames.push(f); print('frame', f); });
+  let frames = [];
   page.on('websocket', ws => ws.on('framereceived', v => { try {
     const e = JSON.parse(v.payload);
     if (e.type === 'transcript' && e.final) { print('transcript', {role: e.role, text: e.text}); if (e.role === 'assistant') replies.push({text: e.text, at: Date.now()}); }
@@ -98,6 +104,7 @@ const kindOf = body => body?.[3] === 0xfe ? (/v-frame:(\w+)/.exec(body.subarray(
     heard = replies.filter(r => r.at > asked).map(r => r.text).join(' ');
   } catch (e) { failure = String(e.message).slice(0, 200); print('failure', {message: failure}); }
   const cameraMs = Date.now() - cameraOn;
+  try { frames = (await page.evaluate(() => window.qaFrames)).map(f => ({...f, taken: f.status === 200})); for (const f of frames) print('frame', f); } catch {}
   if (opened) { try { await page.locator('#stop').click({timeout: 5000}); await page.waitForTimeout(1500); } catch {} }
   await browser.close();
   const byKind = {};
