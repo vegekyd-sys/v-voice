@@ -13,11 +13,40 @@ const UPSTREAM = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativ
 const IMAGE_INTERVAL_MS = 1000;
 const IMAGE_QUEUE_BYTES = 64 * 1024;
 const MIC_QUEUE_BYTES = 128 * 1024;
-const SPEECH_LANGUAGE = 'zh-Hans';
-const SIMPLIFIED_CHINESE = '用普通话回答，中文回复和转写一律使用简体中文。';
+const LIVE_INSTRUCTIONS = [
+  '没有明确的来电者语言时默认说普通话，中文文字用简体中文。每轮跟随来电者当前使用的语言，换语言就自然切换。英语、法语和其他语言都用地道的发音和表达。',
+  '工具调用的垫话与回执后的回答都用当前对话语言，工具说明、结果或主机播报的文字语言不改变对话语言。',
+  '查询很快就能返回时，直接调用并回答。如果确实需要垫话，每个用户请求最多说一句、只说一次，后续工具调用和等待期间不要重说。',
+  '媒体只有拿到已生成的实际结果才可以说做好了。提交成功、排队或渲染中只说正在做，完成状态不明就如实说明。屏幕显示以显示回执为准。',
+].join('\n');
+const SENTENCE = /[。！？!?]+[”’」』"')\]]*|\.(?=\s|$)/u;
 let captionConverter;
 const instruction = text => ({parts:[{text}]});
 const blob = (mimeType, bytes) => ({mimeType,data:bytes.toString('base64')});
+
+function appendCaption(caption, text, final = false) {
+  caption.pending += text;
+  let delta = '';
+  for (let end; (end = SENTENCE.exec(caption.pending));) {
+    const length = end.index + end[0].length;
+    const sentence = caption.pending.slice(0,length);
+    const key = sentence.trim().normalize('NFC');
+    if (key !== caption.previous || caption.emitted) {
+      delta += sentence.slice(caption.emitted);
+      caption.text += sentence;
+      caption.previous = key;
+    }
+    caption.pending = caption.pending.slice(length);
+    caption.emitted = 0;
+  }
+  // A prefix matching the previous sentence may be a replay. Hold only that
+  // prefix until it diverges, completes, or the provider closes the turn.
+  if (final || !caption.previous?.startsWith(caption.pending.trimStart().normalize('NFC'))) {
+    delta += caption.pending.slice(caption.emitted);
+    caption.emitted = caption.pending.length;
+  }
+  return delta;
+}
 
 export function geminiLiveVoice(voice = GEMINI_LIVE_VOICE) {
   if (!GEMINI_LIVE_VOICES.some(choice => choice.id === voice)) throw Error('不支持这个 Gemini Live 音色，请从页面列表选择');
@@ -32,7 +61,9 @@ export class GeminiLiveBridge {
     this.calls = new Map();
     this.backgroundTools = new Set();
     this.notices = [];
-    this.instructions = [request.instructions,SIMPLIFIED_CHINESE].filter(Boolean).join('\n');
+    this.instructions = [request.instructions,LIVE_INSTRUCTIONS].filter(Boolean).join('\n');
+    this.proactive = this.resume?.proactive === true;
+    this.history = this.resume?.history?.slice() ?? [];
     this.lastImageAt = -Infinity;
   }
 
@@ -41,7 +72,8 @@ export class GeminiLiveBridge {
   }
 
   async openWithResume() {
-    this.simplifyCaption = await (captionConverter ??= import('opencc-js/t2cn').then(({Converter}) => Converter({from:'t',to:'cn'})));
+    const convert = await (captionConverter ??= import('opencc-js/t2cn').then(({Converter}) => Converter({from:'t',to:'cn'})));
+    this.simplifyCaption = text => text.replace(/\p{Script=Han}+/gu,convert);
     try {
       await this.open(this.resume?.handle);
     } catch (error) {
@@ -52,7 +84,7 @@ export class GeminiLiveBridge {
     }
   }
 
-  setup(handle) {
+  setup(handle, proactive = this.proactive, history = []) {
     const declarations = (this.request.tools ?? []).map(({name,description,parameters}) => ({
       name,description,behavior:'BLOCKING',...(parameters ? {parametersJsonSchema:parameters} : {}),
     }));
@@ -61,9 +93,11 @@ export class GeminiLiveBridge {
       generationConfig:{
         responseModalities:['AUDIO'],
         thinkingConfig:{thinkingLevel:'MINIMAL'},
-        speechConfig:{languageCode:SPEECH_LANGUAGE,voiceConfig:{prebuiltVoiceConfig:{voiceName:this.voice}}},
+        speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:this.voice}}},
       },
-      systemInstruction:instruction(this.instructions),
+      systemInstruction:instruction(history.length
+        ? this.instructions + '\n以下是本通电话的近期对话，继续沿用语境和来电者语言：\n' + JSON.stringify(history)
+        : this.instructions),
       ...(declarations.length ? {tools:[{functionDeclarations:declarations}]} : {}),
       realtimeInputConfig:{
         activityHandling:'START_OF_ACTIVITY_INTERRUPTS',
@@ -75,35 +109,39 @@ export class GeminiLiveBridge {
         turnCoverage:'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO',
       },
       inputAudioTranscription:{},
-      outputAudioTranscription:{languageCodes:[SPEECH_LANGUAGE]},
+      outputAudioTranscription:{},
+      ...(proactive ? {proactivity:{proactiveVideo:true}} : {}),
       sessionResumption:handle ? {handle} : {},
       contextWindowCompression:{slidingWindow:{}},
     };
   }
 
-  async open(handle) {
+  async open(handle, {proactive = this.proactive, replace = false} = {}) {
     if (!this.apiKey || this.closed) throw Error('Gemini Live 语音连接未就绪');
     const socket = await this.createWebSocket(UPSTREAM, {
       headers:{'x-goog-api-key':this.apiKey},handshakeTimeout:this.connectTimeoutMs,
       maxPayload:2 * 1024 * 1024,perMessageDeflate:false,
     });
     if (this.closed) { socket.close(); throw Error('Gemini Live 通话已结束'); }
-    this.socket = socket;
     await new Promise((resolve, reject) => {
-      const ownsSocket = () => this.socket === socket && !this.closed;
+      let established = false;
+      let failed = false;
       const fail = (message, code) => {
+        if (failed) return;
+        failed = true;
         clearTimeout(timer);
-        if (this.socket !== socket) return;
-        this.socket = null;
+        if (!established) this.abortSetup = null;
         socket.close();
-        if (this.ready) {
+        if (!established) reject(Object.assign(Error(message),{code}));
+        else if (this.socket === socket) {
+          this.socket = null;
           this.ready = false;
           if (!this.closed) this.request.onClose?.('link-loss');
-        } else reject(Object.assign(Error(message),{code}));
+        }
       };
       this.abortSetup = () => fail('Gemini Live 通话已结束');
       const timer = setTimeout(() => fail('Gemini Live 连接超时'), this.connectTimeoutMs);
-      const setup = () => this.send({setup:this.setup(handle)});
+      const setup = () => socket.send(JSON.stringify({setup:this.setup(handle,proactive,handle ? [] : this.history)}));
       socket.on('error', () => fail('Gemini Live 上游连接失败'));
       socket.on('unexpected-response', (_, response) => {
         response.resume();
@@ -111,22 +149,58 @@ export class GeminiLiveBridge {
       });
       socket.on('close', code => fail(`Gemini Live 上游连接关闭（${code}）`, code));
       socket.on('message', raw => {
-        if (!ownsSocket()) return;
+        if (failed || this.closed || established && this.socket !== socket) return;
         let event;
         try { event = JSON.parse(raw.toString()); } catch { return fail('Gemini Live 返回了无效事件'); }
-        if (event.setupComplete && !this.ready) {
+        if (event.setupComplete && !established) {
+          if (replace && (!this.ready || !this.canSwitchProactive())) return fail('Gemini Live 正在交谈，请稍后切换');
           clearTimeout(timer);
           this.abortSetup = null;
+          const previous = this.socket;
+          this.socket = socket;
+          established = true;
           this.ready = true;
+          this.proactive = proactive;
+          if (replace) {
+            this.handle = null;
+            this.resume = null;
+            this.heldFrame = null;
+            this.lastImageAt = -Infinity;
+          }
           this.resumed = Boolean(handle);
+          previous?.close();
           if (handle) this.request.onDiagnostic?.({stage:'session-resumed'});
           resolve();
-          this.request.onReady?.();
-        } else if (this.ready) this.receive(event);
+          if (!replace) this.request.onReady?.();
+        } else if (established) this.receive(event);
       });
       if (socket.readyState === 1) setup();
       else socket.once('open', setup);
     });
+  }
+
+  canSwitchProactive() {
+    return !this.input && !this.response && !this.clientPlaying && !this.calls.size && !this.backgroundTools.size && !this.nextNotice;
+  }
+
+  setProactive(on) {
+    if (!this.ready || this.proactive === on && !this.proactiveSwitch) return Promise.resolve(this.proactive);
+    const previous = this.proactiveSwitch ?? Promise.resolve();
+    const next = previous.then(async () => {
+      if (!this.ready || this.proactive === on || !this.canSwitchProactive()) return this.proactive;
+      try {
+        // Proactive video is a setup setting. Keep the old connection alive
+        // until the new setup succeeds, and carry over recent dialogue.
+        await this.open(undefined,{proactive:on,replace:true});
+      } catch {
+        if (!this.closed) this.request.onDiagnostic?.({stage:'proactivity-switch-failed'});
+      }
+      return this.proactive;
+    }).finally(() => {
+      if (this.proactiveSwitch === next) this.proactiveSwitch = null;
+    });
+    this.proactiveSwitch = next;
+    return next;
   }
 
   send(event) {
@@ -165,12 +239,13 @@ export class GeminiLiveBridge {
     if (this.response || this.input || this.nextNotice || !this.notices.length) return;
     const notice = this.notices.shift();
     this.nextNotice = notice;
-    this.send({realtimeInput:{text:'这是 V 的通话播报，请直接逐字说出下面的内容，不要调用工具：' + notice.text}});
+    const wording = notice.script ? '逐字朗读这段稿件' : '用来电者当前的语言简短播报这条消息';
+    this.send({realtimeInput:{text:'这是 V 的通话播报。请' + wording + '，不要调用工具：' + notice.text}});
   }
 
   beginBackgroundTool(id) {
     this.adoptBackgroundTool(id);
-    this.submitToolResult(id,{accepted:true,status:'working',instruction:'简短确认正在处理。等真实结果回来再说结果。'});
+    this.submitToolResult(id,{accepted:true,status:'working',instruction:'如果本轮还没说过垫话，用当前对话语言简短确认正在处理。等真实结果回来再说结果。'});
   }
 
   adoptBackgroundTool(id) { this.backgroundTools.add(id); }
@@ -221,7 +296,7 @@ export class GeminiLiveBridge {
     // A turn can finish generating while its PCM is still playing. If Google
     // answers the caller's new turn, retire only that old audio still on the phone.
     if (this.clientPlaying) this.clearResponse('response-replaced');
-    const response = {id:randomUUID(),text:'',notice:this.nextNotice};
+    const response = {id:randomUUID(),caption:{text:'',pending:'',emitted:0},notice:this.nextNotice};
     this.nextNotice = null;
     this.response = response;
     this.audioResponseId = response.id;
@@ -261,7 +336,17 @@ export class GeminiLiveBridge {
     this.request.onInputCaption?.('');
     this.request.onInputSpeech?.(false,{recognized});
     this.request.onEvent?.({type:'input_audio_buffer.speech_stopped'});
-    if (recognized) this.request.onTranscript?.('user',text,true,undefined,{turnId:id,playbackEcho:this.request.isPlaybackEcho?.(text) === true});
+    if (recognized) {
+      const playbackEcho = this.request.isPlaybackEcho?.(text) === true;
+      const caption = this.simplifyCaption(text);
+      if (!playbackEcho) this.recordTurn('user',caption);
+      this.request.onTranscript?.('user',caption,true,undefined,{turnId:id,playbackEcho});
+    }
+  }
+
+  recordTurn(role,text) {
+    this.history.push({role,text:text.slice(-800)});
+    if (this.history.length > 8) this.history.shift();
   }
 
   receive(event) {
@@ -304,9 +389,8 @@ export class GeminiLiveBridge {
       if (response.id !== this.clearedResponseId) {
         for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
         if (output) {
-          response.text += output;
-          // Relay clients append partials. Only the completed utterance is a full snapshot.
-          this.request.onTranscript?.('assistant',this.simplifyCaption(output),false,response.notice?.source,metadata);
+          const delta = appendCaption(response.caption,output);
+          if (delta) this.request.onTranscript?.('assistant',this.simplifyCaption(delta),false,response.notice?.source,metadata);
         }
       }
     }
@@ -315,11 +399,15 @@ export class GeminiLiveBridge {
       this.response = null;
       if (response) {
         const cancelled = this.interrupted || response.id === this.clearedResponseId;
-        if (!cancelled && response.text) {
-          // Revisit the full phrase at completion so the dictionary can see across fragment boundaries.
-          const caption = this.simplifyCaption(response.text);
-          this.assistant = caption.slice(-800);
-          this.request.onTranscript?.('assistant',caption,true,response.notice?.source,{responseId:response.id});
+        if (!cancelled) {
+          const {caption:parts} = response;
+          appendCaption(parts,'',true);
+          const caption = this.simplifyCaption(parts.text + parts.pending);
+          if (caption) {
+            this.assistant = caption.slice(-800);
+            this.recordTurn('assistant',caption);
+            this.request.onTranscript?.('assistant',caption,true,response.notice?.source,{responseId:response.id});
+          }
         }
         this.request.onResponseDone?.({responseId:response.id,status:cancelled ? 'cancelled' : 'completed'});
       }
@@ -339,8 +427,9 @@ export class GeminiLiveBridge {
   }
 
   lastWords() {
-    const partial = this.response?.text ? this.simplifyCaption(this.response.text).slice(-800) : '';
-    return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:partial || this.assistant || this.resume?.assistant};
+    const parts = this.response?.caption;
+    const partial = parts ? this.simplifyCaption(parts.text + parts.pending.slice(0,parts.emitted)).slice(-800) : '';
+    return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:partial || this.assistant || this.resume?.assistant,proactive:this.proactive,history:this.history.slice()};
   }
 
   close() {

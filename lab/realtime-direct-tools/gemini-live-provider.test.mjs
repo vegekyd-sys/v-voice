@@ -13,13 +13,14 @@ class Socket extends EventEmitter {
   receive(event) { this.emit('message',Buffer.from(JSON.stringify(event))); }
 }
 
-async function fixture(request = {}, options = {}) {
-  const ws = new Socket();
+async function fixture(request = {}, {sockets = [new Socket()], ...options} = {}) {
+  let connections = 0;
+  const [ws] = sockets;
   const bridge = new GeminiLiveBridge(request,{
     apiKey:'fixture-key',createWebSocket:async (url,config) => {
       assert.equal(new URL(url).search,'');
       assert.equal(config.headers['x-goog-api-key'],'fixture-key');
-      return ws;
+      return sockets[connections++];
     },...options,
   });
   const setup = once(ws,'sent');
@@ -91,14 +92,69 @@ test('Gemini sends two simplified fragments without duplicating the App caption'
     captions.push(effects.find(e=>e.op==='conversation.row').row.text);
   }});
   const {setup} = ws.sent[0];
-  assert.equal(setup.generationConfig.speechConfig.languageCode,'zh-Hans');
-  assert.deepEqual(setup.outputAudioTranscription.languageCodes,['zh-Hans']);
+  assert.equal(setup.generationConfig.speechConfig.languageCode,undefined);
+  assert.deepEqual(setup.outputAudioTranscription,{});
   assert.match(setup.systemInstruction.parts[0].text,/简体中文/u);
+  assert.match(setup.systemInstruction.parts[0].text,/跟随来电者当前使用的语言/u);
   ws.receive({serverContent:{outputTranscription:{text:'正好湊成滿滿的一'}}});
   ws.receive({serverContent:{outputTranscription:{text:'雙手。刚才湊满。'}}});
   ws.receive({serverContent:{turnComplete:true}});
   assert.deepEqual(captions,['正好凑成满满的一','正好凑成满满的一双手。刚才凑满。','正好凑成满满的一双手。刚才凑满。']);
   assert.equal(bridge.lastWords().assistant,captions.at(-1));
+  bridge.close();
+});
+
+test('Gemini suppresses a repeated streamed sentence in both App captions and the final snapshot',async () => {
+  const partials = [], finals = [];
+  const {bridge,ws} = await fixture({onTranscript:(role,text,final)=>(final ? finals : partials).push(text)});
+  const output = text => ws.receive({serverContent:{outputTranscription:{text}}});
+  const done = () => ws.receive({serverContent:{turnComplete:true}});
+  output('À demain, ');
+  output('garde le reçu !');
+  output('À demain, ');
+  output('garde le reçu !');
+  assert.equal(partials.join(''),'À demain, garde le reçu !');
+  output(' Café，記得帶傘。');
+  done();
+  assert.equal(partials.join(''),'À demain, garde le reçu ! Café，记得带伞。');
+  assert.deepEqual(finals,[partials.join('')]);
+  output('À demain, garde le reçu !');
+  done();
+  assert.equal(finals.at(-1),'À demain, garde le reçu !');
+  bridge.close();
+});
+
+test('Gemini switches the video mode only after setup succeeds and keeps one downstream call',async () => {
+  const [first,enabled,failed,disabled] = Array.from({length:4},()=>new Socket());
+  let ready = 0, closed = 0;
+  const {bridge} = await fixture({onReady:()=>ready++,onClose:()=>closed++},{sockets:[first,enabled,failed,disabled]});
+  first.receive({serverContent:{inputTranscription:{text:'What is on the card?',finished:true}}});
+  assert.equal(first.sent[0].setup.proactivity,undefined);
+  let sent = once(enabled,'sent');
+  let setting = bridge.setProactive(true);
+  await sent;
+  assert.deepEqual(enabled.sent[0].setup.proactivity,{proactiveVideo:true});
+  assert.match(enabled.sent[0].setup.systemInstruction.parts[0].text,/What is on the card\?/u);
+  assert.equal(first.readyState,1);
+  enabled.receive({setupComplete:{}});
+  assert.equal(await setting,true);
+  assert.equal(first.readyState,3);
+
+  sent = once(failed,'sent');
+  setting = bridge.setProactive(false);
+  await sent;
+  failed.emit('close',1008);
+  assert.equal(await setting,true);
+  assert.equal(enabled.readyState,1);
+
+  sent = once(disabled,'sent');
+  setting = bridge.setProactive(false);
+  await sent;
+  assert.equal(disabled.sent[0].setup.proactivity,undefined);
+  disabled.receive({setupComplete:{}});
+  assert.equal(await setting,false);
+  assert.equal(ready,1);
+  assert.equal(closed,0);
   bridge.close();
 });
 
