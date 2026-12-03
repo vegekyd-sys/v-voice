@@ -1,0 +1,11 @@
+[
+ {"id":"owner-make","who":"owner","card":"card1.jpg","say":["make"],"expect":"make","withSelf":true,"repeat":3},
+ {"id":"owner-direct","who":"owner","card":"card1.jpg","say":["ask"],"expect":"direct","repeat":2},
+ {"id":"owner-back","who":"owner","card":"card2.jpg","say":["back"],"expect":"back","repeat":2},
+ {"id":"owner-noframe","who":"owner","say":["make"],"expect":"none","repeat":2},
+ {"id":"feishu-make","who":"feishu","card":"card1.jpg","say":["make"],"expect":"make","withSelf":true,"repeat":3},
+ {"id":"feishu-direct","who":"feishu","card":"card3.jpg","say":["ball"],"expect":"direct","repeat":2},
+ {"id":"feishu-back","who":"feishu","card":"card3.jpg","say":["ballback"],"expect":"back","repeat":2},
+ {"id":"feishu-noframe","who":"feishu","say":["make"],"expect":"none","repeat":1},
+ {"id":"guest","who":"guest","card":"card1.jpg","say":["make"],"expect":"guest","repeat":1}
+]

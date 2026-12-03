@@ -627,3 +627,12 @@ test('live call view: a live call shows entry kind, model, terminal and start; c
   assert.equal((await f.request('close',{voiceSessionId:'owner-view-1'})).status,200);
   assert.deepEqual(f.bridge.liveCalls().calls,[]);
 });
+
+test('SeedRealtime can be the default where it is offered; a node without it defaults to SeedDuplex',async t=>{
+  const offered={models:()=>[{id:'seeduplex',available:true},{id:'seedrealtime',directVision:true,available:true}],dispose:async()=>{},close:async()=>{}};
+  const f=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:offered});
+  assert.equal((await (await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json()).defaultModel,'seedrealtime');
+  const without={models:()=>[{id:'seeduplex',available:true}],dispose:async()=>{},close:async()=>{}};
+  const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
+  assert.equal((await (await fetch(g.url+'/api/status',{headers:{cookie:g.cookie}})).json()).defaultModel,'seeduplex');
+});

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-03 — SeedRealtime starts without a conversation record upstream refuses (`voice-live-frame.20261203.3`)
+
+- After `.2` every SeedRealtime call on the owner's busy Feishu group failed with 55000000 just after the greeting (production and candidate alike; a bare session on the same key worked). Upstream refuses some conversation-record text with a transient-looking code every time. As SeedDuplex already does, SeedRealtime now starts a new dialog without the record before V has spoken and greets again; the session leaves that record out of later calls (`context-dropped`, `call.record-skipped`). Checked on the candidate: the first call recovered, the next skipped the record from the start, both answered.
+
+## 2026-12-03 — SeedRealtime is the phone's default model (`voice-live-frame.20261203.2`)
+
+- The web node's `VOICE_DEFAULT_MODEL` is `seedrealtime` (its drop-in, backed up, was `seeduplex`), published with the release service's admission hold. The page and an App whose last model is unavailable start on it; an App keeps the model its caller chose; an entry that may not dial it (a guest's) falls back to the caller's own choice or SeedDuplex. The devices' node is unchanged.
+
+## 2026-12-03 — What the camera shows goes to the call's tools; photos are faster and the shape they were seen in (`voice-live-frame.20261203.1`)
+
+- A call whose model looks at the camera itself (`directVision`) keeps its newest frame in memory until hang-up (`live-frame.mjs`). `camera` in `create_visual` images makes or changes a picture from it (with `v`, V's own look); `use_camera_frame` on `delegate_to_v` / `openclaw_agent_control` hands it to the call's own V task; an `explain_on_board` writer is shown it inline. The frame is lent under a private in-memory address for at most ten minutes and revoked at hang-up; the audit log records only `call.live-frame` (use, age). The owner and confirmed Feishu callers alike; guests and Public have no picture. A new model gets it by declaring the trait.
+- A live frame lapses 20 s after the camera stops sending; a chosen photo counts for three minutes. A yes or no written as text (`"True"`) is accepted for every model, as a number written as text already was: SeedRealtime's `use_camera_frame` had been refused.
+- Every model with `create_visual` is told to make and change pictures with it; SeedDuplex had written edits by hand into `exec` and they were refused before submission (`--prompt` is now also read as the description).
+- On a model without the live camera the camera button takes one photo (拍一张给 V 看) with an inviting hint; the viewfinder is 3:4 and a photo or live frame is exactly what it shows. A photo goes up on the board at once, is looked at from its bytes while stored behind, and every upload is a bounded JPEG first: shutter to V's first words fell from about 10.6 s to about 6 s on SeedDuplex, and a phone original no longer takes half a minute and fails. A typed question's voice is made while the picture is being looked at.
+- A picked picture can be let go of: its 这张 × mark, or a tap on the page.
+- `seedrealtime` is accepted as the service's default model; a node that does not offer it defaults to SeedDuplex.
+
 ## 2026-12-03 — The CLI shows who is calling, recent calls and what was said (`voice-cli-calls.20261203.1`)
 
 - `v-voice calls active`: calls in progress or connecting (entry kind, the conversation and caller names the service already holds, model, terminal, start and duration) and the background task count. `calls list`: recent calls grouped by sessionKey, like a session list, filtered by time and entry kind. `calls messages --session|--call`: what was said, in order, with tool names and outcomes (#321).

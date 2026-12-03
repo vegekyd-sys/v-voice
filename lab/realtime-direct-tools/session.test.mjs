@@ -2863,7 +2863,8 @@ test('SeedRealtime is offered creation calls short enough to come out within its
   assert.match(described.seedrealtime.prompt,/40 字以内/u);
   assert.match(described.seedrealtime.images,/第二张[^]*a1、a2/u);
   assert.doesNotMatch(described.seeduplex.images,/第二张/u);
-  assert(!described.seeduplex.exec.includes(SHORT_CALL_EXEC_ROUTE));
+  // (Since 12/03 every model with create_visual is told to make and change pictures with it: SeedDuplex wrote edits by hand into exec and they were refused.)
+  assert(described.seeduplex.exec.includes(SHORT_CALL_EXEC_ROUTE));
   assert.doesNotMatch(described.seeduplex.prompt,/40 字以内/u);
 });
 
@@ -3302,4 +3303,146 @@ test('App media: every relay model gets Opus and uplink shedding unless the serv
  opus.client.emit('message',Buffer.from(JSON.stringify({type:'uplink.mark',at:5001})),false);
  const lag=opus.client.sent.filter(v=>v.type==='native.runtime').flatMap(v=>v.effects).find(e=>e.op==='uplink.lag');
  assert.equal(lag.behind,true);assert(lag.lagMs>=2000);
+});
+
+// The call's current picture (live-frame.mjs): a server-side lender stands in for the hosted private address.
+const fakeFrameLender=lent=>async({bytes,type,voiceSessionId})=>{
+  const item={url:`https://lent.test/frame-${lent.length+1}.jpg`,until:Date.now()+600000,bytes,type,voiceSessionId,revoked:false};
+  item.revoke=()=>{item.revoked=true;};lent.push(item);return item;
+};
+
+test('a model that only declares directVision hands the camera picture to creation and to V; hang-up clears it',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs');
+  const commands=[],lent=[];
+  // Grok's transport, with directVision declared in the traits table and nowhere else.
+  const f=await fixture(undefined,'grok',{ownerMedia:true,lendFrame:fakeFrameLender(lent),
+    assets:{available:false,share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null},
+    traitsFor:model=>model==='grok'?{...modelTraits(model),directVision:true}:modelTraits(model),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const session=f.upstream.sent.find(e=>e.type==='session.update').session;
+  assert.match(session.instructions,/镜头画面可以交给工具[^]*images 写 camera[^]*use_camera_frame=true/u);
+  assert.match(session.tools.find(tool=>tool.name==='create_visual').parameters.properties.images.description,/camera/u);
+  assert.equal(session.tools.find(tool=>tool.name==='delegate_to_v').parameters.properties.use_camera_frame.type,'boolean');
+  const id=f.reservation.voiceSessionId,delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  // Nothing from the camera yet: nothing is made (or paid for) from words instead.
+  f.call('create_visual',{kind:'image',prompt:'我和你站在一起',images:['camera','v']},'too-early');
+  assert(await until(()=>delivered('too-early')));
+  assert.match(JSON.stringify(delivered('too-early').result),/镜头现在没有画面/u);
+  assert.equal(commands.length,0);assert.equal(lent.length,0);
+  const jpeg=Buffer.from([255,216,255,1,2,3,255,217]);
+  f.service.sendImage(id,jpeg,{still:true});
+  assert.equal(f.service.hasLiveFrame(id),true);
+  f.call('create_visual',{kind:'image',prompt:'我和你站在一起',images:['camera','v']},'together');
+  assert(await until(()=>commands.length===1));
+  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.deepEqual(lent[0].bytes,jpeg);assert.equal(lent[0].voiceSessionId,id);
+  f.call('delegate_to_v',{question:'查一下画面里这只宝可梦是什么',use_camera_frame:true},'which');
+  assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-2.jpg'))));
+  assert(!JSON.stringify(f.audit).includes(jpeg.toString('base64')),'the picture itself is never logged');
+  assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='create')&&f.audit.some(e=>e.type==='call.live-frame'&&e.use==='delegate'));
+  await f.service.close(id);
+  assert.equal(f.service.hasLiveFrame(id),false,'the picture is gone with the call');
+  assert(lent.every(item=>item.revoked),'and so is every address it was lent under');
+  assert.equal(f.service.sendImage(id,jpeg),false);
+});
+
+test('a confirmed Feishu caller uses the camera picture like the owner: creation on its own media account and its own V task',async t=>{
+  const lent=[],commands=[],scopes=[],sessionKey='agent:makaron:feishu:group:oc_fixture';
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},sessionBound:true,actorScoped:true,toolIdentity:'feishu:ou_fixture',sessionKey,
+    lendFrame:fakeFrameLender(lent),
+    // No board shelf for this caller (the board is the owner's): V's own look is lent from the server's standing picture.
+    assets:{available:true,audience:'owner',share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg',until:Date.now()+600000}:null},
+    mediaCli:{sessionAccounts:true,forCall:async({scope}={})=>{scopes.push(scope);return {execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/together.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}};}}});
+  t.after(()=>f.service.dispose());
+  const session=f.upstream.sent.find(e=>e.type==='session.create').session;
+  assert.match(session.tools.find(tool=>tool.name==='create_visual').parameters.properties.images.description,/camera/u);
+  assert.equal(session.tools.find(tool=>tool.name==='delegate_to_v').parameters.properties.use_camera_frame.type,'boolean');
+  assert.match(JSON.stringify(f.upstream.sent),/images 写 camera[^]*use_camera_frame=true/u);
+  const id=f.reservation.voiceSessionId;
+  assert.equal(f.service.sendImage(id,Buffer.from([255,216,255,217])),true);
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'together',transcript:'把我现在看到的东西和你的形象做成一张图'});
+  f.event({type:'response.function_call_arguments.done',question_id:'together',items:[
+    {call_id:'make',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'V 和桌上的玩偶合影',images:['camera','v']})}]});
+  assert(await until(()=>commands.length===1));
+  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.deepEqual(scopes,[{chat:'oc_fixture'}],'made on the group\'s own media account, not the owner\'s');
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'pokemon',transcript:'交给后台查一下画面里这只宝可梦是什么'});
+  f.event({type:'response.function_call_arguments.done',question_id:'pokemon',items:[
+    {call_id:'which',name:'delegate_to_v',arguments:JSON.stringify({question:'识别画面里的宝可梦',use_camera_frame:true})}]});
+  assert(await until(()=>f.invocations.some(v=>v.question?.includes('https://lent.test/frame-2.jpg'))));
+  assert.equal(f.invocations.find(v=>v.question?.includes('lent.test/frame-2')).sessionKey,sessionKey,'the task runs as the call\'s own session');
+  await f.service.close(id);
+  assert.equal(f.service.hasLiveFrame(id),false);assert(lent.every(item=>item.revoked));
+});
+
+test('guests, and models that do not see the camera, keep no picture and are told nothing about one',async t=>{
+  const lent=[];
+  const guest=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},unidentified:true,lendFrame:fakeFrameLender(lent)});
+  t.after(()=>guest.service.dispose());
+  guest.service.sendImage(guest.reservation.voiceSessionId,Buffer.from([255,216,255,217]),{still:true});
+  assert.equal(guest.service.hasLiveFrame(guest.reservation.voiceSessionId),false);
+  assert.doesNotMatch(JSON.stringify(guest.upstream.sent),/use_camera_frame|镜头画面可以交给工具/u);
+  const duplex=await fixture(undefined,'seeduplex',{ownerMedia:true,lendFrame:fakeFrameLender(lent),
+    mediaCli:{forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'fixture'}]})})}});
+  t.after(()=>duplex.service.dispose());
+  assert.equal(duplex.service.sendImage(duplex.reservation.voiceSessionId,Buffer.from([255,216,255,217])),false);
+  assert.doesNotMatch(JSON.stringify(duplex.upstream.sent),/use_camera_frame|镜头画面可以交给工具/u);
+  assert.equal(lent.length,0);
+});
+
+test('a lesson asked about what the camera shows is written with the camera picture',async t=>{
+  const asked=[],lent=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lendFrame:fakeFrameLender(lent),
+    lesson:{available:true,audience:'all',prepare:async args=>{asked.push(args);return {say:'这是精灵球，用来收服宝可梦。'};}}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,jpeg=Buffer.from([255,216,255,9,255,217]);
+  const lesson=(callId,topic)=>f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'explain_on_board',arguments:JSON.stringify({topic})}]});
+  lesson('before','宝可梦的属性');
+  assert(await until(()=>asked.length===1));
+  assert.equal(asked[0].picture,undefined,'no camera, no picture');
+  f.service.sendImage(id,jpeg,{still:true});
+  f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'ball',transcript:'你看我手里这个是宝可梦里的什么东西'});
+  lesson('ball','精灵球');
+  assert(await until(()=>asked.length===2));
+  assert.deepEqual(asked[1].picture,{bytes:jpeg,type:'image/jpeg'});
+  assert.equal(lent.length,0,'the writer is shown the picture itself: nothing is lent');
+  assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='lesson'));
+});
+
+test('the voice for a question about a picture is made while the picture is still being looked at',async t=>{
+  let settle,saidAt=0,settledAt=0;
+  const looking=new Promise(resolve=>{settle=resolve;});
+  const assets={available:true,audience:'all',watch:()=>()=>{},context:()=>'',digest:()=>[],settled:async()=>{await looking;settledAt=Date.now();}};
+  const f=await fixture(undefined,'seeduplex',{assets,typedSpeech:async()=>{saidAt=Date.now();return Buffer.alloc(1280,1);}});
+  t.after(()=>f.service.dispose());
+  const giving=f.service.steer(f.reservation.voiceSessionId,{mode:'steer',text:'你看看我拍的这张照片。'});
+  for(let i=0;i<100&&!saidAt;i++)await delay(2);
+  assert(saidAt,'the voice is being made before the picture has been looked at');
+  await delay(30);settle();
+  for(let i=0;i<100&&!f.upstream.sent.some(e=>e.type==='input_audio_buffer.commit');i++)await delay(2);
+  f.event({type:'input_audio_buffer.committed'});f.event({type:'response.done'});
+  assert.deepEqual(await giving,{ok:true,forwardedToVoice:true,queued:false});
+  assert(settledAt>=saidAt+25,'and the model is given it only once the picture has been looked at');
+});
+
+test('SeedRealtime refused on its conversation record before V has spoken starts again without it and greets',async t=>{
+  const record='（评测用的会话记录）用户之前说过一句话。';
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},loadContext:async()=>record});
+  t.after(()=>f.service.dispose());
+  const first=f.peers[0],created=ws=>ws.sent.find(e=>e.type==='session.create');
+  assert(created(first).session.instructions.includes(record));
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'greeting'})),false);
+  for(let i=0;i<100&&!first.sent.some(e=>e.type==='speech_text_buffer.commit');i++)await delay(5);
+  // Upstream answers the greeting with its transient-looking refusal (12/03).
+  first.emit('message',Buffer.from(JSON.stringify({type:'error',error:{code:'55000000',type:'Internal Server Error'}})),false);
+  for(let i=0;i<200&&f.peers.length<2;i++)await delay(5);
+  const second=f.peers[1];assert(second,'a new connection');
+  for(let i=0;i<200&&!created(second);i++)await delay(5);
+  assert(!created(second).session.instructions.includes(record),'without the record');
+  assert.equal(created(second).session.id,undefined,'a new dialog, not the one that holds the record');
+  for(let i=0;i<200&&!second.sent.some(e=>e.type==='speech_text_buffer.commit');i++)await delay(5);
+  assert(second.sent.some(e=>e.type==='speech_text_buffer.commit'),'and V greets on it');
+  assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='context-dropped'));
+  assert(!f.client.sent.some(e=>e.type==='error'),'the caller sees no failure');
 });

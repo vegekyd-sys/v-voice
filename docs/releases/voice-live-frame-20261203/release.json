@@ -1,0 +1,76 @@
+{
+  "version": "voice-live-frame.20261203.3",
+  "verifiedAt": "2026-12-03T16:50:00+08:00",
+  "sourceCommit": "51cf90f92959d1883c2632c281c5bd919cb94cb7",
+  "mergePRs": [
+    318,
+    325,
+    326
+  ],
+  "previousRunningCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
+  "filesSha256": "bca6cd05d804b6820e0ac361e0d189502da0cd28909873da61efca043d96ab0f",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/47066154749",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "be6032eb00894d6b5b2f337d57788472a76616edebd292ba7856bcc3ceb88b3f",
+  "phases": [
+    {
+      "version": "voice-live-frame.20261203.1",
+      "commit": "3a092011b2dbdc1de3fe706ae860d941832c40fa",
+      "filesSha256": "1ffd550af6765c9f74c7d291bec087285b51f4a14bf5d3c5588e50c83bb6290d",
+      "publishedAt": "2026-12-03T15:48:14+08:00",
+      "note": "新代码，默认模型不变"
+    },
+    {
+      "version": "voice-live-frame.20261203.2",
+      "commit": "39d17a0973785c44597f480db57e6f9d4a0f7670",
+      "filesSha256": "1ee7d45b9b28cab51e95e7cf1879acd4a01ceeabc4415a903f7b07ac1be1f281",
+      "publishedAt": "2026-12-03T15:57:11+08:00",
+      "note": "网页节点默认模型改为 seedrealtime"
+    },
+    {
+      "version": "voice-live-frame.20261203.3",
+      "commit": "51cf90f92959d1883c2632c281c5bd919cb94cb7",
+      "filesSha256": "bca6cd05d804b6820e0ac361e0d189502da0cd28909873da61efca043d96ab0f",
+      "publishedAt": "2026-12-03T16:34:25+08:00",
+      "note": "热修复：SeedRealtime 遇到被拒的会话记录时不带记录重开（#326）"
+    }
+  ],
+  "configuration": [
+    "网页节点 /etc/systemd/system/openclaw-rtc-h5.service.d/91-voice-default-model.conf：VOICE_DEFAULT_MODEL seeduplex → seedrealtime。原文件备份在 /var/backups/openclaw-rtc-h5-91-voice-default-model.conf.bak-20261203。在 .1 已上线后才改：旧代码不认 seedrealtime，这样回滚也安全。",
+    "设备节点配置没改。其他私有配置、Gateway 都没动。"
+  ],
+  "changes": [
+    "镜头画面交给这通电话的工具（#318）：create_visual 的 camera、交后台的 use_camera_frame、讲解写稿时内联画面。只在内存，实时帧停 20 s 作废，挂断即清；出借地址最长 10 分钟、挂断撤销；审计只记 call.live-frame（用途、帧龄）。owner 和已确认的飞书来电者都能用，访客没有。",
+    "没有实时画面的模型（SeedDuplex）：拍摄按钮是「拍一张给 V 看」；取景框固定 3:4，拍照和实时帧都截取景框里看到的部分；选中的图可以取消。",
+    "传图提速：先压缩；照片立刻上画板、用原始数据看图，转存放后台；SeedRealtime 附件不等转存；打字提问的语音和看图并行。",
+    "所有有 create_visual 的模型做图改图都用它（修 SeedDuplex 手写命令被拒）；--prompt 当作画面描述；布尔值写成文字也接受。",
+    "默认模型改为 SeedRealtime（.2）；没有它的节点或入口退回 SeedDuplex。",
+    "SeedRealtime 在会话记录被火山拒绝（55000000）时，趁 V 还没开口不带记录重开，并记下这份记录、之后跳过（.3，#326）。"
+  ],
+  "acceptance": [
+    "合入前：npm test 1749/1750（唯一失败的计时测试在 main 上本地同样失败，CI 通过），test:speaker-native 95/95，release_fleet_test 15/15，check:ios-shell；main CI 三次都通过（android-tv 一次因 Maven 下载失败重跑后通过）。",
+    "候选 live-frame-20261203 的浏览器与服务层验收见 docs/candidates/live-frame-20261203.md。",
+    "正式服务（owner 入口，V 上无头浏览器、测试卡片当摄像头、合成语音）：打开页面默认是「豆包 SeedRealtime 1.0」；Public 入口打开是 SeedDuplex，请求拨 SeedRealtime 返回 403。",
+    "正式 SeedRealtime：开相机做合成图出图；直接问编号直接答 K7-42、没调工具；换卡后交后台，后台答 K7-93、绿色；讲解精灵球的讲稿照着画面写；用镜头的卡片做 5 秒视频约 11 s 上屏；没开相机要求做图被拒、不提交。",
+    "正式 SeedDuplex：只有「拍一张给 V 看」，取景框 3:4，按快门到开口 5.8 s，认出精灵球；拿照片把 V 做成小玩偶放上去成功出图（12/03 真人通话出错的场景）；「这张 ×」和点空白处都能取消选中；约 8 MB 原图先压成 1600×1200 再传，服务端收到即上画板，后台转存 0.99 s。",
+    "隐私：正式审计里 call.live-frame 只有 use/ageMs/still 三个字段，没有出借地址或图片数据；发布后服务目录没有新增图片文件。",
+    "Gateway InvocationID 三次发布前后相同；两节点 51cf90f9，filesSha256 一致。"
+  ],
+  "notVerified": [
+    "iOS App 真机（相机、拍照、3:4 取景）；App 里之前选过别的模型的用户会继续用原来的模型。",
+    "真实飞书免登的来电者（只在服务层按同样的身份参数验过；生产上飞书来电者有画板素材架，v 走素材架）。",
+    "「把这张动起来」在连做两张图后选错旧图（SeedRealtime 自己选的 a1），按 Tianyi 意见后面再修。",
+    "页面开始作图时有一次请求网站根路径 / 的 404（fetch，不影响功能），候选最早一版也有，来源未查明。",
+    "真人听感、打断。"
+  ]
+}

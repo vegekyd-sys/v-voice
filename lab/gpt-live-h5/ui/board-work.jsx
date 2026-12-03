@@ -171,7 +171,9 @@ export function Work({block, view}) {
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />{quiet ? <path d="m16 9.5 5 5M21 9.5l-5 5" /> : <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" />}</svg>
           </button>
         )}
-        {picked && <span className="board-work-this" aria-hidden="true">{shown.kind === 'video' ? '这个' : '这张'}</span>}
+        {/* The mark is also how to let go of it: a tap on the picture looks at it large instead. */}
+        {picked && <button type="button" className="board-work-this" aria-label="取消选中" title="取消选中"
+          onClick={event => { event.stopPropagation(); view.pick?.(''); }} onKeyDown={event => event.stopPropagation()}>{shown.kind === 'video' ? '这个' : '这张'}<span aria-hidden="true"> ×</span></button>}
       </div>
       <figcaption>
         {/* (The page already carries the name as its title when the page is this thing's own.) */}

@@ -249,7 +249,10 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
   const look = (owner, value, asset) => {
     if (!see || asset.kind !== 'image' || !asset.url) return Promise.resolve(null);
     const started = now();
-    asset.looking = Promise.resolve().then(() => see({url: asset.url, prompt: asset.prompt, uploaded: asset.source === 'upload'})).then(found => {
+    // (A picture the caller sent is looked at from the bytes in hand: nothing waits for it to be stored or fetched back.)
+    const held = asset.bytes ? {bytes: asset.bytes, type: asset.type} : {};
+    delete asset.bytes; delete asset.type;
+    asset.looking = Promise.resolve().then(() => see({url: asset.url, prompt: asset.prompt, uploaded: asset.source === 'upload', ...held})).then(found => {
       asset.looking = null;
       audit({type: 'board.asset-look', voiceSessionId: owner, asset: asset.id, found: Boolean(found), parts: found?.parts.length ?? 0, durationMs: now() - started});
       owner = heirOf(owner);
@@ -523,17 +526,28 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       return api.facts(owner, asset.id);
     },
     /** A finished thing from elsewhere (V's backend): on the shelf and on the board as it is. */
-    add(owner, {kind = 'image', url, name = '', source = 'backend', from = '', describe = true} = {}) {
+    /** `bytes`/`type`: the picture itself, when the service holds it (a caller's upload): looked at from these. */
+    add(owner, {kind = 'image', url, name = '', source = 'backend', from = '', describe = true, bytes = null, type = ''} = {}) {
       const value = row(owner), link = https(url);
       if (!link) return null;
       const known = value.assets.find(asset => asset.url === link);
       if (known) return api.facts(owner, known.id);
-      const asset = add(value, fresh(value, {kind: kind === 'video' ? 'video' : 'image', url: link, name: bounded(name, 14), named: Boolean(name), source, from: find(value, from)?.id ?? '', readyAt: now()}));
+      const asset = add(value, fresh(value, {kind: kind === 'video' ? 'video' : 'image', url: link, name: bounded(name, 14), named: Boolean(name), source, from: find(value, from)?.id ?? '', readyAt: now(), ...(describe && bytes?.length ? {bytes, type} : {})}));
       audit({type: 'board.asset', voiceSessionId: owner, asset: asset.id, kind: asset.kind, state: 'ready', source});
       place(owner, asset);
       changed(owner, value);
       if (describe) void look(owner, value, asset);
       return api.facts(owner, asset.id);
+    },
+    /**
+     * A thing put up under a short-lived address (a caller's upload, before it is stored) is given its lasting one.
+     * Quietly: the picture is the same, only where it can be fetched from changes.
+     */
+    relink(owner, id, url) {
+      const value = owners.get(heirOf(owner)), link = https(url), asset = value?.assets.find(item => item.id === id);
+      if (!asset || !link) return false;
+      asset.url = link; changed(heirOf(owner), value, {quiet: true});
+      return true;
     },
     /** Tap on the service audit stream: what V's backend made comes back as links in its result. */
     observe(event) {

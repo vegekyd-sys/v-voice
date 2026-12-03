@@ -69,8 +69,9 @@ if (document.querySelector) mountCallUi(document, view, {
       if (!active?.voiceSessionId || !file || active.referenceUpload) return false;
       setStatus('正在添加图片');
       const upload = (async () => {
-        // The desktop shutter already returns a bounded JPEG. System pickers return a File.
-        const photo = (question || active.directVision) && file instanceof File ? await photoJpeg(file) : file;
+        // The desktop shutter already returns a bounded JPEG. System pickers return a File: always made a bounded
+        // JPEG here (a phone's original was several MB over the call's uplink before anything could look at it).
+        const photo = file instanceof File ? await photoJpeg(file) : file;
         if (photo.size > 8 * 1024 * 1024) throw Error('请选择小于 8 MB 的图片');
         if (call !== active) return false;
         const url = new URL(apiUrl('reference-image'), document.baseURI);
