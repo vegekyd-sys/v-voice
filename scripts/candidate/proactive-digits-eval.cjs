@@ -24,7 +24,7 @@ const NUMERALS = '零一二三四五六七八九';
   if (fs.existsSync(jar)) await ctx.addCookies(JSON.parse(fs.readFileSync(jar)).cookies);
   const page = await ctx.newPage(); page.setDefaultTimeout(15000);
   const started = Date.now(); let opened = false;
-  const events = [], replies = []; let speaking = null, scene = null, sceneAt = 0, ended = false;
+  const events = [], replies = [], bursts = []; let lastAudio = 0, scene = null, sceneAt = 0, ended = false;
   const print = (type, fields = {}) => { const line = {ms: Date.now() - started, type, ...fields}; events.push(line); console.log(JSON.stringify(line)); };
   const scenes = Object.fromEntries(['empty', ...DIGITS.map(d => 'digit' + d)].map(n => [n, fs.readFileSync(path.join(dir, n + '.jpg')).toString('base64')]));
   await page.addInitScript(({scenes}) => {
@@ -65,14 +65,14 @@ const NUMERALS = '零一二三四五六七八九';
     try { if ((await r.json()).direct === true) frames.taken++; else frames.refused++; } catch { frames.refused++; } });
   page.on('websocket', ws => ws.on('framereceived', v => { try {
     const e = JSON.parse(v.payload);
-    // V's first audio since its last line, and the scene then (the page gets no end of audio from every model).
-    if (e.type === 'audio' && !speaking) { speaking = {at: Date.now(), scene, sceneAt}; print('v.audio', {scene, afterSceneMs: sceneAt ? Date.now() - sceneAt : null}); }
+    // V's voice in bursts (a new one after 400 ms without audio). A line's text can come before or after its audio,
+    // so a line is put to the scene showing when it came, and timed from that scene to the first burst in it.
+    if (e.type === 'audio') { const now = Date.now(); if (now - lastAudio > 400) { bursts.push(now); print('v.audio', {scene, afterSceneMs: sceneAt ? now - sceneAt : null}); } lastAudio = now; }
     if (e.type === 'transcript' && e.final) {
       print('transcript', {role: e.role, text: e.text});
       if (e.role === 'assistant') {
-        const heard = speaking ?? {at: Date.now(), scene, sceneAt};
-        replies.push({text: e.text, scene: heard.scene, firstAudioAfterSceneMs: heard.sceneAt ? heard.at - heard.sceneAt : null, at: Date.now()});
-        speaking = null;
+        const now = Date.now(), first = bursts.find(at => at >= sceneAt && at <= now + 1000) ?? now;
+        replies.push({text: e.text, scene, firstAudioAfterSceneMs: sceneAt ? Math.min(first, now) - sceneAt : null, at: now});
       }
     }
     if (['ready', 'error', 'call.ended'].includes(e.type)) { print(e.type, {message: e.message}); if (e.type === 'call.ended') ended = true; }
@@ -91,7 +91,7 @@ const NUMERALS = '零一二三四五六七八九';
     await page.locator('#start').click(); opened = true;
     await page.waitForFunction(() => !!document.querySelector('#stop:not([hidden])'), null, {timeout: 30000});
     // The greeting.
-    for (let i = 0; i < 60 && !(replies.length && !speaking); i++) await page.waitForTimeout(250);
+    for (let i = 0; i < 60 && !(replies.length && Date.now() - lastAudio > 1000); i++) await page.waitForTimeout(250);
     await page.waitForTimeout(800);
     await page.getByRole('button', {name: '分享相机', exact: true}).click();
     await page.waitForFunction(() => document.querySelector('.photo-camera[data-sharing=true]'), null, {timeout: 20000});
@@ -113,7 +113,7 @@ const NUMERALS = '零一二三四五六七八九';
     print('rule.end');
     const ruleEnd = Date.now();
     // V answers the rule; then the cards.
-    for (let i = 0; i < 40 && !(replies.some(r => r.at > ruleEnd) && !speaking); i++) await page.waitForTimeout(250);
+    for (let i = 0; i < 40 && !(replies.some(r => r.at > ruleEnd) && Date.now() - lastAudio > 1000); i++) await page.waitForTimeout(250);
     await page.waitForTimeout(1500);
     for (const d of DIGITS) {
       await show('digit' + d);
