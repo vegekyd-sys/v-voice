@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03 — SeedRealtime stops when asked and the App shares the web's media path (`voice-seedrealtime-interrupt.20261203.1`)
+
+- SeedRealtime now takes part in SeedDuplex's yield and floor judge: when the caller starts talking V ducks first, and stops only when the words are meant for V, so a bystander no longer cuts a lesson short (#317).
+- Lesson audio reaches the phone at the pace it plays (at most 1.5 s ahead) instead of as one ~2 MB burst over the cross-border link, so 「停」 takes effect at once; it had arrived up to 10.6 s late. A stopped lesson resumes on 「继续」, and a backlog of the caller's audio is caught up instead of replayed late.
+- The web page's microphone goes up as Opus with an uplink-lag guard (#303), and App builds that send `nativeMediaVersion=1` (build 55 onward) use the same Opus path and report uplink backlog and playback; older App builds keep PCM unchanged (#316).
+- Vision, redial and the iPhone echo stage are chosen from one trait list shared by the service and the page instead of by model name, so a new model gets them by declaring traits.
+
 ## 2026-12-02 — SeedRealtime on every Feishu group and DM phone (`voice-seedrealtime-feishu.20261202.1`)
 
 - SeedRealtime 1.0 and its live camera were offered only on the owner's fixed entry (`visionAllowed`: `personal-tianyi`); a Feishu group or DM phone, even dialled by the owner, had no SeedRealtime. They are now offered to every caller Gateway admitted on a Feishu group or DM phone (`feishu-current`) (#314).

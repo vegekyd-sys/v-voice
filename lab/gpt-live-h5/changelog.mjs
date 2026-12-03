@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-seedrealtime-interrupt.20261203.1',date:'2026-12-03',
+    title:'豆包 SeedRealtime 讲解时喊停马上停，旁边有人说话不再打断',
+    items:[
+      '讲解中途说「停」，V 马上停下；以前讲解的声音一口气推到手机里，最晚要过十几秒才停。停下后说「继续」可以接着讲。',
+      '你一开口 V 先把声音放低，听清是在跟它说话才停；旁边有人聊天不会把讲解打断。',
+      '网页和新版 App 的麦克风改用更省流量的方式上传，网络不好时不再越聊越慢。旧版 App 照常可用。',
+    ],
+  },
+  {
     version:'voice-seedrealtime-feishu.20261202.1',date:'2026-12-02',
     title:'飞书群和私聊的电话也能选豆包 SeedRealtime 1.0',
     items:[
