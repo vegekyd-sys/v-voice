@@ -531,12 +531,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(speech&&(!typedSpeech||typeof s.bridge.sendTypedSpeech!=='function'))return {ok:false,error:'这个模型现在收不到打字，请直接说。'};
     s.latestUserTurn=Object.freeze({text,receivedAt:new Date().toISOString()});
     s.callerTyped(text);
+    // (Said aloud while the bridge readies the model's turn for it. The voice is made while a picture sent with the
+    // question is still being looked at, not after: the two were a second or two each, one after the other.)
+    const started=Date.now(),said=speech?spokenPart(text):null;let synthMs=null;
+    const audio=speech?typedSpeech(said.text,{speaker:callerSpeaker(SEEDUPLEX_VOICES[s.voice])}).then(pcm=>{synthMs=Date.now()-started;return pcm;}):null;
+    audio?.catch(()=>{});// (Its failure is the bridge's to report, once it waits for it.)
     if(shelfFor(s)){await assets.settled?.(s.id,typedLookWaitMs);if(!current(s))throw Error('语音会话已结束');s.flushScreen?.();}
     if(!speech){s.bridge.sendUserMessage(text);return {ok:true,forwardedToVoice:true,queued:false};}
-    // (Said aloud while the bridge readies the model's turn for it.)
-    const started=Date.now(),said=spokenPart(text);let synthMs=null;
-    const audio=typedSpeech(said.text,{speaker:callerSpeaker(SEEDUPLEX_VOICES[s.voice])}).then(pcm=>{synthMs=Date.now()-started;return pcm;});
-    audio.catch(()=>{});// (Its failure is the bridge's to report, once it waits for it.)
     let sent;
     try{sent=await s.bridge.sendTypedSpeech(text,audio)===true;}
     catch(error){audit({type:'typed.speech-failed',voiceSessionId:s.id,error:String(error?.message??error).slice(0,120)});return {ok:false,error:'这句话没有送到 V，请再发一次，或者直接说。'};}

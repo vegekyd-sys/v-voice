@@ -183,7 +183,8 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
   async function addPhoto(file, ask = false) {
     if (!file || pendingPhoto.current || !input.current) return;
     const field = input.current, draft = open ? field.value : '';
-    const defaultQuestion = directVision ? '请看我刚拍的这张照片，告诉我画面里有什么。' : '这是什么？';
+    // (Not "这是什么？": a model without the camera took that as a request for a lesson, seconds more before it answered.)
+    const defaultQuestion = directVision ? '请看我刚拍的这张照片，告诉我画面里有什么。' : '你看看我拍的这张照片。';
     const upload = actions.uploadReference(file, ask ? draft.trim() || defaultQuestion : undefined);
     pendingPhoto.current = {upload, ask};
     setAdding(ask ? 'camera' : 'gallery');
@@ -260,7 +261,7 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
-      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} watcher={liveCamera ? null : state.directVision ? state.models.find(m => m.directVision && m.available)?.label ?? null : null} />,cameraHost.current)}
+      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );

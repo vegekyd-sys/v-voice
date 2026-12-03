@@ -3408,3 +3408,19 @@ test('a lesson asked about what the camera shows is written with the camera pict
   assert.equal(lent.length,0,'the writer is shown the picture itself: nothing is lent');
   assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='lesson'));
 });
+
+test('the voice for a question about a picture is made while the picture is still being looked at',async t=>{
+  let settle,saidAt=0,settledAt=0;
+  const looking=new Promise(resolve=>{settle=resolve;});
+  const assets={available:true,audience:'all',watch:()=>()=>{},context:()=>'',digest:()=>[],settled:async()=>{await looking;settledAt=Date.now();}};
+  const f=await fixture(undefined,'seeduplex',{assets,typedSpeech:async()=>{saidAt=Date.now();return Buffer.alloc(1280,1);}});
+  t.after(()=>f.service.dispose());
+  const giving=f.service.steer(f.reservation.voiceSessionId,{mode:'steer',text:'你看看我拍的这张照片。'});
+  for(let i=0;i<100&&!saidAt;i++)await delay(2);
+  assert(saidAt,'the voice is being made before the picture has been looked at');
+  await delay(30);settle();
+  for(let i=0;i<100&&!f.upstream.sent.some(e=>e.type==='input_audio_buffer.commit');i++)await delay(2);
+  f.event({type:'input_audio_buffer.committed'});f.event({type:'response.done'});
+  assert.deepEqual(await giving,{ok:true,forwardedToVoice:true,queued:false});
+  assert(settledAt>=saidAt+25,'and the model is given it only once the picture has been looked at');
+});

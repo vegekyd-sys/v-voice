@@ -140,6 +140,27 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     lentPictures.set(token, {bytes, type, until});
     return {url: `${publicOrigin}${basePath}/board-shared/${token}.jpg`, until, revoke: () => lentPictures.delete(token)};
   });
+  // A picture the caller sends goes up on the board at once: under a private address held here (like a
+  // lent photograph) where the service is hosted, looked at from its bytes, while it is stored for good;
+  // then the board is given the stored address. Nothing the caller waits for waits on the store (12/03:
+  // a photo took 11 s and more to be answered on SeedDuplex, the store and a fetch back included).
+  const UPLOAD_KINDS = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'};
+  const putUpUpload = async (owner, bytes, type, {describe = true} = {}) => {
+    const name = '我上传的参考图';
+    if (!hosted) return boardAssets.add(owner, {url: await director.uploadReference(bytes, type), name, source: 'upload', describe, bytes, type});
+    for (const [key, lent] of lentPictures) if (lent.until < Date.now()) lentPictures.delete(key);
+    while (lentPictures.size >= 40) lentPictures.delete(lentPictures.keys().next().value);
+    const token = randomBytes(16).toString('hex');
+    lentPictures.set(token, {bytes, type, until: Date.now() + LEND_MS});
+    const item = boardAssets.add(owner, {url: `${publicOrigin}${basePath}/board-shared/${token}.${UPLOAD_KINDS[type] ?? 'jpg'}`, name, source: 'upload', describe, bytes, type});
+    if (!item) return null;
+    const started = Date.now();
+    void Promise.resolve().then(() => director.uploadReference(bytes, type)).then(link => {
+      boardAssets.relink?.(owner, item.id, link);
+      board?.log?.({type: 'board.upload-stored', voiceSessionId: owner, asset: item.id, ok: true, ms: Date.now() - started});
+    }).catch(() => board?.log?.({type: 'board.upload-stored', voiceSessionId: owner, asset: item.id, ok: false, ms: Date.now() - started}));
+    return item;
+  };
   if (boardAssets && !hosted && director?.uploadReference) boardAssets.share = async query => {
     const picture = await heldPicture(query);
     return picture?.bytes ? {url:await director.uploadReference(picture.bytes,picture.type),until:Date.now()+LEND_MS} : null;
@@ -1075,20 +1096,20 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           // Only explicit chat attachments go on the asset shelf for later edits.
           // Their pixels already belong to the live model; skip the image describer.
           try {
-            const link = await director.uploadReference(bytes,type);
-            if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
             const owner = active.reservation.voiceSessionId;
-            const item = boardAssets.add(owner,{url:link,name:'我上传的参考图',source:'upload',describe:false});
+            const item = await putUpUpload(owner,bytes,type,{describe:false});
+            if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
+            if (!item) throw Error('not added');
             boardAssets.pick(owner,item.id);
             return json(res,200,{id:item.id,direct:true,referenceSaved:true});
           } catch {
             return json(res,200,{id:'camera-frame',direct:true,referenceSaved:false});
           }
         }
-        const link = await director.uploadReference(bytes,type);
-        if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         const owner=active.reservation.voiceSessionId;
-        const item=boardAssets.add(owner,{url:link,name:'我上传的参考图',source:'upload'});
+        const item=await putUpUpload(owner,bytes,type);
+        if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
+        if (!item) return json(res,502,{error:'添加图片失败'});
         boardAssets.pick(owner,item.id);
         return json(res,200,{id:item.id});
       }
