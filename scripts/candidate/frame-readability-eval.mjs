@@ -1,10 +1,12 @@
 // Can the call's models read what the camera shows, at each frame size? (docs/candidates/frame-detail-20261203.md)
 // Material: scripts/candidate/frame-readability-material.py (made up: random codes and invented phrases on a card).
 // Run on V as root, with the running voice service's keys read from its environment (never printed):
-//   KEY_FROM_PID=<pid> node frame-readability-eval.mjs <material dir> seed|agent [variant,...]
+//   KEY_FROM_PID=<pid> node frame-readability-eval.mjs <material dir> seed|agent|deepseek [variant,...]
 // seed  — SeedRealtime itself, as a call sends it: the frame at 2 fps, then the caller's question as speech.
 // agent — the backend Agent's image model (Gateway agents.defaults.imageModel, xai/grok-4.6): the lent frame and
 //         the question as text, which is how a delegated task sees the camera.
+// deepseek — the board's model, which also writes the lessons and is handed the camera picture there (board-director.mjs
+//         boardCompletionFromEnv: VOICE_BOARD_API_KEY, deepseek-flash, thinking off), with the same picture and question.
 // Prints one JSON line per image and a summary per variant. Audio is counted, not saved.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,6 +44,19 @@ function phraseScore(reply, phrase) {
   return Math.round(best * 100) / 100;
 }
 const score = (c, reply) => ({codeRead: digits(reply).includes(c.code), phrase: phraseScore(reply, c.phrase), phraseRead: phraseScore(reply, c.phrase) === 1});
+
+async function askDeepSeek(c) {
+  const image = fs.readFileSync(path.join(dir, c.file)).toString('base64');
+  const response = await fetch(env.VOICE_BOARD_ENDPOINT ?? 'https://api.deepseek.com/chat/completions', {method: 'POST',
+    headers: {authorization: `Bearer ${env.VOICE_BOARD_API_KEY ?? env.DEEPSEEK_API_KEY}`, 'content-type': 'application/json'},
+    body: JSON.stringify({model: env.VOICE_BOARD_MODEL ?? 'deepseek-flash', thinking: {type: 'disabled'}, temperature: 0, messages: [{role: 'user', content: [
+      {type: 'image_url', image_url: {url: `data:image/jpeg;base64,${image}`}},
+      {type: 'text', text: `用户镜头的当前画面（通话中截取的最新一帧）。用户说：${QUESTION}`}]}]}),
+    signal: AbortSignal.timeout(60_000)});
+  const body = await response.json();
+  if (!response.ok) throw Error(`${response.status} ${JSON.stringify(body).slice(0, 200)}`);
+  return body.choices?.[0]?.message?.content ?? '';
+}
 
 async function askAgent(c) {
   const image = fs.readFileSync(path.join(dir, c.file)).toString('base64');
@@ -95,7 +110,7 @@ await Promise.all(Array.from({length: CONCURRENCY}, async () => {
     const started = Date.now();
     let reply = '', error = null;
     for (let attempt = 0; attempt < 2 && !reply; attempt++) {
-      try { reply = await (target === 'agent' ? askAgent(c) : askSeed(c)); error = null; } catch (e) { error = e.message; }
+      try { reply = await (target === 'agent' ? askAgent(c) : target === 'deepseek' ? askDeepSeek(c) : askSeed(c)); error = null; } catch (e) { error = e.message; }
     }
     const row = {target, file: c.file, variant: c.variant, share: c.share, textPx: c.textPx, bytes: c.bytes, ms: Date.now() - started, ...score(c, reply), reply: reply.slice(0, 160), error};
     results.push(row);
