@@ -492,7 +492,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   const judgeFloor=(s,heard,turnId,{partial=false,responseId}={})=>{
     const managed=judgedPlayback(s);
-    if(!s.floor&&managed&&stillPlaying(s)&&(!responseId||stillPlaying(s).responseId===responseId))floorSpeech(s,true);
+    const position=!s.floor&&managed?stillPlaying(s):null;
+    if(position&&(!responseId||position.responseId===responseId))floorSpeech(s,true);
     const floor=s.floor;
     if(!floor||floor.state==='dropped'||responseId&&responseId!==floor.responseId)return;
     if(!managed&&floor.state!=='heard')return;
@@ -508,12 +509,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const {said,ahead}=splitSpoken(s.playbackText.text,floor.position.playedMs,floor.position.totalMs);
     const asked=s.floorAsked?.responseId===floor.responseId?s.floorAsked:(s.floorAsked={responseId:floor.responseId,request:s.latestUserTurn?.text??'',passed:[]});
     const recent=[asked.request,...asked.passed].filter(Boolean).slice(-4).map(text=>({role:'user',text}));
-    let timer;const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
-    void Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late]).then(verdict=>{
-      clearTimeout(timer);
+    let decision=!partial&&floor.partial===heard?floor.partialDecision:null;
+    if(!decision){
+      let timer;
+      const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
+      decision=Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late])
+        .finally(()=>clearTimeout(timer));
+    }
+    if(partial)floor.partialDecision=decision;
+    void decision.then(verdict=>{
       const stale=!current(s)||s.floor!==floor||floor.state==='dropped';
       if(partial){
-        if(!stale&&verdict?.toV===true&&(verdict.probability??1)>=.9){
+        if(!stale&&!floor.final&&verdict?.toV===true&&(verdict.probability??1)>=.9){
           audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,toV:true,ms:verdict.ms,outcome:'cut',partial:true});
           cutFloor(s);
         }
