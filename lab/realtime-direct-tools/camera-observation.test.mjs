@@ -16,7 +16,7 @@ test('observation waits for stability, limits inference, ignores the same scene 
   let time=0,timer=null,looks=0;
   const spoken=[];
   const watcher=createCameraWatcher({now:()=>time,schedule:(run,ms)=>{timer={run,at:time+ms};return timer;},cancel:id=>{if(id===timer)timer=null;},
-    observer:{look:async()=>({value:{report:true,key:String(++looks),say:'synthetic observation'},receipt:{}}),intent:async()=>({value:{action:'stop'},receipt:{}})},
+    observer:{look:async()=>({value:{report:true,key:String(++looks),say:'synthetic observation'},receipt:{}}),intent:async()=>({value:{action:'stop',stopQuote:'check another topic'},receipt:{}})},
     speak:text=>spoken.push(text),canSpeak:()=>true,audit:()=>{}});
   watcher.frame(picture(1),{sequence:1});
   assert.equal(timer,null);
@@ -40,6 +40,16 @@ test('a new task requires the judgement to cite the actual caller instructions',
   assert.equal(watcher.active,false);
   await watcher.utterance('Whenever the blue block moves, tell me its new position.',()=>picture(28));
   assert.equal(watcher.active,true);
+});
+test('an ungrounded stop cannot discard an active observation between transcript fragments',async()=>{
+  let value={action:'stop',stopQuote:'a different subject'};
+  const watcher=createCameraWatcher({observer:{intent:async()=>({value,receipt:{}})},audit:()=>{}});
+  watcher.arm('Report a change in the blue block','en',picture(28));
+  await watcher.utterance('When the position changes, only that new part.');
+  assert.equal(watcher.active,true);
+  value={action:'stop',stopQuote:'let’s plan the picnic'};
+  await watcher.utterance('Okay, let’s plan the picnic.');
+  assert.equal(watcher.active,false);
 });
 test('the tool’s mirrored JPEG swaps sides without modifying the camera JPEG',()=>{
   const original=picture(1),decoded=jpeg.decode(original),flipped=jpeg.decode(mirrorCameraJpeg(original));
