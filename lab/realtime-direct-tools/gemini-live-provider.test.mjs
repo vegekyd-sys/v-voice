@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
 import {GeminiLiveBridge,GEMINI_LIVE_MODEL} from './gemini-live-provider.mjs';
+import {createNativeRuntime} from './native-runtime.mjs';
 
 class Socket extends EventEmitter {
   readyState = 1;
@@ -82,9 +83,13 @@ test('Gemini maps VAD, incremental captions, interruption and PCM to relay event
   bridge.close();
 });
 
-test('Gemini requests Simplified Chinese and normalizes mixed-script reply captions across chunks',async () => {
+test('Gemini sends two simplified fragments without duplicating the App caption',async () => {
   const captions = [];
-  const {bridge,ws} = await fixture({instructions:'合成通话',onTranscript:(role,text,final)=>captions.push({role,text,final})});
+  const runtime = createNativeRuntime({voiceSessionId:'synthetic-call'});
+  const {bridge,ws} = await fixture({instructions:'合成通话',onTranscript:(role,text,final)=>{
+    const {effects} = runtime.project({type:'transcript',role,text,final});
+    captions.push(effects.find(e=>e.op==='conversation.row').row.text);
+  }});
   const {setup} = ws.sent[0];
   assert.equal(setup.generationConfig.speechConfig.languageCode,'zh-Hans');
   assert.deepEqual(setup.outputAudioTranscription.languageCodes,['zh-Hans']);
@@ -92,12 +97,19 @@ test('Gemini requests Simplified Chinese and normalizes mixed-script reply capti
   ws.receive({serverContent:{outputTranscription:{text:'正好湊成滿滿的一'}}});
   ws.receive({serverContent:{outputTranscription:{text:'雙手。刚才湊满。'}}});
   ws.receive({serverContent:{turnComplete:true}});
-  assert.deepEqual(captions,[
-    {role:'assistant',text:'正好凑成满满的一',final:false},
-    {role:'assistant',text:'正好凑成满满的一双手。刚才凑满。',final:false},
-    {role:'assistant',text:'正好凑成满满的一双手。刚才凑满。',final:true},
-  ]);
-  assert.equal(bridge.lastWords().assistant,captions.at(-1).text);
+  assert.deepEqual(captions,['正好凑成满满的一','正好凑成满满的一双手。刚才凑满。','正好凑成满满的一双手。刚才凑满。']);
+  assert.equal(bridge.lastWords().assistant,captions.at(-1));
+  bridge.close();
+});
+
+test('Gemini forwards PCM before converting captions from the same event',async () => {
+  const order = [];
+  const {bridge,ws} = await fixture({onAudio:()=>order.push('audio'),onTranscript:()=>order.push('caption')});
+  const simplify = bridge.simplifyCaption;
+  bridge.simplifyCaption = text => { order.push('convert'); return simplify(text); };
+  const part = {inlineData:{mimeType:'audio/pcm;rate=24000',data:'AQI='}};
+  ws.receive({serverContent:{modelTurn:{parts:[part]},outputTranscription:{text:'等於五。'}}});
+  assert.deepEqual(order,['audio','convert','caption']);
   bridge.close();
 });
 

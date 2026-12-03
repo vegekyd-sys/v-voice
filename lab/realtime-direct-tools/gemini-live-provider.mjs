@@ -221,7 +221,7 @@ export class GeminiLiveBridge {
     // A turn can finish generating while its PCM is still playing. If Google
     // answers the caller's new turn, retire only that old audio still on the phone.
     if (this.clientPlaying) this.clearResponse('response-replaced');
-    const response = {id:randomUUID(),text:'',caption:'',notice:this.nextNotice};
+    const response = {id:randomUUID(),text:'',notice:this.nextNotice};
     this.nextNotice = null;
     this.response = response;
     this.audioResponseId = response.id;
@@ -302,13 +302,12 @@ export class GeminiLiveBridge {
       const response = this.beginResponse();
       const metadata = {responseId:response.id};
       if (response.id !== this.clearedResponseId) {
+        for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
         if (output) {
           response.text += output;
-          // Convert the accumulated output so phrases split across WebSocket parts use the same dictionary.
-          response.caption = this.simplifyCaption(response.text);
-          this.request.onTranscript?.('assistant',response.caption,false,response.notice?.source,metadata);
+          // Relay clients append partials. Only the completed utterance is a full snapshot.
+          this.request.onTranscript?.('assistant',this.simplifyCaption(output),false,response.notice?.source,metadata);
         }
-        for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
       }
     }
     if (content.turnComplete) {
@@ -316,9 +315,11 @@ export class GeminiLiveBridge {
       this.response = null;
       if (response) {
         const cancelled = this.interrupted || response.id === this.clearedResponseId;
-        if (!cancelled && response.caption) {
-          this.assistant = response.caption.slice(-800);
-          this.request.onTranscript?.('assistant',response.caption,true,response.notice?.source,{responseId:response.id});
+        if (!cancelled && response.text) {
+          // Revisit the full phrase at completion so the dictionary can see across fragment boundaries.
+          const caption = this.simplifyCaption(response.text);
+          this.assistant = caption.slice(-800);
+          this.request.onTranscript?.('assistant',caption,true,response.notice?.source,{responseId:response.id});
         }
         this.request.onResponseDone?.({responseId:response.id,status:cancelled ? 'cancelled' : 'completed'});
       }
@@ -338,7 +339,8 @@ export class GeminiLiveBridge {
   }
 
   lastWords() {
-    return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:this.response?.caption.slice(-800) || this.assistant || this.resume?.assistant};
+    const partial = this.response?.text ? this.simplifyCaption(this.response.text).slice(-800) : '';
+    return {voice:this.voice,handle:this.handle ?? this.resume?.handle,assistant:partial || this.assistant || this.resume?.assistant};
   }
 
   close() {
