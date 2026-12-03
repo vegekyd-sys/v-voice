@@ -55,6 +55,9 @@ assert len(island['images'])==52, 'All reviewed island reactions must ship'
 assets=json.loads(subprocess.check_output(['assetutil','--info',str(extension/'Assets.car')],text=True))
 names={item.get('Name') for item in assets}
 assert {p['asset'] for p in gallery}<=names, 'Island assets missing from compiled extension catalog'
+# WidgetKit drops the whole timeline when an archived image has more pixels than the widget allows; on 12/03 the 1024 px header icon left every row on 待更新.
+icon=[item.get('PixelWidth',0) for item in assets if item.get('Name')=='VAppIcon']
+assert icon and max(icon)<=120, 'Widget header icon must be a small rendition, not the 1024 px app icon: '+str(icon)
 
 metadata=json.loads((a.app/'Metadata.appintents/extract.actionsdata').read_text())
 actions=metadata['actions'];assert {'TalkToVIntent','MuteVIntent','EndVIntent','OpenVIntent','IslandLayoutIntent','IslandMuteIntent','IslandEndIntent'}<=actions.keys()
