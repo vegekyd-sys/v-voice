@@ -132,7 +132,7 @@ export class GeminiLiveBridge {
   }
 
   sendAudio(pcm) {
-    if (!this.ready || this.socket.bufferedAmount >= MIC_QUEUE_BYTES) return;
+    if (!this.ready || !this.socket || this.socket.bufferedAmount >= MIC_QUEUE_BYTES) return;
     this.send({realtimeInput:{audio:blob(`audio/pcm;rate=${this.inputRate}`,pcm)}});
   }
 
@@ -214,6 +214,9 @@ export class GeminiLiveBridge {
 
   beginResponse() {
     if (this.response) return this.response;
+    // A turn can finish generating while its PCM is still playing. If Google
+    // answers the caller's new turn, retire only that old audio still on the phone.
+    if (this.clientPlaying) this.clearResponse('response-replaced');
     const response = {id:randomUUID(),text:'',notice:this.nextNotice};
     this.nextNotice = null;
     this.response = response;
@@ -228,6 +231,8 @@ export class GeminiLiveBridge {
     this.clearedResponseId = id;
     this.request.onClearAudio?.(reason,{retiredResponseId:id});
   }
+
+  playbackState(speaking) { this.clientPlaying = speaking === true; }
 
   handleBargeIn({confirmed = false} = {}) {
     if (!confirmed) return;

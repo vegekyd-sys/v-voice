@@ -233,6 +233,7 @@ export const VOICE_UPDATES = [
     title:'电话可以试用 Gemini 4 Live',
     items:[
       '在已开放的电话入口，可以从模型菜单选择 Gemini 4 Live，再从设置选择音色。',
+      'iPhone App 在新版的「设置」里也能选音色。',
       '支持边看相机边聊，也可以发照片问 V。V 可以调用现有的查询、作图和后台办事工具。',
     ],
   },
