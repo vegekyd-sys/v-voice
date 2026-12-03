@@ -45,7 +45,15 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
 1. 在 `capabilities.mjs` 的 `MODEL_TRAITS` 给它写 `directVision:true`，`DIRECT_MODELS` 照常登记，并写好 bridge 的 `sendImage`。
 2. 不用改别处。镜头入口、画面保存、工具说明、出借和清理都只看 `directVision`。bridge 暂时没有 `sendImage` 也不会出错：画面照常保存给工具，只是模型自己看不到。
 
-没有 `directVision` 的模型（例如 SeedDuplex）不看实时画面。拍摄按钮因此是「拍一张给 V 看」：用快门图标，取景框里写明 V 看不到取景画面；入口里有能实时看的模型时，会提示换成它。拍下的照片走原有的看图流程，先描述再交给模型。App 和手机浏览器的取景方式保持不变。
+没有 `directVision` 的模型（例如 SeedDuplex）不看实时画面。拍摄按钮因此是「拍一张给 V 看」，用快门图标，取景框里用正向引导：「给 V 拍张照，让 V 看看你在看什么」。拍下的照片走原有的看图流程，先描述再交给模型。
+
+取景框固定为 3:4，在剩余空间里取能放下的最大尺寸。拍照和实时帧都截取取景框里显示的那一块，所以看到什么就发什么。
+
+传图（拍照按钮和键盘里选图）：
+- 手机上先压成有限尺寸的 JPEG。
+- 服务端立刻把照片放上画板，地址是服务内存里的私有地址，同时用照片的原始数据看图。
+- 转存图库在后台进行，存好后换成图库地址。
+- 打字提问的语音（Duplex 只听语音）和看图同时准备。
 
 以上适用于自己调用函数工具的模型（`tools:'function'`）。委派型模型（`tools:'delegation'`，例如 GPT Live）由 `gpt-live-router.mjs` 选工具，目前还不会传 `camera` 或 `use_camera_frame`。到时要在路由说明里补一条，不需要改别处。
 
