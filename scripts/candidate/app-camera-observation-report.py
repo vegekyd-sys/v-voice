@@ -22,7 +22,7 @@ def numeral(text):
 runs = {}
 for path in sorted(out.glob('*.json')):
     data = json.loads(path.read_text())
-    if not (data.get('camera') and any(e['type']=='gesture' for e in data['log'])):
+    if not isinstance(data,dict) or not (data.get('camera') and any(e['type']=='gesture' for e in data['log'])):
         continue
     runs[data['camera']['reservation']] = (path,data)
 
