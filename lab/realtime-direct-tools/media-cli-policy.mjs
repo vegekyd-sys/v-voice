@@ -47,6 +47,9 @@ export const CREATE_VISUAL_TOOL = Object.freeze({
 });
 // For a model that must get its call out within about a second (capabilities.mjs, shortToolCalls). The video's
 // script is written out again by the service's director (media-script.mjs); a picture is made from these words.
+// Every model that has create_visual makes and changes pictures with it: a command written by hand into exec was
+// refused before it was submitted three times in a row on SeedDuplex (12/03: --prompt, then a missing prompt), and the
+// request went to the backend for a minute and a half; SeedRealtime, told this, made the same request at once.
 export const SHORT_CALL_EXEC_ROUTE = '做图、改图、用画面上的图或 V 的形象做视频，一律用 create_visual（要用的图写进 images），不要用 exec 写 makaron 命令。';
 // Which pictures to name is told where Seed reads it, in the tool; the board puts in the one pointed at when Seed
 // names none or only V (synthetic calls of 12/02: from the tool alone "第二张做视频" was made of V 3 of 3 times,

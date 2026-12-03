@@ -661,3 +661,17 @@ test('the first time the page says a made picture is on screen, how long it took
   shelf.seen('call', [id], {[id]: 1});
   assert.deepEqual(events.filter(event => event.type === 'board.asset-shown'), [{type: 'board.asset-shown', voiceSessionId: 'call', asset: id, kind: 'image', shownMs: 3200}]);
 });
+
+test('a caller\'s upload is looked at from its bytes, then given its stored address quietly', async () => {
+  const seen = [];
+  const shelf = createAssetShelf({see: async args => { seen.push(args); return {name: '窗边', see: '落地窗外有树', parts: []}; }, lookWaitMs: 50});
+  const bytes = Buffer.from([255, 216, 255, 217]);
+  const item = shelf.add('call', {url: 'https://voice.example/voice/board-shared/' + 'a'.repeat(32) + '.jpg', name: '我上传的参考图', source: 'upload', bytes, type: 'image/jpeg'});
+  for (let i = 0; i < 50 && !seen.length; i++) await new Promise(r => setTimeout(r, 2));
+  assert.deepEqual(seen[0].bytes, bytes); assert.equal(seen[0].type, 'image/jpeg'); assert.equal(seen[0].uploaded, true);
+  let told = 0; shelf.watch('call', () => told++);
+  assert.equal(shelf.relink('call', item.id, 'https://cdn.example.test/stored.jpg'), true);
+  assert.equal(told, 0, 'the picture is the same: nothing to tell the voice model');
+  assert.match(shelf.backendContext?.('call') ?? '', /cdn\.example\.test\/stored\.jpg|^$/u);
+  assert.equal(shelf.relink('call', 'a9', 'https://cdn.example.test/x.jpg'), false);
+});

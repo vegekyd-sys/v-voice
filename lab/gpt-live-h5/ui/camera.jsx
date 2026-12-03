@@ -138,7 +138,11 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     tick();
     return () => { stopped = true; cancelAnimationFrame(frameId); };
   }, [ready,owner,nativePreview,lens]);
-  const frame = () => nativePreview ? latest.current : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight);
+  // What is taken, as a photo or a live frame, is what the viewfinder shows: the middle of the camera's
+  // picture in the viewfinder's own shape (it fills the frame, object-fit: cover).
+  const shape = () => { const box = section.current?.getBoundingClientRect(); return box?.width && box?.height ? box.width / box.height : 0; };
+  const cropped = async blob => { const bitmap = await createImageBitmap(blob); try { return await frameJpeg(bitmap,bitmap.width,bitmap.height,{aspect:shape()}); } finally { bitmap.close?.(); } };
+  const frame = () => nativePreview ? latest.current && cropped(latest.current) : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight,{aspect:shape()});
   // What is shared with the model is a small frame (liveFrameJpeg), paced by how the uplink copes
   // (nextLiveFrameDelay); the shutter still takes a full photo.
   // On the App the picture shared is taken from the camera at that moment: the preview copy refreshes once
@@ -151,9 +155,9 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     return latest.current;
   };
   const liveFrame = async () => {
-    if (!nativePreview) return liveFrameJpeg(video.current);
+    if (!nativePreview) return liveFrameJpeg(video.current,{aspect:shape()});
     const source = await freshNative();
-    return source && liveFrameJpeg(source);
+    return source && liveFrameJpeg(source,{aspect:shape()});
   };
   useEffect(() => {
     if (!onFrame || !ready) return;
@@ -206,7 +210,9 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     </div>
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
-      <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍照并提问" title="拍照并提问"><span/></button>
+      {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}
+      <p className="camera-hint">给 V 拍张照，让 V 看看你在看什么</p>
+      <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍一张发给 V" title="拍一张发给 V"><span/></button>
     </div>}
   </section>;
 }

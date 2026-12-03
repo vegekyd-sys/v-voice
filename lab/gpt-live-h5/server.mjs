@@ -3,6 +3,7 @@ import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
 import {modelTraits,RELAY_MODELS} from '../realtime-direct-tools/capabilities.mjs';
+import {LIVE_FRAME_LEND_MS} from '../realtime-direct-tools/live-frame.mjs';
 import {voiceAccessContext} from '../../lib/access-context.mjs';
 import {bindingEntryKind} from '../../lib/voice-calls.mjs';
 import {createPublicVoiceGateway} from '../../lib/public-voice-gateway.mjs';
@@ -76,7 +77,7 @@ export const callAttemptLimit = binding => binding.permissionProfile === 'uniden
 export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '' }) {
   let agentControl = null;
   if (!['native','speaker'].includes(phoneInputPolicy)) throw new Error('Invalid phone input policy');
-  if (!["gpt-live","seeduplex","grok","gpt-live-11"].includes(defaultModel)) throw new Error("Invalid default voice model");
+  if (!["gpt-live","seeduplex","seedrealtime","grok","gpt-live-11"].includes(defaultModel)) throw new Error("Invalid default voice model");
   if (typeof enableGptLive11 !== 'boolean') throw new Error('Invalid GPT Live 1.1 visibility setting');
   if (typeof enableGptLiveOne !== 'boolean') throw new Error('Invalid GPT Live One visibility setting');
   if (typeof enableGrok !== 'boolean') throw new Error('Invalid Grok visibility setting');
@@ -88,6 +89,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   if (defaultModel === 'gpt-live-11' && !enableGptLive11) defaultModel = fallback();
   if (defaultModel === 'grok' && !enableGrok) defaultModel = phoneModels().find(m => m.id === 'seeduplex' && m.available)?.id ?? fallback();
   if (defaultModel === 'gpt-live' && !enableGptLiveOne) defaultModel = fallback();
+  // (SeedRealtime is the default where this node offers it; a node without it, the devices' node, offers SeedDuplex.
+  // An entry that may not dial it, a guest's, falls back on the page to the caller's own choice: model-options.mjs.)
+  if (defaultModel === 'seedrealtime' && !phoneModels().some(m => m.id === 'seedrealtime' && m.available)) defaultModel = phoneModels().find(m => m.id === 'seeduplex' && m.available)?.id ?? fallback();
   basePath = basePath.replace(/\/$/u, "");
   if (basePath && !/^\/[a-zA-Z0-9_-]+$/u.test(basePath)) throw new Error("Invalid voice base path");
   const hosted = Boolean(publicOrigin || accessToken);
@@ -128,6 +132,38 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     const token = randomBytes(16).toString('hex'), until = Date.now() + LEND_MS;
     lentPictures.set(token, {bytes: picture.bytes, type: picture.type, until});
     return {url: `${publicOrigin}${basePath}/board-shared/${token}.${kind}`, until};
+  };
+  // The call's current camera picture (live-frame.mjs), lent to one tool call under the same private, in-memory
+  // address as a board photograph, for at most ten minutes and never past the call (`revoke` at hang-up).
+  // Only where the service has a public HTTPS origin; nothing is uploaded or written to disk.
+  if (hosted) directVoice?.useFrameLender?.(async ({bytes, type}) => {
+    if (type !== 'image/jpeg' || !bytes?.length) return null;
+    for (const [key, lent] of lentPictures) if (lent.until < Date.now()) lentPictures.delete(key);
+    while (lentPictures.size >= 40) lentPictures.delete(lentPictures.keys().next().value);
+    const token = randomBytes(16).toString('hex'), until = Date.now() + LIVE_FRAME_LEND_MS;
+    lentPictures.set(token, {bytes, type, until});
+    return {url: `${publicOrigin}${basePath}/board-shared/${token}.jpg`, until, revoke: () => lentPictures.delete(token)};
+  });
+  // A picture the caller sends goes up on the board at once: under a private address held here (like a
+  // lent photograph) where the service is hosted, looked at from its bytes, while it is stored for good;
+  // then the board is given the stored address. Nothing the caller waits for waits on the store (12/03:
+  // a photo took 11 s and more to be answered on SeedDuplex, the store and a fetch back included).
+  const UPLOAD_KINDS = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'};
+  const putUpUpload = async (owner, bytes, type, {describe = true} = {}) => {
+    const name = '我上传的参考图';
+    if (!hosted) return boardAssets.add(owner, {url: await director.uploadReference(bytes, type), name, source: 'upload', describe, bytes, type});
+    for (const [key, lent] of lentPictures) if (lent.until < Date.now()) lentPictures.delete(key);
+    while (lentPictures.size >= 40) lentPictures.delete(lentPictures.keys().next().value);
+    const token = randomBytes(16).toString('hex');
+    lentPictures.set(token, {bytes, type, until: Date.now() + LEND_MS});
+    const item = boardAssets.add(owner, {url: `${publicOrigin}${basePath}/board-shared/${token}.${UPLOAD_KINDS[type] ?? 'jpg'}`, name, source: 'upload', describe, bytes, type});
+    if (!item) return null;
+    const started = Date.now();
+    void Promise.resolve().then(() => director.uploadReference(bytes, type)).then(link => {
+      boardAssets.relink?.(owner, item.id, link);
+      board?.log?.({type: 'board.upload-stored', voiceSessionId: owner, asset: item.id, ok: true, ms: Date.now() - started});
+    }).catch(() => board?.log?.({type: 'board.upload-stored', voiceSessionId: owner, asset: item.id, ok: false, ms: Date.now() - started}));
+    return item;
   };
   if (boardAssets && !hosted && director?.uploadReference) boardAssets.share = async query => {
     const picture = await heldPicture(query);
@@ -1072,20 +1108,20 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           // Only explicit chat attachments go on the asset shelf for later edits.
           // Their pixels already belong to the live model; skip the image describer.
           try {
-            const link = await director.uploadReference(bytes,type);
-            if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
             const owner = active.reservation.voiceSessionId;
-            const item = boardAssets.add(owner,{url:link,name:'我上传的参考图',source:'upload',describe:false});
+            const item = await putUpUpload(owner,bytes,type,{describe:false});
+            if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
+            if (!item) throw Error('not added');
             boardAssets.pick(owner,item.id);
             return json(res,200,{id:item.id,direct:true,referenceSaved:true});
           } catch {
             return json(res,200,{id:'camera-frame',direct:true,referenceSaved:false});
           }
         }
-        const link = await director.uploadReference(bytes,type);
-        if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         const owner=active.reservation.voiceSessionId;
-        const item=boardAssets.add(owner,{url:link,name:'我上传的参考图',source:'upload'});
+        const item=await putUpUpload(owner,bytes,type);
+        if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
+        if (!item) return json(res,502,{error:'添加图片失败'});
         boardAssets.pick(owner,item.id);
         return json(res,200,{id:item.id});
       }

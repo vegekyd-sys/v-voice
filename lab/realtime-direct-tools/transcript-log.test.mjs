@@ -291,3 +291,11 @@ test('a made picture keeps how long making, storing and the page receipt took, n
   {phase:'result',ok:false,exitCode:2,generateMs:undefined,storeMs:undefined,bytes:undefined,format:undefined,shown:undefined,ackMs:undefined},
  ]);
 });
+
+test('a camera picture lent to a tool is logged by use and age only, never the picture or its address',async t=>{
+  const f=await fixture(t);f.created();
+  f.log.audit({type:'call.live-frame',voiceSessionId:'v1',use:'create',ageMs:812.4,still:false,url:'https://SECRET.example/f.jpg',bytes:'SECRET'});
+  f.log.audit({type:'call.live-frame',voiceSessionId:'v1',use:'other',ageMs:1});
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual(rows.slice(1).map(row=>[row.type,row.use,row.ageMs,row.still]),[['call.live-frame','create',812,false]]);
+});
