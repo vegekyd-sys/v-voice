@@ -478,6 +478,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
   const dropReply=(s,responseId)=>{(s.droppedReplies??=new Set()).add(responseId);if(s.droppedReplies.size>8)s.droppedReplies.delete(s.droppedReplies.values().next().value);};
   const stopSpeech=(s,responseId)=>{
+    if(judgedPlayback(s)){s.audioDelivery?.finish('clear');s.responseActive=false;}
     endYield(s);s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);
     audit({type:'audio.clear',voiceSessionId:s.id,reason:'addressed',retiredResponseId:responseId});
     emit(s,{type:'audio.clear',reason:'addressed',retiredResponseId:responseId});
