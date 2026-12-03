@@ -3425,3 +3425,24 @@ test('the voice for a question about a picture is made while the picture is stil
   assert.deepEqual(await giving,{ok:true,forwardedToVoice:true,queued:false});
   assert(settledAt>=saidAt+25,'and the model is given it only once the picture has been looked at');
 });
+
+test('SeedRealtime refused on its conversation record before V has spoken starts again without it and greets',async t=>{
+  const record='（评测用的会话记录）用户之前说过一句话。';
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},loadContext:async()=>record});
+  t.after(()=>f.service.dispose());
+  const first=f.peers[0],created=ws=>ws.sent.find(e=>e.type==='session.create');
+  assert(created(first).session.instructions.includes(record));
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'greeting'})),false);
+  for(let i=0;i<100&&!first.sent.some(e=>e.type==='speech_text_buffer.commit');i++)await delay(5);
+  // Upstream answers the greeting with its transient-looking refusal (12/03).
+  first.emit('message',Buffer.from(JSON.stringify({type:'error',error:{code:'55000000',type:'Internal Server Error'}})),false);
+  for(let i=0;i<200&&f.peers.length<2;i++)await delay(5);
+  const second=f.peers[1];assert(second,'a new connection');
+  for(let i=0;i<200&&!created(second);i++)await delay(5);
+  assert(!created(second).session.instructions.includes(record),'without the record');
+  assert.equal(created(second).session.id,undefined,'a new dialog, not the one that holds the record');
+  for(let i=0;i<200&&!second.sent.some(e=>e.type==='speech_text_buffer.commit');i++)await delay(5);
+  assert(second.sent.some(e=>e.type==='speech_text_buffer.commit'),'and V greets on it');
+  assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='context-dropped'));
+  assert(!f.client.sent.some(e=>e.type==='error'),'the caller sees no failure');
+});

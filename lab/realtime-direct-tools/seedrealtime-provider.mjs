@@ -120,6 +120,31 @@ export class SeedRealtimeBridge {
         this.abortConnect = null;
         clearTimeout(timeout);
         this.request.onDiagnostic?.({stage:'upstream-error',category:detail.category,upstreamCode:detail.upstreamCode});
+        // Upstream refuses some conversation-record text with a transient-looking code, every time (as for SeedDuplex,
+        // seeduplex-realtime-provider.mjs #dropContext). Before V has said anything, a call without the record beats
+        // no call: a new dialog, the greeting again. (12/03: every SeedRealtime call on one busy Feishu group failed with
+        // 55000000 just after the greeting was asked for, while a bare session on the same key worked.)
+        const plain = detail.category === 'upstream-transient' && !this.spoke && !this.contextDropped ? this.request.withoutContext?.(this.request.instructions) : null;
+        if (plain && plain !== this.request.instructions) {
+          const wasReady = this.ready, greet = this.greeted;
+          this.request.instructions = plain;
+          this.contextDropped = true;
+          this.dialogId = null;
+          this.ready = false;
+          this.greeted = false;
+          this.hostQueue = this.hostQueue.filter(line => line.source !== 'greeting');
+          this.hostSent = null;
+          this.speechCaption = null;
+          clearTimeout(this.clock);
+          this.responseActive = false;
+          this.microphone = Buffer.alloc(0);
+          this.request.onDiagnostic?.({stage:'context-dropped'});
+          socket.close();
+          const again = this.connect();
+          if (!wasReady) again.then(resolve, reject);
+          else again.then(() => { if (!this.closed && greet) this.triggerGreeting(); }).catch(() => { if (!this.closed) this.request.onError?.(new Error(message)); });
+          return;
+        }
         if (this.ready && detail.recoverable && !this.recoveryAttempted && this.dialogId) {
           this.recoveryAttempted = true;
           this.ready = false;
@@ -477,6 +502,7 @@ export class SeedRealtimeBridge {
         }
         break;
       case 'response.output_audio.delta':
+        if (typeof (e.audio ?? e.delta) === 'string') this.spoke = true;
         if (this.responseActive && typeof (e.audio ?? e.delta) === 'string') {
           if (this.speechCaption) {
             const {text,source} = this.speechCaption;
