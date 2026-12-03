@@ -24,6 +24,10 @@ import VVoiceCore
     private(set) var state = CallState()
     private(set) var detail = "长按操作按钮，即刻开始对话"
     private(set) var lastCaption = ""
+    /// The caller's words while they are still speaking (`conversation.caption`), shown as the web page shows them.
+    private(set) var callerCaption = ""
+    /// The call this App lost and is dialling again by itself; the service lets V go on from where it was cut off.
+    @ObservationIgnored private var lostCall: (id: String, at: TimeInterval)?
     private(set) var publicPreparing = false
     private(set) var publicError = ""
     private(set) var bound = false
@@ -447,6 +451,7 @@ import VVoiceCore
             guard let value = raw as? [String: Any] else { throw VoiceError.protocolMismatch }
             nativeRuntime = try NativeRuntimePolicy.decode(value)
             transport?.upload = UploadBackpressure(policy: nativeRuntime!.upload ?? .standard)
+            audio.ducksForSpeech = nativeRuntime!.playback.ducks
             let canonical = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
             let fingerprint = SHA256.hash(data: canonical).prefix(8).map { String(format: "%02x", $0) }.joined()
             CallDiagnostics.record("call.runtime", code: "v=1 policy=\(fingerprint) onsetMS=\(nativeRuntime!.pause.onsetMS) thinkingMS=\(nativeRuntime!.timing.thinkingMS)")
@@ -481,7 +486,7 @@ import VVoiceCore
                     self.nativePause.localSpeech(confidence: confidence, at: now)
                     if !wasHeld && self.nativePause.held {
                         CallDiagnostics.record("audio.local-speech-hold", code: "confidenceMilli=\(Int(confidence * 1000)) ageMS=\(Int(now - sampleAt))")
-                        self.audio.setPlaybackPaused(true)
+                        self.audio.yieldToSpeech(true)
                     }
                 }
             }
@@ -513,7 +518,12 @@ import VVoiceCore
         await closing?.value
         CallDiagnostics.record("dial.recover")
         guard owned(owner) else { throw CancellationError() }
-        try await api.recoverPreviousCall()
+        // Reconnecting a dropped call: the service's dial closes the old call as a redial, which keeps its board and
+        // the words V was saying for this one. A close request first would end it as a hang-up and lose both. The
+        // saved ID stays until the new call replaces it, so a redial that never connects is still closed later.
+        if !(recoveryOwner == owner && lostCall != nil && api.record?.pendingVoiceID == lostCall?.id) {
+            try await api.recoverPreviousCall()
+        }
         guard owned(owner) else { throw CancellationError() }
         let fast = allowFast && api.supportsFastDial && model != .gptLive
         let relay: RelayTransport, id: String
@@ -526,7 +536,9 @@ import VVoiceCore
             }
             CallDiagnostics.record("dial.fast")
             do {
-                try await relay.connect(session: api.session, request: api.fastDialRequest(model: model.rawValue, voice: model == .grok ? grokVoice : nil))
+                // A redial after a lost connection says which call it lost (numbers and its ID only), as the web page does.
+                let resumed: [String: Any]? = (recoveryOwner == owner ? lostCall : nil).map { ["previousCall": $0.id, "heldMs": Int((ProcessInfo.processInfo.systemUptime - $0.at) * 1000), "online": networkAvailable, "clean": false] }
+                try await relay.connect(session: api.session, request: api.fastDialRequest(model: model.rawValue, voice: model == .grok ? grokVoice : nil, resumed: resumed))
             } catch {
                 // Only a definite rejection before a reservation may retry.
                 // An ambiguous disconnect is closed by the server, never double-dialed.
@@ -577,7 +589,7 @@ import VVoiceCore
             if self.nativeAssisted {
                 let pcm = self.muted ? Data(count: data.count) : data
                 let held = self.nativePause.observe(pcm, enabled: self.audio.queuedFrames > 0, at: ProcessInfo.processInfo.systemUptime * 1000, generationComplete: self.nativeOutputDone)
-                self.audio.setPlaybackPaused(held)
+                self.audio.yieldToSpeech(held)
                 self.speechClassifier?.submit(pcm, at: ProcessInfo.processInfo.systemUptime * 1000)
             }
             if !self.nativeDuplex, !self.muted, self.localBargeInEnabled, self.audio.queuedFrames > 0 {
@@ -839,11 +851,11 @@ import VVoiceCore
             }
             clearOutput()
         case "input.speech.started":
-            if nativeAssisted, audio.queuedFrames > 0 { nativePause.nativeStarted(at: ProcessInfo.processInfo.systemUptime * 1000); audio.setPlaybackPaused(nativePause.held) }
+            if nativeAssisted, audio.queuedFrames > 0 { nativePause.nativeStarted(at: ProcessInfo.processInfo.systemUptime * 1000); audio.yieldToSpeech(nativePause.held) }
         case "input.speech.stopped":
             if nativeAssisted { nativePause.nativeStopped(at: ProcessInfo.processInfo.systemUptime * 1000, recognized: v["recognized"] as? Bool != false) }
         case "input.speech.ignored":
-            if nativeAssisted, let preserved = v["preservedResponseId"] as? String, preserved == responseID { nativePause.ignored(); audio.setPlaybackPaused(false) }
+            if nativeAssisted, let preserved = v["preservedResponseId"] as? String, preserved == responseID { nativePause.ignored(); audio.yieldToSpeech(false) }
         case "audio.done":
             if let completed = v["responseId"] as? String, retiredResponses.contains(completed) { return }
             if let completed = v["responseId"] as? String, let current = responseID, completed != current { return }
@@ -922,12 +934,13 @@ import VVoiceCore
             if audioReady { audio.markOutputDone() } else { earlyOutputDone = true }
         case "playback.hold":
             if e.complete == true { nativePause.nativeStopped(at: ProcessInfo.processInfo.systemUptime * 1000, recognized: e.recognized != false) }
-            else if audio.queuedFrames > 0 { nativePause.nativeStarted(at: ProcessInfo.processInfo.systemUptime * 1000); audio.setPlaybackPaused(nativePause.held) }
+            else if audio.queuedFrames > 0 { nativePause.nativeStarted(at: ProcessInfo.processInfo.systemUptime * 1000); audio.yieldToSpeech(nativePause.held) }
         case "playback.release":
-            if let preserved = e.responseId, preserved == responseID { nativePause.ignored(); audio.setPlaybackPaused(false) }
+            if let preserved = e.responseId, preserved == responseID { nativePause.ignored(); audio.yieldToSpeech(false) }
         case "conversation.row":
             conversation.project(e.row!); lastCaption = String(e.row!.text.suffix(500)); scheduleCaptionUpdate(); updateAvatar()
         case "conversation.speakers": conversation.projectPeople(e.people!); scheduleCaptionUpdate()
+        case "conversation.caption": callerCaption = muted ? "" : e.text! // the page reads it; the island does not show it
         case "conversation.mode": conversation.projectMode(lastSpeakerID: e.lastSpeakerId, listenOnly: e.listenOnly!); scheduleCaptionUpdate()
         case "surface.notice":
             speakerNoticeTask?.cancel(); speakerNotice = e.text!; speakerAction = e.actionLabel ?? ""; speakerActionID = e.action ?? ""; speakerNoticeKind = e.kind ?? "notice"
@@ -1143,6 +1156,7 @@ import VVoiceCore
         guard active, ![.connecting,.reconnecting,.ending,.interrupted].contains(phase) else { return }
         state.setMuted(!muted)
         gpt?.setMuted(muted)
+        if muted { callerCaption = "" }
         if !muted, audio.queuedFrames > 0 || gpt?.speaking == true { state.transition(.speaking, owner: state.generation) }
         detail = muted ? "V 听不到你的声音；轻点恢复" : "可以继续说话"
         UIImpactFeedbackGenerator(style: .soft).impactOccurred(); publish(immediate: true)
@@ -1162,7 +1176,7 @@ import VVoiceCore
         speakerNoticeTask?.cancel(); speakerNoticeTask = nil; speakerNotice = ""; speakerAction = ""
         thinkingNoticeTask?.cancel(); thinkingNoticeTask = nil; thinkingVisible = false
         routeChangeTask?.cancel(); routeChangeTask = nil
-        nativeRuntime = nil; nativeRuntimeRevision = 0; nativeMedia = nil; micEncoder = nil; speakerActionID = ""; speakerNoticeKind = "notice"
+        nativeRuntime = nil; nativeRuntimeRevision = 0; nativeMedia = nil; audio.ducksForSpeech = false; callerCaption = ""; micEncoder = nil; speakerActionID = ""; speakerNoticeKind = "notice"
         speechClassifier?.stop(); speechClassifier = nil
         nativeDuplex = false; nativeAssisted = false; nativePause.reset(); nativeOutputDone = false; responseID = nil
         audioReady = false; earlyAudio.removeAll(); earlyAudioBytes = 0; earlyOutputDone = false
@@ -1193,6 +1207,7 @@ import VVoiceCore
     private func reconnect() {
         guard active, phase != .ending, recovery == nil else { return }
         let wasMuted = muted
+        lostCall = voiceID.map { ($0, ProcessInfo.processInfo.systemUptime) }
         let owner = state.finish(.reconnecting); state.setMuted(wasMuted); stopMedia(keepAudio: audio.isRunning); detail = "恢复后会提示你继续说；不会重放刚才的话"; publish()
         recoveryOwner = owner
         recoveryDeadline?.cancel()

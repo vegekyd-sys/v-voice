@@ -139,3 +139,23 @@ test('TV standby holds only a transport until one authenticated dial',async t=>{
  assert.equal(f.calls.filter(c=>c[0]==='attach').length,1);
  result.dispose();
 });
+test('a redial says which call it lost on both dials; the App\'s new features pass only when well formed',async t=>{
+ const lost=encodeURIComponent(JSON.stringify({previousCall:'0f0e0d0c-0b0a-4908-8706-050403020100',code:1006,clean:false,heldMs:900,online:true}));
+ for(const web of [true,false]){
+  const f=await fixture(t,{web}),cookie=await f.login(entries[0]);
+  const status=await(await f.request(entries[0],'status',cookie)).json();
+  assert.deepEqual(status.nativeFeatures,['caption','resume']);
+  const {messages,ws}=await f.connect(entries[0],cookie,'&resumed='+lost+(web?'':'&nativeFeatures=caption,resume')).done;
+  assert.equal(messages[0]?.type,'reservation',web?'web redial':'App redial');ws.close();
+  const args=f.calls.find(c=>c[0]==='reserve')[1];
+  assert.equal(args.resumed.previousCall,'0f0e0d0c-0b0a-4908-8706-050403020100');assert.equal(args.resumed.code,1006);
+  assert.equal(args.nativeFeatures,web?undefined:'caption,resume');
+ }
+ const f=await fixture(t),cookie=await f.login(entries[0]);
+ for(const bad of ['&nativeFeatures=CAPTION','&nativeFeatures=caption;x','&resumed='+'x'.repeat(1200)]){
+  const refused=await f.connect(entries[0],cookie,bad).done;assert.equal(refused.status,400,bad.slice(0,40));
+ }
+ const web=await fixture(t,{web:true}),webCookie=await web.login(entries[0]);
+ assert.equal((await web.connect(entries[0],webCookie,'&nativeFeatures=caption').done).status,400,'the web page has no native features');
+ assert.equal(f.calls.some(c=>c[0]==='reserve'),false);
+});

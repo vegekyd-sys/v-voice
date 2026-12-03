@@ -27,7 +27,7 @@ import VVoiceCore
                 "startedAt":call.startedAt.timeIntervalSince1970 * 1000,"model":call.model.rawValue,"models":models,
                 "grok":["voice":call.grokVoice,"voices":call.grokVoices.map { ["id":$0.id,"label":$0.title] },"hint":call.grokHint,"listenAvailable":call.comparisonAvailable,"listenHref":"./compare"],
                 "transcript":["history":rows.filter { $0["complete"] as? Bool == true },"current":rows.filter { $0["complete"] as? Bool != true }],
-                "people":people,"lastSpeakerID":call.conversation.lastSpeakerID as Any? ?? NSNull(),"listenOnly":call.conversation.listenOnly,
+                "people":people,"lastSpeakerID":call.conversation.lastSpeakerID as Any? ?? NSNull(),"listenOnly":call.conversation.listenOnly,"callerCaption":call.callerCaption,
                 "tasks":call.tasks.map { task -> [String: Any] in ["callId":task.id,"activity":task.activity,"stage":task.stage as Any? ?? NSNull(),"step":task.step,"startedAt":task.startedAt.timeIntervalSince1970 * 1000] },
                 "outcome":call.h5Outcome,"notice":notice as Any? ?? NSNull(),"baseURL":call.api.record?.binding.baseURL.absoluteString ?? "https://voice.invalid/voice/",
                 "canControl":call.active && ![.connecting,.reconnecting,.ending,.interrupted].contains(call.phase),

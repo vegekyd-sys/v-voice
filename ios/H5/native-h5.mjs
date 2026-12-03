@@ -212,6 +212,8 @@ function receive(snapshot){
     // A bound App at rest says nothing under the model, as on the web (the App's own word for it is 就绪).
     badge:snapshot.bound&&snapshot.phase!=='connecting'?'可以拨号':snapshot.badge,homeNote:snapshot.active?null:snapshot.homeNote,homeNoteTone:snapshot.phase==='failed'?'error':'info',
     tasks:snapshot.tasks,cancelEnabled:snapshot.tasks.length>0,transcript:snapshot.transcript,
+    // The caller's words while still speaking; an older App sends none and nothing shows.
+    callerCaption:typeof snapshot.callerCaption==='string'&&snapshot.active?snapshot.callerCaption:'',
     speaker:{multi:people.length>0,people,lastSpeakerId:snapshot.lastSpeakerID,listenOnly:snapshot.listenOnly,status:notice},
     composer:{...view.get().composer,enabled:snapshot.canControl,open:snapshot.active&&view.get().composer.open},
   });

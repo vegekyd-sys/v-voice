@@ -10,6 +10,7 @@ private func fixture() throws -> [String: Any] {
 @Test func javascriptWireFixtureDecodesAllCapabilitiesAndProjectsStableCaptions() throws {
     let f = try fixture(), policy = try NativeRuntimePolicy.decode(f["policy"] as! [String: Any])
     #expect(policy.playback.localPause && policy.playback.replaceResponse)
+    #expect(policy.playback.ducks, "the web page's rule: soften V while the caller speaks")
     var conversation = ConversationPresentation(), ops = Set<String>(), revision = 0
     let frames = f["frames"] as! [[String: Any]]
     for value in frames {
@@ -68,4 +69,19 @@ private func fixture() throws -> [String: Any] {
     #expect(VoiceModel(rawValue: "../../credentials") == nil)
     let model = try JSONDecoder().decode(VoiceModel.self, from: Data("\"future-relay-model\"".utf8))
     #expect(String(decoding: try JSONEncoder().encode(model), as: UTF8.self) == "\"future-relay-model\"")
+}
+
+@Test func olderServicesKeepPausingAndCaptionsAreBounded() throws {
+    var f = try fixture()["policy"] as! [String: Any]
+    var playback = f["playback"] as! [String: Any]; playback.removeValue(forKey: "speechYield"); f["playback"] = playback
+    #expect(try NativeRuntimePolicy.decode(f).playback.ducks == false)
+    playback["speechYield"] = "whisper"; f["playback"] = playback
+    #expect(try NativeRuntimePolicy.decode(f).playback.ducks == false)
+    let ok: [String: Any] = ["type":"native.runtime","version":1,"revision":1,"voiceSessionId":"v","effects":[["op":"conversation.caption","text":"在说"]]]
+    #expect(try NativeRuntimeFrame.decode(ok, owner: "v", after: 0).effects.first?.text == "在说")
+    for bad: [String: Any] in [["op":"conversation.caption"], ["op":"conversation.caption","text":String(repeating: "长", count: 501)]] {
+        let frame: [String: Any] = ["type":"native.runtime","version":1,"revision":1,"voiceSessionId":"v","effects":[bad]]
+        #expect(throws: (any Error).self) { try NativeRuntimeFrame.decode(frame, owner: "v", after: 0) }
+    }
+    #expect(NativeRuntimeEffect.features == ["caption", "resume"])
 }

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createNativeRuntime,DEFAULT_NATIVE_RUNTIME_POLICY,NATIVE_RUNTIME_OPERATIONS,documentPresentation} from './native-runtime.mjs';
+import {createNativeRuntime,DEFAULT_NATIVE_RUNTIME_POLICY,NATIVE_RUNTIME_OPERATIONS,documentPresentation,nativeFeatures} from './native-runtime.mjs';
 
 test('new host interjections use the same audio primitives without native source vocabulary',()=>{
   const runtime=createNativeRuntime({voiceSessionId:'fixture',duplex:true,assisted:true});
@@ -84,4 +84,25 @@ test('a caller line the floor judge heard as not said to V becomes a listen-only
   assert.equal(runtime.project({type:'input.speech.ignored',reason:'not-addressed',turnId:'t3',text:'我也要'}).effects.some(e=>e.op==='conversation.row'),false);
   const late=runtime.project({type:'transcript',role:'user',text:'我也要',final:true,turnId:'t3'}).effects.find(e=>e.op==='conversation.row').row;
   assert.equal(late.listenOnly,true);
+});
+
+test('web parity: V softens instead of pausing, live caption only when declared, a failed chat sync is said',()=>{
+  // Duck is the web page's rule for an assisted call; an older App ignores the field and keeps pausing.
+  assert.equal(createNativeRuntime({voiceSessionId:'fixture',duplex:true,assisted:true,speechYield:'duck'}).descriptor.playback.speechYield,'duck');
+  assert.equal('speechYield' in createNativeRuntime({voiceSessionId:'fixture',duplex:true,assisted:false,speechYield:'duck'}).descriptor.playback,false);
+  assert.equal('speechYield' in createNativeRuntime({voiceSessionId:'fixture',duplex:true,assisted:true}).descriptor.playback,false);
+  // The caller's words while speaking reach only an App that declared `caption`: an older one would reject the frame.
+  const old=createNativeRuntime({voiceSessionId:'fixture'});
+  assert.deepEqual(old.project({type:'input.caption',text:'帮我看一下'}).effects,[]);
+  const parity=createNativeRuntime({voiceSessionId:'fixture',features:nativeFeatures('caption,resume,unknown')});
+  assert.deepEqual([...parity.features],['caption','resume']);
+  assert.deepEqual(parity.project({type:'input.caption',text:'帮我看一下'}).effects,[{op:'conversation.caption',text:'帮我看一下'}]);
+  assert.deepEqual(parity.project({type:'input.caption',text:''}).effects,[{op:'conversation.caption',text:''}],'cleared as on the web');
+  assert.equal(parity.project({type:'input.caption',text:'x'.repeat(900)}).effects[0].text.length,500);
+  const routed=createNativeRuntime({voiceSessionId:'fixture',speakerRouted:true,features:nativeFeatures('caption')});
+  assert.deepEqual(routed.project({type:'input.caption',text:'别人'}).effects,[],'routed speakers keep their admitted captions');
+  // Every App already knows `surface.notice`; a sent reply says nothing.
+  assert.deepEqual(old.project({type:'reply.sync',status:'sent'}).effects,[]);
+  const [notice]=old.project({type:'reply.sync',status:'failed',message:'这条主要回复暂未同步到飞书，语音聊天可以继续。'}).effects;
+  assert.equal(notice.op,'surface.notice');assert.equal(notice.kind,'warn');assert.equal(notice.text,'这条主要回复暂未同步到飞书，语音聊天可以继续。');assert(notice.ttlMS>0);
 });

@@ -11,6 +11,12 @@ export const NATIVE_RUNTIME_OPERATIONS = Object.freeze([
   'surface.phase','task.upsert','task.remove','document.present','call.endWhenDrained',
   'call.cancelEnd','connection.wait','connection.ready','avatar.expression','uplink.lag',
 ]);
+// What an App may declare on dial (`nativeFeatures`, docs/terminal-media.md) beyond runtime version 1.
+// An App that does not declare one gets nothing new: it rejects an operation it does not know.
+//   caption: `conversation.caption`, the caller's words while they are still speaking, as the web page shows them.
+//   resume:  a redial after a lost connection carries `resumed`, so V goes on from where it was cut off.
+export const NATIVE_FEATURES = Object.freeze(['caption','resume']);
+export const nativeFeatures = value => new Set(String(value ?? '').split(',').filter(f => NATIVE_FEATURES.includes(f)));
 export const DEFAULT_NATIVE_RUNTIME_POLICY = Object.freeze({
   version:1,
   taskLabels:TASK_LABELS,
@@ -40,14 +46,16 @@ export function documentPresentation(id,body,serverOwned=true){
  * once, without teaching the binary another model/speaker/tool vocabulary. */
 // `media`: what this App negotiated (docs/terminal-media.md). Without it the App gets PCM and no
 // `uplink.lag`, exactly as before, because an older App rejects an operation it does not know.
-export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse=duplex,assisted=false,speakerRouted=false,policy=DEFAULT_NATIVE_RUNTIME_POLICY,media=null}={}){
+// `speechYield`: 'duck' softens V while the caller speaks instead of pausing, as the web page does
+// (relay-audio.mjs). An older App does not read it and keeps pausing.
+export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse=duplex,assisted=false,speakerRouted=false,policy=DEFAULT_NATIVE_RUNTIME_POLICY,media=null,speechYield=null,features=new Set()}={}){
   let revision=0, listenOnly=false, lastSpeakerId=null;
   const rows=[], people=[], documents=new Map();
   // Caller lines the floor judge heard as not said to V are shown as listen-only rows, the same
   // way web shows them. The service's turn ID finds the row; it is kept here, not sent to the app.
   const turnOf=new Map(), pendingListenOnly=[], words=value=>String(value??'').replace(/[\p{P}\s]+/gu,'');
   const markListenOnly=r=>{Object.assign(r,{speakerId:'caller',speakerLabel:'',speakerTone:0,listenOnly:true});return {row:{...r}};};
-  const descriptor={...structuredClone(policy), playback:{replaceResponse, localPause:assisted}};
+  const descriptor={...structuredClone(policy), playback:{replaceResponse, localPause:assisted, ...(assisted&&speechYield==='duck'?{speechYield:'duck'}:{})}};
   const trim=()=>{while(rows.length>80||rows.reduce((n,row)=>n+row.text.length,0)>64000)rows.shift();};
   const row=(role,key)=>{
     let r=key?rows.find(r=>r.key===key):rows.findLast(r=>r.role===role&&!r.complete&&!r.speakerId);
@@ -57,6 +65,7 @@ export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse
   const notice=value=>{const n=speakerDisplay(value);return n===undefined?[]:[{op:'surface.notice',text:n?.text??'',kind:n?.kind??'notice',action:n?.action??'',actionLabel:n?.actionLabel??'',ttlMS:n?.transient?TRANSIENT_MS:0}];};
   return {
     descriptor,
+    features,
     project(value){
       const effects=[], push=(op,rest={})=>effects.push({op,...rest});
       switch(value.type){
@@ -64,6 +73,9 @@ export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse
         push('audio.append',{...(value.codec&&media?.output===value.codec?{codec:value.codec,packets:value.packets,samples:value.samples}:{audio:value.audio}),sampleRate:value.sampleRate,sequence:value.sequence,responseId:value.responseId,localBargeIn:!duplex&&value.source==='injected-speech'});break;
       case 'uplink.lag':if(media?.shed)push('uplink.lag',{behind:value.behind===true,lagMs:Number.isFinite(value.lagMs)?Math.max(0,Math.round(value.lagMs)):0});break;
       case 'audio.clear':push('audio.clear',{retiredResponseId:value.retiredResponseId});break;
+      case 'input.caption':if(features.has('caption')&&!speakerRouted)push('conversation.caption',{text:text(value.text,500)});break;
+      // The main reply did not reach the conversation's chat; the call goes on. Same words as the web page.
+      case 'reply.sync':if(value.status==='failed')push('surface.notice',{text:text(value.message??'这条主要回复暂未同步到飞书，语音聊天可以继续。',200),kind:'warn',action:'',actionLabel:'',ttlMS:8000});break;
       case 'audio.done':push('audio.complete',{responseId:value.responseId});break;
       case 'input.speech.started':if(assisted)push('playback.hold');break;
       case 'input.speech.stopped':if(assisted)push('playback.hold',{complete:true,recognized:value.recognized!==false});break;

@@ -19,7 +19,7 @@ let presentationRequests=0;
 let nativeMode=false,speakerMode=false,runtimeMode=false,nativeRuntime=null,lastSessionRequest=null;
 let shellDelayMS=0;
 let lastOffer=null,offerReply=null;const eventClients=new Set();
-let limitNextSession=false,slowClose=false,slowCloseMS=250,failClose=false,closeRequests=0;
+let limitNextSession=false,slowClose=false,slowCloseMS=250,failClose=false,closeRequests=0,closeAttempts=0,redialCloses=0;
 let documents=[],pending=[],acknowledgements=[],supplements=[];
 const boardOps=()=>[{op:'sync',scene:{serial:1,rev:boardRequests.length,title:'Fixture 画面',blocks:[{id:'p',t:'photo',query:'fixture-print',caption:'本地照片'},{id:'l',t:'list',items:[{id:'a',h:'第一点'}]},
      {id:'v',t:'versus',sides:[{h:'电车'},{h:'油车'}],items:[{id:'a',h:'补能',cells:['家里慢充','三分钟加满'],win:1},{id:'b',h:'花费',cells:['每公里几分钱','五六毛'],win:0}]},
@@ -65,7 +65,7 @@ const server=createServer(async(req,res)=>{
  const bytes=Buffer.concat(chunks);
  let body={}; if(req.headers['content-type']!=='image/jpeg')try{body=JSON.parse(bytes.toString()||'{}');}catch{}
  const send=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
- if(path==='/fixture/state')return send(200,{uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,opusPackets,opusActivePackets,uplinkMarks,mediaStats,lastPlaybackStats,media,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
+ if(path==='/fixture/state')return send(200,{uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,opusPackets,opusActivePackets,uplinkMarks,mediaStats,lastPlaybackStats,media,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,closeAttempts,redialCloses,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
  if(path==='/fixture/redirect-target'){shellRedirects++;return send(200,{});}
  if(path==='/voice/ios-shell-release.json'){
    shellRequests.push({cookie:!!req.headers.cookie,authorization:!!req.headers.authorization});
@@ -144,7 +144,7 @@ const server=createServer(async(req,res)=>{
    if(body.command==='think')emit({type:'transcript',role:'user',text:'本地测试',final:true});
    if(body.command==='end'){audio();emit({type:'end.after-playback',callId:'fixture-end'});}
    if(body.command==='drop')client?.terminate();
-   if(body.command==='reset'){deviceLocation?.close();deviceLocation=null;locationResults=[];systemBackgroundReady=false;nativeMode=false;speakerMode=false;runtimeMode=false;nativeRuntime=null;lastSessionRequest=null;client?.close();client=null;active=null;sessions=0;inputBytes=0;zeroBytes=0;greetings=0;heartbeats=0;earlyAudio=false;playbackStarts=0;limitNextSession=false;slowClose=false;closeRequests=0;documents=[];pending=[];acknowledgements=[];supplements=[];avatarRequests=[];avatarEvents=[];avatarReply="reaction-0";avatarContinuations=["reaction-1","listen-5"];slowAvatar=false;}
+   if(body.command==='reset'){deviceLocation?.close();deviceLocation=null;locationResults=[];systemBackgroundReady=false;nativeMode=false;speakerMode=false;runtimeMode=false;nativeRuntime=null;lastSessionRequest=null;client?.close();client=null;active=null;sessions=0;inputBytes=0;zeroBytes=0;greetings=0;heartbeats=0;earlyAudio=false;playbackStarts=0;limitNextSession=false;slowClose=false;closeRequests=0;closeAttempts=0;redialCloses=0;documents=[];pending=[];acknowledgements=[];supplements=[];avatarRequests=[];avatarEvents=[];avatarReply="reaction-0";avatarContinuations=["reaction-1","listen-5"];slowAvatar=false;}
    return send(200,{ok:true});
  }
  if(req.headers.cookie!=='v_voice_access=fixture-cookie')return send(401,{error:'Fixture cookie required'});
@@ -221,12 +221,13 @@ const server=createServer(async(req,res)=>{
    supplements.push({text:body.text,mode:body.mode});return send(200,{ok:true,forwardedToVoice:true,queued:false});
  }
  if(path==='/voice/api/status')statusRequests++;
- if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(mediaMode?{nativeMediaVersion:1}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay'},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
+ if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(mediaMode?{nativeMediaVersion:1}:{}),...(runtimeMode?{nativeFeatures:['caption','resume']}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay'},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
  if(path==='/voice/api/session'){
    sessionRequests++;
    lastSessionRequest=body;
    if(limitNextSession){limitNextSession=false;return send(429,{error:'通话开始得太频繁，请稍后再试'});}
-   if(active)return send(409,{error:'Existing owner'});
+   if(active&&client?.readyState===1)return send(409,{error:'Existing owner'});
+   if(active)redialCloses++;
    active=randomUUID();sequence=0;sessions++;documents=[];pending=[];acknowledgements=[];
    const reservation=body.model==='gpt-live'?{voiceSessionId:active,model:'gpt-live-1-codex',transport:'webrtc'}:{voiceSessionId:active,transport:'gateway-relay',provider:body.model??'seeduplex',relayTicket:'fixture-ticket',...(nativeMode&&body.inputPolicy==='native'?{nativeDuplex:true,nativePlaybackPolicy:'assisted'}:speakerMode?{speakerRouting:{policy:'speaker'}}:{})};
    media=runtimeMode&&body.nativeRuntimeVersion===1?mediaFor(body.nativeMediaVersion===1):null;micDecoder=media?createMicDecoder():null;downlink=media?createOpusDownlink():null;
@@ -238,6 +239,7 @@ const server=createServer(async(req,res)=>{
    return send(200,reservation);
  }
  if(path==='/voice/api/close'){
+   closeAttempts++;
    if(body.voiceSessionId!==active)return send(409,{error:'Stale owner'});
    closeRequests++;lastOffer=null;offerReply?.(409,{error:"Closed"});offerReply=null;for(const response of eventClients)response.end();eventClients.clear();
    if(failClose){failClose=false;return send(503,{error:'Local cleanup failure'});}
