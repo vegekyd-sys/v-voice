@@ -30,6 +30,9 @@
  *                 a makaron command written into exec does not fit.
  * directVision:   the model takes the camera's frames and photos itself (input images); without it a photo is
  *                 described by a vision model and reaches the model as screen text.
+ * sharpFrames:    the model also gets the camera's sharp frame of a still picture (960 px, camera-photo.mjs), not only
+ *                 its 640 px live frames: it reads small print better from it (SeedRealtime, made-up cards of 12/03:
+ *                 Chinese at 1.1 % of the picture's height 0/3 at 640 px, 3/3 at 960 px). Tools get it either way.
  * providerTurnEvents: the provider reports its own turns (cancel, done) and barges in by itself.
  * redial:         after a lost link the page dials again and hands the model the call so far:
  *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
@@ -39,7 +42,7 @@
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,sharpFrames:true,shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'}),
 });

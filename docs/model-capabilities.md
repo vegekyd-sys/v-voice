@@ -28,6 +28,7 @@ The two Doubao adapters share lesson generation, tool permissions, background wo
 
   SeedRealtime uses `providerTurnEvents` for native turn-taking and `directVision` for image input.
   A `directVision` call also keeps its newest camera frame for its tools: `camera` in `create_visual` (the call's own media runner) and `use_camera_frame` on a V task, cleared at hang-up ([live frame](capabilities/live-frame.md)). A new model gets this by declaring the trait.
+  A still picture also goes up once as a sharp frame (960 or 1280 px, by the uplink) for the tools; a model that reads it better declares `sharpFrames` and gets it too (SeedRealtime does).
   Turn-taking stays the provider's, but what the caller says over V's speech goes through the same yield and floor judge as SeedDuplex (the phone holds V, side talk leaves a lesson playing, words said to V stop it); the service paces SeedRealtime's audio to the phone (`paced-downlink.mjs`).
 
 - **Tool briefs.** What each tool lets V do, in one line, for a model that never sees schemas, is `TOOL_BRIEFS`. GPT Live's "Backend tools" list is built from it.
