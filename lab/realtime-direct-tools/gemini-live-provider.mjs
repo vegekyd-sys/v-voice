@@ -351,7 +351,10 @@ export class GeminiLiveBridge {
     if (recognized) {
       const playbackEcho = this.request.isPlaybackEcho?.(text) === true;
       const caption = this.simplifyCaption(text,language);
-      if (!playbackEcho) this.recordTurn('user',caption);
+      if (!playbackEcho) {
+        this.callerTurn = {text:caption.slice(-800),language};
+        this.recordTurn('user',caption);
+      }
       this.request.onTranscript?.('user',caption,true,undefined,{turnId:id,playbackEcho});
     }
   }
@@ -374,7 +377,7 @@ export class GeminiLiveBridge {
     for (const call of event.toolCall?.functionCalls ?? []) {
       if (!call.id || !call.name || this.calls.has(call.id) || this.calls.size >= 128) continue;
       this.finishInput();
-      this.calls.set(call.id,call.name);
+      this.calls.set(call.id,{name:call.name,caller:this.callerTurn});
       this.request.onToolCall?.({callId:call.id,name:call.name,args:call.args ?? {}});
     }
   }
@@ -432,10 +435,25 @@ export class GeminiLiveBridge {
   }
 
   submitToolResult(id, result) {
-    const name = this.calls.get(id);
-    if (!name) return;
-    const response = result && typeof result === 'object' && !Array.isArray(result) ? result : {result};
-    if (Buffer.byteLength(JSON.stringify(response)) > TOOL_RESULT_MAX_BYTES) throw Error('Gemini Live 工具结果过大');
+    const call = this.calls.get(id);
+    if (!call) return;
+    const {name,caller} = call;
+    const response = result && typeof result === 'object' && !Array.isArray(result) ? {...result} : {result};
+    // A result often has Chinese tool text even when the caller asked in
+    // another language. Send the latest actual utterance as narration context.
+    const bytes = Buffer.byteLength(JSON.stringify(response));
+    if (bytes > TOOL_RESULT_MAX_BYTES) throw Error('Gemini Live 工具结果过大');
+    const language = caller?.language === 'und' ? undefined : caller?.language;
+    const foreignLetters = caller?.text.match(/[\p{L}&&\P{Script=Han}]/gv)?.length ?? 0;
+    const han = caller?.text.match(/\p{Script=Han}/gu)?.length ?? 0;
+    if (caller && (language && !CHINESE_LANGUAGE.test(language) || foreignLetters > Math.max(4,han*3))) {
+      const voiceReply = {
+        instruction:'Reply aloud in the language of callerUtterance. Express the tool facts in that language, including any missing result.',
+        callerUtterance:caller.text,
+        ...(language && !CHINESE_LANGUAGE.test(language) ? {languageCode:language} : {}),
+      };
+      if (bytes+Buffer.byteLength(JSON.stringify({voiceReply})) <= TOOL_RESULT_MAX_BYTES) Object.assign(response,{voiceReply});
+    }
     this.calls.delete(id);
     this.send({toolResponse:{functionResponses:[{id,name,response}]}});
   }

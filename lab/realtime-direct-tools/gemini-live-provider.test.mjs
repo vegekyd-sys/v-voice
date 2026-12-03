@@ -219,6 +219,21 @@ test('Gemini preserves tool call IDs, suppresses cancelled responses and lets a 
   bridge.close();
 });
 
+test('Gemini tool receipt carries the actual caller language with a Chinese result',async () => {
+  const {bridge,ws} = await fixture();
+  const text = 'What did we call the imaginary lighthouse?';
+  ws.receive({serverContent:{inputTranscription:{text,languageCode:'en-US',finished:true}}});
+  ws.receive({toolCall:{functionCalls:[{id:'memo',name:'memory_search',args:{query:'imaginary lighthouse'}}]}});
+  const result = {result:'没有匹配的结果。'};
+  bridge.submitToolResult('memo',result);
+  const {response} = ws.sent.at(-1).toolResponse.functionResponses[0];
+  assert.equal(response.result,result.result);
+  assert.equal(response.voiceReply.callerUtterance,text);
+  assert.equal(response.voiceReply.languageCode,'en-US');
+  assert.match(response.voiceReply.instruction,/Reply aloud in the language/u);
+  bridge.close();
+});
+
 test('Gemini redial passes a server-held handle only for the same voice',async () => {
   const first = await fixture();
   first.ws.receive({sessionResumptionUpdate:{resumable:true,newHandle:'fixture-handle'}});

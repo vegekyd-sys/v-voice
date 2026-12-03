@@ -16,7 +16,7 @@ const kbps = Number(rate);
 const dir = path.join(root,'eval');
 const material = path.join(dir,'material');
 const allowedModels = ['gemini-4-live','seedrealtime','seeduplex','gpt-live-11'];
-const suites = ['health','latency','language','vision','tools','stop','aside','proactive','redial','captions','smoke'];
+const suites = ['health','latency','language','vision','tools','lookup','stop','aside','proactive','redial','captions','smoke'];
 if (!allowedModels.includes(model) || !suites.includes(suite) || ![0,96].includes(kbps)) throw Error('Invalid suite, model or rate');
 if (suite !== 'health' && process.env.VOICE_TEST_ALLOW_PAID !== '1') throw Error('Explicit authorization for a paid Candidate call required');
 if ((process.env.VOICE_TEST_RUN ?? '').match(/[^a-zA-Z0-9_-]/u)) throw Error('Invalid run name');
@@ -55,11 +55,12 @@ if (!headers.cookie) {
   await writeFile(cookieFile,headers.cookie,{mode:0o600});
 }
 const {value:status} = await api('status');
+const {sourceCommit:buildCommit}=JSON.parse(await readFile(path.join(root,'release.json'),'utf8'));
 if (status?.nativeDialVersion!==1 || status?.nativeMediaVersion!==1 || status?.defaultModel!=='seedrealtime') throw Error('Unexpected Candidate contract');
 if (suite==='health') {
   const defaults=await api('page/default-model',{});
   const publicResponse=await fetch(origin+'/voice/',{redirect:'manual',signal:AbortSignal.timeout(12000)}).catch(()=>null);
-  const data={defaultModel:status.defaultModel,appDefaultModel:defaults.value?.defaultModel,statusCode:defaults.status,
+  const data={buildCommit,defaultModel:status.defaultModel,appDefaultModel:defaults.value?.defaultModel,statusCode:defaults.status,
     modelIds:status.models?.filter(m=>m.available!==false).map(m=>m.id),opus:status.nativeMediaVersion,publicStatus:publicResponse?.status??null};
   await writeFile(path.join(dir,'health.json'),JSON.stringify(data,null,2),{mode:0o600});
   console.log(JSON.stringify(data));
@@ -297,9 +298,11 @@ try {
   if(suite==='language') for(const name of ['zh','en','fr']) await say(name);
   if(suite==='smoke') await say('smoke');
   if(suite==='captions') for(const name of ['repeat','repeat2','repeat2']) await say(name);
-  if(suite==='tools') {
+  if(suite==='tools'||suite==='lookup') {
     await say('clock');
     await say('memory',{timeout:17000});
+  }
+  if(suite==='tools') {
     let observing=false;
     assetPoll=setInterval(async()=>{
       if(observing||!active()) return;
@@ -388,7 +391,7 @@ for(const [index,answer] of cases.entries()) {
   answer.firstAudioMs=(answer.chunks.find(c=>c.at>=(answer.end??answer.start))?.at??null);
   answer.answers=[...new Map(answer.rows.filter(r=>r.role==='assistant'&&r.complete).map(r=>[r.id,r.text])).values()];
 }
-const report={tag,model,suite,kbps,startedWall,sessions,peakQueue,shedFrames,failure:failure??controlFailure,events,cases};
+const report={tag,model,suite,kbps,buildCommit,startedWall,sessions,peakQueue,shedFrames,failure:failure??controlFailure,events,cases};
 await writeFile(path.join(dir,tag+'.json'),JSON.stringify(report,null,2),{mode:0o600});
 console.log(JSON.stringify({tag,callCount:sessions.length,cases:cases.map(c=>[c.name,c.firstAudioMs===null?null:c.firstAudioMs-(c.end??c.start),c.answers.length]),failure:report.failure}));
 if (report.failure) process.exitCode=1;
