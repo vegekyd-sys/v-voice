@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03 — Gemini 4 Live voice model
+
+- Adds Gemini 4 Live to the voice model menu on enabled entries, with three selectable voices, live camera and photo input, and the existing V tools. Uses Google Live API turn detection and session resumption.
+
 ## 2026-12-03 — The App behaves like the web page during a call (`voice-app-web-parity.20261203.1`)
 
 - New App behaviour is declared per dial: `/status` lists `nativeFeatures` (`caption`, `resume`); the App sends back only what was offered, and the native runtime emits only declared ops. Older Apps send nothing and see no new ops; a new App against an older service sends nothing either.

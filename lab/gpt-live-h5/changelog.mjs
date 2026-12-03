@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-gemini-4-live.20261203.1',date:'2026-12-03',
+    title:'电话可以试用 Gemini 4 Live',
+    items:[
+      '在已开放的电话入口，可以从模型菜单选择 Gemini 4 Live，再从设置选择音色。',
+      '支持边看相机边聊，也可以发照片问 V。V 可以调用现有的查询、作图和后台办事工具。',
+    ],
+  },
+  {
     version:'voice-app-web-parity.20261203.1',date:'2026-12-03',
     title:'App 和网页通话一个样：说话时压低 V、边说边出字、断线后接着说',
     items:[

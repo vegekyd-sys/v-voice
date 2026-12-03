@@ -44,6 +44,7 @@ import { createVoiceTranscriptLog } from '../realtime-direct-tools/transcript-lo
 import {VOICE_CONTEXT_HISTORY_REQUEST,voiceConversationContext} from '../realtime-direct-tools/conversation-context.mjs';
 import {grokVoice} from '../realtime-direct-tools/grok-provider.mjs';
 import {gptLiveVoice} from '../realtime-direct-tools/gpt-live-provider.mjs';
+import {geminiLiveVoice, GEMINI_LIVE_MODEL} from '../realtime-direct-tools/gemini-live-provider.mjs';
 import {seedRealtimeVoice} from '../realtime-direct-tools/seedrealtime-provider.mjs';
 import {seeduplexVoice} from '../seeduplex-realtime-provider.mjs';
 import {idleHangupFromEnv} from '../realtime-direct-tools/idle-hangup.mjs';
@@ -78,7 +79,7 @@ export const callAttemptLimit = binding => binding.permissionProfile === 'uniden
 export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '' }) {
   let agentControl = null;
   if (!['native','speaker'].includes(phoneInputPolicy)) throw new Error('Invalid phone input policy');
-  if (!["gpt-live","seeduplex","seedrealtime","grok","gpt-live-11"].includes(defaultModel)) throw new Error("Invalid default voice model");
+  if (defaultModel !== "gpt-live" && !RELAY_MODELS.includes(defaultModel)) throw new Error("Invalid default voice model");
   if (typeof enableGptLive11 !== 'boolean') throw new Error('Invalid GPT Live 1.1 visibility setting');
   if (typeof enableGptLiveOne !== 'boolean') throw new Error('Invalid GPT Live One visibility setting');
   if (typeof enableGrok !== 'boolean') throw new Error('Invalid Grok visibility setting');
@@ -92,7 +93,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   if (defaultModel === 'gpt-live' && !enableGptLiveOne) defaultModel = fallback();
   // (SeedRealtime is the default where this node offers it; a node without it, the devices' node, offers SeedDuplex.
   // An entry that may not dial it, a guest's, falls back on the page to the caller's own choice: model-options.mjs.)
-  if (defaultModel === 'seedrealtime' && !phoneModels().some(m => m.id === 'seedrealtime' && m.available)) defaultModel = phoneModels().find(m => m.id === 'seeduplex' && m.available)?.id ?? fallback();
+  if (modelTraits(defaultModel).directVision && !phoneModels().some(m => m.id === defaultModel && m.available)) defaultModel = phoneModels().find(m => m.id === 'seeduplex' && m.available)?.id ?? fallback();
   basePath = basePath.replace(/\/$/u, "");
   if (basePath && !/^\/[a-zA-Z0-9_-]+$/u.test(basePath)) throw new Error("Invalid voice base path");
   const hosted = Boolean(publicOrigin || accessToken);
@@ -405,9 +406,12 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     try{normalizeDeviceActions(params.nativeDeviceActions);}catch{return reply(400,{error:'不支持的设备能力协议'});}
     if(params.nativeRuntimeVersion!==undefined&&params.nativeRuntimeVersion!==1)return reply(400,{error:'不支持的原生能力协议'});
     if(params.nativeMediaVersion!==undefined&&(params.nativeMediaVersion!==1||params.nativeRuntimeVersion!==1))return reply(400,{error:'不支持的原生媒体协议'});
-    if (params.model && !['gpt-live','seeduplex','seedrealtime','grok','gpt-live-11'].includes(params.model)) return reply(400,{error:'没有这个语音模型'});
+    if (params.model && params.model !== 'gpt-live' && !RELAY_MODELS.includes(params.model)) return reply(400,{error:'没有这个语音模型'});
     if (params.model === 'grok') {
       try { grokVoice(params.voice); } catch (error) { return reply(400,{error:error.message}); }
+    }
+    if (params.model === GEMINI_LIVE_MODEL && params.voice !== undefined) {
+      try { geminiLiveVoice(params.voice); } catch (error) { return reply(400,{error:error.message}); }
     }
     if (params.model === 'gpt-live-11' && params.voice !== undefined) {
       try { gptLiveVoice(params.voice); } catch (error) { return reply(400,{error:error.message}); }
@@ -1661,6 +1665,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       audit:board?event=>{board.observe(event);assets?.observe(event);voiceAudit(event);}:voiceAudit,
       toolEnvironment:Object.fromEntries(["LARKSUITE_CLI_CONFIG_DIR","LARKSUITE_CLI_DATA_DIR"].filter(key=>process.env[key]).map(key=>[key,process.env[key]])),
       apiKeys:{
+      geminiLive:process.env.VOICE_GEMINI_LIVE==='1'?process.env.GOOGLE_API_KEY:undefined,
       seedrealtime:process.env.VOICE_SEED_REALTIME==='1'?(process.env.VOICE_SEED_REALTIME_API_KEY??process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY):undefined,
       seeduplex:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY,
       grok:process.env.XAI_API_KEY,

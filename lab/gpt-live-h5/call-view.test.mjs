@@ -134,12 +134,15 @@ test('completion must not reorder overlapping captions or hide the newest answer
 
 test('the voice shown and chosen is the selected model\'s own; a model without a choice has an empty list', () => {
   const doubao = [{id: 'xiaohe', label: '小何 · 甜美活泼'}, {id: 'taozi', label: '桃子 · 甜美'}], live = [{id: 'sol', label: 'Sol · 从容松弛'}, {id: 'maple', label: 'Maple · 活泼直率'}];
-  const view = createCallView({doubao: {voices: doubao, voice: 'taozi'}, live11: {voices: live, voice: 'sol'}, grok: {voices: [{id: 'iris', label: 'Iris'}], voice: 'iris'}});
+  const gemini = [{id:'Aoede',label:'Aoede'}, {id:'Sulafat',label:'Sulafat'}];
+  const view = createCallView({geminiLive:{voices:gemini,voice:'Sulafat'}, doubao: {voices: doubao, voice: 'taozi'}, live11: {voices: live, voice: 'sol'}, grok: {voices: [{id: 'iris', label: 'Iris'}], voice: 'iris'}});
   assert.deepEqual(voiceChoice(view.get()), {model: 'seeduplex', voices: doubao, current: doubao[1]});
   view.set({model: 'gpt-live-11'});
   assert.deepEqual(voiceChoice(view.get()), {model: 'gpt-live-11', voices: live, current: live[0]});
+  view.set({model:'gemini-4-live'});
+  assert.deepEqual(voiceChoice(view.get()),{model:'gemini-4-live',voices:gemini,current:gemini[1]});
   // GPT Live One has one voice, and Grok keeps its own trial picker: nothing for Settings to list.
   for (const model of ['gpt-live', 'grok', null]) { view.set({model}); assert.deepEqual(voiceChoice(view.get()), {model, voices: [], current: null}); }
   assert.deepEqual(voiceChoice(createCallView().get()), {model: 'seeduplex', voices: [], current: null});
-  assert.deepEqual(Object.values(VOICE_SLOTS).map(slot => slot.storage), ['v.seedRealtime.voice', 'v.doubao.voice', 'v.gptLive11.voice']);
+  assert.deepEqual(Object.values(VOICE_SLOTS).map(slot => slot.storage), ['v.geminiLive.voice', 'v.seedRealtime.voice', 'v.doubao.voice', 'v.gptLive11.voice']);
 });
