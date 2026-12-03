@@ -191,6 +191,27 @@ test('a retired direct transport releases its visitor lock before heartbeat expi
  assert(live.has(next.voiceSessionId));
 });
 
+test('a direct call with no API request for 45 s ends as heartbeat-timeout, not as a hang-up',async t=>{
+ // A client that dials and keeps its socket busy but never sends a heartbeat is ended by the 15 s sweep.
+ t.mock.timers.enable({apis:['setInterval','Date'],now:Date.now()});
+ const live=new Set(),closes=[];let id=0;
+ const directVoice={models:()=>[{id:'seeduplex',available:true}],reserve:async()=>{const voiceSessionId='idle-'+(++id);live.add(voiceSessionId);return {voiceSessionId,transport:'gateway-relay'};},hasSession:id=>live.has(id),close:async(id,why)=>{closes.push([id,why]);live.delete(id);},dispose:async()=>{}};
+ const f=await fixture(t,{directVoice}),a=await f.visitor();
+ const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
+ // One sweep at a time, each finished before the next, as 15 s apart in service.
+ const advance=async ms=>{for(let at=0;at<ms;at+=15000){t.mock.timers.tick(15000);await settle();}};
+ const call=await(await f.request('/voice/api/session?entry=tianyi',a,{model:'seeduplex'})).json();
+ await advance(30000);
+ assert.equal((await f.request('/voice/api/heartbeat?entry=tianyi',a,call)).status,200);
+ await advance(45000);
+ assert.deepEqual(closes,[],'A heartbeat 45 s ago keeps the call');
+ await advance(15000);
+ assert.deepEqual(closes,[[call.voiceSessionId,'heartbeat-timeout']]);
+ const next=await(await f.request('/voice/api/session?entry=tianyi',a,{model:'seeduplex'})).json();
+ assert.equal((await f.request('/voice/api/close?entry=tianyi',a,next)).status,200);
+ assert.deepEqual(closes.at(-1),[next.voiceSessionId,'requested'],'A hang-up keeps its own reason');
+});
+
 test('close acknowledges only this visitor\'s confirmed retired call and never closes a newer owner',async t=>{
  const live=new Set(),closes=[];let id=0;
  const directVoice={models:()=>[{id:'seeduplex',available:true}],reserve:async()=>{const voiceSessionId='retired-'+(++id);live.add(voiceSessionId);return {voiceSessionId,transport:'gateway-relay'};},hasSession:id=>live.has(id),close:async id=>{closes.push(id);live.delete(id);},dispose:async()=>{}};

@@ -102,6 +102,14 @@ ws.on('message', raw => {
   }
 });
 const closed = new Promise(resolve => ws.on('close', (code) => { log.push({at: now(), type: 'closed', code}); resolve(); }));
+// The App's HTTP heartbeat, every 10 s. The service ends a call that has had no /api request for 45 s
+// (logged as heartbeat-timeout), whatever its socket is doing: without this, a run past 45 s is cut 45–60 s in.
+const heartbeat = setInterval(() => {
+  if (!reservation) return;
+  request('POST', '/voice/api/heartbeat', {...headers, origin, 'content-type': 'application/json'}, JSON.stringify({voiceSessionId: reservation.voiceSessionId}))
+    .then(response => { if (response.status !== 200) log.push({at: now(), type: 'heartbeat', status: response.status}); })
+    .catch(error => log.push({at: now(), type: 'heartbeat', error: error.message}));
+}, 10000);
 
 function createDecoder() {
   const mic = createMicDecoder();
@@ -144,7 +152,7 @@ for (let i = 0; i < rounds && ws.readyState === WebSocket.OPEN; i++) {
   turn().firstAudioAt = play.firstAfter;
   await until(() => play.until < now() - 1200, 40000);
 }
-clearInterval(mic); clearInterval(marks);
+clearInterval(mic); clearInterval(marks); clearInterval(heartbeat);
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);
 const result = {model, media, declared: declare, nativeMedia, kbps, rounds,
   turns: turns.map(t => ({name: t.name, heard: t.userFinal.map(u => u.text).join(' / '), endToUserFinalMs: t.userFinal[0] ? t.userFinal[0].at - t.endedAt : null,
