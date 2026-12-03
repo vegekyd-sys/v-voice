@@ -3545,6 +3545,20 @@ test('ordinary Gemini speech uses the shared floor decision and a confirmed stop
   assert.equal(f.client.sent.filter(e=>e.type==='audio').length,before);
 });
 
+test('a provider draft that expressly tells V to stop clears without waiting for a judge',async t=>{
+  let judgements=0;
+  const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},
+    floorJudge:async()=>{judgements++;return {toV:false};}});
+  t.after(()=>f.service.dispose());
+  const audio={inlineData:{mimeType:'audio/pcm;rate=24000',data:Buffer.alloc(9600).toString('base64')}};
+  f.event({serverContent:{modelTurn:{parts:[audio]},outputTranscription:{text:'我说到潮汐。'}}});
+  f.client.emit('message',Buffer.from('{"type":"playback.state","speaking":true}'),false);
+  f.event({voiceActivity:{type:'ACTIVITY_START'}});
+  f.event({serverContent:{inputTranscription:{text:'喂，别讲了'}}});
+  assert(f.client.sent.some(e=>e.type==='audio.clear'));
+  assert.equal(judgements,0);
+});
+
 test('the native speech-control stream keeps its clock through greeting and playback muting',async t=>{
   const frames=[];
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1,

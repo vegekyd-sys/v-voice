@@ -52,3 +52,19 @@ test('ASR start-time revision cannot cancel twice and stale controls cannot canc
   f.result('等一下。',0,true);response='new';await new Promise(r=>setTimeout(r,40));assert.equal(f.hits.length,0);
   for(let i=0;i<80;i++)f.detector.append(Buffer.alloc(960));f.result('先停。',1500,true);f.detector.close();await new Promise(r=>setTimeout(r,40));assert.equal(f.hits.length,0);
  });
+
+test('an overlapping bare stop can use a short PCM pause but ordinary speech cannot',async t=>{
+ const f=fixture({endWindowMs:300,getResponseId:()=>'reply'});
+ t.after(()=>f.detector.close());
+ await f.detector.connect();
+ const voice=Buffer.alloc(960,5),silence=Buffer.alloc(960);
+ for(let i=0;i<10;i++)f.detector.append(voice);
+ f.result('停一下');
+ assert.equal(f.hits.length,0);
+ for(let i=0;i<10;i++)f.detector.append(silence);
+ f.result('听一下');
+ assert.equal(f.hits.length,0);
+ f.result('停一下');
+ assert.equal(f.hits.length,1);
+ assert(f.peers[0].config.hotwords.includes('停一下'));
+});

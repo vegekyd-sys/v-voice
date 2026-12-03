@@ -13,6 +13,8 @@ target.mkdir(parents=True, exist_ok=True)
 phrases = {
     'floor-long': '给我口头聊十几秒。讲讲海水为什么有盐，至少说四个原因，直接说，不用做板书。',
     'floor-stop': '停一下。',
+    'floor-quick': '打住。',
+    'floor-listen': '听一下。',
     'floor-stop1': '喂，停一下。',
     'floor-stop2': '微，先停。',
     'floor-stop3': '先停一下。',

@@ -3,16 +3,18 @@ import {Pcm24To16Resampler} from '../seeduplex-realtime-provider.mjs';
 
 // Speech control only. This lane cannot admit a turn, invoke a tool, cancel a
 // task, or gate the continuous audio sent to the native speech model.
+const STOP_PHRASES=['等一下','等一等','等等','先停一下','先停','停一下','暂停一下','先别说','别说了','别讲了','不要讲了','打住','听我说'];
+const STOP_PATTERN='(?:'+STOP_PHRASES.join('|')+')';
+
 export function explicitSpeechStop(text,final=false){
   const value=String(text??'').replace(/[\s\p{P}\p{S}]/gu,'');
   // A partial "wait / stop" is also the start of ordinary television dialogue.
   // Only a direct address or an explicit reference to V's speech can take the
   // early path. Ambiguous standalone commands must finish first; later words
   // about a file, walking or another person cannot become playback authority.
-  const stop='(?:等一下|等一等|等等|先停一下|先停|停一下|暂停一下|先别说|别说了|别讲了|不要讲了|打住|听我说)';
-  if(new RegExp('^(?:V|v|小V|小v|喂|微|维|小何)'+stop,'u').test(value))return true;
-  if(new RegExp('^'+stop,'u').test(value)&&/(?:别讲故事|不要讲故事|别说故事|不用继续讲|换个问题|换一个问题|我还没说完)/u.test(value))return true;
-  return final&&new RegExp('^(?:'+stop+'|停|暂停){1,3}$','u').test(value);
+  if(new RegExp('^(?:V|v|小V|小v|喂|微|维|小何)'+STOP_PATTERN,'u').test(value))return true;
+  if(new RegExp('^'+STOP_PATTERN,'u').test(value)&&/(?:别讲故事|不要讲故事|别说故事|不用继续讲|换个问题|换一个问题|我还没说完)/u.test(value))return true;
+  return final&&new RegExp('^(?:'+STOP_PATTERN+'|停|暂停){1,3}$','u').test(value);
 }
 
 export class NativeInterruptAsr{
@@ -28,6 +30,7 @@ export class NativeInterruptAsr{
     if(this.closed)throw Error('Speech control is closed');
     const epoch=++this.epoch;
     const asr=this.createAsr({apiKey:this.apiKey,speakerInfo:false,nonstream:false,endWindowMs:this.endWindowMs,
+      ...(this.endWindowMs==null?{}:{hotwords:STOP_PHRASES}),
       onResult:e=>{if(!this.closed&&epoch===this.epoch)this.result(e);},
       onError:()=>this.lost(epoch),onClose:()=>this.lost(epoch)});
     this.asr=asr;
@@ -42,9 +45,13 @@ export class NativeInterruptAsr{
       const owner=this.getResponseId?this.windows.findLast(x=>x.startMs<=start)?.responseId:null;
       if(this.onUtterance&&Number.isFinite(start)&&owner&&owner===this.getResponseId()&&this.isSpeaking()&&turn.text)
         this.onUtterance({text:turn.text,final:turn.definite===true,responseId:owner});
-      const early=explicitSpeechStop(turn.text,false),final=turn.definite===true&&explicitSpeechStop(turn.text,true);
+      const early=explicitSpeechStop(turn.text,false);
+      // Use the audio clock for short, clean controls. Ordinary draft text
+      // still needs the endpoint from the recognizer to reach the floor judge.
+      const paused=this.endWindowMs!=null&&this.lastVoiceMs>=start&&this.inputBytes/32-this.lastVoiceMs>=180;
+      const final=(turn.definite===true||paused)&&explicitSpeechStop(turn.text,true);
       if(this.pending&&start>=this.pending.start-750&&(!final||Math.abs(start-this.pending.start)>750)){clearTimeout(this.settle);this.pending=null;}
-      if(!Number.isFinite(start)||start<=this.lastControlStart+750||!explicitSpeechStop(turn.text,turn.definite===true))continue;
+      if(!Number.isFinite(start)||start<=this.lastControlStart+750||!(early||final))continue;
       // Mark even an idle control: replayed ASR history cannot later cancel a
       // new response just because V started speaking after the original words.
       // A delayed transcript must not cancel the answer to a newer user turn.
@@ -60,6 +67,11 @@ export class NativeInterruptAsr{
     if(this.getResponseId){this.windows.push({startMs:this.inputBytes/32,responseId:this.isSpeaking()?this.getResponseId():null});
       if(this.windows.length>1600)this.windows.splice(0,this.windows.length-1600);}
     this.inputBytes+=pcm.length;
+    if(this.endWindowMs!=null){
+      let power=0;
+      for(let i=0;i+1<pcm.length;i+=2)power+=pcm.readInt16LE(i)**2;
+      if(power>500**2*(pcm.length/2))this.lastVoiceMs=this.inputBytes/32;
+    }
     if(this.ready){try{this.asr.append(pcm);}catch{this.lost(this.epoch);}}
   }
   lost(epoch){

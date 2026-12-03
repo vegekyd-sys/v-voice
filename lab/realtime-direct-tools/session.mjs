@@ -1,5 +1,6 @@
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {createUplinkLag} from './uplink-lag.mjs';
+import {explicitSpeechStop} from './native-interrupt.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
@@ -497,6 +498,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const floor=s.floor;
     if(!floor||floor.state==='dropped'||responseId&&responseId!==floor.responseId)return;
     if(!managed&&floor.state!=='heard')return;
+    // A clearly addressed stop, or a completed standalone stop, does not
+    // need a second semantic classifier. Either recognizer can deliver it.
+    if(managed&&explicitSpeechStop(heard,!partial)){
+      cutFloor(s);
+      return;
+    }
     if(partial){
       if(!managed||floor.final||(floor.partialCount??0)>=2||floor.partial&&heard.length<floor.partial.length+4)return;
       if(heard.replace(/[\s\p{P}\p{S}]/gu,'').length<2)return;
