@@ -464,6 +464,9 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
       model:d.model,inputPolicy:d.multiSpeaker?'speaker':'native',
       firmware:firmwareReports.get(d.id) ?? null})),
     activeCalls: () => [...connections.values()].filter(c => c.call).length,
+    // v-voice calls active: which device, model and since when; no audio or words.
+    callDetails: () => [...connections.values()].filter(c => c.call).map(c => ({deviceId:c.device.id,sessionKey:c.device.sessionKey??null,
+      model:c.call.model??null,startedAt:c.call.startedAt,connecting:!c.call.readyAt,voiceSessionId:c.call.id??null})),
     busy: sessionKey => [...connections.values()].some(c => c.call && c.device.sessionKey === sessionKey),
     connected: () => [...connections.values()].map(c => ({deviceId:c.device.id,inCall:Boolean(c.call),connectedAt:c.connectedAt})),
     handleUpgrade(req, socket, head, {dialect = 'native'} = {}) {

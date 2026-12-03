@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-cli-calls.20261203.1',date:'2026-12-03',
+    title:'V 能查谁在打电话、最近的通话和通话内容',
+    items:[
+      '问 V「现在谁在打电话」，它能说出在哪个群或私聊、用的什么模型、打了多久，还有几个后台任务在跑。',
+      '也能列出最近几天的语音通话，按群和私聊汇总；指定某个会话或某通电话，能看到双方说了什么、用了哪些工具。',
+      '通话内容只在 Tianyi 本人问的时候回答，其他人问 V 不会查。',
+    ],
+  },
+  {
     version:'voice-seedrealtime-interrupt.20261203.1',date:'2026-12-03',
     title:'豆包 SeedRealtime 讲解时喊停马上停，旁边有人说话不再打断',
     items:[
