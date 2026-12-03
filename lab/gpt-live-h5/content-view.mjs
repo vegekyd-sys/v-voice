@@ -341,6 +341,7 @@ export function createContentView(document, window, { onReading = () => {}, onSa
     }
   });
   return {
+    openItem(item,anchor){const result=contentItems(item,window.location.href)[0];if(result)open(result,anchor);},
     render(target, item, { auto = false, inline = false } = {}) {
       const contents = contentItems(item, window.location.href);
       if (!contents.length) {

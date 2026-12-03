@@ -223,6 +223,79 @@ import VVoiceCore
         try await until { try await web.evaluateJavaScript("document.querySelector('#readerBody img') !== null") as? Bool == true }
         XCTAssertTrue(call.active)
     }
+    func testCameraKeepsSharingThroughImageDelivery() async throws {
+        let call = try await client(); call.model = try XCTUnwrap(VoiceModel(rawValue: "seedrealtime"))
+        try await call.startOrContinue()
+        let host = H5WebHost(call: call, onError: { XCTFail($0) })
+        host.latest = H5Snapshot.make(call, visible: true)
+        let web = host.makeWebView()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene); window.rootViewController = UIViewController(); window.makeKeyAndVisible()
+        window.rootViewController!.view.addSubview(web); web.frame = window.rootViewController!.view.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        defer { window.isHidden = true; previous?.makeKeyAndVisible(); host.dispose(); web.configuration.userContentController.removeScriptMessageHandler(forName: "voice", contentWorld: .page) }
+        try await until { host.ready }
+        _ = try await web.evaluateJavaScript("""
+          const handler=window.webkit.messageHandlers.voice;
+          const original=handler.postMessage.bind(handler);
+          const card=document.createElement('canvas'); card.width=320; card.height=240;
+          const ctx=card.getContext('2d'); ctx.fillStyle='#235fa2'; ctx.fillRect(0,0,320,240);
+          ctx.fillStyle='#ffc266'; ctx.beginPath(); ctx.moveTo(45,125);ctx.lineTo(275,125);ctx.lineTo(230,177);ctx.lineTo(92,177);ctx.closePath();ctx.fill();
+          ctx.fillStyle='#e47d3a';ctx.beginPath();ctx.moveTo(95,125);ctx.lineTo(177,57);ctx.lineTo(211,125);ctx.closePath();ctx.fill();
+          const jpeg=card.toDataURL('image/jpeg');
+          window.fixtureLayout=null; window.fixtureProactive=[];
+          handler.postMessage=message=>{
+            if(message.action==='cameraStart')return Promise.resolve({canFlip:true});
+            if(message.action==='cameraFrame')return Promise.resolve({jpeg:jpeg.split(',')[1]});
+            if(message.action==='cameraLayout'){window.fixtureLayout=message.payload;return Promise.resolve({layer:false});}
+            if(message.action==='cameraStop')return Promise.resolve({});
+            if(message.action==='uploadReference')return Promise.resolve({direct:true});
+            if(message.action==='service'&&message.payload.route==='page/proactive'){
+              const {on}=message.payload.body;window.fixtureProactive.push(on);return Promise.resolve({on});
+            }
+            return original(message);
+          };
+          new MutationObserver(()=>{
+            for(const img of document.images)if(img.getAttribute('src')==='https://fixture.invalid/paper-boat.jpg')img.src=jpeg;
+          }).observe(document.body,{childList:true,subtree:true});
+          document.querySelector('[aria-label="分享相机"]').click();
+          """)
+        try await until { try await web.evaluateJavaScript("document.querySelector('.photo-camera')?.dataset.ready === 'true'") as? Bool == true }
+        _ = try await web.evaluateJavaScript("document.querySelector('.camera-proactive').click()")
+        try await until { try await web.evaluateJavaScript("document.querySelector('.camera-proactive')?.getAttribute('aria-pressed') === 'true'") as? Bool == true }
+        func screenshot(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        screenshot("ios-before")
+        try await command("event", event:["type":"tool.call","callId":"draw-camera-fixture","name":"exec","activity":"image","stage":"生成图片中"])
+        try await until {
+            host.update(H5Snapshot.make(call, visible: true), foreground: true)
+            return try await web.evaluateJavaScript("document.body.innerText.includes('生成图片中')") as? Bool == true
+        }
+        screenshot("ios-during")
+        try await command("event", event:["type":"backend.result","callId":"draw-camera-fixture","text":"![纸船](https://fixture.invalid/paper-boat.jpg)"])
+        try await command("event", event:["type":"tool.result","callId":"draw-camera-fixture","name":"exec"])
+        try await until {
+            host.update(H5Snapshot.make(call, visible: true), foreground: true)
+            return try await web.evaluateJavaScript("Boolean(document.querySelector('.camera-result img')?.naturalWidth) && !document.body.innerText.includes('生成图片中')") as? Bool == true
+        }
+        try await until { (try await stats()["acknowledgements"] as? [String])?.contains("draw-camera-fixture") == true }
+        let layout = try await web.evaluateJavaScript("""
+          (()=>{const p=document.querySelector('.camera-proactive'),r=document.querySelector('.camera-result'),
+            a=p.getBoundingClientRect(),b=r.getBoundingClientRect(),box=document.querySelector('.photo-camera').getBoundingClientRect();
+            return p.getAttribute('aria-pressed')==='true' && a.bottom<b.top && b.bottom<=box.bottom
+              && window.fixtureProactive.length===1 && window.fixtureLayout?.holes.some(h=>Math.abs(h[1]-b.top)<2);})()
+          """) as? Bool
+        XCTAssertEqual(layout, true, "The preview must leave room for both controls, while capture stays active")
+        screenshot("ios-after")
+        _ = try await web.evaluateJavaScript("document.querySelector('.camera-result').click()")
+        try await until { try await web.evaluateJavaScript("!document.getElementById('contentReader').hidden && !!document.querySelector('#readerBody img')") as? Bool == true }
+    }
     func testServiceProjectedH5RendersSpeakersAndReportWhileCaptureSurvivesReload() async throws {
         try await verifySpeakersReportAndReload(runtime: true)
     }

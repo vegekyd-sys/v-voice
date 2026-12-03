@@ -49,7 +49,7 @@ function useProactive(setProactive, owner, sharing) {
   return {on, pending, toggle, hint};
 }
 
-export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive}) {
+export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive, result}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0), nativeFrameAt = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
@@ -173,7 +173,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         const inside = (x,y) => { const top = document.elementFromPoint(x,y); return !top || el.contains(top); };
         const visible = !document.hidden && box.width > 2 && box.height > 2 &&
           [[0.5,0.5],[0.15,0.15],[0.85,0.15],[0.15,0.85],[0.85,0.85]].every(([fx,fy]) => inside(box.left + box.width*fx, box.top + box.height*fy));
-        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-hint,.camera-actions button')].slice(0,8).map(item => {
+        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-hint,.camera-actions button,.camera-result')].slice(0,8).map(item => {
           const r = item.getBoundingClientRect(), radius = parseFloat(getComputedStyle(item).borderTopLeftRadius) || 0;
           return [round(r.left),round(r.top),round(r.width),round(r.height),Math.min(radius,r.height/2)];
         });
@@ -277,8 +277,12 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
       </button>}
       {onFrame ? null :<button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
+      {proactive.hint && !error && <p className="camera-hint" role="status">先说一句要 V 看什么，再把画面给 V 看。</p>}
     </div>
-    {proactive.hint && !error && <p className="camera-hint" role="status">开了。先说一句要我看什么，比如「读出画面上的数字」，然后只举给我看。</p>}
+    {result && !error && <button type="button" className="camera-result" onClick={result.open}>
+      {result.url && (result.kind==='image' ? <img src={result.url} alt="" onLoad={result.shown}/> : <video src={result.url} muted playsInline preload="metadata" onLoadedMetadata={result.shown}/>)}
+      <span>{result.kind==='video'?'视频':'图'}做好了 · 查看</span>
+    </button>}
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}

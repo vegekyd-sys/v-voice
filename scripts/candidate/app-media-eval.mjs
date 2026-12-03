@@ -26,6 +26,8 @@ const [model = 'seedrealtime', media = 'opus', kbpsText = '0', roundsText = '4']
 if (!['opus', 'pcm'].includes(media)) throw Error('media: opus | pcm');
 const kbps = Number(kbpsText), rounds = Number(roundsText);
 const cameraDir = process.env.VOICE_TEST_CAMERA_DIR;
+const itinerary = process.env.VOICE_TEST_ITINERARY ? JSON.parse(await readFile(process.env.VOICE_TEST_ITINERARY)) : null;
+if(itinerary&&(!cameraDir||!Array.isArray(itinerary.actions)||!Number.isFinite(itinerary.durationMs)||itinerary.durationMs<180000||itinerary.durationMs>300000))throw Error('An itinerary requires camera material and a 3–5 minute duration');
 const cameraMode = process.env.VOICE_TEST_CAMERA_MODE ?? 'previous';
 const cameraDiagnostic = process.env.VOICE_TEST_CAMERA_DIAGNOSTIC === '1';
 const cameraReadability=process.env.VOICE_TEST_CAMERA_READABILITY==='1';
@@ -133,7 +135,9 @@ ws.on('message', raw => {
       if(recordGestures)gestureAudio.push({at:Math.max(now(),play.until),pcm:raw});
       onAudio(typeof raw==='number'?raw:raw.length);
     }
-    if (e.op === 'audio.clear') clear();
+    if (e.op === 'audio.clear') { clear(); if(itinerary)log.push({type:e.op,at:now(),responseId:e.responseId}); }
+    if(itinerary&&['task.upsert','task.remove','document.present'].includes(e.op))
+      log.push({type:e.op,at:now(),id:e.id??e.document?.id,activity:e.activity,stage:e.stage,outcome:e.outcome});
     if (e.op === 'uplink.lag') { behind = e.behind; log.push({at: now(), type: 'uplink.lag', behind: e.behind, lagMs: e.lagMs}); }
     if (e.op === 'conversation.row' && e.row.role === 'user' && e.row.complete) turn()?.userFinal.push({at: now(), text: e.row.text});
     if (e.op === 'conversation.row' && e.row.role === 'assistant' && e.row.complete) {
@@ -189,11 +193,12 @@ async function cameraRun() {
   const toggle = on => request('POST','/voice/api/page/proactive',{...headers,origin,'content-type':'application/json'},
     JSON.stringify({voiceSessionId:reservation.voiceSessionId,on})).then(r=>r.status===200&&JSON.parse(r.body).on===on);
   let proactive=false;
-  const voice = async name=>{const pcm=await readFile(`${cameraDir}/${name}.pcm`);
+  const voice = async name=>{const pcm=await readFile(`${dir}/${name}.pcm`).catch(error=>error.code==='ENOENT'?readFile(`${cameraDir}/${name}.pcm`):Promise.reject(error));
+    play.firstAfter=null;
     turns.push({name,startedAt:now(),endedAt:null,userFinal:[],firstAudioAt:null});
     speech=pcm;offset=0;};
   const planner = cameraMode==='paced'?cameraPhoto.createPacedFramePlanner():cameraMode==='previous'?cameraPhoto.createFramePlanner():null, uploads=[];
-  let frameTask, running=true, scene='empty', phase=cameraReadability?'P2':cameraDiagnostic?'P1':'P0', interval=1050;
+  let frameTask, running=true, scene='empty', phase=itinerary?'integration':cameraReadability?'P2':cameraDiagnostic?'P1':'P0', interval=1050;
   let byteTotal=0, offeredFrames=0;
   const camera = async ()=>{
     if(!running||ws.readyState!==WebSocket.OPEN)return;
@@ -220,6 +225,25 @@ async function cameraRun() {
   const stressStart=now();
   event('stress.start');
   shaped.reset();
+  if(itinerary){
+    for(const step of itinerary.actions){
+      await until(()=>now()-stressStart>=step.atMs||ws.readyState!==WebSocket.OPEN,Math.max(1,step.atMs-(now()-stressStart)+100));
+      if(ws.readyState!==WebSocket.OPEN)break;
+      event('itinerary.step',step);
+      if(step.camera==='on')void camera();
+      if(step.proactive!==undefined){proactive=await toggle(step.proactive)?step.proactive:proactive;event('proactive',{on:proactive});}
+      if(step.scene){if(!cameraData.frames[step.scene])throw Error('Unknown synthetic scene');scene=step.scene;}
+      if(step.voice){if(speech)throw Error('Overlapping synthetic speech');await voice(step.voice);}
+    }
+    await until(()=>now()-stressStart>=itinerary.durationMs||ws.readyState!==WebSocket.OPEN,itinerary.durationMs);
+    running=false;clearTimeout(frameTask);
+    event('stress.end');
+    for(const [i,t] of turns.entries()){
+      const limit=turns[i+1]?.startedAt??Infinity;
+      t.firstAudioAt=log.find(e=>e.type==='audio.first'&&e.at>t.endedAt&&e.at<limit)?.at??null;
+    }
+    return {mode:cameraMode,uploads,offeredFrames,byteTotal,stressWire:shaped.metrics(),stressMic:{frames,opusPackets,shed},proactive:log.some(e=>e.type==='proactive'&&e.on),reservation:reservation.voiceSessionId};
+  }
   void camera();
   if(cameraReadability){
     for(const card of cameraData.cards){

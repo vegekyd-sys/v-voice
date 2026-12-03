@@ -6,7 +6,7 @@ const MIN_INTERVAL_MS=1500;
 const MAX_FRAME_AGE_MS=1900;
 const dim=24;
 const options={useTArray:true,formatAsRGBA:true,maxResolutionInMP:3,maxMemoryUsageInMB:48};
-const signature=bytes=>{
+export const cameraSignature=bytes=>{
   const image=jpeg.decode(bytes,options), samples=[];
   for(let y=0;y<dim;y++)for(let x=0;x<dim;x++){
     const i=(Math.floor((y+.5)*image.height/dim)*image.width+Math.floor((x+.5)*image.width/dim))*4;
@@ -14,7 +14,7 @@ const signature=bytes=>{
   }
   return samples;
 };
-const different=(a,b)=>{
+export const cameraChanged=(a,b)=>{
   if(!b)return true;
   const diffs=a.map((value,i)=>value-b[i]), center=diffs.slice().sort((x,y)=>x-y)[Math.floor(diffs.length/2)];
   return diffs.filter(diff=>Math.abs(diff-center)>=18).length>=5;
@@ -54,7 +54,7 @@ export function createCameraWatcher({observer,canSpeak,speak,audit,onStop=()=>{}
   const arm=(goal,language,initial)=>{
     if(typeof goal!=='string'||!goal.trim())return false;
     stop();task={goal:goal.trim().slice(0,320),language:typeof language==='string'?language.slice(0,64):''};
-    if(initial){try{considered=signature(initial);frame={signature:considered};}catch{}}
+    if(initial){try{considered=cameraSignature(initial);frame={signature:considered};}catch{}}
     return true;
   };
   const queue=()=>{
@@ -90,11 +90,11 @@ export function createCameraWatcher({observer,canSpeak,speak,audit,onStop=()=>{}
     get active(){return Boolean(task);},
     frame(jpegBytes,metadata){
       if(!task||paused)return;
-      let next;try{next=signature(jpegBytes);}catch{return;}
-      if(!different(next,frame?.signature))return;
+      let next;try{next=cameraSignature(jpegBytes);}catch{return;}
+      if(!cameraChanged(next,frame?.signature))return;
       frame={signature:next,jpeg:jpegBytes,at:now(),capturedAt:metadata?.capturedAt,sequence:metadata?.sequence};
       if(!considered){considered=next;return;}
-      pending=different(next,considered)?{...frame,stableAt:now()+STABLE_MS}:null;
+      pending=cameraChanged(next,considered)?{...frame,stableAt:now()+STABLE_MS}:null;
       queue();
     },
     speech(){if(task){paused=true;clear();}},

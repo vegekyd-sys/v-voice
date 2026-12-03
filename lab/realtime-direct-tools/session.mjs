@@ -233,8 +233,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!job)return false;
     s.narrationBusyUntil=Date.now()+NARRATION.startMs;
     s.bridge.adoptBackgroundTool(job.id,job.metadata.question);
-    s.bridge.completeBackgroundTool(job.id,{result:executionResultFacts(job.result)},{spokenText:executionFinishedLine(job.result,job.metadata),displayedFullResult:true});
-    audit({type:'execution.finished-told',voiceSessionId:s.id,status:job.result?.isError?'failed':'completed',ownWords:Boolean(job.result?.isError?job.metadata.failureLine:job.metadata.completionLine)});
+    s.bridge.completeBackgroundTool(job.id,{result:executionResultFacts(job.result)},{spokenText:executionFinishedLine(job.result,job.metadata,{trustCompletionLine:!traitsOf(s).providerTurnEvents}),displayedFullResult:true,caller:job.metadata.caller,artifact:job.result?.media?.kind});
+    audit({type:'execution.finished-told',voiceSessionId:s.id,status:job.result?.isError?'failed':job.result?.details?.status??'completed',ownWords:Boolean(job.result?.isError?job.metadata.failureLine:job.metadata.completionLine)});
     return true;
   };
   const deferred=s=>{
@@ -299,11 +299,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   const publishContent=async(s,callId,text)=>{
     if(!s.display)return {published:false,shown:false,callId,display:'unavailable'};
-    emit(s,{type:'backend.result',callId,text});
     return new Promise(resolve=>{
       const finish=shown=>{clearTimeout(timer);s.contentWaiters.delete(callId);resolve({published:true,shown,callId});};
       const timer=setTimeout(()=>finish(false),contentAckTimeoutMs);
       s.contentWaiters.set(callId,finish);
+      emit(s,{type:'backend.result',callId,text});
     });
   };
   const killOwned=async(s,id)=>{
@@ -339,7 +339,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     audit({type:'tool.media-cli',voiceSessionId:next.id,callId,phase:'carried',ok:true});
     void publishContent(next,callId,fact.kind==='image'?`![生成图片](${output.media.url})`:`[生成视频](${output.media.url})`).catch(()=>{});
     next.localExecutions??=createLocalExecutions({unfollowedSettleMs:400});
-    next.localExecutions.finished({...output,media:{...output.media,id:fact.id},instruction:'作品已经在用户屏幕的画面上（编号 '+fact.id+'），是断线前开始做的。用一句话告诉用户做好了。'},
+    next.localExecutions.finished({...output,media:{...output.media,id:fact.id},instruction:'断线前开始的作品已经完成，实际产物类型见 media.kind。用一句话告诉用户结果。'},
       {...metadata,epoch:next.epoch,owner:next.bridge,requester:audienceOf(audienceKeys.get(next.bridge))});
   }
   // `why`: which way the call ended, kept on call.closed (11/21: a call cut short left no reason).
@@ -980,29 +980,35 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
-          if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
+          if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage,caller:requestToken});throw Error('本次任务已取消');}
           if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
           if(output.media&&!output.isError){
             const {kind,url}=output.media;
             s.mediaDeliveries??=new Map();
-            const publishedAt=Date.now();
-            if(!s.mediaDeliveries.has(url))s.mediaDeliveries.set(url,publishContent(s,callId,kind==='image'?`![生成图片](${url})`:`[生成视频](${url})`));
-            // On the board the thing is already where the caller is looking; V is told its id and what is really in it.
-            // (It goes up on the board at once, not after the conversation row's receipt: a page showing the board
-            // has no such row and the receipt waited out its 2.5 s on about half the pictures of 11/21–12/01.)
-            const finishing=shelfFor(s)?assets.finish(s.id,shelved.id,output):null;
-            finishing?.catch(()=>{});
-            const presentation=await s.mediaDeliveries.get(url);
-            audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'published',shown:presentation?.shown===true,ackMs:Date.now()-publishedAt});
-            const fact=finishing?await finishing:null;
+            let publication=s.mediaDeliveries.get(url);
+            if(!publication){
+              const at=Date.now();
+              publication={published:s.display,shown:false,callId};
+              s.mediaDeliveries.set(url,publication);
+              publication.ack=publishContent(s,callId,kind==='image'?`![生成图片](${url})`:`[生成视频](${url})`).then(receipt=>{
+                Object.assign(publication,receipt);
+                audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'published',shown:receipt.shown,ackMs:Date.now()-at});
+                return receipt;
+              });
+            }
+            // Release the creation status with the finished artifact. The
+            // browser's display acknowledgement has its own lifetime.
+            emit(s,{type:'tool.result',callId,name});
+            const fact=shelfFor(s)?await assets.finish(s.id,shelved.id,output):null;
+            const presentation=traitsOf(s).providerTurnEvents ? {published:publication.published,shown:publication.shown,callId:publication.callId} : await publication.ack;
             if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
             if(fact)return {...output,media:{...output.media,id:fact.id,...(fact.name?{name:fact.name}:{}),...(fact.from?{from:fact.from}:{}),...(fact.references?{references:fact.references}:{}),...(fact.see?{see:fact.see}:{})},presentation:{...presentation,shown:presentation.shown||assets.shown(s.id,fact.id)},
-              instruction:'作品已经在用户屏幕的画面上（编号 '+fact.id+'）。用一两句话自然地告诉用户做好了'+(fact.see?'，并按 media.see 挑一两处图里真实画出来的东西说给用户听（谁在哪边、在做什么）':'')+'；不念编号和链接。'+(fact.references?'这次实际照着的参考图是：'+fact.references.map(name=>'「'+name+'」').join('、')+'；如果用户要的不是这些，换成对的那张重做。':'')+'不再保存、轮询或重复 show_content；追问进度不重新生成。之后用户说“这张”“让它动起来”，创作命令里写 --image '+(fact.kind==='video'&&fact.from?fact.from:fact.id)+'。'};
-            return {...output,presentation,instruction:'媒体已经自动提交显示。根据 presentation 回执简短说明结果，不再保存、轮询或重复 show_content；追问进度不重新生成。'};
+              instruction:'实际产物是 '+fact.kind+'，已完成，编号 '+fact.id+'。按这个实际类型简短说明已完成；只有 presentation.shown 为 true 才能说用户已经看到'+(fact.see?'，并按 media.see 挑一两处图里真实画出来的东西说给用户听（谁在哪边、在做什么）':'')+'；不念编号和链接。'+(fact.references?'这次实际照着的参考图是：'+fact.references.map(name=>'「'+name+'」').join('、')+'；如果用户要的不是这些，换成对的那张重做。':'')+'不再保存、轮询或重复 show_content；追问进度不重新生成。之后用户说“这张”“让它动起来”，创作命令里写 --image '+(fact.kind==='video'&&fact.from?fact.from:fact.id)+'。'};
+            return {...output,presentation,instruction:'只按 media.kind 和实际完成回执说明产物。只有 presentation.shown 为 true 才能说用户已经看到。不再保存、轮询或重复 show_content；追问进度不重新生成。'};
           }
           if(shelved.id)await assets.finish(s.id,shelved.id,output);
           return output;
-        },{signal,metadata:{stage,outlives:Boolean(shelved.id),lost:()=>Boolean(shelved.id&&s.lost),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine}});
+        },{signal,metadata:{stage,outlives:Boolean(shelved.id),lost:()=>Boolean(shelved.id&&s.lost),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,caller:requestToken}});
       }
       if(name==='process'&&args.action!=='list'&&!s.processes.has(args.sessionId))throw Error('只能管理本次电话发起的执行会话');
       if(name==='exec')args={...args,yieldMs:1000,...(!s.actorScoped&&Object.keys(toolEnvironment).length?{env:{...args.env,...toolEnvironment}}:{})};
@@ -1123,7 +1129,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
       audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{})});
       s.lookup.started(call);
-      let result,backgroundAck=false,lessonHandled=false;
+      let result,backgroundCaller,backgroundAck=false,lessonHandled=false;
       try {
         if(s.unidentified&&!(call.name==='explain_on_board'&&lessonTools(s).length)&&!(s.publicVoice?PUBLIC_CALL_TOOLS.has(call.name):['show_content','end_call'].includes(call.name)))throw Error('当前通话没有账号工具权限');
         if(s.sessionBound&&!s.actorReader&&['feishu_calendar','lark_read'].includes(call.name))throw Error('请使用当前会话的工具或委派给当前会话的 V');
@@ -1163,8 +1169,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(call.name==='delegate_to_v'){
           if(call.args.use_current_location){if(!s.location)throw Error('当前终端不支持定位');s.location.context();}
           frameReady(s,call.args);
-          if(s.backend.snapshot())throw Error('新任务未启动：这通电话已有一个 V 后台任务。未加入队列，不要说正在做。修改或补充原任务请调用 openclaw_agent_control 的 steer/followup；用户明确取消时先调用 cancel_task，再委派新任务。');
-          admittedUserTurns.set(call.callId,s.latestUserTurn);
+          if(s.backgroundCallId||s.backend.snapshot()){
+            const error=Error('新任务未启动：本通已有一个后台任务，未加入队列。若用户要修改进行中的任务，用 openclaw_agent_control；若是在问进度，只更新原任务的进度。说明实际状态后继续当前对话。');
+            error.activeTask=true;
+            throw error;
+          }
+          backgroundCaller=s.latestUserTurn;
+          admittedUserTurns.set(call.callId,backgroundCaller);
           if(s.heldResult){audit({type:'backend.result-superseded',voiceSessionId:s.id,callId:s.heldResult.callId});s.heldResult=null;}
           s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question);backgroundAck=true;
         }
@@ -1246,7 +1257,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         }
         if(call.name==='cancel_task')result=await cancel(s);
         if(call.name==='end_call'&&current(s)&&s.epoch===epoch)acceptEnding(s,call.callId);
-      } catch(error){result={error:controller.signal.aborted?'任务已取消。不要继续旧任务。':error.message+(s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
+      } catch(error){result={...(error.activeTask?{accepted:false,active:true,status:'not-started'}:{}),error:controller.signal.aborted?'任务已取消。不要继续旧任务。':error.message+(s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
       finally{admittedUserTurns.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot())detached.delete(s);}}
       if(!current(s))return;
       // Explicit cancellation retires results, while ordinary conversational
@@ -1290,7 +1301,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
           if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
-          target.completeBackgroundTool(call.callId,payload,options);
+          target.completeBackgroundTool(call.callId,payload,{...options,caller:backgroundCaller});
         }
       }else if(lessonHandled){/* already answered through the background hand-over */}
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
@@ -1298,9 +1309,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
-      s.lookup.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{});
-      // All receivers observe the same tool completion.
-      emit(s,{type:'tool.result',callId:call.callId,name:call.name,...((typeof result?.error==='string'||result?.isError===true)||call.name==='get_current_location'&&result?.ok===false?{failed:true}:{}),...(result?.cancelled===true?{cancelled:true}:{})});
+      s.lookup.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution,{trustCompletionLine:!traitsOf(s).providerTurnEvents}),quiet:s.localExecutions.announced(executionId)}:{});
+      // A finished artifact has already retired its original creation stage.
+      if(result?.presentation?.callId!==call.callId||result.isError)emit(s,{type:'tool.result',callId:call.callId,name:call.name,...((typeof result?.error==='string'||result?.isError===true)||call.name==='get_current_location'&&result?.ok===false?{failed:true}:{}),...(result?.cancelled===true?{cancelled:true}:{})});
     };
     const routeOutput=(kind,value,deliver)=>{if(!current(s))return;if(!s.speakerRouting||!speakerRouting?.dispatch?.(s.id,kind,value,deliver))deliver();};
     const hostCallControl=!s.unidentified&&Boolean(speakerRouting?.controlsEnding?.(s.id));
@@ -1329,7 +1340,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const learnCaller=judgedPlayback(s)&&s.surface==='phone'&&!s.unidentified&&callerVoice?.available();
     const request={providerConfig:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
-      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。没有持续观察任务时，不因画面变化开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
+      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).providerTurnEvents?'\n遇到来电者当作彼此已知的内部项目、历史决定或专有简称时，先用当前会话已有背景和经授权的记忆核对，即使转写听起来像另一个词。公开搜索只用于已经明确是公开信息的目标。若身份、指代或内部进展单靠当前可用的资料无法确定，把原话和已有条件完整交给 V 后台，或只澄清还缺的指代，不自行把近音词替换成公开对象。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。没有持续观察任务时，不因画面变化开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:text=>playbackEchoGuard&&s.surface==='phone'&&s.playing===true&&playbackEchoLike(text,s.playbackText.text),
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.

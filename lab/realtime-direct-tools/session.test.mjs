@@ -2825,10 +2825,10 @@ test('both Doubao transports offer the same tools and schemas to the same identi
   }
 });
 
-test('create_visual holds the original tool call through rendering and presentation',async t=>{
+test('create_visual holds through rendering but answers independently of the display receipt',async t=>{
   let finish, executions=0;
   const rendering=new Promise(resolve=>{finish=resolve;});
-  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},autoContentAck:false,
     mediaCli:{forCall:async()=>({execute:async()=>{executions++;return rendering;}})}});
   t.after(()=>{finish({});return f.service.dispose();});
   const tools=f.upstream.sent.find(e=>e.type==='session.create').session.tools;
@@ -2844,7 +2844,12 @@ test('create_visual holds the original tool call through rendering and presentat
   finish({isError:false,media:{kind:'image',url:'https://cdn.test/robot.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
   assert(await until(()=>receipts().length===1));
   const result=JSON.parse(receipts()[0].content[0].text);
-  assert.equal(result.presentation.shown,true);
+  assert.equal(result.presentation.shown,false,'the model must not claim a display without a receipt');
+  const delivered=f.client.sent.find(event=>event.type==='backend.result');
+  assert.equal(delivered.callId,'render');
+  assert(f.client.sent.some(event=>event.type==='tool.result'&&event.callId==='render'),'generation status closes immediately');
+  assert(f.service.contentShown(f.reservation.voiceSessionId,delivered.callId));
+  assert(await until(()=>f.audit.some(event=>event.type==='tool.media-cli'&&event.phase==='published'&&event.shown)));
   assert.equal(result.media.url,'https://cdn.test/robot.png');
   assert.equal(executions,1);
 });

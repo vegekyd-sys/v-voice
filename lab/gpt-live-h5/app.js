@@ -46,11 +46,11 @@ const contentView = document.querySelector ? createContentView(document, window,
 const renderAssistant = (target, item) => {
   // With the call board on, a delivered document stays a card in the
   // conversation: the reader would cover the picture V is talking over.
-  if (contentView) contentView.render(target, item, { auto: item.document === true && !call?.board && (!tvHost || view.get().tvLayout==='full'), inline: !tvHost || view.get().tvLayout === 'full' });
+  if (contentView) contentView.render(target, item, { auto: item.document === true && !target.closest('[data-camera=true]') && !call?.board && (!tvHost || view.get().tvLayout==='full'), inline: !tvHost || view.get().tvLayout === 'full' });
   else renderMarkdown(target, item.text, document);
 };
 if (document.querySelector) mountCallUi(document, view, {
-  renderAssistant, onDocumentShown: callId => documentShown(callId),
+  renderAssistant, onDocumentShown: callId => documentShown(callId), openMedia:(item,anchor)=>contentView?.openItem(item,anchor),
   loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query)}),
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
   boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
@@ -665,7 +665,7 @@ function documentShown(callId){
   active.shownDocuments??=new Set();
   if(active.shownDocuments.has(callId))return;
   active.shownDocuments.add(callId);
-  void api('content-shown',{voiceSessionId:active.voiceSessionId,callId}).catch(()=>{});
+  void api('content-shown',{voiceSessionId:active.voiceSessionId,callId}).catch(()=>active.shownDocuments.delete(callId));
 }
 function startPresentationRecovery(active,applyNativeControl=()=>{}){
     // Authenticated recovery is shared by native and relay transports.

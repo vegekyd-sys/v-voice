@@ -7,11 +7,17 @@ export const LOCAL_EXECUTION_POLICY='exec 返回 running/sessionId 后必须用 
 // So the model writes its own words up front and they are used only if needed.
 const EXECUTION_FINISHED_FALLBACK={done:'刚才那个弄好了。',failed:'刚才那个没弄成。'};
 const ownLine=value=>{const line=typeof value==='string'?value.trim():'';return line&&line.length<=120&&!/https?:|voice-exec-|[\r\n]/u.test(line)?line:'';};
-export const executionFinishedLine=(result,{completionLine,failureLine}={})=>result?.isError?result.accountIssue?.message||ownLine(failureLine)||EXECUTION_FINISHED_FALLBACK.failed:ownLine(completionLine)||EXECUTION_FINISHED_FALLBACK.done;
+export function executionFinishedLine(result,{completionLine,failureLine}={},{trustCompletionLine=true}={}) {
+  if (result?.isError) return result.accountIssue?.message||ownLine(failureLine)||EXECUTION_FINISHED_FALLBACK.failed;
+  const status=result?.details?.status;
+  if (status==='pending'||status==='unconfirmed') return result.content?.find(item=>item.type==='text')?.text.split('\n').at(-1)||'';
+  // The requested media type may differ from the artifact returned by the tool.
+  return (trustCompletionLine||!result?.media ? ownLine(completionLine) : '')||EXECUTION_FINISHED_FALLBACK.done;
+}
 // What the conversation needs to act on the result later; never spoken.
 export function executionResultFacts(result) {
   const text=result?.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n')??result?.error??'';
-  return JSON.stringify({status:result?.isError?result.status??'failed':'completed',...(result?.isError?{submission:result.submission}:{}),...(result?.media?{media:result.media}:{}),...(result?.presentation?{presentation:result.presentation}:{}),...(!result?.media&&text?{output:text.slice(0,600)}:{})});
+  return JSON.stringify({status:result?.isError?result.status??'failed':result?.details?.status??'completed',...(result?.isError?{submission:result.submission}:{}),...(result?.media?{media:result.media}:{}),...(result?.presentation?{presentation:result.presentation}:{}),...(!result?.media&&text?{output:text.slice(0,600)}:{})});
 }
 
 export function executionFailureResult(error) {

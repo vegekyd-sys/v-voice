@@ -1,3 +1,4 @@
+import {contentItems} from '../content-view.mjs';
 // The phone-first call page. V is the subject: a large portrait whose light
 // shows speaking, listening and thinking; one short status line; and the
 // current turn of the conversation below it. All state comes from call-view.mjs.
@@ -170,7 +171,7 @@ function Conversation({state, options, history, setHistory, onOverflow, wide, ph
   );
 }
 
-function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
+function Controls({state, actions, onHeight, camera, onCamera, cameraHost, cameraResult}) {
   const input = useRef(null), box = useRef(null);
   const [adding, setAdding] = useState(null);
   const pendingPhoto = useRef(null), sending = useRef(false);
@@ -262,7 +263,7 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost}) {
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
-      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} setProactive={liveCamera && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined} onPhoto={(photo,options) => void addPhoto(photo,true,options)} onClose={() => onCamera(false)} />,cameraHost.current)}
+      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera result={cameraResult} owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} setProactive={liveCamera && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined} onPhoto={(photo,options) => void addPhoto(photo,true,options)} onClose={() => onCamera(false)} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );
@@ -640,22 +641,25 @@ function CallPage({view, actions, options}) {
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
   const [cameraOpen,setCameraOpen] = useState(false);
   const cameraHost = useRef(null), historyBeforeCamera = useRef(false);
+  const worksAtCamera = useRef(new Set());
+  const readyWorks = [...(state.boardAssets?.assets.values() ?? [])].filter(item=>item.state==='ready'&&(item.kind==='image'||item.kind==='video'));
   const cameraVisible = cameraOpen && inCall && state.composer.enabled && state.cameraForeground !== false && !state.reading;
   useEffect(() => { setCameraOpen(false); }, [state.callStartedAt]);
   useEffect(() => { if (!inCall || state.cameraForeground === false || state.reading || !state.composer.enabled) setCameraOpen(false); }, [inCall,state.cameraForeground,state.reading,state.composer.enabled]);
   const showCamera = open => {
     if (open && state.reading) document.getElementById('readerBack')?.click();
-    if (open) { historyBeforeCamera.current = history; setHistory(false); }
+    if (open) { worksAtCamera.current=new Set(readyWorks.map(item=>item.id)); documentsAtCamera.current = new Set(cameraDocuments.map(row=>row.callId)); historyBeforeCamera.current = history; setHistory(false); }
     else setHistory(historyBeforeCamera.current);
     setCameraOpen(open);
   };
-  // A picture or clip that finishes while the camera covers the board: a chip on the camera, and a
-  // tap returns to the board where it is (call of 12/01: a video went up behind the camera, unseen).
-  const readyWorks = state.boardAssets ? [...state.boardAssets.assets.values()].filter(item => item.state === 'ready' && (item.kind === 'image' || item.kind === 'video')).map(item => item.id) : [];
-  const worksAtCamera = useRef(null);
-  useEffect(() => { if (!cameraVisible) worksAtCamera.current = null; else worksAtCamera.current ??= new Set(readyWorks); }, [cameraVisible, readyWorks.join(' ')]);
-  const newWorkId = cameraVisible && worksAtCamera.current ? readyWorks.findLast(id => !worksAtCamera.current.has(id)) : undefined;
-  const newWork = newWorkId ? state.boardAssets?.assets.get(newWorkId) ?? null : null;
+  const cameraDocuments = [...state.transcript.history,...state.transcript.current].filter(row=>row.document);
+  const documentsAtCamera = useRef(new Set());
+  const latestMedia = cameraVisible ? cameraDocuments.findLast(row=>!documentsAtCamera.current.has(row.callId) &&
+    contentItems(row,document.baseURI).some(item=>item.kind==='image'||item.kind==='video')) : null;
+  const media = latestMedia && contentItems(latestMedia,document.baseURI)[0];
+  const newWork = cameraVisible && readyWorks.findLast(item=>!worksAtCamera.current.has(item.id));
+  const cameraResult = media ? {...media,open:event=>options.openMedia?.(latestMedia,event.currentTarget),
+    shown:()=>options.onDocumentShown?.(latestMedia.callId)} : newWork ? {kind:newWork.kind,open:()=>{showCamera(false);setBoardHidden(null);void options.boardWorks?.pick?.(newWork.id);}} : null;
   const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
   const viewPhoto = useCallback((query,src) => {
     if (!owner || cameraOpen || state.cameraForeground === false) return;
@@ -769,9 +773,7 @@ function CallPage({view, actions, options}) {
           )}
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
         </section>
-        {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
-          {newWork && <button type="button" className="camera-work" onClick={() => { options.boardWorks?.pick?.(newWork.id); setBoardHidden(null); showCamera(false); }}>{newWork.kind === 'video' ? '视频' : '图'}做好了 · 查看</button>}
-        </div>}
+        {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}/>}
         {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
           works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
             : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
@@ -782,7 +784,7 @@ function CallPage({view, actions, options}) {
               // A phone with a cue page: the page is the subject; under it only what V is saying now. Tap for the whole conversation.
               ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</button>
               : <Conversation photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
-            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} onCamera={showCamera} onHeight={setControlsHeight} />}
+            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight} />}
           </aside>
         )}
       </main>
@@ -793,8 +795,8 @@ function CallPage({view, actions, options}) {
 }
 
 /** Renders synchronously so the call engine can bind its elements right after. */
-export function mountCallUi(document, view, {actions, renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}) {
+export function mountCallUi(document, view, {actions, renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks, openMedia}) {
   const root = createRoot(document.getElementById('app'));
-  flushSync(() => root.render(<CallPage view={view} actions={actions} options={{renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}} />));
+  flushSync(() => root.render(<CallPage view={view} actions={actions} options={{renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks, openMedia}} />));
   return root;
 }

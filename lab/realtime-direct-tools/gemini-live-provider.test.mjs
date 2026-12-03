@@ -300,3 +300,18 @@ test('Gemini redial carries the playback checkpoint even when the server accepts
  assert.match(message,/说说机械表/u);
  next.bridge.close();
 });
+
+test('a delegated result keeps the request language when supplied in another language',async () => {
+  const {bridge,ws} = await fixture();
+  const text='Can you sketch a classroom itinerary?';
+  ws.receive({serverContent:{inputTranscription:{text,languageCode:'en-US',finished:true}}});
+  ws.receive({toolCall:{functionCalls:[{id:'trip',name:'delegate_to_v',args:{question:text}}]}});
+  bridge.beginBackgroundTool('trip');
+  bridge.completeBackgroundTool('trip',{result:'完整中文报告'},{spokenText:'先去天文馆。'});
+  const delivery=JSON.parse(ws.sent.at(-1).realtimeInput.text);
+  assert.equal(delivery.callerUtterance,text);
+  assert.equal(delivery.languageCode,'en-US');
+  assert.equal(delivery.result,'先去天文馆。');
+  assert(!ws.sent.some(message=>message.clientContent?.turns?.some(turn=>JSON.stringify(turn).includes('完整中文报告'))));
+  bridge.close();
+});

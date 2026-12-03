@@ -2391,22 +2391,22 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
    camera.jsx) is exactly what it shows, whichever phone and however long the captions grow (12/03: a 3:4-looking
    viewfinder sent 9:16 photos, and its shape changed as V spoke). */
 .photo-camera { position:absolute; inset:0; margin:auto; width:min(100cqw, 75cqh); height:min(100cqh, 133.333cqw); isolation:isolate; overflow:hidden; border-radius:22px; background:#eee9f1; color:#52445f; box-shadow:0 8px 26px #37264216; }
-.photo-camera video { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
-.photo-camera canvas,.photo-camera img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
-.photo-camera[data-mirrored="true"] :is(canvas,img) { transform:scaleX(-1); }
+.photo-camera > video { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
+.photo-camera > canvas,.photo-camera > img { width:100%; height:100%; position:absolute; inset:0; z-index:-2; object-fit:cover; }
+.photo-camera[data-mirrored="true"] > :is(canvas,img) { transform:scaleX(-1); }
 /* Opening or switching a lens: frosted glass over the last picture (or over nothing yet), no words. */
-.photo-camera :is(canvas,img) { transition:filter .4s ease,transform .4s ease; }
-.photo-camera[data-ready="false"] :is(canvas,img) { filter:blur(22px) saturate(1.15) brightness(1.05); transform:scale(1.12); }
-.photo-camera[data-ready="false"][data-mirrored="true"] :is(canvas,img) { transform:scale(-1.12,1.12); }
+.photo-camera > :is(canvas,img) { transition:filter .4s ease,transform .4s ease; }
+.photo-camera[data-ready="false"] > :is(canvas,img) { filter:blur(22px) saturate(1.15) brightness(1.05); transform:scale(1.12); }
+.photo-camera[data-ready="false"][data-mirrored="true"] > :is(canvas,img) { transform:scale(-1.12,1.12); }
 .photo-camera::before { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:0; transition:opacity .4s ease;
   background:linear-gradient(110deg,transparent 32%,rgba(255,255,255,.34) 50%,transparent 68%) 0 0/260% 100% no-repeat,
     radial-gradient(60% 45% at 28% 30%,rgba(222,205,236,.55),transparent 70%),radial-gradient(55% 50% at 75% 72%,rgba(246,226,236,.5),transparent 72%),
     linear-gradient(160deg,rgba(255,251,255,.4),rgba(233,224,242,.3)); }
 .photo-camera[data-ready="false"]::before { opacity:1; animation:camera-glass 2.4s ease-in-out infinite; }
 @keyframes camera-glass { from { background-position:130% 0,0 0,0 0,0 0; } to { background-position:-30% 0,0 0,0 0,0 0; } }
-@media (prefers-reduced-motion: reduce) { .photo-camera::before { animation:none; } .photo-camera :is(canvas,img) { transition:none; } }
+@media (prefers-reduced-motion: reduce) { .photo-camera::before { animation:none; } .photo-camera > :is(canvas,img) { transition:none; } }
 .camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
-.camera-top { top:14px; }
+.camera-top { top:14px; flex-wrap:wrap; gap:8px; }
 .camera-actions { bottom:18px; justify-content:center; flex-direction:column; gap:10px; }
 .photo-camera .camera-hint { margin:0; max-width:100%; padding:6px 12px; border-radius:14px; color:#51435d; background:rgba(255,251,255,.9); font-size:13px; line-height:1.4; text-align:center; }
 .photo-camera button { cursor:pointer; color:inherit; border:0; font:inherit; }
@@ -2421,16 +2421,19 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .photo-camera .camera-proactive .camera-indicator { background:#ad9cb3; }
 .photo-camera .camera-proactive[aria-pressed="true"] { color:#fff; background:#a2446dee; border-color:#ffffff66; }
 .photo-camera .camera-proactive[aria-pressed="true"] .camera-indicator { background:#fff; }
-.photo-camera .camera-hint { position:absolute; top:68px; left:16px; right:16px; margin:0; padding:10px 14px; border-radius:14px; color:#51435d; background:rgba(255,251,255,.93); font-size:14px; line-height:1.45; box-shadow:0 2px 12px #49325420; }
+.photo-camera .camera-top .camera-hint { flex:0 0 100%; }
 .photo-camera .camera-shutter { display:grid; place-items:center; width:54px; height:54px; padding:4px; border:2px solid white; border-radius:50%; background:#28212d55; }
 .camera-shutter span { width:100%; height:100%; border-radius:50%; background:white; }
 .photo-camera button:disabled { opacity:.45; cursor:default; }
 .photo-camera .camera-message { padding:12px 16px; border-radius:16px; position:absolute; top:50%; left:12%; right:12%; transform:translateY(-50%); margin:0; text-align:center; }
 .camera-message button { display:block; margin:10px auto; padding:6px 15px; border-radius:16px; background:#ede4ed; }
 .camera-who { margin-right:8px; color:var(--muted); font-size:12px; font-weight:600; }
-/* A work finished while the camera is up: above the camera, under its top row. */
-.camera-work { position:absolute; z-index:3; top:68px; left:50%; transform:translateX(-50%); min-height:40px; padding:8px 16px; border-radius:999px; border:1px solid #ffffffb8; background:rgba(255,251,255,.95); color:var(--lav-strong); font:inherit; font-size:14px; font-weight:600; box-shadow:0 2px 12px #49325420; cursor:pointer; white-space:nowrap; }
-.camera-work:focus-visible { outline:3px solid #ae4774; outline-offset:3px; }
+.photo-camera .camera-result { position:absolute; bottom:14px; left:14px; right:14px; margin:0 auto; width:max-content; max-width:calc(100% - 28px);
+  display:flex; gap:10px; align-items:center; min-height:48px; padding:5px 12px 5px 5px; border-radius:16px; border:1px solid #ffffffb8;
+  background:rgba(255,251,255,.96); color:var(--lav-strong); text-align:left; box-shadow:0 2px 12px #49325420; }
+.camera-result :is(img,video) { width:38px; height:38px; flex:none; border-radius:10px; object-fit:cover; background:#eee9f1; }
+@container (max-height:180px) { .camera-top .camera-hint { display:none; } }
+@container (max-width:330px) { .photo-camera .camera-share { padding-inline:9px; font-size:12px; } }
 @media(min-width:701px) {
   .camera-slot:not([hidden]) { grid-column:1; grid-row:1 / 4; margin:0; }
 }

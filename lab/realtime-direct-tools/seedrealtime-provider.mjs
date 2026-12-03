@@ -308,11 +308,12 @@ export class SeedRealtimeBridge {
       this.send({type:'input_audio_buffer.commit'});
       this.request.onDiagnostic?.({stage:'turn-committed'});
       // A turn that opened on nothing the caller said is closed quietly: V goes on with its own line.
-      this.unanswered = turn.phantom ? null : {at:now};
+      this.unanswered = turn.phantom || !turn.voiced ? null : {at:now,item:turn.item,recognized:false};
     }
     if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed) {
+      const recognized=this.unanswered.recognized;
       this.unanswered = null;
-      if (!this.turn?.voiced && now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
+      if (recognized && !this.turn?.voiced && now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
         this.request.onDiagnostic?.({stage:'turn-unanswered'});
         this.speakProgress(UNANSWERED_LINE,{caption:true,source:'turn-unanswered'});
       }
@@ -532,6 +533,8 @@ export class SeedRealtimeBridge {
         if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
           const question = e.question_id || e.item_id;
           const echo = Boolean(text.trim()) && this.echo(text);
+          if(this.unanswered&&(!this.unanswered.item||this.unanswered.item===inputItem))
+            this.unanswered.recognized=Boolean(text.trim())&&!echo;
           if (this.turn && this.turn.item === inputItem && this.turn.reported) r.onInputSpeech?.(false,{recognized:Boolean(text.trim()) && !echo});
           if (echo) {
             // V's own voice heard back: not the caller's turn (the service keeps it as such), and the model's

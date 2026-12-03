@@ -29,6 +29,7 @@ const content = createContentView(document,readerWindow,{mediaSaveLabel:()=>curr
 const cards=new Map();
 mountCallUi(document,view,{
   loadBoardPhoto:query=>loadBoardPhoto(query),
+  openMedia:(item,anchor)=>content.openItem(item,anchor),
   // (Saved by the App from an address: a made thing's own, or the one a found photograph is lent out under.)
   // (`viewing`: a picture or video is being looked at large. The App is told the way it is told of a document
   // being read, and takes its settings button off the corner the view's own close button is in.
@@ -42,7 +43,7 @@ mountCallUi(document,view,{
   }},
   renderAssistant(target,row){
     // (While a picture is up, a delivered report stays a card: the reader would cover the picture V is talking over.)
-    content.render(target,row,{auto:row.document===true&&!view.get().board,inline:true});
+    content.render(target,row,{auto:row.document===true&&!target.closest('[data-camera=true]')&&!view.get().board,inline:true});
     if(row.callId){const card=target.querySelector('.content-card,[data-open-content]');if(card)cards.set(row.callId,card);}
     if(pendingDocument)requestAnimationFrame(openPending);
   },
