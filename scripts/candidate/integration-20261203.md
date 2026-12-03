@@ -1,0 +1,13 @@
+# Replaying the integration Candidate evaluation
+
+Runtime evidence and synthetic audio live under the Candidate's private eval directory on V. The harness connects to the integration service on loopback port 29736 and obtains its Host header and access cookie from the Candidate's entry file. It has no production URL option.
+
+1. On macOS, run the material generator with Python/Pillow, ffmpeg and the named system voices. Copy the generated directory to the Candidate's eval/material on V.
+2. Put integration-eval.mjs under eval/runner/scripts/candidate and link eval/runner/lab and eval/runner/node_modules to the installed Candidate's corresponding directories.
+3. From eval/runner, run node scripts/candidate/integration-eval.mjs seedrealtime health to check the status and App default-model routes and the entry's public HTTP reachability without placing a call.
+4. With VOICE_TEST_ALLOW_PAID=1, run the harness with MODEL SUITE KBPS. The suite names are latency, language, vision, tools, stop, aside, proactive, redial, captions and smoke. Run latency on both models at 0 and 96 kbps, the other primary suites on both models at 0, and smoke on seeduplex and gpt-live-11. Run calls one at a time. The redial suite makes a second reservation during the same test. VOICE_TEST_RUN adds a suffix when rerunning.
+5. Run integration-report.py with the Candidate directory as its argument. It collects numerical receipts scoped to the synthetic reservations into eval/integration-audit.json and eval/integration-metrics.json and writes the V-only listening page.
+
+The offline prompt comparison takes two source trees and an output JSON path. Give both trees access to dependencies and run integration-stable-prompts.mjs MAIN_TREE INTEGRATION_TREE OUTPUT. It captures actual audio adapter inputs under fixed time and IDs with a synthetic tool catalog, without contacting a provider.
+
+The Opus harness measures estimated playback using timestamps and decoded sample counts. It can check server behavior for a socket cut and reconnect, but iOS system recovery, a physical microphone, speaker acoustics and accent listening are separate device checks.
