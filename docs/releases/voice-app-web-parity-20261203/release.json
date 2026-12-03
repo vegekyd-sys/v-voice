@@ -1,0 +1,46 @@
+{
+  "version": "voice-app-web-parity.20261203.1",
+  "verifiedAt": "2026-12-03T20:20:00+08:00",
+  "sourceCommit": "2163ba7d33b7a9594e610cdf456112dcd29ff1ab",
+  "mergePRs": [
+    324
+  ],
+  "previousRunningCommit": "51cf90f92959d1883c2632c281c5bd919cb94cb7",
+  "filesSha256": "27c2aabdaf25f158474ad743890939e91fe413e1fdb15ceacd00033d9ffc9889",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/47101697935",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "98936854beddf3ee6a0a442809de0f608c5c188a8da00bf9bf6bd0be14c133fb",
+  "publishedAt": "2026-12-03T20:07:27+08:00",
+  "configuration": [
+    "网页节点、设备节点的私有配置都没改，Gateway 没动。"
+  ],
+  "changes": [
+    "App 新行为按拨号声明开放：/status 列出 nativeFeatures（caption、resume），App 只回报服务端列出的，翻译层只给声明过的 App 发新指令。旧 App 和旧服务端互不影响。",
+    "辅助播放的通话（SeedDuplex、SeedRealtime）在运行规则里带 playback.speechYield:'duck'：build 56 起 App 在来电者开口时把 V 压到约 1/4 音量，和网页一样；旧 App 不认这一项，照旧暂停。GPT Live 1.1 两端都不变。",
+    "conversation.caption：来电者说话时实时出字（静音时、扬声器分流的通话不出）；reply.sync 失败变成提示。",
+    "单连接拨号接受 resumed（最长 1000 字），两个拨号版本都接受；之前网页自己的重拨会被 400 拒绝。",
+    "App 重连不再先发挂断（那样会按正常挂断处理，讲解板和 V 最后几句都不留），改由新拨号按重拨关闭旧通话。"
+  ],
+  "acceptance": [
+    "合入前：npm test 1753/1753；模拟器 138 项（8 跳过，0 失败）；VVoiceCore 55/55；PR CI 通过。发布脚本里 check:ios-shell、test:speaker-native、release_fleet_test 15/15 通过；main CI 通过。",
+    "独立审查：四种新旧 App × 新旧服务端组合都兼容，无需重启 Gateway；审查指出的 App 重连先挂断已在合入前修好。",
+    "Tianyi 真机（build 56，候选 app-web-parity-20261203）：App 里插话时 V 变小声、边说边出字正常。",
+    "正式服务：两节点 2163ba7d、filesSha256 一致；/status 返回 nativeFeatures [caption, resume]；非法 nativeFeatures 和超长 resumed 的拨号都在建立通话前返回 400；V 上无头浏览器打开正式页面，模型菜单三项，首页更新日志第一条是本次；发布后服务日志无错误。",
+    "Gateway InvocationID 发布前后相同（ca1c17f1…）。"
+  ],
+  "notVerified": [
+    "断线重连：真机开飞行模式 3～5 秒，App 重拨三次都没接上（第三次走了不带 resumed 的两步拨号，relay 0.2 s 失败），网页没发现断线、45 s 后被服务端按放弃关掉。首页那条「断线后接着说」目前不成立，由会话 redial-after-drop 修，修好后更正日志。",
+    "build 56 未上 TestFlight，只装在 Tianyi 的 iPhone；压低音量对回声/自打断的长时间真机表现还没测。",
+    "没有付费正式通话验收（未获授权）；正式环境的 resumed 合法拨号只靠测试覆盖。"
+  ]
+}
