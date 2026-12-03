@@ -3116,17 +3116,18 @@ test('a lesson does not wait out a phone that reports speaking with nothing left
   assert(Date.now()-started<4000,'not the 8 s cap');
 });
 
-test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',async t=>{
+test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',t=>{
   const {bridge,sent}=seedBridge(t);
-  const appended=()=>sent.filter(e=>e.type==='input_audio_buffer.append').length;
-  const before=appended();
-  // 800 ms of audio arrives at once (a stalled phone uplink flushing), then the caller goes on in real time.
+  // 800 ms arrives at once, then 30 ticks of 20 ms each carry live audio.
   bridge.sendAudio(Buffer.alloc(640*40,1));
-  const live=setInterval(()=>bridge.sendAudio(Buffer.alloc(640,1)),20);
-  await delay(600);
-  clearInterval(live);
-  assert(bridge.microphone.length<=640*3,'the backlog is gone within the burst\'s own length');
-  assert(appended()-before>=40+25,'every frame of the burst went upstream');
+  for(let tick=0;tick<30;tick++){
+    bridge.sendAudio(Buffer.alloc(640,2));
+    bridge.tick();
+  }
+  assert(bridge.microphone.length<=640*3,'the backlog is gone within 600 ms');
+  const frames=sent.filter(e=>e.type==='input_audio_buffer.append').map(e=>Buffer.from(e.audio,'base64')[0]);
+  assert.deepEqual(frames.slice(0,40),Array(40).fill(1),'the whole stalled burst went upstream before live audio');
+  assert(frames.filter(byte=>byte===2).length>=27,'only the normal live buffer can remain');
 });
 
 // The web page and the iOS App are two clients of one service. Whatever the service decides about
