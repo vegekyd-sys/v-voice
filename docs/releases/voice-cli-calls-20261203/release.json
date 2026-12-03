@@ -1,0 +1,44 @@
+{
+  "version": "voice-cli-calls.20261203.1",
+  "verifiedAt": "2026-12-03T11:27:00+08:00",
+  "sourceCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
+  "mergePRs": [
+    321
+  ],
+  "previousRunningCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
+  "filesSha256": "58c915fec1d4e4b8b28e41404928559301cf8d67c78c8ed375e6d8e0cf5621ae",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/47023403165",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "0f95a0effbdae9c4f2029ee50fc7911e4319654c513d57d8303c3863f1525995",
+  "configuration": [
+    "两个节点的服务配置都没改：VOICE_CLI_SOCKET、RTC_H5_TRANSCRIPT_DIR、VOICE_CALL_REPORTS_DIR 原来就有。",
+    "V 上的 v-voice CLI 包换成 8dac14d2（#322 合入后打的包，含 voice-cli 和新的 voice-calls 两个技能）；旧包 b4ed555 和旧 wrapper、旧技能都留着备份。",
+    "V 工作区 TOOLS.md 加了一行语音通话路由，memory/projects/voice-v/main.md 在日志路径旁加了一句先用 v-voice calls；两处都先做了备份。"
+  ],
+  "changes": [
+    "v-voice calls active / list / messages：谁在打电话、按会话汇总的最近通话、某个会话或某通电话说了什么（#321）。只读，--table 给人看。",
+    "新通话开始时记 call.entry（只有入口类型和端）。",
+    "通话内容的访问控制依赖 Agent 层：CLI 不按人限制，V 的 voice-calls 技能规定只有 Tianyi 本人问才回答（#322 把规则拆成独立技能，服务代码不变）。"
+  ],
+  "acceptance": [
+    "npm test 1731/1731、test:speaker-native 95/95、release_fleet_test 15/15、check:ios-shell，main CI 通过。",
+    "正式服务：两个节点都在 e6589e7a，filesSha256 一致，matrix complete；Gateway InvocationID 前后相同；首页 changelog.mjs 和 app-bundle.mjs 含本版本。",
+    "正式 V 上 v-voice status callHistory=true，calls list 24h 返回 8 个会话 28 通；每次读取在服务日志记一行 voice.cli-calls。",
+    "用 Tianyi 的 lark-cli 跟 V 验收：在新建的私有验收群里，V 用 calls active + calls list 回答谁在打电话和最近 24 小时的通话（8 个会话 28 通，与 CLI 一致），用 calls messages 按顺序讲了一通电话的内容和工具。"
+  ],
+  "notVerified": [
+    "其他人问通话内容时 V 拒绝：只能用 Tianyi 本人身份发消息，这条没验。",
+    "上线前就存在的长会话（例如「V｜接电话｜1005」群）沿用旧的 Codex 线程，没有重新注入 TOOLS.md 和新技能，验收时 V 在那里仍自己读原始日志；开新线程或压缩后才会用 CLI。",
+    "真实通话中的 calls active（有人正在打的时候）没验；历史通话没有 call.entry，本人固定入口显示成飞书私聊。"
+  ]
+}

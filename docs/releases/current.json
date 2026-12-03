@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-seedrealtime-interrupt-20261203",
-  "version": "voice-seedrealtime-interrupt.20261203.1",
-  "entryCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
-  "deviceEntryCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
-  "filesSha256": "b6fe030fbdbf5f51a644264f27b05708890f63784b298309769590c784a47174",
-  "registration": "voice-seedrealtime-interrupt-20261203/release.json",
-  "previousEntryCommit": "817114dffcadc92cdb91ca9ec34e779779e9a043",
+  "release": "voice-cli-calls-20261203",
+  "version": "voice-cli-calls.20261203.1",
+  "entryCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
+  "deviceEntryCommit": "e6589e7a26b795c4d25722773469a49ddc179d63",
+  "filesSha256": "58c915fec1d4e4b8b28e41404928559301cf8d67c78c8ed375e6d8e0cf5621ae",
+  "registration": "voice-cli-calls-20261203/release.json",
+  "previousEntryCommit": "0bc14623d06de6750d54545b07644dfb467533e7",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-03T10:00:00+08:00",
-  "runtimeDifference": "SeedRealtime 讲解喊停立即停、旁人说话不打断；网页和 build 55 起的 App 麦克风走 Opus 并有上行积压保护，旧 App 不变。配置没变。"
+  "validatedAt": "2026-12-03T11:27:00+08:00",
+  "runtimeDifference": "v-voice CLI 能看谁在打电话、最近的通话和通话内容；新通话多记一条 call.entry。服务配置没变。"
 }
