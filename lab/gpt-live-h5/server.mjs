@@ -1,5 +1,5 @@
-import {cameraObserverFromEnv} from '../realtime-direct-tools/camera-observation.mjs';
 #!/usr/bin/env node
+import {cameraObserverFromEnv} from '../realtime-direct-tools/camera-observation.mjs';
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
