@@ -3,6 +3,7 @@ import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
 import {modelTraits,RELAY_MODELS} from '../realtime-direct-tools/capabilities.mjs';
+import {readJpegMark} from './frame-mark.mjs';
 import {LIVE_FRAME_LEND_MS} from '../realtime-direct-tools/live-frame.mjs';
 import {voiceAccessContext} from '../../lib/access-context.mjs';
 import {bindingEntryKind} from '../../lib/voice-calls.mjs';
@@ -902,7 +903,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         ["/speaker-routing.mjs", [join(here, "../speaker-native/client.mjs"), "text/javascript; charset=utf-8"]],
         // Model traits are one file for the service and the page (model-traits.mjs re-exports it for Node).
         ["/model-traits.mjs", [join(here, "../realtime-direct-tools/capabilities.mjs"), "text/javascript; charset=utf-8"]],
-        ...["camera-photo.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
+        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
         ["/styles.css", [join(here, "styles.css"), "text/css; charset=utf-8"]],
         ["/changelog.mjs", [join(here, "changelog.mjs"), "text/javascript; charset=utf-8"]],
         ["/assets/v-voice-icon.svg", [join(here, "assets/v-voice-icon.svg"), "image/svg+xml"]],
@@ -1095,14 +1096,17 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           if (size > 8*1024*1024) return json(res,413,{error:'请选择小于 8 MB 的图片'});
           chunks.push(chunk);
         }
-        const bytes = Buffer.concat(chunks);
+        let bytes = Buffer.concat(chunks), frameKind = 'live';
+        // A camera frame says what kind it is inside the JPEG (frame-mark.mjs): taken off here, before it goes anywhere.
+        if (nativeVision) { const mark = readJpegMark(bytes); frameKind = mark.kind; if (mark.jpeg !== bytes) bytes = Buffer.from(mark.jpeg.buffer, mark.jpeg.byteOffset, mark.jpeg.length); }
         const matches = type==='image/jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255])) :
           type==='image/png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) :
           bytes.toString('ascii',0,4)==='RIFF' && bytes.toString('ascii',8,12)==='WEBP';
         if (!matches) return json(res,415,{error:'文件内容和图片格式不一致'});
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
-          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still:url.searchParams.get('still')==='1'});
+          const still = url.searchParams.get('still')==='1';
+          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind});
           if (!sent) return json(res,409,{error:'画面尚未送达，请稍后重试'});
           if (url.searchParams.get('attachment') !== '1' || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.

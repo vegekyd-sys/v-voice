@@ -59,6 +59,30 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
 
 单测「a model that only declares directVision…」用 Grok 的传输、只在能力表声明 `directVision`，验证出图和后台都能拿到画面。
 
+## 静止时的清晰帧（2026-12-03）
+
+实时流的帧是 640 px、JPEG 0.55（App 采集本身只有 480×640）。工具拿到的也是这一帧。用编造的卡片测下来，文字低于画面高约 1.1–1.5% 时，SeedRealtime 和 Agent 的看图模型（grok-4.6）都会读错。数据见[验收记录](../candidates/frame-detail-20261203.md)。
+
+不提高实时流本身：一直发大帧会把语音挤慢（12/02 出过事）。改成画面停下来时补发一张清晰帧：
+
+- **页面**（`camera-photo.mjs` 的 `createFramePlanner`，网页和 App 同一份）：
+  - 每秒看一次画面，算 16×16 亮度指纹，变化超过 5% 算新画面。
+  - 画面在动：照旧发 640 px 小帧，约每秒一张，上行慢时按原规则放慢。
+  - 画面停下约 1 秒：补发一张清晰帧。大小看上一张小帧的实测速度：
+    - ≥1.5 Mbit/s：1280 px q0.75，封顶 320 KB；
+    - ≥0.6 Mbit/s：960 px q0.8；
+    - 更慢：不发。
+  - 清晰帧最多 4 秒一张。发完后只要画面不变，就不再发小帧，每 2 秒发一张 96 px 缩略图（约 2 KB），表示相机还开着、画面没变。
+  - 语音上行有积压或落后时，画面帧不上传：App 本来就有 `uplinkBusy`，网页补上了同样的 `relay.uplinkBusy()`。拍照（still）不受影响。
+- **帧的种类写在 JPEG 里**（`frame-mark.mjs`）：开头加一个注释段 `v-frame:detail` / `v-frame:same`，不加的就是小帧。App 把页面给的字节原样转发，但 URL 是 App 自己拼的，参数带不过去，字节可以。所以不用改原生。服务端读出种类后先去掉标记，再往下传。旧页面和旧 App 不加标记，行为不变。
+- **服务端**（`session.mjs` 的 `sendImage`）：
+  - 清晰帧存为本通话的当前画面（`sharp`），工具取的就是它。
+  - 缩略图只刷新这张清晰帧的时间（`touch`），不替换它，并让模型再看一次它上一张看到的画面（Seed 桥的 `repeatImage`）。
+  - 画面一变，新的小帧就替换掉清晰帧。
+  - 模型自己要不要也收清晰帧，看能力表的 `sharpFrames`。SeedRealtime 实测读得更准，所以开着。
+  - 审计 `call.live-frame` 多记 `sharp` 和字节数。
+- **App 的上限**：App 的相机是 VGA（`CameraPreview.swift` 的 `.vga640x480`）。不改原生时，App 的清晰帧就是手机上 0.8 编码的那一张原图，直接发、不再压一遍。比现在 0.8 再压 0.55 读得准，但到不了 960/1280。要更清楚得另发原生版本，把采集格式提到 4:3 的 1280×960 以上。这一步要真机验收，见验收记录的后续一节。
+
 ## 改动位置
 
 - `lab/realtime-direct-tools/live-frame.mjs`：画面存储、能力判断、命令替换、模型说明。
@@ -69,6 +93,7 @@ directVoice.sendImage(call, jpeg) ──▶ 模型（照旧）
 - `scripts/package.mjs`：打包 `live-frame.mjs`。
 - `server.mjs`：hosted 时登记出借函数，复用 `lentPictures` 与 `/board-shared/` 路由。
 - iOS / Swift、H5、Gateway、平台：不改。
+- 清晰帧（12-03 补）：`camera-photo.mjs`、`ui/camera.jsx`、`frame-mark.mjs`、`app.js`、`relay-audio.mjs`（`uplinkBusy`）、`ios/H5/native-h5.mjs`、`server.mjs`、`live-frame.mjs`（`touch`）、`session.mjs`、`seedrealtime-provider.mjs`（`repeatImage`）、`capabilities.mjs`（`sharpFrames`）。Swift 不改。
 
 ## 平台改动
 

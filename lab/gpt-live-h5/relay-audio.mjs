@@ -474,7 +474,9 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(onAudioLevel)stopMeter=observeAudioMeters({context,input:source,output:speaker,onLevel:onAudioLevel,
       inputLevel:subscribePcm?()=>performance.now()-pcmLevelAt<250?pcmLevel:0:undefined});
   }
-  return {ready:promise,stats,setOutputMuted(value){outputMuted=value===true;speaker?.port.postMessage({type:'output-mute',muted:outputMuted});if(outputMuted)activity(false);},async start(){
+  // Whether the call's own audio is queued or late on the way up (as the App's CallCoordinator.uplinkBusy): a camera frame then waits.
+  const uplinkBusy=()=>!closed&&((socket?.bufferedAmount??0)>16_000||uplinkBehind);
+  return {ready:promise,stats,uplinkBusy,setOutputMuted(value){outputMuted=value===true;speaker?.port.postMessage({type:'output-mute',muted:outputMuted});if(outputMuted)activity(false);},async start(){
       // Connecting is not yet a listening call. Starting capture beforehand
       // filled an eight-second PCM queue and aborted legitimate 20s connects.
       // Keep the page-owned microphone grant; attach audio nodes only after

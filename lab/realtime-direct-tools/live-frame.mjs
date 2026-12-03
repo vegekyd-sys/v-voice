@@ -29,12 +29,19 @@ export const isLiveFrameName = name => typeof name === 'string' && ALIASES.has(n
 export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_MS, staleMs = LIVE_FRAME_STALE_MS, maxCalls = 64} = {}) {
   const frames = new Map();
   return {
-    /** Keep `bytes` as the call's current picture (a JPEG, as the camera endpoint takes it). */
-    put(id, bytes, {still = false} = {}) {
+    /** Keep `bytes` as the call's current picture (a JPEG, as the camera endpoint takes it). `sharp`: the sharp frame of a still picture. */
+    put(id, bytes, {still = false, sharp = false} = {}) {
       if (typeof id !== 'string' || !id || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MAX_FRAME_BYTES) return false;
       frames.delete(id);
       while (frames.size >= maxCalls) frames.delete(frames.keys().next().value);
-      frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still)});
+      frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still), sharp: Boolean(sharp)});
+      return true;
+    },
+    /** The camera still shows what the call's sharp frame shows: it stays the current picture. False when there is none to keep. */
+    touch(id) {
+      const frame = frames.get(id);
+      if (!frame?.sharp || now() - frame.at > staleMs) return false;
+      frame.at = now();
       return true;
     },
     /** The call's current picture, or null when there is none or it is too old to be "now" (a live frame the camera stopped sending). */

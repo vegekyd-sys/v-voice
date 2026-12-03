@@ -48,7 +48,7 @@ import {createPlaybackText,playbackEchoLike} from './playback-echo.mjs';
 import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
 import {createPacedDownlink} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,LIVE_FRAME_ID,LIVE_FRAME_MISSING} from './live-frame.mjs';
+import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
 
 // The one line between what the voice model does itself and what goes to V's backend, for every kind
 // of request (docs/research/voice-routing/handbook.md). It was a rule per kind of task, each added
@@ -508,7 +508,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!lent?.url)return null;
     if(!current(s)){lent.revoke?.();return null;}
     (s.lentFrames??=new Set()).add(lent);
-    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still});
+    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still,sharp:frame.sharp,bytes:frame.bytes.length});
     return {...lent,ageMs:frame.ageMs};
   };
   // A task asked to see what the camera shows: refused before it starts when the call cannot hand it on or has none.
@@ -1124,7 +1124,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             }
             let script=null;
             // What the caller is showing the camera goes to the writer too (live-frame.mjs): "this" is in the picture.
-            const shown=s.frameUse?frames.latest(s.id):null;if(shown)audit({type:'call.live-frame',voiceSessionId:s.id,use:'lesson',ageMs:shown.ageMs,still:shown.still});
+            const shown=s.frameUse?frames.latest(s.id):null;if(shown)audit({type:'call.live-frame',voiceSessionId:s.id,use:'lesson',ageMs:shown.ageMs,still:shown.still,sharp:shown.sharp,bytes:shown.bytes.length});
             try{script=await lesson.prepare({quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,reference,signal:controller.signal,...(shown?{picture:{bytes:shown.bytes,type:shown.type}}:{}),...(shelfFor(s)?{assets:assets.digest(s.id),make:assets.canMake(s.id)&&!asksOnlyToFind(s.latestUserTurn?.text)}:{})});
               // V finishes the line it is on ("好，我想想怎么讲") before the lesson starts: cut off mid-sentence it sounded like two people.
               if(script)await quiet(s,8000);}
@@ -1522,18 +1522,32 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // the call's audio goes first (12/02 17:41: two VGA frames a second stalled the App's audio for 12 s).
     // A photo the caller chose (still) is always taken. A muted phone sends no audio, so a gap of 10 s or
     // more is not counted.
+    // The camera's frames are of three kinds (lab/gpt-live-h5/frame-mark.mjs): live (small, the stream), detail (one
+    // sharp frame of a picture that has stopped moving, for reading what is in it) and same (still the picture of
+    // that sharp frame). Tools always take the sharp frame; the model only when its traits say it reads it better.
     sendImage(id,jpeg,options){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).directVision!==true)return false;
+      const still=options?.still===true,kind=still?'live':['detail','same'].includes(options?.kind)?options.kind:'live';
+      if(kind==='same'){
+        // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
+        if(!s.sharpFrameAt||Date.now()-s.sharpFrameAt>LIVE_FRAME_STALE_MS)return false;
+        s.sharpFrameAt=Date.now();if(s.frameUse)frames.touch(s.id);
+        s.bridge?.repeatImage?.();
+        return true;
+      }
+      s.sharpFrameAt=kind==='detail'?Date.now():null;
       // What the camera shows now, whether or not this frame waits for the caller's audio: a tool takes it from here.
-      if(s.frameUse)frames.put(s.id,jpeg,{still:options?.still===true});
+      if(s.frameUse)frames.put(s.id,jpeg,{still,sharp:kind==='detail'});
+      // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
+      if(kind==='detail'&&traitsOf(s).sharpFrames!==true)return true;
       const late=Date.now()-(s.lastMicAt??0);
-      if(!options?.still&&s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000){
+      if(!still&&s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000){
         if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
         // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
         s.bridge?.holdFrame?.(jpeg);
-        return false;
+        return kind==='detail';
       }
-      return s.bridge?.sendImage?.(jpeg,options)===true;
+      return s.bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
     },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
     contentShown(id,callId){const s=sessions.get(id);if(!current(s)||!s.presentation.documents.has(callId))return false;s.contentWaiters.get(callId)?.(true);return true;},

@@ -1,4 +1,5 @@
 import { photoJpeg } from "./camera-photo.mjs";
+import { markedFrame } from "./frame-mark.mjs";
 import {warmTvOpus} from "./tv-opus.mjs";
 import {createImprovPlayer} from "./improv-player.mjs";
 import {phoneModelOptions} from "./model-options.mjs";
@@ -54,13 +55,17 @@ if (document.querySelector) mountCallUi(document, view, {
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
   boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
   actions: {
-    cameraFrame: async (photo, owner, {still=false,signal}={}) => {
+    cameraFrame: async (photo, owner, {still=false,signal,kind}={}) => {
       const active = call;
       if (!active?.directVision || active.voiceSessionId !== owner) return false;
       const url = new URL(apiUrl('reference-image'), document.baseURI);
       url.searchParams.set('call',owner);
       if (still) url.searchParams.set('still','1');
-      const response = await fetch(url,{method:'POST',body:photo,signal:signal || active.captureAbort.signal});
+      // As on the App (H5CallView uplinkBusy): a camera frame waits while the call's own audio is queued or late.
+      else if (active.relay?.uplinkBusy?.()) return false;
+      // A sharp frame or a thumbnail says so inside the JPEG, as the App's frames do (frame-mark.mjs).
+      const body = await markedFrame(photo, kind);
+      const response = await fetch(url,{method:'POST',body,signal:signal || active.captureAbort.signal});
       return response.ok && call === active && (await response.json()).direct === true;
     },
     cameraOwner: () => call?.voiceSessionId,

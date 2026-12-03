@@ -3347,6 +3347,43 @@ test('a model that only declares directVision hands the camera picture to creati
   assert.equal(f.service.sendImage(id,jpeg),false);
 });
 
+test('a still picture\'s sharp frame goes to the tools; the model gets it only when its traits say it reads it better',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs');
+  for(const sharpFrames of [false,true]){
+    const lent=[],commands=[];
+    const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender(lent),
+      assets:{available:false,share:async()=>null},
+      traitsFor:model=>model==='seedrealtime'?{...modelTraits(model),sharpFrames}:modelTraits(model),
+      mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+    t.after(()=>f.service.dispose());
+    const id=f.reservation.voiceSessionId;
+    const shown=()=>f.upstream.sent.filter(e=>e.type==='input_image_buffer.append').map(e=>Buffer.from(e.image,'base64').toString('latin1'));
+    const live=Buffer.from('\xff\xd8\xff live','latin1'),sharp=Buffer.from('\xff\xd8\xff sharp','latin1');
+    assert.equal(f.service.sendImage(id,live),true);
+    await delay(520);
+    assert.equal(f.service.sendImage(id,sharp,{kind:'detail'}),true,'taken: the tools have it');
+    assert.deepEqual(shown(),sharpFrames?[live,sharp].map(b=>b.toString('latin1')):[live.toString('latin1')]);
+    // The camera says nothing changed: the sharp frame stays the current picture, and the model sees its last picture again.
+    await delay(520);
+    assert.equal(f.service.sendImage(id,Buffer.from('\xff\xd8\xff thumb','latin1'),{kind:'same'}),true);
+    assert.equal(shown().at(-1),(sharpFrames?sharp:live).toString('latin1'));
+    assert(!shown().some(x=>x.includes('thumb')),'the thumbnail itself goes nowhere');
+    f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'make',transcript:'用我手里的卡做一张图'});
+    f.event({type:'response.function_call_arguments.done',question_id:'make',items:[{call_id:'make',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'卡片海报',images:['camera']})}]});
+    assert(await until(()=>commands.length===1));
+    assert.deepEqual(lent[0].bytes,sharp,'the tool gets the sharp frame, not the live one');
+    assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='create'&&e.sharp===true&&e.bytes===sharp.length));
+    // Something new in front of the lens: a live frame replaces it, and a thumbnail no longer keeps anything.
+    await delay(520);
+    assert.equal(f.service.sendImage(id,live),true);
+    assert.equal(f.service.sendImage(id,Buffer.from('\xff\xd8\xff thumb','latin1'),{kind:'same'}),false);
+    // A chosen photo is never read as a thumbnail.
+    assert.equal(f.service.sendImage(id,sharp,{still:true,kind:'same'}),true);
+    await f.service.close(id);
+    assert.equal(f.service.sendImage(id,sharp,{kind:'same'}),false);
+  }
+});
+
 test('a confirmed Feishu caller uses the camera picture like the owner: creation on its own media account and its own V task',async t=>{
   const lent=[],commands=[],scopes=[],sessionKey='agent:makaron:feishu:group:oc_fixture';
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},sessionBound:true,actorScoped:true,toolIdentity:'feishu:ou_fixture',sessionKey,

@@ -611,6 +611,23 @@ test('a SeedRealtime gallery attachment is also an editable reference; live fram
   assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
 });
 
+test('a camera frame\'s kind is read from inside the JPEG and taken off before it goes on; App and web alike',async t=>{
+  const {markJpeg}=await import('./frame-mark.mjs');
+  const got=[],owner='frame-kind-call';
+  const directVoice={models:()=>[{id:'seedrealtime',directVision:true,available:true}],
+    reserve:async()=>({voiceSessionId:owner,provider:'seedrealtime',transport:'gateway-relay'}),
+    sendImage:(id,bytes,options)=>{got.push({id,bytes:[...bytes],...options});return true;},dispose:async()=>{},close:async()=>{},has:()=>true};
+  const f=await fixture(t,{directVoice});
+  assert.equal((await f.request('session',{model:'seedrealtime'})).status,200);
+  const jpg=Uint8Array.from([255,216,255,224,0,4,7,7,255,217]);
+  const post=(body,flag='')=>fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body});
+  for(const kind of ['live','detail','same'])assert.equal((await post(markJpeg(jpg,kind))).status,200);
+  // A chosen photo is a photo, whatever a page wrote in it.
+  assert.equal((await post(markJpeg(jpg,'same'),'&still=1')).status,200);
+  assert.deepEqual(got.map(g=>[g.kind,g.still]),[['live',false],['detail',false],['same',false],['live',true]]);
+  assert(got.every(g=>g.id===owner&&JSON.stringify(g.bytes)===JSON.stringify([...jpg])),'the mark never reaches the model or the tools');
+});
+
 test('live call view: a live call shows entry kind, model, terminal and start; call.entry is audited without names', async t => {
   const audits=[];let id=0;
   const directVoice={models:()=>[{id:'seeduplex',available:true}],reserve:async params=>({voiceSessionId:'owner-view-'+(++id),provider:params.model}),close:async()=>{},dispose:async()=>{}};
