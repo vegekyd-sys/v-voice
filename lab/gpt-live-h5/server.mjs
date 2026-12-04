@@ -20,6 +20,7 @@ import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { createServer } from "node:http";
 import {WebSocketServer, WebSocket} from "ws";
 import { readFile } from "node:fs/promises";
+import {createModelChoices} from './model-choices.mjs';
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -80,6 +81,8 @@ const PAGE_FEATURES = Object.freeze({
   // The service's default model, the one /api/status names: the App page starts on it as the web page does
   // (model-options.mjs), so a call from the island or the Action Button uses it too.
   'default-model': () => ({pathname: '/api/page-default-model', params: {}}),
+  // The model the caller picked on the App: it stands over the default from then on (model-choices.mjs).
+  'model-choice': params => ({pathname: '/api/page-model-choice', params}),
 });
 export const callAttemptLimit = binding => binding.permissionProfile === 'unidentified' ? 6 : 30;
 
@@ -239,6 +242,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     return accessors.get(key);
   };
   const access = entryAccess(entries.resolve(new URL("http://localhost")));
+  // Each caller's last pick of model on the App, beside the App bindings (model-choices.mjs).
+  const modelChoices=createModelChoices({file:iosBindingsFile?join(dirname(iosBindingsFile),'voice-model-choices.private.json'):null});
+  const choiceKey=binding=>binding.id+':'+(binding.callerId??'');
   const iosBindings=hosted?createIosBindings({file:iosBindingsFile,basePath,publicOrigin,
     canonicalPhone:phone=>phoneLogin?.deviceCanonicalPhone(phone)??phone,legacyBinding:phone=>phoneLogin?.legacyBinding(phone),permits:(principal,binding)=>{
     if(principal?.type==='guest')return binding.permissionProfile==='unidentified'&&principal.visitorId===binding.visitorId;
@@ -1149,7 +1155,12 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!feature) return json(res,404,{error:'没有这个入口'});
         ({pathname, params} = feature(params));
       }
-      if (pathname === "/api/page-default-model") return json(res, 200, {defaultModel});
+      if (pathname === "/api/page-default-model") return json(res, 200, {defaultModel, chosen: await modelChoices.get(choiceKey(binding))});
+      if (pathname === "/api/page-model-choice") {
+        const model = typeof params?.model === 'string' ? params.model : '';
+        if (!phoneModels().some(m => m.id === model && m.available)) return json(res, 400, {error: '没有这个模型'});
+        return json(res, 200, {ok: await modelChoices.set(choiceKey(binding), model)});
+      }
       if (pathname === "/api/page-version") {
         servedPageBuild ??= readFile(join(here, "ios-shell-release.json"), "utf8").then(text => {const {build = null, updated = null} = JSON.parse(text);return {build, updated};}).catch(() => ({build: null, updated: null}));
         return json(res, 200, await servedPageBuild);

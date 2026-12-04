@@ -179,7 +179,9 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         const inside = (x,y) => { const top = document.elementFromPoint(x,y); return !top || el.contains(top); };
         const visible = !document.hidden && box.width > 2 && box.height > 2 &&
           [[0.5,0.5],[0.15,0.15],[0.85,0.15],[0.15,0.85],[0.85,0.85]].every(([fx,fy]) => inside(box.left + box.width*fx, box.top + box.height*fy));
-        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-hint,.camera-actions button,.camera-foot button')].slice(0,8).map(item => {
+        // (The 主动说话 light: only its dot is cut out, not its tap area. The page under the App's live layer shows a copy
+        // of the picture that lags it, and a hole as large as the tap area showed it as an odd ring, 12/05.)
+        const holes = [...el.querySelectorAll('.camera-top button:not(.camera-live),.camera-live-dot,.camera-message,.camera-hint,.camera-actions button,.camera-foot button')].slice(0,8).map(item => {
           const r = item.getBoundingClientRect(), radius = parseFloat(getComputedStyle(item).borderTopLeftRadius) || 0;
           return [round(r.left),round(r.top),round(r.width),round(r.height),Math.min(radius,r.height/2)];
         });

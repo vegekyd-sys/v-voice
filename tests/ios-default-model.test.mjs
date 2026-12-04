@@ -80,3 +80,56 @@ test('a service without the page feature, or with no default, changes nothing', 
   none.f.observe(idle()); await settle();
   assert.deepEqual(none.chosen, []); assert.equal(none.f.state, 'done');
 });
+
+// 12/05 (Tianyi): the App, and so the island, starts on the default unless the person picked another model; then on the
+// one picked last. The page cannot keep it (its web view forgets on close), so the service does.
+function remembering({defaultModel = 'seedrealtime', chosen = null} = {}) {
+  const told = [], picked = [];
+  const f = createDefaultModelFollower({
+    fetchDefault: async () => ({defaultModel, chosen}),
+    choose: async id => { picked.push(id); },
+    remember: async (model, callID) => { told.push([model, callID]); },
+  });
+  return {f, told, picked};
+}
+
+test('the model the caller picked last stands over the default; one no longer offered gives way to it', async () => {
+  const a = remembering({chosen: 'gpt-live-11'});
+  a.f.observe(idle({model: 'seeduplex'})); await settle();
+  assert.deepEqual(a.picked, ['gpt-live-11']);
+  const b = remembering({chosen: 'grok'});
+  b.f.observe(idle({model: 'seeduplex'})); await settle();
+  assert.deepEqual(b.picked, ['seedrealtime'], 'grok is not in this catalog: the default');
+});
+
+test('a pick on the page or in the App\'s own menu is told to the service; the page\'s own move to the default is not', async () => {
+  const {f, told, picked} = remembering();
+  f.observe(idle({model: 'seeduplex'})); await settle();
+  assert.deepEqual(picked, ['seedrealtime']);
+  f.observe(idle({model: 'seedrealtime'})); await settle();
+  assert.deepEqual(told, [], 'the move to the default is the page\'s, not a pick');
+  f.chosen('gpt-live-11'); await settle();
+  f.observe(idle({model: 'gpt-live-11'})); await settle();
+  assert.deepEqual(told, [['gpt-live-11', 'page-1']]);
+  // Picked in the App's own menu: the App's model changes by itself.
+  f.observe(idle({model: 'seeduplex'})); await settle();
+  assert.deepEqual(told, [['gpt-live-11', 'page-1'], ['seeduplex', 'page-1']]);
+});
+
+test('the service keeps each caller\'s pick in a private file, model ids only', async () => {
+  const {mkdtemp, readFile, stat, rm} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os'), {join} = await import('node:path');
+  const {createModelChoices} = await import('../lab/gpt-live-h5/model-choices.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'model-choices-')), file = join(dir, 'choices.private.json');
+  try {
+    const one = createModelChoices({file});
+    assert.equal(await one.get('tianyi:'), null);
+    assert.equal(await one.set('tianyi:', 'gemini-4-live'), true);
+    assert.equal(await one.set('tianyi:', 'not a model!'), false);
+    const two = createModelChoices({file});
+    assert.equal(await two.get('tianyi:'), 'gemini-4-live', 'kept across a restart');
+    assert.equal(await two.get('someone-else:'), null);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.deepEqual(Object.keys(JSON.parse(await readFile(file, 'utf8'))['tianyi:']).sort(), ['at', 'model']);
+  } finally { await rm(dir, {recursive: true, force: true}); }
+});

@@ -97,7 +97,7 @@ mountCallUi(document,view,{
     },
     async steer(text){try{const receipt=await send('steer',{text});view.set(s=>({composer:{...s.composer,open:false}}));view.message(receipt.message,'success');return true;}catch{return false;}},
     async cancelTasks(){try{await send('cancel');view.message('已请求取消后台任务。','success');}catch{}},
-    chooseModel:id=>{defaultModel.chosen();void send('model',{id}).catch(()=>{});},chooseGrokVoice:id=>void send('voice',{id}).catch(()=>{}),
+    chooseModel:id=>{defaultModel.chosen(id);void send('model',{id}).catch(()=>{});},chooseGrokVoice:id=>void send('voice',{id}).catch(()=>{}),
   },
 });
 mountChangelog(document,window);
@@ -129,7 +129,8 @@ function stopVisuals(){film.stop();reactions?.dispose();reactions=null;telemetry
 const pageRequests=()=>current?.capabilities?.pageRequests>=1;
 const page=(name,body,callID)=>post('service',{route:'page/'+name,body},callID);
 // The service's default model, picked once per page load while idle (default-model.mjs), as the web page does.
-const defaultModel=createDefaultModelFollower({fetchDefault:callID=>page('default-model',{},callID),choose:id=>post('model',{id}).then(result=>{if(result?.snapshot)receive(result.snapshot);})});
+const defaultModel=createDefaultModelFollower({fetchDefault:callID=>page('default-model',{},callID),choose:id=>post('model',{id}).then(result=>{if(result?.snapshot)receive(result.snapshot);}),
+  remember:(model,callID)=>page('model-choice',{model},callID)});
 // The call board.
 function stopBoard(){board?.dispose();board=null;boardAssets?.dispose();boardAssets=null;boardTasks='';clearInterval(boardTimer);boardTimer=null;boardFollow=null;boardPhotos.clear();view.set({referenceUpload:false,board:null,boardCanvas:null,boardSpoken:null,boardAssets:null});}
 function loadBoardPhoto(query){
