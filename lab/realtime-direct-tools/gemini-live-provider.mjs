@@ -257,6 +257,10 @@ export class GeminiLiveBridge {
     // A finalized auxiliary transcript supplies this one turn after a cut.
     // Its actual words still decide whether to resume or change subject.
     if(!this.ready)return false;
+    if(this.staleCutTurn){
+      this.afterStaleCutTurn={checkpoint,text,turnId};
+      return true;
+    }
     const sent=this.sendUserMessage(JSON.stringify({
       instruction:'Answer callerUtterance in its own language. If it requests continuing, continue the interrupted explanation from the playback checkpoint with the next substantive point. If it changes subject, answer the new request. Do not read the checkpoint or speak on behalf of the caller.',
       interruptedExplanation:checkpoint,callerUtterance:text,
@@ -428,6 +432,11 @@ export class GeminiLiveBridge {
     this.request.onInputCaption?.('');
     this.request.onInputSpeech?.(false,{recognized});
     this.request.onEvent?.({type:'input_audio_buffer.speech_stopped'});
+    if(recognized&&this.request.isStaleCutTranscript?.(text)){
+      this.staleCutTurn=true;
+      this.request.onDiagnostic?.({stage:'stale-cut-transcript'});
+      return;
+    }
     if (recognized) {
       const playbackEcho = this.request.isPlaybackEcho?.(text) === true;
       const caption = this.simplifyCaption(text,language);
@@ -457,7 +466,7 @@ export class GeminiLiveBridge {
     for (const id of event.toolCallCancellation?.ids ?? []) this.calls.delete(id);
     const content = event.serverContent;
     if (content) this.receiveContent(content);
-    for (const call of event.toolCall?.functionCalls ?? []) {
+    for (const call of this.staleCutTurn?[]:event.toolCall?.functionCalls??[]) {
       if (!call.id || !call.name || this.calls.has(call.id) || this.calls.size >= 128) continue;
       this.finishInput();
       this.calls.set(call.id,{name:call.name,caller:this.callerTurn});
@@ -485,6 +494,8 @@ export class GeminiLiveBridge {
     const voiced=audio.some(part=>Buffer.byteLength(part.inlineData.data,'base64')>2);
     if (!this.interrupted && (output || audio.length)) {
       this.finishInput();
+    }
+    if (!this.interrupted && !this.staleCutTurn && (output || audio.length)) {
       const response = this.beginResponse();
       const metadata = {responseId:response.id};
       if (response.id !== this.clearedResponseId) {
@@ -518,7 +529,11 @@ export class GeminiLiveBridge {
         this.request.onResponseDone?.({responseId:response.id,status:cancelled ? 'cancelled' : 'completed'});
       }
       this.interrupted = false;
+      this.staleCutTurn=false;
       this.nextNotice = null;
+      const next=this.afterStaleCutTurn;
+      this.afterStaleCutTurn=null;
+      if(next)this.continueFromCut(next.checkpoint,next.text,next.turnId);
       if(cameraCaption&&!this.input&&!this.voiceActivity&&this.lastVisualReadback!==cameraCaption.trim().normalize('NFC')){
         this.lastVisualReadback=cameraCaption.trim().normalize('NFC');
         this.request.onDiagnostic?.({stage:'visual-caption-only'});

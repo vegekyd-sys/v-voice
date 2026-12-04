@@ -1351,6 +1351,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).providerTurnEvents?'\n遇到来电者当作彼此已知的内部项目、历史决定或专有简称时，先用当前会话已有背景和经授权的记忆核对，即使转写听起来像另一个词。公开搜索只用于已经明确是公开信息的目标。若身份、指代或内部进展单靠当前可用的资料无法确定，把原话和已有条件完整交给 V 后台，或只澄清还缺的指代，不自行把近音词替换成公开对象。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。没有持续观察任务时，不因画面变化开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:text=>playbackEchoGuard&&s.surface==='phone'&&s.playing===true&&playbackEchoLike(text,s.playbackText.text),
+      isStaleCutTranscript:text=>{
+        const cut=s.cutCheckpoint??s.cutInput?.checkpoint;
+        if(!cut||cut.expires<Date.now()||!cut.turn.ended)return false;
+        // The provider is still reporting the short, already ended cut turn.
+        // A prior answer much longer than the voiced window could not have
+        // come from this microphone activity.
+        const chars=Array.from(text.replace(/[\s\p{P}]/gu,'')).length;
+        return chars>Math.max(40,cut.turn.voiced*0.035);
+      },
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
       // Live ASR is display-only. Routed speakers keep their admitted captions,

@@ -340,3 +340,23 @@ test('a recognized turn after a cut carries the caller words and the playback ch
   assert.deepEqual(rows,[['user','Please go on.',true,undefined,{turnId:'cut-fixture'}]]);
   bridge.close();
 });
+
+test('late transcription of retired speech cannot start a second reply after a cut',async () => {
+  const rows=[], audio=[];
+  const {bridge,ws}=await fixture({
+    isStaleCutTranscript:()=>true,
+    onTranscript:(...args)=>rows.push(args),onAudio:(...args)=>audio.push(args),
+  });
+  const sound={inlineData:{mimeType:'audio/pcm;rate=24000',data:'AQIDBA=='}};
+  ws.receive({serverContent:{inputTranscription:{text:'An abandoned lecture from the earlier assistant turn.',finished:true},
+    modelTurn:{parts:[sound]},outputTranscription:{text:'Echo response'}}});
+  assert.equal(audio.length,0);
+  assert.equal(rows.length,0);
+  const count=ws.sent.length;
+  bridge.continueFromCut({said:'Warm air rises.'},'Go on.','fixture-cut');
+  assert.equal(ws.sent.length,count);
+  ws.receive({serverContent:{turnComplete:true}});
+  assert.equal(JSON.parse(ws.sent.at(-1).realtimeInput.text).callerUtterance,'Go on.');
+  assert.equal(rows.length,1);
+  bridge.close();
+});
