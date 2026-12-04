@@ -621,6 +621,11 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     /** Whether something the caller asked for is still being made. */
     /** The picture the caller's words point at, for a creation that names none: its id, or null. */
     pointed(owner, said) { return pointedAt(row(owner), said)?.id ?? null; },
+    /** The picture "it" is when nothing else is said: the one the caller picked, else the newest one made. */
+    current(owner) {
+      const value = owners.get(owner), made = (value?.assets ?? []).filter(asset => asset.kind === 'image' && asset.state === 'ready' && asset.fits !== false);
+      return (value?.picked && made.find(asset => asset.id === value.picked)?.id) || made.at(-1)?.id || null;
+    },
     busy(owner) { return Boolean(owners.get(owner)?.assets.some(asset => asset.state === 'making' && asset.source === 'made')); },
     has(owner, id) { return Boolean(owners.get(owner)?.assets.some(asset => asset.id === id && asset.state !== 'failed')); },
     get(owner, id) { return owners.get(owner)?.assets.find(asset => asset.id === id) ?? null; },
