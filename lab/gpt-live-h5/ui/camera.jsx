@@ -56,7 +56,7 @@ function CameraResult({result}) {
     onClick={result.open} aria-label={making ? `${label}正在做` : `${label}做好了，查看`}>
     {!making && result.poster && <img src={result.poster} alt="" decoding="async" onLoad={event => done(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} onError={() => done(0, 0)}/>}
     {!making && !result.poster && result.kind === 'video' && result.url && <video src={result.url} muted playsInline preload="metadata" onLoadedData={event => done(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}/>}
-    <span>{making ? '正在做…' : `${label}做好了`}</span>
+    {making && <span className="camera-result-spin" aria-hidden="true"/>}
   </button>;
 }
 
@@ -266,21 +266,18 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
   // While a lens opens (or the other one takes over) the last picture, if any, stays under frosted glass.
   return <section ref={section} className="photo-camera" aria-label="相机取景" aria-busy={!ready && !error} data-ready={ready} data-sharing={delivered} data-mirrored={mirrored}>
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <><video ref={video} muted playsInline aria-hidden="true"/><canvas ref={canvas} role="img" aria-label="相机预览"/></>}
+    {/* Sharing: 主动说话 as a live light in the upper left (the call bar's camera button stops sharing), the lens switch in
+        the upper right, what was made as a card in the lower right (Tianyi, 12/05: fewer words, one style with the page). */}
     <div className="camera-top">
-      {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
-        <span className="camera-indicator" aria-hidden="true"/>停止分享
-      </button> : null}
+      {onFrame && setProactive && <button className="camera-live" type="button" aria-pressed={proactive.on} data-pending={proactive.pending || undefined}
+        disabled={proactive.pending} onClick={() => void proactive.toggle()} aria-label={proactive.on ? '主动说话开着，点一下关掉' : '主动说话关着，点一下打开'}
+        title={proactive.on ? '主动说话开着：画面变了 V 会主动说。点一下关掉' : '主动说话关着。点一下打开'}>
+        <span className="camera-live-dot" aria-hidden="true"/>
+      </button>}
       {onFrame ? null :<button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
-    {/* The viewfinder's foot: 主动说话 as a light in the left corner, what was made in the right one. */}
-    {onFrame && !error && (setProactive || result) && <div className="camera-foot">
-      {setProactive && <button className="camera-live" type="button" aria-pressed={proactive.on} data-pending={proactive.pending || undefined}
-        disabled={proactive.pending} onClick={() => void proactive.toggle()} title={proactive.on ? '主动说话开着：画面变了 V 会主动说。点一下关掉' : '主动说话关着。点一下打开'}>
-        <span className="camera-live-dot" aria-hidden="true"/>主动说话
-      </button>}
-      <CameraResult result={result}/>
-    </div>}
+    {onFrame && !error && result && <div className="camera-foot"><CameraResult result={result}/></div>}
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}

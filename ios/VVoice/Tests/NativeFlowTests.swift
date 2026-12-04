@@ -310,16 +310,17 @@ import VVoiceCore
                 document.querySelector('#callPill button[aria-label=分享相机]').click();
                 """)
             try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('.camera-slot .photo-camera img')?.naturalWidth && document.querySelector('.camera-flip:enabled'))") as? Bool == true }
-            // This App draws the live picture itself: the page says where, with its two buttons cut out.
-            try await until { try await web.evaluateJavaScript("window.layouts.some(l => l.visible && l.rect[2] > 100 && l.rect[3] > 100 && l.holes.length >= 2 && l.radius > 0)") as? Bool == true }
+            // This App draws the live picture itself: the page says where, with its buttons cut out (the lens switch, and the
+            // 主动说话 light where the model has it; the call bar's camera button stops sharing).
+            try await until { try await web.evaluateJavaScript("window.layouts.some(l => l.visible && l.rect[2] > 100 && l.rect[3] > 100 && l.holes.length >= 1 && l.radius > 0)") as? Bool == true }
             _ = try await web.evaluateJavaScript("document.querySelector('.camera-flip').click()")
             try await until { try await web.evaluateJavaScript("""
-                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter') === null && document.querySelector('.camera-share:enabled') !== null &&
+                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter') === null && document.querySelector('#callPill button[aria-label=关闭相机分享]:enabled') !== null &&
                 document.querySelector('.camera-slot').getBoundingClientRect().bottom <= document.querySelector('.chat-panel .board-now, .chat-panel .conversation').getBoundingClientRect().top + 2 &&
                 getComputedStyle(document.querySelector('.photo-camera img')).objectFit === 'cover' &&
                 document.querySelector('dialog[open]') === null
                 """) as? Bool == true }
-            _ = try await web.evaluateJavaScript("document.querySelector('.camera-share').click()")
+            _ = try await web.evaluateJavaScript("document.querySelector('#callPill button[aria-label=关闭相机分享]').click()")
             try await until { try await web.evaluateJavaScript("!document.querySelector('.photo-camera') && Boolean(document.querySelector('#callPill button[aria-label=分享相机]'))") as? Bool == true }
             _ = try await web.evaluateJavaScript("document.querySelector('#textToggle').click()")
         } else {

@@ -486,7 +486,10 @@ export class SeedRealtimeBridge {
           // (Not the words of the question V is answering: with 主动说话 on SeedRealtime starts its answer before the caller's
           // words are final, and the rest of them cut V after a few words, every turn — App call of 12/05 00:23.)
           else if (!this.interruption && this.clientPlaying && this.spoken && (e.question_id ?? inputItem) !== this.spoken.id && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
-          r.onInputCaption?.(echo ? '' : text);
+          // (With 主动说话 on, no caller voice since their last turn means the model opened this turn itself; such a turn may
+          // never be finished, and its draft would stay up as the caller's words: "你 来" under the camera, 12/05.)
+          const ownDraft = this.proactive && (this.voicedFrames ?? 0) < OWN_TURN_MAX_VOICED;
+          r.onInputCaption?.(echo || ownDraft ? '' : text);
         }
         break;
       case 'conversation.item.input_audio_transcription.failed':

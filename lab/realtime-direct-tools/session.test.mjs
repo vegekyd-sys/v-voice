@@ -3697,7 +3697,7 @@ test('with 主动说话 on, a turn on a silent line is the model\'s own, and ano
   assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2')));
   assert(f.audit.some(e=>e.type==='transcript'&&e.own===true&&e.text==='好'),'kept as the model\'s own turn');
   const captions=f.client.sent.filter(e=>e.type==='input.caption');
-  assert(captions.some(e=>e.text==='好'),'its draft was shown');
+  assert(!captions.some(e=>e.text==='好'),'its draft is never shown as the caller\'s');
   assert.equal(captions.at(-1).text,'','no caption of the model\'s own turn is left up');
   assert(!f.client.sent.some(e=>e.type!=='input.caption'&&JSON.stringify(e).includes('"好"')),'not shown as the caller\'s words');
   assert.equal(commands.length,1,'nothing made or paid for');

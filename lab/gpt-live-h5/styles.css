@@ -2427,27 +2427,25 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 /* The viewfinder's foot (12/04): 主动说话 as a quiet light in the left corner, what was made as a card in the right. */
 .camera-foot { position:absolute; left:14px; right:14px; bottom:14px; display:flex; align-items:flex-end; justify-content:space-between; gap:12px; pointer-events:none; }
 .camera-foot > * { pointer-events:auto; }
-.photo-camera .camera-live { display:inline-flex; align-items:center; gap:7px; height:30px; padding:0 12px 0 10px; border-radius:999px;
-  color:#fff; background:rgba(28,20,34,.34); border:1px solid rgba(255,255,255,.2); -webkit-backdrop-filter:blur(12px) saturate(1.3); backdrop-filter:blur(12px) saturate(1.3);
-  font-size:12.5px; font-weight:500; letter-spacing:.02em; text-shadow:0 1px 2px #0003; transition:background .3s ease, opacity .3s ease; }
-.camera-live-dot { position:relative; width:7px; height:7px; border-radius:50%; background:transparent; box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.75); transition:background .3s ease, box-shadow .3s ease; }
-.photo-camera .camera-live[aria-pressed="false"] { opacity:.78; }
-.photo-camera .camera-live[aria-pressed="true"] .camera-live-dot { background:#6fe3a8; box-shadow:0 0 0 3px rgba(111,227,168,.22), 0 0 8px rgba(111,227,168,.7); animation:camera-live 2.8s ease-in-out infinite; }
+.photo-camera .camera-live { display:grid; place-items:center; width:44px; height:30px; padding:0; border-radius:999px;
+  background:rgba(255,251,255,.93); border:1px solid #ffffffb8; box-shadow:0 2px 12px #49325420; transition:opacity .3s ease; }
+.camera-live-dot { position:relative; width:9px; height:9px; border-radius:50%; background:transparent; box-shadow:inset 0 0 0 1.5px #ad9cb3; transition:background .3s ease, box-shadow .3s ease; }
+.photo-camera .camera-live[aria-pressed="true"] .camera-live-dot { background:#3fbf7f; box-shadow:0 0 0 3px rgba(63,191,127,.2); animation:camera-live 2.4s ease-in-out infinite; }
 .photo-camera .camera-live[data-pending] .camera-live-dot { animation:camera-live-wait 1s ease-in-out infinite; }
-.photo-camera .camera-live:disabled { opacity:.78; }
-@keyframes camera-live { 0%,100% { box-shadow:0 0 0 3px rgba(111,227,168,.22), 0 0 8px rgba(111,227,168,.7); } 50% { box-shadow:0 0 0 5px rgba(111,227,168,.08), 0 0 4px rgba(111,227,168,.4); } }
+.photo-camera .camera-live:disabled { opacity:1; }
+@keyframes camera-live { 0%,100% { box-shadow:0 0 0 3px rgba(63,191,127,.22); } 50% { box-shadow:0 0 0 6px rgba(63,191,127,0); } }
 @keyframes camera-live-wait { 0%,100% { opacity:1; } 50% { opacity:.3; } }
 .photo-camera .camera-result { position:relative; display:grid; width:63px; height:84px; transition:width .25s ease; padding:0; margin-left:auto; overflow:hidden; border-radius:14px;
   border:2px solid rgba(255,255,255,.92); background:rgba(28,20,34,.34); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); box-shadow:0 6px 18px #2a1d3433;
   animation:camera-result-in .35s cubic-bezier(.2,.8,.2,1); }
 /* (Not the viewfinder's own picture: never mirrored, blurred or hidden with it.) */
 .photo-camera .camera-result :is(img,video) { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; transform:none; filter:none; opacity:1; }
-.camera-result span { align-self:end; z-index:1; padding:14px 4px 5px; color:#fff; font-size:11px; font-weight:600; line-height:1.2; text-align:center; background:linear-gradient(transparent, rgba(20,14,26,.62)); }
-.photo-camera .camera-result[data-state="making"] { cursor:default; opacity:1; }
-.camera-result[data-state="making"] span { align-self:center; padding:0 4px; background:none; }
+.photo-camera .camera-result[data-state="making"] { cursor:default; opacity:1; place-items:center; }
+.camera-result-spin { z-index:1; width:18px; height:18px; border-radius:50%; border:2px solid rgba(255,255,255,.35); border-top-color:#fff; animation:camera-spin .9s linear infinite; }
+@keyframes camera-spin { to { transform:rotate(360deg); } }
 .camera-result[data-state="making"]::before { content:""; position:absolute; inset:0; background:linear-gradient(110deg,transparent 30%,rgba(255,255,255,.28) 50%,transparent 70%) 0 0/260% 100% no-repeat; animation:camera-glass 1.8s ease-in-out infinite; }
 @keyframes camera-result-in { from { opacity:0; transform:translateY(8px) scale(.94); } to { opacity:1; transform:none; } }
-@media (prefers-reduced-motion: reduce) { .photo-camera .camera-live[aria-pressed="true"] .camera-live-dot, .camera-result, .camera-result::before { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .photo-camera .camera-live[aria-pressed="true"] .camera-live-dot, .camera-result, .camera-result::before, .camera-result-spin { animation:none; } }
 @media(min-width:701px) {
   .camera-slot:not([hidden]) { grid-column:1; grid-row:1 / 4; margin:0; }
 }
