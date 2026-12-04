@@ -1,0 +1,44 @@
+{
+  "version": "voice-task-timeout.20261204.1",
+  "verifiedAt": "2026-12-04T16:58:00+08:00",
+  "sourceCommit": "2a080f971b4216dd392a22a7122377532c4f52ca",
+  "mergePRs": [
+    339
+  ],
+  "previousRunningCommit": "2163ba7d33b7a9594e610cdf456112dcd29ff1ab",
+  "filesSha256": "234d406f8a3bcf53bc8a38627e0b8da2e8d3945e1a24ec535cdaed154b46800d",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/47300969850",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "0060d2d5ff21c2cfb4683555ecd7ea845ecdd44a50661cff7fa79386e8f89f74",
+  "publishedAt": "2026-12-04T16:55:04+08:00",
+  "configuration": [
+    "网页节点、设备节点的私有配置都没改，Gateway 没动。Gateway 插件（plugins/v-voice-gpt-live）仍从配置里固定的旧版本目录加载，本次插件里的取消原因记录要等下次 Gateway 加载新插件才生效；旧插件忽略多出来的 reason，行为兼容。"
+  ],
+  "changes": [
+    "后台任务不再被从接纳起算的固定 10 分钟时钟停掉。挂断后继续做的长任务（如两条视频）之前会在做完前几秒被取消，任务卡显示「任务已取消」，语音侧也不发结果。",
+    "只有真超时才停：20 分钟里这个任务的 run 没有任何 Gateway 事件、没有新 run、没有新进展，或总时长超过 2 小时。每轮先读任务状态再看时钟，完成永远优先；超时停止与完成撞上、插件回 completed 时，读回结果按完成交付。",
+    "超时按「超时」报在失败卡上，不再显示成用户取消；cancel 请求带 reason（user / timeout / failure），新增审计事件 backend.timeout。",
+    "首页更新日志和 CHANGELOG.md 同批更新。"
+  ],
+  "acceptance": [
+    "合入前：npm test 1760/1760（新增回归 7 项，含「任务完成但回传延迟、撞上超时」不误报取消）；PR CI 通过。",
+    "复现对比（时钟缩到 100 ms，任务每 20 ms 有动静、108 ms 完成）：旧代码取消 1 次、语音卡什么都没收到；新代码不取消、按完成交付。",
+    "发布前在合入提交干净源码上：check:ios-shell、npm test 1760/1760、test:speaker-native、release_fleet_test 15/15 全过；package + verify-package 通过（315 个文件）；main CI 通过。",
+    "发布前 inspect：两节点 2163ba7d、空闲、无发布保护。发布后两节点 2a080f97、filesSha256 一致、ready、无保护；线上 backend.mjs 与合入提交逐字节相同，并用它跑过上面的复现场景；发布后服务日志无新错误；公网 /voice/ 200。",
+    "Gateway 未重启（openclaw-gateway.service 自 12-04 03:24:59 起持续运行）。"
+  ],
+  "notVerified": [
+    "没有打付费正式通话验收（未获授权）；超过 10 分钟的真实长任务在正式环境的表现，要等下一次真实使用确认。",
+    "Gateway 自己的任务卡在真超时时显示的文字，取决于插件版本和 Gateway 卡片实现，本次没有核实。"
+  ]
+}
