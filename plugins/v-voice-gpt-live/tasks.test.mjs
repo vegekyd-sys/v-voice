@@ -78,3 +78,15 @@ test('the same admitted task mints its own runtime authority without changing to
  await f.input.agentRuntime.runEmbeddedAgent({...params,toolAuthorityFingerprint:'already-prepared-host-policy'});assert.equal(calls[2].toolAuthorityFingerprint,'already-prepared-host-policy');
  f.done.resolve({text:'done'});await f.pending;
 });
+
+test('a timeout stop is recorded as a timeout, not as the caller cancelling',async()=>{
+ const f=fixture();const c=f.service.cancel({taskId:f.id,reason:'timeout'},'host');await new Promise(r=>setImmediate(r));
+ assert.match(String(f.input.abortSignal.reason?.message),/timed out/);
+ f.done.resolve({text:'late'});await f.pending;const receipt=await c;
+ assert.equal(receipt.cancelled,true);assert.equal(receipt.reason,'timeout');
+ const row=f.service.read({taskId:f.id},'host');assert.equal(row.status,'cancelled');assert.equal(row.cancelReason,'timeout');assert.equal(row.error,'任务超时已停止');
+});
+test('a cancel without a reason is the caller cancelling',async()=>{
+ const f=fixture();const c=f.service.cancel({taskId:f.id},'host');await new Promise(r=>setImmediate(r));f.done.resolve({text:'late'});await f.pending;
+ assert.equal((await c).reason,'user');assert.equal(f.service.read({taskId:f.id},'host').error,'任务已取消');
+});

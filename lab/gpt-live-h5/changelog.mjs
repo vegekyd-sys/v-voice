@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-task-timeout.20261204.1',date:'2026-12-04',
+    title:'交给 V 的长任务做完了，不会再显示「任务已取消」',
+    items:[
+      '电话里交给 V 的任务挂断后照常在后台做，做好就把结果发回来；之前做到十分钟会被自动停掉，明明做完了也显示「任务已取消」。',
+      '只有任务很久没有任何进展才会按超时停止，并且写明是超时，不再显示成你取消的。',
+    ],
+  },
+  {
     version:'voice-app-web-parity.20261203.1',date:'2026-12-03',
     title:'App 和网页通话一个样：说话时压低 V、边说边出字、断线后接着说',
     items:[

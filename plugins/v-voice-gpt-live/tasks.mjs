@@ -11,7 +11,7 @@ export function createVoiceTasks({consult,control,agentRuntime,getConfig,logger,
   if(!row||!conn||row.ownerConnId!==conn)throw Error('Voice task requires its authenticated owner');
   return row;
  };
- const snapshot=r=>({taskId:r.taskId,runId:r.runId,runs:[...r.runs],status:r.status,text:r.text,error:r.error,progress:[...r.progress]});
+ const snapshot=r=>({taskId:r.taskId,runId:r.runId,runs:[...r.runs],status:r.status,text:r.text,error:r.error,progress:[...r.progress],...(r.cancelReason?{cancelReason:r.cancelReason}:{})});
  const clean=()=>{for(const [id,r] of tasks)if(r.expiresAt<Date.now()){tasks.delete(id);requests.delete(r.requestKey);}};
  return {
   async start(params,connId,onStarted,voiceActor){
@@ -60,7 +60,7 @@ export function createVoiceTasks({consult,control,agentRuntime,getConfig,logger,
     controller.signal.throwIfAborted();
     if(typeof result?.text!=='string'||!result.text.trim())throw Error('Voice SDK returned no complete task result');
     row.status='ok';row.text=result.text;
-   }catch(error){row.status=controller.signal.aborted?'cancelled':'error';row.error=controller.signal.aborted?'任务已取消':'V 后台任务未完成';accepted.reject(error);logger?.warn?.(`Voice task failed: ${error?.name??'Error'}`);}
+   }catch(error){row.status=controller.signal.aborted?'cancelled':'error';row.error=controller.signal.aborted?(row.cancelReason==='timeout'?'任务超时已停止':row.cancelReason==='failure'?'任务出错已停止':'任务已取消'):'V 后台任务未完成';accepted.reject(error);logger?.warn?.(`Voice task failed: ${error?.name??'Error'}`);}
    finally{unsubscribe?.();row.expiresAt=Date.now()+600000;done.resolve();}
    return snapshot(row);
   },
@@ -78,8 +78,11 @@ export function createVoiceTasks({consult,control,agentRuntime,getConfig,logger,
   async cancel(params,connId){
    const r=owned(params,connId);
    if(r.status==='ok')return {taskId:r.taskId,cancelled:false,completed:true};
-   r.controller.abort(Error('Voice task explicitly cancelled'));await r.done.promise;
-   return {taskId:r.taskId,cancelled:r.status==='cancelled'};
+   // Why it stops stays with the task, so a timeout is never shown as the caller's cancellation.
+   const reason=['timeout','failure'].includes(params?.reason)?params.reason:'user';
+   r.cancelReason??=reason;
+   r.controller.abort(Error(reason==='timeout'?'Voice task timed out':reason==='failure'?'Voice task stopped after a failure':'Voice task explicitly cancelled'));await r.done.promise;
+   return {taskId:r.taskId,cancelled:r.status==='cancelled',...(r.status==='ok'?{completed:true}:{}),reason:r.cancelReason};
   },
  };
 }
