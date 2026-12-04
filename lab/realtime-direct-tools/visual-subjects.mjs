@@ -41,12 +41,18 @@ export function createVisualSubjectsJudge({evaluate, threshold = 0.6, timeoutMs 
   return async function judge(input, {ask = ['withV', 'withCamera']} = {}) {
     const started = now(), state = visualSubjectState(input);
     const probabilities = Object.fromEntries(await Promise.all(ask.filter(name => QUESTIONS[name]).map(async name => {
+      // Its own timer as well as the signal's: an evaluator that does not stop on the signal still gives up in time.
+      const controller = new AbortController();
+      let timer;
       try {
-        const raw = await evaluate(state, {[name]: {type: 'noul', ...QUESTIONS[name]}}, AbortSignal.timeout(timeoutMs));
+        const raw = await Promise.race([
+          evaluate(state, {[name]: {type: 'noul', ...QUESTIONS[name]}}, controller.signal),
+          new Promise(resolve => { timer = setTimeout(() => { controller.abort(); resolve(null); }, timeoutMs); }),
+        ]);
         const answer = raw?.answers?.[name];
         const value = answer?.type === 'noul' ? answer.noul : null;
         return [name, Number.isFinite(value) && value >= 0 && value <= 1 ? value : null];
-      } catch { return [name, null]; }
+      } catch { return [name, null]; } finally { clearTimeout(timer); }
     })));
     const decided = name => probabilities[name] == null ? null : probabilities[name] >= threshold;
     return {withV: decided('withV'), withCamera: decided('withCamera'), probabilities, ms: Math.round(now() - started)};
