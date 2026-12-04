@@ -204,6 +204,9 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
         }
         const kind=creation??(query?'video':parsed.verb==='create'?'image':null),url=kind&&mediaUrl(result,kind);
         if(completeMedia&&url)result={isError:false,media:{kind,url,...(taskId?{taskId}:{})},content:[{type:'text',text:`${kind==='video'?'视频':'图片'}已生成：${url}`}],details:{...result.details,status:'completed'}};
+        else if(completeMedia&&kind&&!result.isError&&result.details.status==='completed'){
+          result={...result,details:{...result.details,status:'unconfirmed',...(taskId?{taskId}:{})},content:[{type:'text',text:'工具尚未返回可用的媒体结果，无法确认完成。'+(taskId?'保留任务 ID，查询原任务，不重新提交。':'')}]};
+        }
         if(timings)result={...result,details:{...result.details,timings}};
         return result;
       });tail=pending.catch(()=>{});

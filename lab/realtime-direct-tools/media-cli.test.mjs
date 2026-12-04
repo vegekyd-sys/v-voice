@@ -102,6 +102,15 @@ test('a status-only question with no original task cannot start a generation',as
  assert.equal(result.isError,true);assert.equal(result.details.status,'not-started');
 });
 
+test('a successful CLI exit without a confirmed media URL cannot mean generation completed',async t=>{
+ const {runner,root}=await fixture(t,{completeMedia:true});
+ await fs.writeFile(path.join(root,'makaron'),`#!${process.execPath}\n`+`if(process.argv[3]==='create')console.log('Task ID: task-123');else console.log('Received');`,{mode:0o700});
+ const result=await runner.execute("makaron video create --video-model fal-h3-max --script 'animate'");
+ assert.equal(result.details.status,'unconfirmed');
+ assert.equal(result.details.taskId,'task-123');
+ assert.equal(result.media,undefined);
+});
+
 test('a failed reference cannot become a second text-to-video submission in the same human turn',async t=>{
  const {runner,root}=await fixture(t,{completeMedia:true});
  const log=path.join(root,'submissions');

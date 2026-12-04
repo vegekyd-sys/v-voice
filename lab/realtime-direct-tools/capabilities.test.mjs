@@ -82,10 +82,10 @@ test('tool wording follows the tools trait: the same text for today\'s models, a
 test('who redials a lost call, who sees pictures and who gets the extra browser echo stage are traits',async()=>{
   const {iphoneBrowserEcho}=await import('../gpt-live-h5/phone-echo.mjs');
   const iphone={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'};
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>iphoneBrowserEcho(m,iphone)),['seedrealtime']);
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime']);
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>iphoneBrowserEcho(m,iphone)),['seedrealtime','gemini-4-live']);
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime','gemini-4-live']);
   // A model only reads sharp frames if it looks at frames at all.
   for(const m of Object.keys(MODEL_TRAITS))if(modelTraits(m).sharpFrames)assert.equal(modelTraits(m).directVision,true,m);
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime']);
-  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:'link-loss',grok:null,'gpt-live-11':'any'});
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live']);
+  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
 });

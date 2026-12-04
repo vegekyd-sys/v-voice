@@ -43,6 +43,21 @@ import VVoiceCore
         didSet { UserDefaults.standard.set(model.rawValue, forKey: "voiceModel") }
     }
     private(set) var modelOptions: [VoiceModelOption] = []
+    private var catalogVoiceSelections = UserDefaults.standard.dictionary(forKey: "catalogVoiceSelections") as? [String: String] ?? [:]
+    var catalogVoices: [VoiceChoice] { currentModelOption?.voices ?? [] }
+    var catalogVoice: String? {
+        get {
+            if let id = catalogVoiceSelections[model.rawValue], catalogVoices.contains(where: { $0.id == id }) { return id }
+            if let id = currentModelOption?.defaultVoice, catalogVoices.contains(where: { $0.id == id }) { return id }
+            return catalogVoices.first?.id
+        }
+        set {
+            guard !active, let id = newValue, catalogVoices.contains(where: { $0.id == id }) else { return }
+            catalogVoiceSelections[model.rawValue] = id
+            UserDefaults.standard.set(catalogVoiceSelections, forKey: "catalogVoiceSelections")
+        }
+    }
+    private var currentModelOption: VoiceModelOption? { modelOptions.first(where: { $0.id == model.rawValue }) }
     private(set) var grokVoices: [VoiceChoice] = []
     private(set) var grokHint = ""
     private(set) var comparisonAvailable = false
@@ -64,7 +79,13 @@ import VVoiceCore
         if let options = status["models"] as? [[String: Any]] {
             modelOptions = options.compactMap { item in
                 guard let id = item["id"] as? String else { return nil }
-                return .init(id: id, title: id == "gpt-live" ? VoiceModel.gptLive.title : (item["label"] as? String ?? VoiceModel(rawValue: id)?.title ?? id), available: item["available"] as? Bool != false, nativeTransport: item["nativeTransport"] as? String, directVision: item["directVision"] as? Bool == true)
+                let voices: [VoiceChoice] = item["nativeVoiceSelection"] as? Bool == true
+                    ? (item["voices"] as? [[String: Any]] ?? []).compactMap { voice in
+                        guard let id = voice["id"] as? String else { return nil }
+                        return VoiceChoice(id: id, title: voice["label"] as? String ?? id)
+                    }
+                    : []
+                return .init(id: id, title: id == "gpt-live" ? VoiceModel.gptLive.title : (item["label"] as? String ?? VoiceModel(rawValue: id)?.title ?? id), available: item["available"] as? Bool != false, nativeTransport: item["nativeTransport"] as? String, directVision: item["directVision"] as? Bool == true, voices: voices, defaultVoice: item["voice"] as? String)
             }
             let grok = options.first { $0["id"] as? String == "grok" }
             grokVoices = (grok?["voices"] as? [[String: Any]] ?? []).compactMap { voice in
@@ -548,7 +569,7 @@ import VVoiceCore
             }
             CallDiagnostics.record("dial.fast")
             do {
-                try await relay.connect(session: api.session, request: api.fastDialRequest(model: model.rawValue, voice: model == .grok ? grokVoice : nil, resumed: resumed))
+                try await relay.connect(session: api.session, request: api.fastDialRequest(model: model.rawValue, voice: model == .grok ? grokVoice : catalogVoice, resumed: resumed))
             } catch {
                 // Only a definite rejection before a reservation may retry.
                 // An ambiguous disconnect is closed by the server, never double-dialed.
@@ -576,6 +597,7 @@ import VVoiceCore
             var request: [String: Any] = ["model": model.rawValue, "nativeRuntimeVersion": 1, "nativeDeviceActions": DeviceLocation.declaration]
             if api.nativeMediaVersion == 1 { request["nativeMediaVersion"] = NativeMedia.declaration }
             if model == .grok, !grokVoices.isEmpty { request["voice"] = grokVoice }
+            else if let catalogVoice { request["voice"] = catalogVoice }
             if model == .seeduplex, let policy = preferredPhoneInputPolicy, ["native", "speaker"].contains(policy) { request["inputPolicy"] = policy }
             if model == .gptLive { request["inputPolicy"] = "native" }
             // The two-step dial carries the lost call too, to a service that offers it (status `nativeFeatures`).
