@@ -2583,11 +2583,17 @@ test('a live camera frame waits while the caller\'s audio arrives late; a chosen
   assert.equal(f.service.sendImage(id,jpeg),false,'audio 450 ms late: the frame waits');
   assert.equal(frames(),1);
   assert.equal(f.audit.filter(e=>e.stage==='frame-yield').length,1);
+  // A gap the frame's own upload explains (600 ms for a 7 KB frame at 96 kbit/s) is not a full uplink.
+  await delay(80);
+  assert.equal(f.service.sendImage(id,jpeg,{uploadMs:600}),true,'530 ms gap, 600 ms upload: taken');
+  assert.equal(f.service.sendImage(id,jpeg,{uploadMs:20}),false,'the same gap behind a quick upload: it waits');
+  f.client.emit('message',Buffer.alloc(960),true);
+  await delay(600);
   f.client.emit('message',Buffer.alloc(960),true);
   await delay(80);
   f.client.emit('message',Buffer.alloc(960),true);
   assert.equal(f.service.sendImage(id,jpeg),true,"audio on time again, after the model's 500 ms frame gap");
-  assert.equal(frames(),2);
+  assert.equal(frames(),3);
   await delay(450);
   assert.equal(f.service.sendImage(id,jpeg,{still:true}),true,'a chosen photo is taken even with audio late');
 });

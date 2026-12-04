@@ -1097,7 +1097,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const nativeVision = modelTraits(active?.reservation?.provider).directVision === true;
         if (!active?.direct || !(nativeVision ? visionAllowed(binding) : referenceAllowed(binding)) ||
             active.reservation.voiceSessionId !== url.searchParams.get('call')) return json(res,409,{error:'参考图需要当前通话'});
-        const type = req.headers['content-type'], chunks = [];
+        const type = req.headers['content-type'], chunks = [], receivedAt = Date.now();
         let size = 0;
         if (nativeVision && type !== 'image/jpeg') return json(res,415,{error:'实时画面需要 JPEG 格式'});
         if (!['image/jpeg','image/png','image/webp'].includes(type)) return json(res,415,{error:'请选择 JPG、PNG 或 WebP 图片'});
@@ -1117,7 +1117,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
           const still = url.searchParams.get('still')==='1';
-          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind});
+          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
           if (!sent) return json(res,409,{error:'画面尚未送达，请稍后重试'});
           if (url.searchParams.get('attachment') !== '1' || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.

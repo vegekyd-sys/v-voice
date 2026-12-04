@@ -1572,8 +1572,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(s.frameUse)frames.put(s.id,jpeg,{still,sharp:kind==='detail'});
       // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
       if(kind==='detail'&&traitsOf(s).sharpFrames!==true)return true;
-      const late=Date.now()-(s.lastMicAt??0);
-      if(!still&&s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000){
+      // (The frame's own upload holds back the audio queued behind it on the phone's uplink: that much of a gap is the
+      // frame's, not a full uplink. 12/04: a 7 KB frame took 0.6 s at 96 kbit/s, and every frame was held back.)
+      const late=Date.now()-(s.lastMicAt??0),own=Number.isFinite(options?.uploadMs)&&options.uploadMs>0?Math.min(options.uploadMs,2000):0;
+      if(!still&&s.lastMicAt&&late>=MIC_LATE_MS+own&&late<10_000){
         if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
         // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
         s.bridge?.holdFrame?.(jpeg);
