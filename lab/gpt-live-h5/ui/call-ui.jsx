@@ -662,7 +662,13 @@ function CallPage({view, actions, options}) {
   const cameraResult = newWork ? {id:newWork.id, kind:newWork.kind, state:newWork.state, url:newWork.url,
     poster:newWork.kind === 'image' ? newWork.url && previewImageUrl(newWork.url, 240) : state.boardAssets.assets.get(newWork.from)?.url && previewImageUrl(state.boardAssets.assets.get(newWork.from).url, 240),
     open:() => { options.boardWorks?.pick?.(newWork.id); setBoardHidden(null); showCamera(false); },
-    onShown:() => { if (workDocument) options.onDocumentShown?.(workDocument); }} : null;
+    onShown:() => setResultShown(newWork.id)} : null;
+  // Shown once both are there: the picture on the card and its result row (either may come first).
+  const [resultShown, setResultShown] = useState(null), acked = useRef(new Set());
+  useEffect(() => {
+    if (!workDocument || resultShown !== newWork?.id || acked.current.has(workDocument)) return;
+    acked.current.add(workDocument); options.onDocumentShown?.(workDocument);
+  }, [workDocument, resultShown, newWork?.id]);
   const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
   const viewPhoto = useCallback((query,src) => {
     if (!owner || cameraOpen || state.cameraForeground === false) return;
