@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-06 — An island-started call shows the live camera (`voice-island-camera.20261206.1`)
+
+- The island, Action Button and Siri dial on the one-connection path, which skips `/api/status`, so the App's model list was still its built-in three (no SeedRealtime, no `directVision`) and the page showed the photo button on a SeedRealtime call. `/api/page/default-model` now also returns the entry's catalog (`models`: id, label, available, `directVision`); while the App shows only its built-in list, the App page reads it once per load, in any call state, and fills in which models watch the camera and the call's own model (`withCatalog`, `ios/H5/default-model.mjs`). No App update.
+
 ## 2026-12-06 — SeedRealtime runs on SeedDuplex's adapter (`voice-seedrealtime-duplex.20261206.1`)
 
 - SeedRealtime 1.3.0.0 is spoken to through SeedDuplex's adapter (`lab/seeduplex-realtime-provider.mjs`, `SEED_REALTIME_PROFILE`) with SeedDuplex's traits plus the camera: `MODEL_TRAITS.seedrealtime` is now `nativeDuplex:true`, `transport:'seeduplex'`, with `directVision`, `sharpFrames`, `proactiveSpeech`, `visualSubjects`/`mediaPromise:'judged'`, `shortToolCalls`; `providerTurnEvents`, `selfInterrupts` and `redial` are off. Lessons, interruptions, echo and the floor judge behave as on SeedDuplex (PR #350; raw protocol probe and regression in `docs/candidates/seedrealtime-on-seeduplex-20261206.md`).
