@@ -3751,3 +3751,25 @@ test('SeedRealtime with 主动说话 on shows the model the newest camera frame 
   assert.equal(await disabling,false);
 
 });
+
+test('SeedRealtime uses the admitted caller words for a background start receipt', () => {
+  const bridge=new SeedRealtimeBridge({},{});
+  const sent=[];
+  bridge.send=message=>sent.push(message);
+  bridge.pendingTools.set('fixture',new Map([['fixture',null]]));
+  bridge.beginBackgroundTool('fixture','Prepare an outline',{text:'Could you make a plan for the class?'});
+  const {callerUtterance,status}=JSON.parse(sent[0].items[0].content[0].text);
+  assert.equal(callerUtterance,'Could you make a plan for the class?');
+  assert.equal(status,'working');
+});
+
+test('SeedRealtime commits an ended interruption once for the provider input item', () => {
+  const bridge=new SeedRealtimeBridge({},{});
+  bridge.ready=true;
+  bridge.turn={voiced:true};
+  const sent=[];
+  bridge.send=message=>sent.push(message);
+  bridge.finishInterruptedInput(Date.now());
+  bridge.finishInterruptedInput(Date.now());
+  assert.deepEqual(sent,[{type:'input_audio_buffer.commit'}]);
+});

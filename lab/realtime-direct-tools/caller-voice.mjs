@@ -25,7 +25,7 @@ const levelDb = frames => {
 
 // The reference and the mic windows belong to this call only. A text result
 // does not enroll the speaker. Enrollment follows a reply to an ordinary turn.
-export function createCallerVoice({sampleRate,embed,threshold,closeLevelDb=-5,strongThreshold=.74,onTurn=()=>{},onMatch=()=>{},onAudit=()=>{},input}) {
+export function createCallerVoice({sampleRate,embed,threshold,closeLevelDb=-5,strongThreshold=.74,onTurn=()=>{},onTurnEnd=()=>{},onMatch=()=>{},onAudit=()=>{},input}) {
   const frameBytes=sampleRate*FRAME_MS/500;
   let pending=Buffer.alloc(0),lead=[],active=null,latest=null,answered=null,closed=false,serial=0;
   const references=[];
@@ -33,10 +33,10 @@ export function createCallerVoice({sampleRate,embed,threshold,closeLevelDb=-5,st
 
   function admit(turn){
     if(!input||!turn||turn.admitted||closed)return;
-    turn.admitted=input.start()!==false;
+    turn.admitted=input.start(turn)!==false;
     if(!turn.admitted)return;
-    for(const frame of turn.frames)input.send(frame);
-    if(turn.ended)input.end();
+    for(const frame of turn.frames)input.send(frame,turn);
+    if(turn.ended)input.end(turn);
   }
 
   function probe(turn) {
@@ -74,20 +74,21 @@ export function createCallerVoice({sampleRate,embed,threshold,closeLevelDb=-5,st
         lead.push({frame,voiced});
         if(lead.length>3)lead.shift();
         if(lead.length<2||!lead.slice(-ONSET_MS/FRAME_MS).every(item=>item.voiced))continue;
-        const turn=active=latest={id:++serial,responseId,frames:lead.map(x=>x.frame),voiced:ONSET_MS,
+        const turn=active=latest={id:++serial,responseId,startedAt:Date.now(),frames:lead.map(x=>x.frame),voiced:ONSET_MS,
           quiet:0,probes:0,matched:false,admitted:false,ended:false};
         lead=[];
         onTurn(turn);
         if(!responseId)admit(turn);
       }else{
         if(active.frames.length<MAX_BUFFER_MS/FRAME_MS)active.frames.push(frame);
-        if(active.admitted)input.send(frame);
+        if(active.admitted)input.send(frame,active);
         if(voiced){active.voiced+=FRAME_MS;active.quiet=0;}
         else active.quiet+=FRAME_MS;
         if(active.responseId)probe(active);
         if(active.quiet>=END_MS){
           active.ended=true;
-          if(active.admitted)input.end();
+          if(active.admitted)input.end(active);
+          onTurnEnd(active);
           active=null;
         }
       }

@@ -367,7 +367,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
-      s.closed=true;s.callerVoice?.close();s.cameraWatcher?.stop();frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.audioDelivery?.finish('closed');if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
+      s.closed=true;clearTimeout(s.cutInput?.timer);s.callerVoice?.close();s.cameraWatcher?.stop();frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.audioDelivery?.finish('closed');if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
       for(const finish of [...s.contentWaiters.values()])finish(false);
       s.delivery?.close();
@@ -492,10 +492,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const ignoreCall=(s,call)=>{try{s.bridge.submitToolResult(call.callId,IGNORED_TURN);}catch{}};
   const cutFloor=s=>{
     const floor=s.floor;if(!floor||floor.state==='dropped')return;
+    const {said,ahead}=splitSpoken(s.playbackText.text,floor.position.playedMs,floor.position.totalMs);
+    if(floor.voiceTurn){
+      s.cutCheckpoint={
+        turn:floor.voiceTurn,token:randomUUID(),expires:Date.now()+60000,
+        words:{question:s.latestUserTurn?.text??'',said,ahead},
+      };
+    }
     stopSpeech(s,floor.responseId);
     openFloor(s);
     s.bridge?.floorVerdict?.('cut',floor.responseId,{heard:floor.heard??floor.partial,position:floor.position});
     s.callerVoice?.admit(floor.voiceTurn);
+    if(floor.voiceTurn?.ended)s.bridge?.finishInterruptedInput?.(floor.voiceTurn.startedAt);
     return true;
   };
   const judgeFloor=(s,heard,turnId,{partial=false,responseId,source='provider'}={})=>{
@@ -1177,7 +1185,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           backgroundCaller=s.latestUserTurn;
           admittedUserTurns.set(call.callId,backgroundCaller);
           if(s.heldResult){audit({type:'backend.result-superseded',voiceSessionId:s.id,callId:s.heldResult.callId});s.heldResult=null;}
-          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question);backgroundAck=true;
+          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,backgroundCaller);backgroundAck=true;
         }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
@@ -1494,13 +1502,62 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(judgedPlayback(s))s.interruptDetector?.append(silence);
     };
     const manualActivity=Boolean(learnCaller&&s.bridge.startVoiceActivity);
+    const checkpoint=()=>s.cutCheckpoint?.expires>Date.now()?s.cutCheckpoint:null;
+    const managedAsrOwner=()=>{
+      if(s.cutInput)return s.cutInput.checkpoint.token;
+      const saved=checkpoint();
+      return stillPlaying(s)?.responseId??(s.bridge.continueFromCut&&saved?.turn.ended?saved.token:null);
+    };
+    const finishCutInput=(input,text)=>{
+      if(s.cutInput!==input)return;
+      clearTimeout(input.timer);
+      s.cutInput=null;
+      if(!current(s))return;
+      if(text&&s.bridge.continueFromCut(input.checkpoint.words,text,input.checkpoint.token)){
+        audit({type:'speech.control',voiceSessionId:s.id,stage:'continued-input'});
+        return;
+      }
+      if(s.bridge.startVoiceActivity()){
+        for(const pcm of input.frames)s.bridge.sendAudio(pcm);
+        if(input.turn.ended)s.bridge.endVoiceActivity();
+      }
+      audit({type:'speech.control',voiceSessionId:s.id,stage:'continuation-audio-fallback'});
+    };
     if(learnCaller)s.callerVoice=createCallerVoice({
       sampleRate:s.inputSampleRate,embed:callerVoice.embed,threshold:callerVoice.threshold,
-      input:manualActivity?{start:()=>s.bridge.startVoiceActivity(),send:pcm=>s.bridge.sendAudio(pcm),end:()=>s.bridge.endVoiceActivity()}:null,
+      input:manualActivity?{
+        start:turn=>s.cutInput?.turn===turn||s.bridge.startVoiceActivity(),
+        send:(pcm,turn)=>{
+          const input=s.cutInput;
+          if(input?.turn!==turn){s.bridge.sendAudio(pcm);return;}
+          input.frames.push(pcm);
+          if(input.frames.length>=300)finishCutInput(input);
+        },
+        end:turn=>{
+          const input=s.cutInput;
+          if(input?.turn!==turn){s.bridge.endVoiceActivity();return;}
+          if(input.text)finishCutInput(input,input.text);
+          else{
+            input.timer=setTimeout(()=>finishCutInput(input),1250);
+            input.timer.unref?.();
+          }
+        },
+      }:null,
       onTurn:turn=>{
-        if(!turn.responseId)return;
+        if(!turn.responseId){
+          const saved=checkpoint();
+          if(s.cutInput)finishCutInput(s.cutInput,s.cutInput.text);
+          if(!saved?.turn.ended)return;
+          s.cutCheckpoint=null;
+          if(s.bridge.continueFromCut&&s.interruptDetector?.ready)s.cutInput={checkpoint:saved,turn,frames:[]};
+          else s.bridge.rememberInterruption?.(saved.words);
+          return;
+        }
         floorSpeech(s,true,{source:'uplink'});
         if(s.floor?.responseId===turn.responseId)s.floor.voiceTurn=turn;
+      },
+      onTurnEnd:turn=>{
+        if(s.cutCheckpoint?.turn===turn)s.bridge.finishInterruptedInput?.(turn.startedAt);
       },
       onMatch:turn=>{
         if(!current(s)||s.floor?.voiceTurn!==turn||stillPlaying(s)?.responseId!==turn.responseId)return false;
@@ -1595,11 +1652,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // Race independent and provider transcripts to the same semantic
         // judge. This recognizer does not admit a user turn.
         const detector=s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,realtime:true,endWindowMs:150,
-          isSpeaking:()=>current(s)&&Boolean(stillPlaying(s)),
-          getResponseId:()=>current(s)?stillPlaying(s)?.responseId:null,
+          isSpeaking:()=>current(s)&&Boolean(managedAsrOwner()),
+          getResponseId:()=>current(s)?managedAsrOwner():null,
           onUtterance:({text,final,responseId})=>{
-            if(current(s)&&!request.isPlaybackEcho(text))
-              judgeFloor(s,text,undefined,{partial:!final,responseId,source:'independent-asr'});
+            if(!current(s)||request.isPlaybackEcho(text))return;
+            const cut=s.cutInput;
+            if(cut?.checkpoint.token===responseId){
+              if(final){
+                cut.text=text;
+                if(cut.turn.ended)finishCutInput(cut,text);
+              }
+              return;
+            }
+            judgeFloor(s,text,undefined,{partial:!final,responseId,source:'independent-asr'});
           },
           onStatus:stage=>audit({type:'speech.control',voiceSessionId:s.id,stage})});
         void detector.connect().catch(()=>{if(s.interruptDetector===detector)s.interruptDetector=null;detector.close();});

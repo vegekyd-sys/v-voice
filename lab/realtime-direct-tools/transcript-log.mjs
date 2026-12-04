@@ -183,7 +183,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       return enqueue({...owner,type:event.type,stage:event.stage});
     }
     if(event.type==='speech.control'){
-      if(!['ready','reconnecting','interrupted'].includes(event.stage))return false;
+      if(!['ready','reconnecting','interrupted','continued-input','continuation-audio-fallback'].includes(event.stage))return false;
       return enqueue({...owner,type:event.type,stage:event.stage});
     }
     if(event.type==='client.playback-stats'){

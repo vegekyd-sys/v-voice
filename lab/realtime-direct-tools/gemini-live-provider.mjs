@@ -1,7 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TOOL_RESULT_MAX_BYTES,isSearchTool,searchResultText} from './search-result.mjs';
-import {cameraChanged,cameraSignature} from './camera-observation.mjs';
 import {ACTIVE_CAMERA_POLICY,freshCameraFrame} from './live-frame.mjs';
 
 export const GEMINI_LIVE_MODEL = 'gemini-4-live';
@@ -180,7 +179,6 @@ export class GeminiLiveBridge {
             this.resume = null;
             this.heldFrame = this.detail = null;
             this.lastImageAt = -Infinity;
-            this.cameraBaseline=null;
             this.lastVisualReadback=null;
           }
           this.resumed = Boolean(handle);
@@ -255,6 +253,22 @@ export class GeminiLiveBridge {
     return sent;
   }
 
+  continueFromCut(checkpoint, text, turnId) {
+    // A finalized auxiliary transcript supplies this one turn after a cut.
+    // Its actual words still decide whether to resume or change subject.
+    if(!this.ready)return false;
+    const sent=this.sendUserMessage(JSON.stringify({
+      instruction:'Answer callerUtterance in its own language. If it requests continuing, continue the interrupted explanation from the playback checkpoint with the next substantive point. If it changes subject, answer the new request. Do not read the checkpoint or speak on behalf of the caller.',
+      interruptedExplanation:checkpoint,callerUtterance:text,
+    }));
+    if(sent){
+      this.callerTurn={text,language:undefined};
+      this.recordTurn('user',text);
+      this.request.onTranscript?.('user',text,true,undefined,{turnId});
+    }
+    return sent;
+  }
+
   triggerGreeting(text) {
     if(this.resume?.unfinished&&this.resume.checkpoint){
       this.sendUserMessage('电话已重新连上，来电者刚才正在听你讲。直接从已播放的位置继续原讲解。这是断线前的对话和播放进度：\n'+JSON.stringify(this.resume.checkpoint));
@@ -325,11 +339,6 @@ export class GeminiLiveBridge {
     else this.still = null;
     this.heldFrame = {jpeg,expires:this.now() + 10000,frame};
     this.detail=sharp?this.heldFrame:null;
-    if(this.proactive&&!still&&!this.input&&!this.voiceActivity){
-      let signature;try{signature=cameraSignature(jpeg);}catch{}
-      if(signature&&!cameraChanged(signature,this.cameraBaseline))return true;
-      if(signature&&this.flushImage()){this.cameraBaseline=signature;return true;}
-    }
     return this.flushImage() || still;
   }
 
@@ -479,7 +488,7 @@ export class GeminiLiveBridge {
       const response = this.beginResponse();
       const metadata = {responseId:response.id};
       if (response.id !== this.clearedResponseId) {
-        response.audio ||= audio.length>0;
+        response.audio ||= voiced;
         if(voiced)this.clearLookupRetry();
         for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
         if (output) {

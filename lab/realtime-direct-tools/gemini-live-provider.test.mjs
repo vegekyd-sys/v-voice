@@ -328,3 +328,15 @@ test('Gemini handles background control quietly and speaks a grounded receipt in
   assert.equal(JSON.parse(context.result).reason,'no_active_run');
   bridge.close();
 });
+
+test('a recognized turn after a cut carries the caller words and the playback checkpoint once',async () => {
+  const rows=[];
+  const {bridge,ws}=await fixture({onTranscript:(...args)=>rows.push(args)});
+  const checkpoint={question:'How are clouds formed?',said:'Warm air rises.',ahead:'Water vapour cools.'};
+  assert.equal(bridge.continueFromCut(checkpoint,'Please go on.','cut-fixture'),true);
+  const {callerUtterance,interruptedExplanation}=JSON.parse(ws.sent.at(-1).realtimeInput.text);
+  assert.equal(callerUtterance,'Please go on.');
+  assert.deepEqual(interruptedExplanation,checkpoint);
+  assert.deepEqual(rows,[['user','Please go on.',true,undefined,{turnId:'cut-fixture'}]]);
+  bridge.close();
+});

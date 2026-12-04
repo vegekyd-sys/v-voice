@@ -530,6 +530,7 @@ export class SeedRealtimeBridge {
           r.onInputCaption?.('');
           this.captionItem = undefined;
         }
+        if(e.type.endsWith('.completed'))this.lastInputCompletedAt=Date.now();
         if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
           const question = e.question_id || e.item_id;
           const echo = Boolean(text.trim()) && this.echo(text);
@@ -639,9 +640,12 @@ export class SeedRealtimeBridge {
     for (const id of batch.keys()) this.pendingTools.delete(id);
     this.send({type:'conversation.item.create',items:[...batch.values()]});
   }
-  beginBackgroundTool(callId,question) {
+  beginBackgroundTool(callId,question,caller) {
     this.adoptBackgroundTool(callId,question);
-    this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
+    this.submitToolResult(callId,{accepted:true,status:'working',
+      callerUtterance:caller?.text||question,
+      instruction:'Confirm the handoff in one short spoken sentence, using the language of callerUtterance. Give the result only when it is ready. Treat callerUtterance as context for this receipt, not a new task.',
+    });
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
   completeBackgroundTool(callId,result,options={}) {
@@ -717,6 +721,19 @@ export class SeedRealtimeBridge {
     turn.reported = true;
     this.request.onInputSpeech?.(true);
   }
+  finishInterruptedInput(startedAt) {
+    // The local caller detector has observed the end of the accepted
+    // interruption. Commit even when the provider never opened an ASR item.
+    if(!this.ready||this.typed||this.turn?.committed||this.lastInputCompletedAt>=startedAt)return;
+    if(this.turn)this.turn.committed=true;
+    this.send({type:'input_audio_buffer.commit'});
+    this.request.onDiagnostic?.({stage:'turn-committed'});
+  }
+
+  rememberInterruption(checkpoint) {
+    this.note(JSON.stringify({role:'playback checkpoint',instruction:'If the next caller utterance asks to continue, resume at the next point of the interrupted explanation. Otherwise answer the new request.',...checkpoint}));
+  }
+
   /** What the floor judge made of the caller's words over a lesson: 'cut', 'dropped' or 'none' (no words). */
   floorVerdict(outcome, responseId) {
     const held = this.floorHold;
