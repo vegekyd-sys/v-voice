@@ -141,6 +141,10 @@ ws.on('message', raw => {
         // A made picture's address, for looking at what was made from synthetic material.
         media:[...JSON.stringify(e.document??{}).matchAll(/https:\/\/[^\s"')\\]+\.(?:jpg|jpeg|png|webp|mp4)/giu)].map(m=>m[0]).slice(0,4)});
     if (e.op === 'uplink.lag') { behind = e.behind; log.push({at: now(), type: 'uplink.lag', behind: e.behind, lagMs: e.lagMs}); }
+    // What the App shows as the caller's words (the live caption and every caller row): all of it is the synthetic
+    // caller's, so anything else there was put in their mouth.
+    if (cameraData && e.op === 'conversation.caption' && e.text) log.push({type:'caption',at:now(),text:e.text});
+    if (cameraData && e.op === 'conversation.row' && e.row.role === 'user') log.push({type:'user-row',at:now(),id:e.row.id,complete:Boolean(e.row.complete),text:e.row.text});
     if (e.op === 'conversation.row' && e.row.role === 'user' && e.row.complete) turn()?.userFinal.push({at: now(), text: e.row.text});
     if (e.op === 'conversation.row' && e.row.role === 'assistant' && e.row.complete) {
       if (turn()) turn().answer = e.row.text.slice(0, 80);
