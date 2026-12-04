@@ -23,6 +23,21 @@ test('a call keeps only its newest picture, for a few minutes, until it is clear
   assert.equal(frames.put('call',Buffer.alloc(1024*1024+1)),false);
 });
 
+test('a still picture\'s sharp frame stays current while the camera says nothing has changed; a live frame does not',()=>{
+  let clock=1000;
+  const frames=createLiveFrames({now:()=>clock});
+  const live=Buffer.from([255,216,1]),sharp=Buffer.from([255,216,2]);
+  frames.put('call',live);clock+=1000;
+  assert.equal(frames.touch('call'),false,'a live frame is replaced by the next one, not kept');
+  frames.put('call',sharp,{sharp:true});
+  for(let i=0;i<4;i++){clock+=LIVE_FRAME_STALE_MS-1000;assert.equal(frames.touch('call'),true);}
+  const kept=frames.latest('call');
+  assert.deepEqual(kept.bytes,sharp);assert.equal(kept.sharp,true);assert.equal(kept.ageMs,0,'it is what the camera shows now');
+  clock+=LIVE_FRAME_STALE_MS+1;
+  assert.equal(frames.touch('call'),false,'a camera silent longer than that is off');
+  assert.equal(frames.touch('none'),false);
+});
+
 test('who may hand the picture on follows the model trait and the call identity, not the model name',()=>{
   const eyes={...modelTraits('a-model-not-yet-written'),directVision:true};
   assert.equal(Object.hasOwn(MODEL_TRAITS,'a-model-not-yet-written'),false);

@@ -1,4 +1,5 @@
 import {photoJpeg} from '../../lab/gpt-live-h5/camera-photo.mjs';
+import {markedFrame} from '../../lab/gpt-live-h5/frame-mark.mjs';
 // Transport adapter only. The page, React UI, CSS, Markdown, reader and Reaction
 // behavior are imported from the owning H5 implementation without restyling.
 import {createCallView} from '../../lab/gpt-live-h5/call-view.mjs';
@@ -60,8 +61,9 @@ mountCallUi(document,view,{
       get layer() { return current?.capabilities?.cameraLayer === 1; },
       layout: (id,cameraID,box) => post('cameraLayout',{cameraID,...box},id),
     },
-    async cameraFrame(blob,id,{still=false}={}) {
-      const jpeg = await encodePhoto(blob);
+    async cameraFrame(blob,id,{still=false,kind}={}) {
+      // The App relays these bytes unchanged; the frame's kind travels inside them (frame-mark.mjs).
+      const jpeg = await encodePhoto(await markedFrame(blob,kind));
       if (owner !== id || !current?.active || !current.visible) return false;
       return (await post('uploadReference',{jpeg,still},id)).direct === true;
     },

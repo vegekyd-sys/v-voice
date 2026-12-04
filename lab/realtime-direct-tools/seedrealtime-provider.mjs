@@ -326,8 +326,16 @@ export class SeedRealtimeBridge {
   }
   appendImage(jpeg,now) {
     this.lastImageAt = now;
+    this.lastImage = jpeg;
     this.heldFrame = null;
     return this.send({type:'input_image_buffer.append',frame_id:randomUUID(),image:jpeg.toString('base64')});
+  }
+  // The camera still shows what was last sent (the page sends a thumbnail instead of the same picture again):
+  // the model is shown that picture again, as the live stream would have.
+  repeatImage() {
+    const now = performance.now();
+    if (!this.ready || !this.lastImage || this.socket.bufferedAmount > 256*1024 || now - this.lastImageAt < 500) return false;
+    return this.appendImage(this.lastImage,now);
   }
   rememberQuestion(id) {
     if (!id || this.pendingQuestions.has(id)) return;
@@ -815,7 +823,7 @@ export class SeedRealtimeBridge {
     clearTimeout(this.floorHold?.timer);
     this.floorHold = null;
     this.phantom = null;
-    this.heldFrame = null;
+    this.heldFrame = null; this.lastImage = null;
     this.pendingContext = null;
     this.questionPhoto = null;
     this.typed?.finish(false);

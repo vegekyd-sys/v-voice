@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {frameJpeg, liveFrameJpeg, nextLiveFrameDelay} from '../camera-photo.mjs';
+import {frameJpeg, cameraPicture, encodeFrame, pictureSignature, createFramePlanner} from '../camera-photo.mjs';
 
 function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
@@ -44,7 +44,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
           return;
         }
         const selection = lens.deviceId ? {deviceId:{exact:lens.deviceId}} : {facingMode:{ideal:lens.facing}};
-        stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:960},...selection},audio:false});
+        // Large enough that the viewfinder's 3:4 part of the picture still makes a 1280 px sharp frame (camera-photo.mjs DETAIL_FRAME_EDGE).
+        stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...selection},audio:false});
         if (closed) { stream.getTracks().forEach(track=>track.stop()); return; }
         const element = video.current;
         element.srcObject = stream;
@@ -143,8 +144,9 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
   const shape = () => { const box = section.current?.getBoundingClientRect(); return box?.width && box?.height ? box.width / box.height : 0; };
   const cropped = async blob => { const bitmap = await createImageBitmap(blob); try { return await frameJpeg(bitmap,bitmap.width,bitmap.height,{aspect:shape()}); } finally { bitmap.close?.(); } };
   const frame = () => nativePreview ? latest.current && cropped(latest.current) : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight,{aspect:shape()});
-  // What is shared with the model is a small frame (liveFrameJpeg), paced by how the uplink copes
-  // (nextLiveFrameDelay); the shutter still takes a full photo.
+  // What is shared is mostly small live frames (640 px), paced by how the uplink copes; a picture that has
+  // stopped moving goes once more as a sharp frame for reading what is in it, then only a thumbnail now and
+  // then while it stays the same (createFramePlanner). The shutter still takes a full photo.
   // On the App the picture shared is taken from the camera at that moment: the preview copy refreshes once
   // a second, and a frame up to a second old showed the model what had just been taken away (12/02 22:47).
   const freshNative = async () => {
@@ -154,29 +156,35 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner}) {
     } catch {}
     return latest.current;
   };
-  const liveFrame = async () => {
-    if (!nativePreview) return liveFrameJpeg(video.current,{aspect:shape()});
-    const source = await freshNative();
-    return source && liveFrameJpeg(source,{aspect:shape()});
-  };
   useEffect(() => {
     if (!onFrame || !ready) return;
     let stopped = false, timer, failures = 0;
-    const capture = new AbortController();
+    const capture = new AbortController(), planner = createFramePlanner();
     const send = async () => {
-      const started = performance.now();
+      let kind = 'live';
       try {
-        const jpeg = await liveFrame();
+        const source = nativePreview ? await freshNative() : video.current;
         if (stopped) return;
+        if (!source) throw Error();
+        const picture = await cameraPicture(source);
+        let jpeg = null;
+        try {
+          const aspect = shape();
+          kind = planner.next(pictureSignature(picture,{aspect}));
+          if (kind !== 'skip') jpeg = await encodeFrame(picture,kind,{aspect,...(kind === 'detail' ? {size:planner.detailSize} : {})});
+        } finally { picture.close(); }
+        if (stopped) return;
+        if (kind === 'skip') { timer = setTimeout(send,planner.done({kind})); return; }
         lastFrameRequest.current = performance.now();
-        if (!jpeg) throw Error();
-        const accepted = await onFrame(jpeg,owner,{signal:capture.signal});
+        const started = performance.now();
+        const accepted = await onFrame(jpeg,owner,{signal:capture.signal,kind});
         if (stopped) return;
         failures = 0;
         if (accepted) setDelivered(true);
-        timer = setTimeout(send,nextLiveFrameDelay({tookMs:performance.now() - started,accepted}));
+        timer = setTimeout(send,planner.done({kind,tookMs:performance.now() - started,accepted,bytes:jpeg.size}));
       } catch {
         if (stopped) return;
+        if (kind !== 'skip') planner.done({kind,accepted:false});
         // A lens switch or a busy moment can lose one frame; only a run of failures is reported.
         if (++failures >= 3) { setDelivered(false); setError('画面发送中断，请重试'); }
         else timer = setTimeout(send,3000);
