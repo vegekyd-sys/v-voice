@@ -1,21 +1,15 @@
 # Changelog
 
-## 2026-12-03 — A call cut by a few seconds without network comes back by itself (`voice-redial-link-loss.20261203.1`)
+## 2026-12-04 — Calls with the camera on stay usable; a group photo has V in it (`voice-calls-steady.20261204.1`)
 
-- Web page: the service's 5 s keepalive is now watched. If nothing arrives for 12 s (7 s after an `offline` event), the link counts as cut, as on 12/03, when Safari and the service's proxy both kept a dead socket open until the 45 s no-HTTP check hung the call up. The page then redials with `resumed`: it waits up to 30 s for `online`, and a redial that fails before connecting is tried again. A reserved call that never connected is not hung up. Dialling or hanging up by hand cancels the redial.
-- App (build 58): only an answer from the service sets the one-connection dial aside, not a socket that never got through. Recovery keeps trying for its 30 s instead of three attempts in 7 s. The two-step dial carries `resumed` too, and a reserved attempt that failed is closed by the next dial as a redial, not hung up. New `dial.failed` / `relay.failed` diagnostics record the error code.
-- Service: a resumed call that closes before `ready` gives the lost call's last words back for the next redial.
-- Correction to `voice-app-web-parity.20261203.1`: its homepage line said a cut call already came back by itself. That release only stopped the service refusing the page's redial (400) and made the App send `resumed`; a real airplane-mode test reconnected on neither. The line now says what that release delivered, and the entry above describes what now works.
+Rebuilt from `main` with PRs #320, #336, #334, #332, #330, #329 and #335 merged one at a time (the integration branch of 12/03–04 is not used: its floor-judge and frame changes dropped 20 of 63 of the caller's turns on the App and cut live frames to about 2 KB).
 
-## 2026-12-03 — A video asked for after a picture made from the camera is made from that picture (`voice-video-from-picture.20261203.1`)
-
-- After V made a picture from the camera, asking for a video was refused with "open the camera" again and again (App, SeedRealtime, 12/03 20:08). The model named `camera` for the picture it had just made, and by then the camera had been off longer than a live frame lasts (20 s). Now, when the camera has no current frame and the call has made a picture on its board, that picture (the one the caller picked, else the newest) is used instead; no frame is lent and nothing about the camera changes for guests. `call.live-frame` records `lapsed:true` with the picture's id.
-- `create_visual` and the camera policy now tell the model to name a picture already made by its id when changing it or making a video of it.
-
-## 2026-12-03 — Gemini 4 Live voice model
-
-- Adds Gemini 4 Live to the voice model menu on enabled entries, with three selectable voices, live camera and photo input, and the existing V tools. Uses Google Live API turn detection and session resumption.
-- Gemini reply captions use Simplified Chinese, including when Google returns mixed-script transcription.
+- Live camera frames are sized to the uplink (`camera-photo.mjs` `liveFrameSize`): the largest of 640–320 px and JPEG 0.55–0.35 that the link drains in about 0.6 s, from the camera's own upload times; never under 320 px. Synthetic App-wire calls at 96 kbit/s: the caller's audio waited at most 595 ms (main: 3553 ms, with the caller's words shed by the App).
+- A live frame is not held back for the audio gap its own upload made (`uploadMs`); before, every frame at 96 kbit/s was held back and the model saw the camera only when the caller spoke.
+- `create_visual` for models with `visualSubjects:'judged'` (SeedRealtime, Gemini 4 Live): a decision model weighs from the caller's words whether V and the camera's picture must be in it, and adds `camera`/`v` when the voice model left them out (`visual-subjects.mjs`). Stable models are unchanged.
+- 主动说话 starts off each time the camera opens (it used to switch itself back on and open a new dialog seconds into a call).
+- From the merged PRs: redial after a link lost for seconds (#334, App build 60), a video of a picture just made from the camera (#332), a sharp frame of a still picture on fast links (#330), SeedRealtime 主动说话 (#329), Gemini 4 Live (#335), the App and island following the service's default model (#336), heartbeats in the regression scripts (#320). `opencc-js` is a new dependency (Gemini captions).
+- An exec that completes without a usable media result is reported as unconfirmed, not done (#335; all models).
 
 ## 2026-12-03 — The App behaves like the web page during a call (`voice-app-web-parity.20261203.1`)
 
