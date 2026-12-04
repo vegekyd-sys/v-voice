@@ -483,7 +483,9 @@ export class SeedRealtimeBridge {
           // The model has finished making V's line and does not cancel it, but it is still playing: the
           // caller's own words stop it (call 21a8ac6e: a 46 s lesson had been made in 6 s).
           // (While a lesson plays, the floor judge decides: the caller may be talking to someone else.)
-          else if (!this.interruption && this.clientPlaying && this.spoken && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
+          // (Not the words of the question V is answering: with 主动说话 on SeedRealtime starts its answer before the caller's
+          // words are final, and the rest of them cut V after a few words, every turn — App call of 12/05 00:23.)
+          else if (!this.interruption && this.clientPlaying && this.spoken && (e.question_id ?? inputItem) !== this.spoken.id && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
           r.onInputCaption?.(echo ? '' : text);
         }
         break;

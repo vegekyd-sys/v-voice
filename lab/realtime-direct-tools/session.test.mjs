@@ -3755,3 +3755,29 @@ test('a tool call\'s own arguments are audited only when the service is started 
     else assert.equal(rows.length, 0);
   }
 });
+
+// App call of 12/05 00:23: with 主动说话 on, SeedRealtime starts answering before the caller's words are final; the rest of
+// those words cut V after a few words, every turn. The words of the question V answers are not an interruption.
+test('with 主动说话 on, the rest of the question V is already answering does not stop V; a new question does',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),true);
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const clears=()=>f.client.sent.filter(e=>JSON.stringify(e).includes('audio.clear')).length;
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'q1',question_id:'q1'});
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'q1',question_id:'q1',delta:'你又'});
+  // The answer starts before the question's words are final, and the phone plays it.
+  event({type:'response.created',question_id:'q1'});
+  event({type:'response.output_audio.delta',question_id:'q1',response_id:'r1',delta:Buffer.alloc(9600).toString('base64')});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  await delay(30);
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'q1',question_id:'q1',delta:'你又会讲英文啦'});
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'q1',question_id:'q1',transcript:'你又会讲英文啦？'});
+  await delay(30);
+  assert.equal(clears(),0,'V plays on');
+  assert(!up().sent.some(e=>e.type==='response.cancel'));
+  // The caller starts a new sentence over V: it stops.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'q2',question_id:'q2'});
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'q2',question_id:'q2',delta:'等一下等一下'});
+  assert(await until(()=>clears()>0),'a new question over V stops it');
+});
