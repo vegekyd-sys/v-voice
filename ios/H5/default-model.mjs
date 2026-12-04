@@ -59,3 +59,17 @@ export function createDefaultModelFollower({fetchDefault, choose, remember = () 
     get state() { return state; },
   };
 }
+
+// The App's own list until it has read the service's catalog: its built-in three, with no word on which model watches
+// the camera, and without SeedRealtime. A call started from the island before the App read /api/status (the one-connection
+// dial skips it) then showed a photo button on SeedRealtime, 12/05. The entry's catalog (/api/page/default-model) fills in
+// what that list lacks: which models watch the camera, and the call's own model. A list from the catalog (every entry says
+// `directVision`) is the App's and is kept as it is; nothing is made pickable that the App cannot dial.
+export function withCatalog(models, model, catalog) {
+  if (!Array.isArray(models) || !Array.isArray(catalog) || models.some(m => m && Object.hasOwn(m, 'directVision'))) return models;
+  const vision = new Set(catalog.filter(m => m?.directVision === true).map(m => m.id));
+  const filled = models.map(m => ({...m, directVision: vision.has(m.id)}));
+  const own = !filled.some(m => m.id === model) && catalog.find(m => m?.id === model);
+  if (own) filled.push({id: own.id, label: typeof own.label === 'string' ? own.label : own.id, available: true, directVision: own.directVision === true});
+  return filled;
+}
