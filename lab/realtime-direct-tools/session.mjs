@@ -141,7 +141,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,callerVoice=null,cameraObserver=null,cameraObserveNarrow=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,backendSpeech,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,callerVoice=null,cameraObserver=null,cameraObserveNarrow=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -1283,8 +1283,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // result, said once, drawn as it is said (calls 9427aac1, 10cb6831: a summary read out beside
         // a page about something else, and a report nobody was shown). The report itself stays on screen.
         // No script: the result is said as it always was.
+        let callerLanguageScript=false;
+        if(backendSpeech&&target&&presentation&&backgroundCaller?.text&&traitsOf(s).providerTurnEvents&&traitsOf(s).hostToolSpeech){
+          const started=Date.now();
+          try{
+            const speech=await backendSpeech({caller:backgroundCaller.text,result:presentation.text,summary:presentation.spokenText,shown:receipt?.shown===true});
+            if(speech){spokenText=speech;callerLanguageScript=true;}
+          }catch{}
+          if(!current(s)||s.epoch!==epoch)return;
+          audit({type:'backend.result-localized',voiceSessionId:s.id,callId:call.callId,ok:callerLanguageScript,elapsedMs:Date.now()-started});
+        }
         let told=false;
-        if(lesson?.available&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
+        if(!callerLanguageScript&&lesson?.available&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
           // The result is in hand while its script is written: a voice that answers by itself is told so,
           // or it answers "still looking" in those seconds.
           target.backgroundResultReady?.(call.callId);
@@ -1309,7 +1319,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
           if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
-          target.completeBackgroundTool(call.callId,payload,{...options,caller:backgroundCaller});
+          target.completeBackgroundTool(call.callId,payload,{...options,caller:backgroundCaller,callerLanguageScript});
         }
       }else if(lessonHandled){/* already answered through the background hand-over */}
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}

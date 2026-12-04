@@ -656,7 +656,7 @@ export class SeedRealtimeBridge {
     // would be taken as a new question (it called the lesson tool again and its
     // turn state stalled), so only a longer written result is added, as V's note.
     const full = [result?.result, result?.text].find(value => typeof value === 'string' && value) ?? spoken;
-    if (full !== spoken) this.note('（刚才这件事的完整结果，屏幕上也有）' + full.slice(0,6000));
+    if (full !== spoken&&!options.callerLanguageScript) this.note('（刚才这件事的完整结果，屏幕上也有）' + full.slice(0,6000));
     if (options.speak) options.speak(spoken);
     // (A finished piece of work said into the caller's first word is said again; a lesson script is not.)
     else this.speakProgress(spoken,{caption:true,again:Array.from(spoken).length <= HOST_RETRY_CHARS});

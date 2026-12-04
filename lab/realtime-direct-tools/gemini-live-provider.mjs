@@ -262,7 +262,7 @@ export class GeminiLiveBridge {
       return true;
     }
     const sent=this.sendUserMessage(JSON.stringify({
-      instruction:'Answer callerUtterance in its own language. If it requests continuing, continue the interrupted explanation from the playback checkpoint with the next substantive point. If it changes subject, answer the new request. Do not read the checkpoint or speak on behalf of the caller.',
+      instruction:'Answer callerUtterance in its own language. If it requests continuing, continue the interrupted explanation with the next substantive point. The checkpoint says what has played and what was still ahead. Do not recap or claim the caller heard the unplayed part. If it changes subject, answer the new request. Do not read the checkpoint or speak on behalf of the caller.',
       interruptedExplanation:checkpoint,callerUtterance:text,
     }));
     if(sent){

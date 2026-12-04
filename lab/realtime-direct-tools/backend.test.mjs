@@ -66,3 +66,16 @@ test('verbatim spoken task results follow the caller language without changing s
  assert(localized.includes(request.callerTurn.text));
  assert(localized.includes('【语音摘要】'));
 });
+
+test('spoken backend results carry the caller request and ground the rewrite in the actual result', async () => {
+  const {createBackendSpeech}=await import('./backend.mjs');
+  let submitted;
+  const writer=createBackendSpeech({complete:async function* ({messages,signal}){
+    submitted=JSON.parse(messages[1].content);
+    assert.equal(signal.aborted,false);
+    yield 'Meet at the front desk.';
+  }});
+  const data={caller:'Tell me only the first step in English.',result:'第一步在前台集合。',summary:'在前台集合。',shown:false};
+  assert.equal(await writer(data),'Meet at the front desk.');
+  assert.deepEqual(submitted,data);
+});
