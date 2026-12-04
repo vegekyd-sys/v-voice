@@ -3690,8 +3690,8 @@ test('with 主动说话 on, a turn on a silent line is the model\'s own, and ano
   assert(await until(()=>delivered('c1')));
   assert.equal(commands.length,1);
   assert.equal(await f.service.setProactive(id,true),true);
-  // On a line where nobody has spoken, the model opens a turn of its own and asks for another picture.
-  event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+  // On a line where nobody has spoken, the model opens a turn of its own (no transcription.started, as upstream sends it)
+  // and asks for another picture.
   turn('u2','好','c2');
   assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2')));
   assert(f.audit.some(e=>e.type==='transcript'&&e.own===true&&e.text==='好'),'kept as the model\'s own turn');

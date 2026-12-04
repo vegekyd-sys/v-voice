@@ -506,9 +506,10 @@ export class SeedRealtimeBridge {
             r.onDiagnostic?.({stage:'playback-echo'});
             if (this.turn?.item === inputItem) this.turn.phantom = true;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
-          } else if (this.proactive && this.turn?.item === inputItem && !this.turn.voiced && performance.now() - (this.voiceAt ?? -Infinity) > OWN_TURN_QUIET_MS) {
+          } else if (this.proactive && !(this.turn?.item === inputItem && this.turn.voiced) && performance.now() - (this.voiceAt ?? -Infinity) > OWN_TURN_QUIET_MS) {
             // With 主动说话 on the model also opens caller turns itself, on a silent line ("好", "我", "你" on 12/04 with the
-            // microphone quiet): the turn is the model's own, not the caller's. Its answer is what V says on its own.
+            // microphone quiet; they come without a transcription.started): the turn is the model's own, not the caller's.
+            // Its answer is what V says on its own.
             r.onTranscript?.('user',text,true,undefined,{turnId:question,own:true});
           } else {
             if (text.trim()) {
