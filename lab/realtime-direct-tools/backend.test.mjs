@@ -15,7 +15,7 @@ test('no duplicate task starts while one is waiting on its children',async()=>{
 const f=fixture(),p=f.start();await delay(5);await assert.rejects(f.start(),/已有一个/);assert.equal(f.calls.filter(x=>x.method==='voice.product.task.start').length,1);f.set({status:'ok'});await p;
 });
 test('explicit cancel uses exact opaque task and does not publish a late final',async()=>{
-const f=fixture(),p=f.start(),rejected=assert.rejects(p,/取消/);await delay(5);await f.backend.cancel();await rejected;assert.deepEqual(f.calls.find(x=>x.method==='voice.product.task.cancel').args,{taskId:'owned-task'});assert.equal(f.delivered.length,0);assert.equal(f.backend.snapshot(),null);
+const f=fixture(),p=f.start(),rejected=assert.rejects(p,/取消/);await delay(5);await f.backend.cancel();await rejected;assert.deepEqual(f.calls.find(x=>x.method==='voice.product.task.cancel').args,{taskId:'owned-task',reason:'user'});assert.equal(f.delivered.length,0);assert.equal(f.backend.snapshot(),null);
 });
 test('unconfirmed cancellation blocks another task until exact cancellation is confirmed',async()=>{
 const f=fixture(),p=f.start(),rejected=assert.rejects(p,/取消/);await delay(5);f.set({cancelError:true});await assert.rejects(f.backend.cancel(),/unconfirmed/);await assert.rejects(f.start(),/已有一个/);f.set({cancelError:false});await f.backend.cancel();await rejected;assert.equal(f.backend.snapshot(),null);
@@ -54,4 +54,57 @@ test('status reads failing for the whole window still end the task',async()=>{
  const backend=createBackendDelegation({gateway,sessionKey:'agent:makaron:feishu:group:oc_test',ownerId:'call',pollMs:1,readFailureMs:30,audit:x=>audit.push(x)});
  await assert.rejects(backend.run({question:'目标',callId:'tool'}),/TIMEOUT/);
  assert(audit.some(x=>x.type==='backend.read-retry'));
+});
+
+// 12-04: a two-video task outlived its call; a fixed 10-minute clock cancelled
+// it eight seconds before its answer, and the card read 「任务已取消」.
+function longTask({idleTimeoutMs=40,maxRuntimeMs=60000,cancelReceipt}={}){
+ let status='running',text='两条视频都做好了：链接…';const calls=[],audit=[],delivery=[];
+ const gateway={request:async(method,args)=>{calls.push({method,args});
+  if(method==='voice.product.task.start')return {taskId:'owned-task',runId:'initial'};
+  if(method==='voice.product.task.read')return {taskId:'owned-task',status,text,runId:'initial',runs:['initial'],progress:[]};
+  if(method==='voice.product.task.cancel'){const r=cancelReceipt?.()??{taskId:'owned-task',cancelled:true};if(r.cancelled)status='cancelled';return r;}
+  throw Error('Unexpected method '+method);}};
+ const backend=createBackendDelegation({gateway,sessionKey:'agent:makaron:feishu:group:oc_test',ownerId:'call',pollMs:2,idleTimeoutMs,maxRuntimeMs,audit:x=>audit.push(x),
+  taskDelivery:{started(){},progress(){},completed:async(run,t)=>delivery.push({kind:'final',t}),failed:async(run,e)=>delivery.push({kind:'failure',t:String(e.message)}),cancelled:async()=>delivery.push({kind:'cancelled'})}});
+ return {backend,calls,audit,delivery,run:()=>backend.run({question:'做两条视频',callId:'tool'}),set:v=>{status=v;},
+  event:()=>backend.handleEvent({event:'agent',payload:{runId:'initial',stream:'tool',data:{phase:'start'}}})};
+}
+test('a task still working long past any fixed clock is not cancelled and delivers its result',async()=>{
+ const f=longTask({idleTimeoutMs:40}),p=f.run();
+ // Keep working for several idle windows; the call has long gone.
+ for(let i=0;i<12;i++){await delay(15);f.event();}
+ f.set('ok');
+ assert.equal((await p).result,'两条视频都做好了：链接…');
+ assert.equal(f.calls.some(x=>x.method==='voice.product.task.cancel'),false);
+ assert.deepEqual(f.delivery.map(x=>x.kind),['final']);
+});
+test('a finished task whose result arrives late still completes when the clock runs out',async()=>{
+ // The answer is ready, but the stop request races it: the task reports
+ // completed, so the voice side reads it back and delivers it as done.
+ const f=longTask({idleTimeoutMs:20,cancelReceipt:()=>{f.set('ok');return {taskId:'owned-task',cancelled:false,completed:true};}}),p=f.run();
+ assert.equal((await p).result,'两条视频都做好了：链接…');
+ assert.deepEqual(f.delivery.map(x=>x.kind),['final']);
+ assert.equal(f.calls.find(x=>x.method==='voice.product.task.cancel').args.reason,'timeout');
+ assert(f.audit.some(x=>x.type==='backend.completed'));
+});
+test('a finished task is never stopped even if its idle window has already passed',async()=>{
+ const f=longTask({idleTimeoutMs:1}),p=f.run();f.set('ok');
+ // status is read before any clock is looked at
+ assert.equal((await p).result,'两条视频都做好了：链接…');
+});
+test('a task with no sign of work is stopped as a timeout, not shown as the caller cancelling',async()=>{
+ const f=longTask({idleTimeoutMs:20}),p=f.run();
+ await assert.rejects(p,/没有任何进展，已按超时停止/);
+ assert.equal(f.calls.filter(x=>x.method==='voice.product.task.cancel').length,1);
+ assert.equal(f.calls.find(x=>x.method==='voice.product.task.cancel').args.reason,'timeout');
+ assert.deepEqual(f.delivery.map(x=>x.kind),['failure']);assert.match(f.delivery[0].t,/超时/);
+ assert(f.audit.some(x=>x.type==='backend.timeout'&&x.reason==='idle'));
+ assert.equal(f.backend.snapshot(),null);
+});
+test('a task over its total runtime ceiling is stopped as a timeout even while active',async()=>{
+ const f=longTask({idleTimeoutMs:60000,maxRuntimeMs:30}),p=f.run();
+ const keep=setInterval(()=>f.event(),5);
+ await assert.rejects(p,/运行超过 \d+ 分钟，已按超时停止/);clearInterval(keep);
+ assert(f.audit.some(x=>x.type==='backend.timeout'&&x.reason==='max-runtime'));
 });
