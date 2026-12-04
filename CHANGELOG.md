@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — A finished background task is never shown as cancelled (`voice-task-timeout.20261204.1`)
+
+- `createBackendDelegation` no longer stops a task with a fixed 10-minute clock from admission. A task that outlived its call (for example two videos) was cancelled while still working; the stop aborted its run as it finished, the task card read "cancelled", and the voice side sent nothing.
+- A task is stopped only after a real timeout: no Gateway event of its runs, no new run and no new progress for 20 minutes, or more than 2 hours in total. Its status is read before any clock, so a finished task always wins; if a timeout stop races a finish and the task reports `completed`, its result is read back and delivered as completed.
+- A timeout is reported on the failure card as a timeout, never as the caller's cancellation. Cancel requests carry `reason` (`user` / `timeout` / `failure`); audit event `backend.timeout`. The Gateway plugin records the reason on the task once the Gateway loads this plugin version; the older plugin ignores it.
 ## 2026-12-03 — The App behaves like the web page during a call (`voice-app-web-parity.20261203.1`)
 
 - New App behaviour is declared per dial: `/status` lists `nativeFeatures` (`caption`, `resume`); the App sends back only what was offered, and the native runtime emits only declared ops. Older Apps send nothing and see no new ops; a new App against an older service sends nothing either.

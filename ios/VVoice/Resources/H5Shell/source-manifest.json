@@ -11,7 +11,7 @@
     "content-view.mjs": "bf168ed5bc6acffb092d6878eae29d3ef21921db56279076c2d927691ff59995",
     "markdown.mjs": "a556476a8a88b35aba790f993a8bde333150aebab9dc7fdce14aa2e3c586ace0",
     "media-references.mjs": "cdcbca5640668d62b81af074cfcea2ff8f9b31131399af310b0ace6112cd8465",
-    "changelog.mjs": "872dae85a592c41b7d366cd9c4952174cf21426575604b34c1934d0519729847",
+    "changelog.mjs": "eec3da50bfe9e7f6a9691d0cc684cdb252626151bf69dd38638d8324e2d76089",
     "avatar.mjs": "65ea1485a75d69816e2cb408b508716f151e7d33b9a8957af5a3d0f55e360df7",
     "avatar-reactions.mjs": "69880767130ffc0ff6adcecd6e4ea13b65073def959ce9a5189ab8806f9f1b1e",
     "avatar-telemetry.mjs": "236b9d6e5ad67009d83347f72002b69b01f3c5e7eb71bdde7d4166d59c9b254c",
@@ -132,11 +132,11 @@
     "assets/v-voice-apple-touch.png": "643f67cd7d67bb2563f79ec2938d01e869cd2634bd9f78e7597f98afe525763c",
     "ios/H5/native-h5.mjs": "15ef45f7b38a815d64ccd1d70a4deae0ffdbc142d8e204313b07f5755763dd0f"
   },
-  "build": "de460818d214",
-  "updated": "2026-12-03",
+  "build": "4be797484ecd",
+  "updated": "2026-12-04",
   "outputs": {
     "index.html": "4d285f4bfc68bc892dca9da55bd577371731895b0f22ef99fa9e8cd21b73dd5b",
-    "native-h5.js": "cae9ee1826eb8c522f873b85a5379cf6e5f90f5dec4e61cbaa2a6690b49491b6",
+    "native-h5.js": "5204a5947fd7a16826f61de8fa94db5688e432691793432bbfa57f45fc898343",
     "comparison.html": "7beb6c5d3e5933b5c020ddf23e200679318faa98568904f927d0553ea3d33076",
     "styles.css": "888c270d831acf86f345e6b5bc7f70f3039d1247066a48fcf70575ad4d2ba711",
     "comparison.css": "ae9fbcffb322e32737e2ce0ed830c1b86f9f27406b4ce8b686dc8cac9f36ba16",
