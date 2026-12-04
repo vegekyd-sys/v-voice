@@ -13,7 +13,7 @@ import {createAvatarTelemetry} from '../../lab/gpt-live-h5/avatar-telemetry.mjs'
 import {createBoardClient,createLessonGate,createSpokenCursor,spokenRate} from '../../lab/gpt-live-h5/board-client.mjs';
 import {createAssetsClient} from '../../lab/gpt-live-h5/board-assets-client.mjs';
 import {createFilmSound} from './film-sound.mjs';
-import {createDefaultModelFollower} from './default-model.mjs';
+import {createDefaultModelFollower,withCatalog} from './default-model.mjs';
 import {speaksOf,spokenProgress,unspoken} from '../../lab/gpt-live-h5/board-scene.mjs';
 
 let current, owner, reactions, telemetry, board, boardAssets, boardTasks = '', boardTimer, boardPhotos = new Map(), boardFollow, opened = new Set(), pendingDocument, openingDocument=false, idleCatalogOwner;
@@ -131,6 +131,14 @@ const page=(name,body,callID)=>post('service',{route:'page/'+name,body},callID);
 // The service's default model, picked once per page load while idle (default-model.mjs), as the web page does.
 const defaultModel=createDefaultModelFollower({fetchDefault:callID=>page('default-model',{},callID),choose:id=>post('model',{id}).then(result=>{if(result?.snapshot)receive(result.snapshot);}),
   remember:(model,callID)=>page('model-choice',{model},callID)});
+// The entry's catalog, read once per page load while the App shows only its built-in list (withCatalog).
+let catalog=null,catalogAsked=0;
+function readCatalog(snapshot){
+  if(catalog||catalogAsked>=3||!pageRequests()||!snapshot.bound||typeof snapshot.callID!=='string')return;
+  if(!Array.isArray(snapshot.models)||snapshot.models.some(m=>m&&Object.hasOwn(m,'directVision')))return;
+  catalogAsked++;
+  page('default-model',{},snapshot.callID).then(reply=>{if(!Array.isArray(reply?.models))return;catalog=reply.models;if(current)view.set({models:withCatalog(current.models,current.model,catalog)});}).catch(()=>{});
+}
 // The call board.
 function stopBoard(){board?.dispose();board=null;boardAssets?.dispose();boardAssets=null;boardTasks='';clearInterval(boardTimer);boardTimer=null;boardFollow=null;boardPhotos.clear();view.set({referenceUpload:false,board:null,boardCanvas:null,boardSpoken:null,boardAssets:null});}
 function loadBoardPhoto(query){
@@ -219,7 +227,7 @@ function receive(snapshot){
   const people=snapshot.people;
   const notice=snapshot.notice?{...snapshot.notice,at:Date.now()}:null;
   view.set({nativeSettings:true,directVision:snapshot.capabilities?.photoUpload===1,nativeCamera:snapshot.capabilities?.cameraPreview===1, cameraForeground:snapshot.visible,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
-    muted:snapshot.muted,models:snapshot.models,model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
+    muted:snapshot.muted,models:withCatalog(snapshot.models,snapshot.model,catalog),model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
     grok:snapshot.grok,entry,dial:{disabled:!snapshot.bound||cleaningUp,label:'和 V 通话'},stopLabel:call==='dialing'?'取消拨号':'结束通话',
     // A bound App at rest says nothing under the model, as on the web (the App's own word for it is 就绪).
     badge:snapshot.bound&&snapshot.phase!=='connecting'?'可以拨号':snapshot.badge,homeNote:snapshot.active?null:snapshot.homeNote,homeNoteTone:snapshot.phase==='failed'?'error':'info',
@@ -240,6 +248,7 @@ function receive(snapshot){
   document.body.dataset.nativeReady='true';
   refreshIdleCatalog();
   defaultModel.observe(snapshot);
+  readCatalog(snapshot);
 }
 function refreshIdleCatalog(){
   const id=idleCatalogOwner;
