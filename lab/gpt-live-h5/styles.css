@@ -2437,7 +2437,7 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .photo-camera .camera-live:disabled { opacity:.78; }
 @keyframes camera-live { 0%,100% { box-shadow:0 0 0 3px rgba(111,227,168,.22), 0 0 8px rgba(111,227,168,.7); } 50% { box-shadow:0 0 0 5px rgba(111,227,168,.08), 0 0 4px rgba(111,227,168,.4); } }
 @keyframes camera-live-wait { 0%,100% { opacity:1; } 50% { opacity:.3; } }
-.photo-camera .camera-result { position:relative; display:grid; width:66px; height:84px; padding:0; margin-left:auto; overflow:hidden; border-radius:14px;
+.photo-camera .camera-result { position:relative; display:grid; width:63px; height:84px; transition:width .25s ease; padding:0; margin-left:auto; overflow:hidden; border-radius:14px;
   border:2px solid rgba(255,255,255,.92); background:rgba(28,20,34,.34); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); box-shadow:0 6px 18px #2a1d3433;
   animation:camera-result-in .35s cubic-bezier(.2,.8,.2,1); }
 /* (Not the viewfinder's own picture: never mirrored, blurred or hidden with it.) */

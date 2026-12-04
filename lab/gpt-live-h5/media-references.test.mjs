@@ -7,9 +7,9 @@ const original = 'https://cdn.makaron.app/storage/v1/object/public/images/fixtur
 
 test('a picture on Makaron storage is shown from its resized copy', () => {
   assert.equal(previewImageUrl(original),
-    `https://cdn.makaron.app/storage/v1/render/image/public/images/fixture-user/fixture-made.jpg?width=${PREVIEW_WIDTH}&quality=75`);
+    `https://cdn.makaron.app/storage/v1/render/image/public/images/fixture-user/fixture-made.jpg?width=${PREVIEW_WIDTH}&quality=75&resize=contain`);
   assert.equal(previewImageUrl(original.replace('.jpg', '.png'), 240),
-    'https://cdn.makaron.app/storage/v1/render/image/public/images/fixture-user/fixture-made.png?width=240&quality=75');
+    'https://cdn.makaron.app/storage/v1/render/image/public/images/fixture-user/fixture-made.png?width=240&quality=75&resize=contain');
 });
 
 test('anything else is shown as it is', () => {

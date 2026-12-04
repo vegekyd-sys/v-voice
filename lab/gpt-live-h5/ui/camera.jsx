@@ -45,14 +45,17 @@ function useProactive(setProactive, owner, sharing) {
 // What was made while the camera is up: a small card in the viewfinder's corner, a placeholder while it is being
 // made, then the picture itself; a tap opens it.
 function CameraResult({result}) {
-  const [loaded, setLoaded] = useState('');
+  const [loaded, setLoaded] = useState(null);
   if (!result) return null;
   const making = result.state !== 'ready', label = result.kind === 'video' ? '视频' : '图';
-  const done = () => { setLoaded(result.id); result.onShown?.(); };
-  return <button type="button" className="camera-result" data-state={making ? 'making' : loaded === result.id ? 'ready' : 'loading'} disabled={making}
+  // The card takes the picture's own shape (84 px high, between 3:4 and 4:3), so the whole picture shows.
+  const done = (width, height) => { setLoaded({id:result.id, ratio:width > 0 && height > 0 ? Math.min(4 / 3, Math.max(3 / 4, width / height)) : null}); result.onShown?.(); };
+  const ratio = loaded?.id === result.id ? loaded.ratio : null;
+  return <button type="button" className="camera-result" data-state={making ? 'making' : ratio || loaded?.id === result.id ? 'ready' : 'loading'} disabled={making}
+    style={ratio ? {width:Math.round(84 * ratio) + 'px'} : undefined}
     onClick={result.open} aria-label={making ? `${label}正在做` : `${label}做好了，查看`}>
-    {!making && result.poster && <img src={result.poster} alt="" decoding="async" onLoad={done} onError={done}/>}
-    {!making && !result.poster && result.kind === 'video' && result.url && <video src={result.url} muted playsInline preload="metadata" onLoadedData={done}/>}
+    {!making && result.poster && <img src={result.poster} alt="" decoding="async" onLoad={event => done(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} onError={() => done(0, 0)}/>}
+    {!making && !result.poster && result.kind === 'video' && result.url && <video src={result.url} muted playsInline preload="metadata" onLoadedData={event => done(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}/>}
     <span>{making ? '正在做…' : `${label}做好了`}</span>
   </button>;
 }
