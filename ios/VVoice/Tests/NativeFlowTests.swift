@@ -310,16 +310,17 @@ import VVoiceCore
                 document.querySelector('#callPill button[aria-label=分享相机]').click();
                 """)
             try await until { try await web.evaluateJavaScript("Boolean(document.querySelector('.camera-slot .photo-camera img')?.naturalWidth && document.querySelector('.camera-flip:enabled'))") as? Bool == true }
-            // This App draws the live picture itself: the page says where, with its two buttons cut out.
-            try await until { try await web.evaluateJavaScript("window.layouts.some(l => l.visible && l.rect[2] > 100 && l.rect[3] > 100 && l.holes.length >= 2 && l.radius > 0)") as? Bool == true }
+            // This App draws the live picture itself: the page says where, with its buttons cut out (the lens switch, and the
+            // 主动说话 light where the model has it; the call bar's camera button stops sharing).
+            try await until { try await web.evaluateJavaScript("window.layouts.some(l => l.visible && l.rect[2] > 100 && l.rect[3] > 100 && l.holes.length >= 1 && l.radius > 0)") as? Bool == true }
             _ = try await web.evaluateJavaScript("document.querySelector('.camera-flip').click()")
             try await until { try await web.evaluateJavaScript("""
-                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter') === null && document.querySelector('.camera-share:enabled') !== null &&
+                window.lenses.join(',') === 'environment,user' && document.querySelector('.camera-shutter') === null && document.querySelector('#callPill button[aria-label=关闭相机分享]:enabled') !== null &&
                 document.querySelector('.camera-slot').getBoundingClientRect().bottom <= document.querySelector('.chat-panel .board-now, .chat-panel .conversation').getBoundingClientRect().top + 2 &&
                 getComputedStyle(document.querySelector('.photo-camera img')).objectFit === 'cover' &&
                 document.querySelector('dialog[open]') === null
                 """) as? Bool == true }
-            _ = try await web.evaluateJavaScript("document.querySelector('.camera-share').click()")
+            _ = try await web.evaluateJavaScript("document.querySelector('#callPill button[aria-label=关闭相机分享]').click()")
             try await until { try await web.evaluateJavaScript("!document.querySelector('.photo-camera') && Boolean(document.querySelector('#callPill button[aria-label=分享相机]'))") as? Bool == true }
             _ = try await web.evaluateJavaScript("document.querySelector('#textToggle').click()")
         } else {
@@ -595,6 +596,28 @@ import VVoiceCore
         await call.refreshOptions()
         XCTAssertTrue(call.modelOptions.contains { $0.id == "grok" && $0.available })
     }
+    func testRelayVoiceSelectionComesFromCatalogAndReachesFastDial() async throws {
+        let defaultsKey = "catalogVoiceSelections"
+        let previous = UserDefaults.standard.object(forKey: defaultsKey)
+        UserDefaults.standard.removeObject(forKey: defaultsKey)
+        defer { UserDefaults.standard.set(previous, forKey: defaultsKey) }
+
+        let call = try await client()
+        try await fixture("fast-mode")
+        await call.refreshOptions()
+        call.model = try XCTUnwrap(call.modelOptions.first { $0.id == "future-relay-model" }?.nativeModel)
+        XCTAssertEqual(call.catalogVoices.map(\.id), ["bright", "warm"])
+        XCTAssertEqual(call.catalogVoice, "bright")
+        call.catalogVoice = "warm"
+        call.catalogVoice = "missing"
+        XCTAssertEqual(call.catalogVoice, "warm")
+
+        try await call.startOrContinue()
+        let dial = try await stats()
+        XCTAssertEqual(dial["fastDials"] as? Int, 1)
+        XCTAssertEqual((dial["lastSessionRequest"] as? [String: Any])?["voice"] as? String, "warm")
+        await call.end()
+    }
     func testGrokVoiceChoiceIsSentAndGPTNativeOptionIsAvailable() async throws {
         let call = try await client()
         await call.refreshOptions()
@@ -684,6 +707,68 @@ import VVoiceCore
         XCTAssertEqual(request["nativeFeatures"] as? String, "caption,resume")
         let resumed = try XCTUnwrap((request["resumed"] as? String)?.data(using: .utf8))
         XCTAssertEqual((try JSONSerialization.jsonObject(with: resumed) as? [String: Any])?["previousCall"] as? String, first)
+        await call.end(); call.forget()
+    }
+    private func resumedCall(_ request: [String: Any]?) -> String? {
+        if let object = request?["resumed"] as? [String: Any] { return object["previousCall"] as? String }
+        guard let data = (request?["resumed"] as? String)?.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["previousCall"] as? String
+    }
+    /// 12/03 on a real iPhone (reproduced here with the local fixture, not a hardware test): after airplane mode new
+    /// sockets failed for several seconds while HTTP over a proxy's open connection still answered. The first
+    /// failure set the one-connection dial aside, the redial went the two-step way without `resumed`, and three
+    /// attempts in seven seconds ran out.
+    func testRedialKeepsTheOneConnectionDialWhileNewSocketsStillFail() async throws {
+        let call = try await client()
+        try await fixture("fast-mode"); try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let opened = try await stats(); let first = try XCTUnwrap(opened["active"] as? String)
+        try await fixture("fail-sockets", ["count": 3])
+        try await fixture("drop")
+        try await until({ try await self.stats()["sessions"] as? Int == 2 }, timeout: 25)
+        try await until { call.phase == .listening }
+        let after = try await stats()
+        XCTAssertEqual(after["failedSockets"] as? Int, 3)
+        XCTAssertEqual(after["sessionRequests"] as? Int, 0, "never the two-step dial")
+        XCTAssertEqual(after["closeAttempts"] as? Int, 0)
+        XCTAssertEqual(resumedCall(after["lastSessionRequest"] as? [String: Any]), first)
+        await call.end(); call.forget()
+    }
+    /// A redial whose call was reserved and then lost its socket: that call is not hung up (the next dial closes it
+    /// as a redial), and the call that connects still names the call that was lost first.
+    func testRedialAfterAReservedAttemptFailsStillResumesTheLostCall() async throws {
+        let call = try await client()
+        try await fixture("fast-mode"); try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let opened = try await stats(); let first = try XCTUnwrap(opened["active"] as? String)
+        try await fixture("fail-sockets", ["count": 1, "after": "reservation"])
+        try await fixture("drop")
+        try await until({ try await self.stats()["sessions"] as? Int == 3 }, timeout: 20)
+        try await until { call.phase == .listening }
+        let after = try await stats()
+        XCTAssertEqual(after["closeAttempts"] as? Int, 0, "the reserved attempt is not hung up")
+        XCTAssertEqual(resumedCall(after["lastSessionRequest"] as? [String: Any]), first)
+        await call.end(); call.forget()
+    }
+    /// The two-step dial (an older binding, or after the service set the one-connection dial aside) carries
+    /// `resumed` too, and a relay socket that fails after a good reservation is tried again without hanging up.
+    func testTwoStepRedialCarriesResumedAndSurvivesAFailedRelay() async throws {
+        let call = try await client()
+        try await fixture("runtime-mode")
+        await call.refreshOptions(); call.model = .seeduplex
+        try await call.startOrContinue()
+        let opened = try await stats(); let first = try XCTUnwrap(opened["active"] as? String)
+        try await fixture("fail-sockets", ["count": 1])
+        try await fixture("drop")
+        try await until({ try await self.stats()["sessions"] as? Int == 3 }, timeout: 20)
+        try await until { call.phase == .listening }
+        let after = try await stats()
+        XCTAssertEqual(after["failedSockets"] as? Int, 1)
+        XCTAssertEqual(after["closeAttempts"] as? Int, 0, "the reserved call whose relay failed is not hung up")
+        XCTAssertEqual(after["redialCloses"] as? Int, 2)
+        XCTAssertEqual(resumedCall(after["lastSessionRequest"] as? [String: Any]), first)
         await call.end(); call.forget()
     }
     func testEndDuringConnectionDoesNotResurrectCall() async throws {

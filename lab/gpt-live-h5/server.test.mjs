@@ -611,6 +611,23 @@ test('a SeedRealtime gallery attachment is also an editable reference; live fram
   assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
 });
 
+test('a camera frame\'s kind is read from inside the JPEG and taken off before it goes on; App and web alike',async t=>{
+  const {markJpeg}=await import('./frame-mark.mjs');
+  const got=[],owner='frame-kind-call';
+  const directVoice={models:()=>[{id:'seedrealtime',directVision:true,available:true}],
+    reserve:async()=>({voiceSessionId:owner,provider:'seedrealtime',transport:'gateway-relay'}),
+    sendImage:(id,bytes,options)=>{got.push({id,bytes:[...bytes],...options});return true;},dispose:async()=>{},close:async()=>{},has:()=>true};
+  const f=await fixture(t,{directVoice});
+  assert.equal((await f.request('session',{model:'seedrealtime'})).status,200);
+  const jpg=Uint8Array.from([255,216,255,224,0,4,7,7,255,217]);
+  const post=(body,flag='')=>fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body});
+  for(const kind of ['live','detail','same'])assert.equal((await post(markJpeg(jpg,kind))).status,200);
+  // A chosen photo is a photo, whatever a page wrote in it.
+  assert.equal((await post(markJpeg(jpg,'same'),'&still=1')).status,200);
+  assert.deepEqual(got.map(g=>[g.kind,g.still]),[['live',false],['detail',false],['same',false],['live',true]]);
+  assert(got.every(g=>g.id===owner&&JSON.stringify(g.bytes)===JSON.stringify([...jpg])),'the mark never reaches the model or the tools');
+});
+
 test('live call view: a live call shows entry kind, model, terminal and start; call.entry is audited without names', async t => {
   const audits=[];let id=0;
   const directVoice={models:()=>[{id:'seeduplex',available:true}],reserve:async params=>({voiceSessionId:'owner-view-'+(++id),provider:params.model}),close:async()=>{},dispose:async()=>{}};
@@ -635,4 +652,19 @@ test('SeedRealtime can be the default where it is offered; a node without it def
   const without={models:()=>[{id:'seeduplex',available:true}],dispose:async()=>{},close:async()=>{}};
   const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
   assert.equal((await (await fetch(g.url+'/api/status',{headers:{cookie:g.cookie}})).json()).defaultModel,'seeduplex');
+});
+test('the App page reads the same default model as /api/status, with no call (page feature default-model)',async t=>{
+  const offered={models:()=>[{id:'seeduplex',available:true},{id:'seedrealtime',directVision:true,available:true}],dispose:async()=>{},close:async()=>{}};
+  const f=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:offered});
+  const reply=await f.request('page/default-model',{});assert.equal(reply.status,200);
+  assert.deepEqual(await reply.json(),{defaultModel:'seedrealtime',chosen:null});
+  assert.equal(f.calls.length,0);
+  // The caller's pick on the App is kept and answered with the default from then on; a model not offered is refused.
+  assert.equal((await f.request('page/model-choice',{model:'seeduplex'})).status,200);
+  assert.deepEqual(await (await f.request('page/default-model',{})).json(),{defaultModel:'seedrealtime',chosen:'seeduplex'});
+  assert.equal((await f.request('page/model-choice',{model:'grok'})).status,400);
+  const without={models:()=>[{id:'seeduplex',available:true}],dispose:async()=>{},close:async()=>{}};
+  const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
+  assert.deepEqual(await (await g.request('page/default-model',{})).json(),{defaultModel:'seeduplex',chosen:null});
+  assert.equal((await f.request('page/no-such-feature',{})).status,404);
 });

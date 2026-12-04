@@ -29,12 +29,19 @@ export const isLiveFrameName = name => typeof name === 'string' && ALIASES.has(n
 export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_MS, staleMs = LIVE_FRAME_STALE_MS, maxCalls = 64} = {}) {
   const frames = new Map();
   return {
-    /** Keep `bytes` as the call's current picture (a JPEG, as the camera endpoint takes it). */
-    put(id, bytes, {still = false} = {}) {
+    /** Keep `bytes` as the call's current picture (a JPEG, as the camera endpoint takes it). `sharp`: the sharp frame of a still picture. */
+    put(id, bytes, {still = false, sharp = false} = {}) {
       if (typeof id !== 'string' || !id || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MAX_FRAME_BYTES) return false;
       frames.delete(id);
       while (frames.size >= maxCalls) frames.delete(frames.keys().next().value);
-      frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still)});
+      frames.set(id, {bytes, type: 'image/jpeg', at: now(), still: Boolean(still), sharp: Boolean(sharp)});
+      return true;
+    },
+    /** The camera still shows what the call's sharp frame shows: it stays the current picture. False when there is none to keep. */
+    touch(id) {
+      const frame = frames.get(id);
+      if (!frame?.sharp || now() - frame.at > staleMs) return false;
+      frame.at = now();
       return true;
     },
     /** The call's current picture, or null when there is none or it is too old to be "now" (a live frame the camera stopped sending). */
@@ -88,7 +95,7 @@ export function liveFramePolicy(use) {
   if (!use) return '';
   return [
     '镜头画面可以交给工具，服务会在调用时截取最新一帧，你不用描述画面来代替它。',
-    use.create ? '用眼前的东西出图、改图、做视频，或把它和你自己的形象做成一张图（“把我看到的和你做成一张图”）时，create_visual 的 images 写 camera（要你的形象再加 v）。' : '',
+    use.create ? '用眼前的东西出图、改图、做视频，或把它和你自己的形象做成一张图（“把我看到的和你做成一张图”）时，create_visual 的 images 写 camera（要你的形象再加 v）。来电者想和你合影、同框时，就这样做一张你们在一起的图，不要说你没有实体、只能“云”参与。拿已经做好的图再改、做成视频时，images 写屏幕上那张图的编号，不再写 camera：它已经在屏幕上，相机这时多半关了。' : '',
     use.delegate ? '要后台识别、查找或处理眼前的东西，而你看图答不了时，delegate_to_v 传 use_camera_frame=true；给正在进行的后台任务补上画面时，openclaw_agent_control 的 steer/followup 传 use_camera_frame=true。只看图就能回答的直接回答。' : '',
     '工具说镜头没有画面时，请用户打开相机对准再说一次，不要编造画面。',
   ].filter(Boolean).join('');
@@ -96,4 +103,4 @@ export function liveFramePolicy(use) {
 
 /** create_visual with `camera` among the pictures it may name. */
 export const withLiveFrameImages = tool => ({...tool, parameters: {...tool.parameters, properties: {...tool.parameters.properties,
-  images: {...tool.parameters.properties.images, description: `${tool.parameters.properties.images.description} 用户镜头里正看到的东西写 ${LIVE_FRAME_ID}。`}}}});
+  images: {...tool.parameters.properties.images, description: `${tool.parameters.properties.images.description} 用户镜头里正看到的东西写 ${LIVE_FRAME_ID}；已经做好的图（哪怕是用镜头画面做的）再改或做成视频，写那张图的编号，不写 ${LIVE_FRAME_ID}。`}}}});

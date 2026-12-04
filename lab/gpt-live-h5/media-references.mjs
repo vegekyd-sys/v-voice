@@ -39,7 +39,9 @@ export function previewImageUrl(href, width = PREVIEW_WIDTH) {
   try { url = new URL(href); } catch { return href; }
   const object = url.protocol === 'https:' && url.hostname === 'cdn.makaron.app' && !url.search && !url.username && !url.password ? MAKARON_OBJECT.exec(url.pathname) : null;
   if (!object) return href;
-  return `${url.origin}/storage/v1/render/image/public/${object[1]}?width=${width}&quality=75`;
+  // `resize=contain`: the shape kept. With a width alone the CDN keeps the original height (12/05: a 1086×1448 picture
+  // came back 240×1448 for the camera's card, squeezed sideways, so the card showed a stretched part of a face).
+  return `${url.origin}/storage/v1/render/image/public/${object[1]}?width=${width}&quality=75&resize=contain`;
 }
 // An <img> showing a resized copy goes back to the original once if the copy fails.
 export function previewFallback(image, original) {

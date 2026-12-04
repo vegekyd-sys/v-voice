@@ -126,6 +126,8 @@ async function run(item) {
       }
       // The caller taps a made thing (the camera's "查看" picks it, call-ui.jsx).
       if (item.picks?.[index]) { assets.pick(id, item.picks[index]); await delay(6000); }
+      // The camera closes (the caller looks at what was made): no frame for longer than a live frame lasts.
+      if (item.cameraOffAfter === index) { clearInterval(frames); frames = null; await delay(item.offMs ?? 23000); }
     }
     record.heldAfterCall = (await service.close(id).then(() => service.hasLiveFrame(id)));
   } catch (error) { record.errors.push(String(error?.message ?? error).slice(0, 200)); }

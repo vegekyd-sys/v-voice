@@ -14,6 +14,9 @@ let active=null,client=null,sequence=0,sessions=0,inputBytes=0,zeroBytes=0,playb
 let slowSessionMS=300;
 let hideGrok=false;
 let fastMode=false,fastReject=false,fastWrongOwner=false,fastDials=0,statusRequests=0,sessionRequests=0;
+// A network coming back (`fail-sockets`): the next `count` new sockets fail, while HTTP over a connection already
+// open (a proxy's) still answers. `after: 'reservation'` lets a dial reserve its call first, then drops it.
+let failSockets=0,failSocketsAfter='none',failedSockets=0;
 let deviceLocation=null,locationResults=[],systemBackgroundReady=false;
 let presentationRequests=0;
 let nativeMode=false,speakerMode=false,runtimeMode=false,nativeRuntime=null,lastSessionRequest=null;
@@ -65,7 +68,7 @@ const server=createServer(async(req,res)=>{
  const bytes=Buffer.concat(chunks);
  let body={}; if(req.headers['content-type']!=='image/jpeg')try{body=JSON.parse(bytes.toString()||'{}');}catch{}
  const send=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
- if(path==='/fixture/state')return send(200,{uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,opusPackets,opusActivePackets,uplinkMarks,mediaStats,lastPlaybackStats,media,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,closeAttempts,redialCloses,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
+ if(path==='/fixture/state')return send(200,{failedSockets,uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,opusPackets,opusActivePackets,uplinkMarks,mediaStats,lastPlaybackStats,media,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,closeAttempts,redialCloses,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
  if(path==='/fixture/redirect-target'){shellRedirects++;return send(200,{});}
  if(path==='/voice/ios-shell-release.json'){
    shellRequests.push({cookie:!!req.headers.cookie,authorization:!!req.headers.authorization});
@@ -97,6 +100,8 @@ const server=createServer(async(req,res)=>{
    if(body.command==='fast-reject')fastReject=true;
    if(body.command==='fast-wrong-owner')fastWrongOwner=true;
    if(body.command==='reset'){fastMode=false;fastReject=false;fastWrongOwner=false;fastDials=0;statusRequests=0;sessionRequests=0;}
+   if(body.command==='fail-sockets'){failSockets=Math.max(0,Math.min(10,Number(body.count)||0));failSocketsAfter=body.after==='reservation'?'reservation':'none';}
+   if(body.command==='reset'){failSockets=0;failSocketsAfter='none';failedSockets=0;}
    if(body.command==='production-models')hideGrok=true;
    if(body.command==='test-models')hideGrok=false;
    if(body.command==='reset')hideGrok=false;
@@ -177,6 +182,8 @@ const server=createServer(async(req,res)=>{
    const {build,updated}=JSON.parse(await readFile(new URL('../../lab/gpt-live-h5/ios-shell-release.json',import.meta.url),'utf8'));
    return send(200,servedPage==='other'?{build:'0123456789ab',updated:'2026-12-01'}:{build,updated});
  }
+ // The service's default model, as /api/status names it (none here unless Grok is hidden): the page starts on it.
+ if(path==='/voice/api/page/default-model')return send(200,{defaultModel:hideGrok?'seeduplex':null});
  if(path==='/voice/api/page/board'){
    if(filmURL&&body.voiceSessionId===active)return send(200,{ops:[{op:'sync',scene:{serial:1,rev:1,title:'',blocks:[{id:'w1',t:'work',asset:'a1'}]}},{op:'done',reason:'making',rev:1}]});
    if(!boardMode)return send(404,{error:'没有这个入口'});
@@ -221,7 +228,7 @@ const server=createServer(async(req,res)=>{
    supplements.push({text:body.text,mode:body.mode});return send(200,{ok:true,forwardedToVoice:true,queued:false});
  }
  if(path==='/voice/api/status')statusRequests++;
- if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(mediaMode?{nativeMediaVersion:1}:{}),...(runtimeMode?{nativeFeatures:['caption','resume']}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay'},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
+ if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(mediaMode?{nativeMediaVersion:1}:{}),...(runtimeMode?{nativeFeatures:['caption','resume']}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay',nativeVoiceSelection:true,voice:'bright',voices:[{id:'bright',label:'明亮'},{id:'warm',label:'柔和'}]},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
  if(path==='/voice/api/session'){
    sessionRequests++;
    lastSessionRequest=body;
@@ -281,6 +288,9 @@ server.on('upgrade',(req,socket,head)=>{
  if(url.pathname==='/voice/api/dial'&&fastMode){
    if(fastReject){socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
    if(req.headers.cookie!=='v_voice_access=fixture-cookie'||active){socket.destroy();return;}
+   const dropAfterReservation=failSockets>0&&failSocketsAfter==='reservation';
+   if(failSockets>0&&!dropAfterReservation){failSockets--;failedSockets++;socket.destroy();return;}
+   if(dropAfterReservation){failSockets--;failedSockets++;}
    fastDials++;lastSessionRequest=Object.fromEntries(url.searchParams);lastSessionRequest.nativeRuntimeVersion=Number(lastSessionRequest.nativeRuntimeVersion);
    wss.handleUpgrade(req,socket,head,ws=>{
      active=randomUUID();const owned=active;sequence=0;sessions++;documents=[];pending=[];acknowledgements=[];client=ws;
@@ -291,6 +301,7 @@ server.on('upgrade',(req,socket,head)=>{
      const complete=()=>{
        if(ws.readyState!==1||active!==owned)return;
        ws.send(JSON.stringify(reservation));
+       if(dropAfterReservation){ws.terminate();return;}
        ws.send(JSON.stringify({type:'ready',voiceSessionId:fastWrongOwner?randomUUID():owned}));
        if(earlyAudio){earlyAudio=false;audio();}
      };
@@ -299,6 +310,8 @@ server.on('upgrade',(req,socket,head)=>{
    });return;
  }
  if(req.headers.cookie!=='v_voice_access=fixture-cookie'||url.searchParams.get('voiceSessionId')!==active||url.searchParams.get('ticket')!=='fixture-ticket'){socket.destroy();return;}
+ // (Refused with a status: a connection simply reset is retried once by URLSession, and that retry would get through.)
+ if(failSockets>0){failSockets--;failedSockets++;socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
  wss.handleUpgrade(req,socket,head,ws=>{
    client=ws;emit({type:'ready'});if(earlyAudio){earlyAudio=false;audio();}
    observeClient(ws);

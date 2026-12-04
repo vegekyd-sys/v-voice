@@ -2583,11 +2583,17 @@ test('a live camera frame waits while the caller\'s audio arrives late; a chosen
   assert.equal(f.service.sendImage(id,jpeg),false,'audio 450 ms late: the frame waits');
   assert.equal(frames(),1);
   assert.equal(f.audit.filter(e=>e.stage==='frame-yield').length,1);
+  // A gap the frame's own upload explains (600 ms for a 7 KB frame at 96 kbit/s) is not a full uplink.
+  await delay(80);
+  assert.equal(f.service.sendImage(id,jpeg,{uploadMs:600}),true,'530 ms gap, 600 ms upload: taken');
+  assert.equal(f.service.sendImage(id,jpeg,{uploadMs:20}),false,'the same gap behind a quick upload: it waits');
+  f.client.emit('message',Buffer.alloc(960),true);
+  await delay(600);
   f.client.emit('message',Buffer.alloc(960),true);
   await delay(80);
   f.client.emit('message',Buffer.alloc(960),true);
   assert.equal(f.service.sendImage(id,jpeg),true,"audio on time again, after the model's 500 ms frame gap");
-  assert.equal(frames(),2);
+  assert.equal(frames(),3);
   await delay(450);
   assert.equal(f.service.sendImage(id,jpeg,{still:true}),true,'a chosen photo is taken even with audio late');
 });
@@ -3347,6 +3353,82 @@ test('a model that only declares directVision hands the camera picture to creati
   assert.equal(f.service.sendImage(id,jpeg),false);
 });
 
+// App call of 12/03 20:08 (SeedRealtime): two pictures made from the camera, then "make it a video" was refused three
+// times with "open the camera": the model named `camera` for the picture it had just made, and the camera had been
+// off for longer than a live frame lasts. The picture on the screen is the one meant; no frame is lent for it.
+test('a video asked for after a picture made from the camera is made from that picture once the camera is off',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+  for(const model of ['seedrealtime','grok']){
+    let clock=Date.now();
+    const commands=[],lent=[],assets=createAssetShelf({});
+    const f=await fixture(undefined,model,{apiKeys:{grok:'fixture-key',seedrealtime:'test'},ownerMedia:true,assets,lendFrame:fakeFrameLender(lent),frameClock:()=>clock,
+      traitsFor:name=>name==='grok'?{...modelTraits(name),directVision:true}:modelTraits(name),
+      mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);const video=/^makaron video/u.test(command);
+        return {isError:false,media:{kind:video?'video':'image',url:`https://cdn.test/made-${commands.length}.${video?'mp4':'png'}`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+    t.after(()=>f.service.dispose());
+    const sent=f.upstream.sent.find(e=>e.type==='session.update'||e.type==='session.create')?.session;
+    if(!sent?.tools?.some(tool=>tool.name==='create_visual'))continue;
+    assert.match(sent.tools.find(tool=>tool.name==='create_visual').parameters.properties.images.description,/已经做好的图[^]*写那张图的编号，不写 camera/u,model);
+    const id=f.reservation.voiceSessionId,delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+    const call=(callId,args)=>model==='seedrealtime'
+      ?f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify(args)}]})
+      :f.call('create_visual',args,callId);
+    f.service.sendImage(id,Buffer.from([255,216,255,4,5,6,255,217]));
+    call('photo',{kind:'image',prompt:'桌上的杯子变成卡通风格',images:['camera']});
+    assert(await until(()=>delivered('photo')),model);
+    assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg'/u,model);
+    assert.equal(assets.page(id).assets[0]?.state,'ready',model);
+    // The camera closed when the picture went up: its last frame is no longer what the caller sees.
+    clock+=25_000;
+    assert.equal(f.service.hasLiveFrame(id),true);
+    call('clip',{kind:'video',prompt:'让杯子转一圈',images:['camera']});
+    assert(await until(()=>delivered('clip')),model);
+    assert.doesNotMatch(JSON.stringify(delivered('clip').result),/镜头现在没有画面/u,model);
+    assert.equal(commands.length,2,model);
+    assert.match(commands[1],/^makaron video create [^]*--image 'https:\/\/cdn\.test\/made-1\.png'/u,model);
+    assert.equal(lent.length,1,model+': no frame is lent for the video');
+    assert(f.audit.some(e=>e.type==='call.live-frame'&&e.lapsed===true&&e.asset===assets.page(id).assets[0].id),model);
+    await f.service.close(id);
+  }
+});
+
+test('a still picture\'s sharp frame goes to the tools; the model gets it only when its traits say it reads it better',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs');
+  for(const sharpFrames of [false,true]){
+    const lent=[],commands=[];
+    const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender(lent),
+      assets:{available:false,share:async()=>null},
+      traitsFor:model=>model==='seedrealtime'?{...modelTraits(model),sharpFrames}:modelTraits(model),
+      mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+    t.after(()=>f.service.dispose());
+    const id=f.reservation.voiceSessionId;
+    const shown=()=>f.upstream.sent.filter(e=>e.type==='input_image_buffer.append').map(e=>Buffer.from(e.image,'base64').toString('latin1'));
+    const live=Buffer.from('\xff\xd8\xff live','latin1'),sharp=Buffer.from('\xff\xd8\xff sharp','latin1');
+    assert.equal(f.service.sendImage(id,live),true);
+    await delay(520);
+    assert.equal(f.service.sendImage(id,sharp,{kind:'detail'}),true,'taken: the tools have it');
+    assert.deepEqual(shown(),sharpFrames?[live,sharp].map(b=>b.toString('latin1')):[live.toString('latin1')]);
+    // The camera says nothing changed: the sharp frame stays the current picture, and the model sees its last picture again.
+    await delay(520);
+    assert.equal(f.service.sendImage(id,Buffer.from('\xff\xd8\xff thumb','latin1'),{kind:'same'}),true);
+    assert.equal(shown().at(-1),(sharpFrames?sharp:live).toString('latin1'));
+    assert(!shown().some(x=>x.includes('thumb')),'the thumbnail itself goes nowhere');
+    f.event({type:'conversation.item.input_audio_transcription.completed',question_id:'make',transcript:'用我手里的卡做一张图'});
+    f.event({type:'response.function_call_arguments.done',question_id:'make',items:[{call_id:'make',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'卡片海报',images:['camera']})}]});
+    assert(await until(()=>commands.length===1));
+    assert.deepEqual(lent[0].bytes,sharp,'the tool gets the sharp frame, not the live one');
+    assert(f.audit.some(e=>e.type==='call.live-frame'&&e.use==='create'&&e.sharp===true&&e.bytes===sharp.length));
+    // Something new in front of the lens: a live frame replaces it, and a thumbnail no longer keeps anything.
+    await delay(520);
+    assert.equal(f.service.sendImage(id,live),true);
+    assert.equal(f.service.sendImage(id,Buffer.from('\xff\xd8\xff thumb','latin1'),{kind:'same'}),false);
+    // A chosen photo is never read as a thumbnail.
+    assert.equal(f.service.sendImage(id,sharp,{still:true,kind:'same'}),true);
+    await f.service.close(id);
+    assert.equal(f.service.sendImage(id,sharp,{kind:'same'}),false);
+  }
+});
+
 test('a confirmed Feishu caller uses the camera picture like the owner: creation on its own media account and its own V task',async t=>{
   const lent=[],commands=[],scopes=[],sessionKey='agent:makaron:feishu:group:oc_fixture';
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},sessionBound:true,actorScoped:true,toolIdentity:'feishu:ou_fixture',sessionKey,
@@ -3445,4 +3527,261 @@ test('SeedRealtime refused on its conversation record before V has spoken starts
   assert(second.sent.some(e=>e.type==='speech_text_buffer.commit'),'and V greets on it');
   assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='context-dropped'));
   assert(!f.client.sent.some(e=>e.type==='error'),'the caller sees no failure');
+});
+
+test('a redial cut before it was ready gives the lost call back to the redial after it',async t=>{
+  // Invented flow: a phone loses its link, its first redial reserves a call whose socket then fails on a network
+  // still coming back, and the second redial connects. V takes up the first call, not the empty one between.
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const sessionKey='agent:makaron:explicit:personal-fixture',lost=f.reservation.voiceSessionId;
+  f.client.emit('close',1006);await delay(5);
+  assert(f.service.lostCall(lost),'the call whose link went is a lost call');
+  const cut=await f.service.reserve({model:'seedrealtime',sessionKey,ownerMedia:true,resumed:{previousCall:lost,clean:false}});
+  await f.service.close(cut.voiceSessionId,'client-closed:1006');
+  const next=await f.service.reserve({model:'seedrealtime',sessionKey,ownerMedia:true,resumed:{previousCall:lost,clean:false}});
+  const client=new EventEmitter();client.readyState=1;client.sent=[];client.send=raw=>client.sent.push(JSON.parse(raw));client.close=()=>{client.readyState=3;client.emit('close');};
+  const before=f.peers.length;
+  f.service.upgrade({},client,Buffer.alloc(0),next.voiceSessionId,next.relayTicket);
+  for(let i=0;i<200&&!client.sent.some(e=>e.type==='ready');i++)await delay(5);
+  assert(client.sent.some(e=>e.type==='ready'));
+  const created=f.peers.slice(before).flatMap(p=>p.sent).find(e=>e.type==='session.create');
+  assert.equal(created?.session?.id,'fixture-dialog','the connected redial continues the lost call\'s dialog');
+  assert.equal(f.audit.filter(e=>e.type==='call.resumed').length,2);
+});
+
+test('SeedRealtime 主动说话: switched on, a new dialog that knows the call so far; switched off, the same dialog',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,created=peer=>peer.sent.find(e=>e.type==='session.create');
+  assert.equal(created(f.upstream).extension.extra.enable_proactive_speak,false);
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'今天天气怎么样'});
+  // V is answering: the switch waits for the line to be free, and the page hears back once it is switched.
+  f.event({type:'response.created',question_id:'q1'});
+  f.event({type:'response.output_text.done',question_id:'q1',text:'晴天，二十度。'});
+  let answered=null;
+  const asked=f.service.setProactive(id,true).then(on=>{answered=on;});
+  await delay(80);
+  assert.equal(f.peers.length,1);
+  assert.equal(answered,null);
+  f.event({type:'response.done',question_id:'q1'});
+  await asked;
+  assert.equal(answered,true);
+  assert.equal(f.peers.length,2);
+  assert.equal(f.upstream.readyState,3);
+  const on=created(f.peers[1]);
+  assert.equal(on.session.id,undefined,'a new dialog');
+  assert.equal(on.extension.extra.enable_proactive_speak,true);
+  assert.match(on.session.instructions,/打开主动说话之前[\s\S]*来电者：今天天气怎么样\nV：晴天，二十度。/u);
+  await delay(30);
+  // Not a lost link: the call goes on, on the new session.
+  assert.equal(f.client.readyState,1);
+  assert(!f.client.sent.some(e=>e.type==='error'));
+  assert(f.peers[1].sent.some(e=>e.type==='input_audio_buffer.append'));
+  assert(f.audit.some(e=>e.type==='call.proactive'&&e.on===true));
+  assert(f.audit.some(e=>e.stage==='proactive-switched'&&e.on===true));
+  // Asking for what the call already has changes nothing.
+  assert.equal(await f.service.setProactive(id,true),true);
+  assert.equal(f.peers.length,2);
+  // Off: the same dialog again.
+  f.peers[1].emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:'proactive-dialog'}})),false);
+  assert.equal(await f.service.setProactive(id,false),false);
+  assert.equal(f.peers.length,3);
+  const off=created(f.peers[2]);
+  assert.equal(off.extension.extra.enable_proactive_speak,false);
+  assert.equal(await f.service.setProactive('another-call',true),null);
+});
+
+test('SeedRealtime 主动说话 is switched once V\'s own line has been heard, though no response.done follows it',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  // The greeting (speech_text_buffer.commit): created, its audio, its audio done, and nothing more.
+  f.event({type:'response.created',question_id:'greeting'});
+  f.event({type:'response.output_audio.delta',question_id:'greeting',response_id:'g',delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_audio.done',question_id:'greeting',response_id:'g'});
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),true);
+  assert.equal(f.peers.length,2);
+});
+
+test('A model without the proactiveSpeech trait has no 主动说话 switch',async t=>{
+  const f=await fixture(undefined,'seeduplex');
+  t.after(()=>f.service.dispose());
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),null);
+  assert(!f.audit.some(e=>e.type==='call.proactive'));
+});
+
+test('SeedRealtime with 主动说话 on shows the model the newest camera frame twice a second between the phone\'s frames',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId,frames=peer=>peer.sent.filter(e=>e.type==='input_image_buffer.append').map(e=>e.image);
+  const one=Buffer.from([255,216,255,1,255,217]),two=Buffer.from([255,216,255,2,255,217]);
+  assert.equal(f.service.sendImage(id,one),true);
+  await delay(1150);
+  // Off: what the phone sends, once.
+  assert.deepEqual(frames(f.upstream),[one.toString('base64')]);
+  f.service.setProactive(id,true);
+  for(let i=0;i<40&&f.peers.length<2;i++)await delay(10);
+  await delay(30);
+  assert.equal(f.service.sendImage(id,two),true);
+  // A frame from the phone right after a repeat is taken all the same: it is the next one shown.
+  assert.equal(f.service.sendImage(id,one),true);
+  await delay(1150);
+  const shown=frames(f.peers[1]);
+  assert(shown.length>=3,'expected the newest frame again every 500 ms, got '+shown.length);
+  // (Within half a second of each other, the newer of the two is the one shown.)
+  assert.deepEqual(shown.slice(-2),[one,one].map(image=>image.toString('base64')));
+});
+
+// 12/04: a group photo asked for on the camera came out without V (production, SeedRealtime, twice in one call) or
+// from words alone (Candidate). Who must be in it is weighed from the caller's words; only `camera` and `v` are added.
+test('a model whose traits ask for it gets V and the camera put into a picture the caller wants them in',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs');
+  for(const model of ['seedrealtime','grok']){
+    const commands=[],lent=[],judged=[];
+    const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',grok:'fixture-key'},ownerMedia:true,lendFrame:fakeFrameLender(lent),
+      assets:{available:false,share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null},
+      traitsFor:name=>({...modelTraits(name),directVision:true}),
+      visualSubjects:async input=>{judged.push(input);return {withV:true,withCamera:true,probabilities:{withV:0.9,withCamera:0.8},ms:5};},
+      mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+    t.after(()=>f.service.dispose());
+    const id=f.reservation.voiceSessionId,delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+    const call=(callId,args)=>model==='seedrealtime'
+      ?f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify(args)}]})
+      :f.call('create_visual',args,callId);
+    f.service.sendImage(id,Buffer.from([255,216,255,1,2,3,255,217]),{still:true});
+    call('together',{kind:'image',prompt:'两个人站在一起',images:['camera']});
+    assert(await until(()=>delivered('together')),model);
+    if(model==='seedrealtime'){
+      assert.equal(judged.length,1);assert.equal(judged[0].cameraOn,true);
+      assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+      const status=f.audit.find(e=>e.stage==='visual-subjects');
+      assert.deepEqual(status.added,['v']);assert.deepEqual(status.images,['camera','v']);
+      // A picture on the screen named by the model is left as it is, and is not even asked about.
+      call('again',{kind:'image',prompt:'再改一下',images:['camera','v']});
+      assert(await until(()=>delivered('again')));
+      assert.equal(judged.length,1,'both already named: nothing to ask');
+    }else{
+      // A model without the trait (the stable ones have none): exactly what it named, and no judge is asked.
+      assert.equal(judged.length,0);
+      assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' '/u);
+      assert.doesNotMatch(commands[0],/v-avatar/u);
+    }
+    await f.service.close(id);
+  }
+});
+
+// 12/04: with 主动说话 on, SeedRealtime opened caller turns itself on a silent line ("好") and asked for a second picture
+// nobody wanted. A turn without the caller's voice is the model's own; a creation needs new words from the caller.
+test('with 主动说话 on, a turn on a silent line is the model\'s own, and another creation needs new words from the caller',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  const turn=(item,text,callId)=>{
+    event({type:'conversation.item.input_audio_transcription.completed',item_id:item,question_id:item,transcript:text});
+    if(callId)event({type:'response.function_call_arguments.done',question_id:item,items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一只纸船'})}]});
+  };
+  // The caller asks for a picture (主动说话 still off): made.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  turn('u1','做一张纸船的图','c1');
+  assert(await until(()=>delivered('c1')));
+  assert.equal(commands.length,1);
+  assert.equal(await f.service.setProactive(id,true),true);
+  // On a line where nobody has spoken, the model opens a turn of its own (no transcription.started, as upstream sends it;
+  // a draft of its words first) and asks for another picture.
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'u2',question_id:'u2',delta:'好'});
+  turn('u2','好','c2');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2')));
+  assert(f.audit.some(e=>e.type==='transcript'&&e.own===true&&e.text==='好'),'kept as the model\'s own turn');
+  const captions=f.client.sent.filter(e=>e.type==='input.caption');
+  assert(!captions.some(e=>e.text==='好'),'its draft is never shown as the caller\'s');
+  assert.equal(captions.at(-1).text,'','no caption of the model\'s own turn is left up');
+  assert(!f.client.sent.some(e=>e.type!=='input.caption'&&JSON.stringify(e).includes('"好"')),'not shown as the caller\'s words');
+  assert.equal(commands.length,1,'nothing made or paid for');
+  // The caller speaks (their voice reaches the model) and asks again: made.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u3'});
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const heard=()=>up().sent.filter(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0)).length>=10;
+  for(let i=0;i<300&&!heard();i++){f.client.emit('message',loud,true);await delay(20);}
+  assert(heard(),'a second of the caller\'s voice reached the model');
+  turn('u3','再做一张','c3');
+  assert(await until(()=>delivered('c3')));
+  assert.equal(commands.length,2);
+});
+
+test('with 主动说话 on, the answer to a turn the model opened itself is stopped while a picture is still being made',async t=>{
+  let finish;const made=new Promise(resolve=>{finish=resolve;});
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
+    mediaCli:{forCall:async()=>({execute:async()=>{await made;return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>{finish();f.service.dispose();});
+  const id=f.reservation.voiceSessionId;
+  assert.equal(await f.service.setProactive(id,true),true);
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',question_id:'u1',transcript:'做一张纸船的图'});
+  event({type:'response.function_call_arguments.done',question_id:'u1',items:[{call_id:'c1',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一只纸船'})}]});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.callId==='c1')));
+  // The model opens a turn of its own on the silent line and starts answering it before its words are final.
+  event({type:'response.created',question_id:'own1'});
+  event({type:'response.output_audio.delta',question_id:'own1',response_id:'own1',delta:Buffer.alloc(960).toString('base64')});
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'own1',question_id:'own1',transcript:'好'});
+  assert(await until(()=>f.client.sent.some(e=>JSON.stringify(e).includes('audio.clear'))),'its answer is cleared from the phone');
+  assert(up().sent.some(e=>e.type==='response.cancel'));
+  assert(f.audit.some(e=>e.type==='transcript'&&e.own===true));
+});
+
+// The same day the rule above first judged by time since the voice, and hid two of the caller's real sentences: with
+// 主动说话 on, their final words came more than 1.5 s after they spoke. The caller's voice since their last turn decides.
+test('with 主动说话 on, the caller\'s words that come late after they spoke are still the caller\'s',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),true);
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const voiced=()=>up().sent.filter(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0)).length;
+  for(let i=0;i<300&&voiced()<10;i++){f.client.emit('message',loud,true);await delay(20);}
+  await delay(2000);
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',question_id:'u1',transcript:'来，我们一起合个影吧'});
+  assert(await until(()=>f.audit.some(e=>e.type==='transcript'&&e.role==='user'&&e.text==='来，我们一起合个影吧')));
+  assert(!f.audit.some(e=>e.type==='transcript'&&e.own===true),'the caller\'s, not the model\'s own');
+});
+
+test('a tool call\'s own arguments are audited only when the service is started to', async t => {
+  for (const on of [false, true]) {
+    const f = await fixture(undefined, 'grok', {auditToolArguments: on});
+    t.after(() => f.service.dispose());
+    f.call('current_time', {timezone: 'Asia/Shanghai'}, 'time-' + on);
+    await delay(20);
+    const rows = f.audit.filter(e => e.type === 'tool.arguments');
+    if (on) assert.deepEqual(rows.map(e => [e.name, e.args]), [['current_time', '{"timezone":"Asia/Shanghai"}']]);
+    else assert.equal(rows.length, 0);
+  }
+});
+
+// App call of 12/05 00:23: with 主动说话 on, SeedRealtime starts answering before the caller's words are final; the rest of
+// those words cut V after a few words, every turn. The words of the question V answers are not an interruption.
+test('with 主动说话 on, the rest of the question V is already answering does not stop V; a new question does',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),true);
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const clears=()=>f.client.sent.filter(e=>JSON.stringify(e).includes('audio.clear')).length;
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'q1',question_id:'q1'});
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'q1',question_id:'q1',delta:'你又'});
+  // The answer starts before the question's words are final, and the phone plays it.
+  event({type:'response.created',question_id:'q1'});
+  event({type:'response.output_audio.delta',question_id:'q1',response_id:'r1',delta:Buffer.alloc(9600).toString('base64')});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  await delay(30);
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'q1',question_id:'q1',delta:'你又会讲英文啦'});
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'q1',question_id:'q1',transcript:'你又会讲英文啦？'});
+  await delay(30);
+  assert.equal(clears(),0,'V plays on');
+  assert(!up().sent.some(e=>e.type==='response.cancel'));
+  // The caller starts a new sentence over V: it stops.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'q2',question_id:'q2'});
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'q2',question_id:'q2',delta:'等一下等一下'});
+  assert(await until(()=>clears()>0),'a new question over V stops it');
 });

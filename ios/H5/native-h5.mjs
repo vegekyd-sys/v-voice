@@ -1,4 +1,5 @@
 import {photoJpeg} from '../../lab/gpt-live-h5/camera-photo.mjs';
+import {markedFrame} from '../../lab/gpt-live-h5/frame-mark.mjs';
 // Transport adapter only. The page, React UI, CSS, Markdown, reader and Reaction
 // behavior are imported from the owning H5 implementation without restyling.
 import {createCallView} from '../../lab/gpt-live-h5/call-view.mjs';
@@ -12,6 +13,7 @@ import {createAvatarTelemetry} from '../../lab/gpt-live-h5/avatar-telemetry.mjs'
 import {createBoardClient,createLessonGate,createSpokenCursor,spokenRate} from '../../lab/gpt-live-h5/board-client.mjs';
 import {createAssetsClient} from '../../lab/gpt-live-h5/board-assets-client.mjs';
 import {createFilmSound} from './film-sound.mjs';
+import {createDefaultModelFollower} from './default-model.mjs';
 import {speaksOf,spokenProgress,unspoken} from '../../lab/gpt-live-h5/board-scene.mjs';
 
 let current, owner, reactions, telemetry, board, boardAssets, boardTasks = '', boardTimer, boardPhotos = new Map(), boardFollow, opened = new Set(), pendingDocument, openingDocument=false, idleCatalogOwner;
@@ -51,6 +53,12 @@ mountCallUi(document,view,{
     mute:()=>void send('mute').catch(()=>{}),
     composerOpen:()=>view.get().composer.open,compose:open=>view.set(s=>({composer:{...s.composer,open}})),
     cameraOwner: () => owner,
+    // 主动说话 while the camera is shared: a page feature, relayed by the App's `service` command.
+    async setProactive(on,id) {
+      if (owner !== id || !current?.active || !pageRequests()) return null;
+      try { const receipt = await page('proactive',{on:on === true},id); return owner === id ? receipt?.on === true : null; }
+      catch { return null; }
+    },
     nativePreview: {
       start: (id,cameraID,facing) => post('cameraStart',{cameraID,facing},id),
       frame: async (id,cameraID) => (await post('cameraFrame',{cameraID},id)).jpeg,
@@ -59,8 +67,9 @@ mountCallUi(document,view,{
       get layer() { return current?.capabilities?.cameraLayer === 1; },
       layout: (id,cameraID,box) => post('cameraLayout',{cameraID,...box},id),
     },
-    async cameraFrame(blob,id,{still=false}={}) {
-      const jpeg = await encodePhoto(blob);
+    async cameraFrame(blob,id,{still=false,kind}={}) {
+      // The App relays these bytes unchanged; the frame's kind travels inside them (frame-mark.mjs).
+      const jpeg = await encodePhoto(await markedFrame(blob,kind));
       if (owner !== id || !current?.active || !current.visible) return false;
       return (await post('uploadReference',{jpeg,still},id)).direct === true;
     },
@@ -88,7 +97,7 @@ mountCallUi(document,view,{
     },
     async steer(text){try{const receipt=await send('steer',{text});view.set(s=>({composer:{...s.composer,open:false}}));view.message(receipt.message,'success');return true;}catch{return false;}},
     async cancelTasks(){try{await send('cancel');view.message('已请求取消后台任务。','success');}catch{}},
-    chooseModel:id=>void send('model',{id}).catch(()=>{}),chooseGrokVoice:id=>void send('voice',{id}).catch(()=>{}),
+    chooseModel:id=>{defaultModel.chosen(id);void send('model',{id}).catch(()=>{});},chooseGrokVoice:id=>void send('voice',{id}).catch(()=>{}),
   },
 });
 mountChangelog(document,window);
@@ -119,6 +128,9 @@ function stopVisuals(){film.stop();reactions?.dispose();reactions=null;telemetry
 // feature needs a service route and this page, not an App update.
 const pageRequests=()=>current?.capabilities?.pageRequests>=1;
 const page=(name,body,callID)=>post('service',{route:'page/'+name,body},callID);
+// The service's default model, picked once per page load while idle (default-model.mjs), as the web page does.
+const defaultModel=createDefaultModelFollower({fetchDefault:callID=>page('default-model',{},callID),choose:id=>post('model',{id}).then(result=>{if(result?.snapshot)receive(result.snapshot);}),
+  remember:(model,callID)=>page('model-choice',{model},callID)});
 // The call board.
 function stopBoard(){board?.dispose();board=null;boardAssets?.dispose();boardAssets=null;boardTasks='';clearInterval(boardTimer);boardTimer=null;boardFollow=null;boardPhotos.clear();view.set({referenceUpload:false,board:null,boardCanvas:null,boardSpoken:null,boardAssets:null});}
 function loadBoardPhoto(query){
@@ -227,6 +239,7 @@ function receive(snapshot){
   document.body.dataset.nativeOwner=snapshot.callID;
   document.body.dataset.nativeReady='true';
   refreshIdleCatalog();
+  defaultModel.observe(snapshot);
 }
 function refreshIdleCatalog(){
   const id=idleCatalogOwner;

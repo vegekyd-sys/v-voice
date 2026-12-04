@@ -70,10 +70,12 @@ run('systemd-run', '--quiet', '--unit=' + tunnel, '--property=User=' + account.p
 origin = None
 for _ in range(40):
     # Only this start's lines: the unit name is reused, and an earlier tunnel's address is dead.
-    match = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', run('journalctl', '-u', tunnel, '--no-pager', '--since', '@%d' % tunnel_started))
+    # (Not api.trycloudflare.com: that is cloudflared's own request, named in its error when the request fails.)
+    match = re.search(r'https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com', run('journalctl', '-u', tunnel, '--no-pager', '--since', '@%d' % tunnel_started))
     if match:
         origin = match.group()
         break
+    if not active(tunnel): break
     time.sleep(1)
 assert origin, 'No HTTPS origin; inspect only this Candidate tunnel'
 

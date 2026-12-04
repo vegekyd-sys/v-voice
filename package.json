@@ -30,6 +30,7 @@
     "build:tv": "node scripts/build-tv-entry.mjs"
   },
   "dependencies": {
+    "opencc-js": "1.4.2",
     "opusscript": "0.1.1",
     "werift": "0.28.0",
     "ws": "8.18.3"

@@ -48,7 +48,8 @@ import {createPlaybackText,playbackEchoLike} from './playback-echo.mjs';
 import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
 import {createPacedDownlink} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,LIVE_FRAME_ID,LIVE_FRAME_MISSING} from './live-frame.mjs';
+import {withVisualSubjects} from './visual-subjects.mjs';
+import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,isLiveFrameName,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
 
 // The one line between what the voice model does itself and what goes to V's backend, for every kind
 // of request (docs/research/voice-routing/handbook.md). It was a rule per kind of task, each added
@@ -95,9 +96,12 @@ const HOST_CALL_ENDING='通话控制由主机负责：主机独立判断多人�
 
 import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALTIME_VOICES, seedRealtimeVoice} from './seedrealtime-provider.mjs';
 
+import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
+
 export const DIRECT_MODELS = [
   {id:'seeduplex',label:'豆包 SeedDuplex',model:'1.2.6.1',voice:'xiaohe'},
   {id:'seedrealtime',label:'豆包 SeedRealtime 1.0',model:SEED_REALTIME_MODEL,voice:SEED_REALTIME_VOICE,directVision:true},
+  {id:GEMINI_LIVE_MODEL,label:'Gemini 4 Live',model:GEMINI_LIVE_MODEL,voice:GEMINI_LIVE_VOICE,voices:GEMINI_LIVE_VOICES,nativeVoiceSelection:true,directVision:true},
   {id:'grok',label:grokVoiceLabel(GROK_VOICE_MODEL),model:GROK_VOICE_MODEL,voice:'eve'},
   // GPT Live 1.1 on the ChatGPT (Codex) login; its delegations are answered by this call's own tools.
   {id:'gpt-live-11',label:GPT_LIVE_LABEL,model:GPT_LIVE_MODEL,voice:GPT_LIVE_VOICE},
@@ -135,11 +139,11 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
-  const frames=createLiveFrames();let frameLender=typeof lendFrame==='function'?lendFrame:null;
+  const frames=createLiveFrames({now:frameClock});let frameLender=typeof lendFrame==='function'?lendFrame:null;
   // What the caller types, said aloud for a model that answers speech only (capabilities.mjs, typedInput).
   typedSpeech=typedSpeech===undefined?createTypedSpeech({apiKey:apiKeys.seeduplex}):typedSpeech;
   const NARRATION={...NARRATION_DEFAULTS,...narration};
@@ -275,7 +279,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
   if(gptLive)gptLive={...gptLive,voice:gptLiveVoice(gptLive.voice)};
-  const configured=id=>id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='grok'&&Boolean(apiKeys.grok);
+  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='grok'&&Boolean(apiKeys.grok);
   const models=()=>DIRECT_MODELS.filter(m=>!m.directVision||configured(m.id)).map(m=>({...m,...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(m.id==='gpt-live-11'?{model:gptLive?.model??m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:m.id==='gpt-live-11'?'subscription':'api',nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   const emit=(s,value)=>{
@@ -347,10 +351,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.closeWhy??=why;
     s.lost=lostReason(s.closeWhy);
     if(s.lost){lostCalls.add(id);while(lostCalls.size>64)lostCalls.delete(lostCalls.values().next().value);}
-    if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
+    // A redial that took up a lost call's words but was itself cut before it was ready (its socket failed on a
+    // network still coming back) never said them: they go back for the redial after it, which carries on as before.
+    if(s.resumedTail&&!s.readyAnnounced){
+      if(!lostTails.has(s.sessionKey)&&Date.now()-s.resumedTail.at<LOST_TAIL_MS)lostTails.set(s.sessionKey,s.resumedTail);
+    }else if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
       const bridge=s.bridge;lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords()});
       while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
     }
+    s.resumedTail=null;
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
@@ -362,7 +371,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // Retire local tools/audio only; the admitted Agent retains its controller.
       const result=await cancel(s,{includeBackend:false});
       for(const id of s.pending.keys())if(id!==s.backgroundCallId)s.pending.delete(id);
-      s.outputEncoder?.close();s.micDecoder?.close();clearInterval(s.progressTimer);s.interruptDetector?.close();if(!s.unidentified)speakerRouting?.close(id);for(const lane of s.stagedBridges??[])lane.discard();s.bridge?.close();for(const old of s.retiredBridges??[])old.close();s.retiredBridges?.clear();s.client?.close();
+      s.outputEncoder?.close();s.micDecoder?.close();clearInterval(s.progressTimer);s.interruptDetector?.close();if(!s.unidentified)speakerRouting?.close(id);for(const lane of s.stagedBridges??[])lane.discard();s.bridge?.close();for(const old of s.retiredBridges??[])old.close();s.retiredBridges?.clear();
+      // A remotely lost provider link must reach browser/iOS as a transport loss.
+      if(s.closeWhy==='provider-link-loss')s.client?.close(1012);
+      else s.client?.close();
       s.cleanupFailed=result.processCleanupFailures>0;
       if(s.cleanupFailed){audit({type:'call.cleanup-unconfirmed',voiceSessionId:id,result});throw Error('电话已结束，后台任务退出尚未确认');}
       sessions.delete(id);audit({type:'call.closed',voiceSessionId:id,why:s.closeWhy});
@@ -508,7 +520,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!lent?.url)return null;
     if(!current(s)){lent.revoke?.();return null;}
     (s.lentFrames??=new Set()).add(lent);
-    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still});
+    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still,sharp:frame.sharp,bytes:frame.bytes.length});
     return {...lent,ageMs:frame.ageMs};
   };
   // A task asked to see what the camera shows: refused before it starts when the call cannot hand it on or has none.
@@ -649,7 +661,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!configured(model))throw Error(`${spec.label} 尚未配置语音凭据`);
     // (Doubao: the caller's own choice on a phone page. An entry that sends none keeps the default, and so does a
     // speaker or a robot: a device record's `voice` may name another model's voice and was never applied to Doubao.)
-    const selectedVoice=model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):model==='gpt-live-11'&&voice!==undefined&&voice!==null?gptLiveVoice(voice):model==='seeduplex'&&surface==='phone'&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
+    const selectedVoice=model===GEMINI_LIVE_MODEL&&surface==='phone'?geminiLiveVoice(voice??spec.voice):model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):model==='gpt-live-11'&&voice!==undefined&&voice!==null?gptLiveVoice(voice):model==='seeduplex'&&surface==='phone'&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
     const publicVoice=Boolean(unidentified&&callGateway?.publicVoice===true);
     if(unidentified){
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
@@ -676,7 +688,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(tail&&Date.now()-tail.at<LOST_TAIL_MS&&tail.model===model&&
         (!traitsFor(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall)){
         lostTails.delete(sessionKey);
-        s.resume=tail.words();
+        s.resume=tail.words();s.resumedTail=tail;
       }
     }
     // Receivers choose microphone routing explicitly; conversation policy is shared.
@@ -848,9 +860,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(namesLiveFrame(args.command)){
           if(!s.frameUse?.create)throw Error('这通电话不能把镜头画面用来创作；本次没有提交、未扣费。');
           const lent=await lendLiveFrame(s,'create');
-          if(!lent)throw Error(LIVE_FRAME_MISSING);
           if(signal.aborted||!current(s))throw Error('本次任务已取消');
-          args={...args,command:withLiveFrameLink(args.command,lent.url)};
+          // The camera is off and a picture was made in this call: "make it a video" is of that picture, which
+          // the model named `camera` because it was made from the camera (App call of 12/03 20:08: the video was
+          // refused three times with "open the camera"). The picture on the screen stands in; no frame is used.
+          const made=!lent&&shelfFor(s)?assets.current?.(s.id):null;
+          if(!lent&&!made)throw Error(LIVE_FRAME_MISSING);
+          if(made)audit({type:'call.live-frame',voiceSessionId:s.id,use:'create',lapsed:true,asset:made});
+          args={...args,command:withLiveFrameLink(args.command,lent?.url??made)};
           // Without the board's shelf nothing turns V's own look into a link: lend it the way the shelf does.
           if(!shelfFor(s)&&namesSelfImage(args.command)){
             let self=null;try{self=await assets?.share?.('standing:v');}catch{self=null;}
@@ -1005,6 +1022,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         call={...call,name:'explain_on_board',research,args:{topic:[call.args?.question,call.args?.context,call.args?.query].filter(value=>typeof value==='string'&&value.trim()).join('；').slice(0,400)||s.latestUserTurn.text.slice(-200)}};
       }
       const requestTurn=s.latestUserTurn;
+      // The model's own arguments, before anything here fills them in: for comparing models on synthetic calls only
+      // (VOICE_AUDIT_TOOL_ARGUMENTS=1 on a Candidate). They may hold the caller's words: off by default.
+      if(auditToolArguments)audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
+      // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
+      // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
+      const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
+      if(creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0)){
+        audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
+        try{s.bridge.submitToolResult(call.callId,{error:'来电者在上一次之后没有提出新的要求，本次没有提交、没有扣费。不要说已经在做或做好了；上一件作品的结果会照常告诉来电者。'});}catch{}
+        return;
+      }
+      if(creates)s.creationTurn=s.callerTurns??0;
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
       let callError=null;
@@ -1018,6 +1047,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(visual&&Array.isArray(listed)&&shelfFor(s)){
           const id=assets.pointed?.(s.id,s.latestUserTurn?.text);
           if(id&&!listed.includes(id)&&(!listed.length||id!=='v'&&listed.every(name=>name==='v'))){visual={...visual,images:[id]};audit({type:'call.provider-status',voiceSessionId:s.id,stage:'reference-filled',tool:CREATE_VISUAL_TOOL.name});}
+        }
+        // Who has to be in it (V itself, what the camera shows) is also weighed from the caller's words by a decision
+        // model, for a model whose traits say so (visual-subjects.mjs): the voice model leaves `v` or `camera` out of a
+        // group photo (12/04: production twice in one call, Candidate both). Only `camera` and `v` are ever added, and
+        // only to a call that names nothing else on the screen; no answer in time adds nothing.
+        if(visual&&Array.isArray(visualImages(visual.images))&&visualSubjects&&traitsOf(s).visualSubjects==='judged'&&s.visualTool){
+          const named=visualImages(visual.images).map(String),cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
+          const isSelf=name=>String(name).trim().replace(/^@/u,'').toLowerCase()==='v',kindOf=name=>isLiveFrameName(name)?'camera':isSelf(name)?'v':'other';
+          if(!named.some(name=>kindOf(name)==='other')&&(!named.some(isSelf)||cameraOn&&!named.some(isLiveFrameName))){
+            const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt:visual.prompt,kind:visual.kind,cameraOn}).catch(()=>null);
+            const {images,added}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,isCamera:isLiveFrameName,isSelf});
+            audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??null,withCamera:verdict?.probabilities?.withCamera??null,ms:verdict?.ms??null,added,images:images.map(kindOf)});
+            if(added.length)visual={...visual,images};
+          }
         }
         try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=error.message;
@@ -1124,7 +1167,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             }
             let script=null;
             // What the caller is showing the camera goes to the writer too (live-frame.mjs): "this" is in the picture.
-            const shown=s.frameUse?frames.latest(s.id):null;if(shown)audit({type:'call.live-frame',voiceSessionId:s.id,use:'lesson',ageMs:shown.ageMs,still:shown.still});
+            const shown=s.frameUse?frames.latest(s.id):null;if(shown)audit({type:'call.live-frame',voiceSessionId:s.id,use:'lesson',ageMs:shown.ageMs,still:shown.still,sharp:shown.sharp,bytes:shown.bytes.length});
             try{script=await lesson.prepare({quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,reference,signal:controller.signal,...(shown?{picture:{bytes:shown.bytes,type:shown.type}}:{}),...(shelfFor(s)?{assets:assets.digest(s.id),make:assets.canMake(s.id)&&!asksOnlyToFind(s.latestUserTurn?.text)}:{})});
               // V finishes the line it is on ("好，我想想怎么讲") before the lesson starts: cut off mid-sentence it sounded like two people.
               if(script)await quiet(s,8000);}
@@ -1260,6 +1303,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
         if(role==='user'&&metadata.playbackEcho){s.userSpeaking=false;dropFloor(s);audit({type:'transcript',voiceSessionId:s.id,role,text,final,playbackEcho:true,turnId:metadata.turnId});return;}
+        // A turn the model opened itself on a silent line (主动说话): kept in the log, never the caller's words or request.
+        if(role==='user'&&metadata.own){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,own:true,turnId:metadata.turnId});return;}
+        if(role==='user'&&final&&text.trim())s.callerTurns=(s.callerTurns??0)+1;
         s.activityAt=Date.now();
         // What the phone plays: an answer the floor holds is not playing (and once dropped never will),
         // so its words wait with it; otherwise they would stand in for the lesson the judge is told of.
@@ -1320,6 +1366,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const generation=wrap?null:s.providerGeneration=(s.providerGeneration??0)+1;
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
+      if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
@@ -1522,18 +1569,44 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // the call's audio goes first (12/02 17:41: two VGA frames a second stalled the App's audio for 12 s).
     // A photo the caller chose (still) is always taken. A muted phone sends no audio, so a gap of 10 s or
     // more is not counted.
+    // The camera's frames are of three kinds (lab/gpt-live-h5/frame-mark.mjs): live (small, the stream), detail (one
+    // sharp frame of a picture that has stopped moving, for reading what is in it) and same (still the picture of
+    // that sharp frame). Tools always take the sharp frame; the model only when its traits say it reads it better.
     sendImage(id,jpeg,options){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).directVision!==true)return false;
+      const still=options?.still===true,kind=still?'live':['detail','same'].includes(options?.kind)?options.kind:'live';
+      if(kind==='same'){
+        // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
+        if(!s.sharpFrameAt||Date.now()-s.sharpFrameAt>LIVE_FRAME_STALE_MS)return false;
+        s.sharpFrameAt=Date.now();if(s.frameUse)frames.touch(s.id);
+        s.bridge?.repeatImage?.();
+        return true;
+      }
+      s.sharpFrameAt=kind==='detail'?Date.now():null;
       // What the camera shows now, whether or not this frame waits for the caller's audio: a tool takes it from here.
-      if(s.frameUse)frames.put(s.id,jpeg,{still:options?.still===true});
-      const late=Date.now()-(s.lastMicAt??0);
-      if(!options?.still&&s.lastMicAt&&late>=MIC_LATE_MS&&late<10_000){
+      if(s.frameUse)frames.put(s.id,jpeg,{still,sharp:kind==='detail'});
+      // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
+      if(kind==='detail'&&traitsOf(s).sharpFrames!==true)return true;
+      // (The frame's own upload holds back the audio queued behind it on the phone's uplink: that much of a gap is the
+      // frame's, not a full uplink. 12/04: a 7 KB frame took 0.6 s at 96 kbit/s, and every frame was held back.)
+      const late=Date.now()-(s.lastMicAt??0),own=Number.isFinite(options?.uploadMs)&&options.uploadMs>0?Math.min(options.uploadMs,2000):0;
+      if(!still&&s.lastMicAt&&late>=MIC_LATE_MS+own&&late<10_000){
         if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
         // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
         s.bridge?.holdFrame?.(jpeg);
-        return false;
+        return kind==='detail';
       }
-      return s.bridge?.sendImage?.(jpeg,options)===true;
+      return s.bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
+    },
+    /**
+     * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Resolves
+     * to the setting the call has once it is switched, or null where the call's model has no such switch.
+     */
+    async setProactive(id,on){
+      const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
+      const next=(await s.bridge.setProactive(on===true))===true;
+      if(current(s)){s.proactiveOn=next;audit({type:'call.proactive',voiceSessionId:s.id,on:next});}
+      return next;
     },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
     contentShown(id,callId){const s=sessions.get(id);if(!current(s)||!s.presentation.documents.has(callId))return false;s.contentWaiters.get(callId)?.(true);return true;},

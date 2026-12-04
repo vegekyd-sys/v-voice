@@ -30,16 +30,26 @@
  *                 a makaron command written into exec does not fit.
  * directVision:   the model takes the camera's frames and photos itself (input images); without it a photo is
  *                 described by a vision model and reaches the model as screen text.
+ * sharpFrames:    the model also gets the camera's sharp frame of a still picture (960 px, camera-photo.mjs), not only
+ *                 its 640 px live frames: it reads small print better from it (SeedRealtime, made-up cards of 12/03:
+ *                 Chinese at 1.1 % of the picture's height 0/3 at 640 px, 3/3 at 960 px). Tools get it either way.
  * providerTurnEvents: the provider reports its own turns (cancel, done) and barges in by itself.
  * redial:         after a lost link the page dials again and hands the model the call so far:
  *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
+ * proactiveSpeech: the model can speak up on its own about what it sees change, with no words from the caller
+ *                 (SeedRealtime's enable_proactive_speak). The caller switches it during a call, from the camera
+ *                 (the page asks the service, /api/page/proactive); off unless switched on.
+ * visualSubjects: 'judged' — who must be in a picture (V itself, the camera's picture) is also decided by a decision
+ *                 model from the caller's words (visual-subjects.mjs) and added to create_visual's images when the voice
+ *                 model left it out (12/04: group photos on SeedRealtime came out without V, on production and Candidate).
  * selfInterrupts: the provider stops its own reply on whatever its voice detection hears in the uplink (no echo
  *                 filter of ours in between). The iOS App's echo canceller has not yet heard V when the greeting
  *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
+  'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged'}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'}),
 });

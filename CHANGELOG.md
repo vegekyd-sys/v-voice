@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-04 — Calls with the camera on stay usable; a group photo has V in it (`voice-calls-steady.20261204.1`)
+
+Rebuilt from `main` with PRs #320, #336, #334, #332, #330, #329 and #335 merged one at a time (the integration branch of 12/03–04 is not used: its floor-judge and frame changes dropped 20 of 63 of the caller's turns on the App and cut live frames to about 2 KB).
+
+- Live camera frames are sized to the uplink (`camera-photo.mjs` `liveFrameSize`): the largest of 640–320 px and JPEG 0.55–0.35 that the link drains in about 0.6 s, from the camera's own upload times; never under 320 px. Synthetic App-wire calls at 96 kbit/s: the caller's audio waited at most 595 ms (main: 3553 ms, with the caller's words shed by the App).
+- A live frame is not held back for the audio gap its own upload made (`uploadMs`); before, every frame at 96 kbit/s was held back and the model saw the camera only when the caller spoke.
+- `create_visual` for models with `visualSubjects:'judged'` (SeedRealtime, Gemini 4 Live): a decision model weighs from the caller's words whether V and the camera's picture must be in it, and adds `camera`/`v` when the voice model left them out (`visual-subjects.mjs`). Stable models are unchanged.
+- 主动说话 is on by default whenever the camera is shared (SeedRealtime and Gemini 4 Live), shown as a light in the viewfinder's lower left; what is made shows as a card in the lower right and counts as shown; the line under the camera is two lines high, so the viewfinder no longer moves.
+- With 主动说话 on: the rest of the question V is answering no longer cuts V; a turn the model opens on a silent line (no caller voice since their last turn) is not the caller's; a creation needs a new caller turn; such a turn's answer is stopped while a tool call is out.
+- `create_visual` without `kind` makes a picture; the picture judge gives up on its own timer.
+- From the merged PRs: redial after a link lost for seconds (#334, App build 60), a video of a picture just made from the camera (#332), a sharp frame of a still picture on fast links (#330), SeedRealtime 主动说话 (#329), Gemini 4 Live (#335), the App and island following the service's default model (#336), heartbeats in the regression scripts (#320). `opencc-js` is a new dependency (Gemini captions).
+- An exec that completes without a usable media result is reported as unconfirmed, not done (#335; all models).
+
 ## 2026-12-04 — A finished background task is never shown as cancelled (`voice-task-timeout.20261204.1`)
 
 - `createBackendDelegation` no longer stops a task with a fixed 10-minute clock from admission. A task that outlived its call (for example two videos) was cancelled while still working; the stop aborted its run as it finished, the task card read "cancelled", and the voice side sent nothing.

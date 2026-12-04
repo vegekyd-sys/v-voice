@@ -11,17 +11,37 @@
 //   VOICE_TEST_OUT=<result.json> [VOICE_TEST_BASE=http://127.0.0.1:<port>] node app-media-eval.mjs <model> <opus|pcm> <kbps|0> <rounds>
 //   VOICE_TEST_COOKIE=<cookie> instead of the entry file for a local fixture (ios/scripts/fixture-server.mjs).
 import {readFile, writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
 import http from 'node:http';
 import WebSocket from 'ws';
 import OpusScript from 'opusscript';
 import {createMicDecoder} from '../../lab/realtime-direct-tools/opus-downlink.mjs';
+import {shapeAppUplink} from './app-camera-network.mjs';
+import * as cameraPhoto from '../../lab/gpt-live-h5/camera-photo.mjs';
+import {markJpeg} from '../../lab/gpt-live-h5/frame-mark.mjs';
 
 const {VOICE_TEST_ENTRY_FILE: entryFile, VOICE_TEST_AUDIO_DIR: dir, VOICE_TEST_OUT: out} = process.env;
 if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !(entryFile || process.env.VOICE_TEST_COOKIE) || !dir || !out) throw Error('Explicit paid Candidate entry file, audio directory and output path required');
 const [model = 'seedrealtime', media = 'opus', kbpsText = '0', roundsText = '4'] = process.argv.slice(2);
 if (!['opus', 'pcm'].includes(media)) throw Error('media: opus | pcm');
 const kbps = Number(kbpsText), rounds = Number(roundsText);
-const questions = await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)})));
+const cameraDir = process.env.VOICE_TEST_CAMERA_DIR;
+const itinerary = process.env.VOICE_TEST_ITINERARY ? JSON.parse(await readFile(process.env.VOICE_TEST_ITINERARY)) : null;
+if(itinerary&&(!cameraDir||!Array.isArray(itinerary.actions)||!Number.isFinite(itinerary.durationMs)||itinerary.durationMs<180000||itinerary.durationMs>300000))throw Error('An itinerary requires camera material and a 3–5 minute duration');
+const cameraMode = process.env.VOICE_TEST_CAMERA_MODE ?? 'previous';
+const cameraDiagnostic = process.env.VOICE_TEST_CAMERA_DIAGNOSTIC === '1';
+const cameraReadability=process.env.VOICE_TEST_CAMERA_READABILITY==='1';
+const gestureHold = cameraDiagnostic ? Number(process.env.VOICE_TEST_GESTURE_HOLD_MS ?? 2000) : 2000;
+if (!Number.isSafeInteger(gestureHold)||gestureHold<1000||gestureHold>8000) throw Error('Invalid gesture hold');
+if (cameraDir && !['main','previous','paced'].includes(cameraMode)) throw Error('Unexpected camera policy');
+const cameraData = cameraDir ? JSON.parse(await readFile(`${cameraDir}/fixtures.json`)) : null;
+if(cameraReadability&&!cameraData?.cards?.length)throw Error('Readability requires camera cards');
+const buildCommit = entryFile && await readFile(join(dirname(entryFile),'release.json'),'utf8')
+  .then(raw=>JSON.parse(raw).sourceCommit).catch(()=>undefined);
+if (cameraData) for (const frame of Object.values(cameraData.frames)) for (const [key,value] of Object.entries(frame)) {
+  if (key !== 'signature') frame[key] = await readFile(`${cameraDir}/${value}`);
+}
+const questions = !cameraData ? await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)}))) : [];
 
 // Where to connect, and as which host: the Candidate's own origin, reached on V itself.
 let base, host, cookie, origin;
@@ -55,16 +75,29 @@ if (status.nativeDialVersion !== 1) throw Error('Candidate has no one-connection
 const declare = media === 'opus' && status.nativeMediaVersion === 1;
 // VOICE_TEST_DRY=1: check the entry and the service's media contract, place no call.
 if (process.env.VOICE_TEST_DRY === '1') { console.log(JSON.stringify({ready: status.ready, nativeMediaVersion: status.nativeMediaVersion, models: status.models?.map(m => m.id + (m.available === false ? '(off)' : ''))})); process.exit(0); }
+if (status.ready !== true || !status.models?.some(m=>m.id===model&&m.available!==false)) throw Error('Candidate or model is unavailable before dialing');
+const shaped = cameraData && await shapeAppUplink(base,kbps);
+if (shaped) base=shaped.base;
+const cameraAgent = cameraData && new http.Agent({keepAlive:true,maxSockets:2});
 
-const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
+const startedWall = Date.now(), t0 = performance.now(), now = () => Math.round(performance.now() - t0);
 const log = [], turns = [];
+const audioStarts = new Set();
+const gestureAudio = [];
+let recordGestures = false;
 const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion: '1', ...(declare ? {nativeMediaVersion: '1'} : {})});
+const features=(status.nativeFeatures??[]).filter(value=>['resume','caption'].includes(value));
+if(cameraData&&features.length)query.set('nativeFeatures',features.join(','));
 // The dial must come from the Candidate's own origin, as the App's and the page's do.
 const ws = new WebSocket(`${base.replace(/^http/u, 'ws')}/voice/api/dial?${query}`, {headers: {...headers, origin}});
 
 // The phone's uplink: everything queued, drained at `kbps`.
 const link = {queue: [], bytes: 0, peak: 0, sent: 0};
-const enqueue = (data, binary) => { const size = binary ? data.length : Buffer.byteLength(data); link.queue.push({data, binary, size}); link.bytes += size; link.peak = Math.max(link.peak, link.bytes); };
+const enqueue = (data, binary) => {
+  const size = binary ? data.length : Buffer.byteLength(data);
+  if(shaped) {if(ws.readyState===WebSocket.OPEN){ws.send(data,{binary});link.sent += size;}return;}
+  link.queue.push({data, binary, size}); link.bytes += size; link.peak = Math.max(link.peak, link.bytes);
+};
 let budget = 0;
 const drain = setInterval(() => {
   budget = kbps > 0 ? Math.min(budget + kbps * 1000 / 8 / 100, 64000) : Infinity;
@@ -94,19 +127,44 @@ ws.on('message', raw => {
   if (v.type !== 'native.runtime') return;
   if (v.revision !== ++revision) throw Error('runtime revision');
   for (const e of v.effects) {
-    if (e.op === 'audio.append') onAudio(e.codec ? decoder(e.packets, e.samples) : Buffer.from(e.audio, 'base64').length);
-    if (e.op === 'audio.clear') clear();
+    if (e.op === 'audio.append') {
+      if(cameraData&&e.responseId&&!audioStarts.has(e.responseId)){
+        audioStarts.add(e.responseId);log.push({type:'audio.first',at:now(),playAt:Math.max(now(),play.until),id:e.responseId});
+      }
+      const raw = e.codec ? decoder(e.packets, e.samples, recordGestures) : Buffer.from(e.audio, 'base64');
+      if(recordGestures)gestureAudio.push({at:Math.max(now(),play.until),pcm:raw});
+      onAudio(typeof raw==='number'?raw:raw.length);
+    }
+    if (e.op === 'audio.clear') { clear(); if(itinerary)log.push({type:e.op,at:now(),responseId:e.responseId}); }
+    if(itinerary&&['task.upsert','task.remove','document.present'].includes(e.op))
+      log.push({type:e.op,at:now(),id:e.id??e.document?.id,activity:e.activity,stage:e.stage,outcome:e.outcome,
+        // A made picture's address, for looking at what was made from synthetic material.
+        media:[...JSON.stringify(e.document??{}).matchAll(/https:\/\/[^\s"')\\]+\.(?:jpg|jpeg|png|webp|mp4)/giu)].map(m=>m[0]).slice(0,4)});
     if (e.op === 'uplink.lag') { behind = e.behind; log.push({at: now(), type: 'uplink.lag', behind: e.behind, lagMs: e.lagMs}); }
     if (e.op === 'conversation.row' && e.row.role === 'user' && e.row.complete) turn()?.userFinal.push({at: now(), text: e.row.text});
-    if (e.op === 'conversation.row' && e.row.role === 'assistant' && e.row.complete) turn() && (turn().answer = e.row.text.slice(0, 80));
+    if (e.op === 'conversation.row' && e.row.role === 'assistant' && e.row.complete) {
+      if (turn()) turn().answer = e.row.text.slice(0, 80);
+      if (cameraData) log.push({type:'answer',at:now(),text:e.row.text,id:e.row.id});
+    }
   }
 });
 const closed = new Promise(resolve => ws.on('close', (code) => { log.push({at: now(), type: 'closed', code}); resolve(); }));
+// The App's HTTP heartbeat, every 10 s. The service ends a call that has had no /api request for 45 s
+// (logged as heartbeat-timeout), whatever its socket is doing: without this, a run past 45 s is cut 45–60 s in.
+const heartbeat = setInterval(() => {
+  if (!reservation) return;
+  request('POST', '/voice/api/heartbeat', {...headers, origin, 'content-type': 'application/json'}, JSON.stringify({voiceSessionId: reservation.voiceSessionId}))
+    .then(response => { if (response.status !== 200) log.push({at: now(), type: 'heartbeat', status: response.status}); })
+    .catch(error => log.push({at: now(), type: 'heartbeat', error: error.message}));
+}, 10000);
 
 function createDecoder() {
   const mic = createMicDecoder();
   // A self-contained chunk: decode each packet, drop the primer and lookahead (636 samples).
-  return (packets, samples) => { let total = 0; for (const p of packets) total += mic.decode(p).length; void total; return samples * 2; };
+  return (packets, samples, record) => {
+    const pcm=packets.map(p=>mic.decode(p));
+    return record?Buffer.concat(pcm).subarray(1272,1272+samples*2):samples*2;
+  };
 }
 const turn = () => turns.at(-1);
 
@@ -131,10 +189,129 @@ const marks = setInterval(() => {
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (predicate, ms) => { const end = now() + ms; while (now() < end) { if (predicate()) return true; await wait(50); } return false; };
-await until(() => ready, 20000);
+await until(() => ready || log.some(e=>e.type==='dial.error'||e.type==='error'), 20000);
+async function cameraRun() {
+  const event = (type,value={})=>log.push({type,at:now(),...value});
+  const toggle = on => request('POST','/voice/api/page/proactive',{...headers,origin,'content-type':'application/json'},
+    JSON.stringify({voiceSessionId:reservation.voiceSessionId,on})).then(r=>r.status===200&&JSON.parse(r.body).on===on);
+  let proactive=false;
+  const voice = async name=>{const pcm=await readFile(`${dir}/${name}.pcm`).catch(error=>error.code==='ENOENT'?readFile(`${cameraDir}/${name}.pcm`):Promise.reject(error));
+    play.firstAfter=null;
+    turns.push({name,startedAt:now(),endedAt:null,userFinal:[],firstAudioAt:null});
+    speech=pcm;offset=0;};
+  const planner = cameraMode==='paced'?cameraPhoto.createPacedFramePlanner():cameraMode==='previous'?cameraPhoto.createFramePlanner():null, uploads=[];
+  let frameTask, running=true, scene='empty', phase=itinerary?'integration':cameraReadability?'P2':cameraDiagnostic?'P1':'P0', interval=1050;
+  let byteTotal=0, offeredFrames=0;
+  const camera = async ()=>{
+    if(!running||ws.readyState!==WebSocket.OPEN)return;
+    const name=phase==='P0'?'motion-'+String(Math.floor((now()-stressStart)/250)%32).padStart(2,'0'):scene;
+    const image=cameraData.frames[name];
+    const capture=Date.now(), at=now();
+    const kind=planner?.next(image.signature,{proactive})??'live';
+    if(kind==='skip'){frameTask=setTimeout(camera,planner.done({kind,proactive}));return;}
+    // A planner that sizes live frames to the uplink (camera-photo.mjs liveFrameSize): the fixture encoded at the largest
+    // edge and quality that fits, else the smallest of them, as encodeFrame picks on the phone (fixtures e<edge>-q<quality>).
+    const fitted=size=>{let smallest=null;for(const edge of size.edges)for(const quality of size.qualities){const file=image[`e${edge}-q${Math.round(quality*100)}`];if(!file)continue;if(file.length<=size.maxBytes)return file;if(!smallest||file.length<smallest.length)smallest=file;}return smallest;};
+    const file = cameraReadability&&kind==='detail'&&planner?.detailSize.edge===960&&image.mid ? image.mid : kind==='live'&&cameraMode==='paced'?image['live-'+planner.liveSize.maxBytes]:kind==='live'&&planner?.liveSize?.edges?fitted(planner.liveSize)??image.live:image[kind];
+    const body=markJpeg(file??image.live,kind,cameraMode==='paced'?{capturedAt:capture}:undefined);
+    offeredFrames++;byteTotal+=body.length;
+    const result=await new Promise(resolve=>{
+      const request=http.request(new URL('/voice/api/reference-image?call='+reservation.voiceSessionId,base),
+        {method:'POST',agent:cameraAgent,headers:{...headers,origin,'content-type':'image/jpeg','content-length':body.length}},res=>{
+          res.resume();res.on('end',()=>resolve(res.statusCode));});
+      request.setTimeout(20000,()=>request.destroy());request.on('error',()=>resolve(0));request.end(body);
+    });
+    const tookMs=now()-at;
+    uploads.push({at,capture,tookMs,name,bytes:body.length,kind,result,phase});
+    const args={kind,tookMs,accepted:result===200,bytes:body.length,proactive};
+    interval=planner?.done(args)??cameraPhoto.nextLiveFrameDelay(args);
+    if(running)frameTask=setTimeout(camera,interval);
+  };
+  const stressStart=now();
+  event('stress.start');
+  shaped.reset();
+  if(itinerary){
+    for(const step of itinerary.actions){
+      await until(()=>now()-stressStart>=step.atMs||ws.readyState!==WebSocket.OPEN,Math.max(1,step.atMs-(now()-stressStart)+100));
+      if(ws.readyState!==WebSocket.OPEN)break;
+      event('itinerary.step',step);
+      if(step.camera==='on')void camera();
+      if(step.proactive!==undefined){proactive=await toggle(step.proactive)?step.proactive:proactive;event('proactive',{on:proactive});}
+      if(step.scene){if(!cameraData.frames[step.scene])throw Error('Unknown synthetic scene');scene=step.scene;}
+      if(step.voice){if(speech)throw Error('Overlapping synthetic speech');await voice(step.voice);}
+    }
+    await until(()=>now()-stressStart>=itinerary.durationMs||ws.readyState!==WebSocket.OPEN,itinerary.durationMs);
+    running=false;clearTimeout(frameTask);
+    event('stress.end');
+    for(const [i,t] of turns.entries()){
+      const limit=turns[i+1]?.startedAt??Infinity;
+      t.firstAudioAt=log.find(e=>e.type==='audio.first'&&e.at>t.endedAt&&e.at<limit)?.at??null;
+    }
+    return {mode:cameraMode,uploads,offeredFrames,byteTotal,stressWire:shaped.metrics(),stressMic:{frames,opusPackets,shed},proactive:log.some(e=>e.type==='proactive'&&e.on),reservation:reservation.voiceSessionId};
+  }
+  void camera();
+  if(cameraReadability){
+    for(const card of cameraData.cards){
+      scene='empty';await wait(3500);
+      scene=card.name;event('card.shown',{card:card.name});
+      await wait(5500);
+      const after=now();
+      await voice('ask24');
+      await until(()=>speech===null,12000);
+      await until(()=>log.some(e=>e.type==='answer'&&e.at>after)&&play.until<now()-1200,16000);
+      const answers=log.filter(e=>e.type==='answer'&&e.at>after).map(e=>e.text);
+      event('card.result',{card:card.name,answers,code:card.code,phrase:card.phrase});
+    }
+    running=false;clearTimeout(frameTask);
+    return {mode:cameraMode,readability:true,uploads,offeredFrames,byteTotal,stressWire:shaped.metrics(),stressMic:{frames,opusPackets,shed},reservation:reservation.voiceSessionId};
+  }
+  await until(()=>uploads.some(frame=>frame.result===200),10000);
+  proactive=await toggle(true);
+  event('proactive',{on:proactive});
+  const deadline=stressStart+(cameraDiagnostic?0:180000);
+  for(let next=stressStart+4000; now()<deadline&&ws.readyState===WebSocket.OPEN;) {
+    if(now()>=next){await voice('camera-conversation');next+=16000;}
+    await wait(50);
+  }
+  event('stress.end');
+  const stressWire=shaped.metrics();
+  const stressMic={frames,opusPackets,shed};
+  phase='P1';
+  if(proactive&&ws.readyState===WebSocket.OPEN) {
+    const previous=turn();
+    const settled=await until(()=>speech===null&&play.until<now()-1400&&(!previous||previous.answer),24000);
+    event('stress.settled',{settled});
+    await voice('camera-rule');
+    const instruction=turn();
+    await until(()=>speech===null&&instruction.userFinal.length>0,18000);
+    const accepted=instruction.userFinal.length>0;
+    const acknowledged=accepted&&await until(()=>Boolean(instruction.answer)&&log.some(e=>e.type==='audio.first'&&e.at>instruction.endedAt)&&play.until<now()-700,15000);
+    event('rule.complete',{accepted,acknowledged});await wait(1000);
+    recordGestures=true;
+    for (const hand of [1,2,3,4,5]) {
+      scene='hand-'+hand;event('gesture',{hand});
+      await wait(gestureHold);
+    }
+    event('gesture.hold',{hand:5});await wait(4000);
+    scene='empty';await wait(2500);
+    {
+      const disabled=await toggle(false);
+      event('proactive.off',{disabled});
+      if(disabled)proactive=false;
+      for(const hand of [2,4,1]){
+        scene='hand-'+hand;event('gesture.off',{hand});await wait(gestureHold);
+      }
+      await wait(2000);
+    }
+    recordGestures=false;
+  }
+  running=false;clearTimeout(frameTask);
+  return {mode:cameraMode,diagnostic:cameraDiagnostic,gestureHold,proactive:log.some(e=>e.type==='proactive'&&e.on),uploads,offeredFrames,byteTotal,stressWire,stressMic,reservation:reservation.voiceSessionId};
+}
 // The greeting plays out before the first question.
-await until(() => play.firstAfter !== null, 10000); await until(() => play.until < now() - 800, 30000);
-for (let i = 0; i < rounds && ws.readyState === WebSocket.OPEN; i++) {
+if(ready){await until(() => play.firstAfter !== null, 10000); await until(() => play.until < now() - 800, 30000);}
+const camera = ready && cameraData ? await cameraRun() : null;
+for (let i = 0; ready && !cameraData && i < rounds && ws.readyState === WebSocket.OPEN; i++) {
   const q = questions[i % questions.length];
   turns.push({name: q.name, startedAt: now(), endedAt: null, userFinal: [], firstAudioAt: null});
   play.firstAfter = null; speech = q.pcm; offset = 0;
@@ -144,12 +321,27 @@ for (let i = 0; i < rounds && ws.readyState === WebSocket.OPEN; i++) {
   turn().firstAudioAt = play.firstAfter;
   await until(() => play.until < now() - 1200, 40000);
 }
-clearInterval(mic); clearInterval(marks);
+clearInterval(mic); clearInterval(marks); clearInterval(heartbeat);
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);
-const result = {model, media, declared: declare, nativeMedia, kbps, rounds,
+cameraAgent?.destroy();shaped?.close();
+const result = {model, buildCommit, media, declared: declare, nativeMedia, kbps, rounds, startedWall,...(cameraData?{camera}:{}),
   turns: turns.map(t => ({name: t.name, heard: t.userFinal.map(u => u.text).join(' / '), endToUserFinalMs: t.userFinal[0] ? t.userFinal[0].at - t.endedAt : null,
     endToFirstAudioMs: t.firstAudioAt && t.endedAt ? t.firstAudioAt - t.endedAt : null, answer: t.answer})),
   uplink: {sentBytes: link.sent, peakQueuedBytes: link.peak, frames, opusPackets, shedFrames: shed}, log};
-await writeFile(out, JSON.stringify(result, null, 2));
-console.log(JSON.stringify({model, media, kbps, firstAudio: result.turns.map(t => t.endToFirstAudioMs), heard: result.turns.map(t => t.heard), peakQueuedBytes: link.peak, shedFrames: shed}));
-process.exit(0);
+if(gestureAudio.length){
+  const start=log.find(e=>e.type==='gesture').at;
+  const length=Math.max(...gestureAudio.map(chunk=>Math.round(chunk.at-start)*48+chunk.pcm.length));
+  const wav=Buffer.alloc(44+length);
+  wav.write('RIFF');wav.writeUInt32LE(length+36,4);wav.write('WAVEfmt ',8);
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(24000,24);wav.writeUInt32LE(48000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
+  wav.write('data',36);wav.writeUInt32LE(length,40);
+  for(const chunk of gestureAudio)chunk.pcm.copy(wav,44+Math.round(chunk.at-start)*48);
+  camera.gestureClip=out.replace(/\.json$/u,'')+'-gestures.wav';
+  await writeFile(camera.gestureClip,wav,{mode:0o600});
+}
+await writeFile(out, JSON.stringify(result, null, 2),{mode:0o600});
+console.log(JSON.stringify({model, media, kbps, firstAudio: result.turns.map(t => t.endToFirstAudioMs), peakQueuedBytes: camera?.stressWire.maxQueuedBytes??link.peak,
+  shedFrames: shed,...(cameraData?{camera:camera&&{actualUploadCount:camera.uploads.length,proactive:camera.proactive,relayMaxMs:camera.stressWire.maxRelayQueueMs}}:{heard:result.turns.map(t=>t.heard)})}));
+process.exit(ready&&(!cameraData||cameraDiagnostic&&camera?.proactive||cameraReadability&&camera?.uploads?.some(frame=>frame.result===200)||
+  log.some(e=>e.type==='stress.end'&&e.at-log.find(e=>e.type==='stress.start').at>=180000))?0:1);

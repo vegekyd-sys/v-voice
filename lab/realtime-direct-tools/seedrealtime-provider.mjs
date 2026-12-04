@@ -46,6 +46,9 @@ const UNANSWERED_LINE = '刚才那句我没接上，你再说一遍？';
 const CONFIRM_MS = 1800; // inside HESITATION_MS: settled before the empty turn is closed
 const SEED_ECHO = Object.freeze({maxUnits:40,minShare:0.8});
 const VOICED_CANCEL_MS = 400;
+// With 主动说话 on, a caller turn with fewer voiced 20 ms frames than this since the caller's last turn is one the model
+// opened itself (a real utterance has dozens; the model's own turns come on a silent line).
+const OWN_TURN_MAX_VOICED = 5;
 // How long a lesson the model canceled waits for the floor judge before it is said on regardless.
 const FLOOR_WAIT_MS = 6000;
 const ECHO_MEMORY_MS = 20000;
@@ -55,8 +58,20 @@ const PCM24_BYTES_PER_MS = 48;
 // Opt-in protocol trace for a Candidate: event names, ids and sizes only, never text or audio.
 const TRACE = process.env.VOICE_SEED_REALTIME_TRACE === '1';
 // The model speaking up on its own (what it sees change, a pause): on in Volcengine's own web
-// demo (extension.extra.enable_proactive_speak), off here unless a Candidate opts in for comparison.
+// demo (extension.extra.enable_proactive_speak). Off unless the caller switches it on during a call
+// (setProactive) or a Candidate starts every call with it.
 const PROACTIVE = process.env.VOICE_SEED_REALTIME_PROACTIVE === '1';
+// Speaking up about a change takes a steady two frames a second (raw API 12/03, a rule said once and four
+// digit cards shown with nobody talking: at 2 fps 12/12 read in 2.3-4.4 s; at the phone's 1 fps 3/4,
+// 4.8 s). The phone sends at most one a second (its uplink is the call's), so with proactive speaking on
+// the newest frame is sent to the model again between the phone's frames: 12/12, 3.8 s. Not past this
+// age (the phone's slowest pace is one in 6 s), so a camera that stopped is not shown on.
+const LIVE_REPEAT_MS = 6500;
+const FRAME_GAP_MS = 500;
+// How long the caller's 主动说话 switch waits for the line to be free before it answers the page (it still
+// happens when the line is free).
+const SWITCH_WAIT_MS = 8000;
+const CALL_LOG_LINES = 16;
 const units = text => (String(text ?? '').match(/\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? []).length;
 // The part of a line from the start of the sentence that `chars` characters reach into.
 function fromSentence(text, chars) {
@@ -66,8 +81,12 @@ function fromSentence(text, chars) {
   while (start > 0 && !/[。！？!?；;\n]/u.test(all[start - 1])) start--;
   return all.slice(start).join('').trim();
 }
+let traceFrames = 0;
 function trace(direction, e) {
-  if (!TRACE || e.type === 'input_audio_buffer.append' || e.type === 'input_image_buffer.append' ||
+  if (!TRACE) return;
+  // Camera frames: one line every tenth (count and size only).
+  if (e.type === 'input_image_buffer.append' && ++traceFrames % 10 === 1) console.error('seedrealtime.trace ' + JSON.stringify({at:Date.now(), direction, type:e.type, n:traceFrames, bytes:e.image?.length}));
+  if (e.type === 'input_audio_buffer.append' || e.type === 'input_image_buffer.append' ||
       /\.delta$/u.test(e.type ?? '')) return;
   const ids = Object.fromEntries(Object.entries(e).filter(([k]) => /_id$/u.test(k) && k !== 'event_id'));
   const items = Array.isArray(e.items) ? e.items.map(i => ({role:i.role, name:i.name, call:Boolean(i.call_id), bytes:JSON.stringify(i).length})) : undefined;
@@ -96,6 +115,8 @@ export class SeedRealtimeBridge {
     this.ready = false;
     this.said = [];
     this.ignoredQuestions = new Set();
+    this.proactive = request.proactive ?? PROACTIVE;
+    this.callLog = [];
   }
   send(message) {
     if (this.socket?.readyState !== 1 || this.closed) return false;
@@ -202,14 +223,14 @@ export class SeedRealtimeBridge {
       const instructions = [this.request.instructions ?? '','日常聊天和简短看图问题，先说能确定的第一句话。需要查资料才能确定的事实等回执再答。',
         // (A line telling Seed to guess and ask when the caller trailed off also made it describe instead of
         // drawing a plain request, call of 12/02 00:54; Seed's own "你慢慢说，我听着" is left to it.)
-        '闲聊一次说一两句，口语、直接：不复述对方刚说的话，不堆形容词。'];
+        '闲聊一次说一两句，口语、直接：不复述对方刚说的话，不堆形容词。',...(this.carried ? [this.carried] : [])];
       const tools = this.request.tools ?? [];
       socket.once('open', () => this.send({
         type:'session.create',
         session:{...(this.dialogId ? {id:this.dialogId} : {}),model:SEED_REALTIME_MODEL,instructions:instructions.join('\n'),
           audio:{input:{format:{type:'pcm',rate:16000}},output:{format:{type:'pcm_s16le',rate:24000},voice:this.request.voice ?? SEED_REALTIME_VOICE}},
           tools:tools.map(({name,description,parameters}) => ({type:'function',name,description,parameters}))},
-        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:PROACTIVE}}
+        extension:{video:{frame_format:'JPEG',frame_rate:2},extra:{enable_proactive_speak:this.proactive}}
       }));
     });
   }
@@ -240,11 +261,13 @@ export class SeedRealtimeBridge {
     this.watchTurn(bytes);
     // A photo is one capture. Keep it in the video stream while the caller's
     // question is reaching the model, including the time needed to synthesize it.
+    const now = performance.now();
     if (this.still) {
-      const now = performance.now();
       if (now >= this.still.until) this.still = null;
       else if ((this.socket.bufferedAmount ?? 0) <= 256*1024 && now - this.lastImageAt >= 500) this.appendImage(this.still.jpeg,now);
-    }
+    } else if (this.proactive && this.liveFrame && now - this.liveFrame.at < LIVE_REPEAT_MS && now - this.lastImageAt >= FRAME_GAP_MS &&
+               (this.socket.bufferedAmount ?? 0) <= 256*1024) this.appendImage(this.liveFrame.jpeg,now);
+    if (this.wantProactive !== undefined) this.switchProactive(now);
     if (!this.typed) { this.microphone = source.subarray(frameBytes); return; }
     this.typed.pcm = source.subarray(frameBytes);
     if (!this.typed.pcm.length) {
@@ -260,7 +283,7 @@ export class SeedRealtimeBridge {
     let energy = 0;
     for (let i = 0; i + 1 < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
     const rms = Math.sqrt(energy / (frame.length / 2));
-    if (rms > VOICE_RMS && !this.typed) { this.voiceAt = now; if (this.turn) { this.turn.voiced = true; this.reportSpeech(this.turn); } }
+    if (rms > VOICE_RMS && !this.typed) { this.voiceAt = now; this.voicedFrames = (this.voicedFrames ?? 0) + 1; if (this.turn) { this.turn.voiced = true; this.reportSpeech(this.turn); } }
     if (TRACE) {
       // Microphone level as the model hears it: one line per 200 ms window, peak RMS.
       this.levelPeak = Math.max(this.levelPeak ?? 0, rms);
@@ -321,13 +344,23 @@ export class SeedRealtimeBridge {
     // Keep the newest selection for the next video tick even if the previous
     // picture has just been sent. Live video supplies its own next frame.
     this.still = still ? {jpeg,until:now+10000} : null;
-    if (this.socket.bufferedAmount > 256*1024 || now-this.lastImageAt < 500) return still;
+    this.liveFrame = still ? null : {jpeg,at:now};
+    // (With proactive speaking on, a live frame that comes just after a repeat is still the newest: it goes next.)
+    if (this.socket.bufferedAmount > 256*1024 || now-this.lastImageAt < 500) return still || this.proactive;
     return this.appendImage(jpeg,now);
   }
   appendImage(jpeg,now) {
     this.lastImageAt = now;
+    this.lastImage = jpeg;
     this.heldFrame = null;
     return this.send({type:'input_image_buffer.append',frame_id:randomUUID(),image:jpeg.toString('base64')});
+  }
+  // The camera still shows what was last sent (the page sends a thumbnail instead of the same picture again):
+  // the model is shown that picture again, as the live stream would have.
+  repeatImage() {
+    const now = performance.now();
+    if (!this.ready || !this.lastImage || this.socket.bufferedAmount > 256*1024 || now - this.lastImageAt < 500) return false;
+    return this.appendImage(this.lastImage,now);
   }
   rememberQuestion(id) {
     if (!id || this.pendingQuestions.has(id)) return;
@@ -450,8 +483,13 @@ export class SeedRealtimeBridge {
           // The model has finished making V's line and does not cancel it, but it is still playing: the
           // caller's own words stop it (call 21a8ac6e: a 46 s lesson had been made in 6 s).
           // (While a lesson plays, the floor judge decides: the caller may be talking to someone else.)
-          else if (!this.interruption && this.clientPlaying && this.spoken && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
-          r.onInputCaption?.(echo ? '' : text);
+          // (Not the words of the question V is answering: with 主动说话 on SeedRealtime starts its answer before the caller's
+          // words are final, and the rest of them cut V after a few words, every turn — App call of 12/05 00:23.)
+          else if (!this.interruption && this.clientPlaying && this.spoken && (e.question_id ?? inputItem) !== this.spoken.id && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
+          // (With 主动说话 on, no caller voice since their last turn means the model opened this turn itself; such a turn may
+          // never be finished, and its draft would stay up as the caller's words: "你 来" under the camera, 12/05.)
+          const ownDraft = this.proactive && (this.voicedFrames ?? 0) < OWN_TURN_MAX_VOICED;
+          r.onInputCaption?.(echo || ownDraft ? '' : text);
         }
         break;
       case 'conversation.item.input_audio_transcription.failed':
@@ -465,6 +503,8 @@ export class SeedRealtimeBridge {
         if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
           const question = e.question_id || e.item_id;
           const echo = Boolean(text.trim()) && this.echo(text);
+          // (The caller's voice since their last turn: what tells their turns from the ones the model opens itself.)
+          const voiced = this.voicedFrames ?? 0; this.voicedFrames = 0;
           if (this.turn && this.turn.item === inputItem && this.turn.reported) r.onInputSpeech?.(false,{recognized:Boolean(text.trim()) && !echo});
           if (echo) {
             // V's own voice heard back: not the caller's turn (the service keeps it as such), and the model's
@@ -474,12 +514,26 @@ export class SeedRealtimeBridge {
             r.onDiagnostic?.({stage:'playback-echo'});
             if (this.turn?.item === inputItem) this.turn.phantom = true;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
+          } else if (this.proactive && voiced < OWN_TURN_MAX_VOICED) {
+            // With 主动说话 on the model also opens caller turns itself, on a silent line ("好", "我", "你" on 12/04 with the
+            // microphone quiet): no voice from the caller since their last turn makes it the model's own, not the caller's.
+            // (Not the time since the voice: with 主动说话 on, a caller's final words came more than 1.5 s after they spoke.)
+            // Its answer is what V says on its own, except while one of V's tool calls is still out: then it speaks for a
+            // result not in yet (12/04: "合影做好了" 10 s before the picture was), and is stopped or never played.
+            if ([...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item))) {
+              if (question && this.responseActive && this.audioResponseId === question) this.interruptPlayback('own-turn-while-tool');
+              else if (question) { this.ignoredQuestions.add(question); if (this.ignoredQuestions.size > 64) this.ignoredQuestions.delete(this.ignoredQuestions.values().next().value); }
+            }
+            // (Its draft caption goes too: it is not the caller's, and no final words of theirs will replace it.)
+            r.onInputCaption?.(''); this.captionItem = undefined;
+            r.onTranscript?.('user',text,true,undefined,{turnId:question,own:true});
           } else {
             if (text.trim()) {
               if (this.interruption) this.confirmInterruption();
               else if (this.phantom && question && this.phantom.items.has(question)) this.confirmLate();
             }
             r.onTranscript?.('user',text,true,undefined,{turnId:question});
+            this.logTurn('来电者',text);
           }
         }
         if (e.type.endsWith('.failed') && this.turn && this.turn.item === inputItem && this.turn.reported) r.onInputSpeech?.(false,{recognized:false});
@@ -496,10 +550,14 @@ export class SeedRealtimeBridge {
           this.spoken.text = e.type.endsWith('.done') ? text : this.spoken.text + text;
           this.remember(this.spoken.text,this.spoken.id);
         }
+        if (this.responseActive && typeof text === 'string' && e.type.endsWith('.done')) this.logTurn('V',text);
         if (this.responseActive && typeof text === 'string') {
           const chunk = [text,e.type.endsWith('.done'),undefined,meta];
           this.afterQuestion(e.question_id,()=>r.onTranscript?.('assistant',...chunk));
         }
+        break;
+      case 'response.output_audio.done':
+        if (this.responseActive) this.audioDone = this.audioResponseId;
         break;
       case 'response.output_audio.delta':
         if (typeof (e.audio ?? e.delta) === 'string') this.spoke = true;
@@ -508,6 +566,7 @@ export class SeedRealtimeBridge {
             const {text,source} = this.speechCaption;
             this.speechCaption = null;
             r.onTranscript?.('assistant',text,true,source,meta);
+            this.logTurn('V',text);
           }
           const pcm = Buffer.from(e.audio ?? e.delta,'base64');
           if (this.hostResponse) { this.hostResponse.firstAudioAt ??= performance.now(); this.hostResponse.bytes += pcm.length; }
@@ -581,7 +640,8 @@ export class SeedRealtimeBridge {
     else this.speakProgress(spoken,{caption:true,again:Array.from(spoken).length <= HOST_RETRY_CHARS});
   }
   speakProgress(text,{caption=false,source='V-backend-summary',again=false}={}) {
-    if (!text || !this.ready) return;
+    // (A line that comes while the session is opened again for the proactive switch waits for it.)
+    if (!text || !this.ready && !this.reopening) return;
     // Only the newest progress line is worth saying; results and scripts all are.
     if (source === 'task-progress') this.hostQueue = this.hostQueue.filter(line => line.source !== 'task-progress');
     this.hostQueue.push({text,caption,source,again});
@@ -748,6 +808,74 @@ export class SeedRealtimeBridge {
     this.clientPlaying = speaking === true;
     if (!this.clientPlaying) this.flushContext();
   }
+  /**
+   * The caller's switch for the model speaking up on its own about what it sees. The service takes it only
+   * when a session is created (session.update leaves it as it was, raw API 12/03), so the session is opened
+   * again, once nobody is speaking and no tool is waiting for its result:
+   * - on: a new dialog. Opened again on the same dialog, the model often never spoke up at all (raw API,
+   *   5 of 18 sessions; through the service 0 of 5), while a dialog created with it on always did (17/17).
+   *   What was said so far in this call goes with it as text; a rule given that way is not acted on (0/3),
+   *   so the caller says what to watch for once it is on (the camera says so).
+   * - off: the same dialog, which keeps what was said.
+   * Resolves to the setting the call has (or will have, if the line is not free within SWITCH_WAIT_MS).
+   */
+  setProactive(on) {
+    if (this.closed) return Promise.resolve(false);
+    this.wantProactive = on === true;
+    const done = new Promise(resolve => {
+      this.switchWaiters ??= [];
+      this.switchWaiters.push(resolve);
+      setTimeout(() => resolve(this.wantProactive ?? this.proactive), SWITCH_WAIT_MS).unref?.();
+    });
+    this.switchProactive(performance.now());
+    return done;
+  }
+  switchSettled() {
+    const waiters = this.switchWaiters ?? [];
+    this.switchWaiters = [];
+    for (const resolve of waiters) resolve(this.wantProactive ?? this.proactive);
+  }
+  switchProactive(now) {
+    if (this.wantProactive === this.proactive) { this.wantProactive = undefined; if (!this.reopening) this.switchSettled(); return; }
+    // (A line V says for the service ends with its audio: no response.done follows it.)
+    const speaking = this.responseActive && this.audioDone !== this.audioResponseId;
+    if (!this.ready || this.closed || speaking || this.receivingSpeech || this.typed || this.clientPlaying || this.interruption ||
+        this.floorHold || this.turn || this.hostQueue.length || this.hostSent && now - this.hostSent.at < 3000 ||
+        now - (this.voiceAt ?? -Infinity) < HOST_QUIET_MS || [...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item))) return;
+    this.proactive = this.wantProactive;
+    this.wantProactive = undefined;
+    if (this.proactive) {
+      this.dialogId = null;
+      this.carried = this.callLog.length ? '这通电话前面说过的话（打开主动说话之前，按顺序）：\n' + this.callLog.map(({who,text}) => who + '：' + text).join('\n') : '';
+    }
+    const old = this.socket;
+    this.ready = false;
+    this.reopening = true;
+    this.responseActive = false;
+    clearTimeout(this.clock);
+    // Out of this bridge's hands before it closes: its close is not a lost link.
+    this.socket = null;
+    this.microphone = Buffer.alloc(0);
+    this.unanswered = null;
+    old?.close();
+    this.request.onDiagnostic?.({stage:'proactive-switch',on:this.proactive});
+    void this.connect().then(() => {
+      this.reopening = false;
+      if (!this.closed) this.request.onDiagnostic?.({stage:'proactive-switched',on:this.proactive});
+      this.switchSettled();
+    }).catch(error => {
+      this.reopening = false;
+      this.switchSettled();
+      if (!this.closed) this.request.onError?.(error);
+    });
+  }
+  // What was said in this call, kept short, for a new dialog (setProactive).
+  logTurn(who, text) {
+    const line = String(text ?? '').trim();
+    if (!line) return;
+    this.callLog.push({who,text:Array.from(line).slice(0,200).join('')});
+    if (this.callLog.length > CALL_LOG_LINES) this.callLog.shift();
+  }
   /** A live frame the service held back while the caller's audio was late: shown when they start to speak. */
   holdFrame(jpeg) { this.heldFrame = {jpeg,at:performance.now()}; }
   releaseHeldFrame() {
@@ -815,7 +943,7 @@ export class SeedRealtimeBridge {
     clearTimeout(this.floorHold?.timer);
     this.floorHold = null;
     this.phantom = null;
-    this.heldFrame = null;
+    this.heldFrame = null; this.lastImage = null;
     this.pendingContext = null;
     this.questionPhoto = null;
     this.typed?.finish(false);
