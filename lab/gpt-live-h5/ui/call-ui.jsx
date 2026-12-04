@@ -662,13 +662,14 @@ function CallPage({view, actions, options}) {
   const cameraResult = newWork ? {id:newWork.id, kind:newWork.kind, state:newWork.state, url:newWork.url,
     poster:newWork.kind === 'image' ? newWork.url && previewImageUrl(newWork.url, 240) : state.boardAssets.assets.get(newWork.from)?.url && previewImageUrl(state.boardAssets.assets.get(newWork.from).url, 240),
     open:() => { options.boardWorks?.pick?.(newWork.id); setBoardHidden(null); showCamera(false); },
-    onShown:() => setResultShown(newWork.id)} : null;
-  // Shown once both are there: the picture on the card and its result row (either may come first).
-  const [resultShown, setResultShown] = useState(null), acked = useRef(new Set());
+  } : null;
+  // Shown once the card for the finished work is up and its result row has come (either may come first), as a row in
+  // the conversation counts as shown once it is rendered (the service waits 2.5 s; the picture may load later).
+  const acked = useRef(new Set());
   useEffect(() => {
-    if (!workDocument || resultShown !== newWork?.id || acked.current.has(workDocument)) return;
+    if (!workDocument || newWork?.state !== 'ready' || acked.current.has(workDocument)) return;
     acked.current.add(workDocument); options.onDocumentShown?.(workDocument);
-  }, [workDocument, resultShown, newWork?.id]);
+  }, [workDocument, newWork?.id, newWork?.state]);
   const owner = inCall && state.directVision && state.models.some(m => m.id === state.model && m.directVision) ? actions.cameraOwner?.() : null;
   const viewPhoto = useCallback((query,src) => {
     if (!owner || cameraOpen || state.cameraForeground === false) return;
