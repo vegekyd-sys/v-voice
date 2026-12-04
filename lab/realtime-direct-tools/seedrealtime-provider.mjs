@@ -521,6 +521,8 @@ export class SeedRealtimeBridge {
               if (question && this.responseActive && this.audioResponseId === question) this.interruptPlayback('own-turn-while-tool');
               else if (question) { this.ignoredQuestions.add(question); if (this.ignoredQuestions.size > 64) this.ignoredQuestions.delete(this.ignoredQuestions.values().next().value); }
             }
+            // (Its draft caption goes too: it is not the caller's, and no final words of theirs will replace it.)
+            r.onInputCaption?.(''); this.captionItem = undefined;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,own:true});
           } else {
             if (text.trim()) {

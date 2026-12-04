@@ -3690,12 +3690,16 @@ test('with 主动说话 on, a turn on a silent line is the model\'s own, and ano
   assert(await until(()=>delivered('c1')));
   assert.equal(commands.length,1);
   assert.equal(await f.service.setProactive(id,true),true);
-  // On a line where nobody has spoken, the model opens a turn of its own (no transcription.started, as upstream sends it)
-  // and asks for another picture.
+  // On a line where nobody has spoken, the model opens a turn of its own (no transcription.started, as upstream sends it;
+  // a draft of its words first) and asks for another picture.
+  event({type:'conversation.item.input_audio_transcription.delta',item_id:'u2',question_id:'u2',delta:'好'});
   turn('u2','好','c2');
   assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2')));
   assert(f.audit.some(e=>e.type==='transcript'&&e.own===true&&e.text==='好'),'kept as the model\'s own turn');
-  assert(!f.client.sent.some(e=>JSON.stringify(e).includes('"好"')),'not shown as the caller\'s words');
+  const captions=f.client.sent.filter(e=>e.type==='input.caption');
+  assert(captions.some(e=>e.text==='好'),'its draft was shown');
+  assert.equal(captions.at(-1).text,'','no caption of the model\'s own turn is left up');
+  assert(!f.client.sent.some(e=>e.type!=='input.caption'&&JSON.stringify(e).includes('"好"')),'not shown as the caller\'s words');
   assert.equal(commands.length,1,'nothing made or paid for');
   // The caller speaks (their voice reaches the model) and asks again: made.
   event({type:'conversation.item.input_audio_transcription.started',item_id:'u3'});
