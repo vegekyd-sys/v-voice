@@ -3707,3 +3707,23 @@ test('with 主动说话 on, a turn on a silent line is the model\'s own, and ano
   assert(await until(()=>delivered('c3')));
   assert.equal(commands.length,2);
 });
+
+test('with 主动说话 on, the answer to a turn the model opened itself is stopped while a picture is still being made',async t=>{
+  let finish;const made=new Promise(resolve=>{finish=resolve;});
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
+    mediaCli:{forCall:async()=>({execute:async()=>{await made;return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>{finish();f.service.dispose();});
+  const id=f.reservation.voiceSessionId;
+  assert.equal(await f.service.setProactive(id,true),true);
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',question_id:'u1',transcript:'做一张纸船的图'});
+  event({type:'response.function_call_arguments.done',question_id:'u1',items:[{call_id:'c1',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一只纸船'})}]});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.callId==='c1')));
+  // The model opens a turn of its own on the silent line and starts answering it before its words are final.
+  event({type:'response.created',question_id:'own1'});
+  event({type:'response.output_audio.delta',question_id:'own1',response_id:'own1',delta:Buffer.alloc(960).toString('base64')});
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'own1',question_id:'own1',transcript:'好'});
+  assert(await until(()=>f.client.sent.some(e=>JSON.stringify(e).includes('audio.clear'))),'its answer is cleared from the phone');
+  assert(up().sent.some(e=>e.type==='response.cancel'));
+  assert(f.audit.some(e=>e.type==='transcript'&&e.own===true));
+});
