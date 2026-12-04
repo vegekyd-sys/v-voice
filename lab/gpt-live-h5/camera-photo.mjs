@@ -55,6 +55,20 @@ const DETAIL_MID = {edge: 960, qualities: [0.8, 0.65], maxBytes: 180 * 1024};
 // "Still on, nothing changed": a thumbnail, a couple of KB.
 const SAME = {edge: 96, qualities: [0.5], maxBytes: 16 * 1024};
 export const FRAME_SIZES = Object.freeze({live: LIVE, detail: DETAIL, detailMid: DETAIL_MID, same: SAME});
+// Live frames sized to what the uplink carries (12/04). A live frame shares the phone's uplink with the call's audio
+// and the audio waits behind it: at 96 kbit/s a 43 KB frame held the caller's words back 3.5 s, the App shed them and
+// the model heard half-sentences (Candidate, App wire). Frames cut to 2.4 KB (about 100 px) let the audio through but
+// left V unable to see who was in front of the lens (Tianyi's calls of 12/04). So a live frame is as large as the uplink
+// drains in about 0.6 s, from the upload times the camera itself sees, between 320 px and 640 px; never smaller.
+export const LIVE_FRAME_MIN_EDGE = 320;
+const LIVE_EDGES = Object.freeze([640, 512, 448, 384, LIVE_FRAME_MIN_EDGE]);
+const LIVE_DRAIN_MS = 600, LIVE_START_KBPS = 96;
+/** The live frame's size for an uplink of `kbps` (unknown: a narrow one, until uploads show otherwise). */
+export function liveFrameSize(kbps) {
+  const rate = Number.isFinite(kbps) && kbps > 0 ? kbps : LIVE_START_KBPS;
+  return {edge: LIVE_EDGES[0], edges: LIVE_EDGES, qualities: [0.55, 0.45, 0.35], fit: true,
+    maxBytes: Math.round(Math.min(LIVE.maxBytes, Math.max(4 * 1024, rate * LIVE_DRAIN_MS / 8)))};
+}
 
 /** The camera's current picture, decoded once for whatever is taken from it. `close` when done. */
 export async function cameraPicture(source) {
@@ -73,15 +87,21 @@ export async function encodeFrame(picture, kind = 'live', {aspect = 0, size = FR
   // The App's own frame already is the whole picture, small enough and encoded once on the phone: sent as it is
   // (another encode only loses detail).
   if (kind === 'detail' && blob?.type === 'image/jpeg' && sw === width && sh === height && Math.max(width, height) <= size.edge && blob.size <= size.maxBytes) return blob;
-  const scale = Math.min(1, size.edge / Math.max(sw, sh));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(sw * scale));
-  canvas.height = Math.max(1, Math.round(sh * scale));
-  canvas.getContext('2d').drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  for (const quality of size.qualities) {
-    const out = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-    if (out && out.size <= size.maxBytes) return out;
+  // (`edges` with `fit`: the largest that fits, else the smallest of them, never something smaller: liveFrameSize.)
+  let smallest = null;
+  for (const edge of size.edges ?? [size.edge]) {
+    const scale = Math.min(1, edge / Math.max(sw, sh));
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    canvas.getContext('2d').drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    for (const quality of size.qualities) {
+      const out = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (out && out.size <= size.maxBytes) return out;
+      if (out && (!smallest || out.size < smallest.size)) smallest = out;
+    }
   }
+  if (size.fit && smallest) return smallest;
   throw Error('画面太大');
 }
 
@@ -139,9 +159,11 @@ export const FRAME_PACE = Object.freeze({
  * an upload says how long to wait before looking again.
  */
 export function createFramePlanner({now = () => performance.now(), pace = FRAME_PACE} = {}) {
-  let last = null, steadySince = 0, scene = null, lastSentAt = -Infinity, lastDetailAt = -Infinity, kbps = 0;
+  let last = null, steadySince = 0, scene = null, lastSentAt = -Infinity, lastDetailAt = -Infinity, kbps = 0, link = 0;
   const quick = () => kbps >= pace.midKbps;
   return {
+    /** The size of the next live frame (liveFrameSize), for what the uplink has carried lately, taken or not. */
+    get liveSize() { return liveFrameSize(link); },
     /** The size of the next sharp frame (FRAME_SIZES), for what the uplink just carried. */
     get detailSize() { return kbps >= pace.fullKbps ? DETAIL : DETAIL_MID; },
     next(signature) {
@@ -157,6 +179,8 @@ export function createFramePlanner({now = () => performance.now(), pace = FRAME_
       const at = now();
       if (kind === 'skip') return pace.lookMs;
       lastSentAt = at;
+      // A frame the service did not take went up all the same: its time says what the link carries.
+      if (bytes >= 1024 && tookMs > 0) { const sample = bytes * 8 / tookMs; link = link ? (link + sample) / 2 : sample; }
       if (kind === 'live') { kbps = accepted && bytes > 0 ? bytes * 8 / Math.max(1, tookMs) : 0; return nextLiveFrameDelay({tookMs, accepted}); }
       if (kind === 'detail') {
         lastDetailAt = at;

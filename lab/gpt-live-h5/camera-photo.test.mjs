@@ -93,3 +93,46 @@ test('the sharp frame is as large as the uplink just showed it can carry in abou
   assert.equal(sizeAfter(700)[0], 'live', '40 KB in 0.7 s (470 kbit/s): none');
   assert.equal(sizeAfter(100, 2 * 1024)[0], 'live', 'a tiny frame that went up fast says little: none');
 });
+
+// 12/04: 43 KB live frames held the App's audio back 3.5 s at 96 kbit/s; 2.4 KB ones (about 100 px) left V blind.
+test('a live frame is as large as the uplink drains in about 0.6 s, never under 320 px', async () => {
+  const {liveFrameSize, createFramePlanner, LIVE_FRAME_MIN_EDGE, FRAME_SIZES} = await import('./camera-photo.mjs');
+  // Not yet measured: a narrow link is assumed.
+  assert.equal(liveFrameSize(0).maxBytes, 7200);
+  assert.equal(liveFrameSize(64).maxBytes, 4800);
+  assert.equal(liveFrameSize(2000).maxBytes, FRAME_SIZES.live.maxBytes, 'a fast link gets the full live frame');
+  assert.equal(liveFrameSize(10).maxBytes, 4096, 'a floor, however slow');
+  assert.equal(liveFrameSize(96).edges.at(-1), LIVE_FRAME_MIN_EDGE);
+  assert.equal(liveFrameSize(96).fit, true);
+  let clock = 0;
+  const plan = createFramePlanner({now: () => clock});
+  assert.equal(plan.liveSize.maxBytes, 7200);
+  // A 9 KB frame took 1.2 s (60 kbit/s), and the service did not take it: what the link carries counts all the same.
+  plan.next(new Uint8Array(256));
+  plan.done({kind: 'live', tookMs: 1200, accepted: false, bytes: 9000});
+  assert.equal(plan.liveSize.maxBytes, 4500);
+  // Then a fast link: it grows toward the full frame.
+  for (let i = 0; i < 6; i++) { clock += 1000; plan.next(new Uint8Array(256)); plan.done({kind: 'live', tookMs: 120, accepted: true, bytes: 30000}); }
+  assert(plan.liveSize.maxBytes > 60000);
+});
+
+test('encodeFrame with fit takes the largest size that fits, else the smallest it tried', async () => {
+  const {encodeFrame} = await import('./camera-photo.mjs');
+  const sizes = [];
+  const previous = globalThis.document;
+  globalThis.document = {createElement: () => {
+    const canvas = {width: 0, height: 0, getContext: () => ({drawImage() {}}),
+      // Bytes grow with the area and the quality, as a JPEG's do.
+      toBlob: (resolve, type, quality) => { const size = Math.round(canvas.width * canvas.height * quality / 10); sizes.push([canvas.width, quality, size]); resolve({size, type}); }};
+    return canvas;
+  }};
+  try {
+    const picture = {image: {}, width: 480, height: 640};
+    const size = {edges: [640, 320], qualities: [0.5], maxBytes: 7000, fit: true};
+    assert.equal((await encodeFrame(picture, 'live', {size})).size, 3840);
+    assert.deepEqual(sizes.map(([w]) => w), [480, 240]);
+    sizes.length = 0;
+    assert.equal((await encodeFrame(picture, 'live', {size: {...size, maxBytes: 1000}})).size, 3840, 'best effort, not smaller than the last edge');
+    await assert.rejects(encodeFrame(picture, 'live', {size: {...size, maxBytes: 1000, fit: false}}), /画面太大/u);
+  } finally { globalThis.document = previous; }
+});

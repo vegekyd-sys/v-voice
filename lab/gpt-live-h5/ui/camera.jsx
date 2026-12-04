@@ -216,7 +216,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         try {
           const aspect = shape();
           kind = planner.next(pictureSignature(picture,{aspect}));
-          if (kind !== 'skip') jpeg = await encodeFrame(picture,kind,{aspect,...(kind === 'detail' ? {size:planner.detailSize} : {})});
+          if (kind !== 'skip') jpeg = await encodeFrame(picture,kind,{aspect,...(kind === 'detail' ? {size:planner.detailSize} : kind === 'live' ? {size:planner.liveSize} : {})});
         } finally { picture.close(); }
         if (stopped) return;
         if (kind === 'skip') { timer = setTimeout(send,planner.done({kind})); return; }
