@@ -48,7 +48,8 @@ import {createPlaybackText,playbackEchoLike} from './playback-echo.mjs';
 import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
 import {createPacedDownlink} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
+import {withVisualSubjects} from './visual-subjects.mjs';
+import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,isLiveFrameName,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
 
 // The one line between what the voice model does itself and what goes to V's backend, for every kind
 // of request (docs/research/voice-routing/handbook.md). It was a rule per kind of task, each added
@@ -138,7 +139,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -1034,6 +1035,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(visual&&Array.isArray(listed)&&shelfFor(s)){
           const id=assets.pointed?.(s.id,s.latestUserTurn?.text);
           if(id&&!listed.includes(id)&&(!listed.length||id!=='v'&&listed.every(name=>name==='v'))){visual={...visual,images:[id]};audit({type:'call.provider-status',voiceSessionId:s.id,stage:'reference-filled',tool:CREATE_VISUAL_TOOL.name});}
+        }
+        // Who has to be in it (V itself, what the camera shows) is also weighed from the caller's words by a decision
+        // model, for a model whose traits say so (visual-subjects.mjs): the voice model leaves `v` or `camera` out of a
+        // group photo (12/04: production twice in one call, Candidate both). Only `camera` and `v` are ever added, and
+        // only to a call that names nothing else on the screen; no answer in time adds nothing.
+        if(visual&&Array.isArray(visualImages(visual.images))&&visualSubjects&&traitsOf(s).visualSubjects==='judged'&&s.visualTool){
+          const named=visualImages(visual.images).map(String),cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
+          const isSelf=name=>String(name).trim().replace(/^@/u,'').toLowerCase()==='v',kindOf=name=>isLiveFrameName(name)?'camera':isSelf(name)?'v':'other';
+          if(!named.some(name=>kindOf(name)==='other')&&(!named.some(isSelf)||cameraOn&&!named.some(isLiveFrameName))){
+            const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt:visual.prompt,kind:visual.kind,cameraOn}).catch(()=>null);
+            const {images,added}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,isCamera:isLiveFrameName,isSelf});
+            audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??null,withCamera:verdict?.probabilities?.withCamera??null,ms:verdict?.ms??null,added,images:images.map(kindOf)});
+            if(added.length)visual={...visual,images};
+          }
         }
         try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=error.message;

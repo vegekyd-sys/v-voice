@@ -103,7 +103,8 @@ const OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions';
 
 /**
  * OpenAI's Decisions API called directly with our own key (~0.3 s, against ~0.65 s through
- * OpenRouter). Same state and predicate as the OpenRouter route; the answer is reshaped to the
+ * OpenRouter). Same state and predicate as the OpenRouter route (a question may bring its own `predicate`,
+ * visual-subjects.mjs); the answer is reshaped to the
  * `{answers: {addressedNow: {type: 'noul', noul}}}` that createDecisionJudge reads.
  */
 export function createOpenAIDecisionEvaluator({apiKey, model = 'gpt-6-luna', fetchImpl = fetch} = {}) {
@@ -115,7 +116,7 @@ export function createOpenAIDecisionEvaluator({apiKey, model = 'gpt-6-luna', fet
       // on the 39 replay cases this separates requests (min 0.91) from side talk better than putting
       // the whole guidance in the predicate (min 0.69, and "你说一句英语" fell to 0.38).
       body: JSON.stringify({model, input: [{role: 'developer', content: [{type: 'input_text', text: question.instructions}]}, {role: 'user', content: [{type: 'input_text', text: JSON.stringify(state)}]}],
-        questions: [{type: 'predicate', name, instructions: FLOOR_DECISION_PREDICATE}]})});
+        questions: [{type: 'predicate', name, instructions: question.predicate ?? FLOOR_DECISION_PREDICATE}]})});
     // Do not expose response bodies: they may echo what was said in the room.
     if (!response.ok) throw Error(`decisions HTTP ${response.status}`);
     const answer = (await response.json())?.answers?.find(item => item?.name === name && item.type === 'predicate');

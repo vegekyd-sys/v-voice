@@ -3625,3 +3625,41 @@ test('SeedRealtime with 主动说话 on shows the model the newest camera frame 
   // (Within half a second of each other, the newer of the two is the one shown.)
   assert.deepEqual(shown.slice(-2),[one,one].map(image=>image.toString('base64')));
 });
+
+// 12/04: a group photo asked for on the camera came out without V (production, SeedRealtime, twice in one call) or
+// from words alone (Candidate). Who must be in it is weighed from the caller's words; only `camera` and `v` are added.
+test('a model whose traits ask for it gets V and the camera put into a picture the caller wants them in',async t=>{
+  const {modelTraits}=await import('./capabilities.mjs');
+  for(const model of ['seedrealtime','grok']){
+    const commands=[],lent=[],judged=[];
+    const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',grok:'fixture-key'},ownerMedia:true,lendFrame:fakeFrameLender(lent),
+      assets:{available:false,share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null},
+      traitsFor:name=>({...modelTraits(name),directVision:true}),
+      visualSubjects:async input=>{judged.push(input);return {withV:true,withCamera:true,probabilities:{withV:0.9,withCamera:0.8},ms:5};},
+      mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+    t.after(()=>f.service.dispose());
+    const id=f.reservation.voiceSessionId,delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+    const call=(callId,args)=>model==='seedrealtime'
+      ?f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify(args)}]})
+      :f.call('create_visual',args,callId);
+    f.service.sendImage(id,Buffer.from([255,216,255,1,2,3,255,217]),{still:true});
+    call('together',{kind:'image',prompt:'两个人站在一起',images:['camera']});
+    assert(await until(()=>delivered('together')),model);
+    if(model==='seedrealtime'){
+      assert.equal(judged.length,1);assert.equal(judged[0].cameraOn,true);
+      assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+      const status=f.audit.find(e=>e.stage==='visual-subjects');
+      assert.deepEqual(status.added,['v']);assert.deepEqual(status.images,['camera','v']);
+      // A picture on the screen named by the model is left as it is, and is not even asked about.
+      call('again',{kind:'image',prompt:'再改一下',images:['camera','v']});
+      assert(await until(()=>delivered('again')));
+      assert.equal(judged.length,1,'both already named: nothing to ask');
+    }else{
+      // A model without the trait (the stable ones have none): exactly what it named, and no judge is asked.
+      assert.equal(judged.length,0);
+      assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' '/u);
+      assert.doesNotMatch(commands[0],/v-avatar/u);
+    }
+    await f.service.close(id);
+  }
+});
