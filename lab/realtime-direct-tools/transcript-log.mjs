@@ -197,6 +197,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(event.own===true?{own:true}:{}),
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
+    // A tool call's own arguments, written only when the service was started to audit them (synthetic comparisons).
+    if(event.type==='tool.arguments'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name)&&typeof event.args==='string')return enqueue({...owner,type:event.type,name:event.name,args:event.args.slice(0,600),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // A creation the model asked for with no new words from the caller (主动说话): refused before it was submitted.
     if(event.type==='tool.refused'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name))return enqueue({...owner,type:event.type,name:event.name,reason:event.reason==='no-new-request'?'no-new-request':'other',...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.

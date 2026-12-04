@@ -3743,3 +3743,15 @@ test('with 主动说话 on, the caller\'s words that come late after they spoke 
   assert(await until(()=>f.audit.some(e=>e.type==='transcript'&&e.role==='user'&&e.text==='来，我们一起合个影吧')));
   assert(!f.audit.some(e=>e.type==='transcript'&&e.own===true),'the caller\'s, not the model\'s own');
 });
+
+test('a tool call\'s own arguments are audited only when the service is started to', async t => {
+  for (const on of [false, true]) {
+    const f = await fixture(undefined, 'grok', {auditToolArguments: on});
+    t.after(() => f.service.dispose());
+    f.call('current_time', {timezone: 'Asia/Shanghai'}, 'time-' + on);
+    await delay(20);
+    const rows = f.audit.filter(e => e.type === 'tool.arguments');
+    if (on) assert.deepEqual(rows.map(e => [e.name, e.args]), [['current_time', '{"timezone":"Asia/Shanghai"}']]);
+    else assert.equal(rows.length, 0);
+  }
+});

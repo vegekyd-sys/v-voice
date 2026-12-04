@@ -1673,7 +1673,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const decisionsKey=process.env.VOICE_GPT_LIVE_DECISIONS_API_KEY||process.env.OPENAI_API_KEY;
     const visualSubjects=process.env.VOICE_VISUAL_SUBJECTS==='0'||!decisionsKey?null:createVisualSubjectsJudge({timeoutMs:1200,evaluate:createOpenAIDecisionEvaluator({apiKey:decisionsKey,model:process.env.VOICE_FLOOR_JUDGE_MODEL||process.env.VOICE_GPT_LIVE_DECISIONS_MODEL||'gpt-6-luna'})});
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
-    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,visualSubjects,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,
+    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,visualSubjects,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
