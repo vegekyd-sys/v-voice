@@ -227,3 +227,14 @@ test('Gemini redial passes a server-held handle only for the same voice',async (
   assert.deepEqual(anotherVoice.ws.sent[0].setup.sessionResumption,{});
   anotherVoice.bridge.close();
 });
+
+// Live API, Thinking: LOW/MEDIUM/HIGH reason in the background and take NON_BLOCKING functions only.
+test('Gemini background reasoning declares NON_BLOCKING functions; an unknown level is the fast default',async () => {
+  const tools = [{name:'current_time',description:'查时间'}];
+  for (const [level, expected, behavior] of [['low','LOW','NON_BLOCKING'],['HIGH','HIGH','NON_BLOCKING'],['xhigh','MINIMAL','BLOCKING'],[undefined,'MINIMAL','BLOCKING']]) {
+    const {ws} = await fixture({instructions:'合成通话',tools},{thinkingLevel:level});
+    const {setup} = ws.sent[0];
+    assert.equal(setup.generationConfig.thinkingConfig.thinkingLevel,expected,String(level));
+    assert.equal(setup.tools[0].functionDeclarations[0].behavior,behavior,String(level));
+  }
+});

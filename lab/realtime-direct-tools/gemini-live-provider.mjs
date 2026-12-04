@@ -3,6 +3,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 
 export const GEMINI_LIVE_MODEL = 'gemini-4-live';
+// How much the model reasons before it answers: MINIMAL (the fast default) or LOW, MEDIUM, HIGH (background reasoning).
+export const GEMINI_THINKING_LEVELS = Object.freeze(['MINIMAL','LOW','MEDIUM','HIGH']);
+export const geminiThinkingLevel = level => GEMINI_THINKING_LEVELS.includes(String(level ?? '').toUpperCase()) ? String(level).toUpperCase() : 'MINIMAL';
 export const GEMINI_LIVE_VOICE = 'Aoede';
 export const GEMINI_LIVE_VOICES = Object.freeze([
   {id:'Aoede',label:'Aoede · 轻快亲切（推荐）'},
@@ -58,8 +61,8 @@ export function geminiLiveVoice(voice = GEMINI_LIVE_VOICE) {
 }
 
 export class GeminiLiveBridge {
-  constructor(request, {createWebSocket, apiKey, voice, resume, connectTimeoutMs = 12000, now = Date.now}) {
-    Object.assign(this, {request,createWebSocket,apiKey,voice:geminiLiveVoice(voice),connectTimeoutMs,now});
+  constructor(request, {createWebSocket, apiKey, voice, resume, connectTimeoutMs = 12000, now = Date.now, thinkingLevel = 'MINIMAL'}) {
+    Object.assign(this, {request,createWebSocket,apiKey,voice:geminiLiveVoice(voice),connectTimeoutMs,now,thinkingLevel:geminiThinkingLevel(thinkingLevel)});
     this.inputRate = request.inputSampleRate === 16000 ? 16000 : 24000;
     this.resume = resume?.voice === this.voice ? resume : null;
     this.calls = new Map();
@@ -92,14 +95,17 @@ export class GeminiLiveBridge {
   }
 
   setup(handle, proactive = this.proactive, history = []) {
+    // Background reasoning (thinkingLevel LOW/MEDIUM/HIGH) takes NON_BLOCKING functions only: the model may go on speaking
+    // while a tool runs and answers when its result comes (Live API, Thinking). MINIMAL, the fast default, keeps BLOCKING.
+    const behavior = this.thinkingLevel === 'MINIMAL' ? 'BLOCKING' : 'NON_BLOCKING';
     const declarations = (this.request.tools ?? []).map(({name,description,parameters}) => ({
-      name,description,behavior:'BLOCKING',...(parameters ? {parametersJsonSchema:parameters} : {}),
+      name,description,behavior,...(parameters ? {parametersJsonSchema:parameters} : {}),
     }));
     return {
       model:'models/' + GEMINI_LIVE_MODEL,
       generationConfig:{
         responseModalities:['AUDIO'],
-        thinkingConfig:{thinkingLevel:'MINIMAL'},
+        thinkingConfig:{thinkingLevel:this.thinkingLevel},
         speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:this.voice}}},
       },
       systemInstruction:instruction(history.length
