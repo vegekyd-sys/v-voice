@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-calls-steady-20261205",
-  "version": "voice-calls-steady.20261204.1",
-  "entryCommit": "887469a1a57c74731dd7d8f5b7432ead7de6a61e",
-  "deviceEntryCommit": "887469a1a57c74731dd7d8f5b7432ead7de6a61e",
-  "filesSha256": "cfea49c05f1fa0d08883a896c2ecc9e74b4cddad5698593a686b4d4d08bc6a9e",
-  "registration": "voice-calls-steady-20261205/release.json",
-  "previousEntryCommit": "2a080f971b4216dd392a22a7122377532c4f52ca",
+  "release": "voice-media-promise-20261205",
+  "version": "voice-media-promise.20261205.1",
+  "entryCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
+  "deviceEntryCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
+  "filesSha256": "f534e1c4c45f9f947db2662ebbc26cb4e3cbdcb4e306a6f52a8d16276f86ca7a",
+  "registration": "voice-media-promise-20261205/release.json",
+  "previousEntryCommit": "887469a1a57c74731dd7d8f5b7432ead7de6a61e",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-05T02:05:00+08:00",
-  "runtimeDifference": "从 main 重建的整合版：相机帧按网速、合影带 V、主动说话默认开且不再打断、App/灵动岛记住上次选的模型、Gemini 4 Live 上架。"
+  "validatedAt": "2026-12-05T02:55:00+08:00",
+  "runtimeDifference": "SeedRealtime/Gemini 判断 V 是否答应做图改用模型，不再因描述画面说出「还没开始做」。"
 }

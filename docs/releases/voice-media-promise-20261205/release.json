@@ -1,0 +1,44 @@
+{
+  "version": "voice-media-promise.20261205.1",
+  "verifiedAt": "2026-12-05T02:55:00+08:00",
+  "sourceCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
+  "mergePRs": [
+    343
+  ],
+  "previousRunningCommit": "887469a1a57c74731dd7d8f5b7432ead7de6a61e",
+  "filesSha256": "f534e1c4c45f9f947db2662ebbc26cb4e3cbdcb4e306a6f52a8d16276f86ca7a",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/47400805006",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "ff72899c09a2d8d5a8e82060cff1b18c38d76aea287f74b490ed264efb37029d",
+  "publishedAt": "2026-12-05T02:48:55+08:00",
+  "configuration": [
+    "无配置变更：两节点私有环境文件与 drop-in 未改，Gateway 未动。判定模型复用已有的 Decisions key。"
+  ],
+  "changes": [
+    "SeedRealtime 与 Gemini 4 Live（新 trait mediaPromise:'judged'）：V 的一句话是否答应了做图/视频、却没调工具，改由 Decisions 模型判断，不再按字面词；没有判断结果或没有 key 时不提醒。SeedDuplex 与 GPT Live 1.1 不变。",
+    "起因：12-05 02:16 正式 SeedRealtime 通话（主动说话开、相机开），V 描述画面「现在画面切到桌面…」被旧的词规则当成答应做图，于是说出「刚才那个我其实还没开始做。你说一声“开始做”」，而来电者从没要过图。",
+    "通话日志新增 media.promise-judged（判定、概率、耗时）与 media.unfulfilled-promise-recovery，不含文字。",
+    "app-media-eval.mjs 在相机测试里记录全部实时字幕与来电者行。",
+    "首页更新日志与 CHANGELOG.md 同批更新。"
+  ],
+  "acceptance": [
+    "合入前：npm test 1817/1820（3 个为过期 bundle，重建后通过）；PR #343 两轮 CI 与 main CI 通过；发布脚本内 check:ios-shell、test:speaker-native 95/95、release_fleet_test 通过。",
+    "判定模型在 V 上用 8 句编造的话实测：8/8 正确（描述画面/讲解/询问 → 否；我这就画/正在生成 → 是），0.3–0.9 s。",
+    "候选 rebuild-20261204（baff19e1）App 线路合成通话 ×2（SeedRealtime，主动说话 + 相机，96 kbps，约 3.3 分钟）：每个无工具轮次都有判定（全部 promised:false，275–318 ms），合影轮次直接调用工具；无提醒、无「还没开始做」；App 上来电者一侧的字幕与行全部来自合成来电者自己的语音。",
+    "发布后：两节点 efb24ec0、filesSha256 一致、ready；服务 active，Decisions key 已加载；首页 bundle 含新条目；服务日志无错误；Gateway 自 12-04 03:24:59 起未重启。"
+  ],
+  "notVerified": [
+    "正式环境未打付费合成电话，通话体验以 Tianyi 正式入口真机为准。",
+    "同一通里 V 自己的声音被 iPhone 收回、拼进来电者一句话（「哈喽，挺精神。今天想聊点。你看是谁呀？」）未在本次修复。"
+  ]
+}
