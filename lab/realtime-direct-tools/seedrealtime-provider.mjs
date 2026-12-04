@@ -509,7 +509,12 @@ export class SeedRealtimeBridge {
           } else if (this.proactive && !(this.turn?.item === inputItem && this.turn.voiced) && performance.now() - (this.voiceAt ?? -Infinity) > OWN_TURN_QUIET_MS) {
             // With 主动说话 on the model also opens caller turns itself, on a silent line ("好", "我", "你" on 12/04 with the
             // microphone quiet; they come without a transcription.started): the turn is the model's own, not the caller's.
-            // Its answer is what V says on its own.
+            // Its answer is what V says on its own, except while one of V's tool calls is still out: then it speaks for a
+            // result not in yet (12/04: "合影做好了" 10 s before the picture was), and is stopped or never played.
+            if ([...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item))) {
+              if (question && this.responseActive && this.audioResponseId === question) this.interruptPlayback('own-turn-while-tool');
+              else if (question) { this.ignoredQuestions.add(question); if (this.ignoredQuestions.size > 64) this.ignoredQuestions.delete(this.ignoredQuestions.values().next().value); }
+            }
             r.onTranscript?.('user',text,true,undefined,{turnId:question,own:true});
           } else {
             if (text.trim()) {
