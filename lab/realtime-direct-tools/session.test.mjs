@@ -3669,3 +3669,41 @@ test('a model whose traits ask for it gets V and the camera put into a picture t
     await f.service.close(id);
   }
 });
+
+// 12/04: with 主动说话 on, SeedRealtime opened caller turns itself on a silent line ("好") and asked for a second picture
+// nobody wanted. A turn without the caller's voice is the model's own; a creation needs new words from the caller.
+test('with 主动说话 on, a turn on a silent line is the model\'s own, and another creation needs new words from the caller',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  const turn=(item,text,callId)=>{
+    event({type:'conversation.item.input_audio_transcription.completed',item_id:item,question_id:item,transcript:text});
+    if(callId)event({type:'response.function_call_arguments.done',question_id:item,items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一只纸船'})}]});
+  };
+  // The caller asks for a picture (主动说话 still off): made.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  turn('u1','做一张纸船的图','c1');
+  assert(await until(()=>delivered('c1')));
+  assert.equal(commands.length,1);
+  assert.equal(await f.service.setProactive(id,true),true);
+  // On a line where nobody has spoken, the model opens a turn of its own and asks for another picture.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+  turn('u2','好','c2');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2')));
+  assert(f.audit.some(e=>e.type==='transcript'&&e.own===true&&e.text==='好'),'kept as the model\'s own turn');
+  assert(!f.client.sent.some(e=>JSON.stringify(e).includes('"好"')),'not shown as the caller\'s words');
+  assert.equal(commands.length,1,'nothing made or paid for');
+  // The caller speaks (their voice reaches the model) and asks again: made.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u3'});
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const heard=()=>up().sent.some(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0));
+  for(let i=0;i<200&&!heard();i++){f.client.emit('message',loud,true);await delay(20);}
+  assert(heard());
+  turn('u3','再做一张','c3');
+  assert(await until(()=>delivered('c3')));
+  assert.equal(commands.length,2);
+});

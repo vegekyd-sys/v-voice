@@ -1022,6 +1022,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         call={...call,name:'explain_on_board',research,args:{topic:[call.args?.question,call.args?.context,call.args?.query].filter(value=>typeof value==='string'&&value.trim()).join('；').slice(0,400)||s.latestUserTurn.text.slice(-200)}};
       }
       const requestTurn=s.latestUserTurn;
+      // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
+      // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
+      const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
+      if(creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0)){
+        audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
+        try{s.bridge.submitToolResult(call.callId,{error:'来电者在上一次之后没有提出新的要求，本次没有提交、没有扣费。不要说已经在做或做好了；上一件作品的结果会照常告诉来电者。'});}catch{}
+        return;
+      }
+      if(creates)s.creationTurn=s.callerTurns??0;
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
       let callError=null;
@@ -1291,6 +1300,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
         if(role==='user'&&metadata.playbackEcho){s.userSpeaking=false;dropFloor(s);audit({type:'transcript',voiceSessionId:s.id,role,text,final,playbackEcho:true,turnId:metadata.turnId});return;}
+        // A turn the model opened itself on a silent line (主动说话): kept in the log, never the caller's words or request.
+        if(role==='user'&&metadata.own){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,own:true,turnId:metadata.turnId});return;}
+        if(role==='user'&&final&&text.trim())s.callerTurns=(s.callerTurns??0)+1;
         s.activityAt=Date.now();
         // What the phone plays: an answer the floor holds is not playing (and once dropped never will),
         // so its words wait with it; otherwise they would stand in for the lesson the judge is told of.
@@ -1590,7 +1602,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     async setProactive(id,on){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
       const next=(await s.bridge.setProactive(on===true))===true;
-      if(current(s))audit({type:'call.proactive',voiceSessionId:s.id,on:next});
+      if(current(s)){s.proactiveOn=next;audit({type:'call.proactive',voiceSessionId:s.id,on:next});}
       return next;
     },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},

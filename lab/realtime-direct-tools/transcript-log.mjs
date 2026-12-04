@@ -194,8 +194,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{}),
         ...(typeof event.turnId==='string'?{turnId:event.turnId.slice(0,160)}:{}),
         ...(event.playbackEcho===true?{playbackEcho:true}:{}),
+        ...(event.own===true?{own:true}:{}),
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
+    // A creation the model asked for with no new words from the caller (主动说话): refused before it was submitted.
+    if(event.type==='tool.refused'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name))return enqueue({...owner,type:event.type,name:event.name,reason:event.reason==='no-new-request'?'no-new-request':'other',...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;

@@ -46,6 +46,8 @@ const UNANSWERED_LINE = '刚才那句我没接上，你再说一遍？';
 const CONFIRM_MS = 1800; // inside HESITATION_MS: settled before the empty turn is closed
 const SEED_ECHO = Object.freeze({maxUnits:40,minShare:0.8});
 const VOICED_CANCEL_MS = 400;
+// With 主动说话 on, a caller turn with no voice in it for this long is one the model opened itself.
+const OWN_TURN_QUIET_MS = 1500;
 // How long a lesson the model canceled waits for the floor judge before it is said on regardless.
 const FLOOR_WAIT_MS = 6000;
 const ECHO_MEMORY_MS = 20000;
@@ -504,6 +506,10 @@ export class SeedRealtimeBridge {
             r.onDiagnostic?.({stage:'playback-echo'});
             if (this.turn?.item === inputItem) this.turn.phantom = true;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
+          } else if (this.proactive && this.turn?.item === inputItem && !this.turn.voiced && performance.now() - (this.voiceAt ?? -Infinity) > OWN_TURN_QUIET_MS) {
+            // With 主动说话 on the model also opens caller turns itself, on a silent line ("好", "我", "你" on 12/04 with the
+            // microphone quiet): the turn is the model's own, not the caller's. Its answer is what V says on its own.
+            r.onTranscript?.('user',text,true,undefined,{turnId:question,own:true});
           } else {
             if (text.trim()) {
               if (this.interruption) this.confirmInterruption();
