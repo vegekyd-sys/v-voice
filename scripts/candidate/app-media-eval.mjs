@@ -137,7 +137,9 @@ ws.on('message', raw => {
     }
     if (e.op === 'audio.clear') { clear(); if(itinerary)log.push({type:e.op,at:now(),responseId:e.responseId}); }
     if(itinerary&&['task.upsert','task.remove','document.present'].includes(e.op))
-      log.push({type:e.op,at:now(),id:e.id??e.document?.id,activity:e.activity,stage:e.stage,outcome:e.outcome});
+      log.push({type:e.op,at:now(),id:e.id??e.document?.id,activity:e.activity,stage:e.stage,outcome:e.outcome,
+        // A made picture's address, for looking at what was made from synthetic material.
+        media:[...JSON.stringify(e.document??{}).matchAll(/https:\/\/[^\s"')\\]+\.(?:jpg|jpeg|png|webp|mp4)/giu)].map(m=>m[0]).slice(0,4)});
     if (e.op === 'uplink.lag') { behind = e.behind; log.push({at: now(), type: 'uplink.lag', behind: e.behind, lagMs: e.lagMs}); }
     if (e.op === 'conversation.row' && e.row.role === 'user' && e.row.complete) turn()?.userFinal.push({at: now(), text: e.row.text});
     if (e.op === 'conversation.row' && e.row.role === 'assistant' && e.row.complete) {

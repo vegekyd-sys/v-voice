@@ -5,10 +5,6 @@ function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
 }
 
-// The caller's last choice for V speaking up on its own while the camera is shared (this browser or App page).
-const PROACTIVE_STORAGE = 'v.camera.proactive';
-const storedProactive = () => { try { return localStorage.getItem(PROACTIVE_STORAGE) === '1'; } catch { return false; } };
-const storeProactive = on => { try { localStorage.setItem(PROACTIVE_STORAGE, on ? '1' : '0'); } catch {} };
 
 // 主动说话: with the camera shared, V speaks up on its own when what it sees changes ("read the digits I hold
 // up", then only the camera). A switch of the call's model (trait proactiveSpeech), on only while sharing:
@@ -31,7 +27,8 @@ function useProactive(setProactive, owner, sharing) {
   useEffect(() => {
     if (!setProactive || !sharing) return;
     shown.current = true;
-    if (storedProactive()) void ask(true);
+    // Off each time the camera opens, until the caller switches it on: switching on opens a new dialog for the model,
+    // and a remembered choice switched on by itself cut V's greeting right after dialling (Candidate call of 12/04).
     return () => {
       shown.current = false;
       if (live.current) { live.current = false; void setProactive(false, owner); }
@@ -43,7 +40,6 @@ function useProactive(setProactive, owner, sharing) {
   const toggle = async () => {
     if (pending) return;
     const next = await ask(!on);
-    if (next !== null) storeProactive(next);
     setHint(next === true);
   };
   return {on, pending, toggle, hint};
