@@ -1559,6 +1559,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       }
       return s.bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
     },
+    /**
+     * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Resolves
+     * to the setting the call has once it is switched, or null where the call's model has no such switch.
+     */
+    async setProactive(id,on){
+      const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
+      const next=(await s.bridge.setProactive(on===true))===true;
+      if(current(s))audit({type:'call.proactive',voiceSessionId:s.id,on:next});
+      return next;
+    },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
     contentShown(id,callId){const s=sessions.get(id);if(!current(s)||!s.presentation.documents.has(callId))return false;s.contentWaiters.get(callId)?.(true);return true;},
     handleEvent(event){for(const s of new Set([...sessions.values(),...detached])){s.backend.handleEvent(event);if(s.closed&&!s.backend.snapshot())detached.delete(s);}},

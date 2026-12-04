@@ -93,7 +93,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','frame-yield'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','frame-yield','proactive-switch','proactive-switched'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -104,6 +104,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       // An upstream event type the adapter does not handle, or the tool whose arguments did not parse (names only).
       if(typeof event.eventType==='string'&&/^[a-z_.]{1,60}$/u.test(event.eventType))safe.eventType=event.eventType;
       if(typeof event.tool==='string'&&/^[a-z_]{1,40}$/u.test(event.tool))safe.tool=event.tool;
+      // 主动说话 switched on or off (the session opened again for it).
+      if(typeof event.on==='boolean')safe.on=event.on;
       // Argument names and their JSON types only (e.g. "kind:string,images:string").
       if(typeof event.argShape==='string'&&/^(?:[a-z_]{1,24}:(?:string|number|boolean|object|array|undefined),?){0,8}$/u.test(event.argShape))safe.argShape=event.argShape;
       for(const key of ['sessionAgeMs','attempt','stalledMs','arrivedMs','droppedMs','elapsedMs','rtpIn','rtpOut','pcmOut','peak','sources','lost','skippedMs','backlogMs','gapMs','filledMs','earlyMs','lateMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
@@ -133,6 +135,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // The caller's 主动说话 switch (on the camera): what the call now has.
+    if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
     if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)

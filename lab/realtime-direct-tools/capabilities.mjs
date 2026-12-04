@@ -36,13 +36,16 @@
  * providerTurnEvents: the provider reports its own turns (cancel, done) and barges in by itself.
  * redial:         after a lost link the page dials again and hands the model the call so far:
  *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
+ * proactiveSpeech: the model can speak up on its own about what it sees change, with no words from the caller
+ *                 (SeedRealtime's enable_proactive_speak). The caller switches it during a call, from the camera
+ *                 (the page asks the service, /api/page/proactive); off unless switched on.
  * selfInterrupts: the provider stops its own reply on whatever its voice detection hears in the uplink (no echo
  *                 filter of ours in between). The iOS App's echo canceller has not yet heard V when the greeting
  *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,sharpFrames:true,shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'}),
 });

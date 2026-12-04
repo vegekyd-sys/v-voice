@@ -71,6 +71,8 @@ const PAGE_FEATURES = Object.freeze({
   board: params => ({pathname: '/api/board', params: {...params, collect: true}}),
   'board-image': params => ({pathname: '/api/board-image', params: {...params, inline: true}}),
   'board-assets': params => ({pathname: '/api/board-assets', params}),
+  // V speaking up on its own about what the camera shows (a model with the proactiveSpeech trait).
+  proactive: params => ({pathname: '/api/proactive', params}),
   // Which page the service serves the App now (its build), so the page can say whether it is the latest.
   version: () => ({pathname: '/api/page-version', params: {}}),
   // The service's default model, the one /api/status names: the App page starts on it as the web page does
@@ -1165,6 +1167,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(pathname==='/api/close'&&params.voiceSessionId!==context.active?.reservation.voiceSessionId&&isClosedCall(context,params.voiceSessionId)){letGo(context,params.voiceSessionId);return json(res,200,{ok:true});}
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
+      if(pathname==='/api/proactive'){
+        const on=await directVoice?.setProactive?.(params.voiceSessionId,params.on===true)??null;
+        return on===null?json(res,409,{error:'这个模型不能主动说话'}):json(res,200,{on});
+      }
       if(pathname==='/api/improv-end')return json(res,200,{ended:await context.active.improv?.end(params.id,['time','failed','caller'].includes(params.reason)?params.reason:'')??false});
       // Player milestones carry no content: which stage, how long since the start receipt, and why it ended.
       if(pathname==='/api/improv-stage'){
