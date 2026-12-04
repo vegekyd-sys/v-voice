@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 — An island-started call shows the live camera (`voice-island-camera.20261205.1`)
+
+- The island, Action Button and Siri dial on the one-connection path, which skips `/api/status`, so the App's model list was still its built-in three (no SeedRealtime, no `directVision`) and the page showed the photo button on a SeedRealtime call. `/api/page/default-model` now also returns the entry's catalog (`models`: id, label, available, `directVision`); while the App shows only its built-in list, the App page reads it once per load, in any call state, and fills in which models watch the camera and the call's own model (`withCatalog`, `ios/H5/default-model.mjs`). No App update.
+
 ## 2026-12-05 — Describing the camera is no promise to make a picture (`voice-media-promise.20261205.1`)
 
 - Models with the new `mediaPromise:'judged'` trait (SeedRealtime, Gemini 4 Live): whether V's line promised a picture or a video it then did not start is decided by the Decisions model (`createMediaPromiseJudge`, `media-turn-recovery.mjs`), not by its words. With 主动说话 on, SeedRealtime's description of the camera ("现在画面切到桌面…") matched the word check, and V said 「刚才那个我其实还没开始做。你说一声“开始做”」 for a picture never asked for (production, 12/05 02:16). No answer or no key: never nudged. SeedDuplex and GPT Live 1.1 keep the word check unchanged.
