@@ -235,6 +235,7 @@ GitHub 本文是完整流程的维护入口，`AGENTS.md` 和 README 指向它�
 - 给 App 加网页已有的行为：在服务端共用层实现，在 `native-runtime.mjs` 加指令，再写 Swift 执行。**不要写只属于 App 的产品逻辑**，也不要在 Swift 里按模型名或中文关键词分支。
 - 新指令必须走 `nativeFeatures` 声明（见 [终端媒体](terminal-media.md)）：旧 App 遇到不认识的指令会拒掉整帧，旧服务端会拒掉不认识的拨号参数。`/status` 列出服务端提供的项，App 只回报其中自己认识的，服务端只给声明过的 App 发新指令。运行规则里多出的字段（例如 `playback.speechYield`）旧 App 会忽略，可以直接加。
 - 先发服务端，再发 App。服务端上线不影响已安装的 App；新 App 打包只是加执行。
+- 用哪个模型：网页每次加载、App 页面每次加载（空闲时）都从服务端默认模型开始，规则同一份（`model-options.mjs`）；当次在菜单里改选的保留到页面下次加载。App 页面经 `/api/page/default-model` 取默认（`ios/H5/default-model.mjs`），灵动岛、操作按钮、控制中心、Siri 拨号用的是 App 当前选中的模型，所以跟着一起变。改默认只改服务端 `VOICE_DEFAULT_MODEL`，不用发 App。
 - 改了行为，不要放宽已有断言：老规则保留原测试（必要时在测试里显式设成老规则），新规则另加测试（见 `docs/ios/stable-baseline-build32.md`）。
 - App 测试用的假服务（`ios/scripts/fixture-server.mjs`）要和真实服务端一致。曾经它对已有通话一律回 409，掩盖了“App 重连前先挂断旧通话、讲解板和 V 最后几句都丢”的问题。
 - 真机验收先确认测的是哪一端：候选审计里 `call.entry` 的 `terminal` 是 `web` 还是 `ios`。绑定 App 要先在 Safari 打开链接，测试很容易不知不觉在网页上打了电话。
