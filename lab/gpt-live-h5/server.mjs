@@ -334,7 +334,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if (!carried) board?.forget(lost.id);
     callControlAudit({type:'call.carried',voiceSessionId:id,from:lost.id,board:carried});
   };
-  const close = async (context = local, {redial = false} = {}) => {
+  const close = async (context = local, {redial = false, why = 'requested'} = {}) => {
     const old = context.active;
     old?.improv?.close();
     old?.deviceChannel?.close();
@@ -346,7 +346,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if (old) visual.forget(old.reservation.voiceSessionId);
     // (A new dial while the last call was never hung up: that call is being connected again.)
     if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); board?.forget(old.reservation.voiceSessionId); } }
-    if (old?.direct) await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : 'requested');
+    if (old?.direct) await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : why);
     else if (old) await (old.gateway??gateway).request("talk.client.close", { sessionKey: old.sessionKey, voiceSessionId: old.reservation.voiceSessionId });
     if(old)rememberClosedCall(context,old.reservation.voiceSessionId);
     if(old&&!old.direct)callControlAudit({type:'call.closed',voiceSessionId:old.reservation.voiceSessionId});
@@ -1311,7 +1311,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     void invalidateManagedCalls().catch(()=>{});
     releaseClosedDirectCalls();
     for (const [id, context] of [...contexts, [null, local]]) {
-      if (context.active && Date.now() - context.active.touchedAt > 45000) void close(context).catch(() => {});
+      // No /api request for this call (the App's 10 s heartbeat, the page's 15 s one) in 45 s. Logged as its own
+      // reason: a client that dials but never sends a heartbeat is ended here, 45–60 s in, and must not read as a hang-up.
+      if (context.active && Date.now() - context.active.touchedAt > 45000) void close(context,{why:'heartbeat-timeout'}).catch(() => {});
       if (id && id !== "local-tianyi" && !context.active && !context.creatingSession && !context.listeners.size && Date.now() - context.touchedAt > 1800000) contexts.delete(id);
     }
     for (const [key, times] of attempts) if (!times.some(at => Date.now() - at < 600000)) attempts.delete(key);
