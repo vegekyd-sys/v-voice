@@ -27,25 +27,37 @@ function useProactive(setProactive, owner, sharing) {
   useEffect(() => {
     if (!setProactive || !sharing) return;
     shown.current = true;
-    // Off each time the camera opens, until the caller switches it on: switching on opens a new dialog for the model,
-    // and a remembered choice switched on by itself cut V's greeting right after dialling (Candidate call of 12/04).
+    // On by default whenever the camera is shared (Tianyi, 12/04): the switch waits on the service until V's line is
+    // free, so it does not cut what V is saying. The caller can switch it off at the light in the corner.
+    void ask(true);
     return () => {
       shown.current = false;
       if (live.current) { live.current = false; void setProactive(false, owner); }
     };
   }, [setProactive, owner, sharing]);
-  // Switched on, V starts a new conversation turn: what to watch for is said after it (seedrealtime-provider.mjs setProactive).
-  const [hint, setHint] = useState(false);
-  useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(false), 6000); return () => clearTimeout(id); }, [hint]);
   const toggle = async () => {
     if (pending) return;
-    const next = await ask(!on);
-    setHint(next === true);
+    await ask(!on);
   };
-  return {on, pending, toggle, hint};
+  return {on, pending, toggle};
 }
 
-export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive}) {
+// What was made while the camera is up: a small card in the viewfinder's corner, a placeholder while it is being
+// made, then the picture itself; a tap opens it.
+function CameraResult({result}) {
+  const [loaded, setLoaded] = useState('');
+  if (!result) return null;
+  const making = result.state !== 'ready', label = result.kind === 'video' ? '视频' : '图';
+  const done = () => { setLoaded(result.id); result.onShown?.(); };
+  return <button type="button" className="camera-result" data-state={making ? 'making' : loaded === result.id ? 'ready' : 'loading'} disabled={making}
+    onClick={result.open} aria-label={making ? `${label}正在做` : `${label}做好了，查看`}>
+    {!making && result.poster && <img src={result.poster} alt="" decoding="async" onLoad={done} onError={done}/>}
+    {!making && !result.poster && result.kind === 'video' && result.url && <video src={result.url} muted playsInline preload="metadata" onLoadedData={done}/>}
+    <span>{making ? '正在做…' : `${label}做好了`}</span>
+  </button>;
+}
+
+export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive, result}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
@@ -164,7 +176,7 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
         const inside = (x,y) => { const top = document.elementFromPoint(x,y); return !top || el.contains(top); };
         const visible = !document.hidden && box.width > 2 && box.height > 2 &&
           [[0.5,0.5],[0.15,0.15],[0.85,0.15],[0.15,0.85],[0.85,0.85]].every(([fx,fy]) => inside(box.left + box.width*fx, box.top + box.height*fy));
-        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-hint,.camera-actions button')].slice(0,8).map(item => {
+        const holes = [...el.querySelectorAll('.camera-top button,.camera-message,.camera-hint,.camera-actions button,.camera-foot button')].slice(0,8).map(item => {
           const r = item.getBoundingClientRect(), radius = parseFloat(getComputedStyle(item).borderTopLeftRadius) || 0;
           return [round(r.left),round(r.top),round(r.width),round(r.height),Math.min(radius,r.height/2)];
         });
@@ -255,14 +267,17 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
       {onFrame ? <button className="camera-share" type="button" onClick={onClose}>
         <span className="camera-indicator" aria-hidden="true"/>停止分享
       </button> : null}
-      {onFrame && setProactive && <button className="camera-share camera-proactive" type="button" aria-pressed={proactive.on} data-pending={proactive.pending}
-        disabled={proactive.pending} onClick={() => void proactive.toggle()} title="打开后不用开口，V 看到画面变化会主动说">
-        <span className="camera-indicator" aria-hidden="true"/>{proactive.pending ? '切换中…' : proactive.on ? '主动说话 · 开' : '主动说话'}
-      </button>}
       {onFrame ? null :<button className="camera-round" type="button" onClick={onClose} aria-label="关闭相机" title="关闭相机"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
       {canFlip && <button className="camera-round camera-flip" type="button" onClick={flip} aria-label="翻转镜头" title="翻转镜头"><FlipIcon/></button>}
     </div>
-    {proactive.hint && !error && <p className="camera-hint" role="status">开了。先说一句要我看什么，比如「读出画面上的数字」，然后只举给我看。</p>}
+    {/* The viewfinder's foot: 主动说话 as a light in the left corner, what was made in the right one. */}
+    {onFrame && !error && (setProactive || result) && <div className="camera-foot">
+      {setProactive && <button className="camera-live" type="button" aria-pressed={proactive.on} data-pending={proactive.pending || undefined}
+        disabled={proactive.pending} onClick={() => void proactive.toggle()} title={proactive.on ? '主动说话开着：画面变了 V 会主动说。点一下关掉' : '主动说话关着。点一下打开'}>
+        <span className="camera-live-dot" aria-hidden="true"/>主动说话
+      </button>}
+      <CameraResult result={result}/>
+    </div>}
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}

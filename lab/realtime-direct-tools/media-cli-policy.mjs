@@ -76,6 +76,9 @@ export function visualImages(value) {
   return images;
 }
 export function createVisualExecution(args) {
+  // A call without `kind` is a picture: SeedRealtime sent images and prompt only, four times in a row, and every one was
+  // refused (Candidate, 12/04 18:02); the fifth, with kind, made the picture 5 s late. The tool itself still asks for it.
+  if (args && (args.kind === undefined || args.kind === null || args.kind === '')) args = {...args, kind: 'image'};
   if (!args || Object.keys(args).some(k=>!Object.hasOwn(CREATE_VISUAL_TOOL.parameters.properties,k)) ||
       !['image','video'].includes(args.kind) || typeof args.prompt!=='string' || !args.prompt.trim() ||
       args.prompt.length>2400 || /[\u0000-\u001f]/u.test(args.prompt)) throw Error('请提供图片或短视频的画面描述。');

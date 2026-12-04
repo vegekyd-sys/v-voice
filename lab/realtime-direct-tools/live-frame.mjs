@@ -95,7 +95,7 @@ export function liveFramePolicy(use) {
   if (!use) return '';
   return [
     '镜头画面可以交给工具，服务会在调用时截取最新一帧，你不用描述画面来代替它。',
-    use.create ? '用眼前的东西出图、改图、做视频，或把它和你自己的形象做成一张图（“把我看到的和你做成一张图”）时，create_visual 的 images 写 camera（要你的形象再加 v）。拿已经做好的图再改、做成视频时，images 写屏幕上那张图的编号，不再写 camera：它已经在屏幕上，相机这时多半关了。' : '',
+    use.create ? '用眼前的东西出图、改图、做视频，或把它和你自己的形象做成一张图（“把我看到的和你做成一张图”）时，create_visual 的 images 写 camera（要你的形象再加 v）。来电者想和你合影、同框时，就这样做一张你们在一起的图，不要说你没有实体、只能“云”参与。拿已经做好的图再改、做成视频时，images 写屏幕上那张图的编号，不再写 camera：它已经在屏幕上，相机这时多半关了。' : '',
     use.delegate ? '要后台识别、查找或处理眼前的东西，而你看图答不了时，delegate_to_v 传 use_camera_frame=true；给正在进行的后台任务补上画面时，openclaw_agent_control 的 steer/followup 传 use_camera_frame=true。只看图就能回答的直接回答。' : '',
     '工具说镜头没有画面时，请用户打开相机对准再说一次，不要编造画面。',
   ].filter(Boolean).join('');

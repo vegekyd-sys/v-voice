@@ -1671,7 +1671,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Who must be in a picture (V, the camera's picture), from the caller's words: the same Decisions route as the floor
     // judge (visual-subjects.mjs). Off with VOICE_VISUAL_SUBJECTS=0 or without that key.
     const decisionsKey=process.env.VOICE_GPT_LIVE_DECISIONS_API_KEY||process.env.OPENAI_API_KEY;
-    const visualSubjects=process.env.VOICE_VISUAL_SUBJECTS==='0'||!decisionsKey?null:createVisualSubjectsJudge({evaluate:createOpenAIDecisionEvaluator({apiKey:decisionsKey,model:process.env.VOICE_FLOOR_JUDGE_MODEL||process.env.VOICE_GPT_LIVE_DECISIONS_MODEL||'gpt-6-luna'})});
+    const visualSubjects=process.env.VOICE_VISUAL_SUBJECTS==='0'||!decisionsKey?null:createVisualSubjectsJudge({timeoutMs:1200,evaluate:createOpenAIDecisionEvaluator({apiKey:decisionsKey,model:process.env.VOICE_FLOOR_JUDGE_MODEL||process.env.VOICE_GPT_LIVE_DECISIONS_MODEL||'gpt-6-luna'})});
     const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,visualSubjects,
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.

@@ -291,6 +291,9 @@ test('structured visual calls preserve a single literal prompt and use validated
   // A list sent as JSON text, or one name as text, is the same list.
   for (const images of ['["v","p1"]','v，p1','v, p1']) assert.match(createVisualExecution({kind:'image',prompt:'x',images}).command,/--image 'v' --ref 'p1' 'x'$/u);
   assert.match(createVisualExecution({kind:'image',prompt:'x',images:'v'}).command,/--image 'v' 'x'$/u);
+  // No kind (SeedRealtime, 12/04: four calls in a row): a picture. Any other kind is still refused.
+  assert.match(createVisualExecution({prompt:'x',images:['camera','v']}).command,/^makaron edit [^]*--image 'camera' --ref 'v' 'x'$/u);
+  assert.throws(()=>createVisualExecution({kind:'audio',prompt:'x'}));
   for (const images of [['a','b','c','d','e'],[''],['x\n'],'[1]',[1],{}]) assert.throws(()=>createVisualExecution({kind:'image',prompt:'x',images}),/images/u);
 });
 
