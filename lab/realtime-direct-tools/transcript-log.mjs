@@ -203,6 +203,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     if(event.type==='tool.arguments'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name)&&typeof event.args==='string')return enqueue({...owner,type:event.type,name:event.name,args:event.args.slice(0,600),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // A creation the model asked for with no new words from the caller (主动说话): refused before it was submitted.
     if(event.type==='tool.refused'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name))return enqueue({...owner,type:event.type,name:event.name,reason:event.reason==='no-new-request'?'no-new-request':'other',...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
+    // Whether a line of V's was judged a promise to make a picture or a video, and the nudge when one was not kept
+    // (media-turn-recovery.mjs): a verdict and a probability, never words.
+    if(event.type==='media.promise-judged')return enqueue({...owner,type:event.type,promised:event.promised===true,
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;

@@ -229,6 +229,13 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-media-promise.20261205.1',date:'2026-12-05',
+    title:'开着相机让 V 描述画面，它不会再莫名说「还没开始做」',
+    items:[
+      '修复：让 V 说说镜头里看到什么，它描述完有时会冒出一句「刚才那个我其实还没开始做，你说一声开始做」，其实你没让它做图。现在 V 有没有答应做图，由模型判断，不再看它话里有没有“画”“图”这些字（SeedRealtime 和 Gemini）。',
+    ],
+  },
+  {
     version:'voice-calls-steady.20261204.1',date:'2026-12-04',
     title:'开着相机也能好好聊：画面不再挤慢声音，合影里有 V',
     items:[

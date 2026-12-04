@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
+import {createMediaTurnRecovery,createMediaPromiseJudge} from './media-turn-recovery.mjs';
 import {mediaStatusQuestion} from './media-cli-policy.mjs';
 
 test('only an unfulfilled commitment is nudged once; a real call, new turn or interruption supersedes it',()=>{
@@ -31,4 +31,32 @@ test('a promise to work from a picture, and "it is being made" when nothing is, 
  for(const text of ['好，我讲讲这张图是怎么做出来的。','好，视频做好了，你看看。']){r.user();r.assistant(text);at+=20;r.tick();}
  assert.equal(sent.length,2);
  r.user();r.assistant('好，我找几张图给你看，做个对比。');r.started();at+=20;r.tick();assert.equal(sent.length,2);
+});
+
+test('judged: V describing the camera is no promise; a judged promise not followed by a tool is nudged once',async()=>{
+ let at=0;const sent=[],asked=[],state={current:true},audits=[];
+ const verdicts={'好，我顺着镜头慢慢说。现在画面切到桌面，正对着一把白色小机械键盘。':0.04,'好，我这就给你画一张Q版的。':0.92};
+ const judge=createMediaPromiseJudge({evaluate:async(input,questions)=>{asked.push({input,questions});return {answers:{promised:{type:'noul',noul:verdicts[input.said]}}};}});
+ const r=createMediaTurnRecovery({state:()=>state,resume:t=>sent.push(t),judge,audit:e=>audits.push(e),now:()=>at,settleMs:10});
+ const settle=async()=>{at+=20;r.tick();await new Promise(resolve=>setImmediate(resolve));r.tick();};
+ // Production 12/05 02:16: the words took this for a promise to make a picture.
+ r.user('你把你看见的东西说出来就好');r.assistant('好，我顺着镜头慢慢说。现在画面切到桌面，正对着一把白色小机械键盘。');await settle();
+ assert.equal(sent.length,0);
+ assert.equal(asked[0].input.request,'你把你看见的东西说出来就好');
+ assert(asked[0].questions.promised.predicate);
+ r.user('给我画一张Q版的');r.assistant('好，我这就给你画一张Q版的。');await settle();
+ assert.equal(sent.length,1);
+ assert.deepEqual(audits.filter(e=>e.type==='media.promise-judged').map(e=>e.promised),[false,true]);
+ // Not again in the same turn; and a tool call started in time is no unkept promise (the judge is not even asked).
+ r.assistant('好，我这就给你画一张Q版的。');await settle();assert.equal(sent.length,1);
+ r.user('再画一张');r.assistant('好，我这就给你画一张Q版的。');r.started();await settle();assert.equal(sent.length,1);assert.equal(asked.length,2);
+});
+
+test('judged with no answer from the judge: never nudged, the words do not stand in',async()=>{
+ let at=0;const sent=[];
+ const r=createMediaTurnRecovery({state:()=>({current:true}),resume:t=>sent.push(t),judge:async()=>null,now:()=>at,settleMs:10});
+ r.user('做个视频');r.assistant('好，就让小赛车往前开，做5秒短视频。');at+=20;r.tick();await new Promise(resolve=>setImmediate(resolve));r.tick();
+ assert.equal(sent.length,0);
+ const timedOut=await createMediaPromiseJudge({timeoutMs:20,evaluate:(input,questions,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)))})({said:'x'});
+ assert.equal(timedOut.promised,null);
 });

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-05 — Describing the camera is no promise to make a picture (`voice-media-promise.20261205.1`)
+
+- Models with the new `mediaPromise:'judged'` trait (SeedRealtime, Gemini 4 Live): whether V's line promised a picture or a video it then did not start is decided by the Decisions model (`createMediaPromiseJudge`, `media-turn-recovery.mjs`), not by its words. With 主动说话 on, SeedRealtime's description of the camera ("现在画面切到桌面…") matched the word check, and V said 「刚才那个我其实还没开始做。你说一声“开始做”」 for a picture never asked for (production, 12/05 02:16). No answer or no key: never nudged. SeedDuplex and GPT Live 1.1 keep the word check unchanged.
+- Transcript log: `media.promise-judged` (verdict, probability, ms) and `media.unfulfilled-promise-recovery`, never words.
+- `app-media-eval.mjs` logs every live caption and caller row of a camera run.
+
 ## 2026-12-04 — Calls with the camera on stay usable; a group photo has V in it (`voice-calls-steady.20261204.1`)
 
 Rebuilt from `main` with PRs #320, #336, #334, #332, #330, #329 and #335 merged one at a time (the integration branch of 12/03–04 is not used: its floor-judge and frame changes dropped 20 of 63 of the caller's turns on the App and cut live frames to about 2 KB).
