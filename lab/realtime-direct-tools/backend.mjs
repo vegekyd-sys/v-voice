@@ -12,8 +12,13 @@ export function visibleText(message) {
   if(typeof message.text==='string')return message.text.trim();
   return (message.content??[]).filter(b=>b.type==='text'&&!b.isReasoning&&b.phase!=='analysis'&&b.phase!=='commentary').map(b=>b.text??'').join('\n').trim();
 }
-/** The SDK task owns the entire Agent/child chain. A media close owns none of it. */
-export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound=false,publicVoice=false,audit=()=>{},onProgress=()=>{},onStage=()=>{},timeoutMs=600000,pollMs=1000,readFailureMs=120000,taskDelivery}) {
+/** The SDK task owns the entire Agent/child chain. A media close owns none of it.
+ * A task that is still moving is never stopped by the call: it ends when the
+ * task ends. Only a task that has shown no sign of work for idleTimeoutMs, or
+ * has run past maxRuntimeMs, is stopped, and that stop is reported as a
+ * timeout, never as the caller's cancellation. (12-04: a two-video task was
+ * cancelled by a fixed 10-minute clock eight seconds before its answer.) */
+export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound=false,publicVoice=false,audit=()=>{},onProgress=()=>{},onStage=()=>{},idleTimeoutMs=1200000,maxRuntimeMs=7200000,pollMs=1000,readFailureMs=120000,taskDelivery}) {
   let active;
   const log=(row,type,extra={})=>audit({type,voiceSessionId:ownerId,callId:row.callId,runId:row.runId,sessionKey,...extra});
   const pause=()=>new Promise(r=>setTimeout(r,pollMs));
@@ -22,16 +27,17 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     if(value.taskId!==row.taskId)throw Object.assign(Error('后台结果不属于这通电话的原任务'),{foreign:true});
     return value;
   };
-  async function cancelRow(row){
+  const touch=row=>{row.lastActivityAt=Date.now();};
+  async function cancelRow(row,reason='user'){
     row.retired=true;
     if(row.cancelPromise)return row.cancelPromise;
     row.cancelPromise=(async()=>{
       await row.started;
       if(!row.taskId)throw Error('后台任务尚未确认接纳，不能假称取消');
-      const receipt=await gateway.request('voice.product.task.cancel',{taskId:row.taskId},{timeoutMs:20000});
+      const receipt=await gateway.request('voice.product.task.cancel',{taskId:row.taskId,reason},{timeoutMs:20000});
       if(receipt.taskId!==row.taskId||receipt.cancelled!==true&&receipt.completed!==true)throw Error('后台任务取消尚未确认');
       row.cleanupUnconfirmed=false;row.reject(Error('任务已取消，不播报旧结果'));
-      log(row,'backend.cancel-observed',{taskId:row.taskId,receipt});
+      log(row,'backend.cancel-observed',{taskId:row.taskId,reason,receipt});
       return {cancelled:receipt.cancelled===true,...(receipt.completed?{completed:true}:{}),runId:row.runId};
     })().catch(error=>{row.cleanupUnconfirmed=true;row.cancelPromise=null;throw error;});
     return row.cancelPromise;
@@ -42,7 +48,6 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     const ready=Promise.withResolvers(),cancelled=Promise.withResolvers();void cancelled.promise.catch(()=>{});
     const row={callId,started:ready.promise,reject:cancelled.reject,retired:false,progress:new Set(),runs:new Set(),children:new Set(),stages:createTaskStages()};active=row;
     const abort=()=>{void cancelRow(row).catch(error=>row.reject(error));};signal?.addEventListener('abort',abort,{once:true});
-    let timer;
     try{
       taskDelivery?.requested?.(callId,callerTurn?.text);
       log(row,'backend.start-requested');
@@ -57,7 +62,7 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
       }
       finally{ready.resolve();}
       if(typeof ack?.taskId!=='string'||typeof ack?.runId!=='string')throw Error('V 后台没有返回已接纳的任务身份');
-      row.taskId=ack.taskId;row.runId=ack.runId;row.runs.add(ack.runId);row.admittedAt=Date.now();
+      row.taskId=ack.taskId;row.runId=ack.runId;row.runs.add(ack.runId);row.admittedAt=Date.now();touch(row);
       log(row,'backend.started',{ack});
       if(row.retired||signal?.aborted){await cancelRow(row);throw Error('任务已取消');}
       taskDelivery?.started(row.runId,{requestId:callId});
@@ -76,27 +81,44 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
           }
           if(row.retired)throw Error('任务已取消');
           // A resumed task continues on further runs; their events are the same task's.
+          const seen=`${row.runs.size}:${row.progress.size}`;
           for(const id of result.runs??[])if(typeof id==='string')row.runs.add(id);
           for(const p of result.progress??[])publicLine(row,p);
-          if(result.status==='ok'){
-            if(typeof result.text!=='string'||!result.text.trim())throw Error('后台没有返回完整结果');
-            log(row,'backend.completed',{result:result.text,taskId:row.taskId,finalRunId:result.runId,runs:result.runs});
-            log(row,'backend.stages-observed',row.stages.observed());
-            return result.text;
-          }
+          if(seen!==`${row.runs.size}:${row.progress.size}`)touch(row);
+          // A finished task always wins over any clock: its result is checked first.
+          if(result.status==='ok')return finished(row,result);
           if(result.status==='error'||result.status==='cancelled'){row.terminal=true;throw Error(result.error??'V 后台任务未完成');}
           if(result.status!=='running'&&result.status!=='starting')throw Error('V 后台任务状态无效');
+          const idleMs=Date.now()-row.lastActivityAt,runtimeMs=Date.now()-row.admittedAt;
+          if(idleMs>=idleTimeoutMs||runtimeMs>=maxRuntimeMs)return timedOut(row,{idleMs,runtimeMs,reason:idleMs>=idleTimeoutMs?'idle':'max-runtime'});
           await pause();
         }
         throw Error('任务已取消');
       })();void complete.catch(()=>{});
-      timer=setTimeout(()=>{void cancelRow(row).catch(()=>{});row.reject(Error('V 后台任务超时，已请求取消'));},timeoutMs);timer.unref?.();
       const result=await Promise.race([complete,cancelled.promise]);
       if(row.retired)throw Error('任务已取消');
       const parsed=readBackendResult(result);await taskDelivery?.completed(row.runId,parsed.text).catch(()=>{});
       return {backend:'V',runId:row.runId,result:parsed.text,...(parsed.summary?{spokenSummary:parsed.summary}:{})};
-    }catch(error){if(!row.retired){await taskDelivery?.failed(row.runId,error).catch(()=>{});if(row.taskId&&!row.terminal)await cancelRow(row).catch(e=>log(row,'backend.cancel-unconfirmed',{error:e.message}));}throw error;}
-    finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);await row.cancelPromise?.catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;}
+    }catch(error){if(!row.retired){await taskDelivery?.failed(row.runId,error).catch(()=>{});if(row.taskId&&!row.terminal)await cancelRow(row,'failure').catch(e=>log(row,'backend.cancel-unconfirmed',{error:e.message}));}throw error;}
+    finally{signal?.removeEventListener('abort',abort);await row.cancelPromise?.catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;}
+  }
+  function finished(row,result){
+    if(typeof result.text!=='string'||!result.text.trim())throw Error('后台没有返回完整结果');
+    log(row,'backend.completed',{result:result.text,taskId:row.taskId,finalRunId:result.runId,runs:result.runs});
+    log(row,'backend.stages-observed',row.stages.observed());
+    return result.text;
+  }
+  // A real timeout: stop the task as a timeout. If it finished while being
+  // stopped, its result is delivered as the completed task it is.
+  async function timedOut(row,{idleMs,runtimeMs,reason}){
+    log(row,'backend.timeout',{taskId:row.taskId,reason,idleMs,runtimeMs});
+    const receipt=await gateway.request('voice.product.task.cancel',{taskId:row.taskId,reason:'timeout'},{timeoutMs:20000});
+    if(receipt.taskId!==row.taskId)throw Error('后台任务停止尚未确认');
+    log(row,'backend.cancel-observed',{taskId:row.taskId,reason:'timeout',receipt});
+    if(receipt.completed===true){const result=await read(row);if(result.status==='ok')return finished(row,result);}
+    if(receipt.cancelled!==true)throw Error('后台任务停止尚未确认');
+    row.terminal=true;
+    throw Error(reason==='idle'?`后台任务 ${Math.round(idleMs/60000)} 分钟没有任何进展，已按超时停止`:`后台任务运行超过 ${Math.round(runtimeMs/60000)} 分钟，已按超时停止`);
   }
   // The backend's own public line, from its progress record or its preamble
   // event: whichever arrives first is said once.
@@ -112,6 +134,7 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     if(!['agent','session.tool'].includes(event?.event)||!row||row.retired)return;
     // A sub-agent this task spawned does the work in its own session and runs.
     if(!row.runs.has(p?.runId)&&!(typeof p?.sessionKey==='string'&&row.children.has(p.sessionKey)))return;
+    touch(row);
     const child=spawnedChild(p);
     if(child&&row.children.size<16){row.runs.add(child.runId);row.children.add(child.sessionKey);log(row,'backend.child-run',{childRunId:child.runId});}
     const d=p.data??{};
@@ -129,7 +152,7 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     log(row,'backend.control',{mode:params.mode,ok:result.ok===true,queued:result.queued===true,applied:result.applied===true});
     if(['steer','followup'].includes(params.mode)&&result.ok&&result.queued!==true)return {...result,ok:false,reason:'not_accepted'};
     return {...result,...(result.queued?{applied:false,instruction:'原任务已接受条件，尚未确认应用。不要说修改已经完成，也不要重新启动任务。'}:{})};
-  },cancel:async()=>{const row=active;if(!row)return {cancelled:true};const value=await cancelRow(row);await taskDelivery?.cancelled(row.runId).catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;return value;},snapshot:()=>active?{callId:active.callId,runId:active.runId,taskId:active.taskId,retired:active.retired}:null,
+  },cancel:async()=>{const row=active;if(!row)return {cancelled:true};const value=await cancelRow(row,'user');await taskDelivery?.cancelled(row.runId).catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;return value;},snapshot:()=>active?{callId:active.callId,runId:active.runId,taskId:active.taskId,retired:active.retired}:null,
     stage:()=>active&&active.admittedAt&&!active.retired?{...active.stages.snapshot(),admittedAt:active.admittedAt,lastSpoken:active.stages.lastSpoken()}:null,
     stageSpoken:label=>active?.stages.spoken(label)};
 }

@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-app-web-parity-20261203",
-  "version": "voice-app-web-parity.20261203.1",
-  "entryCommit": "2163ba7d33b7a9594e610cdf456112dcd29ff1ab",
-  "deviceEntryCommit": "2163ba7d33b7a9594e610cdf456112dcd29ff1ab",
-  "filesSha256": "27c2aabdaf25f158474ad743890939e91fe413e1fdb15ceacd00033d9ffc9889",
-  "registration": "voice-app-web-parity-20261203/release.json",
-  "previousEntryCommit": "51cf90f92959d1883c2632c281c5bd919cb94cb7",
+  "release": "voice-task-timeout-20261204",
+  "version": "voice-task-timeout.20261204.1",
+  "entryCommit": "2a080f971b4216dd392a22a7122377532c4f52ca",
+  "deviceEntryCommit": "2a080f971b4216dd392a22a7122377532c4f52ca",
+  "filesSha256": "234d406f8a3bcf53bc8a38627e0b8da2e8d3945e1a24ec535cdaed154b46800d",
+  "registration": "voice-task-timeout-20261204/release.json",
+  "previousEntryCommit": "2163ba7d33b7a9594e610cdf456112dcd29ff1ab",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-03T20:20:00+08:00",
-  "runtimeDifference": "App 按 nativeFeatures 声明拿到网页的行为：插话时压低 V、边说边出字、同步失败提示、重拨带 resumed（build 56 起）；单连接拨号接受 resumed，网页重拨不再 400。断线重连在真机上仍未接上，另修。"
+  "validatedAt": "2026-12-04T16:58:00+08:00",
+  "runtimeDifference": "交给 V 的后台任务只在真超时（20 分钟无进展或超过 2 小时）时停止，完成优先；超时不再显示成用户取消。"
 }
