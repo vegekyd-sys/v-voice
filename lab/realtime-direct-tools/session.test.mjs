@@ -3700,9 +3700,9 @@ test('with 主动说话 on, a turn on a silent line is the model\'s own, and ano
   // The caller speaks (their voice reaches the model) and asks again: made.
   event({type:'conversation.item.input_audio_transcription.started',item_id:'u3'});
   const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
-  const heard=()=>up().sent.some(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0));
-  for(let i=0;i<200&&!heard();i++){f.client.emit('message',loud,true);await delay(20);}
-  assert(heard());
+  const heard=()=>up().sent.filter(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0)).length>=10;
+  for(let i=0;i<300&&!heard();i++){f.client.emit('message',loud,true);await delay(20);}
+  assert(heard(),'a second of the caller\'s voice reached the model');
   turn('u3','再做一张','c3');
   assert(await until(()=>delivered('c3')));
   assert.equal(commands.length,2);
@@ -3726,4 +3726,20 @@ test('with 主动说话 on, the answer to a turn the model opened itself is stop
   assert(await until(()=>f.client.sent.some(e=>JSON.stringify(e).includes('audio.clear'))),'its answer is cleared from the phone');
   assert(up().sent.some(e=>e.type==='response.cancel'));
   assert(f.audit.some(e=>e.type==='transcript'&&e.own===true));
+});
+
+// The same day the rule above first judged by time since the voice, and hid two of the caller's real sentences: with
+// 主动说话 on, their final words came more than 1.5 s after they spoke. The caller's voice since their last turn decides.
+test('with 主动说话 on, the caller\'s words that come late after they spoke are still the caller\'s',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'}});
+  t.after(()=>f.service.dispose());
+  assert.equal(await f.service.setProactive(f.reservation.voiceSessionId,true),true);
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const voiced=()=>up().sent.filter(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0)).length;
+  for(let i=0;i<300&&voiced()<10;i++){f.client.emit('message',loud,true);await delay(20);}
+  await delay(2000);
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',question_id:'u1',transcript:'来，我们一起合个影吧'});
+  assert(await until(()=>f.audit.some(e=>e.type==='transcript'&&e.role==='user'&&e.text==='来，我们一起合个影吧')));
+  assert(!f.audit.some(e=>e.type==='transcript'&&e.own===true),'the caller\'s, not the model\'s own');
 });

@@ -46,8 +46,9 @@ const UNANSWERED_LINE = '刚才那句我没接上，你再说一遍？';
 const CONFIRM_MS = 1800; // inside HESITATION_MS: settled before the empty turn is closed
 const SEED_ECHO = Object.freeze({maxUnits:40,minShare:0.8});
 const VOICED_CANCEL_MS = 400;
-// With 主动说话 on, a caller turn with no voice in it for this long is one the model opened itself.
-const OWN_TURN_QUIET_MS = 1500;
+// With 主动说话 on, a caller turn with fewer voiced 20 ms frames than this since the caller's last turn is one the model
+// opened itself (a real utterance has dozens; the model's own turns come on a silent line).
+const OWN_TURN_MAX_VOICED = 5;
 // How long a lesson the model canceled waits for the floor judge before it is said on regardless.
 const FLOOR_WAIT_MS = 6000;
 const ECHO_MEMORY_MS = 20000;
@@ -282,7 +283,7 @@ export class SeedRealtimeBridge {
     let energy = 0;
     for (let i = 0; i + 1 < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
     const rms = Math.sqrt(energy / (frame.length / 2));
-    if (rms > VOICE_RMS && !this.typed) { this.voiceAt = now; if (this.turn) { this.turn.voiced = true; this.reportSpeech(this.turn); } }
+    if (rms > VOICE_RMS && !this.typed) { this.voiceAt = now; this.voicedFrames = (this.voicedFrames ?? 0) + 1; if (this.turn) { this.turn.voiced = true; this.reportSpeech(this.turn); } }
     if (TRACE) {
       // Microphone level as the model hears it: one line per 200 ms window, peak RMS.
       this.levelPeak = Math.max(this.levelPeak ?? 0, rms);
@@ -497,6 +498,8 @@ export class SeedRealtimeBridge {
         if (e.type.endsWith('.completed') && !this.typedTranscript && typeof text === 'string') {
           const question = e.question_id || e.item_id;
           const echo = Boolean(text.trim()) && this.echo(text);
+          // (The caller's voice since their last turn: what tells their turns from the ones the model opens itself.)
+          const voiced = this.voicedFrames ?? 0; this.voicedFrames = 0;
           if (this.turn && this.turn.item === inputItem && this.turn.reported) r.onInputSpeech?.(false,{recognized:Boolean(text.trim()) && !echo});
           if (echo) {
             // V's own voice heard back: not the caller's turn (the service keeps it as such), and the model's
@@ -506,9 +509,10 @@ export class SeedRealtimeBridge {
             r.onDiagnostic?.({stage:'playback-echo'});
             if (this.turn?.item === inputItem) this.turn.phantom = true;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
-          } else if (this.proactive && !(this.turn?.item === inputItem && this.turn.voiced) && performance.now() - (this.voiceAt ?? -Infinity) > OWN_TURN_QUIET_MS) {
+          } else if (this.proactive && voiced < OWN_TURN_MAX_VOICED) {
             // With 主动说话 on the model also opens caller turns itself, on a silent line ("好", "我", "你" on 12/04 with the
-            // microphone quiet; they come without a transcription.started): the turn is the model's own, not the caller's.
+            // microphone quiet): no voice from the caller since their last turn makes it the model's own, not the caller's.
+            // (Not the time since the voice: with 主动说话 on, a caller's final words came more than 1.5 s after they spoke.)
             // Its answer is what V says on its own, except while one of V's tool calls is still out: then it speaks for a
             // result not in yet (12/04: "合影做好了" 10 s before the picture was), and is stopped or never played.
             if ([...this.pendingTools.values()].some(batch => [...batch.values()].some(item => !item))) {
