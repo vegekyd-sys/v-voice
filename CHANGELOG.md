@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 — 电视连续查看生成视频
+
+- 电视只自动播放当前画布上最新就绪的视频。之前的视频仍可打开，放大查看或换页时会释放上一条视频的播放器。
+
 ## 2026-12-05 — Describing the camera is no promise to make a picture (`voice-media-promise.20261205.1`)
 
 - Models with the new `mediaPromise:'judged'` trait (SeedRealtime, Gemini 4 Live): whether V's line promised a picture or a video it then did not start is decided by the Decisions model (`createMediaPromiseJudge`, `media-turn-recovery.mjs`), not by its words. With 主动说话 on, SeedRealtime's description of the camera ("现在画面切到桌面…") matched the word check, and V said 「刚才那个我其实还没开始做。你说一声“开始做”」 for a picture never asked for (production, 12/05 02:16). No answer or no key: never nudged. SeedDuplex and GPT Live 1.1 keep the word check unchanged.
