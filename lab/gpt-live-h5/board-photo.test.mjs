@@ -516,3 +516,60 @@ test('a site whose pictures were found wrong more often than right ranks lower f
   await other.find('甲 宝可梦'); await other.confirm('甲 宝可梦');
   assert.match((await other.find('乙 宝可梦')).from.join(' '), /games\.example/u);
 });
+
+test('an image-search key out of credit (402) is set aside and the next key asks; after half an hour it is tried again', async () => {
+  let time = 0;
+  const asked = [], events = [], spent = new Set(['free-key']);
+  const finder = createPhotoFinder({lookup, braveKey: 'free-key, paid-key', braveGapMs: 0, languages: [], now: () => time, wait: async () => {},
+    observe: event => events.push(event),
+    fetchImpl: async (url, init) => {
+      if (!url.startsWith('https://api.search.brave.com/')) return image(distinct());
+      const key = init.headers['x-subscription-token'];
+      asked.push(key);
+      return spent.has(key) ? {ok: false, status: 402} : json({results: [{title: new URL(url).searchParams.get('q'), thumbnail: {src: 'https://imgs.search.brave.com/' + asked.length}}]});
+    }});
+  assert.ok(await finder.find('甲'), 'the second key found it');
+  assert.deepEqual(asked, ['free-key', 'paid-key']);
+  const switched = events.find(event => event.type === 'board.photo-key');
+  assert.deepEqual(switched, {type: 'board.photo-key', status: 402, key: 1, of: 2, left: 1});
+  assert.equal(JSON.stringify(events).includes('free-key'), false, 'no key is ever logged');
+  assert.ok(await finder.find('乙'));
+  assert.deepEqual(asked.slice(2), ['paid-key'], 'the spent key is not asked again at once');
+  time += 31 * 60000; spent.delete('free-key');
+  assert.ok(await finder.find('丙'));
+  assert.deepEqual(asked.slice(3), ['free-key'], 'half an hour later the first key is used again');
+});
+
+test('with every image-search key out of credit, the pages V searches are used and nothing is settled', async () => {
+  const asked = [];
+  const finder = createPhotoFinder({lookup, braveKey: 'a,b', braveGapMs: 0, languages: [], wait: async () => {},
+    search: async query => ({results: [{url: 'https://share.example/' + encodeURIComponent(query)}]}),
+    fetchImpl: async url => {
+      if (url.startsWith('https://api.search.brave.com/')) { asked.push(url); return {ok: false, status: 402}; }
+      if (url.startsWith('https://share.example/') && !url.endsWith('.png')) return html('<html><head><title>丁</title></head><body><img alt="丁 图片" src="/images/d.png"></body></html>');
+      return image(distinct(), 'image/png');
+    }});
+  const found = await finder.find('丁');
+  assert.equal(asked.length, 2, 'each key once');
+  assert.ok(found, 'found on a page V searched');
+  assert.equal(await finder.find('戊 不存在'), null);
+  assert.equal(asked.length, 2, 'spent keys are not asked again');
+  assert.equal(finder.settled('戊 不存在'), false, 'out of credit is "not just now", never "no such picture"');
+});
+
+test('a key the image search does not know (422 SUBSCRIPTION_TOKEN_INVALID) is set aside too; another 422 is not', async () => {
+  const asked = [];
+  const finder = createPhotoFinder({lookup, braveKey: 'typo-key,good-key', braveGapMs: 0, languages: [], wait: async () => {},
+    fetchImpl: async (url, init) => {
+      if (!url.startsWith('https://api.search.brave.com/')) return image(distinct());
+      const key = init.headers['x-subscription-token'];
+      asked.push(key);
+      if (key === 'typo-key') return {ok: false, status: 422, json: async () => ({error: {code: 'SUBSCRIPTION_TOKEN_INVALID'}})};
+      if (url.includes(encodeURIComponent('坏'))) return {ok: false, status: 422, json: async () => ({error: {code: 'VALIDATION'}})};
+      return json({results: [{title: new URL(url).searchParams.get('q'), thumbnail: {src: 'https://imgs.search.brave.com/' + asked.length}}]});
+    }});
+  assert.ok(await finder.find('己'));
+  assert.deepEqual(asked, ['typo-key', 'good-key']);
+  assert.equal(await finder.find('坏'), null);
+  assert.equal(asked.slice(2).every(key => key === 'good-key'), true, 'a 422 about the query does not set the good key aside');
+});
