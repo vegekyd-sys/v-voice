@@ -209,6 +209,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type});
+    // Whether V's reply was judged to give a running task's result (pending-claims.mjs): a verdict, never words.
+    if(event.type==='speech.pending-claim-judged')return enqueue({...owner,type:event.type,claims:event.claims===true,
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{}),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;

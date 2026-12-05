@@ -623,7 +623,12 @@ export class SeedRealtimeBridge {
   }
   beginBackgroundTool(callId,question) {
     this.adoptBackgroundTool(callId,question);
-    this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
+    // V often says its line before it calls the tool ("好，我用小朋友能听懂的方式讲讲"): asked for one more after the
+    // call, it said a second ("好，我讲讲", production 12/05 09:22). What it has said in this reply decides.
+    const said = this.responseActive && this.spoken && !this.spoken.host && this.spoken.id === this.audioResponseId && this.spoken.text.trim();
+    this.submitToolResult(callId,said
+      ? {accepted:true,status:'working',instruction:'你这一轮已经开口确认过了，这次不要再说话，结果稍后播报。'}
+      : {accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
   completeBackgroundTool(callId,result,options={}) {
