@@ -1,11 +1,15 @@
 # Changelog
 
-## 2026-12-05 — The lesson, a running task and V's own talk stop repeating each other (`voice-task-overlap.20261205.1`)
+## 2026-12-05 — Lessons are not cut; the lesson, a running task and V's own talk stop repeating each other (`voice-task-overlap.20261205.1`)
 
 - New trait `taskClaims:'judged'` (SeedRealtime, Gemini 4 Live), two Decisions questions (`pending-claims.mjs`): while a backend task runs, whether V's reply gives its result or says it is done (once per reply; a yes stops the reply upstream and on the phone, then V says it is not done yet); and, in the caller's next two turns after a result or lesson is told, whether V's reply repeats it unasked (a yes stops it). No judge: nothing is stopped; other models keep the word check (`claimsCompletion`).
 - SeedRealtime: a background tool's receipt asks for no acknowledgement when V already spoke in that reply.
 - A second `delegate_to_v` while a task runs: "not started, not queued, not a failure, nothing to call unless the caller changes the task".
 - Transcript log: `speech.pending-claim-judged`, `speech.repeat-judged`, `speech.repeat-cut` (verdicts, never words).
+- SeedRealtime lessons: a caller turn that opens after V's line went out (most often V's own "好，我讲讲" heard back) no longer makes the lesson an ordinary reply, so it stays V's script under the floor judge instead of being cleared by its own echo (production 12/05 10:12–10:19: lessons cut 6–16 s in). Diagnostic `host-line`.
+- The judged promise check also asks whether V promised to explain and gave no lesson (production: "好，我讲讲" and no tool, no board); on SeedRealtime the service then starts the lesson on the caller's question; typed-turn models are nudged.
+- SeedRealtime's "刚才那句我没接上" waits while V still plays and is dropped for a turn that was V's own voice (Candidate echo replay: it cut a lesson four times).
+- `app-media-eval.mjs`: `VOICE_TEST_ECHO_GAIN` leaks V's playback into the synthetic microphone.
 
 ## 2026-12-05 — Describing the camera is no promise to make a picture (`voice-media-promise.20261205.1`)
 
