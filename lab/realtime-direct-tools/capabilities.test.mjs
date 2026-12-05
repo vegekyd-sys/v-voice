@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs} from './capabilities.mjs';
+import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs,traitsWithTrials} from './capabilities.mjs';
 import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
 import {DIRECT_MODELS} from './session.mjs';
@@ -90,4 +90,17 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
   assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
+});
+
+test('a trait trial changes only its own model, and only when a Candidate names it',()=>{
+  assert.equal(traitsWithTrials([]),modelTraits);
+  assert.equal(traitsWithTrials(['']),modelTraits,'an empty VOICE_TRAIT_TRIALS is the table');
+  assert.throws(()=>traitsWithTrials(['seedrealtime-duplx']),/Unknown trait trial/u);
+  const traits=traitsWithTrials(['seedrealtime-duplex']);
+  assert.equal(traits('seedrealtime').nativeDuplex,true);
+  assert.equal(traits('seedrealtime').selfInterrupts,false);
+  assert.equal(traits('seedrealtime').providerTurnEvents,true,'its other traits are kept');
+  assert.equal(traits('seedrealtime').directVision,true);
+  for(const model of Object.keys(MODEL_TRAITS).filter(m=>m!=='seedrealtime'))assert.equal(traits(model),modelTraits(model),model);
+  assert.equal(modelTraits('seedrealtime').nativeDuplex,false,'the table itself is unchanged');
 });

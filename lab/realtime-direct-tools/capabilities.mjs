@@ -59,6 +59,26 @@ export const MODEL_TRAITS=Object.freeze({
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */
 export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
+
+/**
+ * Trials: a model's traits as they would be, switched on by name on a Candidate (VOICE_TRAIT_TRIALS=name,…) for an
+ * A/B against the table above. Production names none, so the table is what it runs.
+ * seedrealtime-duplex: SeedRealtime on SeedDuplex's full-duplex path. What the phone already has plays on through the
+ *   model's own cancel; a new answer replaces it, as SeedDuplex's does; what is said over a lesson is the floor judge's.
+ *   The call gets the native duplex conversation policy. No echo gate of ours on the uplink (selfInterrupts off).
+ */
+export const TRAIT_TRIALS=Object.freeze({
+  'seedrealtime-duplex':Object.freeze({model:'seedrealtime',traits:Object.freeze({nativeDuplex:true,selfInterrupts:false})}),
+});
+/** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */
+export function traitsWithTrials(names=[]){
+  const trials=[...new Set(names.map(name=>String(name).trim()).filter(Boolean))];
+  for(const name of trials)if(!TRAIT_TRIALS[name])throw Error('Unknown trait trial: '+name);
+  if(!trials.length)return modelTraits;
+  const changed=new Map();
+  for(const name of trials){const {model,traits}=TRAIT_TRIALS[name];changed.set(model,Object.freeze({...(changed.get(model)??modelTraits(model)),...traits}));}
+  return model=>changed.get(model)??modelTraits(model);
+}
 /** The relay models a page or the App may dial, in one list (a new model is added above, nowhere else). */
 export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
 

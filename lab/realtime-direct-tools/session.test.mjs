@@ -7,6 +7,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
 import {createDirectVoiceService,directInstructions} from './session.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
+import {traitsWithTrials} from './capabilities.mjs';
+import {NATIVE_DUPLEX_POLICY} from './native-duplex-policy.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
 import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
@@ -3784,4 +3786,87 @@ test('with 主动说话 on, the rest of the question V is already answering does
   event({type:'conversation.item.input_audio_transcription.started',item_id:'q2',question_id:'q2'});
   event({type:'conversation.item.input_audio_transcription.delta',item_id:'q2',question_id:'q2',delta:'等一下等一下'});
   assert(await until(()=>clears()>0),'a new question over V stops it');
+});
+
+// The seedrealtime-duplex trial (capabilities.mjs TRAIT_TRIALS): SeedRealtime on SeedDuplex's full-duplex path.
+const duplexTraits=traitsWithTrials(['seedrealtime-duplex']);
+test('SeedRealtime duplex trial: the call takes the duplex policy, the service replaces V\'s speech itself, no echo gate',async t=>{
+  const tone=amp=>{const b=Buffer.alloc(960);for(let i=0;i<b.length;i+=2)b.writeInt16LE(i%4?amp:-amp,i);return b;};
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1,traitsFor:duplexTraits,
+    nativeInterrupt:()=>assert.fail('the keyword stop lane stays SeedDuplex\'s')});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.reservation.nativeDuplex,true);
+  assert.equal(f.reservation.providerTurnEvents,true);
+  assert.equal(f.reservation.nativeRuntime.playback.replaceResponse,false,'the App does not replace by id: the service clears');
+  assert(f.audit.some(e=>e.type==='call.media'&&e.nativeDuplex===true));
+  const creation=f.upstream.sent.find(e=>e.type==='session.create');
+  assert(creation.session.instructions.includes(NATIVE_DUPLEX_POLICY.trim().slice(0,40)));
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  const before=f.upstream.sent.length;
+  for(let i=0;i<5;i++){f.client.emit('message',tone(200),true);await delay(25);}
+  await delay(60);
+  const heard=f.upstream.sent.slice(before).filter(e=>e.type==='input_audio_buffer.append').map(e=>Buffer.from(e.audio,'base64'));
+  assert(heard.some(b=>b.some(x=>x!==0)),'the uplink reaches the model as it is, under V too');
+  // Main's path is unchanged without the trial.
+  const plain=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1});
+  t.after(()=>plain.service.dispose());
+  assert(!plain.upstream.sent.find(e=>e.type==='session.create').session.instructions.includes(NATIVE_DUPLEX_POLICY.trim().slice(0,40)));
+  assert(plain.audit.some(e=>e.type==='call.media'&&e.nativeDuplex===false));
+});
+
+for(const client of ['web','app']){
+  test(`${client}, SeedRealtime duplex trial: the model's cancel and the caller's words leave V playing; its answer replaces V`,async t=>{
+    const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:duplexTraits,...(client==='app'?{nativeRuntimeVersion:1}:{})});
+    t.after(()=>f.service.dispose());
+    const clears=()=>clientEffects(f,'audio.clear');
+    f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+    f.event({type:'response.created',question_id:'reply'});
+    f.event({type:'response.output_audio.delta',question_id:'reply',response_id:'v',delta:pcmOfChars(20)});
+    f.event({type:'response.canceled',question_id:'reply'});
+    f.event({type:'conversation.item.input_audio_transcription.started',item_id:'aside'});
+    f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'aside',delta:'老王你把快递拿进来'});
+    f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'aside',transcript:'老王你把快递拿进来'});
+    await delay(300);
+    assert.equal(clears().length,0,'neither the cancel nor words over V stop it');
+    // The model answers: that answer replaces what V still plays, at its first audio.
+    f.event({type:'response.created',question_id:'aside'});
+    f.event({type:'response.output_audio.delta',question_id:'aside',response_id:'v2',delta:pcmOfChars(5)});
+    assert.equal(clears().length,1);
+    assert.equal(clears()[0].retiredResponseId,'reply');
+    assert(f.audit.some(e=>e.type==='audio.clear'&&e.reason==='response-replaced'));
+  });
+}
+
+test('SeedRealtime duplex trial: V\'s line cut by its own voice heard back is said on at once; one the model answered is not',async t=>{
+  const {bridge,cleared,diagnostics,said}=seedBridge(t,{nativeDuplex:true});
+  const line='第一句是结果。第二句讲为什么。第三句讲接下来怎么办。';
+  bridge.adoptBackgroundTool('task','查一下');
+  bridge.completeBackgroundTool('task',{result:line},{spokenText:line});
+  await delay(60);
+  assert.deepEqual(said(),[line]);
+  bridge.playbackState(true);
+  bridge.receive({type:'response.created',question_id:'host'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'host',response_id:'hv',delta:pcmOfChars(8)});
+  bridge.receive({type:'response.canceled',question_id:'host'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'echo'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'echo',transcript:'第一句是结果'});
+  assert(diagnostics.includes('host-resumed'),'V\'s echo lets the line go on without waiting');
+  assert(!diagnostics.includes('turn-unanswered'));
+  assert.deepEqual(cleared,[]);
+  assert(await until(()=>said().length===2,3000));
+  assert.equal(said()[1],'第二句讲为什么。第三句讲接下来怎么办。');
+  // The same line cut by the caller, who the model answers: the answer replaces it and the rest is kept for "go on".
+  bridge.receive({type:'response.created',question_id:'host2'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'host2',response_id:'hv2',delta:pcmOfChars(4)});
+  bridge.receive({type:'response.canceled',question_id:'host2'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'ask'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'那明天呢'});
+  bridge.receive({type:'response.created',question_id:'ask'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'ask',response_id:'av',delta:pcmOfChars(4)});
+  assert.deepEqual(cleared.map(c=>c.reason),['response-replaced']);
+  assert.equal(cleared[0].retiredResponseId,'host2');
+  await delay(6500);
+  assert.equal(said().length,2,'not said on after the answer');
+  assert(bridge.takeCutLine());
+  assert(!said().some(text=>/再说一遍/u.test(text)),'the model staying quiet is not met with "say it again"');
 });

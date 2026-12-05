@@ -117,6 +117,9 @@ export class SeedRealtimeBridge {
     this.ignoredQuestions = new Set();
     this.proactive = request.proactive ?? PROACTIVE;
     this.callLog = [];
+    // On SeedDuplex's full-duplex path (a Candidate's trait trial, capabilities.mjs): the model's own cancel never clears
+    // what the phone has; an answer replaces it, as SeedDuplex's does, and what is said over a lesson is the floor judge's.
+    this.duplex = request.nativeDuplex === true;
   }
   send(message) {
     if (this.socket?.readyState !== 1 || this.closed) return false;
@@ -304,6 +307,7 @@ export class SeedRealtimeBridge {
       // A turn that opened on nothing the caller said is closed quietly: V goes on with its own line.
       this.unanswered = turn.phantom ? null : {at:now};
     }
+    if (this.unanswered && this.duplex) this.unanswered = null;
     if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed) {
       this.unanswered = null;
       if (!this.turn?.voiced && now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
@@ -432,9 +436,11 @@ export class SeedRealtimeBridge {
       const spoken = this.spoken?.id === retiredResponseId ? this.spoken : null;
       const line = spoken?.host ?? host ?? null;
       // A lesson still playing is the floor judge's (session.mjs): said to V it stops, side talk does not.
-      if (r.scriptedPlaying?.()) {
+      // On the duplex path every cancel is held so: what is on the phone plays on, an answer replaces it.
+      const scripted = Boolean(r.scriptedPlaying?.());
+      if (scripted || this.duplex) {
         clearTimeout(this.floorHold?.timer);
-        const held = this.floorHold = {retiredResponseId,host:line,generated:spoken?.generated === true,items:new Set(this.turn?.item ? [this.turn.item] : [])};
+        const held = this.floorHold = {retiredResponseId,host:line,generated:spoken?.generated === true,scripted,items:new Set(this.turn?.item ? [this.turn.item] : [])};
         // No verdict (nobody spoke, so the judge was never asked): the lesson is said on all the same.
         held.timer = setTimeout(() => { if (this.floorHold === held) this.floorVerdict('timeout'); },FLOOR_WAIT_MS);
       }
@@ -485,7 +491,7 @@ export class SeedRealtimeBridge {
           // (While a lesson plays, the floor judge decides: the caller may be talking to someone else.)
           // (Not the words of the question V is answering: with 主动说话 on SeedRealtime starts its answer before the caller's
           // words are final, and the rest of them cut V after a few words, every turn — App call of 12/05 00:23.)
-          else if (!this.interruption && this.clientPlaying && this.spoken && (e.question_id ?? inputItem) !== this.spoken.id && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
+          else if (!this.duplex && !this.interruption && this.clientPlaying && this.spoken && (e.question_id ?? inputItem) !== this.spoken.id && !echo && units(text) >= 3 && !this.typed && !r.scriptedPlaying?.()) this.interruptPlayback('caller-speech');
           // (With 主动说话 on, no caller voice since their last turn means the model opened this turn itself; such a turn may
           // never be finished, and its draft would stay up as the caller's words: "你 来" under the camera, 12/05.)
           const ownDraft = this.proactive && (this.voicedFrames ?? 0) < OWN_TURN_MAX_VOICED;
@@ -537,6 +543,10 @@ export class SeedRealtimeBridge {
           }
         }
         if (e.type.endsWith('.failed') && this.turn && this.turn.item === inputItem && this.turn.reported) r.onInputSpeech?.(false,{recognized:false});
+        // Duplex: a held cancel that came to nothing (V's own voice heard back, or no words) is let go at once; with words,
+        // the model's answer replaces V's line, or its silence lets it go when the hold runs out.
+        if (this.duplex && this.floorHold && !this.floorHold.scripted && this.floorHold.items.has(inputItem) &&
+            (e.type.endsWith('.failed') || !(typeof text === 'string' && text.trim()) || this.echo(text))) this.floorVerdict('none');
         if (e.type.endsWith('.completed') && this.interruption && !(typeof text === 'string' && text.trim())) this.releaseInterruption('no-words');
         this.typedTranscript = null;
         this.receivingSpeech = false;
@@ -569,6 +579,7 @@ export class SeedRealtimeBridge {
             this.logTurn('V',text);
           }
           const pcm = Buffer.from(e.audio ?? e.delta,'base64');
+          if (this.duplex) this.replaceOnPhone();
           if (this.hostResponse) { this.hostResponse.firstAudioAt ??= performance.now(); this.hostResponse.bytes += pcm.length; }
           // V's own line (a lesson, a result) is speech read out from a script, as on SeedDuplex: the service
           // tracks where the phone is in it and lets the floor judge weigh what the caller says over it.
@@ -719,6 +730,27 @@ export class SeedRealtimeBridge {
         this.request.onDiagnostic?.({stage:'host-resumed',chars:Array.from(rest).length});
       }
     }
+  }
+  // Duplex: the model's answer (not one of V's own lines) replaces what the phone still plays of an earlier reply, as a
+  // new response replaces the speech on SeedDuplex. A held lesson is left to the floor judge (the session holds this
+  // answer, and the clear with it, until it has judged).
+  replaceOnPhone() {
+    const id = this.audioResponseId, previous = this.playingId;
+    if (this.playingId === id) return;
+    this.playingId = id;
+    if (this.hostResponse || !previous) return;
+    // The model answered: V's line it had stopped making is not said on (kept for "go on").
+    const held = this.floorHold;
+    if (held && !held.scripted) {
+      clearTimeout(held.timer);
+      this.floorHold = null;
+      const rest = held.host && this.hostRemainder(held.host,{heard:true});
+      if (rest) this.cutLine = {text:rest,source:held.host.source,at:performance.now()};
+    }
+    if (!held?.scripted) this.hostQueue = this.hostQueue.filter(line => !line.resume);
+    if (!(this.clientPlaying || performance.now() - (this.clientStoppedAt ?? -Infinity) < 300)) return;
+    this.request.onDiagnostic?.({stage:'response-replaced'});
+    this.request.onClearAudio?.('response-replaced',{retiredResponseId:previous});
   }
   // Stop what V is saying for the caller, whether or not the model still makes it.
   interruptPlayback(reason) {

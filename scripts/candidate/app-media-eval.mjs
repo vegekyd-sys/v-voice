@@ -85,6 +85,11 @@ const log = [], turns = [];
 const audioStarts = new Set();
 const gestureAudio = [];
 let recordGestures = false;
+// VOICE_TEST_ECHO_GAIN (0–0.5): V's own voice leaks back into the microphone at this gain while it plays, as an App
+// whose echo canceller lets some through does (12/05: a lesson cut by its own words heard back). 0: a clean line.
+const echoGain = Number(process.env.VOICE_TEST_ECHO_GAIN ?? 0);
+if (!(echoGain >= 0 && echoGain <= 0.5)) throw Error('Echo gain is 0–0.5');
+let echo = Buffer.alloc(0);
 const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion: '1', ...(declare ? {nativeMediaVersion: '1'} : {})});
 const features=(status.nativeFeatures??[]).filter(value=>['resume','caption'].includes(value));
 if(cameraData&&features.length)query.set('nativeFeatures',features.join(','));
@@ -131,11 +136,13 @@ ws.on('message', raw => {
       if(cameraData&&e.responseId&&!audioStarts.has(e.responseId)){
         audioStarts.add(e.responseId);log.push({type:'audio.first',at:now(),playAt:Math.max(now(),play.until),id:e.responseId});
       }
-      const raw = e.codec ? decoder(e.packets, e.samples, recordGestures) : Buffer.from(e.audio, 'base64');
+      const raw = e.codec ? decoder(e.packets, e.samples, recordGestures || echoGain > 0) : Buffer.from(e.audio, 'base64');
+      if (echoGain > 0 && Buffer.isBuffer(raw)) echo = Buffer.concat([echo, raw]);
       if(recordGestures)gestureAudio.push({at:Math.max(now(),play.until),pcm:raw});
       onAudio(typeof raw==='number'?raw:raw.length);
     }
-    if (e.op === 'audio.clear') { clear(); if(itinerary)log.push({type:e.op,at:now(),responseId:e.responseId}); }
+    // (How much of V's audio the clear took off the phone unplayed.)
+    if (e.op === 'audio.clear') { const droppedMs = Math.max(0, play.until - now()); clear(); echo = Buffer.alloc(0); if(itinerary)log.push({type:e.op,at:now(),responseId:e.retiredResponseId??e.responseId,droppedMs}); }
     if(itinerary&&['task.upsert','task.remove','document.present'].includes(e.op))
       log.push({type:e.op,at:now(),id:e.id??e.document?.id,activity:e.activity,stage:e.stage,outcome:e.outcome,
         // A made picture's address, for looking at what was made from synthetic material.
@@ -178,9 +185,14 @@ const mic = setInterval(() => {
   if (!ready) return;
   const frame = Buffer.alloc(960);
   if (speech) { speech.copy(frame, 0, offset, Math.min(offset + 960, speech.length)); offset += 960; if (offset >= speech.length) { speech = null; turn().endedAt = now(); } }
+  // What the phone is playing now, heard back at echoGain on top of the caller's own speech.
+  if (echoGain > 0 && echo.length && play.until > now()) {
+    const heard = echo.subarray(0, 960); echo = echo.subarray(heard.length);
+    for (let i = 0; i + 1 < heard.length; i += 2) frame.writeInt16LE(Math.max(-32768, Math.min(32767, frame.readInt16LE(i) + Math.round(heard.readInt16LE(i) * echoGain))), i);
+  } else if (play.until <= now()) echo = Buffer.alloc(0);
   // Speaking state follows the player, as the App reports it.
   const speaking = play.until > now();
-  if (speaking !== play.speaking) { play.speaking = speaking; send({type: 'playback.state', speaking}); }
+  if (speaking !== play.speaking) { play.speaking = speaking; if (speaking) play.since = now(); send({type: 'playback.state', speaking}); if (itinerary) log.push({type: 'play', at: now(), speaking}); }
   frames++;
   if (behind) { shed++; return; }
   if (nativeMedia?.input === 'opus24-v1') { send({type: 'input.opus', audio: encoder.encode(frame, 480).toString('base64')}); opusPackets++; }
@@ -238,6 +250,13 @@ async function cameraRun() {
     for(const step of itinerary.actions){
       await until(()=>now()-stressStart>=step.atMs||ws.readyState!==WebSocket.OPEN,Math.max(1,step.atMs-(now()-stressStart)+100));
       if(ws.readyState!==WebSocket.OPEN)break;
+      // `afterSpeechMs`: said once V has been speaking that long without a break, as a person cuts in on what V is
+      // saying (a side remark, a stop). Not said if V does not speak for that long within 45 s.
+      if(step.afterSpeechMs){
+        const from=now();
+        const ok=await until(()=>play.speaking&&play.since>=from-60000&&now()-Math.max(play.since,from)>=step.afterSpeechMs||ws.readyState!==WebSocket.OPEN,45000);
+        if(!ok||ws.readyState!==WebSocket.OPEN){event('itinerary.skipped',step);continue;}
+      }
       event('itinerary.step',step);
       if(step.camera==='on')void camera();
       if(step.proactive!==undefined){proactive=await toggle(step.proactive)?step.proactive:proactive;event('proactive',{on:proactive});}

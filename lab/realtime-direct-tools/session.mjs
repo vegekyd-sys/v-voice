@@ -402,6 +402,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // Whose speech the yield and the floor judge look after: SeedDuplex's, and any model that reports the
   // caller's turns itself (SeedRealtime). One mechanism for both, not a second one per model (12/03).
   const floorModel=s=>Boolean(s.nativeDuplex||traitsOf(s).providerTurnEvents===true);
+  // SeedDuplex's own farewell handling: a goodbye said in a new response counts, one still in the reply that hung up
+  // does not. A model that reports its own turns goes on in the reply that called the tool under the same id, so its
+  // goodbye always counts (as it does off the duplex path).
+  const nativeEnding=s=>Boolean(s.nativeDuplex&&traitsOf(s).providerTurnEvents!==true);
   const stillPlaying=s=>{const position=s.playing?s.playback.snapshot({chars:Array.from(s.playbackText.text).length}):null;return position?.scripted&&position.remainingMs>=(speechYield?.minRemainingMs??2000)?position:null;};
   // (A typed message is never weighed as side talk: typing it is addressing V. Its speech already stopped V.)
   const yieldSpeech=(s,active,detail)=>{
@@ -569,7 +573,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const acceptEnding=(s,callId)=>{
     clearEnding(s);const ending=s.ending={callId,hasAudio:false,history:s.latestUserTurn?[{role:'user',text:s.latestUserTurn.text}]:[],priorResponseId:s.bridge.audioResponseId??null};
     emit(s,{type:'end.accepted',callId});
-    if(!s.nativeDuplex)return;
+    if(!nativeEnding(s))return;
     const valid=()=>current(s)&&s.ending===ending;
     const finishSilent=()=>{
       if(!valid()||ending.hasAudio)return;
@@ -704,7 +708,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // uplink for `appMediaModels` (every relay model unless VOICE_APP_MEDIA_MODELS narrows it); a model left
     // out keeps PCM, and every App that asks still measures its uplink and playback.
     if(nativeMediaVersion===1){const opus=appMediaModels.includes(model);s.nativeMedia={version:1,input:opus?'opus24-v1':'pcm16',output:opus?'opus24-v1':'pcm16',markMS:1000,statsMS:2000,shed:opus};if(opus){s.micDecoder=createMicDecoder();s.outputEncoder=createOpusDownlink();}}
-    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null,speechYield:speechYield?'duck':null,features:parseNativeFeatures(nativeFeatures)});
+    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex&&!providerTurns,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null,speechYield:speechYield?'duck':null,features:parseNativeFeatures(nativeFeatures)});
     // An admitted call can load its environment while the HTTP response and
     // authenticated relay handshake travel. No provider or microphone is opened.
     if(s.actorScoped&&s.sessionBound&&!s.unidentified){
@@ -1300,7 +1304,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         ? text => emit(s, {type:'input.caption', text:request.isPlaybackEcho(text) ? '' : text}) : undefined,
       onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
-      onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
+      onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!nativeEnding(s)||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
       onTranscript:(role,text,final,source,metadata={})=>{
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
@@ -1471,7 +1475,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(current(s))connectionStage('model-ready');
     };
     const connectSpeechControl=async()=>{
-      if(s.nativeDuplex&&nativePlaybackPolicy!=='provider'&&nativeInterrupt&&current(s)){
+      if(s.nativeDuplex&&!traitsOf(s).providerTurnEvents&&nativePlaybackPolicy!=='provider'&&nativeInterrupt&&current(s)){
         connectionStage('speech-control-connecting');
         s.interruptDetector=nativeInterrupt({inputSampleRate:s.inputSampleRate,
           isSpeaking:()=>current(s)&&Boolean(s.playing||s.bridge?.responseActive),
