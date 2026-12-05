@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-05 — The lesson, a running task and V's own talk stop repeating each other (`voice-task-overlap.20261205.1`)
+
+- New trait `taskClaims:'judged'` (SeedRealtime, Gemini 4 Live), two Decisions questions (`pending-claims.mjs`): while a backend task runs, whether V's reply gives its result or says it is done (once per reply; a yes stops the reply upstream and on the phone, then V says it is not done yet); and, in the caller's next two turns after a result or lesson is told, whether V's reply repeats it unasked (a yes stops it). No judge: nothing is stopped; other models keep the word check (`claimsCompletion`).
+- SeedRealtime: a background tool's receipt asks for no acknowledgement when V already spoke in that reply.
+- A second `delegate_to_v` while a task runs: "not started, not queued, not a failure, nothing to call unless the caller changes the task".
+- Transcript log: `speech.pending-claim-judged`, `speech.repeat-judged`, `speech.repeat-cut` (verdicts, never words).
+
 ## 2026-12-05 — Describing the camera is no promise to make a picture (`voice-media-promise.20261205.1`)
 
 - Models with the new `mediaPromise:'judged'` trait (SeedRealtime, Gemini 4 Live): whether V's line promised a picture or a video it then did not start is decided by the Decisions model (`createMediaPromiseJudge`, `media-turn-recovery.mjs`), not by its words. With 主动说话 on, SeedRealtime's description of the camera ("现在画面切到桌面…") matched the word check, and V said 「刚才那个我其实还没开始做。你说一声“开始做”」 for a picture never asked for (production, 12/05 02:16). No answer or no key: never nudged. SeedDuplex and GPT Live 1.1 keep the word check unchanged.
