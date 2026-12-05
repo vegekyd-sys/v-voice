@@ -28,6 +28,10 @@ export function createPlaybackPosition({now = Date.now, prefillMs = PREFILL_MS} 
         current = {responseId: responseId ?? null, scripted, sentMs: 0, startAt: Math.max(at + prefillMs, before), pausedMs: 0, pausedAt: null, generated: false, queued: null};
       }
       current.sentMs += bytes / BYTES_PER_MS;
+      // Audio after the response was said to be done: it was not. SeedRealtime ends a lesson's response and goes on
+      // sending its audio (Candidate 12/05 13:11: done at 8.7 s of a ~27 s lesson). Taken as done, the lesson seemed to
+      // end within 2 s, the floor judge let go of it, and the caller's "嗯" stopped it.
+      current.generated = false;
     },
     /** Upstream finished generating `responseId`: everything of it is on the phone. */
     generated(responseId) { if (current && (responseId === undefined || current.responseId === responseId)) current.generated = true; },

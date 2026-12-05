@@ -31,3 +31,18 @@ test('the words around where playback is', () => {
   assert.deepEqual(splitSpoken('一二三四五六七八九十', 3000, 10000), {said: '一二三', ahead: '四五六七八九十'});
   assert.deepEqual(splitSpoken('', 1, 2), {said: '', ahead: ''});
 });
+
+test('audio after a response was said to be done means it was not: what is left is reckoned from its text again', async () => {
+  const {createPlaybackPosition, SPOKEN_MS_PER_CHAR} = await import('./playback-position.mjs');
+  let at = 0;
+  const p = createPlaybackPosition({now: () => at, prefillMs: 0});
+  const chars = 150; // a lesson of about 27 s
+  p.sent('lesson', 48 * 8700, {scripted: true});
+  p.generated('lesson');
+  p.sent('lesson', 48 * 3300, {scripted: true});
+  at = 10400;
+  const left = p.snapshot({chars});
+  assert.equal(left.generated, false);
+  assert.equal(left.scripted, true);
+  assert(left.remainingMs > 15000, `still ${left.remainingMs} ms to play of ${chars * SPOKEN_MS_PER_CHAR}`);
+});
