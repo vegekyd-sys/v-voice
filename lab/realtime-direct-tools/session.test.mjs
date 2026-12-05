@@ -3852,3 +3852,30 @@ test('SeedRealtime: a background tool after V already spoke in the reply asks fo
  assert(await until(()=>receipt('second')));
  assert.match(receipt('second'),/只用一句短话确认已开始/u);
 });
+// Candidate 12/05: "好的" after the meeting count was told, and V said the three times again.
+test('judged models: a reply that only repeats a result just told is stopped; one the caller asked for is not',async t=>{
+ const asked=[];
+ const resultRepeats=async({result,caller,said})=>{asked.push({result,caller,said});const repeats=caller==='好的';return {repeats,probability:repeats?0.9:0.05,ms:2};};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},resultRepeats,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ await delegated(f,'查一下我这周有几个会');
+ f.completeBackend('这周一共三场会，周一、周三、周五。');
+ assert(await until(()=>heard(f).some(x=>x.includes('一共三场会'))));
+ // The host line plays (its caption is shown as V's, with its source).
+ f.event({type:'response.created',question_id:'host'});f.event({type:'response.output_audio.delta',question_id:'host',delta:Buffer.alloc(960).toString('base64')});f.event({type:'response.done',question_id:'host'});
+ assert(await until(()=>f.client.sent.some(e=>e.type==='transcript'&&e.source==='V-backend-summary')));
+ const turn=(q,words,reply)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:q});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:q,transcript:words});
+  f.event({type:'response.created',question_id:q});f.event({type:'response.output_audio.delta',question_id:q,delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_text.delta',question_id:q,delta:reply});f.event({type:'response.output_text.done',question_id:q,text:reply});};
+ turn('q1','好的','那三场分别在周一、周三和周五。');
+ assert(await until(()=>f.audit.some(e=>e.type==='speech.repeat-cut')),'the unasked repeat is stopped');
+ assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='repeat'));
+ f.event({type:'response.done',question_id:'q1'});
+ turn('q2','再说一遍','这周一共三场，周一、周三、周五。');
+ assert(await until(()=>f.audit.filter(e=>e.type==='speech.repeat-judged').length===2));
+ await delay(20);assert.equal(f.audit.filter(e=>e.type==='speech.repeat-cut').length,1,'asked for again: said');
+ assert.equal(asked[0].result,'这周一共三场会，周一、周三、周五。');
+ // Past the caller's next two turns, nothing is asked.
+ f.event({type:'response.done',question_id:'q2'});
+ turn('q3','好的','嗯，有需要再叫我。');await delay(30);
+ assert.equal(asked.length,2);
+});

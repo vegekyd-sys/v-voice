@@ -209,6 +209,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type});
+    // Whether V's reply was judged to repeat a result it had just told, and the stop (pending-claims.mjs): never words.
+    if(event.type==='speech.repeat-judged')return enqueue({...owner,type:event.type,repeats:event.repeats===true,
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    if(event.type==='speech.repeat-cut')return enqueue({...owner,type:event.type,...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{})});
     // Whether V's reply was judged to give a running task's result (pending-claims.mjs): a verdict, never words.
     if(event.type==='speech.pending-claim-judged')return enqueue({...owner,type:event.type,claims:event.claims===true,
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
