@@ -3785,3 +3785,135 @@ test('with 主动说话 on, the rest of the question V is already answering does
   event({type:'conversation.item.input_audio_transcription.delta',item_id:'q2',question_id:'q2',delta:'等一下等一下'});
   assert(await until(()=>clears()>0),'a new question over V stops it');
 });
+
+// Candidate 12/05 (SeedRealtime): "对，是这样" during a calendar lookup, and V answered "对，是4个" with the task at work.
+test('judged models: a reply giving a running task\'s result is retired on the judge\'s word, not on its words',async t=>{
+ const asked=[];
+ const pendingClaims=async({task,said})=>{asked.push({task,said});return {claims:/4个/u.test(said),probability:/4个/u.test(said)?0.95:0.02,ms:3};};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ await delegated(f,'查一下我这周飞书日历上有几个会');
+ const reply=(id,text)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q-'+id});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q-'+id,transcript:'嗯'});
+  f.event({type:'response.created',question_id:'q-'+id});f.event({type:'response.output_audio.delta',question_id:'q-'+id,delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_text.delta',question_id:'q-'+id,delta:text});f.event({type:'response.output_text.done',question_id:'q-'+id,text});};
+ reply('a','还在查，查完马上告诉你。');
+ assert(await until(()=>f.audit.some(e=>e.type==='speech.pending-claim-judged')));
+ await delay(30);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false,'still at work is no claim');
+ reply('b','对，是4个，刚才那个数已经对上了。');
+ assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the judged claim is retired');
+ assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='premature-claim'),'and stopped on the phone');
+ assert(f.upstream.sent.some(x=>x.type==='response.cancel'),'and cancelled upstream');f.event({type:'response.done',question_id:'q-b',response:{status:'cancelled'}});
+ assert(await until(()=>heard(f).includes('等一下，这个我还没弄完，弄好了告诉你。')));
+ assert.deepEqual(asked.map(a=>a.task),['查一下我这周飞书日历上有几个会','查一下我这周飞书日历上有几个会']);
+ // Each reply is asked about once.
+ assert.equal(f.audit.filter(e=>e.type==='speech.pending-claim-judged').length,2);
+});
+test('judged models without a judge: the words do not stand in, nothing is retired',async t=>{
+ const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ await delegated(f);
+ f.event({type:'response.created',question_id:'q1'});f.event({type:'response.output_audio.delta',question_id:'q1',delta:Buffer.alloc(960).toString('base64')});
+ f.event({type:'response.output_text.delta',question_id:'q1',delta:'后台整理好了，核心区别很明确：'});
+ await delay(50);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false);
+});
+// Production 12/05 09:22: "好，我用小朋友能听懂的方式讲讲。好，我讲讲。" — the call's receipt asked for a second line.
+test('SeedRealtime: a background tool after V already spoke in the reply asks for no second acknowledgement',async t=>{
+ const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ const receipt=id=>f.upstream.sent.filter(x=>x.type==='conversation.item.create').flatMap(x=>x.items).find(i=>i.role==='tool'&&i.call_id===id)?.content?.[0]?.text??'';
+ const ask=(q,said,callId,question)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:q});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:q,transcript:question});
+  f.event({type:'response.created',question_id:q});f.event({type:'response.output_audio.delta',question_id:q,delta:Buffer.alloc(960).toString('base64')});
+  if(said)f.event({type:'response.output_text.delta',question_id:q,delta:said});
+  f.event({type:'response.function_call_arguments.done',question_id:q,items:[{call_id:callId,name:'delegate_to_v',arguments:JSON.stringify({question})}]});};
+ ask('q1','好，我交给后台查一下。','first','查一下这周的会');
+ assert(await until(()=>receipt('first')));
+ assert.match(receipt('first'),/已经开口确认过了，这次不要再说话/u);
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));f.completeBackend('这周有三个会。');assert(await until(()=>f.audit.some(e=>e.type==='backend.completed')));
+ f.event({type:'response.done',question_id:'q1'});
+ await delay(20);
+ ask('q2','','second','再查一下下周的会');
+ assert(await until(()=>receipt('second')));
+ assert.match(receipt('second'),/只用一句短话确认已开始/u);
+});
+// Candidate 12/05: "好的" after the meeting count was told, and V said the three times again.
+test('judged models: a reply that only repeats a result just told is stopped; one the caller asked for is not',async t=>{
+ const asked=[];
+ const resultRepeats=async({result,caller,said})=>{asked.push({result,caller,said});const repeats=caller==='好的';return {repeats,probability:repeats?0.9:0.05,ms:2};};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},resultRepeats,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ await delegated(f,'查一下我这周有几个会');
+ f.completeBackend('这周一共三场会，周一、周三、周五。');
+ assert(await until(()=>heard(f).some(x=>x.includes('一共三场会'))));
+ // The host line plays (its caption is shown as V's, with its source).
+ f.event({type:'response.created',question_id:'host'});f.event({type:'response.output_audio.delta',question_id:'host',delta:Buffer.alloc(960).toString('base64')});f.event({type:'response.done',question_id:'host'});
+ assert(await until(()=>f.client.sent.some(e=>e.type==='transcript'&&e.source==='V-backend-summary')));
+ const turn=(q,words,reply)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:q});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:q,transcript:words});
+  f.event({type:'response.created',question_id:q});f.event({type:'response.output_audio.delta',question_id:q,delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_text.delta',question_id:q,delta:reply});f.event({type:'response.output_text.done',question_id:q,text:reply});};
+ turn('q1','好的','那三场分别在周一、周三和周五。');
+ assert(await until(()=>f.audit.some(e=>e.type==='speech.repeat-cut')),'the unasked repeat is stopped');
+ assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='repeat'));
+ f.event({type:'response.done',question_id:'q1'});
+ turn('q2','再说一遍','这周一共三场，周一、周三、周五。');
+ assert(await until(()=>f.audit.filter(e=>e.type==='speech.repeat-judged').length===2));
+ await delay(20);assert.equal(f.audit.filter(e=>e.type==='speech.repeat-cut').length,1,'asked for again: said');
+ assert.equal(asked[0].result,'这周一共三场会，周一、周三、周五。');
+ // Past the caller's next two turns, nothing is asked.
+ f.event({type:'response.done',question_id:'q2'});
+ turn('q3','好的','嗯，有需要再叫我。');await delay(30);
+ assert.equal(asked.length,2);
+});
+// Production 12/05 10:14: V's "好，我讲讲" heard back opened a turn as the lesson went out; the lesson then played as an
+// ordinary reply, not V's script, so no floor judge had it and its own echo cut it.
+test('a SeedRealtime lesson stays V\'s script when a turn opens after it went out; a turn already speaking keeps it the model\'s',async t=>{
+  const audio=[];
+  const {bridge,said}=seedBridge(t,{onAudio:(pcm,meta)=>audio.push(meta)});
+  const voiced=()=>{const b=Buffer.alloc(640);for(let i=0;i<b.length;i+=2)b.writeInt16LE(i%4?6000:-6000,i);for(let i=0;i<6;i++)bridge.sendAudio(b);};
+  bridge.speakProgress('小雨点像小镜子，太阳光一照就拐弯。',{caption:true});
+  assert(await until(()=>said().length===1));
+  await delay(5);
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'echo'});voiced();
+  assert(await until(()=>bridge.turn?.voiced),'the echo is a voice in the uplink');
+  bridge.receive({type:'response.created',question_id:'lesson'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'lesson',delta:Buffer.alloc(960).toString('base64')});
+  assert.equal(audio.at(-1)?.source,'injected-speech','the lesson is V\'s script');
+  bridge.receive({type:'response.done',question_id:'lesson'});
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'echo',transcript:''});
+  // The caller was already speaking when the line went out: the response after it is not taken for the line.
+  await delay(3100);
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'caller'});voiced();
+  assert(await until(()=>bridge.turn?.voiced));
+  bridge.hostSent={text:'第二句。',caption:false,source:'V-backend-summary',at:performance.now()};
+  bridge.receive({type:'response.created',question_id:'answer'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'answer',delta:Buffer.alloc(960).toString('base64')});
+  assert.notEqual(audio.at(-1)?.source,'injected-speech');
+});
+// Production 12/05 10:14 (SeedRealtime): "你给我们讲解一下。" → "好，我讲讲。" and no lesson tool: no script, no new board.
+test('SeedRealtime: a judged promise to explain with no lesson call starts the lesson on the caller\'s question',async t=>{
+  const prepared=[];
+  const mediaPromise=async({said})=>({promised:false,explains:/讲讲/u.test(said),probability:0,explainsProbability:0.9,ms:2});
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},mediaPromise,mediaCli:{forCall:async()=>({execute:async()=>({})})},
+    lesson:{available:true,audience:'all',prepare:async({topic})=>{prepared.push(topic);return {say:'赛罗的绝招叫加尔奈特巴斯塔。'};}}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q1'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q1',transcript:'你给我们讲解一下赛罗的绝招。'});
+  f.event({type:'response.created',question_id:'q1'});f.event({type:'response.output_audio.delta',question_id:'q1',delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_text.done',question_id:'q1',text:'好，我讲讲。'});f.event({type:'response.done',question_id:'q1'});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>prepared.length===1,6000),'the lesson is prepared');
+  assert.equal(prepared[0],'你给我们讲解一下赛罗的绝招。');
+  assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='赛罗的绝招叫加尔奈特巴斯塔。'),6000),'and said');
+  assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='lesson'));
+});
+// Candidate replay with V's voice heard back (12/05): its echo during a lesson closed as a caller turn, and
+// "刚才那句我没接上" cut the lesson, whose own echo opened the next one.
+test('SeedRealtime asks again after an unanswered turn, but not over V still playing, nor for a turn that was V\'s own voice',async t=>{
+  const {bridge,said}=seedBridge(t);
+  const asked=()=>said().filter(text=>text.includes('没接上')).length;
+  bridge.clientPlaying=true;
+  bridge.unanswered={at:performance.now()-60000,item:'echo'};
+  await delay(80);assert.equal(asked(),0,'not over V\'s line');
+  // The turn's words turn out to be V's own: nothing to ask again about.
+  bridge.remember('小雨点像小镜子，太阳光一照就拐弯。','lesson');
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'echo',transcript:'小雨点像小镜子，太阳光一照就拐弯。'});
+  bridge.clientPlaying=false;
+  await delay(80);assert.equal(asked(),0);
+  bridge.unanswered={at:performance.now()-60000,item:'caller'};
+  assert(await until(()=>asked()===1),'a caller left unanswered is asked again');
+});

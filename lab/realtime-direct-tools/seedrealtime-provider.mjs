@@ -302,9 +302,11 @@ export class SeedRealtimeBridge {
       this.send({type:'input_audio_buffer.commit'});
       this.request.onDiagnostic?.({stage:'turn-committed'});
       // A turn that opened on nothing the caller said is closed quietly: V goes on with its own line.
-      this.unanswered = turn.phantom ? null : {at:now};
+      this.unanswered = turn.phantom ? null : {at:now,item:turn.item};
     }
-    if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed) {
+    // (Not over V's line still playing on the phone: there the floor judge has the caller's words, and this line cut a
+    // lesson, then its own echo opened the next unanswered turn; Candidate replay with V's voice heard back, 12/05.)
+    if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed && !this.clientPlaying) {
       this.unanswered = null;
       if (!this.turn?.voiced && now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
         this.request.onDiagnostic?.({stage:'turn-unanswered'});
@@ -397,8 +399,13 @@ export class SeedRealtimeBridge {
       }
       this.audioResponseId = id ?? randomUUID();
       this.outputId = null;
-      // With V's line just sent and nobody mid-turn, this response is that line.
-      this.hostResponse = this.hostSent && !this.turn?.voiced && performance.now() - this.hostSent.at < 3000 ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
+      // With V's line just sent and nobody mid-turn when it was, this response is that line. A turn that opened after
+      // it went out does not change that: the line was already the model's next words. (Production 12/05 10:14: V's
+      // own "好，我讲讲" heard back opened a turn as the lesson went out; the lesson then played as an ordinary reply,
+      // not as V's script, so the floor judge never had it, and its own voice heard back cut it, three times a call.)
+      const recent = this.hostSent && performance.now() - this.hostSent.at < 3000;
+      this.hostResponse = recent && (!this.turn?.voiced || this.turn.at >= this.hostSent.at) ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
+      if (recent) r.onDiagnostic?.({stage:'host-line',host:Boolean(this.hostResponse),turn:!this.turn ? 'none' : this.turn.at >= this.hostSent.at ? 'after' : this.turn.voiced ? 'voiced' : 'open'});
       this.spoken = {id:this.audioResponseId,text:this.hostResponse?.text ?? '',host:this.hostResponse,generated:false};
       if (this.hostResponse) this.remember(this.hostResponse.text);
       this.hostSent = null;
@@ -513,6 +520,8 @@ export class SeedRealtimeBridge {
             if (this.ignoredQuestions.size > 64) this.ignoredQuestions.delete(this.ignoredQuestions.values().next().value);
             r.onDiagnostic?.({stage:'playback-echo'});
             if (this.turn?.item === inputItem) this.turn.phantom = true;
+            // (A turn already closed on V's own voice is not one the caller is waiting on an answer to.)
+            if (this.unanswered?.item === inputItem) this.unanswered = null;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
           } else if (this.proactive && voiced < OWN_TURN_MAX_VOICED) {
             // With 主动说话 on the model also opens caller turns itself, on a silent line ("好", "我", "你" on 12/04 with the
@@ -526,6 +535,7 @@ export class SeedRealtimeBridge {
             }
             // (Its draft caption goes too: it is not the caller's, and no final words of theirs will replace it.)
             r.onInputCaption?.(''); this.captionItem = undefined;
+            if (this.unanswered?.item === inputItem) this.unanswered = null;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,own:true});
           } else {
             if (text.trim()) {
@@ -623,7 +633,12 @@ export class SeedRealtimeBridge {
   }
   beginBackgroundTool(callId,question) {
     this.adoptBackgroundTool(callId,question);
-    this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
+    // V often says its line before it calls the tool ("好，我用小朋友能听懂的方式讲讲"): asked for one more after the
+    // call, it said a second ("好，我讲讲", production 12/05 09:22). What it has said in this reply decides.
+    const said = this.responseActive && this.spoken && !this.spoken.host && this.spoken.id === this.audioResponseId && this.spoken.text.trim();
+    this.submitToolResult(callId,said
+      ? {accepted:true,status:'working',instruction:'你这一轮已经开口确认过了，这次不要再说话，结果稍后播报。'}
+      : {accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
   completeBackgroundTool(callId,result,options={}) {

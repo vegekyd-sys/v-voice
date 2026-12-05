@@ -54,6 +54,7 @@ import {boardCompletionFromEnv,boardDirectorFromEnv,boundedBoardRequest} from '.
 import {createFloorJudge,floorJudgeFromEnv,createOpenAIDecisionEvaluator} from '../realtime-direct-tools/floor-judge.mjs';
 import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subjects.mjs';
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
+import {createPendingClaimJudge,createRepeatJudge} from '../realtime-direct-tools/pending-claims.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
@@ -1688,8 +1689,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Whether V's line promised a picture or a video it then did not start (media-turn-recovery.mjs), for the models with
     // the `mediaPromise: 'judged'` trait. Without the key those models are never nudged: no word list stands in for it.
     const mediaPromise=decisions?createMediaPromiseJudge({evaluate:decisions}):null;
+    // Whether V's reply gives a running backend task's result before it has one (pending-claims.mjs), for `taskClaims: 'judged'`.
+    const pendingClaims=decisions?createPendingClaimJudge({evaluate:decisions}):null;
+    // And whether V's reply repeats a result it has just told, unasked (createRepeatJudge).
+    const resultRepeats=decisions?createRepeatJudge({evaluate:decisions}):null;
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
-    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,visualSubjects,mediaPromise,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    const directVoice=createDirectVoiceService({gateway,wsModule,lesson,assets,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
