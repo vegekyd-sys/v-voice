@@ -1037,7 +1037,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking}),
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
-      resume:text=>!traitsOf(s).typedTurns?s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true}):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
+      // (A promised explanation on a model that takes no typed turn: the lesson is started for it on the caller's question,
+      // as if it had called the tool, so the script and a new board come. 12/05 10:14: "好，我讲讲" and nothing.)
+      resume:(text,{kind='media'}={})=>kind==='lesson'&&!traitsOf(s).typedTurns&&lessonTools(s).length&&s.latestUserTurn?.text?void onToolCall({callId:'lesson-'+randomUUID(),name:'explain_on_board',args:{topic:String(s.latestUserTurn.text).slice(0,400)}})
+        :!traitsOf(s).typedTurns?(kind==='lesson'?undefined:s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true})):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
     });
     s.lookup=createLookupRecovery({...lookupRecovery,
       state:()=>({pending:s.pending.size,background:Boolean(s.backend.snapshot()),ending:Boolean(s.ending),
