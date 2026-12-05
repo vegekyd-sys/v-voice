@@ -397,8 +397,13 @@ export class SeedRealtimeBridge {
       }
       this.audioResponseId = id ?? randomUUID();
       this.outputId = null;
-      // With V's line just sent and nobody mid-turn, this response is that line.
-      this.hostResponse = this.hostSent && !this.turn?.voiced && performance.now() - this.hostSent.at < 3000 ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
+      // With V's line just sent and nobody mid-turn when it was, this response is that line. A turn that opened after
+      // it went out does not change that: the line was already the model's next words. (Production 12/05 10:14: V's
+      // own "好，我讲讲" heard back opened a turn as the lesson went out; the lesson then played as an ordinary reply,
+      // not as V's script, so the floor judge never had it, and its own voice heard back cut it, three times a call.)
+      const recent = this.hostSent && performance.now() - this.hostSent.at < 3000;
+      this.hostResponse = recent && (!this.turn?.voiced || this.turn.at >= this.hostSent.at) ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
+      if (recent) r.onDiagnostic?.({stage:'host-line',host:Boolean(this.hostResponse),turn:!this.turn ? 'none' : this.turn.at >= this.hostSent.at ? 'after' : this.turn.voiced ? 'voiced' : 'open'});
       this.spoken = {id:this.audioResponseId,text:this.hostResponse?.text ?? '',host:this.hostResponse,generated:false};
       if (this.hostResponse) this.remember(this.hostResponse.text);
       this.hostSent = null;

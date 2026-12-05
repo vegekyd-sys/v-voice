@@ -34,8 +34,8 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
         if(promise.verdict===undefined){
           const asked=promise;asked.verdict=null;asked.pending=true;
           Promise.resolve().then(()=>judge({request,said:asked.text})).catch(()=>null).then(verdict=>{
-            asked.pending=false;asked.verdict=verdict?.promised===true;
-            audit({type:'media.promise-judged',promised:asked.verdict,probability:verdict?.probability??null,ms:verdict?.ms??null});
+            asked.pending=false;asked.kind=verdict?.promised===true?'media':verdict?.explains===true?'lesson':null;asked.verdict=asked.kind!==null;
+            audit({type:'media.promise-judged',promised:verdict?.promised===true,explains:verdict?.explains===true,probability:verdict?.probability??null,ms:verdict?.ms??null});
             if(!asked.verdict&&promise===asked)promise=null;
           });
           return;
@@ -44,9 +44,12 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
         if(promise.verdict!==true){promise=null;return;}
       }
       if(s.pending||s.playing||s.responseActive||s.userSpeaking)return;
-      attempted=true;promise=null;
+      attempted=true;
+      const kind=promise.kind??'media';promise=null;
+      // (A promised explanation: the lesson is started on the caller's own question; see session.mjs.)
+      if(kind==='lesson'){resume('系统执行检查（不是新的用户请求，也不增加授权）：你刚才答应了讲解，但本轮没有调用讲解工具。请现在调用 explain_on_board 讲来电者刚才问的内容，不要只口头答应。',{kind});audit({type:'media.unfulfilled-promise-recovery',kind});return;}
       resume('系统执行检查（不是新的用户请求，也不增加授权）：你刚才答应了图片或视频创作，但本轮没有发起创作工具。请依据真实用户原要求和已有授权继续未完成步骤；若只是咨询或仍缺必要条件就澄清。不要再只口头答应、不要重复接话；已有或状态未知的任务只能继续原任务，不能重复付费生成。');
-      audit({type:'media.unfulfilled-promise-recovery'});
+      audit({type:'media.unfulfilled-promise-recovery',kind:'media'});
     },
   };
 }
@@ -56,20 +59,36 @@ const PROMISE_QUESTION=Object.freeze({
   instructions:'V 是通话里的语音助手，能按来电者的要求做图片和视频。答应马上做、说“我来做/这就画/正在生成”，都是是。描述镜头或屏幕上看到的东西，讲解、聊天、提问、给建议、说已经做好了、说做不了，都是否；“画面”“图”这些字出现在描述里不代表答应做图。看来电者刚才的原话和 V 这句话本身。',
 });
 
-/** `evaluate(state, {promised: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */
+// The same slip for a lesson: V said it would explain ("好，我讲讲") and called no lesson tool, so no script and no new
+// board came, and the caller asked again (production 12/05 10:14, SeedRealtime).
+const EXPLAIN_QUESTION=Object.freeze({
+  predicate:'V 这句话是不是答应了现在就给来电者讲解（讲一讲、讲讲、解释一下）他刚问的东西，而这句话本身还没开始讲内容？',
+  instructions:'V 是通话里的语音助手，讲解时会配一块画板，由讲解工具写稿再念。只说“好，我讲讲/我给你讲讲/我来解释一下”，还没讲到内容，是是。这句话里已经在讲具体内容了、在问来电者想听哪部分、在聊别的、在答应做图或视频，都是否。看来电者刚才的原话和 V 这句话本身。',
+});
+
+/**
+ * `evaluate(state, {name: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator), one
+ * question per call. Resolves to {promised, explains, probability, explainsProbability, ms}: a picture or video promised,
+ * or an explanation promised and not given; null for a question with no usable answer in time.
+ */
 export function createMediaPromiseJudge({evaluate,threshold=0.6,timeoutMs=2500,now=()=>performance.now()}={}) {
   if(typeof evaluate!=='function')throw Error('a decision evaluator is required');
-  return async function judge({request='',said=''}={}) {
-    const started=now(),controller=new AbortController();
-    let timer;
+  const ask=async(state,name,question)=>{
+    const controller=new AbortController();let timer;
     try {
       const raw=await Promise.race([
-        evaluate({purpose:'判断语音助手 V 的一句话是不是答应了做图片或视频。只做判断，不生成回复，不执行任何操作。',request:String(request??'').slice(0,300),said:String(said??'').slice(0,300)},{promised:{type:'noul',...PROMISE_QUESTION}},controller.signal),
+        evaluate(state,{[name]:{type:'noul',...question}},controller.signal),
         new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);}),
       ]);
-      const answer=raw?.answers?.promised,value=answer?.type==='noul'?answer.noul:null;
-      const probability=Number.isFinite(value)&&value>=0&&value<=1?value:null;
-      return {promised:probability==null?null:probability>=threshold,probability,ms:Math.round(now()-started)};
-    } catch { return {promised:null,probability:null,ms:Math.round(now()-started)}; } finally { clearTimeout(timer); }
+      const answer=raw?.answers?.[name],value=answer?.type==='noul'?answer.noul:null;
+      return Number.isFinite(value)&&value>=0&&value<=1?value:null;
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
+  return async function judge({request='',said=''}={}) {
+    const started=now();
+    const state={purpose:'判断语音助手 V 的一句话是不是答应了做图片、视频或讲解，而还没做。只做判断，不生成回复，不执行任何操作。',request:String(request??'').slice(0,300),said:String(said??'').slice(0,300)};
+    const [probability,explainsProbability]=await Promise.all([ask(state,'promised',PROMISE_QUESTION),ask(state,'explains',EXPLAIN_QUESTION)]);
+    const decided=value=>value==null?null:value>=threshold;
+    return {promised:decided(probability),explains:decided(explainsProbability),probability,explainsProbability,ms:Math.round(now()-started)};
   };
 }

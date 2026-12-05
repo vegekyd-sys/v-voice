@@ -36,20 +36,22 @@ test('a promise to work from a picture, and "it is being made" when nothing is, 
 test('judged: V describing the camera is no promise; a judged promise not followed by a tool is nudged once',async()=>{
  let at=0;const sent=[],asked=[],state={current:true},audits=[];
  const verdicts={'好，我顺着镜头慢慢说。现在画面切到桌面，正对着一把白色小机械键盘。':0.04,'好，我这就给你画一张Q版的。':0.92};
- const judge=createMediaPromiseJudge({evaluate:async(input,questions)=>{asked.push({input,questions});return {answers:{promised:{type:'noul',noul:verdicts[input.said]}}};}});
+ const judge=createMediaPromiseJudge({evaluate:async(input,questions)=>{asked.push({input,questions});return questions.promised?{answers:{promised:{type:'noul',noul:verdicts[input.said]}}}:{answers:{explains:{type:'noul',noul:0.01}}};}});
  const r=createMediaTurnRecovery({state:()=>state,resume:t=>sent.push(t),judge,audit:e=>audits.push(e),now:()=>at,settleMs:10});
  const settle=async()=>{at+=20;r.tick();await new Promise(resolve=>setImmediate(resolve));r.tick();};
  // Production 12/05 02:16: the words took this for a promise to make a picture.
  r.user('你把你看见的东西说出来就好');r.assistant('好，我顺着镜头慢慢说。现在画面切到桌面，正对着一把白色小机械键盘。');await settle();
  assert.equal(sent.length,0);
- assert.equal(asked[0].input.request,'你把你看见的东西说出来就好');
- assert(asked[0].questions.promised.predicate);
+ assert(asked.every(a=>a.input.request==='你把你看见的东西说出来就好'));
+ assert(asked.some(a=>a.questions.promised?.predicate)&&asked.some(a=>a.questions.explains?.predicate));
  r.user('给我画一张Q版的');r.assistant('好，我这就给你画一张Q版的。');await settle();
  assert.equal(sent.length,1);
  assert.deepEqual(audits.filter(e=>e.type==='media.promise-judged').map(e=>e.promised),[false,true]);
  // Not again in the same turn; and a tool call started in time is no unkept promise (the judge is not even asked).
  r.assistant('好，我这就给你画一张Q版的。');await settle();assert.equal(sent.length,1);
- r.user('再画一张');r.assistant('好，我这就给你画一张Q版的。');r.started();await settle();assert.equal(sent.length,1);assert.equal(asked.length,2);
+ r.user('再画一张');r.assistant('好，我这就给你画一张Q版的。');r.started();await settle();assert.equal(sent.length,1);
+ // Two judgements, each asking both questions (a picture or video; an explanation).
+ assert.equal(asked.length,4);assert.deepEqual(asked.map(a=>Object.keys(a.questions)[0]).sort(),['explains','explains','promised','promised']);
 });
 
 test('judged with no answer from the judge: never nudged, the words do not stand in',async()=>{
