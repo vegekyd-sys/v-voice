@@ -3901,3 +3901,19 @@ test('SeedRealtime: a judged promise to explain with no lesson call starts the l
   assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='赛罗的绝招叫加尔奈特巴斯塔。'),6000),'and said');
   assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='lesson'));
 });
+// Candidate replay with V's voice heard back (12/05): its echo during a lesson closed as a caller turn, and
+// "刚才那句我没接上" cut the lesson, whose own echo opened the next one.
+test('SeedRealtime asks again after an unanswered turn, but not over V still playing, nor for a turn that was V\'s own voice',async t=>{
+  const {bridge,said}=seedBridge(t);
+  const asked=()=>said().filter(text=>text.includes('没接上')).length;
+  bridge.clientPlaying=true;
+  bridge.unanswered={at:performance.now()-60000,item:'echo'};
+  await delay(80);assert.equal(asked(),0,'not over V\'s line');
+  // The turn's words turn out to be V's own: nothing to ask again about.
+  bridge.remember('小雨点像小镜子，太阳光一照就拐弯。','lesson');
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'echo',transcript:'小雨点像小镜子，太阳光一照就拐弯。'});
+  bridge.clientPlaying=false;
+  await delay(80);assert.equal(asked(),0);
+  bridge.unanswered={at:performance.now()-60000,item:'caller'};
+  assert(await until(()=>asked()===1),'a caller left unanswered is asked again');
+});

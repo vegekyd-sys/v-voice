@@ -302,9 +302,11 @@ export class SeedRealtimeBridge {
       this.send({type:'input_audio_buffer.commit'});
       this.request.onDiagnostic?.({stage:'turn-committed'});
       // A turn that opened on nothing the caller said is closed quietly: V goes on with its own line.
-      this.unanswered = turn.phantom ? null : {at:now};
+      this.unanswered = turn.phantom ? null : {at:now,item:turn.item};
     }
-    if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed) {
+    // (Not over V's line still playing on the phone: there the floor judge has the caller's words, and this line cut a
+    // lesson, then its own echo opened the next unanswered turn; Candidate replay with V's voice heard back, 12/05.)
+    if (this.unanswered && now - this.unanswered.at >= UNANSWERED_MS && !this.responseActive && !this.typed && !this.clientPlaying) {
       this.unanswered = null;
       if (!this.turn?.voiced && now - (this.voiceAt ?? -Infinity) >= HESITATION_MS) {
         this.request.onDiagnostic?.({stage:'turn-unanswered'});
@@ -518,6 +520,8 @@ export class SeedRealtimeBridge {
             if (this.ignoredQuestions.size > 64) this.ignoredQuestions.delete(this.ignoredQuestions.values().next().value);
             r.onDiagnostic?.({stage:'playback-echo'});
             if (this.turn?.item === inputItem) this.turn.phantom = true;
+            // (A turn already closed on V's own voice is not one the caller is waiting on an answer to.)
+            if (this.unanswered?.item === inputItem) this.unanswered = null;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
           } else if (this.proactive && voiced < OWN_TURN_MAX_VOICED) {
             // With 主动说话 on the model also opens caller turns itself, on a silent line ("好", "我", "你" on 12/04 with the
@@ -531,6 +535,7 @@ export class SeedRealtimeBridge {
             }
             // (Its draft caption goes too: it is not the caller's, and no final words of theirs will replace it.)
             r.onInputCaption?.(''); this.captionItem = undefined;
+            if (this.unanswered?.item === inputItem) this.unanswered = null;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,own:true});
           } else {
             if (text.trim()) {
