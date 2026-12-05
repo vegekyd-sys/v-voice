@@ -957,7 +957,7 @@ function useFit(scroller, page, key) {
 }
 
 // One page of the canvas: its blocks, fitted to the panel.
-function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) {
+function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null, tvVideo = null}) {
   const box = useRef(null), sheet = useRef(null);
   const [missing, setMissing] = useState(() => new Set());
   const dense = useFit(box, sheet, scene.serial);
@@ -1005,6 +1005,19 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   }, [view.focus, scene.rev, Boolean(spoken), Boolean(scene.canvas)]);
   // Pen marks V has reached are on their items; the others are still to come.
   const blocks = markedBlocks(scene, view.ahead).filter(block => !(block.t === 'photo' && missing.has(block.query)));
+  // Hold one inline decoder on TV. Older videos and videos on other pages stay
+  // selectable, even while the enlarged viewer owns the decoder.
+  let inlineVideo = null, newestVideoAt = -Infinity;
+  if (tvVideo === 'inline') {
+    for (const block of blocks) {
+      if (block.t !== 'work' || view.ahead.has(block.id)) continue;
+      const asset = view.assets?.get(block.asset);
+      if (asset?.kind === 'video' && asset.state === 'ready' && (asset.at ?? 0) >= newestVideoAt) {
+        inlineVideo = block;
+        newestVideoAt = asset.at ?? 0;
+      }
+    }
+  }
   // Neighbours that each ask for part of the width (`w`) stand side by side.
   const rows = [];
   for (const block of blocks) {
@@ -1045,7 +1058,7 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
     return (
       <div key={key} className="board-block" data-type={block.t} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
         data-held={view.focus.split('/')[0] === block.id || undefined} style={{'--tilt': tilt(key, small ? 2.6 : paper ? .6 : 0) + 'deg'}}>
-        <BoardGuard retry={`${key}:${scene.rev}`}><View block={block} view={view} /></BoardGuard>
+        <BoardGuard retry={`${key}:${scene.rev}`}><View block={block} view={block.t === 'work' && tvVideo ? {...view, deferVideo: block !== inlineVideo, tvVideo: true} : view} /></BoardGuard>
       </div>
     );
   }
@@ -1190,13 +1203,13 @@ function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canva
         {pages.map((item, index) => (
           <div key={item.serial} className="board-page" data-lesson={item.lesson || undefined} data-current={index === inView || undefined} aria-hidden={index !== inView || undefined}>
             <BoardGuard retry={`${item.serial}:${item.rev}`}>
-              {item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} />}
+              {item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} tvVideo={tv ? (index === inView && !viewing ? 'inline' : 'defer') : null} />}
             </BoardGuard>
           </div>
         ))}
       </div>
       {pages.length > 1 && <nav className="board-dots" aria-label="画面分页">{pages.map((item, index) => <button key={item.serial} type="button" aria-label={item.serial === liveId ? "查看直播画面" : item.clip ? "查看直播回放" : "查看第" + (index + 1) + "页"} aria-current={index === inView ? "page" : undefined} onClick={() => selectPage(index)}><b data-current={index === inView || undefined}/></button>)}</nav>}
-      {viewing && <Viewer items={viewing.items} start={viewing.start} works={works} onClose={() => setViewing(null)} />}
+      {viewing && <Viewer items={viewing.items} start={viewing.start} works={works} tv={tv} onClose={() => setViewing(null)} />}
     </section>
   );
 }
