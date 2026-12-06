@@ -3888,8 +3888,8 @@ test('a Gateway that does not answer and has not confirmed lately: the creation 
   assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u);
 });
 
-// The same call: "你把你自己放进去一起合影吧" … "放在那个小" … "们的中间" (the first two made, the third refused twice). The model's
-// create_visual for the caller's addition came 0.3 s before the addition's words were recognised.
+// 12/06 (made-up words here): a request, then an addition said while V answered; the addition was refused twice. The
+// model's create_visual for the addition came 0.3 s before the addition's words were recognised.
 test('with 主动说话 on, a creation for words the caller is still saying is not refused as "no new request"',async t=>{
   const commands=[];
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex']),
@@ -3899,13 +3899,13 @@ test('with 主动说话 on, a creation for words the caller is still saying is n
   const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
   const delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
   const refused=callId=>f.audit.find(e=>e.type==='tool.refused'&&e.callId===callId);
-  const create=callId=>event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一家人和 V 在沙发上合影'})}]});
+  const create=callId=>event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'V 和三只纸船排成一排'})}]});
   const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
   const voiced=async()=>{const before=up().sent.length;for(let i=0;i<300&&up().sent.slice(before).filter(e=>e.type==='input_audio_buffer.append').length<10;i++){f.client.emit('message',loud,true);await delay(20);}};
   assert.equal(await f.service.setProactive(id,true),true);
   // The caller asks: made.
   event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});await voiced();
-  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'把你自己也放进来一起合影'});
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'你也站到纸船旁边'});
   create('first');
   assert(await until(()=>delivered('first')));
   assert.equal(commands.length,1);
@@ -3914,7 +3914,7 @@ test('with 主动说话 on, a creation for words the caller is still saying is n
   create('addition');
   await delay(150);
   assert(!refused('addition'),'not refused while the caller\'s words are still being recognised');
-  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',transcript:'放在两个小朋友中间'});
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',transcript:'站在蓝船和绿船之间'});
   assert(await until(()=>delivered('addition')));
   assert.equal(commands.length,2);
   // The same again, with nothing new from the caller: refused, and V is not handed anything to say about it.
@@ -3957,7 +3957,8 @@ test('with 主动说话 on, a creation that made nothing leaves the caller\'s re
   assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='third')));
 });
 
-// "们的中间" began a second before V's next reply ("……夹在两个小朋友中间") reached the phone, and was taken for its echo.
+// The end of the caller's sentence began a second before V's next reply (which repeated it) reached the phone, and was
+// taken for its echo (12/06; made-up words here).
 for(const [name,beforeReply,expectEcho] of [
   ['words begun before V\'s reply reached the phone are not its echo',true,false],
   ['words begun after it, made of it, still are',false,true],
@@ -3966,12 +3967,39 @@ for(const [name,beforeReply,expectEcho] of [
   const pcm=Buffer.alloc(8);pcm.writeFloatLE(.1,0);pcm.writeFloatLE(.2,4);
   const reply=(id,text)=>{f.event({type:'response.output_text.delta',response_id:id,delta:text});f.event({type:'response.output_text.done',response_id:id,text});
     f.event({type:'response.output_audio.started',response_id:id});f.event({type:'response.output_audio.delta',response_id:id,delta:pcm.toString('base64')});};
-  reply('first','好，我站到船边跟大家合一张。');
+  reply('first','好，我先站到纸船旁边。');
   f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
   if(beforeReply){f.event({type:'conversation.item.input_audio_transcription.started'});await delay(5);}
-  reply('second','明白，我坐到两个小朋友中间。');
+  reply('second','明白，我站到蓝船和绿船之间。');
   if(!beforeReply){await delay(5);f.event({type:'conversation.item.input_audio_transcription.started'});}
-  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'们的中间'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'绿船之间'});
   const row=f.audit.find(e=>e.type==='transcript'&&e.role==='user');
   assert.equal(row.playbackEcho===true,expectEcho);
+});
+
+// 12/06 Candidate (made-up words, catalog double): the creation call came 0.2 s before the caller's words were
+// recognised. It was answered as not made and V said so; the unkept-promise check, finding no creation in the turn
+// those words opened, then spoke its fixed nudge for a creation that had been asked for and answered.
+test('a creation started while the caller is still being recognised counts for that turn: no unkept-promise nudge',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex']),
+    mediaPromise:async()=>({promised:true,probability:0.9,ms:1}),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:true,content:[{type:'text',text:'generator down'}],details:{status:'failed',submission:'not-submitted',code:'executor_unavailable',exitCode:1}};}})}});
+  t.after(()=>f.service.dispose());
+  const nudged=()=>f.audit.filter(e=>e.type==='media.unfulfilled-promise-recovery').length;
+  const say=(id,text)=>{f.event({type:'response.output_text.delta',response_id:id,delta:text});f.event({type:'response.output_text.done',response_id:id,text});f.event({type:'response.done',response:{id,status:'completed'}});};
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'early',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船合影'"})}]});
+  await delay(30);
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'跟纸船拍张合影'});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='early')));
+  assert.equal(commands.length,1);
+  say('r1','好，我来做这张合影。这次没做成，等下再试试。');
+  await delay(1800);
+  assert.equal(nudged(),0,'the turn\'s creation was asked for and answered');
+  // The check itself still works: a promise with no creation in its turn is nudged.
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',transcript:'再拍一张'});
+  say('r2','好，我来做这张合影。');
+  assert(await until(()=>nudged()===1,4000));
 });

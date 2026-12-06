@@ -1062,8 +1062,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
       const used=()=>creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0);
       // The model answers what it hears before the words are recognised: a caller turn the provider opened is still
-      // being recognised as the call comes, and its words arrive after it (12/06: 0.3 s and 0.3 s after, and "放在两个
-      // 小朋友中间" was refused twice). Such a turn is waited for, briefly; a turn the model opens itself has no such start.
+      // being recognised as the call comes, and its words arrive after it (12/06: 0.3 s and 0.3 s after, and the caller's
+      // addition was refused twice). Such a turn is waited for, briefly; a turn the model opens itself has no such start.
       if(used()&&s.inputOpen){await callerWordsSettled(s,CALLER_WORDS_WAIT_MS);if(!current(s))return;}
       if(used()){
         audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
@@ -1114,7 +1114,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const ownerBridge=s.bridge;s.toolOwners.set(call.callId,ownerBridge);
       s.pending.set(call.callId,controller);
       const mediaCommand=call.name==='exec'&&s.mediaCliAvailable&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??'');
-      if(mediaCommand||['delegate_to_v','explain_on_board'].includes(call.name))s.mediaRecovery?.started();
+      if(mediaCommand||['delegate_to_v','explain_on_board'].includes(call.name))s.mediaRecovery?.started({callerTurnOpen:s.inputOpen===true});
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';

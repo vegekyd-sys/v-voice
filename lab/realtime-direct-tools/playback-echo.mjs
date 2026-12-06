@@ -29,9 +29,9 @@ export function playbackEchoLike(heard, playing, {maxUnits = PLAYBACK_ECHO_MAX_U
 /** What V is saying now: a reply as it streams, or the whole caption of speech the service
  * speaks for us (a board lesson, a progress line), which comes with a source and no response id.
  * A reply's words stream in well before it plays: `textAt` gives what was audible when an utterance
- * began, which is the reply before one whose audio had not yet gone to the phone (12/06: "们的中间", the
- * caller's own words begun a second before V's next reply played, were taken for its echo because that
- * reply's text, "……夹在两个小朋友中间", was already in). */
+ * began, which is the reply before one whose audio had not yet gone to the phone (12/06: the end of the
+ * caller's sentence, begun a second before V's next reply played, was taken for its echo because that
+ * reply's text, which repeated those words, was already in). */
 export function createPlaybackText() {
   let current = {responseId: undefined, text: ''}, previous = '';
   const sent = new Map();

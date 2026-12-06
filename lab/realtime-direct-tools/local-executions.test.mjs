@@ -89,7 +89,7 @@ test('an execution the model is not following may be told at once; one it is pol
 });
 
 // 12/06 Candidate: a process poll for an id this call never returned was logged as errorKind "other"; and the standing
-// policy still asked V to tell the caller "尚未提交以及原因", which is how "没提交成功" reached the caller.
+// policy still asked V to tell the caller "尚未提交以及原因", which is how talk of submission reached the caller.
 test('an unknown poll id is the model\'s argument error, and the standing policy defers a not-started failure to its result',async()=>{
  const jobs=createLocalExecutions();
  assert.throws(()=>jobs.poll('voice-exec-unknown'),error=>toolErrorKind(error)==='invalid-arguments');
