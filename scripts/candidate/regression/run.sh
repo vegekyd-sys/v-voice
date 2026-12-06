@@ -53,8 +53,9 @@ until ssh v "sudo -n grep -q '^batch done' $RUN.log" 2>/dev/null; do
   sleep 30
   lines=$(ssh v "sudo -n cat $RUN.log" 2>/dev/null || true)
   # Progress lines as they come, and the latest heartbeat.
-  echo "$lines" | grep -v '^heartbeat' | tail -n +$((seen + 1)) || true
-  seen=$(echo "$lines" | grep -vc '^heartbeat' || true)
+  progress=$(echo "$lines" | grep -E '^(run|call|live call|stopped)' || true)
+  echo "$progress" | tail -n +$((seen + 1)) | grep . || true
+  seen=$(echo "$progress" | grep -c . || true)
   echo "$lines" | grep '^heartbeat' | tail -1
   grep -q '^stopped:' <<<"$lines" && break
 done

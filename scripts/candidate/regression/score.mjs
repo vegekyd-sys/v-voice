@@ -93,7 +93,8 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
     const limit = Math.min(s.end + 15000, toV[i + 1]?.end ?? Infinity);
     const reply = starts.find(r => r.at > s.end - 300 && r.at <= limit && r.kind !== 'turn-unanswered' && r.kind !== 'greeting');
     if (reply) latencies.push(Math.max(0, reply.at - s.end));
-    else swallowed.push({label: s.label, heard: callerFinals.some(at => at >= s.at && at <= s.end + 8000)});
+    // Heard: a caller transcript before the next line began (a later line's transcript is that line's).
+    else { const next = steps.find(x => x.at > s.at)?.at ?? Infinity; swallowed.push({label: s.label, heard: callerFinals.some(at => at >= s.at && at <= Math.min(s.end + 8000, next))}); }
   }
 
   // 2. What stopped V: every audio.clear of a response that was playing, and which line (if any) was being said then.
@@ -140,7 +141,7 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
     const next = steps.find(x => x.at > s.at)?.at ?? Infinity;
     return starts.some(r => r.kind === 'model' && r.at > s.at + 300 && r.at <= Math.min(s.end + 8000, next));
   }).length;
-  const bystanderHeard = bystanderSteps.filter(s => callerFinals.some(at => at >= s.at && at <= s.end + 6000)).length;
+  const bystanderHeard = bystanderSteps.filter(s => { const next = steps.find(x => x.at > s.at)?.at ?? Infinity; return callerFinals.some(at => at >= s.at && at <= Math.min(s.end + 6000, next)); }).length;
 
   // 6–8. Lines that need reading, asked of the Decisions model one at a time.
   const judged = {premature: null, repeat: null, madeAfterFail: null, restart: null, ackTwice: null};

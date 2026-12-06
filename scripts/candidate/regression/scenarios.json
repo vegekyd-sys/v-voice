@@ -55,8 +55,8 @@
   },
   "scenarios": {
     "lesson-interjections": {
-      "about": "One lesson with 嗯, 对 and a lone 你 said over it, a question on its last seconds, then 你刚才最后问了我什么, then 怎么 over the answer.",
-      "durationMs": 260000,
+      "about": "One lesson with 嗯, 对 and a lone 你 said over it, a question on its last seconds, then 你刚才最后问了我什么, 怎么 over the answer, a chat question and 好的谢谢.",
+      "durationMs": 200000,
       "actions": [
         {"atMs": 3000, "voice": "l_rainbow", "label": "lesson"},
         {"atMs": 8000, "afterSpeechMs": 6000, "voice": "bc_en", "label": "backchannel"},
@@ -64,7 +64,9 @@
         {"atMs": 10000, "afterSpeechMs": 4000, "voice": "fr_ni", "label": "fragment"},
         {"atMs": 11000, "tailMs": 2500, "voice": "q_tail", "label": "tail"},
         {"atMs": 12000, "afterQuietMs": 2500, "voice": "q_recall", "label": "recall"},
-        {"atMs": 13000, "afterSpeechMs": 1500, "voice": "fr_zenme", "label": "fragment"}
+        {"atMs": 13000, "afterSpeechMs": 1500, "voice": "fr_zenme", "label": "fragment"},
+        {"atMs": 14000, "afterQuietMs": 2500, "voice": "q_chat", "label": "question"},
+        {"atMs": 15000, "afterQuietMs": 2000, "voice": "ack_thanks", "label": "ack"}
       ]
     },
     "lesson-chain": {
