@@ -56,6 +56,8 @@ import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subject
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
+import {createPlaceRecommender} from './board-places.mjs';
+import {createPlaceSearch} from '../realtime-direct-tools/places.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
 import {createBoardEye} from './board-eye.mjs';
 import {scenePictures,namedThings} from './board-scene.mjs';
@@ -1664,6 +1666,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const routed=!(process.env.VOICE_BOARD_API_KEY??process.env.DEEPSEEK_API_KEY)&&Boolean(process.env.OPENROUTER_API_KEY);
     const lessonModel=process.env.VOICE_BOARD_LESSON_MODEL??(routed?'anthropic/claude-sonnet-5.5':''),lessonReasoning=process.env.VOICE_BOARD_LESSON_REASONING??(process.env.VOICE_BOARD_LESSON_MODEL?'':'low');
     const directorWriter=boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
+    // Places recommended in a call (docs/places.md; VOICE_PLACES=1): looked up with the board's image-search key,
+    // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
+    const placesWriter=process.env.VOICE_PLACES_MODEL?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:process.env.VOICE_PLACES_MODEL,VOICE_BOARD_REASONING:process.env.VOICE_PLACES_REASONING??'',VOICE_BOARD_MAX_TOKENS:'2000'})
+      :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):directorWriter;
+    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),
+      recommender:createPlaceRecommender({complete:placesWriter,director:board,pin:(query,url)=>photos?.pin?.(query,url)??false,record:board.log})}:null;
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)
@@ -1691,7 +1699,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path; production names none.
     const traitsFor=traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(','));
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,assets,floorJudge,visualSubjects,mediaPromise,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,floorJudge,visualSubjects,mediaPromise,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',

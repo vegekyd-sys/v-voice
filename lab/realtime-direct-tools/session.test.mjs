@@ -3805,3 +3805,44 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
 });
+
+test('recommend_places: offered with the places trait where lessons are, told to the model, and its script said like a lesson',async t=>{
+ // Made-up places (test material only).
+ const looked=[],written=[];
+ const places={search:{available:true,search:async args=>{looked.push(args);return {places:[{key:'k1',name:'Fixture Noodle Bar',lat:31.2,lng:121.4,price:'$$'}],center:null,from:'named',anchor:'Fixture Station'};}},
+  recommender:{available:true,hold(){},recommend:async args=>{written.push(args);return {say:'Fixture Noodle Bar 离车站最近。',cards:args.found.places};}}};
+ const lesson={available:true,prepare:async()=>({say:'x'})};
+ const withPlaces=model=>({...currentTraits(model),places:true});
+ const f=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson,places,traitsFor:withPlaces});t.after(()=>f.service.dispose());
+ const session=f.upstream.sent.find(e=>e.type==='session.update').session;
+ assert(session.tools.some(tool=>tool.name==='recommend_places'));
+ assert.match(session.instructions,/recommend_places/u);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'车站附近有什么好吃的面馆'});
+ f.call('recommend_places',{want:'车站附近的面馆',query:'noodles',near:'Fixture Station'},'places');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='places')));
+ assert.deepEqual(looked[0].near,'Fixture Station');assert.equal(looked[0].here,null);
+ assert.equal(written[0].ask,'车站附近有什么好吃的面馆');
+ assert.deepEqual(f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='places').result,{placesDelivered:true,cards:1});
+ assert(f.audit.some(e=>e.type==='places.lookup'&&e.from==='named'&&e.found===1));
+ // Without the trait (today's grok, and the stable models) the tool is not there and nothing is said of it.
+ const plain=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson,places});t.after(()=>plain.service.dispose());
+ const without=plain.upstream.sent.find(e=>e.type==='session.update').session;
+ assert(!without.tools.some(tool=>tool.name==='recommend_places'));
+ assert(!without.instructions.includes('recommend_places'));
+});
+
+test('recommend_places: models without the trait (SeedDuplex) send their provider the same first request, byte for byte, with places on or off',async t=>{
+ const places={search:{available:true,search:async()=>({places:[],center:null,from:'none'})},recommender:{available:true,hold(){},recommend:async()=>null}};
+ const lesson={available:true,prepare:async()=>({say:'x'})};
+ // (Times and the call's own ids are the clock's and the call's, not the change's.)
+ const first=f=>JSON.stringify(f.peers.flatMap(peer=>peer.sent).slice(0,3)).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu,'id').replace(/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?/gu,'T').replace(/\d{1,2}:\d{2}/gu,'t');
+ // GPT Live 1.1 is told its tools by brief, for the tools a call is offered only, and has no places trait.
+ for(const model of ['seeduplex','gpt-live-11'])assert(!currentTraits(model).places,model);
+ for(const model of ['seeduplex','grok']){
+  const on=await fixture(async()=>({ok:true,output:{}}),model,{lesson,places});t.after(()=>on.service.dispose());
+  const off=await fixture(async()=>({ok:true,output:{}}),model,{lesson});t.after(()=>off.service.dispose());
+  assert(first(on).length>200,model+' sent its session');
+  assert.equal(first(on),first(off),model);
+  assert(!first(on).includes('recommend_places'),model);
+ }
+});

@@ -456,6 +456,19 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       row.scene={...emptyScene(),serial:row.pages,rev:row.scene.rev+1,title,blocks:[block]};
       row.heldAt=now();row.heldUntil=row.heldAt+12000;row.makingTurn=row.turnNo;
     },
+    /**
+     * A page made outside the director (places recommended in the call, board-places.mjs): it goes up as a new
+     * page of the call's canvas, the one before it kept beside it, and the director keeps its hands off it for `holdMs`.
+     */
+    page(id, ops, holdMs = 0) {
+      const row = owner(id);
+      row.controller?.abort(); shelvePage(row);
+      row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...(row.zones ?? []).map(z => z.serial)) + 1;
+      let scene = {...emptyScene(), serial: row.pages - 1, rev: row.scene.rev + 1};
+      for (const op of ops) scene = applyOp(scene, op);
+      row.scene = {...scene, rev: row.scene.rev + 1};
+      row.heldAt = now(); row.heldUntil = row.heldAt + holdMs; row.makingTurn = row.turnNo;
+    },
     present(id, ops, holdMs = 0) {
       const row = owner(id);
       row.controller?.abort();

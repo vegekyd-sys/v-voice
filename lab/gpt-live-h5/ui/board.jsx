@@ -9,6 +9,7 @@ import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../boa
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
+import {callLink, distanceLabel, routeLink, sketchMap} from '../place-links.mjs';
 
 // One pen stroke over its target. CSS sizes the box; the path is fitted to the
 // box's real size once it is known, and `pathLength` lets CSS draw it on.
@@ -815,6 +816,72 @@ const Sticky = ({block}) => <><Tape /><p className="board-sticky-text">{em(block
 
 // A real photograph, fetched through the Voice service. Until it arrives the
 // print is still developing; if nothing is found the print is taken away.
+// Places V recommends (board-places.mjs): a small sketched map, north up, with a numbered pin for each and the
+// caller (or the place they named) in the middle of things; under it a strip of cards, one per place, that turns to
+// the one V is talking about. Nothing is downloaded for the map: it is drawn from the places' own coordinates.
+// The buttons open the map app on the way there, and the phone (not yet in the App, which opens https links only).
+function Places({block, view}) {
+  const strip = useRef(null);
+  const here = block.here ?? null, items = block.items;
+  const {spots, scale} = sketchMap([...(here ? [here] : []), ...items]);
+  const pins = here ? spots.slice(1) : spots, me = here ? spots[0] : null;
+  const app = typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.voice);
+  const iphone = app || typeof navigator !== 'undefined' && /iPhone|iPad/u.test(navigator.userAgent ?? '');
+  const focused = items.findIndex(item => view.focus === `${block.id}/${item.id}`);
+  // The card V is on comes into view along the strip (the strip only: the page itself does not move sideways).
+  useEffect(() => {
+    const host = strip.current, card = focused >= 0 ? host?.children[focused] : null;
+    if (!host || !card) return;
+    host.scrollTo?.({left: card.offsetLeft - host.offsetLeft - 4, behavior: 'smooth'});
+  }, [focused]);
+  return (
+    <>
+      <Heading block={block} />
+      <div className="board-places">
+        <svg className="board-place-map" viewBox="0 0 100 56" role="img" aria-label={`地图：${items.map(item => item.h).join('、')}`}>
+          <defs><pattern id="board-place-dots" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".35" /></pattern></defs>
+          <rect className="board-place-ground" width="100" height="56" rx="3" />
+          <rect width="100" height="56" rx="3" fill="url(#board-place-dots)" />
+          {me && focused >= 0 && Number.isFinite(items[focused].metres) && <line className="board-place-way" x1={me.x} y1={me.y} x2={pins[focused].x} y2={pins[focused].y} />}
+          {me && <g className="board-place-me"><circle cx={me.x} cy={me.y} r="2.2" /><text x={me.x} y={me.y + 6.4}>{here.from === 'here' ? '你' : '这里'}</text></g>}
+          {pins.map((spot, index) => {
+            const item = items[index], id = `${block.id}/${item.id}`;
+            return (
+              <g key={item.id} className="board-place-pin" data-ink={String(!view.ahead.has(id))} data-now={view.focus === id || undefined}>
+                <circle cx={spot.x} cy={spot.y} r={view.focus === id ? 4.4 : 3.4} />
+                <text x={spot.x} y={spot.y + .2}>{index + 1}</text>
+              </g>
+            );
+          })}
+          {scale && <g className="board-place-scale"><line x1={96 - scale.length} y1="52" x2="96" y2="52" /><text x={96 - scale.length / 2} y="50">{scale.label}</text></g>}
+        </svg>
+        <ol className="board-place-cards" ref={strip}>
+          {items.map((item, index) => {
+            const state = itemState(view, block, item), tel = callLink(item, {app});
+            const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
+            return (
+              <li key={item.id} className="board-piece board-place" {...state.props}>
+                <span className="board-place-n" aria-hidden="true">{index + 1}</span>
+                {item.img ? <Thumb query={item.img} name={item.h} view={view} seed={state.id} /> : <span className="board-thumb board-place-blank" aria-hidden="true" />}
+                <div className="board-place-text">
+                  <Label item={item} state={state} />
+                  {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
+                  {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{item.hours.open === false ? '现在没开 · ' : ''}今天 {item.hours.span}</span>}
+                  {item.d && <span className="board-place-why">{em(item.d)}</span>}
+                  <span className="board-place-acts">
+                    <a href={routeLink(item, {iphone})} target="_blank" rel="noopener noreferrer">导航</a>
+                    {tel && <a href={tel}>电话</a>}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+        {(items.some(item => item.rating?.source)) && <small className="board-place-source">评分来自 {[...new Set(items.map(item => item.rating?.source).filter(Boolean))].join('、')}</small>}
+      </div>
+    </>
+  );
+}
 function Photo({block, loadPhoto, onMissing, enlarge, view = null}) {
   const [src, setSrc] = useState(null);
   const [ratio, setRatio] = useState(0);
@@ -882,6 +949,7 @@ function Stage({block, view}) {
 
 const RENDER = {note: Sticky, sticky: Sticky, list: props => <List {...props} />, steps: props => <List {...props} ordered />, compare: Compare, stats: Stats, bars: Bars, table: Table, flow: Flow,
   draw: Draw, tiles: Tiles, formula: Formula, timeline: Timeline, versus: Versus, overlap: Overlap, stack: Stack, scale: Scale, stage: Stage,
+  places: Places,
   // A thing V made in this call (board-work.jsx).
   work: Work};
 const SMALL = new Set(['note', 'sticky', 'photo']);

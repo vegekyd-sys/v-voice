@@ -2459,3 +2459,37 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-camera="true"][data-history="true"] .camera-slot { flex:0 1 30%; min-height:96px; }
   .call-page[data-camera="true"][data-history="true"] .conversation { flex:1 1 0; max-height:none; }
 }
+
+/* Places V recommends (board-places.mjs): a sketched map with numbered pins and a strip of cards under it.
+   The map is drawn from the places' coordinates, nothing downloaded; the card V is on turns into view. */
+.board-places { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.board-place-map { display: block; width: 100%; height: auto; max-height: 34vh; aspect-ratio: 100 / 56; border-radius: 12px; font-family: var(--hand); }
+.board-place-ground { fill: #e6eef9; }
+.board-place-map pattern circle { fill: #c3d2e8; }
+.board-place-way { stroke: var(--pen); stroke-width: .5; stroke-dasharray: 1.4 1.1; stroke-linecap: round; }
+.board-place-me circle { fill: #4a7bd8; stroke: #fff; stroke-width: .9; }
+.board-place-me text, .board-place-scale text { font-size: 3.6px; font-weight: 700; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #e6eef9; stroke-width: .8px; }
+.board-place-pin circle { fill: var(--pen); stroke: #fff; stroke-width: .6; transition: r .3s, fill .5s; }
+.board-place-pin text { font-size: 3.8px; font-weight: 700; fill: #fff; text-anchor: middle; dominant-baseline: middle; }
+.board-place-pin[data-ink="false"] circle { fill: var(--pencil); }
+.board-place-pin[data-now] circle { stroke: #fff4c7; stroke-width: .9; }
+.board-place-scale line { stroke: var(--ink-soft); stroke-width: .5; }
+.board-place-cards { display: flex; gap: 10px; margin: 0; padding: 10px 8px 10px 10px; scroll-padding-left: 10px; list-style: none; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
+.board-place-cards::-webkit-scrollbar { display: none; }
+.board-place { position: relative; flex: 0 0 min(86%, 340px); min-width: 0; scroll-snap-align: start; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 10px 10px 12px; border-radius: 12px; background: #fffdfb; box-shadow: 0 8px 18px -14px #4d356099; transition: box-shadow .4s, opacity .5s; }
+.board-place[data-now] { box-shadow: 0 0 0 2px var(--pen), 0 8px 18px -14px #4d356099; }
+.board-place .board-thumb { width: 72px; height: 72px; padding: 3px; }
+.board-place .board-thumb img { object-fit: cover; }
+.board-place-blank { background: #f0eaf5; }
+.board-place-n { position: absolute; left: 4px; top: 4px; z-index: 1; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--pen); color: #fff; font-size: 12px; font-weight: 700; }
+.board-place[data-ink="false"] .board-place-n { background: var(--pencil); }
+.board-place-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.board-place-text .board-key { font-size: 17px; line-height: 1.25; overflow-wrap: anywhere; }
+.board-place-facts, .board-place-hours { font-size: 13px; line-height: 1.35; color: var(--ink-soft); }
+.board-place-hours[data-open="false"] { color: #a2475f; }
+.board-place-why { font-family: var(--hand); font-size: 15px; line-height: 1.35; color: var(--ink); }
+.board-place-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.board-place-acts a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--lav-strong); color: var(--lav-strong); font-size: 13px; font-weight: 700; text-decoration: none; }
+.board-place-acts a:first-child { background: var(--lav-strong); color: #fff; }
+[data-ink="false"] .board-place-acts a { opacity: .45; }
+.board-place-source { font-size: 11px; color: var(--faint); }

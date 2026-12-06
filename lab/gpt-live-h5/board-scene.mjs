@@ -11,6 +11,8 @@ export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list
   'tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw',
   // A thing V made in this call (board-assets.mjs): a picture or a video, by its id on the call's shelf.
   'work',
+  // Places recommended in the call (board-places.mjs): a small map and a card for each, facts from the lookup.
+  'places',
 
   // A pitch with names placed on it (VOICE_BOARD_CANVAS): a line-up by position.
   'stage']);
@@ -277,6 +279,30 @@ const BLOCKS = {
       return q ? [from, to, text(label, 12), q] : [from, to, text(label, 12)];
     }).filter(Boolean);
     return optional({base: 'pitch', items: chips, edges}, 'h', text(raw.h, 40));
+  },
+  // Places recommended in a call (board-places.mjs): a small map and a card for each. The facts on a card come
+  // from the place lookup (places.mjs), never from a model; `d` is the one line of why, `q` where V names it.
+  // `here`: where distances are measured from (the caller, or a place they named) and the map is centred.
+  places(raw) {
+    const coord = value => value && Number.isFinite(value.lat) && Number.isFinite(value.lng) && Math.abs(value.lat) <= 90 && Math.abs(value.lng) <= 180 ? {lat: Math.round(value.lat * 1e6) / 1e6, lng: Math.round(value.lng * 1e6) / 1e6} : null;
+    const items = unique(list(raw.items, 6).map((item, index) => {
+      if (!item || typeof item !== 'object') return null;
+      const h = text(item.h ?? item.name, 40), at = coord(item);
+      if (!h || !at) return null;
+      const card = optional({id: ident(item.id, `p${index + 1}`), h, ...at}, 'd', text(item.d, 40));
+      if (Number.isFinite(item.metres) && item.metres >= 0) card.metres = Math.round(item.metres);
+      const rating = Number(item.rating?.value);
+      if (rating > 0 && rating <= 10) card.rating = optional(optional({value: Math.round(rating * 10) / 10}, 'count', Number.isSafeInteger(item.rating.count) && item.rating.count > 0 ? item.rating.count : 0), 'source', text(item.rating.source, 16));
+      optional(card, 'price', text(item.price, 16));
+      if (item.hours && typeof item.hours === 'object' && text(item.hours.span, 40)) { card.hours = {span: text(item.hours.span, 40)}; if (typeof item.hours.open === 'boolean') card.hours.open = item.hours.open; }
+      optional(card, 'phone', text(item.phone, 24).replace(/[^\d+()\- ]/gu, ''));
+      optional(card, 'address', text(item.address, 120));
+      if (typeof item.site === 'string' && /^https:\/\/[^\s"'<>]{4,400}$/u.test(item.site)) card.site = item.site;
+      return quoted(optional(card, 'img', text(item.img, 40)), item);
+    }).filter(Boolean), 'p');
+    if (!items.length) return null;
+    const here = coord(raw.here);
+    return optional(optional({items}, 'h', text(raw.h, 40)), 'here', here ? optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : '') : null);
   },
 };
 // Numbers from 0 to 1000 (a place on a picture or a pitch), or null.

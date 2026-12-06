@@ -1,11 +1,11 @@
 {
   "sources": {
     "index.html": "ec12729a0da0ef472fc977e37bb75c413eb66bbcde725b1aa47a5fdf7f450105",
-    "styles.css": "ff993cec57466e24c4744133562aa2bae7f8ee69c4a3d4cc362e63e58d541612",
+    "styles.css": "6516732daa2d4593a0f2066106aa1a6434c54736444f0585d6e2a3f43fdae95b",
     "ui/call-ui.jsx": "ad080eabcc6bb889fc1d81662d41892072a69956efa016008ffc848bf0a7b90a",
     "ui/camera.jsx": "1abcfaa359e06bdd4bfeaba7a96d012e69616ef1d3ce18d2abcd3e80c4acaa96",
     "camera-photo.mjs": "f9a8baa8e440bfab4c1989ac1e34c064ff51b5ffb9431d73555962026fa6efb8",
-    "ui-bundle.mjs": "b12994ef400513e7234ffd3bcd6a2aa9dcd734a48b2deab56c4650a8b0a7186e",
+    "ui-bundle.mjs": "c643395d31993ea8febd9f09c839dfe8fb1955d7f38af38266dac7db27a51ae6",
     "app-handoff.mjs": "31705d0424c9043e64844ac047ef090fe4582f475b74d78e4b5dec04ebca3465",
     "call-view.mjs": "060ebf4551de10aacf2bd9fa7af77487ec72befe3890f0e511f220fcd5cd16dd",
     "content-view.mjs": "bf168ed5bc6acffb092d6878eae29d3ef21921db56279076c2d927691ff59995",
@@ -134,13 +134,13 @@
     "ios/H5/native-h5.mjs": "f48fc3218b599f291ba8d0124eb9bb89da7f848554d5d02267d2c586e5fa30f4",
     "ios/H5/default-model.mjs": "2bb8fbe9ad82507fc290be350b98addb6fddedbb1ca942cb11c819ece336b5cb"
   },
-  "build": "806e3b9919e0",
+  "build": "579027986566",
   "updated": "2026-12-06",
   "outputs": {
     "index.html": "4d285f4bfc68bc892dca9da55bd577371731895b0f22ef99fa9e8cd21b73dd5b",
-    "native-h5.js": "e5dd8d38b844c171271dd1ff194199609f1ec2a7309b8e1dcf3111722cc8752e",
+    "native-h5.js": "e2f6a5c5ae810b288737503f791e66c27a456ffed3fb88e4d94575a7fe4aabc7",
     "comparison.html": "7beb6c5d3e5933b5c020ddf23e200679318faa98568904f927d0553ea3d33076",
-    "styles.css": "ff993cec57466e24c4744133562aa2bae7f8ee69c4a3d4cc362e63e58d541612",
+    "styles.css": "6516732daa2d4593a0f2066106aa1a6434c54736444f0585d6e2a3f43fdae95b",
     "comparison.css": "ae9fbcffb322e32737e2ce0ed830c1b86f9f27406b4ce8b686dc8cac9f36ba16",
     "comparison.mjs": "8fc7a4bd3323e4ff2aaab383103b950015f4fb3c05ca327ba09790fbc6f7113b",
     "assets/v-operator-home-1024.webp": "5cf1ddc6b9b9abd06c1ac15be325f9b86cbaa4db8363daeec0da6040e128d319",
