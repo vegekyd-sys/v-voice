@@ -19,6 +19,7 @@ import {PUBLIC_VOICE_INSTRUCTIONS,PUBLIC_PRESENTATION_INSTRUCTIONS} from '../gpt
 import {feishuCallerIdentityInstructions} from '../../lib/feishu-caller-identity.mjs';
 import {createDeviceRequests} from '../../lib/device-requests.mjs';
 import {createDeviceLocation,LOCATION_TOOL,locationOperation} from './device-location.mjs';
+import {IPHONE_TOOLS,IPHONE_TOOL_NAMES,IPHONE_ROUTING,iphoneCall,iphoneOperation} from '../../lib/iphone/tools.mjs';
 import {createNativeRuntime,DEFAULT_NATIVE_RUNTIME_POLICY,nativeFeatures as parseNativeFeatures} from './native-runtime.mjs';
 import { taskActivity } from '../gpt-live-h5/avatar-state.mjs';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
@@ -139,7 +140,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits,iphone=null}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -563,7 +564,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // How pictures on the screen are named and used, and what V always has: read by a model that calls the
   // tools itself in its instructions, and by a delegation model's router, which writes the tool arguments.
   const screenPolicy=()=>ASSET_POLICY+(assets.standingNote?.()?'\n'+assets.standingNote():'');
-  const sessionTools=s=>[...(s.improv?[IMPROV_TOOL]:[]),...lessonTools(s),...localTools.filter(t=>(s.display||t.name!=='show_content')&&(!['feishu_calendar','lark_read'].includes(t.name)||Boolean(s.actorReader)||!s.sessionBound&&Boolean(t.name==='feishu_calendar'?calendar:larkRead))).map(t=>s.actorReader&&t.name==='feishu_calendar'?{...t,description:t.description.replace('天懿本人','当前已验证来电账号本人')}:s.actorReader&&t.name==='lark_read'?{...t,description:t.description.replace('本人的飞书资料','当前已验证来电账号本人的飞书资料')}:s.sessionBound&&t.name==='memory_search'?{...t,description:'查询当前会话可用的记忆，权限沿用会话已有边界。'}:s.sessionBound&&t.name==='delegate_to_v'?{...t,description:t.description.replace('个人 V','当前会话的 V')}:s.sessionBound&&t.name==='openclaw_tool'?{...t,description:'执行当前会话可用的 OpenClaw 原生工具，遵守会话既有权限；arguments 传工具参数的 JSON。复杂任务或需要后台模型时使用 delegate_to_v。外部操作遵守当前用户授权。'}:t),...(s.speaker?.setVolume?[SPEAKER_VOLUME_TOOL]:[]),...(s.speaker?.look?[LOOK_TOOL]:[]),...(s.location?[LOCATION_TOOL]:[])].map(t=>s.location?({delegate_to_v:LOCATION_DELEGATE_TOOL,openclaw_agent_control:LOCATION_CONTROL_TOOL}[t.name]??t):t);
+  const sessionTools=s=>[...(s.improv?[IMPROV_TOOL]:[]),...(s.iphone?IPHONE_TOOLS:[]),...lessonTools(s),...localTools.filter(t=>(s.display||t.name!=='show_content')&&(!['feishu_calendar','lark_read'].includes(t.name)||Boolean(s.actorReader)||!s.sessionBound&&Boolean(t.name==='feishu_calendar'?calendar:larkRead))).map(t=>s.actorReader&&t.name==='feishu_calendar'?{...t,description:t.description.replace('天懿本人','当前已验证来电账号本人')}:s.actorReader&&t.name==='lark_read'?{...t,description:t.description.replace('本人的飞书资料','当前已验证来电账号本人的飞书资料')}:s.sessionBound&&t.name==='memory_search'?{...t,description:'查询当前会话可用的记忆，权限沿用会话已有边界。'}:s.sessionBound&&t.name==='delegate_to_v'?{...t,description:t.description.replace('个人 V','当前会话的 V')}:s.sessionBound&&t.name==='openclaw_tool'?{...t,description:'执行当前会话可用的 OpenClaw 原生工具，遵守会话既有权限；arguments 传工具参数的 JSON。复杂任务或需要后台模型时使用 delegate_to_v。外部操作遵守当前用户授权。'}:t),...(s.speaker?.setVolume?[SPEAKER_VOLUME_TOOL]:[]),...(s.speaker?.look?[LOOK_TOOL]:[]),...(s.location?[LOCATION_TOOL]:[])].map(t=>s.location?({delegate_to_v:LOCATION_DELEGATE_TOOL,openclaw_agent_control:LOCATION_CONTROL_TOOL}[t.name]??t):t);
   // A successful native end_call can return no further speech at all. It is
   // already the model's semantic decision; never infer ending from keywords.
   const acceptEnding=(s,callId)=>{
@@ -668,6 +669,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!publicVoice)callGateway={async request(){throw Error('当前通话没有账号工具权限');}};
     }
     const s={improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
+    // The owner's own iPhone (lib/iphone): only on the owner's identified personal call, never a guest, an actor-scoped or a public one.
+    s.iphone=iphone&&ownerMedia&&!unidentified&&!actorScoped&&!s.publicVoice?iphone:null;
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set()});
     // Worker-owned IDs live in a different native registry. Their exact Worker
     // controller is responsible for cleanup; Gateway process is never fallback.
@@ -678,6 +681,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
+    if(s.iphone&&s.backendDeviceContext){const base=s.backendDeviceContext;s.backendDeviceContext=()=>{const text=base();return text?text+'\n本通话可经同一 device-use 通道操作用户本人的 iPhone：iphone.open/iphone.play/iphone.screen/iphone.send 一次完成一件事，iphone.look/iphone.do 是 Poki 的读屏与动作（do 必须带 intent）。iphone.send 只准备草稿，发送由用户本人在手机上点。':text;};}
     sessions.set(s.id,s);
     audit({type:'call.created',voiceSessionId:s.id,sessionKey,provider:model,model:spec.model,voice:s.voice,surface,...(model==='grok'?{speed:grokSpeed,expressiveTags:grokExpressiveTags}:{})});
     // The page dialled again by itself after its connection was cut: what it saw is kept with this call, and
@@ -1090,7 +1094,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(s.sessionBound&&!s.actorReader&&['feishu_calendar','lark_read'].includes(call.name))throw Error('请使用当前会话的工具或委派给当前会话的 V');
         if(callError)throw Error(callError);
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
-        call={...call,args:validateTool(call.name,call.args)};
+        call={...call,args:IPHONE_TOOL_NAMES.has(call.name)?call.args:validateTool(call.name,call.args)};
+        if(IPHONE_TOOL_NAMES.has(call.name)){if(!s.iphone)throw Error('当前通话不能操作手机');result=await s.iphone.run(...iphoneCall(call.name,call.args),{signal:controller.signal});}
         if(call.name===IMPROV_TOOL.name){
           if(!s.improv)throw Error('当前通话没有即兴直播');
           const turn=s.latestUserTurn;
@@ -1190,7 +1195,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
           }
         }
-        if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board'].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
+        if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board'].includes(call.name)&&!IPHONE_TOOL_NAMES.has(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
         // Looked up on the web this turn: the subject is researched, not a missing private picture.
         if (['web_search','web_fetch'].includes(call.name) && requestTurn && requestTurn===s.latestUserTurn &&
             result && !result.error && !result.isError && !controller.signal.aborted) s.webPageTurn=requestTurn;
@@ -1286,7 +1291,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
     const instructionCatalog=entries.map(entry=>(searchAck&&isSearchTool(entry.id)||s.mediaCliAvailable&&entry.id==='exec')?{...entry,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}:entry);
-    const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool});
+    const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool})+(s.iphone?'\n'+IPHONE_ROUTING:'');
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
@@ -1642,6 +1647,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!s||s.deviceRetired||!s.deviceCurrent()||s.unidentified||!s.deviceRequests)throw Error('Device call ownership expired');
       if(operation==='device.probe'){if(typeof args?.challenge!=='string'||args.challenge.length>80)throw Error('Invalid probe');return {version:1,voiceSessionId:s.id,operation,status:'ok',result:{challenge:args.challenge}};}
       if(operation==='location.current'){if(!s.location)throw Error('Current terminal does not support location');if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)throw Error('Location takes no arguments');const receipt=await s.location.request();return {version:1,voiceSessionId:s.id,operation,requestId:receipt.requestId,status:receipt.ok?'ok':receipt.status??'failed',...(receipt.ok?{result:receipt.location}:{reason:receipt.reason})};}
+      if(typeof operation==='string'&&operation.startsWith('iphone.')){if(!s.iphone)throw Error('This call cannot operate the iPhone');const outcome=await s.iphone.run(...iphoneOperation(operation,args));return {version:1,voiceSessionId:s.id,operation,status:['observed','draft_ready'].includes(outcome.status)?'ok':outcome.status==='unknown'?'unknown':'failed',result:outcome};}
       return s.deviceRequests.request(operation,args);
     },
     activity(id){

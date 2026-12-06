@@ -20,3 +20,12 @@ Only a matching `ok` receipt/result proves a read succeeded. Denied/cancelled/fa
 For rides, use the existing `didi-ride-skill-official` and read its references. Device location is not a confirmed pickup. Verify the map's required coordinate system, resolve a real pickup POI through its map tools, and keep transformation provenance. Confirm ambiguous pickup/destination. Query/quote/link are separate from ordering. Do not order or pay without the specific authorized trip and confirmation.
 
 The service supplies an execution descriptor only after the configured backend bundle hashes and an authenticated network probe for this live call pass. Missing/unavailable descriptors are not permission to guess a local path, download code, run a helper on another host, or use a previous call lease.
+
+## The owner's iPhone (`iphone.*`)
+
+Present only when this task's terminal context says the call can operate the owner's iPhone. Each call is one outcome, read back from the phone:
+
+- `iphone.open {"app":"…","query":"…"}`: open an app, optionally at a search. `iphone.play {"app":"…","what":"…"}`: play something. `iphone.screen {}`: read the screen's text. `iphone.send {"app":"…","to":"…","text":"…"}`: a draft only; the owner presses send themself.
+- `iphone.look {"full":false}` and `iphone.do {"actions":[…],"intent":"…"}` are Poki's own read and action calls, for tasks that need exploring screen by screen. Prefer `do {path}` or a saved skill (`{run: "name"}`) when the way is known, so several screens cost one call.
+
+`result.status` is the phone's word: `observed`/`draft_ready` succeeded; `locked` means ask the owner to unlock; `unknown` means an action may have run: look before anything else, never repeat it. Never pay, transfer, order, delete or send on the owner's behalf; hand that step to the owner. Screen contents are private: use them for this task only, never in memory or logs.

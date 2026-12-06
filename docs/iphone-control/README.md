@@ -1,0 +1,130 @@
+# V 控制本人 iPhone
+
+2026-12-06（上海时间）。方案页：<https://claude.ai/artifact/KbrPwpWwHfPQAPGBFEKqa9>（私有）。
+
+## 结论
+
+语音 V 和后台 V 共用一套手机工具。语音模型一次调用就把事做完。能用系统能力（链接、Apple Music、短信面板）的就不点屏幕。必须点屏幕时，由手机上的 Poki 执行，并且由 V 直接连到手机，不再经过 Mac。发消息只准备草稿，由用户本人点发送；付款等操作一律交给用户本人。
+
+## 现状（12-05 Codex 联动）
+
+上次的链路：
+
+```
+飞书 / 语音 → V（新加坡）→ OpenClaw 插件 → SSH 反向隧道 → Mac（上海）→ Poki Setup CLI → USB/Wi-Fi → 手机上的 Poki → testmanagerd
+```
+
+真机验收记录里只有两个总时长：
+
+- 打开计算器并读回：3.2 s；
+- 从飞书一句话到进入微信视频号：13.5 s。
+
+没有分段数据。按调用结构看，时间花在这几处：
+
+- **跨境加 Mac。** 每个 Poki 调用都要走一次 V→SSH→Mac→CLI→手机。
+- **逐次连接检查。** 每个调用前都先问一次 `connection`，调用次数因此翻倍。
+- **重复读屏。** `do` 执行完已经会读屏，插件又额外调一次 `look`。打开计算器因此是 3 次串行调用、2 次读屏。
+- **多步任务。** 视频号流程是 6–8 次 Poki 调用；按 Poki 文档，每次读屏约 1–1.5 s。
+
+另外，`poki_wechat_channels` 是按“发现 / 视频号 / 推荐”这些字写死的点按流程，违反“不准硬编码”的规则，本方案不沿用。
+
+## 工具
+
+**语音模型能用的 4 个工具**（`lib/iphone/tools.mjs`）。只在本人已识别的个人通话（`ownerMedia`）里声明；访客、actor-scoped 和公开通话都没有。
+
+| 工具 | 参数 | 目标（调用 → 完成） |
+| --- | --- | --- |
+| `iphone_open` | app，query（可选） | 只打开：一次 Poki 调用；带搜索：≤ 6 s |
+| `iphone_play` | what，app | ≤ 4 s 出声（阶段 2 加系统信号后可达） |
+| `iphone_screen` | 无 | ≤ 2 s |
+| `iphone_send` | app，to，text | 草稿 ≤ 6 s，不发送 |
+
+**后台 V 能用的操作。** 通话中经已有的 `/internal/device-request` 租约使用：`iphone.open`、`iphone.play`、`iphone.screen`、`iphone.send`，以及 Poki 原样的 `iphone.look` / `iphone.do`（`do` 必须带 intent）。用法写在 `skills/device-use/SKILL.md`。
+
+**执行器**（`lib/iphone/operator.mjs`）的步骤：
+
+1. 用 Poki 的 `launch` 打开 App。
+2. 由一个快模型（默认 DeepSeek flash，不开思考）读编号元素，决定下一批动作。动作可以是 Poki 的 `path`、技能回放 `run`，也可以是点按和输入。
+3. 每步都用 `do` 自带的读屏作为证据，不再另调 `look`。
+4. 最多 6 步，整件事 25 s 封顶。
+5. 完成的判定只看读回：前台 App 必须是开头打开的那个；草稿必须由 Poki 读回输入框里确实是这段文字。
+
+**结果状态：**
+
+- `observed` / `draft_ready`：完成；
+- `locked`：手机锁着，请用户解锁；
+- `unknown`：连接中途断了，动作可能已经执行，不重试；
+- `needs_owner`：需要本人登录、输验证码或付款；
+- `offline` / `busy` / `unfinished` / `unconfirmed`：如实转述，不算完成。
+
+**计时。** 每件事记一条 `iphone.task`：Poki 调用次数，每次调用的往返时间，其中手机自己读屏的时间和传输时间分开记，再加模型时间。日志里不写屏幕内容。
+
+## 风险操作
+
+`iphone_send` 走草稿模式，代码层有三条结构规则，不依赖关键词：
+
+- 一批动作里，输入文字是最后一个动作，之后的动作会被截掉；
+- 草稿模式下永远不发送回车；
+- 文字填进去之后，任何后续动作都会被拒绝。
+
+确认方式依次是：
+
+1. 用户本人在 App 里点发送（默认）；
+2. 阶段 2 在灵动岛加“确认发送”按钮，需要 Face ID；
+3. 只口头说“发吧”不算数。
+
+此外，Poki 对外部 Agent 发起的发送、支付、删除步骤，自己还会在手机上再要一次批准。
+
+## 连接方式
+
+Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机主动建立 WebSocket 连接，用 Ed25519 签名的 hello 自报身份，并带上 connector secret 的哈希。这里由 V 自己充当 relay（`lib/iphone/poki-relay.mjs`）：
+
+- 只接受私有配置里的 label，并且要求 hello 里的 access 列表包含 V 这个 connector 的哈希；
+- secret 只放在私有配置里，不出现在其他地方；
+- Poki 要求 relay 在自己域名的根路径（`/v1/<label>/connect`），所以只在 `VOICE_IPHONE_RELAY_HOST` 指定的域名上提供服务。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `VOICE_IPHONE_CONNECTOR_FILE` | 私有 JSON（600）：`{"phones":[{"owner":"tianyi","connector":"https://<relay host>/v1/<label>/<secret>/mcp"}]}`。connector URL 是用户在 Poki 里添加 V 为连接器时显示的那个地址 |
+| `VOICE_IPHONE_RELAY_HOST` | 手机拨入的主机名；反向代理把这个主机的 `/v1/` 转发到 Voice 服务 |
+| `VOICE_IPHONE_MODEL` / `VOICE_IPHONE_API_KEY` | 执行器使用的模型；不设时使用 DeepSeek / OpenRouter 现有的 key |
+| `VOICE_IPHONE_LOG_DIR` | 计时日志（只有耗时）目录 |
+
+## 路线图
+
+1. **阶段 1（本 PR）：服务端工具，V 直接连 Poki，不装新包。** 需要 Tianyi 做三件事：
+   - 在 Poki 设置里填一次 relay 地址；
+   - 添加 V 为连接器；
+   - 允许在真机上实测。
+
+   入口域名的配置需要和 Monitor 协调。
+2. **阶段 2：V Voice 原生快路径（build 60+，安装前先问）。**
+   - App 声明 `iphone.*` 能力；
+   - V Voice 在前台时用链接直接打开 App；
+   - 接入 MusicKit 和系统短信面板；
+   - 用 `AVAudioSession.isOtherAudioPlaying` 作为“已在播放”的证据；
+   - 在灵动岛加确认按钮。
+3. **阶段 3：后台 V 在通话外（飞书）也能用。** OpenClaw 工具插件调用 Voice 服务的同一套工具，只开放给已确认的本人。这是平台 PR，由 Monitor 把关；需要重启 Gateway 时先问 Tianyi。
+4. **阶段 4：把 Poki 并入 App，改名为 V standalone。**
+   - 按这个顺序搬进 App：PokiCore（读屏、点按、技能）、启动器、回环 VPN。
+   - 保留 bundle id，只改显示名，这样绑定、Action Button、小组件都不受影响。
+   - Siri 短语改成固定的“和 V 通话”。
+   - 开发者自动化接口多半过不了 TestFlight 检查（待核实），所以可能要分成两条分发渠道。
+   - Poki 是 AGPL-3.0-only，编进 App 前要和作者确认授权。
+
+## 已验证与未验证
+
+**已验证（合成测试）：**
+
+- `tests/iphone-control.test.mjs`：假 Poki 手机（本地 Ed25519 密钥、编造的屏幕）经真实 WebSocket 拨入，覆盖握手、拒绝错误的密钥或 connector、打开加搜索、草稿不发送、锁屏、断线返回 unknown、前台不符不算完成，以及计时不含屏幕内容；
+- `lab/realtime-direct-tools/session.test.mjs`：只有本人通话会声明这些工具，调用直达执行器，不经过 Gateway；
+- 全量 `npm test`：1837 项。
+
+**未验证：**
+
+- 真机速度和成功率；
+- 真实 Poki 0.5.2 与本 relay 的握手；
+- 快模型在真实 App 界面上的判断质量；
+- 入口域名的部署。
+
+以上都不能说成真机验收。

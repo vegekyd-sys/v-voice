@@ -3805,3 +3805,18 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
 });
+test('the owner iPhone tools are offered only on the owner personal call and go straight to the operator',async t=>{
+ const runs=[];const iphone={run:async(kind,args,{signal}={})=>{runs.push({kind,args,signal});return {status:'observed',front:'示例点评',result:'搜索结果页',steps:2,ms:1800};}};
+ const declared=f=>f.upstream.sent.find(e=>e.type==='session.update').session.tools.map(t=>t.name);
+ const owner=await fixture(undefined,'grok',{iphone,ownerMedia:true});t.after(()=>owner.service.dispose());
+ assert(declared(owner).includes('iphone_open'));assert(declared(owner).includes('iphone_send'));
+ const other=await fixture(undefined,'grok',{iphone});t.after(()=>other.service.dispose());
+ assert(!declared(other).some(name=>name.startsWith('iphone_')),'a call that is not the owner personal call gets no phone tools');
+ owner.call('iphone_open',{app:'示例点评',query:'川菜'},'phone-1');
+ for(let i=0;i<100&&!owner.client.sent.some(e=>e.type==='tool.result'&&e.callId==='phone-1');i++)await delay(2);
+ assert.deepEqual(runs.map(r=>[r.kind,r.args]),[['open',{app:'示例点评',query:'川菜'}]]);
+ assert(runs[0].signal instanceof AbortSignal);
+ assert.equal(owner.invocations.length,0,'no Gateway call and no backend model in between');
+ const output=owner.upstream.sent.find(x=>x.item?.type==='function_call_output'&&x.item.call_id==='phone-1');
+ assert.match(output.item.output,/observed/u);
+});
