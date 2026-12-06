@@ -19,7 +19,7 @@ const judge=async({tools,user})=>{
   return null;
 };
 class Socket extends EventEmitter{constructor(){super();this.readyState=1;this.sent=[];}send(s){this.sent.push(JSON.parse(s));}close(){this.readyState=3;this.emit('close');}}
-async function fixture({tools,route,resolveAuth,model,now,replyJudge,resume,screen}={}){
+async function fixture({tools,route,resolveAuth,model,now,replyJudge,resume,screen,turns,talk}={}){
   const events=[],calls=[],audio=[],text=[],closes=[],ws=new Socket();
   const request={instructions:'你是 V。',tools:tools??[{type:'function',name:'web_search',parameters:{type:'object',properties:{query:{type:'string'}},required:['query']}},{type:'function',name:'delegate_to_v',parameters:{type:'object',properties:{question:{type:'string'},context:{type:'string'}},required:['question']}},{type:'function',name:'exec',parameters:{type:'object',properties:{command:{type:'string'}},required:['command']}},{type:'function',name:'explain_on_board',parameters:{type:'object',properties:{topic:{type:'string'}},required:['topic']}},{type:'function',name:'end_call',parameters:{type:'object',properties:{},required:[]}}],inputSampleRate:24000,
     onToolCall:c=>calls.push(c),onAudio:(b,m)=>audio.push([b.length,m?.responseId]),onTranscript:(...a)=>text.push(a),onEvent:e=>events.push(e),onReady:()=>events.push({ready:true}),
@@ -27,7 +27,7 @@ async function fixture({tools,route,resolveAuth,model,now,replyJudge,resume,scre
   const fetches=[];
   const fetchImpl=async(url,init)=>{fetches.push({url,init});return {ok:true,status:201,headers:new Headers({location:'/v1/realtime/calls/rtc_u23_Em7Mvp3oMOyinaFyEylD7nKHGz6ZmT38'}),text:async()=>'v=0\r\nanswer'};};
   const bridge=new GptLiveBridge(request,{createWebSocket:async(url,options)=>{ws.url=url;ws.options=options;return ws;},resolveAuth:resolveAuth??(async()=>({token:'tok',accountId:'acct'})),loadMedia:async()=>media(ws),fetchImpl,model,
-    route:route??createDelegationRouter({audit:e=>events.push(e),complete:judge}),notes:'媒体说明',...(now?{now}:{}),...(replyJudge?{judge:replyJudge}:{}),...(resume?{resume}:{}),...(screen?{screen}:{})});
+    route:route??createDelegationRouter({audit:e=>events.push(e),complete:judge}),notes:'媒体说明',...(now?{now}:{}),...(replyJudge?{judge:replyJudge}:{}),...(resume?{resume}:{}),...(screen?{screen}:{}),...(turns?{turns}:{}),...(talk?{talk}:{})});
   return {bridge,ws,events,calls,audio,text,closes,fetches,request};
 }
 const item=(id,textValue)=>({type:'delegation.created',item:{id,type:'delegation',target:'client',content:[{type:'input_text',text:textValue}]},offset_ms:5000});
@@ -710,4 +710,55 @@ test('the router is told what is on the screen at the moment it routes',async()=
   assert.equal(seen.at(-1).screen,shown,'read again for each routing, never kept from the start of the call');
   const plain=await fixture({route:async input=>{seen.push(input);return {name:'answer_directly',args:{}};}});await ready(plain);
   userSays(plain,'u1','你好呀，今天过得怎么样');await pause(10);assert.equal(seen.at(-1).screen,'','a call without a screen has none');
+});
+
+test('turns:model: V\'s voice goes out the moment it is heard and keeps its name when the reply is announced',async()=>{
+  let clock=1000;const f=await fixture({now:()=>clock,turns:'model'});await ready(f);f.ws.peer.connectionStateChange.emit('connected');
+  let seq=0;const say=v=>{f.ws.peer.track.onReceiveRtp.emit({header:{sequenceNumber:++seq,timestamp:seq*960},payload:Buffer.from([v])});clock+=20;};
+  for(let i=0;i<12;i++)say(0);
+  say(2);say(3);
+  // Out at once, before any event, under a name of its own.
+  assert.equal(f.audio.length,2);const name=f.audio[0][1];assert.match(name,/^eager_/);
+  assert.ok(f.events.find(e=>e.diag?.stage==='media-eager'));
+  f.bridge.receive({type:'turn.created',turn:{id:'a1',role:'assistant'}});
+  f.bridge.receive({type:'turn.delta',turn_id:'a1',delta:'啊，'});
+  say(4);assert.equal(f.audio.at(-1)[1],name);
+  f.bridge.receive({type:'turn.done',turn:{id:'a1',role:'assistant',transcript:'啊，发生什么了？'}});f.bridge.finishReply();
+  // Captions and the end of the reply go under the same name as its voice.
+  assert.ok(f.text.some(t=>t[0]==='assistant'&&t[2]===true&&t[4]?.responseId===name));
+  assert.ok(f.events.some(e=>e.done?.responseId===name));
+  assert.ok(!f.events.some(e=>e.done?.responseId==='a1'));
+});
+test('turns:model: a short sound between the caller\'s words that no reply claims is over by itself',async()=>{
+  let clock=1000;const f=await fixture({now:()=>clock,turns:'model'});await ready(f);f.ws.peer.connectionStateChange.emit('connected');
+  let seq=0;const say=v=>{f.ws.peer.track.onReceiveRtp.emit({header:{sequenceNumber:++seq,timestamp:seq*960},payload:Buffer.from([v])});clock+=20;};
+  for(let i=0;i<12;i++)say(0);say(2);say(0);
+  const name=f.audio[0][1];
+  await new Promise(r=>setTimeout(r,1600));
+  assert.ok(f.events.some(e=>e.done?.responseId===name));
+  // The next sound after a pause is a new one.
+  for(let i=0;i<12;i++)say(0);say(3);
+  assert.notEqual(f.audio.at(-1)[1],name);
+});
+test('turns:model: the caller\'s sound does not cut V; only once the model has stopped is the phone\'s rest dropped',async()=>{
+  let clock=1000;const f=await fixture({now:()=>clock,turns:'model'});await ready(f);f.ws.peer.connectionStateChange.emit('connected');
+  let seq=0;const say=v=>{f.ws.peer.track.onReceiveRtp.emit({header:{sequenceNumber:++seq,timestamp:seq*960},payload:Buffer.from([v])});};
+  f.bridge.receive({type:'turn.created',turn:{id:'t1',role:'assistant'}});say(1);
+  // A "嗯，对" over V, and V goes on: nothing is cut, nothing muted.
+  f.bridge.receive({type:'turn.created',turn:{id:'u1',role:'user'}});
+  for(let i=0;i<8;i++){clock+=100;say(1);await new Promise(r=>setTimeout(r,100));}
+  assert.ok(!f.events.some(e=>e.clear));assert.equal(f.audio.length,9);
+  f.bridge.receive({type:'turn.done',turn:{id:'u1',role:'user',transcript:'嗯，对'}});
+  // The caller speaks again and V stops: once V is quiet, what the phone holds of t1 is dropped.
+  f.bridge.receive({type:'turn.created',turn:{id:'u2',role:'user'}});
+  clock+=500;await new Promise(r=>setTimeout(r,550));
+  assert.deepEqual(f.events.find(e=>e.clear),{clear:'barge-in',retiredResponseId:'t1'});
+});
+test('talk:human tells GPT Live to answer a finished sentence and only acknowledge an unfinished one',()=>{
+  const names=new Set(['web_search','end_call']);
+  const plain=gptLiveDelegationPolicy(names),human=gptLiveDelegationPolicy(names,{talk:'human'});
+  assert.match(plain,/用户说话时可以轻轻附和/);assert.doesNotMatch(human,/用户说话时可以轻轻附和/);
+  assert.match(human,/说完了，就马上真正回应/);assert.match(human,/不给成段的建议/);
+  // Everything after the two turn-taking lines is the same.
+  assert.equal(plain.split('\n').slice(2).join('\n'),human.split('\n').slice(2).join('\n'));
 });

@@ -103,3 +103,9 @@ test('the human-talk trials set talk:human on one model each and on nothing else
   const all=traitsWithTrials(models.map(model=>model+'-human-talk'));
   for(const model of RELAY_MODELS)assert.equal(all(model).talk,models.includes(model)?'human':undefined);
 });
+test('the model-turns trial sets turns:model on GPT Live 1.1 alone; production names no turn owner',async()=>{
+  const {traitsWithTrials,modelTraits,RELAY_MODELS}=await import('./capabilities.mjs');
+  for(const model of RELAY_MODELS)assert.equal(modelTraits(model).turns,undefined,model);
+  const one=traitsWithTrials(['gpt-live-11-model-turns']);
+  for(const other of RELAY_MODELS)assert.deepEqual(one(other),other==='gpt-live-11'?{...modelTraits(other),turns:'model'}:modelTraits(other),other);
+});

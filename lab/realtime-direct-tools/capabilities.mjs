@@ -73,12 +73,17 @@ const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:fal
 export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
 
 /**
+ * turns:          'model' — the model decides when V speaks and when V stops, as in its own app: V's voice goes out the
+ *                 moment it is heard (a short sound between the caller's words included), not held until the event that
+ *                 announces a reply, and a caller's sound does not cut V: only once V has gone quiet after it is what the
+ *                 phone still holds dropped. Measured 12/07 on one made-up call against the ChatGPT app (GPT Live 1.1).
  * Trials: a model's traits as they would be, switched on by name (VOICE_TRAIT_TRIALS=name,…) for an A/B against the
  * table above. Production names none, so the table is what it runs.
  * seedrealtime-own-adapter: SeedRealtime as it ran until 12/06, on its own adapter (seedrealtime-provider.mjs) with its
  *   own turn handling. Kept only as the way back (the trial seedrealtime-on-seeduplex became SeedRealtime's traits on
  *   12/06); it goes with that adapter once SeedRealtime on SeedDuplex's adapter has run on production.
  * <model>-human-talk (seeduplex, seedrealtime, gemini-4-live, gpt-live-11): the `talk: 'human'` trait on that model.
+ * gpt-live-11-model-turns: the `turns: 'model'` trait on GPT Live 1.1.
  */
 export const TRAIT_TRIALS=Object.freeze({
   // talk:'human' (Tianyi 12/06: more hesitation and uncertainty, and taking the caller's words up like a person), a
@@ -87,6 +92,8 @@ export const TRAIT_TRIALS=Object.freeze({
   'seedrealtime-human-talk':Object.freeze({model:'seedrealtime',traits:Object.freeze({talk:'human'})}),
   'gemini-4-live-human-talk':Object.freeze({model:'gemini-4-live',traits:Object.freeze({talk:'human'})}),
   'gpt-live-11-human-talk':Object.freeze({model:'gpt-live-11',traits:Object.freeze({talk:'human'})}),
+  // turns:'model' (Tianyi 12/07: GPT Live 1.1 in the ChatGPT app picks up mid-sentence; here it is one turn each).
+  'gpt-live-11-model-turns':Object.freeze({model:'gpt-live-11',traits:Object.freeze({turns:'model'})}),
   'seedrealtime-own-adapter':Object.freeze({model:'seedrealtime',traits:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,transport:undefined,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'})}),
 });
 /** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */
