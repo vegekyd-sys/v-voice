@@ -1096,7 +1096,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(callError)throw Error(callError);
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
         call={...call,args:IPHONE_TOOL_NAMES.has(call.name)?call.args:validateTool(call.name,call.args)};
-        if(IPHONE_TOOL_NAMES.has(call.name)){if(!s.iphone)throw Error('当前通话不能操作手机');result=await s.iphone.run(...iphoneCall(call.name,call.args),{signal:controller.signal});}
+        if(IPHONE_TOOL_NAMES.has(call.name)){if(!s.iphone)throw Error('当前通话不能操作手机');result=await s.iphone.run(...iphoneCall(call.name,call.args),{signal:controller.signal,onStage:stage=>{if(current(s))emit(s,{type:'tool.progress',callId:call.callId,name:call.name,stage});}});}
         if(call.name===IMPROV_TOOL.name){
           if(!s.improv)throw Error('当前通话没有即兴直播');
           const turn=s.latestUserTurn;

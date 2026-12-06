@@ -6,7 +6,7 @@ import http from 'node:http';
 import {generateKeyPairSync, sign, randomBytes} from 'node:crypto';
 import WebSocket from 'ws';
 import {createPokiRelay, base32, secretHash, parseConnectorURL} from '../lib/iphone/poki-relay.mjs';
-import {createIphoneOperator} from '../lib/iphone/operator.mjs';
+import {createIphoneOperator, parseDecision} from '../lib/iphone/operator.mjs';
 import {readScreen} from '../lib/iphone/screen.mjs';
 import {iphoneCall, iphoneOperation} from '../lib/iphone/tools.mjs';
 
@@ -362,4 +362,50 @@ test('opening an app without a search asks for no picture; a screen question is 
   const noPictures = createIphoneOperator({relay: h.relay, label: h.key.label, complete, pictures: false});
   await noPictures.run(...iphoneCall('iphone_screen', {question: '照片里是什么'}));
   assert.equal(phone.calls[3].arguments.picture, false, 'VOICE_IPHONE_PICTURES=0 keeps to the elements');
+});
+
+test('a slow cold start whose answer has no screen is checked with a look before it is called a failure', async t => {
+  const h = await harness(t);
+  const phone = await dialPhone(h.port, h.key, h.secret, params => params.name === 'do' && params.arguments.actions[0]?.launch
+    ? 'launch: still waiting for the app'
+    : params.name === 'look' ? screenText('示例音乐', ['  1 SearchField "搜索"']) : screenText('示例音乐', ['  9 Button "暂停"']));
+  t.after(() => phone.ws.close());
+  const {complete} = model([{do: [{type: '示例歌', ref: 1}], why: '搜索'}, {done: true, result: '正在播放示例歌'}]);
+  const records = [];
+  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete, record: e => records.push(e)});
+  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'});
+  assert.equal(outcome.status, 'observed');
+  assert.deepEqual(phone.calls.map(c => c.name), ['do', 'look', 'do']);
+  assert.equal(records[0].segments[0].noScreen, true);
+});
+
+test('a reply that is not an action is asked for once more; its kind is recorded, its words are not', async t => {
+  const h = await harness(t);
+  const phone = await dialPhone(h.port, h.key, h.secret, () => screenText('示例音乐', ['  1 Button "播放"']));
+  t.after(() => phone.ws.close());
+  const replies = ['好的，我来点播放。', JSON.stringify({do: [{tap: 1}], why: '点播放'}), JSON.stringify({done: true, result: '在播放'})];
+  const complete = async function* () { yield replies.shift(); };
+  const records = [], stages = [];
+  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete, record: e => records.push(e)});
+  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'}, {onStage: s => stages.push(s)});
+  assert.equal(outcome.status, 'observed');
+  assert.deepEqual(records[0].segments.filter(s => s.kind === 'model').map(s => s.decision), ['unparsed', 'do', 'done']);
+  assert.ok(!JSON.stringify(records[0]).includes('我来点播放'));
+  assert.deepEqual(stages, ['手机：打开示例音乐', '手机：点播放']);
+});
+
+test('the operator model failing is said as such, not as a dropped phone', async t => {
+  const h = await harness(t);
+  const phone = await dialPhone(h.port, h.key, h.secret, () => screenText('示例音乐'));
+  t.after(() => phone.ws.close());
+  const complete = async function* () { throw Error('board model HTTP 502'); };
+  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete});
+  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'});
+  assert.equal(outcome.status, 'failed');
+  assert.match(outcome.message, /模型/u);
+});
+
+test('the first whole JSON object is read: fences, a second object and braces in strings', () => {
+  assert.deepEqual(parseDecision('```json\n{"do":[{"tap":1}],"why":"a}"}\n```\n{"done":true}'), {do: [{tap: 1}], why: 'a}'});
+  assert.equal(parseDecision('没有 JSON'), null);
 });
