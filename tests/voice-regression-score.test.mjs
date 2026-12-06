@@ -73,3 +73,12 @@ test('every scenario step names a known line and label', () => {
   }
   for (const list of Object.values(spec.sets)) for (const name of list) assert.ok(spec.scenarios[name], name);
 });
+
+test('a clear that took nothing off the phone stopped nothing', async () => {
+  const {result, audit} = call();
+  result.log.find(e => e.type === 'audio.clear').droppedMs = 0;
+  const s = await scoreCall(result, audit);
+  assert.equal(s.cuts.wrong, 0);
+  assert.equal(s.lessons.cut, 0);
+  assert.equal(s.lessons.complete, 1);
+});

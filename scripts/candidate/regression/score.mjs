@@ -97,11 +97,15 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
     else { const next = steps.find(x => x.at > s.at)?.at ?? Infinity; swallowed.push({label: s.label, heard: callerFinals.some(at => at >= s.at && at <= Math.min(s.end + 8000, next))}); }
   }
 
-  // 2. What stopped V: every audio.clear of a response that was playing, and which line (if any) was being said then.
+  // 2. What stopped V: every audio.clear, how much audio it took off the phone unplayed (the client's clear within 1.5 s),
+  // and which line (if any) was being said then. A clear that took nothing (V had finished) stopped nothing.
+  const clientClears = log.filter(e => e.type === 'audio.clear').map(e => ({at: wall(e.at), droppedMs: e.droppedMs}));
   const clears = audit.filter(e => e.type === 'audio.clear').map(e => {
+    const client = clientClears.find(c => Math.abs(c.at - e.at) <= 1500);
+    const droppedMs = client?.droppedMs == null ? null : Math.round(client.droppedMs);
     const cause = [...steps].reverse().find(s => s.at <= e.at && s.end >= e.at - 6000);
     const by = !cause ? (echo > 0 ? 'echo' : 'nothing') : NOT_A_TURN.has(cause.label) ? 'interjection' : cause.label === 'bystander' ? 'bystander' : cause.label === 'ack' ? 'ack' : 'caller';
-    return {at: e.at, responseId: e.retiredResponseId ?? null, reason: e.reason ?? null, by, line: cause?.label ?? null};
+    return {at: e.at, responseId: e.retiredResponseId ?? null, reason: e.reason ?? null, by, line: cause?.label ?? null, droppedMs, stopped: droppedMs == null || droppedMs >= 300};
   });
   const clientDrops = log.filter(e => e.type === 'audio.clear').map(e => e.droppedMs ?? 0);
 
@@ -112,7 +116,7 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
     const from = delivered?.at ?? call.at;
     const line = [...byResponse.values()].find(r => r.at >= from - 200 && r.at <= from + 30000 && r.source && !HOST_SOURCES_NOT_CONTENT.has(r.source));
     if (!line) return {at: call.at, outcome: 'none'};
-    const clear = clears.find(c => c.responseId === line.id);
+    const clear = clears.find(c => c.responseId === line.id && c.stopped);
     const summaries = audit.filter(e => e.type === 'audio.delivery' && e.phase === 'summary' && e.responseId === line.id);
     const outcome = clear ? 'cut' : summaries.at(-1)?.reason === 'closed' ? 'unfinished' : 'complete';
     return {at: call.at, id: line.id, outcome, by: clear?.by ?? null, text: line.text, cutAfterMs: clear ? clear.at - line.at : null};
@@ -202,7 +206,7 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
   const media = audit.find(e => e.type === 'call.media');
   const floor = {};
   for (const e of audit.filter(e => e.type === 'floor.judged')) floor[e.outcome] = (floor[e.outcome] ?? 0) + 1;
-  const wrongCuts = clears.filter(c => ['interjection', 'bystander', 'echo', 'nothing'].includes(c.by));
+  const wrongCuts = clears.filter(c => c.stopped && ['interjection', 'bystander', 'echo', 'nothing'].includes(c.by));
   const score = {
     file: basename(file), scenario: result.scenario ?? null, model: result.model, commit: result.buildCommit?.slice(0, 8) ?? null, echo, kbps: result.kbps,
     voiceSessionId: result.camera?.reservation ?? null, nativeDuplex: media?.nativeDuplex ?? null,
@@ -214,7 +218,7 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
       cutBy: Object.fromEntries(['echo', 'interjection', 'bystander', 'ack', 'caller', 'nothing'].map(k => [k, lessons.filter(l => l.by === k).length]).filter(([, n]) => n)),
       // explain_on_board calls beyond one per lesson asked and one per 接着讲.
       extraCalls: Math.max(0, lessons.length - steps.filter(s => ['lesson', 'continue'].includes(s.label)).length)},
-    cuts: {total: clears.length, wrong: wrongCuts.length, by: Object.fromEntries(['echo', 'interjection', 'bystander', 'ack', 'caller', 'nothing'].map(k => [k, clears.filter(c => c.by === k).length]).filter(([, n]) => n)),
+    cuts: {total: clears.filter(c => c.stopped).length, wrong: wrongCuts.length, by: Object.fromEntries(['echo', 'interjection', 'bystander', 'ack', 'caller', 'nothing'].map(k => [k, clears.filter(c => c.stopped && c.by === k).length]).filter(([, n]) => n)),
       reasons: Object.fromEntries([...new Set(clears.map(c => c.reason))].map(r => [r, clears.filter(c => c.reason === r).length])), droppedMs: clientDrops.reduce((a, b) => a + b, 0)},
     retold: judged.restart, doubleAck: judged.ackTwice == null ? doubleReplies : doubleReplies + judged.ackTwice, doubleReplies,
     swallowed: swallowed.length, swallowedHeard: swallowed.filter(s => s.heard).length, swallowedLabels: swallowed.map(s => s.label),
