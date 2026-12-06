@@ -397,13 +397,8 @@ export class SeedRealtimeBridge {
       }
       this.audioResponseId = id ?? randomUUID();
       this.outputId = null;
-      // With V's line just sent and nobody mid-turn when it was, this response is that line. A turn that opened after
-      // it went out does not change that: the line was already the model's next words. (Production 12/05 10:14: V's
-      // own "好，我讲讲" heard back opened a turn as the lesson went out; the lesson then played as an ordinary reply,
-      // not as V's script, so the floor judge never had it, and its own voice heard back cut it, three times a call.)
-      const recent = this.hostSent && performance.now() - this.hostSent.at < 3000;
-      this.hostResponse = recent && (!this.turn?.voiced || this.turn.at >= this.hostSent.at) ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
-      if (recent) r.onDiagnostic?.({stage:'host-line',host:Boolean(this.hostResponse),turn:!this.turn ? 'none' : this.turn.at >= this.hostSent.at ? 'after' : this.turn.voiced ? 'voiced' : 'open'});
+      // With V's line just sent and nobody mid-turn, this response is that line.
+      this.hostResponse = this.hostSent && !this.turn?.voiced && performance.now() - this.hostSent.at < 3000 ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
       this.spoken = {id:this.audioResponseId,text:this.hostResponse?.text ?? '',host:this.hostResponse,generated:false};
       if (this.hostResponse) this.remember(this.hostResponse.text);
       this.hostSent = null;
@@ -628,12 +623,7 @@ export class SeedRealtimeBridge {
   }
   beginBackgroundTool(callId,question) {
     this.adoptBackgroundTool(callId,question);
-    // V often says its line before it calls the tool ("好，我用小朋友能听懂的方式讲讲"): asked for one more after the
-    // call, it said a second ("好，我讲讲", production 12/05 09:22). What it has said in this reply decides.
-    const said = this.responseActive && this.spoken && !this.spoken.host && this.spoken.id === this.audioResponseId && this.spoken.text.trim();
-    this.submitToolResult(callId,said
-      ? {accepted:true,status:'working',instruction:'你这一轮已经开口确认过了，这次不要再说话，结果稍后播报。'}
-      : {accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
+    this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
   completeBackgroundTool(callId,result,options={}) {
