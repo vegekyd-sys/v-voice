@@ -16,7 +16,12 @@ import {VOICE_CAPABILITY_POLICY} from '../gpt-live-h5/capability-policy.mjs';
 async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}),model='grok',options={}) {
  // SeedRealtime's own adapter (until 12/06) is what most SeedRealtime tests below exercise: it stays the way back
  // (TRAIT_TRIALS seedrealtime-own-adapter). Tests of SeedRealtime as it runs now pass `traitsFor` themselves.
+ const ownTraits='traitsFor' in options;
  if(model==='seedrealtime'&&!('traitsFor' in options))options={...options,traitsFor:traitsWithTrials(['seedrealtime-own-adapter'])};
+ // The Doubao models read a lesson's script themselves since 12/06 (scriptAsResult). The tests below that do not
+ // pass `traitsFor` are of the service speaking the script (the way back, VOICE_MODEL_TRAITS scriptAsResult:false)
+ // and of the floor judge over it; the ones of the model's own reading pass their traits.
+ if(['seedrealtime','seeduplex'].includes(model)&&!ownTraits)options={...options,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:false}}),options.traitsFor??currentTraits)};
  const peers=[],audit=[],invocations=[];let sdkTask;
  class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));}
   send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
@@ -3848,6 +3853,17 @@ test('Gemini 4 Live: a lesson script is announced as before scriptAsResult',asyn
  assert(await until(notice),'the script reaches Gemini');
  assert.match(notice().realtimeInput.text,/简短播报这条消息/u);
  assert.doesNotMatch(notice().realtimeInput.text,/逐字读/u);
+});
+// On production's own traits (no Candidate setting) a Doubao lesson is the model's reading: the call is held.
+for(const model of ['seedrealtime','seeduplex'])test(`${model} on production's traits holds the lesson call for its script`,async t=>{
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼。声音碰到鱼会弹回来。'})};
+ const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:currentTraits});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ assert(await until(()=>results().length===1));
+ assert.equal(JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text).script,'海豚用回声找鱼。声音碰到鱼会弹回来。');
 });
 test('scriptAsResult: a script that is not written answers the held call with "explain it yourself"',async t=>{
  const lesson={available:true,prepare:async()=>null};

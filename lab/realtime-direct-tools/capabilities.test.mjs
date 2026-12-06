@@ -99,7 +99,9 @@ test('a Candidate sets only the lesson traits, and only to their values; unset i
   assert.equal(traits('seedrealtime').scriptAsResult,true);assert.equal(traits('seedrealtime').directVision,true,'the rest is kept');
   assert.equal(traits('seeduplex').explains,'speech');
   assert.deepEqual(traits('gpt-live-11'),modelTraits('gpt-live-11'));
-  assert.equal(modelTraits('seedrealtime').scriptAsResult,undefined,'production is untouched');
+  assert.equal(modelTraits('seedrealtime').scriptAsResult,true);assert.equal(modelTraits('seeduplex').scriptAsResult,true,'the Doubao models read their scripts');
+  for(const m of ['gemini-4-live','gpt-live-11','grok'])assert.equal(modelTraits(m).scriptAsResult,undefined,m+' is untouched');
+  assert.equal(traitsWith(JSON.stringify({seeduplex:{scriptAsResult:false}}))('seeduplex').scriptAsResult,false,'the way back');
   assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{tools:'delegation'}})),/cannot be set/u);
   assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{explains:'retell'}})),/cannot be set/u);
   assert.throws(()=>traitsWith(JSON.stringify({doubao:{explains:'speech'}})),/Unknown model/u);
