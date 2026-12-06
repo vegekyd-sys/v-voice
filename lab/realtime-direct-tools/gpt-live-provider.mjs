@@ -69,6 +69,9 @@ const HUMAN_TURNS=[
   'Backchannel policy: 对方一句话说到一半停下来想的时候，可以很短地应一声让他知道你在听，然后接着听，不抢他的话。对方把一件事说完了，就马上真正回应：先接住他话里的感受或具体的那一点，用一两句话说，最多问一个问题。倾诉和闲聊时不给成段的建议，也不替他拟好要说的话；他问“怎么办”，先说最要紧的一点，他想听再往下讲。',
   'Interruption policy: 你说话时对方只是轻声附和，你就接着把话说完；他真的插话、提出新问题或让你停，就停下来听，按他的新话回应；被打断的内容不自己续讲，除非他让你接着说。',
 ];
+// Put first, ahead of the identity, the conversation so far and the tools: placed with the tools at the end, the two lines
+// above were not followed (12/07, second run: still 19-25 s of advice with lines for the caller to say).
+export const GPT_LIVE_HUMAN_HEAD='Turn-taking (highest priority, over every rule below, the Delivery exceptions included): 聊天和倾诉时，每次只说一两句短话，五秒上下：先接住对方话里的感受或具体那一点，再最多问一个问题，然后停下来听。不列建议，不替对方拟好要说的话；他问“怎么办”，只说最要紧的一点，他想听再往下讲。只有在念查到的结果、讲稿，或他明确要你讲解、讲故事时才说长。';
 export function gptLiveDelegationPolicy(names,{display=true,talk}={}){
   const has=name=>names.has(name);
   // What the backend can do: one line per tool this call has, shared with every delegation model (capabilities.mjs).
@@ -206,7 +209,7 @@ export class GptLiveBridge {
       const headers={Authorization:`Bearer ${auth.token}`,'chatgpt-account-id':auth.accountId,'OpenAI-Alpha':'quicksilver=v2','session-id':randomUUID(),'thread-id':randomUUID(),'x-session-id':randomUUID()};
       const sdp=await this.peer.offer();
       const names=new Set((this.request.tools??[]).map(tool=>tool.name));
-      const instructions=[this.request.instructions,gptLiveDelegationPolicy(names,{display:this.display!==false,talk:this.talk})].join('\n');
+      const instructions=[...(this.talk==='human'?[GPT_LIVE_HUMAN_HEAD,'']:[]),this.request.instructions,gptLiveDelegationPolicy(names,{display:this.display!==false,talk:this.talk})].join('\n');
       const response=await this.fetchImpl(CALL_URL,{method:'POST',headers:{...headers,'content-type':'application/json'},signal:AbortSignal.timeout(20000),
         body:JSON.stringify({sdp,session:{model:this.model,instructions,audio:{output:{voice:this.voice}},delegation:{type:'client'},initial_items:gptLiveInitialItems(instructions)}})});
       if(this.closed)return;

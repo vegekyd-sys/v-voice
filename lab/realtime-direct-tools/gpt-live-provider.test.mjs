@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';
-import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice} from './gpt-live-provider.mjs';
+import {GptLiveBridge,GPT_LIVE_HUMAN_HEAD,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice} from './gpt-live-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
 const signal=()=>({listeners:[],subscribe(fn){this.listeners.push(fn);},emit(v){for(const fn of this.listeners)fn(v);}});
@@ -761,4 +761,11 @@ test('talk:human tells GPT Live to answer a finished sentence and only acknowled
   assert.match(human,/说完了，就马上真正回应/);assert.match(human,/不给成段的建议/);
   // Everything after the two turn-taking lines is the same.
   assert.equal(plain.split('\n').slice(2).join('\n'),human.split('\n').slice(2).join('\n'));
+});
+test('talk:human puts the turn-taking rule first in what GPT Live is told; without it nothing is added',async()=>{
+  for(const talk of ['human',null]){
+    const f=await fixture(talk?{talk}:{});await ready(f);
+    const body=JSON.parse(f.fetches[0].init.body),first=body.session.initial_items[0].content[0].text;
+    if(talk)assert.ok(first.startsWith(GPT_LIVE_HUMAN_HEAD));else assert.ok(!body.session.instructions.includes('Turn-taking (highest priority'));
+  }
 });
