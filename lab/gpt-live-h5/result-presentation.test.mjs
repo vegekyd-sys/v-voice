@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {presentBackendResult,LONG_RESULT_NOTICE,readBackendResult,backendResultQuestion,speakableResult,speakableProgress,claimsCompletion} from './result-presentation.mjs';
+import {presentBackendResult,LONG_RESULT_NOTICE,readBackendResult,backendResultQuestion,speakableResult,claimsCompletion} from './result-presentation.mjs';
 
 test('short generated media is displayed and speech gives its caption without reading the URL',()=>{
  for (const text of ['小赛车在积木赛道上。\n![赛车](https://cdn.test/a.webp)','小赛车的五秒视频。\n[视频](https://cdn.test/a.mp4)']) {
@@ -75,5 +75,4 @@ test('what the caller hears starts at the conclusion and names no second party',
 test('a claim of being done is told apart from a promise, a negation or an unfinished clause',()=>{
  for(const t of ['后台整理好了，核心区别很明确','都查到了。','弄好了！','这个完成了，你看','有结果了：耀中'])assert.equal(claimsCompletion(t),true,t);
  for(const t of ['等我整理好了告诉你。','还没查到，再等等。','有结果了我就说。','整理好了','查好了给你','一会儿弄好了，我告诉你','如果查到了，我跟你说','快弄好了，再等下','我帮你查一下','记忆里没有记录'])assert.equal(claimsCompletion(t),false,t);
- assert.equal(speakableProgress('整理好了，马上给你。'),null);assert.equal(speakableProgress('后台在拉最新赛程。'),'我在拉最新赛程。');
 });

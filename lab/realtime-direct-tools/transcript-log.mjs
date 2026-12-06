@@ -169,12 +169,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(event.phase==='result'?{ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null,...Object.fromEntries(Object.entries(timings).filter(([,value])=>value!==undefined))}:{}),
         ...(event.phase==='published'?{shown:event.shown===true,ackMs:ms(event.ackMs)??null}:{})});
     }
-    // Task narration: which kind of line and the verified counts behind it. The
-    // spoken words themselves are already the assistant transcript.
-    if(['backend.stage','backend.progress-spoken','backend.stages-observed'].includes(event.type)){
+    // Task narration: which kind of line (asked of the writer, and said) and the verified counts behind it. The
+    // spoken words themselves are already the assistant transcript; the facts are never logged.
+    if(['backend.stage','backend.progress-asked','backend.progress-spoken','backend.stages-observed'].includes(event.type)){
       const safe={};
       for(const key of ['callId','runId'])if(typeof event[key]==='string')safe[key]=event[key].slice(0,160);
-      if(event.type==='backend.progress-spoken'&&['fact','stage','idle'].includes(event.kind))safe.kind=event.kind;
+      if(['backend.progress-asked','backend.progress-spoken'].includes(event.type)&&['fact','stage','idle'].includes(event.kind))safe.kind=event.kind;
       if(typeof event.label==='string'&&STAGE_LABELS.has(event.label))safe.label=event.label;
       if(typeof event.running==='boolean')safe.running=event.running;
       for(const key of ['elapsedMs','completed','failed','events','steps'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];

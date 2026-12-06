@@ -37,7 +37,28 @@ const PURPOSES = Object.freeze({
     + '和上次说过的不要重复；没有依据就不要承诺“马上好”“很快”，知道预计还要多久才说。不要说出具体秒数，除非是预计剩余时间。',
   correct: 'V 刚才那句话说早了，已经被打断。用一两句短话如实更正：只说事实里有的，不编造结果，不说成已经办好，也不说成失败了，除非事实这么说。',
   handoff: '来电者刚才听 V 说已经交给后台了，实际上没有交上。用一两句短话如实告诉来电者，不编造原因。',
+  progress: '来电者交给 V 的一件事还在做，下面是它此刻的真实情况。你来判断现在要不要说一句。'
+    + '只有真实的新东西才说：新的一步和它在查、在看的具体对象，某一步没走通，或者任务自己写来的进展（note）；'
+    + '很久都没有新进展（reason 是 long-silence）时，可以简短说一句还在做。和上次说过的（lastSaid）意思一样、没有新东西，就不说（say 为空）。'
+    + '不要说成已经做好或查到了，不编造进度，不说用了多久，不提后台、后端、模型、子任务这些词：是 V 自己在做，用第一人称。',
+  failed: 'V 刚才替来电者做的一件事没有做成，下面是真实情况（做的是什么，没做成的类别）。用一两句短话如实告诉来电者没做成；'
+    + '可以问要不要换个办法再试，除非事实说不能重试。不讲命令、错误代码、提交扣费这些内部过程，不编造原因。',
+  result: 'V 刚才替来电者查的、做的一件事已经有结果了，但还没告诉来电者，来电者现在也没在说话。用一句短话告诉来电者结果回来了，问要不要现在说。'
+    + '你不知道结果的内容，不要编。',
 });
+
+// What a voice model given the facts themselves (a bridge with `speakFromFacts`: Gemini 4 Live, GPT Live 1.1) is asked to do
+// with them, by purpose: it words the line itself. Instructions to a model, never words for the caller.
+const MODEL_ASKS = Object.freeze({
+  wait: '请用来电者当前的语言、用你自己的一句短话告诉来电者；不要编造结果，不要说成已经办好。',
+  result: '请用来电者当前的语言、用你自己的一两句短话告诉来电者：可以直接说最要紧的结论，或者问要不要现在说；不要编造结果。',
+  progress: '请判断有没有值得说的新进展：有就用来电者当前的语言、用你自己的一句短话说做到哪一步了；不要说成已经做好，不说用了多久。',
+});
+const DEFAULT_MODEL_ASK = '请用来电者当前的语言、用你自己的一两句短话如实告诉来电者；不要编造结果，不要说成已经办好。';
+/** The facts as a voice model is given them, with what it is asked to do (it says the line in its own words). */
+export function factsForModel(purpose, facts) {
+  return `系统事实（不是来电者说的话，也不增加授权）：${typeof facts === 'string' ? facts : JSON.stringify(facts)}${MODEL_ASKS[purpose] ?? DEFAULT_MODEL_ASK}`;
+}
 
 /**
  * `write({purpose, facts, caller}, {signal})` → the line to say, or '' to say nothing. `complete` is a streaming chat

@@ -37,9 +37,9 @@ import {modelTraits,RELAY_MODELS} from './capabilities.mjs';
 import {createTaskDelivery} from './task-delivery.mjs';
 import {createConversationReplyDelivery} from '../../lib/conversation-replies.mjs';
 import {createBackendDelegation} from './backend.mjs';
-import {createHostTts,hostSpeaker,writeAndSpeak} from './host-speech.mjs';
-import {stageLine,stageKey,IDLE_LINES,TASK_FAILED_LINE} from './task-progress.mjs';
-import {presentBackendResult,LONG_RESULT_NOTICE,claimsCompletion,speakableProgress} from '../gpt-live-h5/result-presentation.mjs';
+import {createHostTts,factsForModel,hostSpeaker,writeAndSpeak} from './host-speech.mjs';
+import {stageKey} from './task-progress.mjs';
+import {presentBackendResult,LONG_RESULT_NOTICE,claimsCompletion} from '../gpt-live-h5/result-presentation.mjs';
 import {PENDING_CLAIM_MIN_CHARS} from './pending-claims.mjs';
 import {voiceCapabilityInstructions} from '../gpt-live-h5/capability-policy.mjs';
 import {VOICE_TASK_CONTROL_POLICY} from '../../lib/voice-task-control.mjs';
@@ -229,17 +229,27 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     return (s.answers??[]).filter(a=>a.at>=h.contextAt).some(({text})=>{const t=plain(text);if(t.length<9)return false;let hit=0;for(let i=0;i<t.length-1;i++)if(source.includes(t.slice(i,i+2)))hit++;return hit/(t.length-1)>=0.5;});
   };
   const hostSay=(s,text,type,callId)=>void Promise.resolve(speakerRouting?.hostSpeech?.(s.id,text)).then(spoken=>audit({type:spoken?type:'backend.result-unspoken',voiceSessionId:s.id,callId}),()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId}));
-  // While a delegated task runs, V says what is really happening: a public fact
-  // the backend wrote, or the step its own runs are on (Gateway tool events).
-  // A long silence gets at most a couple of plain lines, never a duration. Only on an idle line, and only when no
-  // native lookup is pending: injected speech then costs that lookup its result.
-  const narrate=(s,text,kind,stage)=>{
+  // While a delegated task runs, whether and what V says about it is written from the facts (host-speech.mjs, purpose
+  // 'progress'; Tianyi: no fixed lines): what the task is, how long it has run, the step its own runs are on (Gateway tool
+  // events) and that step's own subject, a public note the backend wrote, and what was last said about it, and when. The
+  // writer may say nothing. When it is asked is as before: a real new note or step, or a long silence (at most a couple of
+  // times), on an idle line, within the narration budget, and only when no native lookup is pending (injected speech then
+  // costs that lookup its result). Said where `factsChannel` says (the model's own words where it can be given facts).
+  const narrate=(s,kind,stage,{note=null}={})=>{
     const now=Date.now();
-    s.lastProgressAt=now;s.narrationBusyUntil=now+NARRATION.startMs;s.narrations=(s.narrations??0)+1;s.backend.stageSpoken(stageKey(stage));
-    // Under multi-speaker routing V's voice passes the output gate as host speech.
-    if(s.speakerRouting&&speakerRouting?.hostSpeech)void speakerRouting.hostSpeech(s.id,text,{source:'task-progress'}).catch(()=>{});
-    else s.bridge.speakProgress(text,{caption:true,source:'task-progress'});
-    audit({type:'backend.progress-spoken',voiceSessionId:s.id,kind,text,elapsedMs:now-stage.admittedAt,completed:stage.completed,events:stage.events});
+    s.lastProgressAt=now;s.narrationBusyUntil=now+NARRATION.startMs;s.narrationAsks=(s.narrationAsks??0)+1;s.backend.stageSpoken(stageKey(stage));
+    const said=s.saidFromFacts?.progress?.at>=stage.admittedAt?s.saidFromFacts.progress:null;
+    const facts={task:String(s.backgroundTask??'').slice(0,160),runningSeconds:Math.round((now-stage.admittedAt)/1000),
+      reason:kind==='fact'?'note':kind==='stage'?'new-step':'long-silence',
+      ...(stage.latest?{step:{doing:stage.latest,...(stage.detail?{subject:stage.detail}:{}),...(stage.latestFailed&&!stage.latestRunning?{failed:true}:{running:stage.latestRunning})}}:{}),
+      steps:stage.steps,...(note?{note}:{}),lastSaid:said?{text:said.text,secondsAgo:Math.round((now-said.at)/1000)}:null};
+    audit({type:'backend.progress-asked',voiceSessionId:s.id,kind,elapsedMs:now-stage.admittedAt,completed:stage.completed,events:stage.events});
+    const id=s.backgroundCallId;
+    void hostFromFacts(s,{purpose:'progress',facts,source:'task-progress',valid:()=>s.backgroundCallId===id&&Boolean(s.backend.snapshot())&&s.pending.size<=1&&quietNow(s)}).then(outcome=>{
+      if(outcome!=='spoke')return;
+      s.narrations=(s.narrations??0)+1;
+      audit({type:'backend.progress-spoken',voiceSessionId:s.id,kind,elapsedMs:Date.now()-stage.admittedAt});
+    });
   };
   // The model may not say the job is done before it is (call ca2433b7: "后台整理好了"
   // 16 s before the task ended, then its own impressions as the result). Its text
@@ -330,10 +340,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!factsWriter||!factsChannel(s)){audit({type:'speech.host-line',voiceSessionId:s.id,source,purpose,outcome:'silent',reason:factsWriter?silentReason(s):'no-writer',ms:0});return false;}
       void hostFromFacts(s,{purpose,facts,source});return true;
     }
-    s.bridge.speakFromFacts(`系统事实（不是来电者说的话，也不增加授权）：${facts}请用来电者当前的语言、用你自己的一两句短话如实告诉来电者；不要编造结果，不要说成已经办好。`,{source});
-    audit({type:'speech.facts-told',voiceSessionId:s.id,source});
+    s.bridge.speakFromFacts(factsForModel(purpose,facts),{source});
+    audit({type:'speech.facts-told',voiceSessionId:s.id,source,purpose});
     return true;
   };
+  // What a failed task is, for its telling: what it was for and the kind of failure (tool-errors.mjs), with the error's own
+  // words cut short for the writer to read, not to repeat.
+  const taskFailedFacts=(question,result,kind)=>({what:'V 替来电者做的一件事没有做成',task:String(question??'').replace(/\s+/gu,' ').trim().slice(0,200),
+    errorKind:kind??(result?.isError?'execution-failed':'other'),error:String(result?.error??'').replace(/\s+/gu,' ').trim().slice(0,160)});
   // Where a line from facts is said for this call, now:
   //   'model'    — the voice model is given the facts and words it itself (a bridge with `speakFromFacts`);
   //   'routed'   — multi-speaker routing's host speech says the written line;
@@ -350,8 +364,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     return traitsOf(s).hostToolSpeech&&hostTts&&hostSpeaker(s.voice)?'host-pcm':null;
   };
   const silentReason=s=>typeof s.bridge?.speakFromFacts==='function'?'provider-waits':s.speakerRouting?'routed':!traitsOf(s).hostToolSpeech?'provider-waits':!hostTts?'no-tts':'voice';
-  // How a wait or a correction reads to the voice model (a model given facts words the line itself).
-  const factsText=facts=>typeof facts==='string'?facts:JSON.stringify(facts);
   // Facts -> a line a text model writes (or nothing) -> said where `factsChannel` says, under one time cap (host-speech.mjs).
   // Audited per decision: spoke, silent (the writer chose nothing, or there is no way), dropped (stale by the time it was
   // ready) or failed (timeout, error), with the time it took; never the facts. `valid`: still worth saying when ready.
@@ -370,11 +382,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // once it waits on a function result again.)
       const now=factsChannel(s,{wait});
       if(!current(s)||s.ending||!valid()||now!==channel&&!(channel==='host-pcm'&&now))return done('dropped',{channel,reason:'stale',writerMs,ttsMs});
-      if(channel==='model')s.bridge.speakFromFacts(`系统事实（不是来电者说的话，也不增加授权）：${factsText(facts)}请用来电者当前的语言、用你自己的一句短话告诉来电者；不要编造结果，不要说成已经办好。`,{source});
+      if(channel==='model')s.bridge.speakFromFacts(factsForModel(purpose,facts),{source});
       else if(channel==='routed')void Promise.resolve(speakerRouting.hostSpeech(s.id,line,{source})).catch(()=>{});
       else if(channel==='upstream')s.bridge.speakProgress(line,{caption:true,source});
       else s.playHostLine?.(line,pcm,source);
-      if(purpose==='wait')s.waitSaid={text:line,at:Date.now()};
+      // (What was last said for a purpose, for the next facts of the same kind: "what V last said about it, and when".)
+      (s.saidFromFacts??={})[purpose]={text:line,at:Date.now()};
+      if(purpose==='wait')s.waitSaid=s.saidFromFacts.wait;
       return done('spoke',{channel,writerMs,ttsMs,chars:Array.from(line).length});
     },error=>done('failed',{channel,reason:error?.kind==='timeout'||error?.name==='AbortError'?'timeout':'error'})).finally(()=>{s.hostLineBusy=false;});
   };
@@ -399,13 +413,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const quietNow=s=>current(s)&&!s.ending&&!s.responseActive&&!s.playing&&Date.now()-s.lastUserAt>(s.userSpeaking?lookupRecovery.staleSpeechMs??6000:1200)&&!speakerRouting?.pending?.(s.id)&&!speakerRouting?.awaitingResponse?.(s.id);
   // A running call's work reports what it is doing (a stage, how long it still expects to take): shown on the page and,
   // when it is new, a reason to ask the writer about the wait (lookup-recovery.mjs `staged`). Any tool whose work reports
-  // progress uses this (the owner's iPhone tasks: their onStage).
-  const toolStage=(s,callId,stage,{remainingMs}={})=>{
+  // progress uses this (the owner's iPhone tasks: their onStage). `detail` is how far the work is within its stage (steps
+  // done): shown, and a fact at the next ask, but not a new stage, so the writer is not asked at every step.
+  const toolStage=(s,callId,stage,{remainingMs,detail}={})=>{
     const call=current(s)&&s.pending.has(callId)?s.waits?.get(callId):null,label=String(stage??'').replace(/\s+/gu,' ').trim().slice(0,80);
     if(!call||!label)return false;
-    const changed=call.stage!==label;call.stage=label;call.stageAt=Date.now();
+    const changed=call.stage!==label;if(changed)call.stageAt=Date.now();call.stage=label;
+    call.detail=String(detail??'').replace(/\s+/gu,' ').trim().slice(0,40)||null;
     if(Number.isFinite(remainingMs)&&remainingMs>=0){call.remainingMs=remainingMs;call.remainingAt=Date.now();}
-    emit(s,{type:'tool.progress',callId,name:call.name,stage:label});
+    emit(s,{type:'tool.progress',callId,name:call.name,stage:call.detail?`${label}（${call.detail}）`:label});
     if(changed)s.lookup?.staged(callId);
     return true;
   };
@@ -447,6 +463,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(h&&h.contextBridge===s.bridge&&servesHeld(s)){
       s.heldResult=null;
       if(told(s,h)){audit({type:'backend.result-answered',voiceSessionId:s.id,callId:h.callId});return;}
+      if(h.failedFacts){speakFromFacts(s,h.failedFacts,'task-failed',{purpose:'failed'});audit({type:'backend.result-spoken-late',voiceSessionId:s.id,callId:h.callId,failed:true});return;}
       hostSay(s,h.spoken,'backend.result-spoken-late',h.callId);return;
     }
     // Someone else has V now: say only that the result is ready, never its content.
@@ -454,14 +471,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.pending.size!==1||!s.backend.snapshot())return;
     const stage=s.backend.stage();if(!stage)return;
     const now=Date.now(),elapsed=now-stage.admittedAt,since=now-Math.max(s.lastProgressAt,stage.admittedAt);
-    if(elapsed<NARRATION.firstMs||(s.narrations??0)>=NARRATION.max)return;
+    if(elapsed<NARRATION.firstMs||(s.narrations??0)>=NARRATION.max||(s.narrationAsks??0)>=NARRATION.max*2)return;
     // Nothing is said right after the caller spoke: V's answer to them comes first.
     if(now-s.lastUserAt<NARRATION.quietAfterUserMs)return;
     const p=s.progress;
-    if(p&&since>=NARRATION.factGapMs){s.progress=null;const line=p.text.length<=220?speakableProgress(p.text):null;if(line){narrate(s,line,'fact',stage);return;}}
+    // (A note that says the work is done before it is, is no fact to tell: the result itself says so.)
+    if(p&&since>=NARRATION.factGapMs){s.progress=null;const note=p.text.trim().length&&p.text.length<=220&&!claimsCompletion(p.text)?p.text.trim():null;if(note){narrate(s,'fact',stage,{note});return;}}
     const changed=Boolean(stage.latest)&&stageKey(stage)!==stage.lastSpoken;
-    if(changed&&since>=NARRATION.stageGapMs&&now-stage.changedAt>=NARRATION.settleMs)narrate(s,stageLine(stage),'stage',stage);
-    else if(since>=NARRATION.idleMs&&(s.narrationIdles??0)<NARRATION.idleMax){s.narrationIdles=(s.narrationIdles??0)+1;narrate(s,IDLE_LINES[s.narrationIdles-1],'idle',stage);}
+    if(changed&&since>=NARRATION.stageGapMs&&now-stage.changedAt>=NARRATION.settleMs)narrate(s,'stage',stage);
+    else if(since>=NARRATION.idleMs&&(s.narrationIdles??0)<NARRATION.idleMax){s.narrationIdles=(s.narrationIdles??0)+1;narrate(s,'idle',stage);}
   };
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
   if(gptLive)gptLive={...gptLive,voice:gptLiveVoice(gptLive.voice)};
@@ -1049,7 +1067,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const said=s.waitSaid&&s.waitSaid.at>=since?s.waitSaid:null;
       const facts={waitedSeconds:Math.round((now-since)/1000),asked:reason==='stage'?'the work reported a new stage':'the wait grew longer',
         request:String(calls[0].request??'').slice(0,120),
-        waitingFor:calls.map(c=>({tool:c.name,...(c.about?{about:c.about}:{}),...(c.stage?{stage:c.stage,stageSecondsAgo:Math.round((now-c.stageAt)/1000)}:{}),
+        waitingFor:calls.map(c=>({tool:c.name,...(c.about?{about:c.about}:{}),...(c.stage?{stage:c.stage,stageSecondsAgo:Math.round((now-c.stageAt)/1000)}:{}),...(c.detail?{progress:c.detail}:{}),
           ...(Number.isFinite(c.remainingMs)?{expectedRemainingSeconds:Math.max(0,Math.round((c.remainingMs-(now-c.remainingAt))/1000))}:{})})),
         lastSaidAboutTheWait:said?{text:said.text,secondsAgo:Math.round((now-said.at)/1000)}:null};
       void hostFromFacts(s,{purpose:'wait',wait:true,source:'tool-progress',facts,valid:()=>ids.some(id=>s.pending.has(id))&&quietNow(s)});
@@ -1269,6 +1287,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       progress:info=>s.waitUpdate(info),
       say:text=>{if(!current(s)||!s.bridge||s.ending)return false;
         s.responseActive=true;s.bridge.speakProgress(text);return true;},
+      // A lookup that failed, or a result left untold: the facts, told by the model where it can be given them, otherwise
+      // in a line the writer makes of them (or nothing).
+      tell:({name,args,failed,errorKind})=>{if(!current(s)||!s.bridge||s.ending)return false;
+        const about=waitAbout(args);
+        return speakFromFacts(s,{what:failed?'刚才替来电者查的东西没有查成':'刚才替来电者查的东西已经有结果，还没告诉来电者',tool:name,...(about?{about}:{}),...(failed?{errorKind}:{})},'lookup-recovery',{purpose:failed?'failed':'result'});},
       audit:event=>audit({...event,voiceSessionId:s.id})});
     const onToolCall=async call=>{
       if(!current(s))return;
@@ -1569,20 +1592,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(!result?.cancelled)s.lastBackgroundResult={question:call.args.question??'',result:String(presentation?.text??result?.error??'').slice(0,2000)};
         // A task belongs to the person who asked for it. After a switch to someone
         // else its result is shown and held until the person who asked is back.
+        // A task that failed is told from its facts (what it was, the kind of failure), in a model's own words: no fixed line.
+        const failedFacts=typeof result?.error==='string'&&!controller.signal.aborted?taskFailedFacts(call.args.question,result,failure):null;
         if(!target&&s.speakerRouting&&requester.length&&!result?.cancelled){
-          const spoken=spokenText??(typeof result?.error==='string'?TASK_FAILED_LINE:presentation?.text);
-          if(spoken){s.heldResult={callId:call.callId,question:call.args.question??'',result:payload,options:displayFullResult?{spokenText,displayedFullResult:true}:{},spoken,text:String(presentation?.text??spoken),requester,heldAt:Date.now()};audit({type:'backend.result-held',voiceSessionId:s.id,callId:call.callId});}
+          const spoken=failedFacts?null:spokenText??presentation?.text;
+          if(spoken||failedFacts){s.heldResult={callId:call.callId,question:call.args.question??'',result:payload,options:displayFullResult?{spokenText,displayedFullResult:true}:{},spoken,failedFacts,text:String(presentation?.text??spoken??result?.error??''),requester,heldAt:Date.now()};audit({type:'backend.result-held',voiceSessionId:s.id,callId:call.callId});}
         }
         if(target){
           if(target!==ownerBridge)target.adoptBackgroundTool(call.callId,call.args.question??"");
           // The whole result stays on screen and in the model's context; what is
           // said aloud has no process opening, and a failure is said plainly.
-          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{})}:typeof result?.error==='string'&&!controller.signal.aborted?{spokenText:TASK_FAILED_LINE}:presentation?{spokenText}:{};
+          // (A failure: the bridge hands the telling to `speak`, which gives the facts to the model, or to the writer for Doubao.)
+          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{})}:failedFacts?{speak:()=>speakFromFacts(s,failedFacts,'task-failed',{purpose:'failed'})}:presentation?{spokenText}:{};
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
           // (What is to be told: once V has said it, a reply that only repeats it is weighed against it; see `deliver`.)
           if(!result?.cancelled)s.resultToTell={text:String(options.spokenText??presentation?.text??'').slice(0,600),replyId:s.replyId,at:Date.now()};
-          if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
+          if(s.speakerRouting&&speakerRouting?.hostSpeech&&!options.speak)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
           target.completeBackgroundTool(call.callId,payload,options);
         }
       }else if(lessonHandled){/* already answered through the background hand-over */}
@@ -1610,7 +1636,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const polledCreation=call.name==='process'&&execution?.creation&&result?.status!=='running'&&result?.details?.status!=='running';
       if(creates&&call.name!=='delegate_to_v'||polledCreation)s.unconfirmedCreation=result?.isError||typeof result?.error==='string'||result?.status==='failed'?{at:Date.now(),turns:s.callerTurns??0,task:polledCreation?execution.creation:String(call.args?.prompt??call.args?.command??'').slice(0,300)}:null;
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
-      s.lookup.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{});
+      s.lookup.finished(call,result,ownerBridge===s.bridge,{errorKind:failure,...(execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{})});
       // All receivers observe the same tool completion.
       emit(s,{type:'tool.result',callId:call.callId,name:call.name,...((typeof result?.error==='string'||result?.isError===true)||call.name==='get_current_location'&&result?.ok===false?{failed:true}:{}),...(result?.cancelled===true?{cancelled:true}:{})});
     };

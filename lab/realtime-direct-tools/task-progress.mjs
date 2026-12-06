@@ -28,13 +28,6 @@ export function stepDetail(name, args) {
   }
   return null;
 }
-/** One spoken sentence for a step, in V's own voice; the detail is the step's own subject. */
-export function stepPhrase(label, detail) {
-  if (label === '上网搜索' || label === '搜索资料') return detail ? `我在查${detail}` : '我在上网查';
-  if (label === '查记忆') return detail ? `我翻翻记忆里${detail}的记录` : '我翻翻记忆里的记录';
-  if (label === '读网页') return detail ? `我在看 ${detail} 上的内容` : '我在看网页';
-  return label ? `我在${label}` : '我在弄下一步';
-}
 export const toolStageLabel = name => {
   const base = typeof name === 'string' ? name.split(/[.:/]/u).at(-1) : '';
   return Object.hasOwn(TOOL_LABELS, base) ? TOOL_LABELS[base] : null;
@@ -103,16 +96,5 @@ export function createTaskStages({now = Date.now} = {}) {
 /** What makes a stage worth a new line: a new subject or kind of step, or that step failing. */
 export const stageKey = stage => stage.steps ? `${stage.latest ?? '?'}|${stage.detail ?? ''}|${stage.latestFailed && !stage.latestRunning ? 'failed' : ''}` : 'none';
 
-/**
- * One short spoken line from verified state only: what V is doing right now
- * (the latest step and that step's own subject). Time is never spoken: the
- * screen shows it. Null when there is nothing the caller would want to hear.
- */
-export function stageLine(stage) {
-  if (!stage.steps || !stage.latest) return null;
-  if (stage.latestFailed && !stage.latestRunning) return '刚才有一步没走通，我还在弄。';
-  return `${stepPhrase(stage.latest, stage.detail)}。`;
-}
-// For a long silence with nothing new. Bounded, and it never states a duration.
-export const IDLE_LINES = Object.freeze(['还在弄，有新进展我就说。', '这个有点费工夫，我还在看。']);
-export const TASK_FAILED_LINE = '这个我没弄成，要不要我再试一次？';
+// What is said about a stage is not made here: the stage (its step, the step's own subject, whether it failed) is a fact a
+// writer model is given (session.mjs `narrate`, host-speech.mjs 'progress'), and it decides whether and what to say.

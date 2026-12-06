@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createTaskStages,stageLine,stageKey,stepDetail,toolStageLabel,spawnedChild,IDLE_LINES,TASK_FAILED_LINE} from './task-progress.mjs';
+import * as taskProgress from './task-progress.mjs';
+const {createTaskStages,stageKey,stepDetail,toolStageLabel,spawnedChild}=taskProgress;
 
 test('one tool call is one step, whether it arrives as a tool event, an item event or both',()=>{
  let t=0;const stages=createTaskStages({now:()=>t});
@@ -25,14 +26,14 @@ test('a new subject is news; a returned step, a shell command or an unknown tool
  assert.equal(stages.snapshot().steps,3,'still counted as work');
  stages.consume({stream:'tool',data:{phase:'start',name:'web_search',toolCallId:'4',args:{query:'勇士 直播'}}});assert.notEqual(key(),first,'a new search is news');
  stages.consume({stream:'tool',data:{phase:'result',isError:true,toolCallId:'4'}});
- assert.equal(stageLine(stages.snapshot()),'刚才有一步没走通，我还在弄。');
+ const failed=stages.snapshot();assert.deepEqual([failed.latestFailed,failed.latestRunning],[true,false],'the step failing is a fact');assert.match(key(),/\|failed$/u);
 });
 
 test('only commands so far: nothing to say, and no invented subject',()=>{
  const stages=createTaskStages();
  stages.consume({stream:'tool',data:{phase:'start',name:'exec',toolCallId:'x',args:{command:'ls'}}});
- assert.equal(stages.snapshot().latest,null);assert.equal(stageLine(stages.snapshot()),null);
- stages.consume({stream:'tool',data:{phase:'start',name:'sessions_spawn',toolCallId:'y'}});assert.equal(stageLine(stages.snapshot()),null,'a sub-agent is internal');
+ assert.equal(stages.snapshot().latest,null);
+ stages.consume({stream:'tool',data:{phase:'start',name:'sessions_spawn',toolCallId:'y'}});assert.equal(stages.snapshot().latest,null,'a sub-agent is internal');
  assert.equal(toolStageLabel('functions.web_fetch'),'读网页');assert.equal(toolStageLabel({}),null);
 });
 
@@ -46,14 +47,10 @@ test('a step is described by its own subject: search terms, memory query, the si
  assert.equal(stepDetail('web_search',{query:'"引号"\n换行'}),'引号 换行');
 });
 
-test('spoken lines are V doing the work: no second party, no duration, no claim of a result',()=>{
- const step=(latest,detail,latestRunning=true)=>({latest,detail,latestRunning,latestFailed:false,steps:3,completed:2,failed:0});
- assert.equal(stageLine(step('上网搜索','勇士 赛程')),'我在查勇士 赛程。');
- assert.equal(stageLine(step('查记忆','StackChan')),'我翻翻记忆里StackChan的记录。');
- assert.equal(stageLine(step('读网页','nba.com',false)),'我在看 nba.com 上的内容。');
- assert.equal(stageLine(step('读 PDF 文档',null)),'我在读 PDF 文档。');
- for(const line of [stageLine(step('查记忆',null)),stageLine(step('生成图片',null)),'刚才有一步没走通，我还在弄。',...IDLE_LINES,TASK_FAILED_LINE]){
-  assert.doesNotMatch(line,/后台|后端|模型|子任务|转交|\d+\s*秒|分钟/u,line);assert.doesNotMatch(line,/查到了|结果是/u,line);}
+test('no sentence is made here: a stage is facts (its step and subject) for the writer, never a fixed line',()=>{
+ for(const name of ['stageLine','stepPhrase','IDLE_LINES','TASK_FAILED_LINE'])assert.equal(name in taskProgress,false,name);
+ const stages=createTaskStages();stages.consume({stream:'tool',data:{phase:'start',name:'web_search',toolCallId:'a',args:{query:'勇士 赛程'}}});
+ const {latest,detail,latestRunning}=stages.snapshot();assert.deepEqual({latest,detail,latestRunning},{latest:'上网搜索',detail:'勇士 赛程',latestRunning:true});
 });
 
 test('only an accepted sub-agent spawn names a child run of this task',()=>{

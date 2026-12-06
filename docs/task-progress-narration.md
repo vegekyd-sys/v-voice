@@ -2,13 +2,17 @@
 
 电话把长任务交给 V 后台（`delegate_to_v`）后，等待期间听起来始终是 V 一个人在做事。
 
-## 说什么（按优先级）
+## 说什么
 
-1. **V 自己写的进展句**：来自任务的 `progress` 记录，或 Gateway 的 `item/preamble` 事件。同一句只说一次；包含“做完了”的句子不播。
-2. **正在做的事**：Voice 的 Gateway 连接每次连上都调用 `sessions.subscribe`，只认本任务自己的 run 和它派出的子任务。播报最近一步的主题，比如“我在查勇士赛程”“我在看 nba.com 上的内容”。命令行、子任务和不认识的工具不播。
-3. **很久没动静**：45 秒没说过话时，最多说两句不带时间的话（`IDLE_LINES`）。
+没有固定句子（Tianyi：任何 Agent 产品里，来电者听到的话都由模型根据事实来说）。什么时候问照旧，问的是“要不要说、说什么”，由文字模型（`host-speech.mjs` 的 `progress`）根据事实决定，可以不说：
 
-不报秒数，计时只留在屏幕上。工具返回内容和模型推理不播报。
+1. **V 自己写的进展**：来自任务的 `progress` 记录，或 Gateway 的 `item/preamble` 事件，作为事实 `note` 交给写句子的模型。同一条只交一次；包含“做完了”的不交（`claimsCompletion`）。
+2. **正在做的事**：Voice 的 Gateway 连接每次连上都调用 `sessions.subscribe`，只认本任务自己的 run 和它派出的子任务。最近一步（`step.doing`，如“上网搜索”）和它的主题（`step.subject`，如“勇士 赛程”“nba.com”），是否没走通。命令行、子任务和不认识的工具不算新的一步。
+3. **很久没动静**：45 秒没说过话时最多再问两次（`reason: long-silence`）。
+
+事实里还有任务是什么、做了多久、上一次说了什么和多久以前（`lastSaid`）。写句子的模型被要求不报时长、不提后台，没有新东西就不说。能接收事实的模型（Gemini 4 Live、GPT Live 1.1）由它自己的话说；豆包由文字模型写、对话原样说出（多人识别下经 `hostSpeech`）。写不出、超时或出错就不说。
+
+任务失败同样只给事实（做的是什么、失败类别），由模型如实说没做成；写不出就不说。
 
 ## 结果
 
@@ -32,7 +36,7 @@
 
 ## 审计
 
-`transcript-log` 只记录 `backend.stage`、`backend.progress-spoken`（kind 取 fact、stage 或 idle）、`backend.stages-observed`、`backend.child-run`、`speech.premature-completion-cut` 的种类和计数。说出的话本身是 `source:"task-progress"` 的字幕，只在实际音频开始时记录。
+`transcript-log` 只记录 `backend.stage`、`backend.progress-asked` 与 `backend.progress-spoken`（kind 取 fact、stage 或 idle）、`backend.stages-observed`、`backend.child-run`、`speech.premature-completion-cut` 的种类和计数。说出的话本身是 `source:"task-progress"` 的字幕，只在实际音频开始时记录。
 
 ## 边界
 
