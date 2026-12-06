@@ -19,7 +19,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
  if(model==='seedrealtime'&&!('traitsFor' in options))options={...options,traitsFor:traitsWithTrials(['seedrealtime-own-adapter'])};
  const peers=[],audit=[],invocations=[];let sdkTask;
  class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));}
-  send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
+  send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.setup)queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({setupComplete:{}})),false));if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
   close(){this.readyState=3;this.emit('close');}}
  class Server {handleUpgrade(req,socket,head,done){done(socket);}close(){}}
  const gateway={request:async(method,args)=>{
@@ -3823,24 +3823,33 @@ function stallingGateway(){
       return new Promise((resolve,reject)=>questions.push({resolve,reject}));
     }};
 }
-const stallModels=[['seeduplex',{}],['seedrealtime',{apiKeys:{seedrealtime:'sr-key'},traitsFor:currentTraits}]];
+// Every model with function tools takes this path (GPT Live 1.1's router calls the same tools: gpt-live-provider.test.mjs).
+const stallModels=[['seeduplex',{}],['seedrealtime',{apiKeys:{seedrealtime:'sr-key'},traitsFor:currentTraits}],['gemini-4-live',{apiKeys:{geminiLive:'g-key'}}]];
+// The caller's words and the model's tool call, each on its model's own wire.
+const wireOf=model=>model==='gemini-4-live'?{
+  says:(f,text)=>f.event({serverContent:{inputTranscription:{text,finished:true}}}),
+  calls:(f,id,name,args)=>f.event({toolCall:{functionCalls:[{id,name,args}]}}),
+}:{
+  says:(f,text)=>f.event({type:'conversation.item.input_audio_transcription.completed',transcript:text}),
+  calls:(f,id,name,args)=>f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name,arguments:JSON.stringify(args)}]}),
+};
 
 for(const [model,extra] of stallModels)test(`${model}: with the Gateway not answering, a creation goes ahead on the call's recent confirmation instead of waiting 20 s`,async t=>{
-  const gateway=stallingGateway(),commands=[];
+  const gateway=stallingGateway(),commands=[],wire=wireOf(model);
   const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:80},
     mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
   t.after(()=>f.service.dispose());
   const startedAt=Date.now();
-  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只纸船'});
-  f.event({type:'response.function_call_arguments.done',items:[{call_id:'stalled',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"})}]});
+  wire.says(f,'画一只纸船');
+  wire.calls(f,'stalled','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"});
   assert(await until(()=>commands.length===1,2000),'made while the Gateway is silent');
   assert(Date.now()-startedAt<1500);
   assert.equal(gateway.questions.length,1,'the Gateway was asked once, and the question stays open');
   assert.equal(f.audit.find(e=>e.type==='media.authorization').outcome,'provisional');
   gateway.answer(['exec','process']);await delay(20);
   // A second creation once the Gateway answers again: no grace, a plain grant.
-  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'再画一只'});
-  f.event({type:'response.function_call_arguments.done',items:[{call_id:'answered',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"})}]});
+  wire.says(f,'再画一只');
+  wire.calls(f,'answered','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"});
   assert(await until(()=>gateway.questions.length===1));
   gateway.answer(['exec','process']);
   assert(await until(()=>commands.length===2));
@@ -3848,20 +3857,20 @@ for(const [model,extra] of stallModels)test(`${model}: with the Gateway not answ
 });
 
 for(const [model,extra] of stallModels)test(`${model}: the Gateway's no still stops creations, a running one included, and V is told it in one shape`,async t=>{
-  const gateway=stallingGateway(),commands=[];let aborted=null;
+  const gateway=stallingGateway(),commands=[],wire=wireOf(model);let aborted=null;
   const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:80,waitMs:200},
     mediaCli:{forCall:async()=>({execute:async(command,signal)=>{commands.push(command);await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));aborted=signal.reason;throw signal.reason;}})}});
   t.after(()=>f.service.dispose());
-  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只纸船'});
-  f.event({type:'response.function_call_arguments.done',items:[{call_id:'running',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"})}]});
+  wire.says(f,'画一只纸船');
+  wire.calls(f,'running','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"});
   assert(await until(()=>commands.length===1));
   // The open question is answered: exec and process are gone. The creation that went ahead on the earlier answer stops.
   gateway.answer(['memory_search']);
   assert(await until(()=>aborted!==null));
   assert.equal(aborted.kind,'authorization-revoked');
   // Asked again, the Gateway is silent: its last answer was no, so nothing goes ahead.
-  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'再画一只'});
-  f.event({type:'response.function_call_arguments.done',items:[{call_id:'after',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"})}]});
+  wire.says(f,'再画一只');
+  wire.calls(f,'after','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"});
   const delivered=()=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='after');
   assert(await until(delivered));
   assert.equal(commands.length,1,'nothing more made');
@@ -3870,15 +3879,15 @@ for(const [model,extra] of stallModels)test(`${model}: the Gateway's no still st
   assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u,'no machinery for V to repeat');
 });
 
-test('a Gateway that does not answer and has not confirmed lately: the creation fails within the wait as "try again", and the audit says why',async t=>{
-  const gateway=stallingGateway(),commands=[];
-  const f=await fixture(undefined,'seeduplex',{gateway,mediaAuthorization:{graceMs:20,waitMs:120,freshMs:0},
+for(const [model,extra] of stallModels)test(`${model}: a Gateway that does not answer and has not confirmed lately: the creation fails within the wait as "try again", and the audit says why`,async t=>{
+  const gateway=stallingGateway(),commands=[],wire=wireOf(model);
+  const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:20,waitMs:120,freshMs:0},
     mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
   t.after(()=>f.service.dispose());
   await delay(5);
   const startedAt=Date.now();
-  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只纸船'});
-  f.event({type:'response.function_call_arguments.done',items:[{call_id:'silent',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"})}]});
+  wire.says(f,'画一只纸船');
+  wire.calls(f,'silent','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"});
   const delivered=()=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='silent');
   assert(await until(delivered));
   assert(Date.now()-startedAt<1000,'not 20 s');
@@ -3886,6 +3895,9 @@ test('a Gateway that does not answer and has not confirmed lately: the creation 
   assert.equal(delivered().errorKind,'authorization-unanswered');
   assert.equal(delivered().result.retry,'again');assert.equal(delivered().result.status,'not-made');
   assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u);
+  // On the model's own wire (Gemini: its setup, then a toolResponse).
+  if(model==='gemini-4-live')assert(f.upstream.sent.some(e=>e.setup)&&f.upstream.sent.some(e=>e.toolResponse?.functionResponses?.some(r=>r.id==='silent'&&r.response?.status==='not-made')));
+  else assert(JSON.stringify(f.upstream.sent).includes('not-made'));
 });
 
 // 12/06 (made-up words here): a request, then an addition said while V answered; the addition was refused twice. The
