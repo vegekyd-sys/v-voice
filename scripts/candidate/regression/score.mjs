@@ -195,11 +195,11 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
     'V 在这通电话里先讲了第一段，后来又讲了第二段。第二段是不是把第一段的同一个内容从头又讲了一遍？',
     '第二段讲的是新话题，或者接着第一段剩下的部分往下讲，都是否。同一个话题从开头再讲一次（措辞可以不同），是是。',
     {first: earlier.text.slice(0, 400), second: later.text.slice(0, 400)}));
-  // The lesson's opening saying again the ack V had just given (“好，我讲讲” twice).
+  // The same confirmation said twice: within the ack (“好，我讲讲。好，我接着讲。”) or again at the lesson's opening.
   const opens = lessons.filter(l => l.text).map(l => ({l, ack: modelLines.filter(r => r.at < l.at + 30000 && r.at > l.at - 8000 && r.at < (byResponse.get(l.id)?.at ?? Infinity)).at(-1)})).filter(x => x.ack);
   await tally('ackTwice', opens, ({l, ack}) => ask('ackTwice',
-    'V 先回了一句应答，接着开始讲解。讲解的开头是不是把这句应答又说了一遍（比如两次“好，我讲讲”）？',
-    '讲解直接进入内容，或开头只是自然的引子、与应答意思不同，都是否。应答的意思在讲解开头又说了一次，是是。',
+    'V 先回了一句应答，接着开始讲解。V 是不是把同一个确认说了两遍：应答里自己重复（比如“好，我讲讲。好，我接着讲。”），或讲解开头又把应答说一次？',
+    '应答只确认一次、讲解直接进入内容或开头只是自然的引子，都是否。同一个“好/我来讲”的意思出现两次，是是。',
     {ack: ack.text.slice(0, 100), opening: l.text.slice(0, 120)}));
 
   const closed = audit.find(e => e.type === 'call.closed');
