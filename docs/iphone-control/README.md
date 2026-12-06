@@ -36,7 +36,7 @@
 | --- | --- | --- |
 | `iphone_open` | app，query（可选） | 只打开：一次 Poki 调用；带搜索：≤ 6 s |
 | `iphone_play` | what，app | ≤ 4 s 出声（阶段 2 加系统信号后可达） |
-| `iphone_screen` | 无 | ≤ 2 s |
+| `iphone_screen` | question（可选） | 只读文字 ≤ 2 s；带问题时看截图作答 ≤ 4 s |
 | `iphone_send` | app，to，text | 草稿 ≤ 6 s，不发送 |
 
 **后台 V 能用的操作。** 通话中经已有的 `/internal/device-request` 租约使用：`iphone.open`、`iphone.play`、`iphone.screen`、`iphone.send`，以及 Poki 原样的 `iphone.look` / `iphone.do`（`do` 必须带 intent）。用法写在 `skills/device-use/SKILL.md`。
@@ -44,7 +44,7 @@
 **执行器**（`lib/iphone/operator.mjs`）的步骤：
 
 1. 用 Poki 的 `launch` 打开 App。
-2. 由一个快模型（默认 DeepSeek flash，不开思考）读编号元素，决定下一批动作。动作可以是 Poki 的 `path`、技能回放 `run`，也可以是点按和输入。
+2. 由一个快模型（默认 DeepSeek flash，不开思考）同时看编号元素和 Poki 的截图（一个像素就是一个屏幕点），决定下一批动作。截图让只在画面里的东西（图片、没有文字标签的图标、视频画面）也看得到，元素列表里没有的可以按截图上的点去点。动作可以是 Poki 的 `path`、技能回放 `run`，也可以是点按和输入。只打开 App、不搜索时不用模型，也不要截图。`VOICE_IPHONE_PICTURES=0` 可以只用元素，用来对比速度。
 3. 每步都用 `do` 自带的读屏作为证据，不再另调 `look`。
 4. 最多 6 步，整件事 25 s 封顶。
 5. 完成的判定只看读回：前台 App 必须是开头打开的那个；草稿必须由 Poki 读回输入框里确实是这段文字。
@@ -57,7 +57,9 @@
 - `needs_owner`：需要本人登录、输验证码或付款；
 - `offline` / `busy` / `unfinished` / `unconfirmed`：如实转述，不算完成。
 
-**计时。** 每件事记一条 `iphone.task`：Poki 调用次数，每次调用的往返时间，其中手机自己读屏的时间和传输时间分开记，再加模型时间。日志里不写屏幕内容。
+**计时。** 每件事记一条 `iphone.task`：Poki 调用次数，每次调用的往返时间，其中手机自己读屏的时间和传输时间分开记，再加模型时间和每张截图的字节数。日志里不写屏幕内容，也不存截图。
+
+**截图给后台 V（待做）。** 后台 V 的 `iphone.look` / `iphone.do` 现在只回文字：结果经 `scripts/device-call.mjs` 原样打到后台的标准输出，base64 放进去只会撑大上下文。要让后台也看图，得让 device-call 把截图存成私有文件、只回路径，这会改后台设备包，单独做。
 
 ## 风险操作
 
@@ -81,14 +83,27 @@ Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机�
 
 - 只接受私有配置里的 label，并且要求 hello 里的 access 列表包含 V 这个 connector 的哈希；
 - secret 只放在私有配置里，不出现在其他地方；
-- Poki 要求 relay 在自己域名的根路径（`/v1/<label>/connect`），所以只在 `VOICE_IPHONE_RELAY_HOST` 指定的域名上提供服务。
+- Poki 要求 relay 在自己域名的根路径（`/v1/<label>/connect`），所以只在 relay 主机名上提供服务：`VOICE_IPHONE_RELAY_HOST`，不设时取服务自己的公开地址（候选就是它的 quick tunnel 主机）。
+- 连接器文件会重新读取（最多每秒检查一次）：手机加进文件后，下一次拨入就能连上，不用重启；从文件里删掉的手机会被断开。文件里没有手机（或文件还不存在）时 relay 是关着的：`/v1/` 路径完全不接管，和没有 relay 的服务一样。把本人的手机写进文件就打开，删掉就关上，都不用重启；电话里的 iphone_ 工具也要等文件里有本人的手机才会提供。
 
 | 环境变量 | 作用 |
 | --- | --- |
 | `VOICE_IPHONE_CONNECTOR_FILE` | 私有 JSON（600）：`{"phones":[{"owner":"tianyi","label":"…","secretHash":"…"}]}`，由 `scripts/iphone-connector-entry.mjs` 从 Poki 显示的连接器 URL 换算得到，不存密钥本身 |
-| `VOICE_IPHONE_RELAY_HOST` | 手机拨入的主机名；反向代理把这个主机的 `/v1/` 转发到 Voice 服务 |
+| `VOICE_IPHONE_RELAY_HOST` | 手机拨入的主机名；反向代理把这个主机的 `/v1/` 转发到 Voice 服务。不设时用 `RTC_H5_PUBLIC_ORIGIN` 的主机 |
 | `VOICE_IPHONE_MODEL` / `VOICE_IPHONE_API_KEY` | 执行器使用的模型；不设时使用 DeepSeek / OpenRouter 现有的 key |
 | `VOICE_IPHONE_LOG_DIR` | 计时日志（只有耗时）目录 |
+
+## 验收：在手机上把 Poki 连到候选
+
+验收用候选自己的 quick tunnel 当 relay 主机（`https://<随机名>.trycloudflare.com`，根路径就是它自己），不新开 V 的入口。候选起来时连接器文件不存在，relay 是关着的；它一打开，公网上就多了一个能操作手机的入口，所以要 Tianyi 验收时当面同意才写入（Monitor 12-06 的要求），验完 `--stop` 关掉候选。步骤按 Poki 0.5.2（build 2927）的中文界面写：
+
+1. 打开 Poki，点右上角齿轮「设置」，在「安全与访问」里点「外部连接」。
+2. 点「服务地址」。如果这里已经填了别的地址，先停下：改了以后，原来那些外部智能体都会断开。没有填就输入候选地址（只要 `https://` 加主机名，不要路径），然后返回。
+3. 回到「外部连接」，点「添加智能体」，在新出现的页面点「拷贝地址」。这个地址里带着密钥，不要发到聊天里。
+4. 在 Mac 上，用 `pbpaste | node scripts/iphone-connector-entry.mjs tianyi` 把剪贴板里的地址（通用剪贴板会同步过来）换算成 `{owner, label, secretHash}`，写进候选的连接器文件（600），然后清空剪贴板。stderr 里打印的 relay host 应该就是候选的主机。
+5. 保持 Poki 开着。「远程连接服务」那一行显示「在线」就说明握手通过了（之前会是「正在连接」或「离线」）；一分钟还没变，就把开关关掉再打开。
+
+之后的真机测速只做草稿：iphone_send 停在发送前，由本人决定发不发。测完在 Poki 的「外部连接」里撤销这个智能体，或者把「服务地址」改回原来的值。
 
 ## 公网入口方案（开之前需要 Tianyi 明确同意）
 
@@ -101,13 +116,13 @@ Poki 的 relay 必须放在一个独立域名的根路径上，所以要新开�
   - **连接器哈希是第二道条件。** 签名验证通过后，还要求 hello 的 access 列表里有 V 这个连接器的哈希，这代表本人在 Poki 里把 V 加成了连接器。只拿到哈希的人没有私钥，过不了第一道。
   - **截获重放无效。** 截获一次完整的 hello 再原样重放，会因为 nonce 已经换了而被拒；用别的密钥配上同一个哈希也会被拒（`tests/iphone-control.test.mjs` 有对应测试）。
   - **V 上不存密钥。** 连接器密钥由 Poki 生成，只出现在 Tianyi 手机上显示的连接器 URL 里。在 Mac 上用 `scripts/iphone-connector-entry.mjs` 从标准输入把这个 URL 换算成 `{owner, label, secretHash}`，V 上只存这一条（600 权限）。
-- **作废**：在 Poki 里删掉这个连接器后，手机会马上发出新的 access 列表，relay 当场断开；在 Poki 里关掉 relay 也会断开。另一种做法是删掉 V 上的配置条目，需要重启 Voice 服务，不用重启 Gateway。
+- **作废**：在 Poki 里删掉这个连接器后，手机会马上发出新的 access 列表，relay 当场断开；在 Poki 里关掉 relay 也会断开。另一种做法是删掉 V 上的配置条目，一秒内生效，不用重启。
 - **转发规则**：反向代理在这个主机上只转发 `GET /v1/<52位label>/connect` 的 WebSocket 升级，其余路径一律返回 404。服务端自己也再检查一遍主机名和路径。
 - **限流**：
   - 代理层：按 IP 限制新连接频率，建议每分钟不超过 10 次。
   - 服务端：每个 label 只保留一个连接，新连接会替换旧连接；还没发 hello 的连接最多同时保留 3 个，超出的直接拒绝（4429）；10 s 内不发 hello 就关闭；90 s 没有任何消息就断开。
 - **日志**：Voice 服务只记连接、断开的状态和原因，以及每件事的计时，不记屏幕内容。代理的访问日志建议只保留状态码和时间；路径里的 label 是手机公钥指纹，不是密钥。
-- **带宽**：所有请求都不带截图（`picture:false`），回包只有屏幕的文字元素，通常几 KB 到几十 KB，单个回包封顶 1 MiB。一件事最多约 8 次调用，按每次 25 KB 估算约 200 KB；就算每分钟 10 件事，也只有约 0.3 Mbps，不到 50 Mbps 出口的 1%。保活是每 25 s 一个 `ping`，可以忽略。
+- **带宽**：Tianyi 12-06 定：截图要传，不传会压低上限。Poki 的截图按屏幕点（约 393×852 的 JPEG），通常几十 KB 到一两百 KB；relay 单个回包封顶 4 MiB，与 Poki 自己的 Worker relay 一致。一件事最多约 8 次调用，按每次 150 KB 估算约 1.2 MB；截图还要再发给模型一次，V 的出口合计约 2.4 MB。就算每分钟 10 件事，也只有约 3 Mbps，约为 50 Mbps 出口的 6%。只打开 App、只读文字时不带截图。实际字节数记在计时里，真机测时核对。保活是每 25 s 一个 `ping`，可以忽略。
 
 ## 路线图
 

@@ -39,7 +39,13 @@ async function dialPhone(port, key, secret, answer, {access} = {}) {
         else if (body.method === 'notifications/initialized') reply(null);
         else if (body.method === 'tools/call') {
           calls.push(body.params);
-          Promise.resolve(answer(body.params)).then(text => text !== undefined && reply({content: [{type: 'text', text}], isError: false}));
+          Promise.resolve(answer(body.params)).then(out => {
+            if (out === undefined) return;
+            // A string is the text alone; {text, image} adds a screenshot as Poki attaches it.
+            const content = typeof out === 'string' ? [{type: 'text', text: out}]
+              : [{type: 'text', text: out.text}, ...(out.image ? [{type: 'image', data: out.image, mimeType: 'image/jpeg'}] : [])];
+            reply({content, isError: false});
+          });
         }
       }
     });
@@ -243,4 +249,102 @@ test('a captured hello cannot be replayed: the secret hash alone gets nobody in'
   const stranger = phoneKey();
   await assert.rejects(dialPhone(h.port, {...stranger, label: h.key.label}, h.secret, () => ''), error => error.code === 4401);
   assert.equal(h.relay.connected(h.key.label), false);
+});
+
+test('the connector file is read again: a phone added after start gets in, a removed one is dropped', async t => {
+  const {mkdtempSync, writeFileSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {iphoneFromEnv, relayHostFromEnv} = await import('../lib/iphone/from-env.mjs');
+  const directory = mkdtempSync(join(tmpdir(), 'iphone-reload-')), file = join(directory, 'connector.json');
+  t.after(() => rmSync(directory, {recursive: true, force: true}));
+  writeFileSync(file, JSON.stringify({phones: []}), {mode: 0o600});
+  let clock = 0;
+  const realNow = Date.now;
+  Date.now = () => realNow() + clock;
+  t.after(() => { Date.now = realNow; });
+  const quiet = {info() {}, warn() {}};
+  const iphone = iphoneFromEnv({VOICE_IPHONE_CONNECTOR_FILE: file, VOICE_IPHONE_OWNER: 'owner-fixture', RTC_H5_PUBLIC_ORIGIN: 'https://made-up.example'}, {log: quiet});
+  assert.ok(iphone, 'the relay is on while the file is named, before it lists a phone');
+  assert.equal(iphone.host, 'made-up.example');
+  assert.equal(iphone.operator.configured(), false);
+  const server = http.createServer();
+  server.on('upgrade', (req, socket, head) => iphone.relay.handleUpgrade(req, socket, head));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => { iphone.relay.close(); server.close(); });
+  const port = server.address().port, key = phoneKey(), secret = randomBytes(32).toString('base64url');
+
+  await assert.rejects(dialPhone(port, key, secret, () => screenText('Calculator')), /404/u);
+  assert.equal(iphone.relay.handles(`/v1/${key.label}/connect`), false, 'closed: no phone in the file, the path is not taken');
+  writeFileSync(file, JSON.stringify({phones: [{owner: 'owner-fixture', label: key.label, secretHash: secretHash(secret)}]}), {mode: 0o600});
+  clock += 1500;
+  const phone = await dialPhone(port, key, secret, () => screenText('Calculator'));
+  t.after(() => phone.ws.close());
+  assert.equal(iphone.operator.configured(), true);
+  assert.equal(iphone.operator.connected(), true);
+  assert.equal(iphone.relay.handles(`/v1/${key.label}/connect`), true);
+
+  writeFileSync(file, JSON.stringify({phones: []}), {mode: 0o600});
+  clock += 1500;
+  assert.deepEqual(iphone.relay.labels(), []);
+  assert.equal(iphone.operator.connected(), false);
+
+  assert.equal(relayHostFromEnv({VOICE_IPHONE_RELAY_HOST: 'relay.example', RTC_H5_PUBLIC_ORIGIN: 'https://other.example'}), 'relay.example');
+  assert.equal(relayHostFromEnv({}), '');
+  assert.equal(iphoneFromEnv({}), null);
+});
+
+// A made-up "screenshot": random bytes standing in for a JPEG; only its passage is checked.
+const fakePicture = () => randomBytes(3000).toString('base64');
+
+test('each step the model sees the screenshot beside the elements; the record keeps its size only', async t => {
+  const h = await harness(t);
+  const picture = fakePicture();
+  const phone = await dialPhone(h.port, h.key, h.secret, params => params.arguments.picture === false
+    ? screenText('示例音乐')
+    : {text: params.arguments.actions?.[0]?.launch ? screenText('示例音乐', ['  1 SearchField "搜索"']) : screenText('示例音乐', ['+ 4 Button "暂停"']), image: picture});
+  t.after(() => phone.ws.close());
+  const asked = [];
+  const complete = async function* ({messages}) { asked.push(messages.at(-1).content); yield JSON.stringify(asked.length === 1 ? {do: [{tap: [120, 640]}], why: '点封面'} : {done: true, result: '正在播放示例歌曲'}); };
+  const records = [];
+  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete, record: e => records.push(e)});
+  const outcome = await operator.run(...iphoneCall('iphone_play', {app: '示例音乐', what: '示例歌曲'}));
+  assert.equal(outcome.status, 'observed');
+  assert.ok(phone.calls.every(call => call.arguments.picture === true), 'pictures are asked for on every driven step');
+  assert.deepEqual(phone.calls[1].arguments.actions, [{tap: [120, 640]}], 'a point the model read off the picture is passed through');
+  for (const content of asked) {
+    assert.ok(Array.isArray(content));
+    assert.equal(content[1].image_url.url, `data:image/jpeg;base64,${picture}`);
+  }
+  const text = JSON.stringify(records);
+  assert.ok(!text.includes(picture.slice(0, 40)), 'the picture never reaches the record');
+  assert.equal(records[0].segments.find(s => s.kind === 'poki').pictureBytes, 3000);
+});
+
+test('opening an app without a search asks for no picture; a screen question is answered from one', async t => {
+  const h = await harness(t);
+  const picture = fakePicture();
+  const phone = await dialPhone(h.port, h.key, h.secret, params => params.arguments.picture
+    ? {text: screenText('示例相册', ['  1 Image "照片"']), image: picture} : screenText('示例相册', ['  1 Image "照片"']));
+  t.after(() => phone.ws.close());
+  const asked = [];
+  const complete = async function* ({messages}) { asked.push(messages.at(-1).content); yield '照片里是一只编造的橘猫。'; };
+  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete});
+  assert.equal((await operator.run(...iphoneCall('iphone_open', {app: '示例相册'}))).status, 'observed');
+  assert.equal(phone.calls[0].arguments.picture, false);
+  assert.equal(asked.length, 0);
+
+  const plain = await operator.run(...iphoneCall('iphone_screen', {}));
+  assert.equal(phone.calls[1].arguments.picture, false, 'labels only when nothing is asked');
+  assert.equal(plain.answer, undefined);
+
+  const outcome = await operator.run(...iphoneCall('iphone_screen', {question: '照片里是什么'}));
+  assert.equal(phone.calls[2].arguments.picture, true);
+  assert.equal(outcome.answer, '照片里是一只编造的橘猫。');
+  assert.match(asked[0][0].text, /照片里是什么/u);
+  assert.equal(asked[0][1].image_url.url, `data:image/jpeg;base64,${picture}`);
+
+  const noPictures = createIphoneOperator({relay: h.relay, label: h.key.label, complete, pictures: false});
+  await noPictures.run(...iphoneCall('iphone_screen', {question: '照片里是什么'}));
+  assert.equal(phone.calls[3].arguments.picture, false, 'VOICE_IPHONE_PICTURES=0 keeps to the elements');
 });

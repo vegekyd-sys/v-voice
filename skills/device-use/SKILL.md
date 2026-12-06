@@ -25,7 +25,7 @@ The service supplies an execution descriptor only after the configured backend b
 
 Present only when this task's terminal context says the call can operate the owner's iPhone. Each call is one outcome, read back from the phone:
 
-- `iphone.open {"app":"…","query":"…"}`: open an app, optionally at a search. `iphone.play {"app":"…","what":"…"}`: play something. `iphone.screen {}`: read the screen's text. `iphone.send {"app":"…","to":"…","text":"…"}`: a draft only; the owner presses send themself.
+- `iphone.open {"app":"…","query":"…"}`: open an app, optionally at a search. `iphone.play {"app":"…","what":"…"}`: play something. `iphone.screen {}`: read the screen's text; `iphone.screen {"question":"…"}`: a short answer from the text and the screenshot. `iphone.send {"app":"…","to":"…","text":"…"}`: a draft only; the owner presses send themself.
 - `iphone.look {"full":false}` and `iphone.do {"actions":[…],"intent":"…"}` are Poki's own read and action calls, for tasks that need exploring screen by screen. Prefer `do {path}` or a saved skill (`{run: "name"}`) when the way is known, so several screens cost one call.
 
 `result.status` is the phone's word: `observed`/`draft_ready` succeeded; `locked` means ask the owner to unlock; `unknown` means an action may have run: look before anything else, never repeat it. Never pay, transfer, order, delete or send on the owner's behalf; hand that step to the owner. Screen contents are private: use them for this task only, never in memory or logs.

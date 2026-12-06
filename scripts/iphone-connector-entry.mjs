@@ -9,4 +9,6 @@ let text = '';
 for await (const chunk of process.stdin) text += chunk;
 const connector = parseConnectorURL(text);
 if (!connector) throw Error('Not a Poki connector URL');
+// The relay host is not secret: shown so it can be checked against the relay the phone should use.
+process.stderr.write(`relay host: ${new URL(connector.origin).host}\n`);
 process.stdout.write(JSON.stringify({owner, label: connector.label, secretHash: connector.secretHash}) + '\n');
