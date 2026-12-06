@@ -3733,6 +3733,28 @@ test('SeedRealtime works from the picture just put up and puts V\'s own look in 
   assert.equal(d.steps('night')[1].fills.find(x=>x.step==='visual-subjects').base,undefined);
 });
 
+test('SeedRealtime naming no picture makes another version of the newest one when the judge reads the caller so',async t=>{
+  // (Synthetic call of 12/06 on the Candidate: the model named nothing, V's own look was filled in, and the picture was
+  // made from V's look alone instead of from the group photo just put up.)
+  const c=await shelfCall(t,'seedrealtime',{fromLatest:0.9,withV:0.9,selfReference:0.9});
+  c.said('u1','再来一版，你自己的形象变成一只小狐狸，我们几个都别动');
+  c.ask('again',{kind:'image',prompt:'V 变成小狐狸，其他人不变'});
+  assert(await c.delivered('again'));
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a2\.png' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  const asked=c.judged.map(j=>j.name);
+  assert(asked.includes('fromLatest')&&!asked.includes('latestBase'),asked.join());
+  assert.deepEqual(c.judged.find(j=>j.name==='fromLatest').state.screen,{latest:{id:'a2',what:''}});
+  const fills=c.steps('again').find(e=>e.type==='creation.filled').fills;
+  assert.deepEqual(fills.map(x=>x.step),['reference-filled','visual-subjects']);
+  assert.deepEqual(fills[1].base,{from:null,to:'a2'});
+  // A new picture that has nothing to do with the screen: made as asked.
+  const d=await shelfCall(t,'seedrealtime',{fromLatest:0.05,withV:0.05});
+  d.said('u1','画一只在海边跑的小狗');
+  d.ask('dog',{kind:'image',prompt:'海边奔跑的小狗',images:[]});
+  assert(await d.delivered('dog'));
+  assert.doesNotMatch(d.commands[0],/a2\.png|v-avatar/u);
+});
+
 test('SeedRealtime judges a picture on the words the caller is still saying when the call comes, not the line before',async t=>{
   const c=await shelfCall(t,'seedrealtime',{withV:0.9,withCamera:0});
   c.said('u1','今天天气不错');

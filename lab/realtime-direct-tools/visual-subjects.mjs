@@ -27,6 +27,11 @@ const QUESTIONS = Object.freeze({
     predicate: '来电者这次要拿来改或接着做的那张图，是不是屏幕上最新的那张（screen.latest），而不是 V 选的那张（screen.named）？',
     instructions: '屏幕上有几张这通电话里做好的图，screen 里写了 V 选的那张和最新的那张各画了什么。来电者让“再做一张”“改一下”“这张”“在这个基础上”，又没有另外指出是哪一张时，指的是他刚看到的最新那张。来电者明确说了是更早的那张（按顺序、按内容点出来），或者他描述要保留的东西只有 V 选的那张里有，才是 V 选的那张。看来电者的原话和前后几句，V 写的 prompt 只作参考。',
   },
+  // Asked only when V names no picture on the screen while one is there (screen.latest).
+  fromLatest: {
+    predicate: '来电者这次要的，是不是在屏幕上最新那张图（screen.latest）的基础上再做的一版？',
+    instructions: '屏幕上已经有这通电话里做好的图，screen.latest 写了最新那张画了什么。来电者让“再做一张”“再来一版”“改一下”，要保留图里的人或东西不变、只改其中一处，或者接着刚才那张往下做，是在最新那张上做。要一张和屏幕上的图无关的新图，或者要照镜头此刻的样子重新拍，不是。看来电者的原话和前后几句，V 写的 prompt 只作参考。',
+  },
 });
 
 export const VISUAL_SUBJECT_PURPOSE = '判断来电者要做的图片或视频里必须出现谁。只做判断，不生成回复，不执行任何操作。';
@@ -83,8 +88,8 @@ export function createVisualSubjectsJudge({evaluate, threshold = 0.6, timeoutMs 
 /**
  * The images of a create_visual call once the judgement is in. The camera's picture goes first when nothing on the
  * screen is named (it is the scene) and right after the picture worked from when one is; V goes last, as a reference
- * (`withV` for a call naming nothing on the screen, `selfReference` for one that does). `latestBase` with `latest`: the
- * picture worked from becomes the newest one. At most four, as create_visual takes.
+ * (`withV` for a call working from nothing on the screen, `selfReference` for one that does). With `latest`: `latestBase`
+ * puts the newest picture in place of the one named, `fromLatest` puts it first when none is named. At most four.
  * Returns {images, added, base}: `base` is {from, to} when the picture worked from was changed.
  */
 export function withVisualSubjects(listed, verdict, {cameraName = 'camera', selfName = 'v', cameraOn = false, latest = null,
@@ -96,6 +101,9 @@ export function withVisualSubjects(listed, verdict, {cameraName = 'camera', self
   if (verdict?.latestBase === true && latest && first >= 0 && out[first] !== latest && !out.includes(latest)) {
     base = {from: out[first], to: latest};
     out[first] = latest;
+  } else if (verdict?.fromLatest === true && latest && first < 0) {
+    base = {from: null, to: latest};
+    out = [latest, ...out];
   }
   const worksFrom = out.some(other);
   if (verdict?.withCamera === true && cameraOn && !out.some(isCamera)) {
