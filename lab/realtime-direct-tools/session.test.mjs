@@ -3818,7 +3818,7 @@ test('talk:human swaps only the duplex rhythm paragraph, only for the model its 
   // Only the rhythm paragraph differs; the people, side-talk and barge-in rules stay word for word.
   assert.equal(human.slice(human.indexOf('多人姓名：')),NATIVE_DUPLEX_POLICY.slice(NATIVE_DUPLEX_POLICY.indexOf('多人姓名：')));
   // Style, not lines: its quoted phrases are marked as examples, and it keeps tools immediate and facts plain.
-  assert.match(human,/只是举例[^。]*不照搬/u);assert.match(human,/立即调用工具/u);assert.match(human,/第一声不能因此变慢/u);
+  assert.match(human,/不是台词/u);assert.match(human,/立即调用工具/u);assert.match(human,/问题听清了就直接回答/u);assert.match(human,/不靠语气词/u);
   for(const model of ['seeduplex','seedrealtime']){
     const trial=model+'-human-talk',apiKeys={seeduplex:'test',seedrealtime:'test'};
     const plain=await instructionsOf(model,[],{apiKeys}),on=await instructionsOf(model,[trial],{apiKeys}),other=await instructionsOf(model,[model==='seeduplex'?'seedrealtime-human-talk':'seeduplex-human-talk'],{apiKeys});
@@ -3839,7 +3839,7 @@ test('talk:human on a model without the duplex policy is one paragraph of its ow
   const gpt=humanTalkPolicy(traitsWithTrials(['gpt-live-11-human-talk'])('gpt-live-11'));
   const gptScripted=humanTalkPolicy({...traitsWithTrials(['gpt-live-11-human-talk'])('gpt-live-11'),explains:'lesson'});
   assert.match(gemini,/立即调用工具/u);assert.match(gemini,/念讲稿时照稿/u);
-  assert.match(gpt,/立即委派/u);assert.doesNotMatch(gpt,/调用工具，不因为/u);assert.doesNotMatch(gpt,/念讲稿时照稿/u);assert.match(gptScripted,/念讲稿时照稿/u);
+  assert.match(gpt,/立即委派/u);assert.doesNotMatch(gpt,/调用工具/u);assert.doesNotMatch(gpt,/念讲稿时照稿/u);assert.match(gptScripted,/念讲稿时照稿/u);
   assert.equal(humanTalkPolicy(traitsWithTrials(['seedrealtime-human-talk'])('gemini-4-live')),'','another model\'s trial');
   // The same paragraphs the duplex models get, so one wording reaches every model.
   const duplexRhythm=nativeDuplexPolicy({talk:'human'}).split('\n多人姓名：')[0];
