@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-media-promise-20261205",
-  "version": "voice-media-promise.20261205.1",
-  "entryCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
-  "deviceEntryCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
-  "filesSha256": "f534e1c4c45f9f947db2662ebbc26cb4e3cbdcb4e306a6f52a8d16276f86ca7a",
-  "registration": "voice-media-promise-20261205/release.json",
-  "previousEntryCommit": "887469a1a57c74731dd7d8f5b7432ead7de6a61e",
+  "release": "voice-seedrealtime-duplex-20261206",
+  "version": "voice-seedrealtime-duplex.20261206.1",
+  "entryCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
+  "deviceEntryCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
+  "filesSha256": "259fae86c886020c68505fb1c81c0ac2f39bfb831c38786dd47ed7f55c971899",
+  "registration": "voice-seedrealtime-duplex-20261206/release.json",
+  "previousEntryCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-05T02:55:00+08:00",
-  "runtimeDifference": "SeedRealtime/Gemini 判断 V 是否答应做图改用模型，不再因描述画面说出「还没开始做」。"
+  "validatedAt": "2026-12-06T19:55:00+08:00",
+  "runtimeDifference": "SeedRealtime 改走 SeedDuplex 的接入层并带相机；讲解、打断与 SeedDuplex 一致。"
 }
