@@ -401,13 +401,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const quietNow=s=>current(s)&&!s.ending&&!s.responseActive&&!s.playing&&Date.now()-s.lastUserAt>(s.userSpeaking?lookupRecovery.staleSpeechMs??6000:1200)&&!speakerRouting?.pending?.(s.id)&&!speakerRouting?.awaitingResponse?.(s.id);
   // A running call's work reports what it is doing (a stage, how long it still expects to take): shown on the page and,
   // when it is new, a reason to ask the writer about the wait (lookup-recovery.mjs `staged`). Any tool whose work reports
-  // progress uses this (the owner's iPhone tasks: their onStage).
-  const toolStage=(s,callId,stage,{remainingMs}={})=>{
+  // progress uses this (the owner's iPhone tasks: their onStage). `detail` is how far the work is within its stage (steps
+  // done): shown, and a fact at the next ask, but not a new stage, so the writer is not asked at every step.
+  const toolStage=(s,callId,stage,{remainingMs,detail}={})=>{
     const call=current(s)&&s.pending.has(callId)?s.waits?.get(callId):null,label=String(stage??'').replace(/\s+/gu,' ').trim().slice(0,80);
     if(!call||!label)return false;
-    const changed=call.stage!==label;call.stage=label;call.stageAt=Date.now();
+    const changed=call.stage!==label;if(changed)call.stageAt=Date.now();call.stage=label;
+    call.detail=String(detail??'').replace(/\s+/gu,' ').trim().slice(0,40)||null;
     if(Number.isFinite(remainingMs)&&remainingMs>=0){call.remainingMs=remainingMs;call.remainingAt=Date.now();}
-    emit(s,{type:'tool.progress',callId,name:call.name,stage:label});
+    emit(s,{type:'tool.progress',callId,name:call.name,stage:call.detail?`${label}（${call.detail}）`:label});
     if(changed)s.lookup?.staged(callId);
     return true;
   };
@@ -1054,7 +1056,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const said=s.waitSaid&&s.waitSaid.at>=since?s.waitSaid:null;
       const facts={waitedSeconds:Math.round((now-since)/1000),asked:reason==='stage'?'the work reported a new stage':'the wait grew longer',
         request:String(calls[0].request??'').slice(0,120),
-        waitingFor:calls.map(c=>({tool:c.name,...(c.about?{about:c.about}:{}),...(c.stage?{stage:c.stage,stageSecondsAgo:Math.round((now-c.stageAt)/1000)}:{}),
+        waitingFor:calls.map(c=>({tool:c.name,...(c.about?{about:c.about}:{}),...(c.stage?{stage:c.stage,stageSecondsAgo:Math.round((now-c.stageAt)/1000)}:{}),...(c.detail?{progress:c.detail}:{}),
           ...(Number.isFinite(c.remainingMs)?{expectedRemainingSeconds:Math.max(0,Math.round((c.remainingMs-(now-c.remainingAt))/1000))}:{})})),
         lastSaidAboutTheWait:said?{text:said.text,secondsAgo:Math.round((now-said.at)/1000)}:null};
       void hostFromFacts(s,{purpose:'wait',wait:true,source:'tool-progress',facts,valid:()=>ids.some(id=>s.pending.has(id))&&quietNow(s)});
@@ -1428,7 +1430,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           ownerBridge.beginBackgroundTool(call.callId,args.task);backgroundAck=true;
           // Poki's progress (a new step, an approval waiting on the phone) is a stage of this call: shown on the page and
           // given to the writer as a fact, which may tell the caller in a line of its own (`toolStage`); nothing fixed is said.
-          const outcome=await s.iphone.run(kind,args,{signal:controller.signal,onStage:stage=>toolStage(s,call.callId,stage)});
+          const outcome=await s.iphone.run(kind,args,{signal:controller.signal,onStage:(stage,options)=>toolStage(s,call.callId,stage,options)});
           phoneStatus=outcome.status;
           result=outcome.status==='done'?{result:outcome.result}:outcome.status==='cancelled'?{cancelled:true}:{result:`手机上${outcome.status==='not_done'?'没办完':'没办成'}：${outcome.message}`};
         }

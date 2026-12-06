@@ -244,7 +244,7 @@ test('a task goes to Poki whole; a long one is followed with check until its res
   const outcome = await worker.run(...iphoneCall('iphone_task', {task: '在示例音乐里放一首示例歌'}), {onStage: s => stages.push(s)});
   assert.deepEqual([outcome.status, outcome.result], ['done', '在示例音乐里放了示例歌']);
   assert.deepEqual(phone.calls.map(c => c.arguments), [{task: '在示例音乐里放一首示例歌'}, {check: true}, {check: true}]);
-  assert.deepEqual(stages, ['手机：交给手机上的 Poki']);
+  assert.deepEqual(stages, ['手机：已交给手机上的 Poki']);
   assert.deepEqual([records[0].status, records[0].timing.pokiCalls, records[0].timing.waits], ['done', 3, 2]);
   assert.ok(!JSON.stringify(records).includes('示例歌'), 'neither the task nor the answer is recorded');
 });
@@ -270,11 +270,13 @@ test('while Poki works its status is followed: each step and an approval are sta
   t.after(() => phone.ws.close());
   const records = [], stages = [];
   const worker = createPokiWorker({relay: h.relay, label: h.key.label, record: e => records.push(e), statusEveryMs: 10});
-  const outcome = await worker.run('task', {task: '给示例好友发一条示例消息'}, {onStage: s => stages.push(s)});
+  const outcome = await worker.run('task', {task: '给示例好友发一条示例消息'}, {onStage: (stage, {detail} = {}) => stages.push([stage, detail])});
   assert.equal(outcome.status, 'done');
-  assert.deepEqual(stages.slice(0, 5), ['手机：交给手机上的 Poki', '手机：Poki 在手机上做第 1 步', '手机：Poki 在手机上做第 2 步', '手机：Poki 在手机上做第 3 步', '手机：有一步在等你在手机上确认，确认前 Poki 不会继续']);
-  assert.equal(stages.filter(s => /确认/u.test(s)).length, 1, 'one approval is one stage');
-  assert.ok(!stages.some(s => /示例/u.test(s)), 'what the approval is for stays on the phone');
+  const handed = '手机：已交给手机上的 Poki', approval = '手机：有一步在等你在手机上确认，确认前 Poki 不会继续', settled = '手机：那一步的确认已经处理了';
+  // Steps count within a stage; only the approval and its end are new stages.
+  assert.deepEqual(stages.slice(0, 5), [[handed, undefined], [handed, '已做 1 步'], [handed, '已做 2 步'], [approval, '已做 3 步'], [settled, '已做 4 步']]);
+  assert.deepEqual([...new Set(stages.map(([stage]) => stage))], [handed, approval, settled], 'three states, however many steps');
+  assert.ok(!stages.flat().some(s => /示例/u.test(s ?? '')), 'what a step or the approval is for stays on the phone');
   const timing = records[0].timing;
   assert.ok(timing.statusReads >= script.length && timing.steps >= 4 && timing.approvals === 1 && timing.firstStepMs > 0 && timing.approvalWaitMs >= 0, JSON.stringify(timing));
   assert.ok(!/示例|tap \d|do: /u.test(JSON.stringify(records)), 'no step or approval content is recorded');
