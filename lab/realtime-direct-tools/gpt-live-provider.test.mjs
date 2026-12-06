@@ -769,3 +769,10 @@ test('talk:human puts the turn-taking rule first in what GPT Live is told; witho
     if(talk)assert.ok(first.startsWith(GPT_LIVE_HUMAN_HEAD));else assert.ok(!body.session.instructions.includes('Turn-taking (highest priority'));
   }
 });
+test('a Candidate can add fields to the call\'s session; a refusal says its status and the error\'s own code',async()=>{
+  const f=await fixture();f.bridge.sessionFields={voice_mode:'wingman',language_code:'zh-cn'};await ready(f);
+  const body=JSON.parse(f.fetches[0].init.body);assert.equal(body.session.voice_mode,'wingman');assert.equal(body.session.language_code,'zh-cn');assert.equal(body.session.delegation.type,'client');
+  const g=await fixture();g.bridge.fetchImpl=async()=>({ok:false,status:400,text:async()=>JSON.stringify({error:{code:'unknown_parameter',param:'session.voice_mode',message:'x'}})});
+  g.bridge.connect().catch(()=>{});await new Promise(r=>setTimeout(r,20));
+  assert.equal(g.events.find(e=>e.diag?.stage==='provider-refused')?.diag.code,'400:unknown_parameter');
+});

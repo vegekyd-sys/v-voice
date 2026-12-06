@@ -178,10 +178,10 @@ export function gptLiveInitialItems(instructions){
 const verbatim=text=>`原样念出 <say> 里的内容，不加开场白，不解释，不改写，不省略：<say>${text}</say>`;
 
 export class GptLiveBridge {
-  constructor(request,{createWebSocket,resolveAuth,route,loadMedia,fetchImpl=fetch,model=GPT_LIVE_MODEL,voice=GPT_LIVE_VOICE,notes='',screen=null,judge=null,resume=null,display=true,connectTimeoutMs=25000,pollGapMs=1500,now=()=>Date.now(),turns=null,talk=null}){
+  constructor(request,{createWebSocket,resolveAuth,route,loadMedia,fetchImpl=fetch,model=GPT_LIVE_MODEL,voice=GPT_LIVE_VOICE,notes='',screen=null,judge=null,resume=null,display=true,connectTimeoutMs=25000,pollGapMs=1500,now=()=>Date.now(),turns=null,talk=null,sessionFields=null}){
     Object.assign(this,{request,createWebSocket,resolveAuth,route,loadMedia,fetchImpl,model,voice:gptLiveVoice(voice),notes,screen,judge,resume,display,connectTimeoutMs,pollGapMs,now,talk});
     // (Model traits: who decides when V speaks and stops, and how it is told to talk; see capabilities.mjs.)
-    this.modelTurns=turns==='model';this.alias=new Map();this.eagerTurns=0;this.voiceAt=-Infinity;this.provisional=null;
+    this.sessionFields=sessionFields&&typeof sessionFields==='object'?sessionFields:null;this.modelTurns=turns==='model';this.alias=new Map();this.eagerTurns=0;this.voiceAt=-Infinity;this.provisional=null;
     this.delegations=new Map();this.background=new Set();this.follows=new Map();this.abort=new AbortController();
     this.early=[];this.earlyMs=0;this.earlyLoudAt=-Infinity;this.pauseMs=Infinity;this.lateMs=0;
     this.closed=false;this.ready=false;this.muted=false;this.bargeAt=0;this.judging=0;this.loudMs=0;this.loudAt=-Infinity;this.callerLoudAt=-Infinity;this.userDoneAt=-Infinity;this.skippedReported=0;this.turnOpen=false;this.turnLoud=false;this.turnDoneAt=0;this.turnId=null;this.userText='';this.replyText='';this.script=null;this.reading=false;this.heldBack=false;this.ending=false;this.nudged=false;this.delegated_=0;
@@ -211,9 +211,9 @@ export class GptLiveBridge {
       const names=new Set((this.request.tools??[]).map(tool=>tool.name));
       const instructions=[...(this.talk==='human'?[GPT_LIVE_HUMAN_HEAD,'']:[]),this.request.instructions,gptLiveDelegationPolicy(names,{display:this.display!==false,talk:this.talk})].join('\n');
       const response=await this.fetchImpl(CALL_URL,{method:'POST',headers:{...headers,'content-type':'application/json'},signal:AbortSignal.timeout(20000),
-        body:JSON.stringify({sdp,session:{model:this.model,instructions,audio:{output:{voice:this.voice}},delegation:{type:'client'},initial_items:gptLiveInitialItems(instructions)}})});
+        body:JSON.stringify({sdp,session:{model:this.model,instructions,audio:{output:{voice:this.voice}},delegation:{type:'client'},initial_items:gptLiveInitialItems(instructions),...(this.sessionFields??{})}})});
       if(this.closed)return;
-      if(!response.ok){await response.text?.().catch(()=>'');return this.fail(response.status===401?'GPT Live 登录已过期，请稍后重试':`GPT Live 拒绝了这通电话（${response.status}）`);}
+      if(!response.ok){const body=await response.text?.().catch(()=>'')??'';let reason='';try{const error=JSON.parse(body)?.error??JSON.parse(body)?.detail;reason=String(error?.code??error?.param??(typeof error==='string'?error:'')).replace(/[^\w.\- ]/gu,'').slice(0,80);}catch{}this.request.onDiagnostic?.({stage:'provider-refused',code:`${response.status}${reason?':'+reason:''}`});return this.fail(response.status===401?'GPT Live 登录已过期，请稍后重试':`GPT Live 拒绝了这通电话（${response.status}）`);}
       const answer=await response.text();
       const callId=String(response.headers.get('location')??'').split('/').filter(Boolean).find(part=>CALL_ID.test(part));
       if(!callId||!answer.trim())return this.fail('GPT Live 没有返回通话信息');
