@@ -3676,6 +3676,101 @@ test('a model whose traits ask for it gets V and the camera put into a picture t
   }
 });
 
+// 12/06 production (SeedRealtime): another version asked for right after a new picture went up was made from the older
+// picture the model named, and without V's own look though the caller asked for V to change. For the models whose traits
+// judge the request, the decision model is asked about both; every step is written for the private record of creations.
+async function shelfCall(t,model,answers){
+  const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+  const {createVisualSubjectsJudge}=await import('./visual-subjects.mjs');
+  const assets=createAssetShelf({standing:[SELF_IMAGE]});assets.share=async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null;
+  const commands=[],judged=[];
+  const visualSubjects=createVisualSubjectsJudge({evaluate:async(state,questions)=>{const [[name]]=Object.entries(questions);judged.push({name,state});return {answers:{[name]:{type:'noul',noul:answers[name]??0}}};}});
+  const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'fixture-key',grok:'fixture-key'},ownerMedia:true,assets,visualSubjects,traitsFor:currentTraits,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  // Two pictures already made in the call: the newest, a2, is the one just put up.
+  assets.add(id,{url:'https://cdn.test/a1.png',source:'made',describe:false});
+  assets.add(id,{url:'https://cdn.test/a2.png',source:'made',describe:false});
+  const said=(item,text)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:item});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:item,question_id:item,transcript:text});};
+  const ask=(callId,args)=>['seedrealtime','seeduplex'].includes(model)
+    ?f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify(args)}]})
+    :f.call('create_visual',args,callId);
+  const delivered=callId=>until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId));
+  return {f,id,assets,commands,judged,said,ask,delivered,steps:callId=>f.audit.filter(e=>e.type?.startsWith('creation.')&&e.callId===callId)};
+}
+
+test('SeedRealtime works from the picture just put up and puts V\'s own look in when the judge reads the caller so',async t=>{
+  const c=await shelfCall(t,'seedrealtime',{selfReference:0.92,latestBase:0.88,withCamera:0.05});
+  c.said('u1','再来一版，把你自己换成一只小狐狸，其他人别动');
+  c.ask('fox',{kind:'image',prompt:'把 V 换成小狐狸，其他人不变',images:['a1']});
+  assert(await c.delivered('fox'));
+  assert.equal(c.commands.length,1);
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a2\.png' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.doesNotMatch(c.commands[0],/a1\.png/u);
+  assert.deepEqual(c.judged.map(j=>j.name).sort(),['latestBase','selfReference']);
+  assert.deepEqual(c.judged[0].state.screen,{named:{id:'a1',what:''},latest:{id:'a2',what:''}});
+  assert.equal(c.judged[0].state.request,'再来一版，把你自己换成一只小狐狸，其他人别动');
+  const status=c.f.audit.find(e=>e.stage==='visual-subjects');
+  assert.equal(status.rebased,true);assert.deepEqual(status.added,['v']);assert.equal(status.latestBase,0.88);
+  // The private record: as the model asked, what was filled in, what was submitted and what came of it.
+  const steps=c.steps('fox');
+  assert.deepEqual(steps.map(e=>e.type),['creation.asked','creation.filled','creation.submitted','creation.made']);
+  assert.deepEqual(steps[0].args.images,['a1']);assert.equal(steps[0].tool,'create_visual');assert.equal(steps[0].model,'seedrealtime');
+  const fill=steps[1].fills.find(x=>x.step==='visual-subjects');
+  assert.deepEqual(fill.base,{from:'a1',to:'a2'});assert.deepEqual(fill.added,['v']);assert.deepEqual(steps[1].images,['a2','v']);
+  assert.equal(steps[2].command,c.commands[0]);
+  assert.deepEqual(steps[2].references,[{flag:'image',value:'https://cdn.test/a2.png'},{flag:'ref',value:'https://lent.test/v-avatar.jpg'}]);
+  assert.equal(steps[2].asset,'a3');assert.equal(steps[2].from,'a2');assert.deepEqual(steps[2].refs,['a2','v']);
+  assert.deepEqual([steps[3].ok,steps[3].asset,steps[3].url],[true,'a3','https://cdn.test/made-1.png']);
+  // The caller does mean the older one: it stays, and V is not added where the judge reads no change to V.
+  const d=await shelfCall(t,'seedrealtime',{selfReference:0.1,latestBase:0.15});
+  d.said('u1','第一张那个，换成晚上');
+  d.ask('night',{kind:'image',prompt:'改成夜景',images:['a1']});
+  assert(await d.delivered('night'));
+  assert.match(d.commands[0],/--image 'https:\/\/cdn\.test\/a1\.png' '/u);
+  assert.doesNotMatch(d.commands[0],/v-avatar|a2\.png/u);
+  assert.equal(d.steps('night')[1].fills.find(x=>x.step==='visual-subjects').base,undefined);
+});
+
+test('SeedRealtime judges a picture on the words the caller is still saying when the call comes, not the line before',async t=>{
+  const c=await shelfCall(t,'seedrealtime',{withV:0.9,withCamera:0});
+  c.said('u1','今天天气不错');
+  await delay(20);
+  // The caller's next turn has begun; the model asks for the picture before it is recognised.
+  c.f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+  c.ask('together',{kind:'image',prompt:'大家站在一起',images:[]});
+  await delay(150);
+  assert.equal(c.judged.length,0,'waits for the words');
+  c.f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',question_id:'u2',transcript:'我们一起拍张合影吧，你也进来'});
+  assert(await c.delivered('together'));
+  assert.equal(c.judged[0].state.request,'我们一起拍张合影吧，你也进来');
+  assert.match(c.commands[0],/--image 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  const waited=c.steps('together')[1].fills.find(x=>x.step==='caller-words');
+  assert(waited.waitedMs>=100,`waited ${waited.waitedMs} ms`);
+  // With no turn open nothing is waited for.
+  c.said('u3','再做一张小狗的');
+  c.ask('dog',{kind:'image',prompt:'一只小狗',images:[]});
+  assert(await c.delivered('dog'));
+  assert(!c.steps('dog').find(e=>e.type==='creation.filled')?.fills.some(x=>x.step==='caller-words'));
+});
+
+test('SeedDuplex and Grok submit the picture the model named, with no judge and no wait; GPT Live 1.1 and SeedDuplex keep their traits',async t=>{
+  for(const model of ['seeduplex','grok']){
+    const c=await shelfCall(t,model,{selfReference:1,latestBase:1,withV:1,withCamera:1});
+    c.f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+    c.ask('fox',{kind:'image',prompt:'把 V 换成小狐狸',images:['a1']});
+    assert(await c.delivered('fox'),model);
+    assert.equal(c.judged.length,0,model);
+    assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a1\.png' '/u,model);
+    assert.doesNotMatch(c.commands[0],/v-avatar|a2\.png/u,model);
+    // Recorded all the same (for the private record only).
+    assert.deepEqual(c.steps('fox').map(e=>e.type),['creation.asked','creation.submitted','creation.made'],model);
+  }
+  assert.deepEqual({...currentTraits('seeduplex')},{tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true});
+  assert.deepEqual({...currentTraits('gpt-live-11')},{tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'});
+});
+
 // 12/04: with 主动说话 on, SeedRealtime opened caller turns itself on a silent line ("好") and asked for a second picture
 // nobody wanted. A turn without the caller's voice is the model's own; a creation needs new words from the caller.
 test('with 主动说话 on, a turn on a silent line is the model\'s own, and another creation needs new words from the caller',async t=>{

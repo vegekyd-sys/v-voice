@@ -110,11 +110,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.on==='boolean')safe.on=event.on;
       // Argument names and their JSON types only (e.g. "kind:string,images:string").
       if(typeof event.argShape==='string'&&/^(?:[a-z_]{1,24}:(?:string|number|boolean|object|array|undefined),?){0,8}$/u.test(event.argShape))safe.argShape=event.argShape;
-      // Who a picture was judged to need (visual-subjects.mjs): two probabilities and the kinds of pictures named, never words.
+      // Who a picture was judged to need (visual-subjects.mjs): the probabilities and the kinds of pictures named, never words.
       // Why V was stopped (seedrealtime-provider.mjs): a word, never what was said.
       if(['caller-interrupted','cancel-unconfirmed'].includes(event.stage)&&typeof event.reason==='string'&&/^[a-z-]{1,40}$/u.test(event.reason))safe.reason=event.reason;
       if(event.stage==='visual-subjects'){
-        for(const key of ['withV','withCamera'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
+        for(const key of ['withV','withCamera','latestBase'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
+        // (The newest picture on the screen was put in place of the older one V named.)
+        if(event.rebased===true)safe.rebased=true;
         for(const key of ['added','images'])if(Array.isArray(event[key]))safe[key]=event[key].filter(kind=>['camera','v','other'].includes(kind)).slice(0,4);
         if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;
       }

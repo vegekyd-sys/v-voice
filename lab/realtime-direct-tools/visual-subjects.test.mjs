@@ -42,20 +42,54 @@ test('the state is bounded and carries no more than the caller\'s recent words',
   assert.equal(state.cameraOn, false);
 });
 
-test('only camera and V are added, the camera first, and never to a call that names something on the screen', () => {
+test('only camera and V are added, the camera first, and to a call naming a picture on the screen only by its own questions', () => {
   const both = {withV: true, withCamera: true};
-  assert.deepEqual(withVisualSubjects([], both, {cameraOn: true}), {images: ['camera', 'v'], added: ['camera', 'v']});
-  assert.deepEqual(withVisualSubjects(['camera'], both, {cameraOn: true}), {images: ['camera', 'v'], added: ['v']});
+  assert.deepEqual(withVisualSubjects([], both, {cameraOn: true}), {images: ['camera', 'v'], added: ['camera', 'v'], base: null});
+  assert.deepEqual(withVisualSubjects(['camera'], both, {cameraOn: true}), {images: ['camera', 'v'], added: ['v'], base: null});
   // The camera is not on: no camera picture to add.
-  assert.deepEqual(withVisualSubjects([], both, {cameraOn: false}), {images: ['v'], added: ['v']});
-  // The caller pointed at a made picture: left as the model named it.
-  assert.deepEqual(withVisualSubjects(['a1'], both, {cameraOn: true}), {images: ['a1'], added: []});
+  assert.deepEqual(withVisualSubjects([], both, {cameraOn: false}), {images: ['v'], added: ['v'], base: null});
+  // A made picture is named: `withV` (asked of a picture made anew) does not add V to it; `selfReference` does.
+  assert.deepEqual(withVisualSubjects(['a1'], {withV: true}, {cameraOn: false}), {images: ['a1'], added: [], base: null});
+  assert.deepEqual(withVisualSubjects(['a1'], {selfReference: true}, {cameraOn: false}), {images: ['a1', 'v'], added: ['v'], base: null});
+  // The camera's picture goes after the picture worked from, never before it.
+  assert.deepEqual(withVisualSubjects(['a1'], {withCamera: true, selfReference: true}, {cameraOn: true}), {images: ['a1', 'camera', 'v'], added: ['camera', 'v'], base: null});
   // Judged not needed, or not judged: nothing added.
-  assert.deepEqual(withVisualSubjects(['camera'], {withV: false, withCamera: null}, {cameraOn: true}), {images: ['camera'], added: []});
-  assert.deepEqual(withVisualSubjects(['camera'], null, {cameraOn: true}), {images: ['camera'], added: []});
+  assert.deepEqual(withVisualSubjects(['camera'], {withV: false, withCamera: null}, {cameraOn: true}), {images: ['camera'], added: [], base: null});
+  assert.deepEqual(withVisualSubjects(['camera'], null, {cameraOn: true}), {images: ['camera'], added: [], base: null});
+  assert.deepEqual(withVisualSubjects(['a1'], null, {cameraOn: true, latest: 'a2'}), {images: ['a1'], added: [], base: null});
   // An alias of the camera counts as the camera.
   const isCamera = name => ['camera', '画面'].includes(name);
-  assert.deepEqual(withVisualSubjects(['画面'], both, {cameraOn: true, isCamera}), {images: ['画面', 'v'], added: ['v']});
+  assert.deepEqual(withVisualSubjects(['画面'], both, {cameraOn: true, isCamera}), {images: ['画面', 'v'], added: ['v'], base: null});
+  // At most four, as create_visual takes.
+  assert.equal(withVisualSubjects(['a1', 'p1', 'p2', 'p3'], {selfReference: true}, {}).images.length, 4);
+});
+
+test('the newest picture takes the place of an older one V named only when the judge says the caller means it', () => {
+  assert.deepEqual(withVisualSubjects(['a1'], {latestBase: true, selfReference: true}, {latest: 'a2'}), {images: ['a2', 'v'], added: ['v'], base: {from: 'a1', to: 'a2'}});
+  // Only the picture worked from changes; the references after it stay.
+  assert.deepEqual(withVisualSubjects(['v', 'a1', 'p2'], {latestBase: true}, {latest: 'a3'}).images, ['v', 'a3', 'p2']);
+  // Not judged so, no newest picture, or the newest already named: as V named it.
+  assert.deepEqual(withVisualSubjects(['a1'], {latestBase: false}, {latest: 'a2'}).images, ['a1']);
+  assert.deepEqual(withVisualSubjects(['a1'], {latestBase: true}, {}).images, ['a1']);
+  assert.deepEqual(withVisualSubjects(['a1', 'a2'], {latestBase: true}, {latest: 'a2'}).images, ['a1', 'a2']);
+});
+
+test('only the questions asked are asked, and the pictures on the screen are shown to the judge by what they show', async () => {
+  const asked = [];
+  const judge = createVisualSubjectsJudge({evaluate: async (state, questions) => {
+    const [[name, question]] = Object.entries(questions);
+    asked.push({name, state, question});
+    return {answers: {[name]: {type: 'noul', noul: 0.8}}};
+  }});
+  const verdict = await judge({request: '再来一版，把你自己换成一只小狐狸，其他人别动', prompt: '把 V 变成小狐狸',
+    screen: {named: {id: 'a1', what: '三个人在草地上，头顶一只小精灵'}, latest: {id: 'a2', what: '三个人和 V 站在一起'}}}, {ask: ['selfReference', 'latestBase']});
+  assert.deepEqual(asked.map(a => a.name).sort(), ['latestBase', 'selfReference']);
+  assert.equal(verdict.selfReference, true); assert.equal(verdict.latestBase, true);
+  assert.equal(verdict.withV, null); assert.equal(verdict.withCamera, null);
+  assert.deepEqual(asked[0].state.screen, {named: {id: 'a1', what: '三个人在草地上，头顶一只小精灵'}, latest: {id: 'a2', what: '三个人和 V 站在一起'}});
+  for (const {question} of asked) assert(question.predicate && question.instructions);
+  // Without a picture on the screen the judge is shown none.
+  assert.equal(visualSubjectState({request: '画一只猫'}).screen, undefined);
 });
 
 test('the OpenAI Decisions evaluator asks a question\'s own predicate, and the floor\'s when it has none', async () => {
