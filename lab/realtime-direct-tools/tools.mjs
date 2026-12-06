@@ -24,6 +24,13 @@ export const TOOLS=[
 ];
 // Declared only where the call board's lesson mode is on (experiment).
 export const LESSON_TOOL={type:'function',name:'explain_on_board',description:'讲解画面。用户要你讲解、解释、讲讲、介绍、科普一个东西时调用：原理、流程、来历、是什么、为什么、谁克谁、有什么区别；用户说没听懂、搞不懂、让你换个简单的说法、换个例子、用某样东西来讲、再讲一遍，或者说“摆给我看”“画给我看”“演示一下”时也调用；用户要你找图、给他看图片、多来几张图、换一类图时也调用：屏幕上会放一组真实照片，不会生成图；问两样东西的关系、区别时也调用。讲稿和屏幕上的画面（带图片）会一起准备好，由你的声音逐句讲出来，画面跟着出现，所以讲解时不要另外去生成图片。调用后只说“好，我讲讲。”这一句（讲稿要等这句说完才开始念，多说一个字用户就多等一会儿），不要自己先讲一遍，也不要在讲完后重复。topic 写清要讲什么，保留用户的具体要求（比如“用传说宝可梦举例”“讲得更简单”）；audience 写讲给谁听（比如“5岁小朋友十二”“成年人”）。一两句话就能答完的问题、要讲的是今天的新闻、最新的产品、或者用户自己的项目和记录时也直接调用它：它会先去查，再讲，你不用自己先搜。一两句话就能答完的问题、闲聊、单纯查个事实（天气、日程、几点了）、让你做事或生成文件不要用。',parameters:object({topic:str,audience:str},['topic'])};
+// A model that reads the script itself (trait scriptAsResult): the call stays open until the script is written (a few
+// seconds) and the reading is its answer, so nothing is heard after the call until then. It answers first, in its own
+// few words, and calls in the same turn, as for a lookup (SELF_START_NOTICE); its reading then starts on the script's
+// first sentence (READ_SCRIPT). (SeedDuplex, 12/06: 4.9-6.7 s of silence before a lesson, against 3.0-3.9 s when the
+// call was answered at once and the model said its line.)
+export const LESSON_READ_SPOKEN='调用前先用你自己的话极短地应一声（几个字，让对方知道你要讲了），同一轮立即调用，不要等这句说完；讲稿写好后会作为结果交给你，你从第一句开始照稿读，不再另起开场白。不要自己先讲一遍，也不要在讲完后重复。';
+export const LESSON_READ_TOOL={...LESSON_TOOL,description:LESSON_TOOL.description.replace("调用后只说“好，我讲讲。”这一句（讲稿要等这句说完才开始念，多说一个字用户就多等一会儿），不要自己先讲一遍，也不要在讲完后重复。",LESSON_READ_SPOKEN)};
 // With the lesson tool on offer the model is told when to prefer it; and a
 // request to explain that it hands to the backend anyway is turned into a lesson.
 export const LESSON_ROUTING='找图给用户看（“找几张图”“给我看看”“多来几张”）用 explain_on_board，不要交给 delegate_to_v：后台会去生成图，用户要的是真实图片；只有用户明确要你画一张、生成一张时才交给后台。没有真的调用工具，就不要说“我去找”“在弄”“一会儿整理好给你”：要找就当场调用工具，做不到就直说。\n调用 explain_on_board 时只说“好，我讲讲。”这一句，不要加长（不要说“用小朋友能听懂的方式”“理清楚再讲”），不要预告要讲的内容，不要说“画面会跟着出来”。\n回答同一个问题只走一条路：要么 explain_on_board 讲解，要么 delegate_to_v 交给后台去查去办，不要为了回答同一个问题两个都调。用户一句话里既要你讲、又另外要你办一件事（做文档、发消息、订日程）时，两件都要做：讲解用 explain_on_board，要办的那件事用 delegate_to_v；没有真的调用工具，就不要说“文档在整理了”“已经在办了”。后台办完的结果回来时会自动配好讲稿和画面，你照着讲一遍即可，不要自己再总结一遍。\n讲解画面：用户请你讲解、解释、讲讲、介绍一个东西，问两样东西有什么关系或区别，或者说没听懂、要你换个简单的说法、换个例子再讲、要你摆给他看或画给他看时，调用 explain_on_board，由它准备讲稿和画面，你照着讲。这类请求不要自己直接讲一大段，不要交给 delegate_to_v，不要用 exec 生成图片，也不要自己先 web_search 或 memory_search（需要查资料时讲解工具会自己去查）。调用之后只说一句很短的话，然后等讲稿，不要自己先回答一遍。用户明确要一张生成的图、一个文件、要你去办一件事，或者只是问一个事实时，才用别的工具。讲解之后用户接着问的小问题（一两句能答完）直接回答。';

@@ -2330,6 +2330,57 @@ for(const [name,judge] of [
  assert.deepEqual(audio().map(e=>e.responseId),['lesson','reply']);assert.equal(cleared(),true);
  assert(!f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.reason));
 });
+// A lesson the model reads itself (scriptAsResult) is speech V reads out, as an inserted script is: someone talking
+// over it is judged, and what was not said to V leaves it playing (SeedDuplex 12/06: a bystander's line cut the
+// reading at once, 20% of it heard, against 94% with the inserted script).
+test('a lesson the model reads itself plays on over speech judged not said to V',async t=>{
+ const asked=[];
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼，声音碰到鱼会弹回来。'})};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,apiKeys:{seeduplex:'test'},traitsFor:traitsWith(JSON.stringify({seeduplex:{scriptAsResult:true}})),floorJudge:async input=>{asked.push(input);return {toV:false,ms:3};},speechYield:{decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:2000}});
+ t.after(()=>f.service.dispose());
+ const seconds=n=>Buffer.alloc(48000*n).toString('base64');
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('lesson-call')&&/海豚用回声找鱼/u.test(JSON.stringify(e)))));
+ // The model's reading: its own answer, generated far faster than it plays.
+ f.event({type:'response.created',response:{id:'reading'}});
+ f.event({type:'response.output_text.delta',response_id:'reading',delta:'海豚用回声找鱼，声音碰到鱼会弹回来。'});
+ f.event({type:'response.output_audio.started',response_id:'reading',tts_type:'chat_tts_text'});f.event({type:'response.output_audio.delta',response_id:'reading',delta:seconds(6)});
+ f.event({type:'response.done',response:{id:'reading',status:'completed'}});
+ const audio=()=>f.client.sent.filter(e=>e.type==='audio');
+ assert(await until(()=>audio().some(e=>e.responseId==='reading')));
+ assert.equal(audio().find(e=>e.responseId==='reading').source,'script-reading','the reading is marked as speech V reads out');
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'晚饭你想吃什么'});
+ f.event({type:'response.created',response:{id:'reply'}});
+ f.event({type:'response.output_text.delta',response_id:'reply',delta:'吃面吧。'});
+ f.event({type:'response.output_audio.started',response_id:'reply'});f.event({type:'response.output_audio.delta',response_id:'reply',delta:seconds(1)});
+ await delay(20);
+ assert.equal(asked.length,1);assert.equal(asked[0].heard,'晚饭你想吃什么');assert.match(asked[0].said+asked[0].ahead,/海豚/u);
+ assert.equal(f.client.sent.some(e=>e.type==='audio.clear'),false,'the reading is not cut');
+ assert.deepEqual([...new Set(audio().map(e=>e.responseId))],['reading'],'the answer to the bystander never plays');
+ // A later answer of the model is not marked.
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'海豚能听多远'});
+ f.event({type:'response.created',response:{id:'later'}});f.event({type:'response.output_text.delta',response_id:'later',delta:'很远。'});
+ f.event({type:'response.output_audio.started',response_id:'later'});f.event({type:'response.output_audio.delta',response_id:'later',delta:Buffer.alloc(960).toString('base64')});
+ assert(await until(()=>audio().some(e=>e.responseId==='later')));
+ assert.equal(audio().find(e=>e.responseId==='later').source,undefined);
+});
+// What the model is told to say around a lesson call follows how its lesson is delivered.
+test('a model that reads its lesson script answers in its own words before the call; one whose script is spoken for it says its line after',async t=>{
+ const lesson={available:true,prepare:async()=>({say:'例子。'})};
+ for(const [traits,read] of [[{seeduplex:{scriptAsResult:true}},true],[{seeduplex:{scriptAsResult:false}},false]]){
+  const f=await fixture(undefined,'seeduplex',{lesson,apiKeys:{seeduplex:'test'},traitsFor:traitsWith(JSON.stringify(traits))});
+  const update=f.upstream.sent.find(e=>e.type==='session.update'||e.type==='session.create');
+  const tool=(update.session?.tools??[]).find(tool=>tool.name==='explain_on_board');
+  f.service.dispose();
+  assert(tool,'the lesson tool is offered');
+  if(read){assert.match(tool.description,/调用前先用你自己的话极短地应一声/u);assert.doesNotMatch(tool.description,/好，我讲讲/u);}
+  else{assert.match(tool.description,/调用后只说“好，我讲讲。”这一句/u);assert.doesNotMatch(tool.description,/调用前先用你自己的话/u);}
+ }
+});
 test('a tool call answering speech not said to V is answered as ignored, never run',async t=>{
  const {f}=await speechOverPlayback(t,async()=>({toV:false,ms:3}),{tool:true});
  await delay(20);

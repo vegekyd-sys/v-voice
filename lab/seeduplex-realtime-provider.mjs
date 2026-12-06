@@ -799,6 +799,10 @@ export class SeeduplexRealtimeVoiceBridge {
     if (this.heldTools?.delete(callId)) {
       const script = options.script === true && typeof options.spokenText === 'string' && options.spokenText ? options.spokenText : null;
       this.submitToolResult(callId, script ? {script, instruction: READ_SCRIPT} : result?.cancelled ? {cancelled: true, instruction: '这件事不用讲了，不要提它。'} : result);
+      // The next answer the model begins is its reading of the script: its audio is speech V reads out, as an
+      // inserted script's is, so the service looks after it the same way when someone talks over it
+      // (session.mjs: the yield, and the floor judge's "not said to V, read on").
+      if (script) this.scriptReading = {responseId: null};
       return;
     }
     if (result?.cancelled) return;
@@ -1415,7 +1419,8 @@ export class SeeduplexRealtimeVoiceBridge {
         const deliveredId=responseId??(this.request.nativeDuplex?this.nativeTtsResponseId:this.audioResponseId);
         if(this.request.nativeDuplex&&(!deliveredId||this.retiredResponses.has(deliveredId)))return;
         if(audio.length){this.deliveredAudioResponseId=deliveredId;this.producedAudio=true;}
-        this.request.onAudio(audio, { ...(this.injectedSpeech ? {source:"injected-speech"} : {}), responseId: deliveredId });
+        const reading=this.scriptReading?.responseId!=null&&this.scriptReading.responseId===deliveredId;
+        this.request.onAudio(audio, { ...(this.injectedSpeech ? {source:"injected-speech"} : reading ? {source:"script-reading"} : {}), responseId: deliveredId });
         this.request.onMark?.(`seeduplex-audio-${randomUUID()}`);
       } catch {
         return this.#fail(new Error("Invalid Seeduplex audio output"));
@@ -1616,6 +1621,8 @@ export class SeeduplexRealtimeVoiceBridge {
     const previous=this.nativeResponseId??this.deliveredAudioResponseId;
     if(previous===responseId)return;
     this.nativeResponseId=responseId;
+    // The first answer after a script was handed back reads it; any later answer is something else.
+    if(this.scriptReading){if(this.scriptReading.responseId===null)this.scriptReading.responseId=responseId;else if(this.scriptReading.responseId!==responseId)this.scriptReading=null;}
     // Keep speech-control ownership aligned with the accepted response while
     // its first audio is still pending. The old stream is retired locally;
     // no upstream cancellation or background-task cancellation is issued.
