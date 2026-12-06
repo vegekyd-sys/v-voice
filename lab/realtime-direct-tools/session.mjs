@@ -228,20 +228,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       }
     }
     const working=Boolean(s.backgroundCallId)&&s.pending.has(s.backgroundCallId)&&Boolean(s.backend.stage());
-    if(!working||s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs||Date.now()-(s.nativeResultAt??0)<20000)return false;
+    const made=s.unconfirmedCreation,unconfirmed=traitsOf(s).taskClaims==='judged'&&Boolean(made)&&Date.now()-made.at<30000&&(s.callerTurns??0)-made.turns<=1;
+    if(s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs)return false;
+    if(!unconfirmed&&(!working||Date.now()-(s.nativeResultAt??0)<20000))return false;
     // `taskClaims: 'judged'` (SeedRealtime, Gemini 4 Live): a decision model reads the line, once per reply, as soon as
     // there are a few words of it (pending-claims.mjs); the reply plays on meanwhile and is retired if it gives a result
     // the task has not. No answer, or no judge: nothing is retired. The words below stay for the other models.
     if(traitsOf(s).taskClaims==='judged'){
       if(!pendingClaims||s.claimAsked===responseId||!final&&Array.from(head.replace(/\s/gu,'')).length<PENDING_CLAIM_MIN_CHARS)return false;
-      s.claimAsked=responseId;const callId=s.backgroundCallId,epoch=s.epoch;
-      void pendingClaims({task:s.backgroundTask,said:head.slice(0,300)}).catch(()=>null).then(verdict=>{
-        audit({type:'speech.pending-claim-judged',voiceSessionId:s.id,callId,claims:verdict?.claims===true,probability:verdict?.probability??null,ms:verdict?.ms??null});
-        if(verdict?.claims!==true||!current(s)||s.epoch!==epoch||s.backgroundCallId!==callId||!s.pending.has(callId)||s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs)return;
+      s.claimAsked=responseId;const callId=unconfirmed?null:s.backgroundCallId,epoch=s.epoch;
+      void pendingClaims({task:unconfirmed?made.task:s.backgroundTask,said:head.slice(0,300)}).catch(()=>null).then(verdict=>{
+        audit({type:'speech.pending-claim-judged',voiceSessionId:s.id,...(callId?{callId}:{}),claims:verdict?.claims===true,probability:verdict?.probability??null,ms:verdict?.ms??null});
+        if(verdict?.claims!==true||!current(s)||s.epoch!==epoch||s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs)return;
+        if(unconfirmed?s.unconfirmedCreation!==made:s.backgroundCallId!==callId||!s.pending.has(callId))return;
         // (Its words may all be in already, and its audio on the phone: stopped there too.)
         if(s.replyId===responseId&&s.replyHead)s.droppedReply=responseId??null;
         if(responseId){s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);emit(s,{type:'audio.clear',reason:'premature-claim',retiredResponseId:responseId});}
-        retireClaim(s,responseId);
+        retireClaim(s,responseId,unconfirmed?UNCONFIRMED_LINE:NOT_DONE_LINE);
       });
       return false;
     }
@@ -251,15 +254,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     return true;
   };
   // A reply that gave a result the running task has not: stopped, and the caller told it is not done yet.
-  const retireClaim=(s,responseId)=>{
+  // (What a picture or video that did not come back made is: not known to be made, and not said to have failed either,
+  // since it may still have been submitted; local-executions.mjs.)
+  const UNCONFIRMED_LINE='这张我这边还没拿到结果，先不能说做好了。';
+  const retireClaim=(s,responseId,line=NOT_DONE_LINE)=>{
     s.correctionAt=Date.now();
     audit({type:'speech.premature-completion-cut',voiceSessionId:s.id,callId:s.backgroundCallId,responseId});
     s.bridge.handleBargeIn({confirmed:true});
     const timer=setTimeout(()=>{
       if(!current(s)||s.ending)return;
       s.narrationBusyUntil=Date.now()+NARRATION.startMs;
-      if(s.speakerRouting&&speakerRouting?.hostSpeech)void speakerRouting.hostSpeech(s.id,NOT_DONE_LINE,{source:'task-progress'}).catch(()=>{});
-      else s.bridge.speakProgress(NOT_DONE_LINE,{caption:true,source:'task-progress'});
+      if(s.speakerRouting&&speakerRouting?.hostSpeech)void speakerRouting.hostSpeech(s.id,line,{source:'task-progress'}).catch(()=>{});
+      else s.bridge.speakProgress(line,{caption:true,source:'task-progress'});
     },NARRATION.correctionDelayMs);timer.unref?.();
   };
   const ROOM_SPEECH_MS=8000;
@@ -1299,6 +1305,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
       catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
+      // A picture or video that did not come back made: until the caller's next turn, V's saying it is made is weighed
+      // like a running task's result (guardReply). Production 12/05 09:22: exit 1, and V said "画好了，这就是……".
+      if(creates&&call.name!=='delegate_to_v')s.unconfirmedCreation=result?.isError||typeof result?.error==='string'||result?.status==='failed'?{at:Date.now(),turns:s.callerTurns??0,task:String(call.args?.prompt??call.args?.command??'').slice(0,300)}:null;
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
       s.lookup.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{});

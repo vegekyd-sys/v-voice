@@ -3921,3 +3921,23 @@ test('SeedRealtime: a judged promise to explain with no lesson call starts the l
   assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='赛罗的绝招叫加尔奈特巴斯塔。'),6000),'and said');
   assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='lesson'));
 });
+// Production 12/05 09:22: the picture failed (exit 1) and V said "画好了，这就是……".
+test('judged models: saying a picture is made when it did not come back made is stopped and corrected',async t=>{
+  const asked=[];
+  const pendingClaims=async({task,said})=>{asked.push({task,said});const claims=/画好了/u.test(said);return {claims,probability:claims?0.95:0.02,ms:2};};
+  const media={forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'Error: upstream render failed'}],details:{exitCode:1}})})};
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},mediaCli:media,pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q1'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q1',transcript:'画一个绯红女巫。'});
+  f.event({type:'response.function_call_arguments.done',question_id:'q1',items:[{call_id:'draw',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'绯红女巫'})}]});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='draw'),4000));
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q2'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q2',transcript:'真的是非常'});
+  f.event({type:'response.created',question_id:'q2'});f.event({type:'response.output_audio.delta',question_id:'q2',delta:Buffer.alloc(960).toString('base64')});
+  f.event({type:'response.output_text.done',question_id:'q2',text:'画好了，这就是能用意念控制人心的绯红女巫。'});
+  assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the claim is stopped');
+  f.event({type:'response.done',question_id:'q2',response:{status:'cancelled'}});
+  assert(await until(()=>heard(f).includes('这张我这边还没拿到结果，先不能说做好了。')),'and corrected');
+  assert.match(asked[0].task,/绯红女巫/u);
+});
