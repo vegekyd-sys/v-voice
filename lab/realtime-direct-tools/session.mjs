@@ -1102,7 +1102,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(!s.iphone)throw Error('当前通话不能操作手机');
           const [kind,args]=iphoneCall(call.name,call.args);
           ownerBridge.beginBackgroundTool(call.callId,args.task);backgroundAck=true;
-          const outcome=await s.iphone.run(kind,args,{signal:controller.signal,onStage:stage=>{if(current(s))emit(s,{type:'tool.progress',callId:call.callId,name:call.name,stage});}});
+          // An approval Poki is holding on the phone is told at once, through the same channel as a backend task's
+          // progress; what it is for stays on the phone (its summary can hold the message being sent).
+          const onProgress=progress=>{if(!current(s)||progress?.kind!=='approval')return;
+            const line='手机上有一步要你确认，看一下手机。';
+            if(s.speakerRouting&&speakerRouting?.hostSpeech)void speakerRouting.hostSpeech(s.id,line,{source:'task-progress'}).catch(()=>{});
+            else s.bridge.speakProgress?.(line,{caption:true,source:'task-progress'});
+            audit({type:'iphone.approval-told',voiceSessionId:s.id,callId:call.callId});};
+          const outcome=await s.iphone.run(kind,args,{signal:controller.signal,onProgress,onStage:stage=>{if(current(s))emit(s,{type:'tool.progress',callId:call.callId,name:call.name,stage});}});
           phoneStatus=outcome.status;
           result=outcome.status==='done'?{result:outcome.result}:outcome.status==='cancelled'?{cancelled:true}:{result:`手机上${outcome.status==='not_done'?'没办完':'没办成'}：${outcome.message}`};
         }

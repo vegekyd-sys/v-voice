@@ -6,7 +6,7 @@ import http from 'node:http';
 import {generateKeyPairSync, sign, randomBytes} from 'node:crypto';
 import WebSocket from 'ws';
 import {createPokiRelay, base32, secretHash, parseConnectorURL} from '../lib/iphone/poki-relay.mjs';
-import {createPokiWorker, readPokiAnswer} from '../lib/iphone/worker.mjs';
+import {createPokiWorker, readPokiAnswer, readPokiStatus} from '../lib/iphone/worker.mjs';
 import {readScreen} from '../lib/iphone/screen.mjs';
 import {iphoneCall, iphoneOperation} from '../lib/iphone/tools.mjs';
 
@@ -244,9 +244,44 @@ test('a task goes to Poki whole; a long one is followed with check until its res
   const outcome = await worker.run(...iphoneCall('iphone_task', {task: '在示例音乐里放一首示例歌'}), {onStage: s => stages.push(s)});
   assert.deepEqual([outcome.status, outcome.result], ['done', '在示例音乐里放了示例歌']);
   assert.deepEqual(phone.calls.map(c => c.arguments), [{task: '在示例音乐里放一首示例歌'}, {check: true}, {check: true}]);
-  assert.deepEqual(stages, ['手机：交给手机上的 Poki', '手机：Poki 还在手机上做', '手机：Poki 还在手机上做']);
+  assert.deepEqual(stages, ['手机：交给手机上的 Poki']);
   assert.deepEqual([records[0].status, records[0].timing.pokiCalls, records[0].timing.waits], ['done', 3, 2]);
   assert.ok(!JSON.stringify(records).includes('示例歌'), 'neither the task nor the answer is recorded');
+});
+
+// Poki's status while its agent works (Core.swift status()): the step under way and an approval.
+const STATUS = {
+  idle: 'runner: running\nrelay: ready',
+  tap: 'runner: running\nrelay: ready\nrunning: do: tap 3',
+  type: 'runner: running\nrelay: ready\nrunning: do: type "示例草稿"',
+  approval: 'runner: running\nrelay: ready\napproval waiting on the phone: 发送示例消息 (send, id a1)\nrunning: do: tap 7',
+};
+
+test('while Poki works its status is followed: steps are counted, an approval is told at once, nothing of either is recorded', async t => {
+  const h = await harness(t);
+  const script = ['idle', 'tap', 'tap', 'type', 'approval', 'approval', 'tap'];
+  let reads = 0, release;
+  const finishedNow = new Promise(resolve => { release = resolve; });
+  const phone = await dialPhone(h.port, h.key, h.secret, params => {
+    if (params.name === 'status') { const text = STATUS[script[Math.min(reads, script.length - 1)]]; if (++reads === script.length) release(); return text; }
+    if (params.arguments.task) return WORKING;
+    return finishedNow.then(() => finished('给示例好友发了消息'));
+  });
+  t.after(() => phone.ws.close());
+  const records = [], stages = [], progress = [];
+  const worker = createPokiWorker({relay: h.relay, label: h.key.label, record: e => records.push(e), statusEveryMs: 10});
+  const outcome = await worker.run('task', {task: '给示例好友发一条示例消息'}, {onStage: s => stages.push(s), onProgress: p => progress.push(p)});
+  assert.equal(outcome.status, 'done');
+  assert.deepEqual(stages.slice(0, 5), ['手机：交给手机上的 Poki', '手机：Poki 在手机上做第 1 步', '手机：Poki 在手机上做第 2 步', '手机：Poki 在手机上做第 3 步', '手机：等你在手机上确认']);
+  assert.deepEqual(progress, [{kind: 'approval', summary: '发送示例消息'}], 'one approval is told once');
+  const timing = records[0].timing;
+  assert.ok(timing.statusReads >= script.length && timing.steps >= 4 && timing.approvals === 1 && timing.firstStepMs > 0 && timing.approvalWaitMs >= 0, JSON.stringify(timing));
+  assert.ok(!/示例|tap \d|do: /u.test(JSON.stringify(records)), 'no step or approval content is recorded');
+});
+
+test("Poki's status is read by its structure", () => {
+  assert.deepEqual(readPokiStatus(STATUS.approval), {running: 'do: tap 7', approval: {summary: '发送示例消息', id: 'a1'}});
+  assert.deepEqual(readPokiStatus(STATUS.idle), {running: null, approval: null});
 });
 
 test("Poki's answer is read by its structure: the answer line first, a task not done says why", () => {

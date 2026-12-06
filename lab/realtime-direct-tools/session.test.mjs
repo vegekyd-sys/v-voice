@@ -3807,7 +3807,7 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
 });
 test('the owner iPhone task is offered only on the owner personal call, handed over at once and told when the phone answers',async t=>{
  const runs=[];let answer;const answered=new Promise(r=>{answer=r;});
- const iphone={run:async(kind,args,{signal,onStage}={})=>{runs.push({kind,args,signal});onStage('手机：交给手机上的 Poki');await answered;return {status:'done',result:'示例音乐在放示例歌',ms:9000};}};
+ const iphone={run:async(kind,args,{signal,onStage,onProgress}={})=>{runs.push({kind,args,signal});onStage('手机：交给手机上的 Poki');onProgress({kind:'approval',summary:'发送示例消息'});await answered;return {status:'done',result:'示例音乐在放示例歌',ms:9000};}};
  const declared=f=>f.upstream.sent.find(e=>e.type==='session.update').session.tools.map(t=>t.name);
  const owner=await fixture(undefined,'grok',{iphone,ownerMedia:true});t.after(()=>owner.service.dispose());
  assert.deepEqual(declared(owner).filter(name=>name.startsWith('iphone_')),['iphone_task']);
@@ -3821,11 +3821,14 @@ test('the owner iPhone task is offered only on the owner personal call, handed o
  assert.deepEqual(runs.map(r=>[r.kind,r.args]),[['task',{task:'在示例音乐里放示例歌'}]]);
  assert(runs[0].signal instanceof AbortSignal);
  assert.equal(owner.invocations.length,0,'no Gateway call and no backend model in between');
+ // Poki waits for the owner's approval on the phone: the caller is told to look at the phone, once.
+ assert(owner.upstream.sent.some(x=>JSON.stringify(x).includes('手机上有一步要你确认')),'the approval is told on the call');
+ assert(owner.audit.some(e=>e.type==='iphone.approval-told'&&e.callId==='phone-1'));
  answer();
  for(let i=0;i<100&&!owner.client.sent.some(e=>e.type==='tool.result'&&e.callId==='phone-1');i++)await delay(2);
  assert(owner.client.sent.some(e=>e.type==='tool.result'&&e.callId==='phone-1'&&!e.failed));
  const logged=JSON.stringify(owner.audit.filter(e=>e.callId==='phone-1'));
- assert(!logged.includes('示例歌'),'neither the task nor the phone answer is in the audit log');
+ assert(!/示例歌|示例消息/u.test(logged),'neither the task, the approval nor the phone answer is in the audit log');
 });
 
 test('the owner iPhone task is declared on SeedDuplex and SeedRealtime as on Grok; SeedRealtime keeps the task line short',async t=>{
