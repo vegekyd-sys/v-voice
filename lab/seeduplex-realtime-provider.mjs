@@ -51,6 +51,18 @@ const MAX_UPSTREAM_MESSAGE_BYTES = 1_048_576;
 // How long 主动说话's switch waits for the line to be free before it answers with the setting the call still has.
 const SWITCH_WAIT_MS = 8_000;
 const CALL_LOG_LINES = 16;
+// Speaking up about a change takes a steady two frames a second (raw API 12/03, a rule said once and four digit cards
+// shown with nobody talking: at 2 fps 12/12 read in 2.3-4.4 s; at the phone's 1 fps 3/4, 4.8 s). The phone sends at
+// most one a second, so with 主动说话 on the newest frame is shown again between the phone's frames (12/12, 3.8 s), not
+// past this age (the phone's slowest pace is one in 6 s), so a camera that stopped is not shown on.
+const LIVE_REPEAT_MS = 6_500;
+const FRAME_GAP_MS = 500;
+// A photo is one capture: kept in the video stream this long, while the caller's question about it reaches the model.
+const STILL_MS = 10_000;
+// With 主动说话 on, a caller turn with fewer voiced 20 ms frames than this since the caller's last turn is one the model
+// opened itself (a real utterance has dozens; the model's own turns come on a silent line). Level per frame, not words.
+const OWN_TURN_MAX_VOICED = 5;
+const VOICE_RMS = 600;
 
 // The native model sometimes represents "do not join this side conversation"
 // as an aside. It is a listening disposition, not a new spoken answer. Keep
@@ -389,13 +401,17 @@ export class SeeduplexRealtimeVoiceBridge {
     this.lastImageAt = 0;
     this.heldFrame = null;
     this.questionPhoto = null;
+    this.liveFrame = null;
+    this.still = null;
+    this.voicedFrames = 0;
+    this.ownAnswerDrop = null;
     this.reopenWaiters = [];
     this.callLog = [];
     if (this.profile?.vision) {
       // What was said, kept short, for a new dialog when 主动说话 is switched on (setProactive).
       const said = request.onTranscript;
       request.onTranscript = (role, text, final, ...rest) => {
-        if (final !== false && typeof text === "string" && text.trim()) {
+        if (final !== false && typeof text === "string" && text.trim() && !rest[1]?.own) {
           this.callLog.push({who: role === "user" ? "用户" : "V", text: Array.from(text.trim()).slice(0, 200).join("")});
           if (this.callLog.length > CALL_LOG_LINES) this.callLog.shift();
         }
@@ -410,9 +426,23 @@ export class SeeduplexRealtimeVoiceBridge {
    */
   sendImage(jpeg, {still = false} = {}) {
     if (!this.profile?.vision || !this.ready || this.terminal || !Buffer.isBuffer(jpeg)) return false;
-    if (still && this.responseActive && !this.captionItem) { this.questionPhoto = jpeg; return true; }
+    if (still && this.responseActive && !this.captionItem) { this.questionPhoto = jpeg; this.still = null; return true; }
     this.questionPhoto = null;
-    return this.#appendImage(jpeg, still);
+    // The newest picture is kept for the video tick (#videoTick) even when this one is not sent now.
+    if (still) { this.still = {jpeg, until: Date.now() + STILL_MS}; this.liveFrame = null; }
+    else { this.still = null; this.liveFrame = {jpeg, at: Date.now()}; }
+    return this.#appendImage(jpeg, still) || still || this.proactive;
+  }
+
+  // Between the phone's pictures: a chosen photo again until its question is in, and with 主动说话 on the newest live
+  // frame again, so the model sees a steady two a second.
+  #videoTick() {
+    if (!this.profile?.vision || !this.ready || this.terminal) return;
+    const now = Date.now();
+    if (now - this.lastImageAt < FRAME_GAP_MS || (this.socket?.bufferedAmount ?? 0) > 256 * 1024) return;
+    if (this.still && now >= this.still.until) this.still = null;
+    if (this.still) return void this.#appendImage(this.still.jpeg, false);
+    if (this.proactive && this.liveFrame && now - this.liveFrame.at < LIVE_REPEAT_MS) this.#appendImage(this.liveFrame.jpeg, false);
   }
 
   /** The camera still shows what was last sent: the model is shown it again, as the live stream would. */
@@ -439,7 +469,7 @@ export class SeeduplexRealtimeVoiceBridge {
   #releasePictures() {
     const photo = this.questionPhoto;
     this.questionPhoto = null;
-    if (photo) return void this.#appendImage(photo, true);
+    if (photo) { this.still = {jpeg: photo, until: Date.now() + STILL_MS}; this.liveFrame = null; return void this.#appendImage(photo, true); }
     const held = this.heldFrame;
     if (held && Date.now() - held.at <= 10_000) this.#appendImage(held.jpeg, true);
     else this.heldFrame = null;
@@ -632,6 +662,12 @@ export class SeeduplexRealtimeVoiceBridge {
     const frame = this.pendingInput.subarray(0, INPUT_FRAME_BYTES);
     this.pendingInput = this.pendingInput.subarray(INPUT_FRAME_BYTES);
     this.#send({ type: "input_audio_buffer.append", audio: frame.toString("base64") });
+    if (this.profile?.vision) {
+      let energy = 0;
+      for (let i = 0; i + 1 < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
+      if (Math.sqrt(energy / (frame.length / 2)) > VOICE_RMS) this.voicedFrames += 1;
+      this.#videoTick();
+    }
     const now = Date.now(), deadline = this.lastFrameAt + every;
     // A late timer is made up for by the frames after it. (Only lateness of 5 ms or less
     // used to be: every later one was lost for good, about 3% of a busy call. After five
@@ -642,6 +678,7 @@ export class SeeduplexRealtimeVoiceBridge {
   }
 
   #watchInput() {
+    this.#videoTick();
     if (!this.ready || this.terminal || this.inputMuted || Date.now() - this.lastInputAt < (this.options.inputIdleMs ?? 2_000)) return;
     // A burst after a stall is still being fed at frame pace. Muting now and unmuting on the
     // next frame, four times a second, cut the caller's utterance into pieces that were never
@@ -650,6 +687,23 @@ export class SeeduplexRealtimeVoiceBridge {
     this.inputMuted = true;
     this.#send({type:"input_audio_mute.commit"});
     this.#diagnostic({stage:"input-paused"});
+  }
+
+  #ownTurn() {
+    return Boolean(this.profile?.vision && this.proactive && this.voicedFrames < OWN_TURN_MAX_VOICED);
+  }
+
+  // The model's own turn while a tool is out: its answer, already playing (with 主动说话 on the model starts answering
+  // before the turn is final) or still to come, is not played.
+  #dropOwnAnswer() {
+    if (this.responseActive && this.audioResponseId && (this.audioStartedAt ?? 0) >= (this.turnStartedAt ?? Infinity) - 500) {
+      const retired = this.audioResponseId;
+      this.retiredResponses.add(retired);if(this.retiredResponses.size>256)this.retiredResponses.delete(this.retiredResponses.values().next().value);
+      this.request.onClearAudio?.("own-turn-while-tool", {retiredResponseId: retired});
+      this.#diagnostic({stage: "own-turn-while-tool"});
+      return;
+    }
+    this.ownAnswerDrop = {until: Date.now() + 5_000};
   }
 
   #diagnostic(value) {
@@ -1024,6 +1078,13 @@ export class SeeduplexRealtimeVoiceBridge {
       if (type === "input_audio_buffer.committed") this.typedFlush.committed = true;
       else if (type === "response.done" && this.typedFlush.committed) this.typedFlush.done();
     }
+    if (this.ownAnswerDrop && type === "response.output_audio.started" && responseId && !replay) {
+      const drop = this.ownAnswerDrop; this.ownAnswerDrop = null;
+      if (Date.now() <= drop.until && responseId !== this.audioResponseId) {
+        this.retiredResponses.add(responseId);if(this.retiredResponses.size>256)this.retiredResponses.delete(this.retiredResponses.values().next().value);
+        this.#diagnostic({stage: "own-turn-while-tool"});
+      }
+    }
     if (responseId && this.retiredResponses.has(responseId) && type?.startsWith("response.")) return;
     if(this.request.nativeDuplex){
       // response.done carries usage and can arrive after the next turn starts.
@@ -1087,6 +1148,7 @@ export class SeeduplexRealtimeVoiceBridge {
       this.outputClosed = false;
       this.responseActive = true;
       this.audioResponseId = responseId;
+      this.audioStartedAt = Date.now();
       if (this.request.nativeDuplex) this.nativeTtsResponseId = responseId;
       const caption = this.pendingSpeechCaption;
       if (caption) {
@@ -1158,13 +1220,14 @@ export class SeeduplexRealtimeVoiceBridge {
     if (type === "conversation.item.input_audio_transcription.delta" && this.request.onInputCaption &&
         this.captionItem && event.item_id === this.captionItem && typeof event.delta === 'string') {
       this.hasInputCaption = true;
-      this.request.onInputCaption(event.delta.slice(-4000));
+      // (A turn the model opened itself is not the caller's: no draft of it, no final words of theirs will replace it.)
+      this.request.onInputCaption(this.#ownTurn() ? '' : event.delta.slice(-4000));
     }
     if (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed") {
       if (!event.item_id || event.item_id === this.captionItem) this.#clearInputCaption();
     }
     if (type === "conversation.item.input_audio_transcription.started") {
-      if (this.profile?.vision) this.#releasePictures();
+      if (this.profile?.vision) { this.#releasePictures(); this.turnStartedAt = Date.now(); }
       this.#clearInputCaption();
       // (A typed message is already shown as typed: what recognition makes of its speech is not a caption.)
       this.captionItem = this.typedTurns > 0 ? null : event.item_id;
@@ -1279,10 +1342,19 @@ export class SeeduplexRealtimeVoiceBridge {
     if (type === "conversation.item.input_audio_transcription.completed") {
       const text = optionalString(event.transcript) ?? optionalString(event.text);
       if (this.typedTranscript) { this.typedTranscript = false; this.toolNoticeUsed = false; }
+      else if (text && this.#ownTurn()) {
+        // With 主动说话 on the model also opens caller turns itself, on a silent line: no voice from the caller since
+        // their last turn makes it the model's own. Kept in the log, never the caller's words or request. Its answer is
+        // what V says on its own, except while one of V's tools is still out: then it would speak for a result not in
+        // yet (12/04: "合影做好了" 10 s before the picture was), so it is not played.
+        if (this.pendingToolCalls.size) this.#dropOwnAnswer();
+        this.request.onTranscript?.("user", text, true, undefined, {turnId: event.item_id ?? event.turn_id, own: true});
+      }
       else if (text) {
         this.toolNoticeUsed = false;
         this.request.onTranscript?.("user", text, true, undefined, {turnId: event.item_id ?? event.turn_id, ...(this.playbackEchoAt !== null ? {playbackEcho: true} : {})});
       }
+      if (this.profile?.vision) this.voicedFrames = 0;
     }
     const workingBatch = continuingBatch;
     const suppressWorkingTranscript =
