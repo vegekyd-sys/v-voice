@@ -82,3 +82,15 @@ test('a clear that took nothing off the phone stopped nothing', async () => {
   assert.equal(s.lessons.cut, 0);
   assert.equal(s.lessons.complete, 1);
 });
+
+test('a host line logged without a responseId (SeedDuplex) is the response whose audio started with it', async () => {
+  const {result, audit} = call();
+  const host = audit.find(e => e.source === 'V-backend-summary');
+  delete host.responseId;
+  audit.push({type: 'audio.delivery', at: W + 6050, phase: 'first', responseId: 'r2'}, {type: 'audio.delivery', at: W + 3950, phase: 'first', responseId: 'r1'});
+  audit.sort((a, b) => a.at - b.at);
+  const s = await scoreCall(result, audit);
+  assert.equal(s.lessons.started, 1);
+  assert.equal(s.lessons.cut, 1);
+  assert.deepEqual(s.lessons.cutBy, {interjection: 1});
+});

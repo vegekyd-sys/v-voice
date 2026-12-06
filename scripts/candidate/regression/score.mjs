@@ -72,7 +72,18 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
   for (const s of steps) s.end ??= s.at + 2000;
   const skipped = log.filter(e => e.type === 'itinerary.skipped').map(e => e.label ?? e.voice);
   // What V started to play: the client's first audio of each response, joined to the audit's transcript of it.
-  const transcripts = audit.filter(e => e.type === 'transcript');
+  // SeedDuplex's adapter logs host lines (lessons, results, greeting) with a source but no responseId: such a line is
+  // the response whose first audio V sent at the same moment (within 1.5 s, nearest, not already another line's).
+  const firstAudio = audit.filter(e => e.type === 'audio.delivery' && e.phase === 'first' && e.responseId);
+  const named = new Set(audit.filter(e => e.type === 'transcript' && e.responseId).map(e => String(e.responseId)));
+  const transcripts = audit.filter(e => e.type === 'transcript').map(t => {
+    if (t.responseId || t.role !== 'assistant' || t.final === false) return t;
+    const d = firstAudio.filter(d => !named.has(String(d.responseId)) && Math.abs(d.at - t.at) <= 1500)
+      .sort((a, b) => Math.abs(a.at - t.at) - Math.abs(b.at - t.at))[0];
+    if (!d) return t;
+    named.add(String(d.responseId));
+    return {...t, responseId: String(d.responseId)};
+  });
   const byResponse = new Map();
   for (const t of transcripts.filter(t => t.role === 'assistant' && t.final !== false && t.responseId)) {
     const r = byResponse.get(t.responseId) ?? {id: t.responseId, source: t.source ?? null, at: t.at, text: ''};
