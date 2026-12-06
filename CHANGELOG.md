@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-06 — SeedRealtime reads its lesson scripts itself (`voice-lesson-reading.20261206.1`)
+
+- `MODEL_TRAITS.seedrealtime` gets `scriptAsResult:true`: the `explain_on_board` call is held until the script is written and is answered with the script, which the model reads word for word (`READ_SCRIPT` in `seeduplex-realtime-provider.mjs`). Before, the service spoke the script as an inserted turn (`speech_text_buffer.commit`), which SeedDuplex's protocol stops generating the moment anyone, or V's own echo, is heard: with echo, 1-7 s of a 30 s script was played while the caption showed all of it. Accepted by Tianyi on Candidate `lesson-b-accept-20261206` (12/06). The way back: `VOICE_MODEL_TRAITS='{"seedrealtime":{"scriptAsResult":false}}'`.
+- SeedDuplex is unchanged: on it the caller waited 4.9-6.7 s for a lesson's first sound against 3.0-3.9 s on production, and a bystander's line cut the reading (8 synthetic calls each side, `docs/candidates/doubao-lesson-delivery-20261206.md`). It gets the trait once both are fixed and A/B'd again.
+- The board's mark follows what V actually said: when the quote, name and figure of a step are not found, a bigram match of the spoken sentence finds the step (`board-scene.mjs` `reworded()`), for every model.
+- A script is flagged as one to read (`script:true`) only on a held call, so Gemini 4 Live announces lessons with production's wording. GPT Live 1.1, Gemini 4 Live and Grok send the model word-for-word what production sends.
+
 ## 2026-12-06 — SeedRealtime runs on SeedDuplex's adapter (`voice-seedrealtime-duplex.20261206.1`)
 
 - SeedRealtime 1.3.0.0 is spoken to through SeedDuplex's adapter (`lab/seeduplex-realtime-provider.mjs`, `SEED_REALTIME_PROFILE`) with SeedDuplex's traits plus the camera: `MODEL_TRAITS.seedrealtime` is now `nativeDuplex:true`, `transport:'seeduplex'`, with `directVision`, `sharpFrames`, `proactiveSpeech`, `visualSubjects`/`mediaPromise:'judged'`, `shortToolCalls`; `providerTurnEvents`, `selfInterrupts` and `redial` are off. Lessons, interruptions, echo and the floor judge behave as on SeedDuplex (PR #350; raw protocol probe and regression in `docs/candidates/seedrealtime-on-seeduplex-20261206.md`).

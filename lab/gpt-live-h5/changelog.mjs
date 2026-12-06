@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-lesson-reading.20261206.1',date:'2026-12-06',
+    title:'SeedRealtime 讲解能讲完：开着外放也不会讲几秒就没声',
+    items:[
+      'SeedRealtime 讲解时由 V 自己把讲稿念完；开着外放、有回声时，不再讲几秒就没了声音、字幕却还在往下走。',
+      '黑板上的高亮跟着 V 实际说的话走，V 换了个说法也能标到对的那一句。',
+      'SeedDuplex 的讲解方式这次不变：在它上面开讲前会多等几秒，修好再上。',
+    ],
+  },
+  {
     version:'voice-seedrealtime-duplex.20261206.1',date:'2026-12-06',
     title:'SeedRealtime 改用 SeedDuplex 的通话方式：讲解更完整，少抢话',
     items:[
