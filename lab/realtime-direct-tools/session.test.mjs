@@ -3854,16 +3854,19 @@ test('Gemini 4 Live: a lesson script is announced as before scriptAsResult',asyn
  assert.match(notice().realtimeInput.text,/简短播报这条消息/u);
  assert.doesNotMatch(notice().realtimeInput.text,/逐字读/u);
 });
-// On production's own traits (no Candidate setting) a Doubao lesson is the model's reading: the call is held.
-for(const model of ['seedrealtime','seeduplex'])test(`${model} on production's traits holds the lesson call for its script`,async t=>{
+// On production's own traits (no Candidate setting) a SeedRealtime lesson is the model's reading: the call is held and
+// answered with the script. SeedDuplex's is not yet: its call is answered at once and the service speaks the script.
+for(const [model,held] of [['seedrealtime',true],['seeduplex',false]])test(`${model} on production's traits ${held?'holds the lesson call for its script':'speaks the script itself'}`,async t=>{
  const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼。声音碰到鱼会弹回来。'})};
  const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:currentTraits});
  t.after(()=>f.service.dispose());
  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
  const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
- assert(await until(()=>results().length===1));
- assert.equal(JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text).script,'海豚用回声找鱼。声音碰到鱼会弹回来。');
+ const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'||e.type==='speech_text_buffer.append');
+ assert(await until(()=>held?results().length===1:spoken().length>0));
+ if(held)assert.equal(JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text).script,'海豚用回声找鱼。声音碰到鱼会弹回来。');
+ else assert(!results().some(e=>/海豚用回声找鱼/u.test(JSON.stringify(e))),'the script is not handed to the model');
 });
 test('scriptAsResult: a script that is not written answers the held call with "explain it yourself"',async t=>{
  const lesson={available:true,prepare:async()=>null};
