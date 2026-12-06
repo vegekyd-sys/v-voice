@@ -19,6 +19,7 @@ import {createMicDecoder} from '../../lab/realtime-direct-tools/opus-downlink.mj
 import {shapeAppUplink} from './app-camera-network.mjs';
 import * as cameraPhoto from '../../lab/gpt-live-h5/camera-photo.mjs';
 import {markJpeg} from '../../lab/gpt-live-h5/frame-mark.mjs';
+import {assertSyntheticCandidate} from './synthetic-guard.mjs';
 
 const {VOICE_TEST_ENTRY_FILE: entryFile, VOICE_TEST_AUDIO_DIR: dir, VOICE_TEST_OUT: out} = process.env;
 if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !(entryFile || process.env.VOICE_TEST_COOKIE) || !dir || !out) throw Error('Explicit paid Candidate entry file, audio directory and output path required');
@@ -47,6 +48,8 @@ const questions = !cameraData ? await Promise.all([1, 2, 3, 4].map(async i => ({
 let base, host, cookie, origin;
 if (entryFile) {
   const link = new URL((await readFile(entryFile, 'utf8')).trim());
+  // Scripted calls dial synthetic-test Candidates only (synthetic-guard.mjs). A local fixture (VOICE_TEST_COOKIE) has no entry link.
+  await assertSyntheticCandidate(link.href);
   host = link.host; origin = link.origin; base = process.env.VOICE_TEST_BASE ?? link.origin;
   // /api/access is rate limited: exchange the link once, keep the cookie for the next calls of a run.
   const saved = process.env.VOICE_TEST_COOKIE_FILE;
