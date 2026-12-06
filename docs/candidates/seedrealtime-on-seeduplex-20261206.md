@@ -2,7 +2,16 @@
 
 方向（Tianyi 12/06）：SeedRealtime 等于 SeedDuplex 的接入层加视频帧。SeedRealtime 1.3.0.0 是全双工对话再加画面输入，和 SeedDuplex 同一族协议。11/30 接入时另写了 `seedrealtime-provider.mjs`，后来用补丁把 SeedDuplex 接入层（`lab/seeduplex-realtime-provider.mjs`）早已解决的打断、回声、讲稿问题又做了一遍。这次让 SeedRealtime 直接走 SeedDuplex 的接入层，两者的差别只放进 `MODEL_TRAITS`：画面相关的 trait 和模型 id。
 
-<!-- CONCLUSION -->
+## 结论
+
+- 协议：两个模型是同一套事件，SeedRealtime 可以直接用 SeedDuplex 的接入层，只是多带画面帧。接入层不需要 SeedRealtime 专用的话轮处理。
+- 讲解被取消：有人说话或有回声时，两个模型都会停止生成，这是模型的行为。差别在接入层：SeedDuplex 不带节奏地发送，停之前生成的部分都在手机上照播；main 的 SeedRealtime 带节奏发送，手机上只剩约 1.5 s。
+- 回归（合成通话，core 6 个场景 × 回声 0/0.05）：走 SeedDuplex 接入层的 SeedRealtime 和 SeedDuplex 基本持平。误打断更少（4 次；现在的 SeedRealtime 8 次，SeedDuplex 13–16 次，其中回声 10 次）。floor judge 的进入率和 SeedDuplex 一样，现在的 SeedRealtime 很少进入。
+- 回声 0.05 下，SeedDuplex 的讲解也只有几秒（每段 4–13 s 音频），走 SeedDuplex 接入层的 SeedRealtime 是 1–7 s。现在的 SeedRealtime 有续讲逻辑，是 10–28 s。要在有回声时讲完整段，得另外解决生成被回声停住的问题，这一点和 SeedDuplex 一样。
+- SeedRealtime 模型自己的差别：讲解前的确认会说两遍（"好，我讲讲。好，我讲讲。"，回归里 7 次；现在的 SeedRealtime 6 次，SeedDuplex 0 次），接入层两条路都一样，所以是模型行为。
+- 主动说话：第一版漏了 12/03 为主动说话调过的部分，Tianyi 真机上反应慢，两次回答间隔 12–15 s。补上后（d1010ef2），数字卡片读对 12/12，1.3–4.1 s；同一时段现在的 SeedRealtime 是 8/12，1.7–4.2 s。
+- 可删：试验在真机上通过后，`lab/realtime-direct-tools/seedrealtime-provider.mjs` 整个文件，以及 SeedRealtime 的 `providerTurnEvents`、`selfInterrupts`、`redial` 三个 trait（见 PR 描述第 1 节）。
+
 
 ## 1. 协议探针：同一套事件，两个地址
 
@@ -39,6 +48,65 @@
   - 这些只在 profile 带画面时生效。SeedDuplex 自己不传 profile，行为不变。
 - `lab/realtime-direct-tools/capabilities.mjs`：新 trait `transport:'seeduplex'`，以及试验 `seedrealtime-on-seeduplex`。试验打开时，SeedRealtime 的 traits 就是 SeedDuplex 的，再加上画面相关的（`directVision`、`sharpFrames`、`proactiveSpeech`、`visualSubjects`、`mediaPromise`）和它自己的模型行为（`shortToolCalls`）。SeedRealtime 专用的话轮处理全部不用：`providerTurnEvents`、`selfInterrupts`、`redial`。
 - `lab/realtime-direct-tools/session.mjs`：`transport:'seeduplex'` 的模型由 SeedDuplex 接入层带 profile 接上，用 SeedRealtime 的 key。服务端的画面部分（live-frame、sharpFrames、相机给工具）原样复用。
+- 主动说话按 12/03 调过的做法补齐（d1010ef2），见第 3 节。
 - 候选上用 `VOICE_TRAIT_TRIALS=seedrealtime-on-seeduplex` 打开，生产不设。`seedrealtime-provider.mjs` 暂时保留，用来做 A/B；试验通过后删掉。
 
-<!-- RESULTS -->
+## 3. 主动说话：补上 12/03 调过的部分（d1010ef2）
+
+Tianyi 12:47 在真机上测（候选 sr-on-duplex-20261206，97855a3c），讲解可以，但相机加主动说话跟不上：比手指猜数字，V 两次回答间隔 12–15 s。原因是复用时漏了 `seedrealtime-provider.mjs` 里为主动说话调过的部分。现在补进 SeedDuplex 接入层，只在 profile 带画面时生效：
+- 主动说话打开时，在手机两帧之间把最新一帧再发一次，保持 2 帧/秒，最多补 6.5 s。12/03 实测：2 帧/秒 12/12，1 帧/秒 3/4。
+- 选中的照片在画面流里保留 10 s，直到问题送达模型。
+- 主动说话打开时，模型会在静音时自己开一轮"来电者"话轮。判断方法：上一轮之后来电者麦克风有声帧（20 ms 帧电平）少于 5 个，就是模型自己开的。这样的话轮不出草稿字幕，记为 `own`，不算来电者的话和请求；有工具没回结果时，不播它的回答。按电平判断，不看文字。
+- 12/03 的其他结论都在：打开时新建对话并带上前面的话；关闭时回到同一个对话；规则要在打开后说出来（页面提示不变）；帧率不超过 2 帧/秒。
+
+整链路数字卡片（`scripts/candidate/proactive-digits-eval.cjs`，无头 Chrome，合成规则录音和画出来的数字卡，各 3 通）：
+
+| 路径 | 读对 | 卡片出现到 V 开口 |
+| --- | --- | --- |
+| 走 SeedDuplex 接入层（d1010ef2） | 12/12 | 1.3–4.1 s，中位约 2.4 s |
+| 现在的 SeedRealtime（97855a3c，未开试验） | 8/12（一通 0/4） | 1.7–4.2 s |
+| 参考：12/03 现在的 SeedRealtime | 12/12 | 约 3.8 s |
+
+这 3 通里，模型没有开自己的空话轮：每通只有 1 个来电者话轮，就是说规则那句。
+
+回归的相机和看图场景（d1010ef2）：camera-proactive 和 images 各 2 通（回声 0/0.05）。误打断 1 次，被吞 0 次，作品展示 5 次，作品失败后说做好 0 次，首字 p50 1.0–1.3 s。
+
+## 4. 回归：三组对比
+
+回归线的 core 场景（讲解插话、连讲、旁人说话、任务追问、看图、相机主动说话），回声 0 和 0.05，每组 12 通合成通话，打分用回归线 6f4dd371。代码都是 97855a3c。SeedDuplex 在两个候选上各跑了一批，两批代码相同、结果相近，都列出来，方便看波动。
+
+| 指标（12 通合计） | SR 走 SeedDuplex 接入层（B） | 现在的 SR（A） | SeedDuplex（A） | SeedDuplex（B） |
+| --- | --- | --- | --- | --- |
+| 讲解播完 / 开始 | 6 / 8 | 6 / 9 | 8 / 10 | 7 / 8 |
+| 讲解被打断 | 2 | 3 | 2 | 1 |
+| 所有误打断 | 4 | 8 | 16（回声 10） | 13（回声 10） |
+| 讲解前确认说两遍 | 7 | 6 | 0 | 0 |
+| 来电者问题被吞（其中听到了） | 4（1） | 4（1） | 3（1） | 0 |
+| 旁人说话被接话 / 旁人句数 | 2 / 5 | 5 / 6 | 1 / 4 | 3 / 5 |
+| "刚才那句我没接上" | 0 | 2 | 0 | 0 |
+| 后台未完成就报结果 | 1 | 2 | 1 | 0 |
+| 作品展示 | 4 | 3 | 5 | 8 |
+| 首字延迟 p50 / p90 ms | 1280 / 2246 | 1227 / 1786 | 1668 / 3167 | 1876 / 3591 |
+| 没说出的台词（超时） | 7 | 0 | 9 | 2 |
+
+"播完"是指发到手机的部分都播完了。回声下讲稿本身就短，所以另列每段讲解实际发到手机的音频长度：
+
+| 每段讲解的音频 | SR 走 SeedDuplex 接入层 | 现在的 SR | SeedDuplex（A） | SeedDuplex（B） |
+| --- | --- | --- | --- | --- |
+| 回声 0 | 29–35 s | 5–26 s | 8–38 s | 12–40 s |
+| 回声 0.05 | 0.8–7.2 s | 11–28 s | 4–10 s | 4–13 s |
+
+floor judge：讲解还在手机上播时有人说话，统计进入 floor 的次数、判断结果，以及 dropped 之后讲解有没有播完。
+
+| | SR 走 SeedDuplex 接入层 | 现在的 SR | SeedDuplex（A） | SeedDuplex（B） |
+| --- | --- | --- | --- | --- |
+| 讲解期间的台词（不是对 V 说 / 对 V 说） | 15（7 / 8） | 14（10 / 4） | 15（7 / 8） | 16（10 / 6） |
+| 进入 floor | 8 | 3 | 7 | 7 |
+| dropped / cut / fallback | 4 / 4 / 0 | 2 / 1 / 0 | 4 / 3 / 0 | 5 / 2 / 0 |
+| dropped 后讲解播完 / 没播完 | 2 / 1 | 0 / 1 | 3 / 1 | 4 / 0 |
+| 模型自己取消讲解（`provider-canceled`） | 0 | 3 | 0 | 0 |
+
+试验下 `providerTurnEvents` 是关的，floor judge 判为 fallback 时不会停讲解，和 SeedDuplex 一样；这几批里也没有出现 fallback。现在的 SeedRealtime 因为节奏发送，手机上剩的不到 2 s，`stillPlaying` 不成立，所以 floor 很少进入。讲解有 3 次是模型自己取消的，接入层收到取消就停了讲解。
+
+合成通话不代表真机：手机回声消除、真人语速、真实相机都要真机验收。
+
