@@ -96,14 +96,14 @@ const NUMERALS = '零一二三四五六七八九';
     await page.getByRole('button', {name: '分享相机', exact: true}).click();
     await page.waitForFunction(() => document.querySelector('.photo-camera[data-sharing=true]'), null, {timeout: 20000});
     print('camera.sharing');
-    const toggle = page.locator('.camera-proactive');
+    const toggle = page.locator('.camera-live');
     if (PROACTIVE) {
       if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
-      await page.waitForFunction(() => document.querySelector('.camera-proactive[aria-pressed=true]'), null, {timeout: 15000});
+      await page.waitForFunction(() => document.querySelector('.camera-live[aria-pressed=true]'), null, {timeout: 15000});
       print('proactive.on');
     } else if (await toggle.count() && await toggle.getAttribute('aria-pressed') === 'true') {
       await toggle.click();
-      await page.waitForFunction(() => document.querySelector('.camera-proactive[aria-pressed=false]'), null, {timeout: 15000});
+      await page.waitForFunction(() => document.querySelector('.camera-live[aria-pressed=false]'), null, {timeout: 15000});
     }
     switchState = await toggle.count() ? await toggle.getAttribute('aria-pressed') : 'absent';
     if (process.env.SHOT) await page.screenshot({path: path.join(out, run + '-camera.png')});
@@ -124,7 +124,7 @@ const NUMERALS = '零一二三四五六七八九';
     }
     await page.waitForTimeout(4000);
     // Closing the camera turns 主动说话 off again.
-    await page.getByRole('button', {name: '停止分享'}).click();
+    await page.getByRole('button', {name: '关闭相机分享'}).click();
     await page.waitForTimeout(1500);
   } catch (error) { failure = String(error.message).replace(/access=[^\s&#]+/g, 'access=…').slice(0, 300); print('failure', {message: failure}); }
   finally {
