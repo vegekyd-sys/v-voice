@@ -45,6 +45,9 @@
  * mediaPromise: 'judged' — whether V's line promised a picture or a video (and was not followed by the tool) is decided
  *                 by a decision model (media-turn-recovery.mjs), not by its words: with 主动说话 on, SeedRealtime's description of
  *                 the camera ("现在画面切到桌面") was taken for a promise and answered with a made-up "还没开始做" (12/05).
+ * transport:      'seeduplex' — the model is spoken to through SeedDuplex's adapter (seeduplex-realtime-provider.mjs) with a
+ *                 profile of its own (address, model, voices, the camera's video). SeedRealtime is SeedDuplex's dialogue
+ *                 with pictures: the same session, events and audio (raw API 12/06, scripts/candidate/seed-protocol-probe.mjs).
  * selfInterrupts: the provider stops its own reply on whatever its voice detection hears in the uplink (no echo
  *                 filter of ours in between). The iOS App's echo canceller has not yet heard V when the greeting
  *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
@@ -59,6 +62,28 @@ export const MODEL_TRAITS=Object.freeze({
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */
 export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
+
+/**
+ * Trials: a model's traits as they would be, switched on by name on a Candidate (VOICE_TRAIT_TRIALS=name,…) for an
+ * A/B against the table above. Production names none, so the table is what it runs.
+ * seedrealtime-on-seeduplex: SeedRealtime through SeedDuplex's adapter, with SeedDuplex's traits: lessons, interruptions,
+ *   echo and endings as SeedDuplex has them, none of SeedRealtime's own turn handling (providerTurnEvents, selfInterrupts,
+ *   redial). What differs is the camera (directVision and what goes with it) and its own model behaviour (shortToolCalls).
+ */
+export const TRAIT_TRIALS=Object.freeze({
+  'seedrealtime-on-seeduplex':Object.freeze({model:'seedrealtime',traits:Object.freeze({...MODEL_TRAITS.seeduplex,transport:'seeduplex',
+    providerTurnEvents:false,selfInterrupts:false,redial:undefined,
+    directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true})}),
+});
+/** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */
+export function traitsWithTrials(names=[]){
+  const trials=[...new Set(names.map(name=>String(name).trim()).filter(Boolean))];
+  for(const name of trials)if(!TRAIT_TRIALS[name])throw Error('Unknown trait trial: '+name);
+  if(!trials.length)return modelTraits;
+  const changed=new Map();
+  for(const name of trials){const {model,traits}=TRAIT_TRIALS[name];changed.set(model,Object.freeze({...(changed.get(model)??modelTraits(model)),...traits}));}
+  return model=>changed.get(model)??modelTraits(model);
+}
 /** The relay models a page or the App may dial, in one list (a new model is added above, nowhere else). */
 export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
 

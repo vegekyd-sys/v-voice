@@ -11,6 +11,10 @@ Same shape as start-gpt-live-11.py, for any branch, by name and port.
 
 --cli: this Candidate gets its own CLI socket and registry (<root>/cli, never
 production's), for trying `v-voice` commands against it.
+
+--env VOICE_KEY=value (repeatable): a Candidate-only setting on top of production's,
+e.g. --env VOICE_TRAIT_TRIALS=seedrealtime-duplex for one arm of an A/B. Only VOICE_
+names, and not one of the ownership keys removed below.
 """
 import hashlib, json, os, pathlib, pwd, re, secrets, socket, subprocess, sys, time
 
@@ -20,6 +24,7 @@ parser.add_argument('--name', required=True); parser.add_argument('--port', type
 parser.add_argument('--label', default='Candidate'); parser.add_argument('--summary', default='只在这个候选入口生效，未上线。')
 parser.add_argument('--stop', action='store_true')
 parser.add_argument('--cli', action='store_true')
+parser.add_argument('--env', action='append', default=[])
 args = parser.parse_args()
 assert re.fullmatch(r'[a-z0-9-]{4,48}', args.name) and 29000 < args.port < 30000
 NAME = args.name
@@ -90,6 +95,11 @@ env.update({'GPT_LIVE_H5_PORT': str(port), 'RTC_H5_PORT': str(port), 'GPT_LIVE_H
             'VOICE_STREAM_SPEAKER': '0',
             'RTC_H5_TRANSCRIPT_DIR': str(root / 'transcripts'), 'RTC_H5_AVATAR_LOG_DIR': str(root / 'avatars'), 'VOICE_CALL_REPORTS_DIR': str(root / 'reports'),
             'VOICE_IOS_BINDINGS_FILE': str(root / 'state/ios-grants.private.json'), 'VOICE_CANDIDATE_RELEASE_FILE': str(root / 'release.json'), 'TMPDIR': str(root / 'tmp')})
+for item in args.env:
+    key, _, value = item.partition('=')
+    assert re.fullmatch(r'VOICE_[A-Z0-9_]{1,60}', key) and '\n' not in value, 'Only a VOICE_ setting: ' + key
+    assert key not in ('VOICE_RELEASE_SOCKET', 'VOICE_CLI_SOCKET', 'VOICE_CLI_REGISTRY', 'VOICE_ENTRIES_FILE', 'VOICE_DEVICES_FILE'), 'Not an ownership key'
+    env[key] = value
 if args.cli:
     # A stale socket from an earlier start of this Candidate (the service refuses to take one over).
     (root / 'cli/control.sock').unlink(missing_ok=True)

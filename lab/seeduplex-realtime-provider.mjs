@@ -48,6 +48,9 @@ const MAX_TOOL_CALLS = 100;
 const MAX_TOOL_RESULT_BYTES = TOOL_RESULT_MAX_BYTES;
 const MAX_CONSULT_RESULT_CHARS = 8_000;
 const MAX_UPSTREAM_MESSAGE_BYTES = 1_048_576;
+// How long 主动说话's switch waits for the line to be free before it answers with the setting the call still has.
+const SWITCH_WAIT_MS = 8_000;
+const CALL_LOG_LINES = 16;
 
 // The native model sometimes represents "do not join this side conversation"
 // as an aside. It is a listening disposition, not a new spoken answer. Keep
@@ -112,12 +115,23 @@ export function resolveSeeduplexVoice(value) {
   return { id: normalized, speaker };
 }
 
-export function buildSeeduplexSession(providerConfig, request) {
-  const model = optionalString(providerConfig.model) ?? SEEDUPLEX_MODEL;
-  if (model !== SEEDUPLEX_MODEL) {
+/**
+ * SeedRealtime (1.3.0.0) is SeedDuplex's full-duplex dialogue with pictures: the same session, events and audio on
+ * another address (raw API 12/06, scripts/candidate/seed-protocol-probe.mjs; docs/candidates/seedrealtime-on-seeduplex-20261206.md).
+ * This adapter speaks to it with a profile: its address, model, the speaker (its own voices) and the camera's video.
+ * Without the resource header it is the documented connection; the header is accepted all the same.
+ */
+export const SEED_REALTIME_UPSTREAM = "wss://openspeech.bytedance.com/api/v3/realtime";
+export const SEED_REALTIME_PROFILE = Object.freeze({upstream:SEED_REALTIME_UPSTREAM,model:"1.3.0.0",resourceId:null,vision:Object.freeze({frameRate:2})});
+
+export function buildSeeduplexSession(providerConfig, request, profile = null) {
+  const expected = profile?.model ?? SEEDUPLEX_MODEL;
+  const model = optionalString(providerConfig.model) ?? expected;
+  if (model !== expected) {
     throw new Error(`Unsupported Seeduplex model: ${model}`);
   }
-  const voice = resolveSeeduplexVoice(providerConfig.voice);
+  // A profile names its speaker itself (SeedRealtime's voices are its own, chosen on the call page).
+  const voice = profile?.speaker ? {speaker:profile.speaker} : resolveSeeduplexVoice(providerConfig.voice);
   const language = optionalString(request.language)?.toLowerCase();
   const instructions = [
     optionalString(request.instructions),
@@ -150,6 +164,8 @@ export function buildSeeduplexSession(providerConfig, request) {
       },
       tools,
     },
+    // The camera's frames (input_image_buffer.append) and the model speaking up about them on its own.
+    ...(profile?.vision ? {extension: {video: {frame_format: "JPEG", frame_rate: profile.vision.frameRate ?? 2}, extra: {enable_proactive_speak: profile.proactive === true}}} : {}),
   };
 }
 
@@ -364,6 +380,121 @@ export class SeeduplexRealtimeVoiceBridge {
     this.lastFrameAt = 0;
     this.pacingTimer = null;
     this.cancelEventId = null;
+    // A profile other than SeedDuplex's own (SEED_REALTIME_PROFILE): another address and model, and with `vision` the
+    // camera's pictures and the switch for speaking up about them.
+    this.profile = options.profile ?? null;
+    this.proactive = false;
+    this.carried = "";
+    this.lastImage = null;
+    this.lastImageAt = 0;
+    this.heldFrame = null;
+    this.questionPhoto = null;
+    this.reopenWaiters = [];
+    this.callLog = [];
+    if (this.profile?.vision) {
+      // What was said, kept short, for a new dialog when 主动说话 is switched on (setProactive).
+      const said = request.onTranscript;
+      request.onTranscript = (role, text, final, ...rest) => {
+        if (final !== false && typeof text === "string" && text.trim()) {
+          this.callLog.push({who: role === "user" ? "用户" : "V", text: Array.from(text.trim()).slice(0, 200).join("")});
+          if (this.callLog.length > CALL_LOG_LINES) this.callLog.shift();
+        }
+        return said?.(role, text, final, ...rest);
+      };
+    }
+  }
+
+  /**
+   * A picture from the camera (profile.vision). Live frames go at most two a second and never into a full socket; a
+   * photo the caller chose while V is answering is the next question's, and waits for the caller to speak.
+   */
+  sendImage(jpeg, {still = false} = {}) {
+    if (!this.profile?.vision || !this.ready || this.terminal || !Buffer.isBuffer(jpeg)) return false;
+    if (still && this.responseActive && !this.captionItem) { this.questionPhoto = jpeg; return true; }
+    this.questionPhoto = null;
+    return this.#appendImage(jpeg, still);
+  }
+
+  /** The camera still shows what was last sent: the model is shown it again, as the live stream would. */
+  repeatImage() {
+    return Boolean(this.lastImage) && this.#appendImage(this.lastImage, false);
+  }
+
+  /** A live frame the service held back while the caller's audio was late: shown when they start to speak. */
+  holdFrame(jpeg) {
+    if (this.profile?.vision && Buffer.isBuffer(jpeg)) this.heldFrame = {jpeg, at: Date.now()};
+  }
+
+  #appendImage(jpeg, force) {
+    const now = Date.now();
+    if (!this.ready || (this.socket?.bufferedAmount ?? 0) > 256 * 1024 || (!force && now - this.lastImageAt < 500)) return false;
+    this.lastImageAt = now;
+    this.lastImage = jpeg;
+    this.heldFrame = null;
+    this.#send({type: "input_image_buffer.append", frame_id: randomUUID(), image: jpeg.toString("base64")});
+    return true;
+  }
+
+  // The caller starts to speak: what they ask about is the photo they chose, or the newest held-back frame.
+  #releasePictures() {
+    const photo = this.questionPhoto;
+    this.questionPhoto = null;
+    if (photo) return void this.#appendImage(photo, true);
+    const held = this.heldFrame;
+    if (held && Date.now() - held.at <= 10_000) this.#appendImage(held.jpeg, true);
+    else this.heldFrame = null;
+  }
+
+  /**
+   * The caller's switch for V speaking up on its own about what the camera shows (profile.vision). On: a new dialog,
+   * with what was said so far as text (opened again on the same dialog, the model often never spoke up: raw API 12/03,
+   * 5 of 18). Off: the same dialog. Switched once the line is free (nobody speaking, no reply or tool under way).
+   * Resolves to the setting the call has.
+   */
+  setProactive(on) {
+    if (!this.profile?.vision || this.terminal) return Promise.resolve(false);
+    this.wantProactive = on === true;
+    const done = new Promise(resolve => {
+      this.reopenWaiters.push(resolve);
+      setTimeout(() => resolve(this.wantProactive ?? this.proactive), SWITCH_WAIT_MS).unref?.();
+    });
+    this.#switchProactive();
+    return done;
+  }
+
+  #switchProactive() {
+    clearTimeout(this.switchTimer);
+    if (this.terminal || this.wantProactive === undefined) return;
+    if (this.wantProactive === this.proactive) { this.wantProactive = undefined; if (!this.reconnecting) this.#settleSwitch(); return; }
+    const busy = !this.ready || this.responseActive || this.captionItem || this.pendingToolCalls.size || this.toolBatches.length;
+    if (busy) { this.switchTimer = setTimeout(() => this.#switchProactive(), 250); this.switchTimer.unref?.(); return; }
+    this.proactive = this.wantProactive;
+    this.wantProactive = undefined;
+    if (this.proactive) {
+      this.sessionId = null;
+      this.carried = this.callLog.length ? "这通电话前面说过的话（打开主动说话之前，按顺序）：\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") : "";
+    }
+    this.#diagnostic({stage: "proactive-switch", on: this.proactive});
+    this.switching = true;
+    this.#reopen();
+  }
+
+  #settleSwitch() {
+    for (const resolve of this.reopenWaiters.splice(0)) resolve(this.proactive);
+  }
+
+  // A new connection asked for by the call (not a lost link): no attempt counted, nothing said again.
+  #reopen() {
+    this.reconnecting = true;
+    this.ready = false;
+    this.connected = false;
+    this.pendingInput = Buffer.alloc(0);
+    this.resampler = inputResampler(this.request);
+    clearTimeout(this.pacingTimer); this.pacingTimer = null;
+    const old = this.socket; this.socket = null;
+    old?.close();
+    this.responseActive = false;
+    void this.#open();
   }
 
   connect() {
@@ -384,8 +515,8 @@ export class SeeduplexRealtimeVoiceBridge {
     try {
       const createWebSocket = this.options.createWebSocket ?? createDefaultWebSocket;
       const socket = await createWebSocket(
-        this.options.upstream ?? SEEDUPLEX_UPSTREAM,
-        seeduplexSocketOptions(apiKey),
+        this.options.upstream ?? this.profile?.upstream ?? SEEDUPLEX_UPSTREAM,
+        seeduplexSocketOptions(apiKey, this.profile ? this.profile.resourceId : SEEDUPLEX_RESOURCE_ID),
       );
       if (this.terminal) {
         socket.close();
@@ -402,7 +533,8 @@ export class SeeduplexRealtimeVoiceBridge {
         opened = true;
         this.connected = true;
         try {
-          const event = buildSeeduplexSession(this.request.providerConfig, this.request);
+          const event = buildSeeduplexSession(this.request.providerConfig, this.carried ? {...this.request, instructions: this.request.instructions + "\n\n" + this.carried} : this.request,
+            this.profile ? {...this.profile, proactive: this.proactive} : null);
           // The live endpoint requires session.create on a new connection;
           // supplying its previous id retains history (verified on the endpoint).
           if (this.sessionId) event.session.id = this.sessionId;
@@ -999,7 +1131,8 @@ export class SeeduplexRealtimeVoiceBridge {
       this.seenEvents.clear();
       clearTimeout(this.connectTimer);
       this.connectResolve?.();
-      if (resumed || this.contextDropped) this.#diagnostic({stage:"recovered"});
+      if (this.switching) { this.switching = false; this.#diagnostic({stage:"proactive-switched",on:this.proactive}); this.#settleSwitch(); }
+      else if (resumed || this.contextDropped) this.#diagnostic({stage:"recovered"});
       else this.request.onReady?.();
       if (this.greetAfterReconnect) { this.greetAfterReconnect = false; this.triggerGreeting(); }
       this.inputTimer ??= setInterval(() => this.#watchInput(), 250);
@@ -1031,6 +1164,7 @@ export class SeeduplexRealtimeVoiceBridge {
       if (!event.item_id || event.item_id === this.captionItem) this.#clearInputCaption();
     }
     if (type === "conversation.item.input_audio_transcription.started") {
+      if (this.profile?.vision) this.#releasePictures();
       this.#clearInputCaption();
       // (A typed message is already shown as typed: what recognition makes of its speech is not a caption.)
       this.captionItem = this.typedTurns > 0 ? null : event.item_id;
@@ -1458,10 +1592,10 @@ function closedDetail(event) {
   return detail;
 }
 
-const seeduplexSocketOptions = apiKey => ({
+const seeduplexSocketOptions = (apiKey, resourceId = SEEDUPLEX_RESOURCE_ID) => ({
   headers: {
     "X-Api-Key": apiKey,
-    "X-Api-Resource-Id": SEEDUPLEX_RESOURCE_ID,
+    ...(resourceId ? {"X-Api-Resource-Id": resourceId} : {}),
     "X-Api-Connect-Id": randomUUID(),
   },
   handshakeTimeout: 15_000,
