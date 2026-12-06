@@ -51,6 +51,10 @@
  * selfInterrupts: the provider stops its own reply on whatever its voice detection hears in the uplink (no echo
  *                 filter of ours in between). The iOS App's echo canceller has not yet heard V when the greeting
  *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
+ * talk:           'human' — a native-duplex model is told the call's rhythm as a person on the phone does it: a short
+ *                 hesitation or stated uncertainty where it fits, a light "go on" to a caller who stalls mid-sentence,
+ *                 picking up a detail of what was said (native-duplex-policy.mjs). Unset: wait quietly, lead with the
+ *                 point. Style only: tools, lessons (spoken by the service) and facts are told the same either way.
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
@@ -72,8 +76,13 @@ export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
  * seedrealtime-own-adapter: SeedRealtime as it ran until 12/06, on its own adapter (seedrealtime-provider.mjs) with its
  *   own turn handling. Kept only as the way back (the trial seedrealtime-on-seeduplex became SeedRealtime's traits on
  *   12/06); it goes with that adapter once SeedRealtime on SeedDuplex's adapter has run on production.
+ * seeduplex-human-talk / seedrealtime-human-talk: the `talk: 'human'` trait on that model (see above).
  */
 export const TRAIT_TRIALS=Object.freeze({
+  // talk:'human' on Doubao's duplex models (Tianyi 12/06: more hesitation and uncertainty, and taking the caller's
+  // words up like a person). One trial per model, so each can be A/B'd against production on its own.
+  'seeduplex-human-talk':Object.freeze({model:'seeduplex',traits:Object.freeze({talk:'human'})}),
+  'seedrealtime-human-talk':Object.freeze({model:'seedrealtime',traits:Object.freeze({talk:'human'})}),
   'seedrealtime-own-adapter':Object.freeze({model:'seedrealtime',traits:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,transport:undefined,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'})}),
 });
 /** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */

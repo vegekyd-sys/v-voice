@@ -91,3 +91,11 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
   assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:null,'gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
 });
+
+test('the human-talk trials set talk:human on one Doubao model each and on nothing else',async()=>{
+  const {traitsWithTrials,modelTraits,RELAY_MODELS}=await import('./capabilities.mjs');
+  for(const model of RELAY_MODELS)assert.equal(modelTraits(model).talk,undefined,model+': production names no talk style');
+  const both=traitsWithTrials(['seeduplex-human-talk','seedrealtime-human-talk']);
+  for(const model of RELAY_MODELS)assert.deepEqual(both(model),['seeduplex','seedrealtime'].includes(model)?{...modelTraits(model),talk:'human'}:modelTraits(model));
+  assert.equal(traitsWithTrials(['seeduplex-human-talk'])('seedrealtime').talk,undefined);
+});
