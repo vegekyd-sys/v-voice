@@ -52,7 +52,8 @@
  *                 by a decision model (media-turn-recovery.mjs), not by its words: with 主动说话 on, SeedRealtime's description of
  *                 the camera ("现在画面切到桌面") was taken for a promise and answered with a made-up "还没开始做" (12/05).
  *                 A product feature, on for all four models in use. A model that takes typed turns is nudged with one; one
- *                 that does not is told nothing (no fixed lines, and Doubao cannot be given facts to say), and where
+ *                 that does not (Doubao) has the caller told the truth, that nothing was started, in a line a text model writes from the facts
+ *                 (host-speech.mjs; nothing is started for it, and no fixed line), and where
  *                 explaining is the lesson tool (explains: 'lesson'), a promise to explain with no lesson call starts the
  *                 lesson on the caller's question. The same judge asks whether V said it had handed the caller's request to the
  *                 backend when it had not; that is made a real hand-off of the caller's words (the model told to call

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {presentBackendResult,LONG_RESULT_NOTICE,readBackendResult,backendResultQuestion,speakableResult,claimsCompletion} from './result-presentation.mjs';
+import * as presentationModule from './result-presentation.mjs';
+import {presentBackendResult,readBackendResult,backendResultQuestion,speakableResult,claimsCompletion} from './result-presentation.mjs';
 
 test('short generated media is displayed and speech gives its caption without reading the URL',()=>{
  for (const text of ['小赛车在积木赛道上。\n![赛车](https://cdn.test/a.webp)','小赛车的五秒视频。\n[视频](https://cdn.test/a.mp4)']) {
@@ -10,12 +11,12 @@ test('short generated media is displayed and speech gives its caption without re
  assert.equal(presentBackendResult({result:'![图](file:///tmp/a.png)'}).media,undefined);
 });
 
-test('short result remains exact; long result preserves complete body and uses brief source summary plus screen notice',()=>{
+test('short result remains exact; long result preserves complete body and says its brief source summary alone (where the rest is, is a fact for the model)',()=>{
  for(const text of ['已查到十二的记录。','日期尚未确认。','😀'.repeat(300)])assert.deepEqual(presentBackendResult({result:text}),{text,long:false,spokenText:text});
  for(const text of ['😀'.repeat(301),'## 方案\n'+'原始日期、数字、限定条件。'.repeat(60),'```sh\ndate\n```','| 项目 | 日期 |\n| --- | --- |\n| 入学 | 2028-09 |',Array.from({length:8},(_,i)=>`- 条件${i}`).join('\n')]) {
-  const result=presentBackendResult({result:text});assert.equal(result.text,text);assert.equal(result.long,true);assert(result.spokenText.endsWith(LONG_RESULT_NOTICE));assert(result.spokenText.length<200);
+  const result=presentBackendResult({result:text});assert.equal(result.text,text);assert.equal(result.long,true);assert(!/屏幕|详细的我放/u.test(result.spokenText),'no fixed screen notice');assert(result.spokenText.length<200);
  }
- assert([...LONG_RESULT_NOTICE].length<100);assert(!LONG_RESULT_NOTICE.includes('已经发送'));
+ assert.equal('LONG_RESULT_NOTICE' in presentationModule,false,'no fixed notice left');
 });
 test('missing, failed and cancelled results never announce a document or success',()=>{
  for(const result of [null,undefined,{},'',{text:'   '},{cancelled:true,result:'x'.repeat(500)},{error:'真实失败',result:'x'.repeat(500)}])assert.equal(presentBackendResult(result),null);
@@ -24,8 +25,8 @@ test('missing, failed and cancelled results never announce a document or success
 
 test('same backend completion supplies a real short summary and untouched full document without another model run',()=>{
  const summary='建议先访校，再按当年政策核对。入学时间预计是2028年9月。',text='## 完整方案\n'+'日期、来源和必要条件。'.repeat(70),raw=`【语音摘要】\n${summary}\n【完整方案】\n${text}`;
- assert.deepEqual(readBackendResult(raw),{text,summary});assert.deepEqual(presentBackendResult(raw),{text,long:true,spokenText:summary+' '+LONG_RESULT_NOTICE});
- assert.equal(presentBackendResult({result:text,spokenSummary:summary}).spokenText,summary+' '+LONG_RESULT_NOTICE);
+ assert.deepEqual(readBackendResult(raw),{text,summary});assert.deepEqual(presentBackendResult(raw),{text,long:true,spokenText:summary});
+ assert.equal(presentBackendResult({result:text,spokenSummary:summary}).spokenText,summary);
  assert.equal(readBackendResult('前置文字\n'+raw).text,'前置文字\n'+raw);
  assert(backendResultQuestion('原始目标').startsWith('原始目标\n'));assert(backendResultQuestion('原始目标').includes('100字以内'));
 });

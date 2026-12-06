@@ -331,12 +331,14 @@ export class GptLiveBridge {
     this.resultAt=this.now();
     const full=typeof result?.result==='string'&&result.result!==spoken?result.result:null;
     if(full)this.append(`完整结果，供回答追问时参考，不要念出来：\n${whole(full)}`,{...target,channel:'commentary'});
+    // (`facts`: what the model should know with it, such as where the rest of a long result is; its own words, if any.)
+    const facts=options.facts?`\n（系统事实，不用逐字念，需要时用你自己的话自然提一句：${String(options.facts).slice(0,300)}）`:'';
     if(typeof options.speak==='function'){
-      if(!full)this.append(`后台结果已经由主机说给用户了，供回答追问时参考：\n${whole(spoken)}`,{...target,channel:'commentary'});
+      if(!full||facts)this.append(`后台结果已经由主机说给用户了，供回答追问时参考：\n${whole(spoken)}${facts}`,{...target,channel:'commentary'});
       options.speak(spoken);
     }
     else if(entry?.name==='explain_on_board'||options.script===true)this.readScript(spoken,target);
-    else this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}请像聊天一样把下面的内容告诉用户：先用一两句话说最要紧的，停下来，对方想听再接着讲。\n${whole(spoken)}`,{...target,channel:'speakable',whole:true});
+    else this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}请像聊天一样把下面的内容告诉用户：先用一两句话说最要紧的，停下来，对方想听再接着讲。\n${whole(spoken)}${facts}`,{...target,channel:'speakable',whole:true});
     if(entry)entry.state='done';
   }
   receive(event){

@@ -116,8 +116,9 @@ export class GrokVoiceBridge {
     const text=result?.result??(result?.error?`V 后台没有完成：${result.error}`:null);
     if(text){
       // Keep the complete backend facts as conversation context, separately
-      // from the short force_message that actually produces spoken audio.
-      if(options.displayedFullResult)this.send({type:'conversation.item.create',item:{type:'message',role:'assistant',content:[{type:'output_text',text}]}});
+      // from the short force_message that actually produces spoken audio; facts
+      // about the result (where the full text is) go only there, never spoken.
+      if(options.displayedFullResult||options.facts)this.send({type:'conversation.item.create',item:{type:'message',role:'assistant',content:[{type:'output_text',text:options.facts?`${options.displayedFullResult?text:''}\n系统事实（不是来电者说的话）：${options.facts}`.trim():text}]}});
       this.speakProgress(options.spokenText??text);
     }
   }

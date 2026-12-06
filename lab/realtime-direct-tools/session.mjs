@@ -39,7 +39,7 @@ import {createConversationReplyDelivery} from '../../lib/conversation-replies.mj
 import {createBackendDelegation} from './backend.mjs';
 import {createHostTts,factsForModel,hostSpeaker,writeAndSpeak} from './host-speech.mjs';
 import {stageKey} from './task-progress.mjs';
-import {presentBackendResult,LONG_RESULT_NOTICE,claimsCompletion} from '../gpt-live-h5/result-presentation.mjs';
+import {presentBackendResult,claimsCompletion} from '../gpt-live-h5/result-presentation.mjs';
 import {PENDING_CLAIM_MIN_CHARS} from './pending-claims.mjs';
 import {voiceCapabilityInstructions} from '../gpt-live-h5/capability-policy.mjs';
 import {VOICE_TASK_CONTROL_POLICY} from '../../lib/voice-task-control.mjs';
@@ -50,7 +50,7 @@ import {createAudioDeliveryMetrics} from './audio-delivery-metrics.mjs';
 import {createPlaybackText,playbackEchoLike} from './playback-echo.mjs';
 import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
 import {createPacedDownlink} from './paced-downlink.mjs';
-import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
+import {IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
 import {withVisualSubjects} from './visual-subjects.mjs';
 import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,isLiveFrameName,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
 
@@ -132,12 +132,17 @@ export const DIRECT_MODELS = [
 export const SPEAKER_SURFACE = '回答要简短口语化。不能把内容放到屏幕，也不要说“屏幕上”；长结果只说两三句要点，需要完整内容时提出整理成文档发到飞书，用户同意后再实际发送。';
 // How long an overlapped read may wait for its own dial's admission.
 const PREFETCH_VALID_MS=10000;
-const SPEAKER_LONG_RESULT_NOTICE = '完整内容比较长，需要的话我可以整理成文档发到飞书。';
-const HELD_RESULT_NOTICE='刚才交代的那个任务已经有结果了，等会儿再细说。';
 export function speakerSpokenText(presentation) {
   if (!presentation) return undefined;
   if (presentation.media) return presentation.spokenText.replace('可以在屏幕上打开结果。', '结果已经生成好了，需要的话我可以发到飞书。');
-  return presentation.spokenText.replace(LONG_RESULT_NOTICE, SPEAKER_LONG_RESULT_NOTICE);
+  return presentation.spokenText;
+}
+// Where the rest of a long result is (the summary alone is read out): a fact the model is given with the result, never a
+// sentence appended to it (Tianyi: no fixed lines). `shown`: the page confirmed it; `screen`: the call has one.
+export function longResultFacts(presentation,{screen=true,shown=false}={}){
+  if(!presentation?.long||presentation.media)return null;
+  if(!screen)return '完整内容比较长，这次只说了要点；这台设备没有屏幕。来电者需要完整内容时，可以提出整理成文档发到飞书，对方同意后才发。';
+  return shown?'完整结果已经显示在来电者的屏幕上。':'完整结果已经发往来电者的屏幕，正在显示。';
 }
 export function directInstructions(catalog,context='',model='',options={}) {
   const {surface='phone',hostCallControl=false,toolStartNotice='off',nativeDuplex=false,speakerRouted=false,sessionBound=false,unidentified=false,callerIdentity,actorLocalRead=false,mediaCliAvailable=false,visualTool=false}=typeof options==='string'?{surface:options}:options;
@@ -334,14 +339,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // Facts the caller is to be told, in a model's own words (a correction, what became of a hand-off): the voice model is
   // given them where its bridge takes them; for Doubao a text model writes the line (`hostFromFacts`). False when nothing
   // can be said for this call.
-  const speakFromFacts=(s,facts,source,{purpose='correct'}={})=>{
+  // `settled(outcome)`: how it ended ('told' — given to the model; or hostFromFacts's spoke/silent/dropped/failed), for a
+  // caller that acts on it (a farewell: the call ends silently when nothing is said). `ending`: a line for this ending (a
+  // farewell), said while it stands. `direct`: said by the dialogue itself even under multi-speaker routing (a farewell,
+  // as the fixed one was).
+  const speakFromFacts=(s,facts,source,{purpose='correct',ending=null,direct=false,settled}={})=>{
     if(!current(s))return false;
     if(typeof s.bridge?.speakFromFacts!=='function'){
-      if(!factsWriter||!factsChannel(s)){audit({type:'speech.host-line',voiceSessionId:s.id,source,purpose,outcome:'silent',reason:factsWriter?silentReason(s):'no-writer',ms:0});return false;}
-      void hostFromFacts(s,{purpose,facts,source});return true;
+      if(!factsWriter||!factsChannel(s,{direct})){audit({type:'speech.host-line',voiceSessionId:s.id,source,purpose,outcome:'silent',reason:factsWriter?silentReason(s):'no-writer',ms:0});return false;}
+      void hostFromFacts(s,{purpose,facts,source,ending,direct}).then(outcome=>settled?.(outcome));return true;
     }
     s.bridge.speakFromFacts(factsForModel(purpose,facts),{source});
     audit({type:'speech.facts-told',voiceSessionId:s.id,source,purpose});
+    settled?.('told');
     return true;
   };
   // What a failed task is, for its telling: what it was for and the kind of failure (tool-errors.mjs), with the error's own
@@ -356,10 +366,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   //   'host-pcm' — while it does, the line is said here as PCM in the call's own voice (hostToolSpeech), when the speech
   //                API has that very voice (host-speech.mjs hostSpeaker); never in another voice.
   // Null: nothing can be said now. A wait (`wait`) is never told to a model held on a function call (Gemini's BLOCKING).
-  const factsChannel=(s,{wait=false}={})=>{
+  const factsChannel=(s,{wait=false,direct=false}={})=>{
     const holds=s.bridge?.holdsToolTurn===true;
     if(typeof s.bridge?.speakFromFacts==='function')return wait&&holds?null:'model';
-    if(s.speakerRouting)return !wait&&speakerRouting?.hostSpeech?'routed':null;
+    if(s.speakerRouting&&!direct)return !wait&&speakerRouting?.hostSpeech?'routed':null;
     if(!holds)return typeof s.bridge?.speakProgress==='function'?'upstream':null;
     return traitsOf(s).hostToolSpeech&&hostTts&&hostSpeaker(s.voice)?'host-pcm':null;
   };
@@ -367,10 +377,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // Facts -> a line a text model writes (or nothing) -> said where `factsChannel` says, under one time cap (host-speech.mjs).
   // Audited per decision: spoke, silent (the writer chose nothing, or there is no way), dropped (stale by the time it was
   // ready) or failed (timeout, error), with the time it took; never the facts. `valid`: still worth saying when ready.
-  const hostFromFacts=(s,{purpose,facts,source,wait=false,valid=()=>true})=>{
+  const hostFromFacts=(s,{purpose,facts,source,wait=false,valid=()=>true,ending=null,direct=false})=>{
     const started=performance.now();
     const done=(outcome,extra={})=>{audit({type:'speech.host-line',voiceSessionId:s.id,source,purpose,outcome,ms:Math.round(performance.now()-started),...extra});return outcome;};
-    const channel=factsChannel(s,{wait});
+    const channel=factsChannel(s,{wait,direct});
     if(!channel)return Promise.resolve(done('silent',{reason:silentReason(s)}));
     if(!factsWriter)return Promise.resolve(done('silent',{channel,reason:'no-writer'}));
     if(s.hostLineBusy)return Promise.resolve(done('silent',{channel,reason:'busy'}));
@@ -380,8 +390,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!line)return done('silent',{channel,reason:'writer',writerMs});
       // (What was made for one way of saying it is said only that way: a line for Doubao to say is not committed upstream
       // once it waits on a function result again.)
-      const now=factsChannel(s,{wait});
-      if(!current(s)||s.ending||!valid()||now!==channel&&!(channel==='host-pcm'&&now))return done('dropped',{channel,reason:'stale',writerMs,ttsMs});
+      const now=factsChannel(s,{wait,direct});
+      if(!current(s)||(ending?s.ending!==ending:s.ending)||!valid()||now!==channel&&!(channel==='host-pcm'&&now))return done('dropped',{channel,reason:'stale',writerMs,ttsMs});
       if(channel==='model')s.bridge.speakFromFacts(factsForModel(purpose,facts),{source});
       else if(channel==='routed')void Promise.resolve(speakerRouting.hostSpeech(s.id,line,{source})).catch(()=>{});
       else if(channel==='upstream')s.bridge.speakProgress(line,{caption:true,source});
@@ -433,9 +443,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!job)return false;
     s.narrationBusyUntil=Date.now()+NARRATION.startMs;
     s.bridge.adoptBackgroundTool(job.id,job.metadata.question);
-    s.bridge.completeBackgroundTool(job.id,{result:executionResultFacts(job.result)},{spokenText:executionFinishedLine(job.result,job.metadata),displayedFullResult:true});
+    // The model's own words written when it started it, when it wrote them; otherwise the facts, told by the model or in a
+    // line the writer makes of them (or nothing).
+    const line=executionFinishedLine(job.result,job.metadata);
+    s.bridge.completeBackgroundTool(job.id,{result:executionResultFacts(job.result)},line?{spokenText:line,displayedFullResult:true}:{displayedFullResult:true,speak:()=>speakFromFacts(s,executionFacts(job),'execution',{purpose:'finished'})});
     audit({type:'execution.finished-told',voiceSessionId:s.id,status:job.result?.isError?'failed':'completed',ownWords:Boolean(job.result?.isError?job.metadata.failureLine:job.metadata.completionLine)});
     return true;
+  };
+  // What became of an execution the caller is waiting on, as facts: what was asked, made or not, or not known.
+  const executionFacts=job=>{
+    const r=job.result??{},status=!r.isError?'completed':r.submission==='unknown'?'unconfirmed':r.status==='not-started'?'not-started':'failed';
+    return {status,request:String(job.metadata?.creation??job.metadata?.question??'').replace(/\s+/gu,' ').trim().slice(0,200),
+      ...(status==='unconfirmed'?{note:'没有拿到最终结果，不能说做好了，也不能说失败了'}:{})};
   };
   const deferred=s=>{
     // A turn the provider opened and abandoned sends neither audio nor done, and
@@ -467,7 +486,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       hostSay(s,h.spoken,'backend.result-spoken-late',h.callId);return;
     }
     // Someone else has V now: say only that the result is ready, never its content.
-    if(h&&!h.noticed&&!servesHeld(s)&&s.pending.size===0){h.noticed=true;hostSay(s,HELD_RESULT_NOTICE,'backend.result-notice',h.callId);return;}
+    // (From the facts: a model words it, or says nothing. Never its content.)
+    if(h&&!h.noticed&&!servesHeld(s)&&s.pending.size===0){h.noticed=true;
+      const told=speakFromFacts(s,{what:'另一个人之前交代 V 的一件事已经有结果了',askedBy:'不是现在跟 V 说话的人',content:'不能说'},'backend.result-notice',{purpose:'held'});
+      audit({type:told?'backend.result-notice':'backend.result-unspoken',voiceSessionId:s.id,callId:h.callId});return;}
     if(s.pending.size!==1||!s.backend.snapshot())return;
     const stage=s.backend.stage();if(!stage)return;
     const now=Date.now(),elapsed=now-stage.admittedAt,since=now-Math.max(s.lastProgressAt,stage.admittedAt);
@@ -788,12 +810,17 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit({type:'call.ending',voiceSessionId:s.id,stage:'farewell-unavailable'});
       void close(s.id,'farewell-unavailable').catch(()=>{});
     };
+    // The model said no goodbye of its own: one is written from why the call ends (host-speech.mjs 'farewell') and said by
+    // the dialogue; nothing written (no writer, a timeout, an error) and the call ends silently, as the caller asked. (No
+    // fixed goodbye stands in: the caller has said goodbye already; the writer adds up to 2.5 s to this fallback only.)
     const fallback=()=>{
       if(!valid()||ending.hasAudio)return;
       if(s.userSpeaking){ending.fallbackTimer=setTimeout(fallback,250);ending.fallbackTimer.unref?.();return;}
       audit({type:'call.ending',voiceSessionId:s.id,stage:'farewell-requested'});
-      s.bridge.speakProgress('好，拜拜，下次聊。',{caption:true,source:'call-farewell'});
-      ending.noAudioTimer=setTimeout(finishSilent,nativeFarewellTimeoutMs);ending.noAudioTimer.unref?.();
+      const waitAudio=()=>{if(!valid()||ending.hasAudio)return;ending.noAudioTimer=setTimeout(finishSilent,nativeFarewellTimeoutMs);ending.noAudioTimer.unref?.();};
+      const said=speakFromFacts(s,{why:'来电者说要结束这通电话，V 还没有道别'},'call-farewell',{purpose:'farewell',ending,direct:true,
+        settled:outcome=>['spoke','told'].includes(outcome)?waitAudio():finishSilent()});
+      if(!said)finishSilent();
     };
     ending.fallbackTimer=setTimeout(fallback,nativeFarewellDelayMs);ending.fallbackTimer.unref?.();
   };
@@ -805,8 +832,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const ending=s.ending={callId:`host-${reason}-${s.id}`,hasAudio:false,source:'host',priorResponseId:s.bridge.audioResponseId??null};
     audit({type:'call.ending',voiceSessionId:s.id,stage:'host-'+reason});
     emit(s,{type:'end.accepted',callId:ending.callId});
-    s.bridge.speakProgress(IDLE_FAREWELL[reason],{caption:true,source:'call-farewell'});
     const finish=()=>{if(current(s)&&s.ending===ending)void close(s.id,'host-ending').catch(()=>{});};
+    // The goodbye is worded from why the call ends (host-speech.mjs 'farewell'): by the model itself where it can be given
+    // facts (Gemini 4 Live, GPT Live 1.1), otherwise written and said by the dialogue (Doubao). Nothing written: the call
+    // ends silently (nobody has spoken for minutes, or the call has run its hour; a fixed line is the one thing it may not say).
+    const why=reason==='silence'?{why:'有一阵子没人说话了',quietSeconds:Math.round((idleHangup?.idleMs??IDLE_HANGUP_DEFAULTS.idleMs)/1000)}:{why:'这通电话已经打了很久，到了一通电话的时长上限',callMinutes:Math.round((Date.now()-(s.callStartedAt||Date.now()))/60000)};
+    const said=speakFromFacts(s,{what:'V 要主动挂断这通电话',...why},'call-farewell',{purpose:'farewell',ending,direct:true,
+      settled:outcome=>{if(!['spoke','told'].includes(outcome))finish();}});
+    if(!said){finish();return;}
     ending.noAudioTimer=setTimeout(()=>{if(!ending.hasAudio)finish();},nativeFarewellTimeoutMs);ending.noAudioTimer.unref?.();
     // A client that never reports playback drained still gets hung up.
     ending.backstopTimer=setTimeout(finish,nativeFarewellTimeoutMs+30000);ending.backstopTimer.unref?.();
@@ -1268,14 +1301,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // - a promised explanation: the lesson is started for it on the caller's question, as if it had called the tool, so the
       //   script and a new board come (12/05 10:14: "好，我讲讲" and nothing);
       // - a hand-off it said it made: the caller's own words are handed off for it (`handOff`);
-      // - a promised picture or video: nothing is said. It used to say a fixed line (「刚才那个我其实还没开始做……」), and said it
-      //   once about a picture already made and shown; fixed lines are gone (Tianyi), and Doubao cannot be given facts to say
-      //   in its own words (`speakFromFacts`). Audited as told:false.
+      // - a promised picture or video: the caller is told the truth, that nothing was started, in a line the writer makes of
+      //   the facts (what the caller asked, what V said, that nothing was submitted, why as far as known: no creation call
+      //   this turn), said by the dialogue; or nothing, without a writer. Nothing is started for it: a creation costs money and
+      //   is the caller's to ask for. (It used to say a fixed line, 「刚才那个我其实还没开始做……」, once about a picture already
+      //   made and shown; the judge is told what was just made, and fixed lines are gone, Tianyi.) Audited with told.
       // (`hostStarted`: the model made no such call, so none is answered; SeedDuplex's adapter knows only its own calls.)
-      resume:(text,{kind='media'}={})=>{
+      resume:(text,{kind='media',request='',said=''}={})=>{
         if(kind==='delegation')return handOff(s,text);
         if(traitsOf(s).typedTurns){s.bridge?.sendUserMessage(text);return {owner:'model'};}
         if(kind==='lesson'&&lessonTools(s).length&&s.latestUserTurn?.text){void onToolCall({callId:'lesson-'+randomUUID(),name:'explain_on_board',args:{topic:String(s.latestUserTurn.text).slice(0,400)},hostStarted:true});return {owner:'service'};}
+        if(kind==='media'){
+          let settle;const settled=new Promise(resolve=>{settle=resolve;});
+          const facts={what:'V 答应了给来电者做一张图或一段视频，但没有开始做，什么都没有提交',request:String(request||s.latestUserTurn?.text||'').slice(0,200),
+            ...(said?{vSaid:String(said).slice(0,200)}:{}),started:false,why:'V 这一轮只是口头答应，没有发起创作'};
+          if(!speakFromFacts(s,facts,'media-promise',{purpose:'not-started',settled:settle}))return {owner:'none',told:false};
+          return settled.then(outcome=>({owner:'service',told:outcome==='spoke'||outcome==='told',outcome}));
+        }
         return {owner:'none',told:false};
       },
       audit:event=>audit({...event,voiceSessionId:s.id}),
@@ -1483,6 +1525,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(call.name==='explain_on_board'){
           if(!lesson?.available)throw Error('讲解画面尚未就绪');
           // (A lesson the service started itself has no model call to answer: it is only taken over as V's background line.)
+          // No script: V answers the question itself (it used to say "the picture is not ready" and stop, and the caller had to
+          // ask again: call 83315f5d); the page is drawn from what it then says. A model that takes typed turns is asked to;
+          // Doubao, which takes none, tells the caller the truth in a line written from the facts, or nothing.
+          const lessonUnavailable=()=>{
+            s.lessonFailedFor=s.lessonFor;audit({type:'lesson.unavailable',voiceSessionId:s.id,callId:call.callId});
+            ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
+            const question=String(s.latestUserTurn?.text??call.args.topic).slice(-200);
+            if(traitsOf(s).typedTurns)ownerBridge.sendUserMessage?.(`（讲解工具这次没有准备好讲稿。请你现在自己直接回答我刚才的问题，讲清楚，不要再调用讲解工具，也不要提讲稿或画面：${question}）`);
+            else speakFromFacts(s,{what:'讲解的画面和讲稿这次都没准备好',question},'lesson',{purpose:'lesson-failed'});
+          };
           const begin=()=>call.hostStarted?ownerBridge.adoptBackgroundTool(call.callId,call.args.topic):ownerBridge.beginBackgroundTool(call.callId,call.args.topic);
           // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
           // topic alone (call 6462905b: a second, different story with invented lore, after 11 s of silence).
@@ -1508,7 +1560,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 script=lesson.accept({owner:s.id,text:reply?.result,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,startedAt});}
               catch(error){audit({type:'lesson.backend-failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});lesson.accept({owner:s.id,text:'',topic:call.args.topic,startedAt});}
               if(s.lessonPending===call.callId)s.lessonPending=null;
-              if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true});}
+              if(current(s)&&s.epoch===epoch){if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say},{spokenText:script.say,displayedFullResult:true});else lessonUnavailable();}
               result={lessonDelivered:Boolean(script),writer:'backend'};
             }else{
             const lookup=call.research??(name=>name&&allowedTools.has(name)&&s.toolNames?.has(name)?{name,args:{query:name==='web_search'?datedQuery(String(call.args.topic).slice(0,160)):String(call.args.topic).slice(0,200)}}:null)(lessonResearch(`${call.args.topic} ${s.latestUserTurn?.text??''}`));
@@ -1528,13 +1580,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             finally{if(s.lessonPending===call.callId)s.lessonPending=null;}
             if(current(s)&&s.epoch===epoch){
               if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say},{spokenText:script.say,displayedFullResult:true});
-              else{
-                // No script: V answers the question itself (it used to say "the picture is not ready" and stop,
-                // and the caller had to ask again: call 83315f5d). The page is drawn from what it then says.
-                s.lessonFailedFor=s.lessonFor;audit({type:'lesson.unavailable',voiceSessionId:s.id,callId:call.callId});
-                ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
-                ownerBridge.sendUserMessage?.(`（讲解工具这次没有准备好讲稿。请你现在自己直接回答我刚才的问题，讲清楚，不要再调用讲解工具，也不要提讲稿或画面：${String(s.latestUserTurn?.text??call.args.topic).slice(-200)}）`);
-              }
+              else lessonUnavailable();
             }
             result={lessonDelivered:Boolean(script)};
             }
@@ -1573,7 +1619,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const target=resultBridge(s,ownerBridge,requester),moved=!target;
         const receipt=(moved||displayFullResult)?await publishContent(s,call.callId,presentation?.text??JSON.stringify(result)):null;
         if(receipt&&(!current(s)||s.epoch!==epoch))return;
-        let spokenText=!s.display?speakerSpokenText(presentation):receipt?.shown?presentation.spokenText:presentation?.spokenText.replace(LONG_RESULT_NOTICE,'完整结果已准备好，屏幕正在同步。');
+        let spokenText=!s.display?speakerSpokenText(presentation):presentation?.spokenText;
+        // (Where the rest of a long result is: a fact for the model, not a sentence added to what it says.)
+        const whereFull=longResultFacts(presentation,{screen:Boolean(s.display),shown:Boolean(receipt?.shown)});
         // With the board, a finished task is told the way a lesson is: one script written from the
         // result, said once, drawn as it is said (calls 9427aac1, 10cb6831: a summary read out beside
         // a page about something else, and a report nobody was shown). The report itself stays on screen.
@@ -1596,14 +1644,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const failedFacts=typeof result?.error==='string'&&!controller.signal.aborted?taskFailedFacts(call.args.question,result,failure):null;
         if(!target&&s.speakerRouting&&requester.length&&!result?.cancelled){
           const spoken=failedFacts?null:spokenText??presentation?.text;
-          if(spoken||failedFacts){s.heldResult={callId:call.callId,question:call.args.question??'',result:payload,options:displayFullResult?{spokenText,displayedFullResult:true}:{},spoken,failedFacts,text:String(presentation?.text??spoken??result?.error??''),requester,heldAt:Date.now()};audit({type:'backend.result-held',voiceSessionId:s.id,callId:call.callId});}
+          if(spoken||failedFacts){s.heldResult={callId:call.callId,question:call.args.question??'',result:payload,options:displayFullResult?{spokenText,displayedFullResult:true,...(whereFull?{facts:whereFull}:{})}:{},spoken,failedFacts,text:String(presentation?.text??spoken??result?.error??''),requester,heldAt:Date.now()};audit({type:'backend.result-held',voiceSessionId:s.id,callId:call.callId});}
         }
         if(target){
           if(target!==ownerBridge)target.adoptBackgroundTool(call.callId,call.args.question??"");
           // The whole result stays on screen and in the model's context; what is
           // said aloud has no process opening, and a failure is said plainly.
           // (A failure: the bridge hands the telling to `speak`, which gives the facts to the model, or to the writer for Doubao.)
-          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{})}:failedFacts?{speak:()=>speakFromFacts(s,failedFacts,'task-failed',{purpose:'failed'})}:presentation?{spokenText}:{};
+          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:whereFull?{facts:whereFull}:{})}:failedFacts?{speak:()=>speakFromFacts(s,failedFacts,'task-failed',{purpose:'failed'})}:presentation?{spokenText}:{};
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
           // (What is to be told: once V has said it, a reply that only repeats it is weighed against it; see `deliver`.)
@@ -1882,7 +1930,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       greet:()=>s.bridge.triggerGreeting(),
       forward:audio=>s.bridge.sendAudio(audio),context:text=>s.bridge.sendUserMessage(text),clarify:(text,options)=>s.bridge.speakProgress(text,{caption:true,...options}),interrupt:()=>s.bridge.handleBargeIn(),
       cancel:()=>s.bridge.cancelPendingResponse(),invalidate:()=>{s.personaKey=null;},
-      end:({turnId})=>{if(!current(s)||!s.bridge.ready)return;s.ending={callId:'speaker-end-'+turnId,hasAudio:false,source:'speaker'};emit(s,{type:'end.accepted',callId:s.ending.callId});s.bridge.speakProgress('好，拜拜，下次聊。',{caption:true});},
+      // (The goodbye from the facts, said by the dialogue as the fixed one was; nothing written: the call ends silently.)
+      end:({turnId})=>{if(!current(s)||!s.bridge.ready)return;const ending=s.ending={callId:'speaker-end-'+turnId,hasAudio:false,source:'speaker'};emit(s,{type:'end.accepted',callId:ending.callId});
+        const silent=()=>{if(current(s)&&s.ending===ending){audit({type:'call.ending',voiceSessionId:s.id,stage:'farewell-unavailable'});void close(s.id,'farewell-unavailable').catch(()=>{});}};
+        if(!speakFromFacts(s,{why:'来电者说要结束这通电话'},'call-farewell',{purpose:'farewell',ending,direct:true,settled:outcome=>{if(!['spoke','told'].includes(outcome))silent();}}))silent();},
       cancelEnd:()=>{if(s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}},
       rejectNativeEnd:call=>{if(current(s))s.bridge.submitToolResult(call.callId,{accepted:false,instruction:'主机未确认结束电话。不要说再见或再次请求挂断；继续回答最新的用户问题。'});},
       // A bounded speculative lane hears new audio without replacing the live
@@ -2013,12 +2064,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.greetingWanted=greeting;
       s.ticket=null;attachClient(s,client);return true;
     },
-    /** Speak a fixed line in V's voice on a live call (a hardware client's own notice). */
-    say(id,text){
+    /**
+     * A hardware client's own notice (leaving the room's talk, asking again), told from its facts: by the model where it can
+     * be given them, otherwise in a line the writer makes of them, in V's voice (under multi-speaker routing, as host
+     * speech). False when nothing can be said; otherwise a promise of how it ended ('told', 'spoke', 'silent', 'dropped',
+     * 'failed'). No fixed line.
+     */
+    tellFromFacts(id,{purpose,facts,source='device-notice'}={}){
       const s=sessions.get(id);if(!current(s)||!s.bridge||s.ending)return false;
-      s.responseActive=true;
-      // Under multi-speaker routing the line must pass the output gate as host speech.
-      if(s.speakerRouting&&speakerRouting.hostSpeech)void speakerRouting.hostSpeech(s.id,text).catch(()=>{});else s.bridge.speakProgress(text);audit({type:'device.notice-spoken',voiceSessionId:s.id,text});return true;
+      let settle;const settled=new Promise(resolve=>{settle=resolve;});
+      if(!speakFromFacts(s,facts,source,{purpose,settled:settle}))return false;
+      audit({type:'device.notice-asked',voiceSessionId:s.id,purpose});
+      return settled;
     },
     /** Ask now whether V says something about a running lookup (the writer decides; the hard limits still apply). */
     waitUpdate(id,info){const s=sessions.get(id);return current(s)&&typeof s.waitUpdate==='function'&&s.waitUpdate(info);},

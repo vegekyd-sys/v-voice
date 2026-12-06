@@ -73,11 +73,11 @@ export function createMediaTurnRecovery({state,resume,judge=null,creates=()=>tru
       // (A task the backend is running is a tool call still pending; it holds back no recovery of a hand-off.)
       if((promise.kind==='delegation'?s.pendingForeground??s.pending:s.pending)||s.playing||s.responseActive||s.userSpeaking)return;
       attempted=true;
-      const kind=promise.kind??'media';promise=null;
+      const kind=promise.kind??'media',said=promise.text??'';promise=null;
       if(ownRepair()){audit({type:'media.unfulfilled-promise-recovery',kind,owner:'bridge'});return;}
-      // `resume(nudge, {kind, request})` resolves to what was done ({owner, ...}); audited with the recovery.
+      // `resume(nudge, {kind, request, said})` resolves to what was done ({owner, ...}); audited with the recovery.
       const done=outcome=>audit({type:'media.unfulfilled-promise-recovery',kind,...(outcome&&typeof outcome==='object'?outcome:{})});
-      const run=(nudge)=>{let outcome;try{outcome=resume(nudge,{kind,request});}catch{outcome={owner:'none',failed:true};}
+      const run=(nudge)=>{let outcome;try{outcome=resume(nudge,{kind,request,said});}catch{outcome={owner:'none',failed:true};}
         if(typeof outcome?.then==='function')void outcome.then(done,()=>done({owner:'none',failed:true}));else done(outcome);};
       // (A promised explanation: the lesson is started on the caller's own question; see session.mjs.)
       if(kind==='lesson')return run('系统执行检查（不是新的用户请求，也不增加授权）：你刚才答应了讲解，但本轮没有调用讲解工具。请现在调用 explain_on_board 讲来电者刚才问的内容，不要只口头答应。');

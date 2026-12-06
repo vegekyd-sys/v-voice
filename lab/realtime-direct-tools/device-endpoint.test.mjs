@@ -7,7 +7,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import * as ws from 'ws';
 import OpusScript from 'opusscript';
 import {createDirectVoiceService} from './session.mjs';
-import {createDeviceEndpoint,parseDeviceEntries,BACKGROUND_LEAVE_LINE,UNHEARD_TURN_LINE} from './device-endpoint.mjs';
+import * as deviceModule from './device-endpoint.mjs';
+import {createDeviceEndpoint,parseDeviceEntries} from './device-endpoint.mjs';
 import {createStreamingSpeakerRoutingService} from '../speaker-native/stream-service.mjs';
 
 const TOKEN = 'device-fixture-token-0123456789abcdef';
@@ -15,6 +16,11 @@ const SESSION = 'agent:makaron:feishu:group:oc_fixture';
 const record = (overrides = {}) => ({id:'speaker-test',token:TOKEN,sessionKey:SESSION,agentId:'makaron',callerId:'tianyi',permissionProfile:'personal-tianyi',model:'seeduplex',...overrides});
 const floatAudio = samples => {const b = Buffer.alloc(samples.length * 4);samples.forEach((v, i) => b.writeFloatLE(v, i * 4));return b.toString('base64');};
 
+// The speaker's own notices (leaving the room's talk, asking again) are worded from their facts: this writer, the default
+// of every fixture that names none, stands in for the board's fast model and words them from the facts alone.
+const BACKGROUND_LEAVE_LINE = '写：你们在聊天，我先退出', UNHEARD_TURN_LINE = '写：没听清，请再说一遍';
+const deviceWriter = async request => request.purpose === 'leave' && /互相聊天/u.test(request.facts.what) ? BACKGROUND_LEAVE_LINE
+  : request.purpose === 'unheard' && /没识别出来/u.test(request.facts.what) ? UNHEARD_TURN_LINE : '';
 async function fixture(options = {}) {
   const peers = [], audit = [];
   class ProviderSocket extends EventEmitter {
@@ -25,7 +31,7 @@ async function fixture(options = {}) {
     close() {this.readyState = 3;this.emit('close');}
   }
   const gateway = options.gateway ?? {request:async method => method === 'tools.catalog' ? {groups:[{tools:[{id:'web_search'}]}]} : {ok:true}};
-  const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},speakerRouting:options.speakerRouting,factsWriter:options.factsWriter,hostTts:options.hostTts,lookupRecovery:{waitAskMs:options.waitAskMs??[5000],toolFailureMs:options.toolFailureMs??5000,resultSilenceMs:options.resultSilenceMs??5000,staleSpeechMs:options.staleSpeechMs??150},audit:v => audit.push(v)});
+  const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},speakerRouting:options.speakerRouting,factsWriter:'factsWriter' in options ? options.factsWriter : deviceWriter,hostTts:options.hostTts,lookupRecovery:{waitAskMs:options.waitAskMs??[5000],toolFailureMs:options.toolFailureMs??5000,resultSilenceMs:options.resultSilenceMs??5000,staleSpeechMs:options.staleSpeechMs??150},audit:v => audit.push(v)});
   let busy = false;
   const endpoint = createDeviceEndpoint({directVoice,wsModule:ws,devices:parseDeviceEntries(options.records??[record(options.record),...(options.extraDevices ?? [])],options.fixedEntries??[]),audit:v => audit.push(v),
     maxBufferedBytes:options.maxBufferedBytes,robotEvaluate:options.robotEvaluate,visionPath:options.visionPath,describeImage:options.describeImage,isSessionBusy:() => busy,tickMs:10,idleMs:options.idleMs ?? 5000,initialIdleMs:options.initialIdleMs ?? 5000,followUpMs:options.followUpMs ?? 5000,chatterMs:options.chatterMs ?? 5000,
@@ -277,6 +283,23 @@ test('a slow lookup while the room talks is answered, not taken for background t
   assert.equal(device.events.find(e => e.type === 'call.closed').reason, 'idle');
   assert(Date.now() - answered >= 250, 'counted from the answer');
   assert(!commits(f).includes(BACKGROUND_LEAVE_LINE));
+});
+
+test('no fixed notice is left on the speaker, and with no line written it leaves the room\'s talk without a word', async t => {
+  assert.equal('BACKGROUND_LEAVE_LINE' in deviceModule, false);assert.equal('UNHEARD_TURN_LINE' in deviceModule, false);
+  for (const factsWriter of [undefined, async () => {throw Error('writer down');}]) {
+    const f = await fixture({followUpMs:1000,chatterMs:120,chatterSpeechGraceMs:150,factsWriter});t.after(f.close);
+    const device = await f.connect();t.after(() => device.close());
+    device.send(JSON.stringify({type:'call.start'}));
+    await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
+    device.send(JSON.stringify({type:'playback.state',speaking:true}));await delay(20);
+    device.send(JSON.stringify({type:'playback.state',speaking:false}));await delay(20);
+    const chatter = setInterval(() => f.peers[0].emit('message', Buffer.from(JSON.stringify({type:'conversation.item.input_audio_transcription.started'})), false), 15);
+    t.after(() => clearInterval(chatter));
+    await f.until(() => device.events.some(e => e.type === 'call.closed'), 'it leaves');clearInterval(chatter);
+    assert.equal(device.events.find(e => e.type === 'call.closed').reason, 'background-speech');
+    assert.deepEqual(commits(f), [], 'without a word');
+  }
 });
 
 test('a lookup that fails at once and gets no reply makes V say so instead of hanging up (2026-10-19 11:03)', async t => {

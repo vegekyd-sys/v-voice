@@ -218,10 +218,13 @@ test('in speaker routing a background result is spoken through the host gate',as
 // and the result was never said, not even when the father came back.
 const family=[{id:'speaker:local1',label:'Speaker A'},{id:'speaker:local0',label:'Speaker B'}];
 const persona=(speakerId,mode='auto',targetId)=>speakerProfile({speakerId,participants:family,addresseeIds:[speakerId],mode,targetId});
+const HELD_WRITTEN='写：之前交代的那件事有结果了，等会儿细说。';
 async function heldForFather(t){
  let native;const said=[];
  const routing={reserve:()=>({policy:'streaming'}),has:()=>true,bind:async(_id,value)=>{native=value;},close(){},audio(){},assistant(){},hostSpeech:async(_id,text)=>{said.push(text);native.clarify(text);return true;}};
- const f=await fixture(async(args,method)=>method==='chat.send'?{runId:args.idempotencyKey,status:'started'}:new Promise(()=>{}),'seeduplex',{speakerRouting:routing});t.after(()=>f.service.dispose());
+ // (That a result exists, for the person now talking, is written from the facts: never its content, never a fixed line.)
+ const writes=[],factsWriter=async request=>{writes.push(request);return request.purpose==='held'?HELD_WRITTEN:'';};
+ const f=await fixture(async(args,method)=>method==='chat.send'?{runId:args.idempotencyKey,status:'started'}:new Promise(()=>{}),'seeduplex',{speakerRouting:routing,factsWriter});t.after(()=>f.service.dispose());f.writes=writes;
  const father=persona('speaker:local1'),child=persona('speaker:local0','exclusive','speaker:local0');
  await native.prepare(father.instructions,father.key,[]);
  const asked=f.peers.at(-1);asked.emit('message',Buffer.from(JSON.stringify({type:'response.function_call_arguments.done',items:[{call_id:'company-summary',name:'delegate_to_v',arguments:JSON.stringify({question:'总结公司运转情况'})}]})),false);
@@ -237,7 +240,9 @@ test('a result finished while V talks to someone else is held, not spoken to the
  assert(f.audit.some(e=>e.type==='backend.result-held'&&e.callId==='company-summary'));
  for(let i=0;i<100&&!said.length;i++)await delay(10);
  // The child hears only that a result exists, never the father's content.
- assert.equal(said.length,1);assert.doesNotMatch(said[0],/六个项目/);
+ assert.equal(said.length,1);assert.equal(said[0],HELD_WRITTEN,'the written line');assert.doesNotMatch(said[0],/六个项目/);
+ const asked=f.writes.find(r=>r.purpose==='held');assert(asked,'facts reach the writer');assert.doesNotMatch(JSON.stringify(asked.facts),/六个项目/,'and never the content');
+ assert(!said.includes('刚才交代的那个任务已经有结果了，等会儿再细说。'),'no fixed line');
  assert.equal(JSON.stringify(childBridge.sent).includes('六个项目'),false);
 });
 
@@ -486,7 +491,8 @@ test('owned long backend result publishes full document and speaks brief notice 
  f.call('delegate_to_v',{question:'比较多种方案'});await delay(5);const started=f.audit.find(x=>x.type==='backend.started'),text='## 完整结果\n'+'原始事实与限制。'.repeat(100);
  const event={event:'chat',payload:{runId:started.runId,sessionKey:started.sessionKey,state:'final',message:{content:[{type:'text',text}]}}};f.completeBackend(text);f.service.handleEvent(event);await delay(250);
  const docs=f.client.sent.filter(x=>x.type==='backend.result');assert.equal(docs.length,1);assert.equal(docs[0].text,text);assert.equal(docs[0].callId,'call-1');assert.equal(docs[0].voiceSessionId,f.reservation.voiceSessionId);
- const speech=f.upstream.sent.filter(x=>x.item?.type==='force_message');assert.equal(speech.length,1);assert(speech[0].item.content[0].text.includes('屏幕'));assert(speech[0].item.content[0].text.includes('原始事实'));assert(speech[0].item.content[0].text.length<200);
+ const speech=f.upstream.sent.filter(x=>x.item?.type==='force_message');assert.equal(speech.length,1);assert(!speech[0].item.content[0].text.includes('屏幕'),'no fixed screen notice is spoken');assert(speech[0].item.content[0].text.includes('原始事实'));assert(speech[0].item.content[0].text.length<200);
+ assert(f.upstream.sent.some(x=>x.item?.role==='assistant'&&x.item.content?.[0]?.text?.includes('系统事实')),'where the full result is reaches the model as a fact');
  assert.equal(f.invocations.filter(x=>x.question?.includes('完整目标')).length,1);await f.service.dispose();
 });
 
@@ -664,15 +670,16 @@ test('a fatal speaker channel error promptly closes the browser transport withou
 });
 test('speaker farewell requires actual audio, completed response and matching playback drain',async t=>{
  let native;const routing={reserve:()=>({policy:'streaming'}),has:()=>true,bind:async(_id,value)=>{native=value;},close(){},audio(){}};
- const f=await fixture(undefined,'seeduplex',{speakerRouting:routing});t.after(()=>f.service.dispose());
- native.end({turnId:'sp1'});const id='speaker-end-sp1';assert(f.client.sent.some(e=>e.type==='end.accepted'&&e.callId===id));assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('拜拜')));
+ const f=await fixture(undefined,'seeduplex',{speakerRouting:routing,factsWriter:farewellWriter});t.after(()=>f.service.dispose());
+ native.end({turnId:'sp1'});const id='speaker-end-sp1';assert(f.client.sent.some(e=>e.type==='end.accepted'&&e.callId===id));
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='写：来电者说要结束这通电话，拜拜')),'the goodbye written from why, said by the dialogue');
  const drained=()=>f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.drained',callId:id})),false);
  drained();assert.equal(f.client.readyState,1);f.event({type:'response.output_audio.delta',delta:Buffer.alloc(960).toString('base64')});drained();assert.equal(f.client.readyState,1);
  f.event({type:'response.done',response:{id:'bye',status:'completed'}});assert(f.client.sent.some(e=>e.type==='end.after-playback'));drained();await delay(5);assert.equal(f.client.readyState,3);assert(f.audit.some(e=>e.type==='speaker.end-played'));
 });
 test('new speech revokes a speaker farewell so stale playback acknowledgements cannot close the call',async t=>{
  let native;const routing={reserve:()=>({policy:'streaming'}),has:()=>true,bind:async(_id,value)=>{native=value;},close(){},audio(){}};
- const f=await fixture(undefined,'seeduplex',{speakerRouting:routing});t.after(()=>f.service.dispose());native.end({turnId:'sp1'});native.cancelEnd();f.event({type:'response.output_audio.delta',delta:Buffer.alloc(960).toString('base64')});f.event({type:'response.done',response:{id:'bye',status:'completed'}});f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.drained',callId:'speaker-end-sp1'})),false);await delay(5);assert.equal(f.client.readyState,1);assert(f.client.sent.some(e=>e.type==='end.cancelled'));
+ const f=await fixture(undefined,'seeduplex',{speakerRouting:routing,factsWriter:farewellWriter});t.after(()=>f.service.dispose());native.end({turnId:'sp1'});native.cancelEnd();f.event({type:'response.output_audio.delta',delta:Buffer.alloc(960).toString('base64')});f.event({type:'response.done',response:{id:'bye',status:'completed'}});f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.drained',callId:'speaker-end-sp1'})),false);await delay(5);assert.equal(f.client.readyState,1);assert(f.client.sent.some(e=>e.type==='end.cancelled'));
 });
 
 test('host-owned speaker ending removes native end_call advertising while other direct modes retain it',async t=>{
@@ -898,6 +905,8 @@ test('streaming pickup asks the Speaker host to open a greeting gate before nati
 });
 
 const FAST_NARRATION={firstMs:0,settleMs:20,stageGapMs:60,factGapMs:0,idleMs:300,idleMax:2,quietAfterUserMs:0,startMs:30,correctionDelayMs:10};
+// A goodbye is written from why the call ends (host-speech.mjs 'farewell'): this writer words it from the facts alone.
+const farewellWriter=async request=>request.purpose==='farewell'?`写：${request.facts.why}，拜拜`:'';
 const until=async(predicate,ms=3000)=>{for(const end=Date.now()+ms;Date.now()<end;await delay(5))if(predicate())return true;return false;};
 // What V says about a running task is written from its facts (host-speech.mjs 'progress'): this writer stands in for the
 // board's fast model, wording each line from the facts alone, so a line heard shows which facts reached it.
@@ -1096,8 +1105,8 @@ const nativeFarewellAudio=(f,id='native-farewell')=>{
  f.event({type:'response.output_audio.delta',response_id:id,delta:Buffer.from(new Float32Array(240).fill(.2).buffer).toString('base64')});
  f.event({type:'response.output_audio.done',response_id:id});
 };
-const fallbackCommits=f=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&e.text==='好，拜拜，下次聊。');
-const farewellTiming={nativeFarewellDelayMs:40,nativeFarewellTimeoutMs:150};
+const fallbackCommits=f=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&e.text==='写：来电者说要结束这通电话，V 还没有道别，拜拜');
+const farewellTiming={nativeFarewellDelayMs:40,nativeFarewellTimeoutMs:150,factsWriter:farewellWriter};
 test('native end after repeated tools recovers missing farewell, rejects an old tail and waits for its actual playback',async t=>{
  const f=await fixture(undefined,'seeduplex',farewellTiming);t.after(()=>f.service.dispose());
  for(let i=0;i<6;i++){
@@ -1133,10 +1142,18 @@ test('native ending yields to speech in progress and cancels when the new questi
  assert.equal(fallbackCommits(f).length,0);assert.equal(f.client.readyState,1);
 });
 test('an accepted native hangup cannot wait forever if even explicit farewell TTS returns no audio',async t=>{
- const f=await fixture(undefined,'seeduplex',{nativeFarewellDelayMs:10,nativeFarewellTimeoutMs:30});t.after(()=>f.service.dispose());
+ const f=await fixture(undefined,'seeduplex',{nativeFarewellDelayMs:10,nativeFarewellTimeoutMs:30,factsWriter:farewellWriter});t.after(()=>f.service.dispose());
  await nativeEnd(f);assert(await until(()=>f.client.readyState===3));assert.equal(fallbackCommits(f).length,1);
  assert(f.audit.some(e=>e.type==='call.ending'&&e.stage==='farewell-unavailable'));
  assert(!f.client.sent.some(e=>e.type==='end.after-playback'),'never claim unplayed farewell audio was played');
+});
+test('a native hangup with no goodbye of the model\'s own and none written (no writer, or it fails) ends at once, silently',async t=>{
+ for(const factsWriter of [null,async()=>{throw Error('writer down');}]){
+  const f=await fixture(undefined,'seeduplex',{nativeFarewellDelayMs:10,nativeFarewellTimeoutMs:5000,factsWriter});t.after(()=>f.service.dispose());
+  await nativeEnd(f);assert(await until(()=>f.client.readyState===3,4000),'not left waiting for a goodbye nobody will say');
+  assert.deepEqual(f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text).filter(x=>x.includes('拜拜')),[],'no fixed goodbye');
+  assert(f.audit.some(e=>e.type==='call.ending'&&e.stage==='farewell-unavailable'));
+ }
 });
 
 test('fallback hangup leaves an already admitted backend task running',async t=>{
@@ -1898,7 +1915,8 @@ const hostEnded=(f,reason)=>f.client.sent.find(e=>e.type==='end.accepted'&&e.cal
 test('a silent call gets a host farewell and closes after its playback drains, on any client',async t=>{
  const f=await fixture(undefined,'seeduplex',idleTiming);t.after(()=>f.service.dispose());
  assert(await until(()=>hostEnded(f,'silence')));const id=hostEnded(f,'silence').callId;
- assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('先挂了')));
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='写：有一阵子没人说话了，拜拜')),'the goodbye is written from why');
+ assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('先挂了')),'no fixed goodbye');
  assert(f.audit.some(e=>e.type==='call.ending'&&e.stage==='host-silence'));assert.equal(f.client.readyState,1);
  nativeFarewellAudio(f);assert(f.client.sent.some(e=>e.type==='end.after-playback'&&e.callId===id));
  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.drained',callId:id})),false);
@@ -2084,7 +2102,7 @@ test('call 9427aac1: with the board, a finished background task is told as one l
   assert.equal(f.client.sent.filter(x=>x.type==='backend.result').length,1,'the report is still on screen');
   const speech=f.upstream.sent.filter(x=>x.item?.type==='force_message');assert.equal(speech.length,1);
   if(works){assert.equal(speech[0].item.content[0].text,'大奇山在闭园，这次不去。第一天住芦茨村。');assert(f.audit.some(e=>e.type==='backend.result-lesson'));}
-  else assert(speech[0].item.content[0].text.includes('屏幕'));
+  else {assert(!speech[0].item.content[0].text.includes('屏幕'),'no fixed screen notice is spoken');assert(speech[0].item.content[0].text.includes('芦茨村'));}
   await f.service.dispose();
  }
 });
@@ -4606,8 +4624,8 @@ test('judged task claims (gpt-live-11): a creation that fails after it was follo
   await corrected(gptWire,f,NOT_MADE,'没有拿到做好的结果');
 });
 // A judged promise of a picture with no creation tool: a model that takes a typed turn is nudged with one; one that does
-// not (SeedRealtime, SeedDuplex) is no longer given a fixed line to say (no fixed lines: Tianyi), and it cannot be given facts
-// to say in its own words, so nothing is said and the recovery is audited told:false; GPT Live's bridge repairs its own
+// not (SeedRealtime, SeedDuplex) has the caller told the truth, that nothing was started, in a line the writer makes of the
+// facts (no fixed line: Tianyi), and nothing is started for it; GPT Live's bridge repairs its own
 // (`repairsOwnPromises`), so the session's verdict is audited and nothing is sent: no typed message, nothing routed as the
 // caller's words.
 for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a promised picture with no creation call is followed up once`,async t=>{
@@ -4627,8 +4645,12 @@ for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a promised pictu
   }
   else if(w.typedTurns)assert(await until(()=>w.heard(f).some(x=>x.includes('你刚才答应了图片或视频创作'))),'with a typed turn to the model');
   else{
-    assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.owner==='none'&&e.told===false),'audited as not told');
-    await delay(100);assert(!w.heard(f).some(x=>x.includes('还没开始做')),'no fixed line');
+    assert(await until(()=>w.heard(f).includes(WRITTEN)),'Doubao: the line written from the facts');
+    const asked=f.writes.find(r=>r.purpose==='not-started');
+    assert.equal(asked.facts.request,'给我画一张Q版的。');assert.equal(asked.facts.started,false);assert.equal(asked.facts.vSaid,'好，我这就给你画一张Q版的。');
+    assert(await until(()=>f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.owner==='service'&&e.told===true)),'audited as told');
+    assert(!w.heard(f).some(x=>x.includes('还没开始做')),'no fixed line');
+    assert(!f.audit.some(e=>e.type==='tool.call'),'nothing is started for it');
   }
   await delay(30);assert.equal(f.audit.filter(e=>e.type==='media.unfulfilled-promise-recovery').length,1,'once');
 });
@@ -4891,4 +4913,80 @@ for(const w of JUDGED_WIRES)test(`a lookup that failed (${w.model}): told from i
   assert(await until(()=>factsHeard(w,f,'明天上海天气')),'told from the facts');
   if(!w.typedTurns)assert(f.writes.some(r=>r.purpose==='failed'&&r.facts.about==='明天上海天气'&&r.facts.tool==='web_search'));
   assert(!w.heard(f).some(x=>/这个刚才没查成，要不要我换个办法再试试|结果查到了，要我现在说说吗/u.test(x)),'no fixed line');
+});
+
+// The rest, from facts, on every model's own wire: goodbyes, a long result's whereabouts, a lesson that could not be
+// prepared, a finished creation with no words of the model's own. A model given facts words the line itself; Doubao says
+// the writer's line; nothing written, nothing said (a goodbye: the call ends without one).
+for(const w of JUDGED_WIRES)test(`a silent call's goodbye (${w.model}): worded from why it ends; a writer that fails ends it silently`,async t=>{
+  const timing={idleHangup:{idleMs:150,maxCallMs:0},nativeFarewellDelayMs:40,nativeFarewellTimeoutMs:150};
+  const f=await openJudged(t,w,undefined,timing);
+  assert(await until(()=>f.client.sent.some(e=>e.type==='end.accepted'&&e.callId.startsWith('host-silence-'))),'the host ends it');
+  assert(await until(()=>factsHeard(w,f,'有一阵子没人说话了')),'the goodbye from why');
+  if(!w.typedTurns)assert.equal(f.writes.find(r=>r.purpose==='farewell').facts.why,'有一阵子没人说话了');
+  assert(!w.heard(f).some(x=>/好像没人在说话了，我先挂了|好，拜拜，下次聊/u.test(x)),'no fixed goodbye');
+  if(w.typedTurns)return;
+  const down=await openJudged(t,w,undefined,{...timing,factsWriter:async()=>{throw Error('writer down');}});
+  assert(await until(()=>down.client.readyState===3),'ended silently');assert.deepEqual(w.heard(down).filter(x=>x.includes('拜拜')),[]);
+});
+for(const w of JUDGED_WIRES)test(`a long result (${w.model}): its summary is said alone; where the rest is, is a fact the model has`,async t=>{
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{narration:{...FAST_NARRATION,firstMs:60000}});
+  await delegatedOn(w,f,'对比三所学校');
+  const summary='三所里第二所最合适，学费也最低。',body='## 对比\n'+'学费、距离与课程的核对结果。'.repeat(40);
+  f.completeBackend(`【语音摘要】\n${summary}\n【完整方案】\n${body}`);
+  assert(await until(()=>w.heard(f).some(x=>x.includes(summary))),'the summary is told');
+  const all=JSON.stringify(f.upstream.sent);
+  assert(!/详细的我放屏幕上了|完整结果已准备好，屏幕正在同步/u.test(all),'no fixed notice anywhere');
+  if(w.typedTurns)assert(w.heard(f).some(x=>x.includes(summary)&&x.includes('系统事实')&&x.includes('屏幕')),'the model is told where the rest is');
+  else{assert(w.heard(f).includes(summary),'Doubao says the summary word for word, nothing added');
+    assert(f.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e.items??'').includes('屏幕')),'the fact is in its history');}
+});
+test('a long result on a speaker: the summary alone, and the model knows it may offer a document (a fact, not a line)',async t=>{
+  const f=await fixture(undefined,'seeduplex',{surface:'speaker'});t.after(()=>f.service.dispose());
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'report',name:'delegate_to_v',arguments:JSON.stringify({question:'生成报告'})}]});
+  assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+  const summary='两个方案都可行，优先选择已经验证的方案。';
+  f.completeBackend(`【语音摘要】\n${summary}\n【完整方案】\n## 报告\n${'已核对的事实。'.repeat(60)}`);
+  assert(await until(()=>heard(f).includes(summary)));
+  assert(!heard(f).some(x=>x.includes('完整内容比较长，需要的话我可以整理成文档发到飞书')),'no fixed offer');
+  assert(f.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e.items??'').includes('整理成文档发到飞书')),'the model knows it may offer one');
+});
+for(const w of JUDGED_WIRES.filter(w=>w.lessons))test(`a lesson that could not be prepared (${w.model}): the model answers itself, or Doubao says so from the facts`,async t=>{
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{lesson:{available:true,prepare:async()=>null}});
+  w.tool(f,'q1','给我讲讲翠玉白菜','explain_on_board',{topic:'翠玉白菜'});
+  assert(await until(()=>f.audit.some(e=>e.type==='lesson.unavailable')));
+  if(w.typedTurns)assert(await until(()=>w.heard(f).some(x=>/自己直接回答/u.test(x)&&x.includes('翠玉白菜'))),'asked to answer itself');
+  else{assert(await until(()=>w.heard(f).includes(WRITTEN)),'Doubao: the line written from the facts');
+    assert.equal(f.writes.find(r=>r.purpose==='lesson-failed').facts.question,'给我讲讲翠玉白菜');}
+  assert(!w.heard(f).some(x=>x.includes('画面这次没准备好，我直接跟你说吧')),'no fixed line');
+});
+test('a backend-written lesson that came back empty is told the same way, never with a fixed line',async t=>{
+  const writes=[];
+  const lesson={available:true,source:'backend',brief:({topic})=>`写一段讲解：${topic}`,accept:()=>null};
+  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,factsWriter:async r=>{writes.push(r);return r.purpose==='lesson-failed'?'写：画面这次没出来，要我直接口头说吗？':'';}});t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲翠玉白菜'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'翠玉白菜'})}]});
+  assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));f.completeBackend('');
+  assert(await until(()=>f.audit.some(e=>e.type==='lesson.unavailable')));
+  assert(await until(()=>heard(f).includes('写：画面这次没出来，要我直接口头说吗？')));
+  assert.equal(writes.find(r=>r.purpose==='lesson-failed').facts.question,'讲讲翠玉白菜');
+  assert(!heard(f).some(x=>x.includes('画面这次没准备好')));
+});
+for(const w of JUDGED_WIRES)test(`a finished creation with no words of the model's own (${w.model}): told from what became of it, never a fixed line`,async t=>{
+  let finish;const work=new Promise(resolve=>{finish=resolve;});
+  const f=await openJudged(t,w,async()=>{throw Error('must not use Gateway');},{mediaCli:{forCall:async()=>({execute:()=>work})}});
+  t.after(()=>finish({}));
+  w.tool(f,'q1','让小猫动起来','exec',{command:"makaron video create --video-model fal-h3-max --script 'animate'"});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='exec')),'started');
+  w.done(f,'q1');
+  finish({isError:false,media:{kind:'video',url:'https://cdn.test/told.mp4'},content:[{type:'text',text:'done'}],details:{status:'completed'}});
+  // (GPT Live 1.1's delegation follows its execution itself, with a poll of its own: the result reaches the model as that
+  // poll's result, and it words it. Nothing is said for it by the service.)
+  if(w===gptWire){assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='process'),8000));
+    assert(await until(()=>w.heard(f).some(x=>x.startsWith('exec：'))),'the result is the model\'s to tell');
+    assert(!f.audit.some(e=>e.type==='execution.finished-told'));assert(!w.heard(f).some(x=>/刚才那个弄好了|视频做好了，你看看/u.test(x)));return;}
+  assert(await until(()=>f.audit.some(e=>e.type==='execution.finished-told'||e.type==='lookup.result-prompt'),8000),'what became of it is told');
+  assert(await until(()=>factsHeard(w,f,'completed')||w.heard(f).includes(WRITTEN),3000),'from the facts');
+  if(!w.typedTurns){const asked=f.writes.find(r=>['finished','result'].includes(r.purpose));assert(asked,'facts reach the writer');}
+  assert(!w.heard(f).some(x=>/刚才那个弄好了|刚才那个没弄成|视频做好了，你看看/u.test(x)),'no fixed line');
 });

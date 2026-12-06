@@ -807,7 +807,9 @@ export class SeeduplexRealtimeVoiceBridge {
     // actual backend answer. This is context, not a new human utterance.
     this.#send({type:"conversation.item.create",event_id:`event_${randomUUID()}`,items:[
       {role:"user",content:[{type:"input_text",text:question}]},
-      {role:"assistant",content:[{type:"input_text",text}]},
+      // (`facts`: what the model should know with it, such as where the rest of a long result is; this dialogue says the
+      // line word for word, so a fact goes to its history only, never into what it says.)
+      {role:"assistant",content:[{type:"input_text",text:options.facts ? `${text}\n（${options.facts}）` : text}]},
     ]});
     const spoken = options.spokenText ?? text;
     // A host-provided speaker captions the line when its audio starts.

@@ -5,9 +5,9 @@ export const LOCAL_EXECUTION_POLICY='exec 返回 running/sessionId 后必须用 
 // Doubao has no event that starts a model turn (response.create, a user item, a
 // late tool result and input commit are all silent once the caller has spoken).
 // So the model writes its own words up front and they are used only if needed.
-const EXECUTION_FINISHED_FALLBACK={done:'刚才那个弄好了。',failed:'刚才那个没弄成。'};
+// Without them: '' — the session tells the facts instead (a model words them, or nothing is said; no fixed line).
 const ownLine=value=>{const line=typeof value==='string'?value.trim():'';return line&&line.length<=120&&!/https?:|voice-exec-|[\r\n]/u.test(line)?line:'';};
-export const executionFinishedLine=(result,{completionLine,failureLine}={})=>result?.isError?result.accountIssue?.message||ownLine(failureLine)||EXECUTION_FINISHED_FALLBACK.failed:ownLine(completionLine)||EXECUTION_FINISHED_FALLBACK.done;
+export const executionFinishedLine=(result,{completionLine,failureLine}={})=>result?.isError?result.accountIssue?.message||ownLine(failureLine):ownLine(completionLine);
 // What the conversation needs to act on the result later; never spoken.
 export function executionResultFacts(result) {
   const text=result?.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n')??result?.error??'';
