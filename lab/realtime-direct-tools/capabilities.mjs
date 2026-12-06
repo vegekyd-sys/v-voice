@@ -54,7 +54,10 @@
  */
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'}),
+  // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
+  // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts, redial)
+  // and seedrealtime-provider.mjs are no longer used.
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged'}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'}),
@@ -64,16 +67,14 @@ const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:fal
 export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
 
 /**
- * Trials: a model's traits as they would be, switched on by name on a Candidate (VOICE_TRAIT_TRIALS=name,…) for an
- * A/B against the table above. Production names none, so the table is what it runs.
- * seedrealtime-on-seeduplex: SeedRealtime through SeedDuplex's adapter, with SeedDuplex's traits: lessons, interruptions,
- *   echo and endings as SeedDuplex has them, none of SeedRealtime's own turn handling (providerTurnEvents, selfInterrupts,
- *   redial). What differs is the camera (directVision and what goes with it) and its own model behaviour (shortToolCalls).
+ * Trials: a model's traits as they would be, switched on by name (VOICE_TRAIT_TRIALS=name,…) for an A/B against the
+ * table above. Production names none, so the table is what it runs.
+ * seedrealtime-own-adapter: SeedRealtime as it ran until 12/06, on its own adapter (seedrealtime-provider.mjs) with its
+ *   own turn handling. Kept only as the way back (the trial seedrealtime-on-seeduplex became SeedRealtime's traits on
+ *   12/06); it goes with that adapter once SeedRealtime on SeedDuplex's adapter has run on production.
  */
 export const TRAIT_TRIALS=Object.freeze({
-  'seedrealtime-on-seeduplex':Object.freeze({model:'seedrealtime',traits:Object.freeze({...MODEL_TRAITS.seeduplex,transport:'seeduplex',
-    providerTurnEvents:false,selfInterrupts:false,redial:undefined,
-    directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true})}),
+  'seedrealtime-own-adapter':Object.freeze({model:'seedrealtime',traits:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,transport:undefined,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'})}),
 });
 /** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */
 export function traitsWithTrials(names=[]){

@@ -6,9 +6,10 @@ import {createRequire} from 'node:module';
 import {iphoneBrowserEcho} from './phone-echo.mjs';
 
 test('mobile Safari Seed microphone attenuates delayed playback and preserves overlapping speech', async t => {
-  assert(iphoneBrowserEcho('seedrealtime', {userAgent:'iPhone'}));
+  assert(iphoneBrowserEcho('gemini-4-live', {userAgent:'iPhone'}));
+  assert(!iphoneBrowserEcho('seedrealtime', {userAgent:'iPhone'}));
   assert(!iphoneBrowserEcho('seeduplex', {userAgent:'iPhone'}));
-  assert(!iphoneBrowserEcho('seedrealtime', {userAgent:'Macintosh', platform:'MacIntel', maxTouchPoints:0}));
+  assert(!iphoneBrowserEcho('gemini-4-live', {userAgent:'Macintosh', platform:'MacIntel', maxTouchPoints:0}));
   const vendor = new URL('./assets/tv-aec/', import.meta.url);
   const scope = {module:{exports:{}}, require:createRequire(import.meta.url), exports:{}, process, Buffer,
     console, setTimeout, clearTimeout, TextDecoder, TextEncoder, __dirname:vendor.pathname};

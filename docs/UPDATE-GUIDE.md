@@ -244,6 +244,7 @@ GitHub 本文是完整流程的维护入口，`AGENTS.md` 和 README 指向它�
 
 目标是：一个新模型 = 一个连接适配 + 一条能力声明，四端自动用上，通常不用发 App。
 
+0. **先找同一家协议已有的适配，能复用就复用，不要重写一个**。同一厂商的新模型（例如同一套事件协议的新版本，或旧模型加上画面）用已有适配加一个 profile：地址、模型 id、音色这些差别放在 profile 里，行为差别写进 `MODEL_TRAITS`。新写的适配要把打断、回声、讲解、断线重连都重做一遍，而且通常做得比已有的差。教训：11 月底 SeedRealtime 单独写了 `seedrealtime-provider.mjs`，前后修了两天讲解还是不稳；12/06 改用 SeedDuplex 的适配（`seeduplex-realtime-provider.mjs` 的 `SEED_REALTIME_PROFILE`）加画面帧，验收一次通过。只有协议真的不同（例如 GPT Live 的 WebRTC、Gemini、Grok）才写新适配。动手之前先用协议探针（`scripts/candidate/seed-protocol-probe.mjs` 这一类）对照两边的事件，把结论写进 PR。
 1. **连接适配**：放在 `lab/realtime-direct-tools/`，负责连接、音频格式和事件，输出共用的事件：文字、来电者实时字幕（`input.caption`）、音频、`audio.clear`、工具调用、`reply.sync`。
 2. **能力声明**：在 `capabilities.mjs` 的 `MODEL_TRAITS` 加一条。差别都写在这里，不写 `model==='…'`。常用字段：
    - `tools`（自己调工具还是交给后台）、`explains`（讲稿还是自己讲）、`hostToolSpeech`、`typedTurns`、`typedInput`、`compactResults`；

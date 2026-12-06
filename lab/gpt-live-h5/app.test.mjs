@@ -1448,9 +1448,9 @@ test("a picture being made keeps the way to the media CDN warm; other tools do n
 });
 
 test('a link that died without a close is dialled again once the phone is back online, and a redial that fails before it connects is tried again',async t=>{
- // Invented flow: airplane mode for a few seconds in the middle of a SeedRealtime call on the phone.
+ // Invented flow: airplane mode for a few seconds in the middle of a Gemini 4 Live call (a model that redials after a lost link) on the phone.
  const relays=[],dials=[];let failNext=false;
- const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider:'seedrealtime'};}return result;},
+ const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider:'gemini-4-live'};}return result;},
   relayFactory:values=>{const failing=failNext;failNext=false;relays.push(values);return {start:async()=>{if(failing)throw Object.assign(Error('实时语音连接已关闭'));},dispose(){}};}});
  const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
  const fire=delay=>{for(const [id,v] of [...f.timeouts])if(v.delay===delay){f.timeouts.delete(id);v.callback();}};
@@ -1472,7 +1472,7 @@ test('a link that died without a close is dialled again once the phone is back o
 
 test('a redial waiting for the network ends when the caller dials or hangs up; its window is half a minute',async t=>{
  const relays=[],dials=[];
- const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider:'seedrealtime'};}return result;},
+ const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider:'gemini-4-live'};}return result;},
   relayFactory:values=>{relays.push(values);return {start:async()=>{},dispose(){}};}});
  const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
  await f.context.startCall();await settle();
