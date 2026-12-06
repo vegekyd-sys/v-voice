@@ -576,6 +576,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     try {
       if(stopping)return json(res,503,{error:"服务正在收尾，请稍后重新拨号"});
       const host = req.headers.host ?? "";
+      // The backend V outside a call uses the owner's iPhone here (lib/iphone/backend-entry.mjs): loopback and a private token only.
+      if(iphoneRelay?.backend?.handles(new URL(req.url,'http://device.invalid').pathname))return iphoneRelay.backend.handle(req,res);
       if(req.method==='POST'&&new URL(req.url,'http://device.invalid').pathname===`${basePath}/internal/device-request`){
         if(req.headers.origin||(hosted?host!==origin.host:!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)))return json(res,403,{error:'Local backend only'});
         let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>16000)return json(res,413,{error:'Too large'});}
