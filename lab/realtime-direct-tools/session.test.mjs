@@ -3828,3 +3828,25 @@ test('talk:human swaps only the duplex rhythm paragraph, only for the model its 
     assert.equal(strip(other),strip(plain),model+': the other model\'s trial leaves it as it is');
   }
 });
+
+test('talk:human on a model without the duplex policy is one paragraph of its own, shaped by its traits',async t=>{
+  const {humanTalkPolicy,nativeDuplexPolicy}=await import('./native-duplex-policy.mjs');
+  const strip=text=>text.replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/gu,'<time>').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu,'<id>');
+  // Production: no model names a talk style, so no instructions change.
+  for(const model of ['seeduplex','seedrealtime','gemini-4-live','gpt-live-11','grok'])assert.equal(humanTalkPolicy(currentTraits(model)),'',model);
+  // Each trial reaches its own model; the text follows the model's traits, never its name.
+  const gemini=humanTalkPolicy(traitsWithTrials(['gemini-4-live-human-talk'])('gemini-4-live'));
+  const gpt=humanTalkPolicy(traitsWithTrials(['gpt-live-11-human-talk'])('gpt-live-11'));
+  const gptScripted=humanTalkPolicy({...traitsWithTrials(['gpt-live-11-human-talk'])('gpt-live-11'),explains:'lesson'});
+  assert.match(gemini,/立即调用工具/u);assert.match(gemini,/念讲稿时照稿/u);
+  assert.match(gpt,/立即委派/u);assert.doesNotMatch(gpt,/调用工具，不因为/u);assert.doesNotMatch(gpt,/念讲稿时照稿/u);assert.match(gptScripted,/念讲稿时照稿/u);
+  assert.equal(humanTalkPolicy(traitsWithTrials(['seedrealtime-human-talk'])('gemini-4-live')),'','another model\'s trial');
+  // The same paragraphs the duplex models get, so one wording reaches every model.
+  const duplexRhythm=nativeDuplexPolicy({talk:'human'}).split('\n多人姓名：')[0];
+  assert.equal(humanTalkPolicy({talk:'human',tools:'function',explains:'speech'}),duplexRhythm);
+  // In a call: the paragraph is added once and nothing else in the instructions changes.
+  const instructionsOf=async traitsFor=>{const f=await fixture(undefined,'grok',{traitsFor});t.after(()=>f.service.dispose());return f.upstream.sent.find(e=>e.type==='session.update').session.instructions;};
+  const plain=await instructionsOf(currentTraits),on=await instructionsOf(model=>({...currentTraits(model),talk:'human'}));
+  const paragraph=humanTalkPolicy({...currentTraits('grok'),talk:'human'});
+  assert.equal(on.split(paragraph).length,2);assert.equal(strip(on.replace(paragraph,'')),strip(plain));
+});
