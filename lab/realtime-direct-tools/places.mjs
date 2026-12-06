@@ -95,10 +95,10 @@ export function createPlaceSearch({braveKey = '', fetchImpl = fetch, now = Date.
       let places = distinctPlaces(found).filter(place => !anchor || place.key !== anchor.key);
       if (center) {
         places = places.map(place => ({...place, metres: distanceM(center, place)}));
-        // Far-off namesakes (a chain's branch in another city) are not "near": within 15 km of the centre, or
-        // the nearest few when nothing is that close.
-        const close = places.filter(place => place.metres <= 15000);
-        places = close.length >= 3 ? close : [...places].sort((a, b) => a.metres - b.metres).slice(0, limit);
+        // "Near" is the closest ring that still has a few places in it (2, 5, then 15 km), the lookup's order kept
+        // inside it; a far-off namesake (a chain's branch across town) is not near. Nothing that close: the nearest.
+        const ring = [2000, 5000, 15000].find(radius => places.filter(place => place.metres <= radius).length >= 3);
+        places = ring ? places.filter(place => place.metres <= ring) : [...places].sort((a, b) => a.metres - b.metres).slice(0, limit);
       }
       return {places: places.slice(0, limit), center, from: here ? 'here' : anchor ? 'named' : 'none', ...(anchor ? {anchor: anchor.name} : {})};
     },

@@ -5,7 +5,7 @@
 import {PLACES_TOOL, placesDigest} from './places.mjs';
 
 export {PLACES_TOOL};
-export const PLACES_ROUTING = '推荐地方（吃饭、住宿、咖啡、去哪玩）用 recommend_places：它会查真实的店、在屏幕上放地图和卡片、写好讲稿，你照着念，不要自己先推荐，不要编店名，也不要为此调用 explain_on_board、web_search 或 delegate_to_v。用户对刚推荐的几家接着提要求（第几个、近一点、便宜点、换一类、再来几家）时，带着新要求再调用一次。只是问卡片上某一家的营业时间、电话、多远，而工具结果里有，就直接回答。用户要你去订位、订房、排号，或者查某一家的详细评价时，用 delegate_to_v，把那一家的名字和地址写进去。';
+export const PLACES_ROUTING = '推荐地方（吃饭、住宿、咖啡、去哪玩）用 recommend_places：它会查真实的店、在屏幕上放地图和卡片、写好讲稿，你照着念，不要自己先推荐，不要编店名，也不要为此调用 explain_on_board、web_search 或 delegate_to_v。用户问屏幕上的某一家（第几个怎么样、几点关门、多远、电话），用工具结果里那几家的事实直接回答，不要为此再调用。用户要换一批（近一点、便宜点、换一类、再来几家）时，带着新要求再调用一次，near 沿用上一次的，除非用户说了新的地方。用户要你去订位、订房、排号，或者查某一家的详细评价时，用 delegate_to_v，把那一家的名字和地址写进去。';
 // "here": the caller's own position. The voice model writes it as told (PLACES_TOOL); anything else names a place.
 const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
 
