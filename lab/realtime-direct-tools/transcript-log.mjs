@@ -4,6 +4,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
+import {TOOL_ERROR_KINDS} from './tool-errors.mjs';
 
 /** Text and whitelisted connection diagnostics. No PCM, protocol or credentials. */
 export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},maxPending=256}={}) {
@@ -141,9 +142,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.type==='tool.delivered')safe.status=event.result?.error||event.result?.isError?'error':event.result?.cancelled?'cancelled':'ok';
       // The live tool's refusals are service-written reasons, kept so a failed start or direction can be explained.
       if(event.type==='tool.delivered'&&['improv_live','send_task_updates'].includes(event.name)&&typeof event.result?.error==='string')safe.error=event.result.error.slice(0,120);
+      // Where a failed call failed: a category the service names (session.mjs TOOL_ERROR_KINDS), never a message.
+      if(event.type==='tool.delivered'&&safe.status==='error'&&TOOL_ERROR_KINDS.includes(event.errorKind))safe.errorKind=event.errorKind;
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // Each creation's permission check (media-authorization.mjs): what the Gateway's answer was and how long it took.
+    if(event.type==='media.authorization'&&['granted','provisional','unanswered','revoked','refused'].includes(event.outcome)&&Number.isFinite(event.ms))
+      return enqueue({...owner,type:event.type,outcome:event.outcome,ms:Math.max(0,Math.round(event.ms)),...(Number.isFinite(event.ageMs)?{ageMs:Math.max(0,Math.round(event.ageMs))}:{})});
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.

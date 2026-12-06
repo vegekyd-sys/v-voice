@@ -309,3 +309,17 @@ test('a camera picture lent to a tool is logged by use and age only, never the p
   await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
   assert.deepEqual(rows.slice(1).map(row=>[row.type,row.use,row.ageMs,row.still]),[['call.live-frame','create',812,false]]);
 });
+
+// 12/06: two failed group photos were logged as `status:'error'` and nothing else; why had to be guessed.
+test('a failed tool call keeps where it failed (a fixed category), never its message; permission checks keep outcome and time',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'tool.delivered',voiceSessionId:'v1',callId:'a',name:'exec',result:{error:'SECRET'},errorKind:'authorization-unanswered'}));
+ assert(f.log.audit({type:'tool.delivered',voiceSessionId:'v1',callId:'b',name:'exec',result:{error:'SECRET'},errorKind:'SECRET'}));
+ assert(f.log.audit({type:'tool.delivered',voiceSessionId:'v1',callId:'c',name:'exec',result:{ok:true},errorKind:'tool-error'}));
+ assert(f.log.audit({type:'media.authorization',voiceSessionId:'v1',outcome:'provisional',ms:3001.4,ageMs:126000,catalog:'SECRET'}));
+ assert.equal(f.log.audit({type:'media.authorization',voiceSessionId:'v1',outcome:'SECRET',ms:1}),false);
+ await f.log.close();const rows=await f.rows();
+ assert.deepEqual(rows.filter(r=>r.type==='tool.delivered').map(r=>[r.callId,r.status,r.errorKind]),[['a','error','authorization-unanswered'],['b','error',undefined],['c','ok',undefined]]);
+ const check=rows.find(r=>r.type==='media.authorization');assert.deepEqual([check.outcome,check.ms,check.ageMs],['provisional',3001,126000]);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});

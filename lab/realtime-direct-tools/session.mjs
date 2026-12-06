@@ -2,7 +2,9 @@ import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {createUplinkLag} from './uplink-lag.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
-import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
+import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest,creationNotMade,NOT_MADE_BY_KIND} from './media-cli-policy.mjs';
+import {createMediaAuthorization,MEDIA_AUTHORIZATION} from './media-authorization.mjs';
+import {toolErrorKind} from './tool-errors.mjs';
 import {ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
@@ -69,6 +71,24 @@ export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用
 // A lookup the voice model's own tool cannot make (no permission, not set up) is not the end of the
 // request: the backend has its own access. Said with the refusal itself, where the model reads it.
 export const handoffHint=(name,message,tools=[])=>!tools.some(tool=>tool.name==='delegate_to_v')?'':name==='send_task_updates'?(/尚未要求|交付入口|工具参数/u.test(String(message??''))?SEND_ELSEWHERE_HINT:''):['feishu_calendar','lark_read','memory_search','read','web_fetch','openclaw_tool'].includes(name)&&/permission|denied|forbidden|unauthori[sz]ed|scope|权限|未授权|未配置|没有这个|not granted/iu.test(String(message??''))?'（这是你这里查不了，不是这件事办不成：用 delegate_to_v 把用户的原话交给后台去查，并告诉用户交给后台了。）':'';
+// A caller turn the provider has opened and not yet recognised (onInputSpeech). Its words come after it closes, in
+// the same event; whoever waits for them is told on the next turn of the event loop, once they are in.
+const CALLER_WORDS_WAIT_MS=3000;
+function callerTurnOpen(s,open){
+  s.inputOpen=open;
+  if(open||!s.inputWaiters?.size)return;
+  const waiting=[...s.inputWaiters];s.inputWaiters.clear();
+  setImmediate(()=>{for(const resolve of waiting)resolve();});
+}
+function callerWordsSettled(s,ms){
+  return new Promise(resolve=>{
+    const done=()=>{clearTimeout(timer);s.inputWaiters?.delete(done);resolve();};
+    const timer=setTimeout(done,ms);timer.unref?.();
+    (s.inputWaiters??=new Set()).add(done);
+  });
+}
+// A tool call ended because the call or the request went away (never a failure to report).
+const cancelledError=()=>Object.assign(Error('本次任务已取消'),{kind:'cancelled'});
 // send_task_updates only forwards this call's backend task to the call's own group. Sending what was
 // made in the call, or to another group, is a send the backend does. Call efecdf3d (11-25): "把这个视频
 // 发到我跟艾瑞特和你的那个群" went to send_task_updates, whose refusal read as "ask the user to confirm";
@@ -139,7 +159,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits,mediaAuthorization={}}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -806,11 +826,21 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.actorReader=allowedTools.has('exec')?actorReader:null;
     const mediaIdentity=mediaCli?.sessionAccounts ? s.mediaScope : !s.sessionBound&&!s.actorScoped;
     s.mediaCliAvailable=Boolean(mediaCli&&mediaIdentity&&!s.unidentified&&!s.speakerRouting&&allowedTools.has('exec')&&allowedTools.has('process'));
+    // The Gateway's answer decides every creation; a Gateway that does not answer is no longer waited out for 20 s
+    // (media-authorization.mjs, 12/06: two group photos failed during a 49 s Gateway stall).
+    s.mediaAuthorization=createMediaAuthorization({
+      read:()=>s.gateway.request('tools.catalog',{agentId:s.agentId,includePlugins:true},{timeoutMs:MEDIA_AUTHORIZATION.requestTimeoutMs}),
+      granted:latest=>['exec','process'].every(id=>(latest?.groups??[]).some(g=>(g.tools??[]).some(t=>t.id===id))),
+      confirmedAt:allowedTools.has('exec')&&allowedTools.has('process')?performance.now():null,
+      audit:event=>audit({type:'media.authorization',voiceSessionId:s.id,...event}),
+      ...mediaAuthorization,
+    });
     const authorizeMedia=async()=>{
-      const latest=await s.gateway.request('tools.catalog',{agentId:s.agentId,includePlugins:true},{timeoutMs:20000});
-      if(!['exec','process'].every(id=>(latest.groups??[]).some(g=>(g.tools??[]).some(t=>t.id===id))))throw Error('当前会话创作权限已撤回');
-      if(!current(s))throw Error('本次任务已取消');
+      await s.mediaAuthorization.authorize();
+      if(!current(s))throw cancelledError();
     };
+    // A creation runs until it ends or the Gateway withdraws the permission it started under.
+    const underAuthorization=signal=>AbortSignal.any([signal,s.mediaAuthorization.signal]);
     const mediaRunner=()=>s.mediaRunner??=Promise.resolve().then(()=>mediaCli.forCall({
       scope:s.mediaScope,authorize:authorizeMedia,
       register:async(chat,signal)=>{
@@ -825,7 +855,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const noticeClips=traitsOf(s).hostToolSpeech?loadToolStartClips():null,progressClips=traitsOf(s).hostToolSpeech&&[SEEDUPLEX_VOICE,SEED_REALTIME_VOICE].includes(s.voice)?toolProgressClips??loadToolProgressClips():[];
     s.audioDelivery=createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})});
     // SeedRealtime's audio reaches the phone at the pace it plays (paced-downlink.mjs); other models as before.
-    s.downlink=createPacedDownlink({paced:traitsOf(s).providerTurnEvents===true,live:()=>current(s),send:(audio,metadata={})=>{emit(s,{type:'audio',sequence:++s.audioSequence,...(s.outputEncoder?.encode(audio) ?? {audio:audio.toString('base64')}),sampleRate:24000,...metadata});onOutputAudio(s.id,audio);s.audioDelivery.packet(audio.length,metadata.responseId);s.playback.sent(metadata.responseId,audio.length,{scripted:metadata.source==='injected-speech'});audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});}});
+    s.downlink=createPacedDownlink({paced:traitsOf(s).providerTurnEvents===true,live:()=>current(s),send:(audio,metadata={})=>{s.playbackText.audible(metadata.responseId);emit(s,{type:'audio',sequence:++s.audioSequence,...(s.outputEncoder?.encode(audio) ?? {audio:audio.toString('base64')}),sampleRate:24000,...metadata});onOutputAudio(s.id,audio);s.audioDelivery.packet(audio.length,metadata.responseId);s.playback.sent(metadata.responseId,audio.length,{scripted:metadata.source==='injected-speech'});audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});}});
     const deliverAudio=(audio,metadata={})=>{if(!current(s))return;s.downlink.audio(audio,metadata);};
     // A slow native lookup gets a cached "still looking" line, delivered like the
     // start notice: never upstream TTS, which can cost the pending function its turn.
@@ -838,8 +868,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       deliverAudio(clip.pcm,{source:clip.source,sha256:clip.sha256});s.downlink.after(undefined,()=>emit(s,{type:'audio.done'}));return true;
     };
     const invoke=async(name,args,callId,signal)=>{
-      if(signal.aborted||!current(s))throw Error('本次任务已取消');
-      if(!allowedTools.has(name))throw Error('OpenClaw 未开放这个工具');
+      if(signal.aborted||!current(s))throw cancelledError();
+      if(!allowedTools.has(name))throw Object.assign(Error('OpenClaw 未开放这个工具'),{kind:'tool-not-allowed'});
       if(name==='process'&&s.localExecutions?.has(args.sessionId))return s.localExecutions.poll(args.sessionId,{...args,signal});
       const mediaCommand=name==='exec'&&/^\s*makaron(?:\s|$)/u.test(args.command??'');
       if(mediaCommand&&mediaCli?.sessionAccounts&&!s.mediaCliAvailable)throw Error('当前通话未开放前台创作，请使用已确认的会话入口');
@@ -848,7 +878,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(Object.keys(args).some(k=>!['command','timeoutSeconds','completionLine','failureLine'].includes(k)))throw Error('创作命令不接受环境、身份或执行配置覆盖');
         const requestToken=s.latestUserTurn??s;
         await authorizeMedia();
-        if(signal.aborted||!current(s))throw Error('本次任务已取消');
+        if(signal.aborted||!current(s))throw cancelledError();
         // (With the board's shelf the thing is on the caller's screen the moment it is made: V says so at once
         // unless the model is itself following the execution. Call of 11/21: said only after the caller spoke.)
         s.localExecutions??=createLocalExecutions(shelfFor(s)?{unfollowedSettleMs:400}:{});
@@ -860,7 +890,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(namesLiveFrame(args.command)){
           if(!s.frameUse?.create)throw Error('这通电话不能把镜头画面用来创作；本次没有提交、未扣费。');
           const lent=await lendLiveFrame(s,'create');
-          if(signal.aborted||!current(s))throw Error('本次任务已取消');
+          if(signal.aborted||!current(s))throw cancelledError();
           // The camera is off and a picture was made in this call: "make it a video" is of that picture, which
           // the model named `camera` because it was made from the camera (App call of 12/03 20:08: the video was
           // refused three times with "open the camera"). The picture on the screen stands in; no frame is used.
@@ -872,19 +902,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(!shelfFor(s)&&namesSelfImage(args.command)){
             let self=null;try{self=await assets?.share?.('standing:v');}catch{self=null;}
             if(!self?.url)throw Error('这次没能取到你自己的形象，本次没有提交、未扣费；可以只用镜头画面来做。');
-            if(signal.aborted||!current(s))throw Error('本次任务已取消');
+            if(signal.aborted||!current(s))throw cancelledError();
             args={...args,command:withSelfImageLink(args.command,self.url)};
           }
         }
         if(shelfFor(s)){
           await assets.lend(s.id,args.command);
         }
-        if(signal.aborted||!current(s))throw Error('本次任务已取消');
+        if(signal.aborted||!current(s))throw cancelledError();
         // What the caller named and V does not have is not made from words: it goes to the backend
         // (material-check.mjs; most requests name nothing and are not looked at).
         if(materialCheck&&shelfFor(s)&&!mediaStatusQuestion(requestToken.text)&&/^\s*makaron\s+(?:edit|video\s+create)\b/u.test(args.command)){
           const missing=await materialCheck.check({ask:requestToken.text??'',have:[...(assets.names?.(s.id)??[]),...(s.frameUse?.create&&frames.has(s.id)?['用户镜头的当前画面（'+LIVE_FRAME_ID+'）']:[])],readWebPage:s.webPageTurn===requestToken,signal});
-          if(signal.aborted||!current(s))throw Error('本次任务已取消');
+          if(signal.aborted||!current(s))throw cancelledError();
           if(missing){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'missing-material'});throw Error(`本地校验未提交、未扣费：用户说的「${missing}」不在你手上（屏幕素材和常驻素材里都没有）。不要凭文字硬画一个，也不要拿别的图顶替：用 delegate_to_v 把用户的原话完整交给后台，它能取到这样东西；并告诉用户这件事交给后台了，要多等一会儿。如果用户其实指的是屏幕上的某张图，对着名字重写命令。`);}
         }
         const shelved=shelfFor(s)&&!mediaStatusQuestion(requestToken.text)?assets.begin(s.id,{command:args.command,turn:requestToken}):{command:args.command};
@@ -903,7 +933,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 if(rewritten){command=rewritten;assets.scripted(s.id,shelved.id,{draft:parts.draft,script});}
               }
             }catch{/* The draft is what is submitted. */}
-            if(executionSignal.aborted||!current(s)&&!(s.lost&&shelved.id))throw Error('本次任务已取消');
+            if(executionSignal.aborted||!current(s)&&!(s.lost&&shelved.id))throw cancelledError();
           }
           const work=mediaRunner().then(runner=>runner.execute(command,executionSignal,{reuseExisting:mediaStatusQuestion(requestToken.text),requestToken}));
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
@@ -913,8 +943,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
-          if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
-          if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
+          if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw cancelledError();}
+          if(executionSignal.aborted||!current(s))throw cancelledError();
           if(output.media&&!output.isError){
             const {kind,url}=output.media;
             s.mediaDeliveries??=new Map();
@@ -928,14 +958,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             const presentation=await s.mediaDeliveries.get(url);
             audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'published',shown:presentation?.shown===true,ackMs:Date.now()-publishedAt});
             const fact=finishing?await finishing:null;
-            if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
+            if(executionSignal.aborted||!current(s))throw cancelledError();
             if(fact)return {...output,media:{...output.media,id:fact.id,...(fact.name?{name:fact.name}:{}),...(fact.from?{from:fact.from}:{}),...(fact.references?{references:fact.references}:{}),...(fact.see?{see:fact.see}:{})},presentation:{...presentation,shown:presentation.shown||assets.shown(s.id,fact.id)},
               instruction:'作品已经在用户屏幕的画面上（编号 '+fact.id+'）。用一两句话自然地告诉用户做好了'+(fact.see?'，并按 media.see 挑一两处图里真实画出来的东西说给用户听（谁在哪边、在做什么）':'')+'；不念编号和链接。'+(fact.references?'这次实际照着的参考图是：'+fact.references.map(name=>'「'+name+'」').join('、')+'；如果用户要的不是这些，换成对的那张重做。':'')+'不再保存、轮询或重复 show_content；追问进度不重新生成。之后用户说“这张”“让它动起来”，创作命令里写 --image '+(fact.kind==='video'&&fact.from?fact.from:fact.id)+'。'};
             return {...output,presentation,instruction:'媒体已经自动提交显示。根据 presentation 回执简短说明结果，不再保存、轮询或重复 show_content；追问进度不重新生成。'};
           }
           if(shelved.id)await assets.finish(s.id,shelved.id,output);
           return output;
-        },{signal,metadata:{stage,outlives:Boolean(shelved.id),lost:()=>Boolean(shelved.id&&s.lost),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine}});
+        },{signal:underAuthorization(signal),metadata:{stage,outlives:Boolean(shelved.id),lost:()=>Boolean(shelved.id&&s.lost),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine}});
       }
       if(name==='process'&&args.action!=='list'&&!s.processes.has(args.sessionId))throw Error('只能管理本次电话发起的执行会话');
       if(name==='exec')args={...args,yieldMs:1000,...(!s.actorScoped&&Object.keys(toolEnvironment).length?{env:{...args.env,...toolEnvironment}}:{})};
@@ -948,8 +978,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(name==='exec'&&details?.sessionId&&details.status==='running')s.processes.add(details.sessionId);
       if(name==='process'&&result.ok===true&&processExited(result.output)&&args.sessionId)s.processes.delete(args.sessionId);
       if((signal.aborted||!current(s))&&name==='exec'&&details?.sessionId)await killOwned(s,details.sessionId);
-      if(signal.aborted||!current(s))throw Error('本次任务已取消');
-      if(result.ok!==true)throw Error(`${result.error?.code??'tool_error'}: ${result.error?.message??'OpenClaw 没有完成这个工具调用'}`);
+      if(signal.aborted||!current(s))throw cancelledError();
+      if(result.ok!==true)throw Object.assign(Error(`${result.error?.code??'tool_error'}: ${result.error?.message??'OpenClaw 没有完成这个工具调用'}`),{kind:'tool-error'});
       const output=traitsOf(s).compactResults?compactSearchResult(name,result.output):result.output;
       if(isSearchTool(name))audit({type:'tool.search-metrics',voiceSessionId:s.id,callId,name,...searchMetrics(result.output,output,gatewayMs)});
       return output;
@@ -962,7 +992,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           const latest=await s.gateway.request('tools.catalog',{agentId:s.agentId,includePlugins:true},{timeoutMs:20000});
           if(!(latest.groups??[]).some(g=>(g.tools??[]).some(t=>t.id==='exec')))throw Error('当前会话未开放飞书只读查询');
         }
-        if(signal.aborted||!current(s))throw Error('本次任务已取消');
+        if(signal.aborted||!current(s))throw cancelledError();
         return fn(args,callId,signal);
       });
       const cleanup=work.then(()=>{},error=>{if(error.code==='VOICE_LARK_CLEANUP_FAILED')throw error;});
@@ -983,7 +1013,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(!current(s))throw Error('通话已结束');
         await authorizeMedia();
         const controller=new AbortController();makers.add(controller);
-        const work=mediaRunner().then(runner=>runner.execute(`makaron edit --image-model ${CALL_IMAGE_MODEL.id} --aspect ${/^\d{1,2}:\d{1,2}$/u.test(aspect)?aspect:'4:3'} '${String(prompt).replace(/[\0\r\n]/gu,' ').replaceAll("'","'\\''")}'`,controller.signal,{requestToken:{},separate:true}));
+        const work=mediaRunner().then(runner=>runner.execute(`makaron edit --image-model ${CALL_IMAGE_MODEL.id} --aspect ${/^\d{1,2}:\d{1,2}$/u.test(aspect)?aspect:'4:3'} '${String(prompt).replace(/[\0\r\n]/gu,' ').replaceAll("'","'\\''")}'`,underAuthorization(controller.signal),{requestToken:{},separate:true}));
         const cleanup=work.then(()=>{},()=>{});s.localCleanups.add(cleanup);
         cleanup.then(()=>{s.localCleanups.delete(cleanup);makers.delete(controller);});
         audit({type:'tool.media-cli',voiceSessionId:s.id,callId:'lesson-picture',phase:'start'});
@@ -1030,12 +1060,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
       // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
       const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
-      if(creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0)){
+      const used=()=>creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0);
+      // The model answers what it hears before the words are recognised: a caller turn the provider opened is still
+      // being recognised as the call comes, and its words arrive after it (12/06: 0.3 s and 0.3 s after, and the caller's
+      // addition was refused twice). Such a turn is waited for, briefly; a turn the model opens itself has no such start.
+      if(used()&&s.inputOpen){await callerWordsSettled(s,CALLER_WORDS_WAIT_MS);if(!current(s))return;}
+      if(used()){
         audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
-        try{s.bridge.submitToolResult(call.callId,{error:'来电者在上一次之后没有提出新的要求，本次没有提交、没有扣费。不要说已经在做或做好了；上一件作品的结果会照常告诉来电者。'});}catch{}
+        try{s.bridge.submitToolResult(call.callId,creationNotMade('requested'));}catch{}
         return;
       }
-      if(creates)s.creationTurn=s.callerTurns??0;
+      const priorCreationTurn=s.creationTurn,creationTurn=s.callerTurns??0;
+      if(creates)s.creationTurn=creationTurn;
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
       let callError=null;
@@ -1065,7 +1101,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
         }
         try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
-        catch(error){callError=error.message;
+        catch(error){callError=Object.assign(Error(error.message),{kind:s.visualTool?'invalid-arguments':'tool-not-allowed'});
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
       }
@@ -1078,17 +1114,17 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const ownerBridge=s.bridge;s.toolOwners.set(call.callId,ownerBridge);
       s.pending.set(call.callId,controller);
       const mediaCommand=call.name==='exec'&&s.mediaCliAvailable&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??'');
-      if(mediaCommand||['delegate_to_v','explain_on_board'].includes(call.name))s.mediaRecovery?.started();
+      if(mediaCommand||['delegate_to_v','explain_on_board'].includes(call.name))s.mediaRecovery?.started({callerTurnOpen:s.inputOpen===true});
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
       audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{})});
       s.lookup.started(call);
-      let result,backgroundAck=false,lessonHandled=false;
+      let result,backgroundAck=false,lessonHandled=false,failure=null;
       try {
         if(s.unidentified&&!(call.name==='explain_on_board'&&lessonTools(s).length)&&!(s.publicVoice?PUBLIC_CALL_TOOLS.has(call.name):['show_content','end_call'].includes(call.name)))throw Error('当前通话没有账号工具权限');
         if(s.sessionBound&&!s.actorReader&&['feishu_calendar','lark_read'].includes(call.name))throw Error('请使用当前会话的工具或委派给当前会话的 V');
-        if(callError)throw Error(callError);
+        if(callError)throw callError;
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
         call={...call,args:validateTool(call.name,call.args)};
         if(call.name===IMPROV_TOOL.name){
@@ -1207,7 +1243,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         }
         if(call.name==='cancel_task')result=await cancel(s);
         if(call.name==='end_call'&&current(s)&&s.epoch===epoch)acceptEnding(s,call.callId);
-      } catch(error){result={error:controller.signal.aborted?'任务已取消。不要继续旧任务。':error.message+(s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
+      } catch(error){failure=toolErrorKind(error,{aborted:controller.signal.aborted});
+        // A creation whose authorization failed is told in the not-made shape (media-cli-policy.mjs): no reasons to repeat.
+        result=controller.signal.aborted?{error:'任务已取消。不要继续旧任务。'}:mediaCommand&&NOT_MADE_BY_KIND[failure]?creationNotMade(NOT_MADE_BY_KIND[failure]):{error:error.message+(s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
       finally{admittedUserTurns.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot())detached.delete(s);}}
       if(!current(s))return;
       // Explicit cancellation retires results, while ordinary conversational
@@ -1256,7 +1294,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       }else if(lessonHandled){/* already answered through the background hand-over */}
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
       catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
-      audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
+      const failed=typeof result?.error==='string'||result?.isError===true;
+      // Where a failed call failed (its category only), so a failure can be explained without the caller's words.
+      if(failed)failure??=result?.cancelled?'cancelled':result?.isError?'execution-failed':'other';
+      // A creation that made nothing leaves the caller's request unused, once: the model may try it again.
+      if(creates&&failed&&failure!=='cancelled'&&s.creationTurn===creationTurn&&s.creationRetried!==creationTurn){s.creationRetried=creationTurn;s.creationTurn=priorCreationTurn;}
+      audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result}),...(failed?{errorKind:failure}:{})});
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
       s.lookup.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{});
@@ -1294,14 +1337,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
-      isPlaybackEcho:text=>playbackEchoGuard&&s.surface==='phone'&&s.playing===true&&playbackEchoLike(text,s.playbackText.text),
+      isPlaybackEcho:(text,{startedAt}={})=>playbackEchoGuard&&s.surface==='phone'&&s.playing===true&&playbackEchoLike(text,s.playbackText.textAt(startedAt)),
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       onInputCaption: s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting
         ? text => emit(s, {type:'input.caption', text:request.isPlaybackEcho(text) ? '' : text}) : undefined,
-      onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
+      onInputSpeech:(active,detail)=>{callerTurnOpen(s,active);floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
       onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
       onTranscript:(role,text,final,source,metadata={})=>{

@@ -60,3 +60,14 @@ test('judged with no answer from the judge: never nudged, the words do not stand
  const timedOut=await createMediaPromiseJudge({timeoutMs:20,evaluate:(input,questions,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)))})({said:'x'});
  assert.equal(timedOut.promised,null);
 });
+
+test('a creation started while the caller\'s turn is still open counts for that turn; an ordinary start does not carry over',()=>{
+ let at=0;const sent=[],state={current:true};
+ const r=createMediaTurnRecovery({state:()=>state,resume:t=>sent.push(t),now:()=>at,settleMs:10});
+ // The call comes a moment before the caller's words are recognised: it belongs to the turn those words close.
+ r.user();r.started({callerTurnOpen:true});at+=200;r.user('一起拍张照');r.assistant('好，我来做这张图片。');at+=20;r.tick();assert.equal(sent.length,0);
+ // Started with no caller turn open (the previous turn's creation): the next turn starts clean, as before.
+ r.started();r.user();r.assistant('好，我来做这张图片。');at+=20;r.tick();assert.equal(sent.length,1);
+ // The carry reaches only the transcript that follows it closely.
+ r.user();r.started({callerTurnOpen:true});at+=6000;r.user();r.assistant('好，我来做视频。');at+=20;r.tick();assert.equal(sent.length,2);
+});

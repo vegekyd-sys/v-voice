@@ -6,8 +6,14 @@
 // 慢慢说。现在画面切到桌面……"), which the words took for a promise to make a picture, and the caller heard "刚才那个我其实
 // 还没开始做。你说一声“开始做”" for something they never asked for (production, 12/05 02:16). Models without the
 // trait keep the words as they were (SeedDuplex and GPT Live 1.1 are not changed without an A/B).
-export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},now=Date.now,settleMs=1200}) {
-  let turn=0,invoked=false,attempted=false,promise=null,request='';
+//
+// `started({callerTurnOpen})`: a creation the model starts while the provider has a caller turn open (its transcript
+// not yet in) belongs to that turn, so the transcript arriving a moment later does not wipe it. (12/06 Candidate: the
+// call came 0.2 s before the caller's words; the creation was answered as not made, V said so, and the check, finding
+// no creation in "this" turn, spoke its fixed nudge for a creation that had been asked and answered.) Only providers
+// that report a caller turn's start pass it; the others are unchanged.
+export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},now=Date.now,settleMs=1200,carryMs=5000}) {
+  let turn=0,invoked=false,attempted=false,promise=null,request='',carried=null;
   const committed=text=>{
     const value=String(text??'').trim();
     return value.length<260&&/^(?:好|没问题|可以|我来|我会|我这就|那我|这就|马上|就让|刚启动|刚开始|正在|在做|还在|在弄|已经在|已经开始)/u.test(value)
@@ -16,8 +22,8 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
   };
   const judged=typeof judge==='function';
   return {
-    user(text=''){turn++;invoked=false;attempted=false;promise=null;request=String(text??'');},
-    started(){invoked=true;promise=null;},
+    user(text=''){turn++;invoked=carried!==null&&now()-carried<=carryMs;carried=null;attempted=false;promise=null;request=String(text??'');},
+    started({callerTurnOpen=false}={}){invoked=true;promise=null;carried=callerTurnOpen?now():null;},
     assistant(text){
       if(invoked||attempted)return;
       const value=String(text??'').trim();
