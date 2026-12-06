@@ -252,6 +252,8 @@ async function cameraRun() {
       if(ws.readyState!==WebSocket.OPEN)break;
       // `afterSpeechMs`: said once V has been speaking that long without a break, as a person cuts in on what V is
       // saying (a side remark, a stop). Not said if V does not speak for that long within 45 s.
+      // A line that waits for something V does is timed from the end of the caller's own line before it.
+      if((step.afterSpeechMs||step.tailMs||step.afterQuietMs)&&speech)await until(()=>!speech||ws.readyState!==WebSocket.OPEN,30000);
       if(step.afterSpeechMs){
         const from=now();
         const ok=await until(()=>play.speaking&&play.since>=from-60000&&now()-Math.max(play.since,from)>=step.afterSpeechMs||ws.readyState!==WebSocket.OPEN,45000);
