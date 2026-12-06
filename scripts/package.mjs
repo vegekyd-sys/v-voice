@@ -22,7 +22,7 @@ if(existsSync(join(root,'lab/realtime-direct-tools/assets/tool-progress-provenan
 names.push('lab/realtime-direct-tools/device-location.mjs','lab/realtime-direct-tools/lookup-recovery.mjs','lab/realtime-direct-tools/native-runtime.mjs','lab/realtime-direct-tools/task-progress.mjs','lab/realtime-direct-tools/search-result.mjs');
 names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/local-executions.mjs');
 names.push('lab/realtime-direct-tools/native-interrupt.mjs','lab/realtime-direct-tools/native-duplex-policy.mjs');
-names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/model-choices.mjs');
+names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/realtime-direct-tools/pending-claims.mjs','lab/gpt-live-h5/model-choices.mjs');
 // Each creation's permission check, and the categories a failed tool call is audited with (12/06 Gateway stall).
 names.push('lab/realtime-direct-tools/media-authorization.mjs','lab/realtime-direct-tools/tool-errors.mjs');
 names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player.mjs','lab/realtime-direct-tools/improv-live.mjs');

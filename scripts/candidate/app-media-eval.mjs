@@ -85,6 +85,11 @@ const log = [], turns = [];
 const audioStarts = new Set();
 const gestureAudio = [];
 let recordGestures = false;
+// VOICE_TEST_ECHO_GAIN (0–0.5): V's own voice leaks back into the microphone at this gain while it plays, as an App
+// whose echo canceller lets some through does (12/05: a lesson cut by its own words heard back). 0: a clean line.
+const echoGain = Number(process.env.VOICE_TEST_ECHO_GAIN ?? 0);
+if (!(echoGain >= 0 && echoGain <= 0.5)) throw Error('Echo gain is 0–0.5');
+let echo = Buffer.alloc(0);
 const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion: '1', ...(declare ? {nativeMediaVersion: '1'} : {})});
 const features=(status.nativeFeatures??[]).filter(value=>['resume','caption'].includes(value));
 if(cameraData&&features.length)query.set('nativeFeatures',features.join(','));
@@ -131,11 +136,12 @@ ws.on('message', raw => {
       if(cameraData&&e.responseId&&!audioStarts.has(e.responseId)){
         audioStarts.add(e.responseId);log.push({type:'audio.first',at:now(),playAt:Math.max(now(),play.until),id:e.responseId});
       }
-      const raw = e.codec ? decoder(e.packets, e.samples, recordGestures) : Buffer.from(e.audio, 'base64');
+      const raw = e.codec ? decoder(e.packets, e.samples, recordGestures || echoGain > 0) : Buffer.from(e.audio, 'base64');
+      if (echoGain > 0 && Buffer.isBuffer(raw)) echo = Buffer.concat([echo, raw]);
       if(recordGestures)gestureAudio.push({at:Math.max(now(),play.until),pcm:raw});
       onAudio(typeof raw==='number'?raw:raw.length);
     }
-    if (e.op === 'audio.clear') { clear(); if(itinerary)log.push({type:e.op,at:now(),responseId:e.responseId}); }
+    if (e.op === 'audio.clear') { clear(); echo = Buffer.alloc(0); if(itinerary)log.push({type:e.op,at:now(),responseId:e.responseId}); }
     if(itinerary&&['task.upsert','task.remove','document.present'].includes(e.op))
       log.push({type:e.op,at:now(),id:e.id??e.document?.id,activity:e.activity,stage:e.stage,outcome:e.outcome,
         // A made picture's address, for looking at what was made from synthetic material.
@@ -178,6 +184,11 @@ const mic = setInterval(() => {
   if (!ready) return;
   const frame = Buffer.alloc(960);
   if (speech) { speech.copy(frame, 0, offset, Math.min(offset + 960, speech.length)); offset += 960; if (offset >= speech.length) { speech = null; turn().endedAt = now(); } }
+  // What the phone is playing now, heard back at echoGain on top of the caller's own speech.
+  if (echoGain > 0 && echo.length && play.until > now()) {
+    const heard = echo.subarray(0, 960); echo = echo.subarray(heard.length);
+    for (let i = 0; i + 1 < heard.length; i += 2) frame.writeInt16LE(Math.max(-32768, Math.min(32767, frame.readInt16LE(i) + Math.round(heard.readInt16LE(i) * echoGain))), i);
+  } else if (play.until <= now()) echo = Buffer.alloc(0);
   // Speaking state follows the player, as the App reports it.
   const speaking = play.until > now();
   if (speaking !== play.speaking) { play.speaking = speaking; send({type: 'playback.state', speaking}); }

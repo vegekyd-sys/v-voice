@@ -594,6 +594,11 @@ export class GptLiveBridge {
     });
   }
   // After an ordinary reply: was it a goodbye nobody acted on, or a promise nobody is keeping?
+  // A promise nobody is keeping is repaired here, by this bridge (`repairsOwnPromises`): what the caller's words were routed
+  // to is started, or the model is told to delegate or answer now. So the session sends this model no nudge of its own for
+  // an unkept promise of a picture, a video or a lesson: on this bridge a typed message is the caller's own words, and is
+  // routed as their request (media-turn-recovery.mjs, session.mjs `ownRepair`).
+  get repairsOwnPromises(){return true;}
   afterReply(text){
     clearTimeout(this.netTimer);
     if(this.closed||this.ending||!this.judge||Array.from(text).length>NET_MAX_CHARS)return;
