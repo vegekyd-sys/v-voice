@@ -35,7 +35,7 @@ scripts/candidate/regression/run.sh --candidate rebuild-20261204 --port 29742 --
 - `atMs`：最早时刻。
 - `afterSpeechMs`：V 连续说了这么久才说（插在 V 的话里）。
 - `tailMs`：V 已说了 8 秒以上、0.7 秒没有新音频、剩余播放不超过这么多时说（讲解尾巴上）。
-- `afterQuietMs`：V 说完安静这么久才说。
+- `afterQuietMs`：V 安静这么久才说，从 V 最后一帧音频和来电者上一句说完两者中较晚的算起（V 还没开始回答时也要等够）。场景里都不少于 3.5 秒，V 的回答若晚于 3.5 秒才开始，下一句会叠上去，首字延迟里能看到。
 - 等不到就跳过并记为 `itinerary.skipped`（表里"没说出的台词"）。
 
 ## 打分（`score.mjs`）

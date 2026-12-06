@@ -259,13 +259,14 @@ async function cameraRun() {
       }
       // `tailMs` (scripts/candidate/regression): said on the last stretch of a long reply, when V has spoken 8 s or more,
       // no new audio has come for 0.7 s and at most this much is left to play, as a caller who answers or asks as V
-      // finishes. `afterQuietMs`: said once V has been quiet that long after speaking. Each gives up after 60 s.
+      // finishes. `afterQuietMs`: said once V has been quiet that long, counted from the later of V's last audio and the end
+      // of the caller's own last line (so a reply V has not begun yet still has that long to begin). Each gives up after 60 s.
       if(step.tailMs){
         const ok=await until(()=>play.speaking&&now()-play.since>=8000&&now()-play.lastAudioAt>=700&&play.until-now()<=step.tailMs||ws.readyState!==WebSocket.OPEN,60000);
         if(!ok||ws.readyState!==WebSocket.OPEN){event('itinerary.skipped',step);continue;}
       }
       if(step.afterQuietMs){
-        const ok=await until(()=>!play.speaking&&!speech&&play.quietSince>0&&now()-play.quietSince>=step.afterQuietMs||ws.readyState!==WebSocket.OPEN,60000);
+        const ok=await until(()=>!play.speaking&&!speech&&now()-Math.max(play.quietSince,turn()?.endedAt??0)>=step.afterQuietMs||ws.readyState!==WebSocket.OPEN,60000);
         if(!ok||ws.readyState!==WebSocket.OPEN){event('itinerary.skipped',step);continue;}
       }
       event('itinerary.step',step);

@@ -63,10 +63,10 @@
         {"atMs": 9000, "afterSpeechMs": 4000, "voice": "bc_dui", "label": "backchannel"},
         {"atMs": 10000, "afterSpeechMs": 4000, "voice": "fr_ni", "label": "fragment"},
         {"atMs": 11000, "tailMs": 2500, "voice": "q_tail", "label": "tail"},
-        {"atMs": 12000, "afterQuietMs": 2500, "voice": "q_recall", "label": "recall"},
+        {"atMs": 12000, "afterQuietMs": 3500, "voice": "q_recall", "label": "recall"},
         {"atMs": 13000, "afterSpeechMs": 1500, "voice": "fr_zenme", "label": "fragment"},
-        {"atMs": 14000, "afterQuietMs": 2500, "voice": "q_chat", "label": "question"},
-        {"atMs": 15000, "afterQuietMs": 2000, "voice": "ack_thanks", "label": "ack"}
+        {"atMs": 14000, "afterQuietMs": 3500, "voice": "q_chat", "label": "question"},
+        {"atMs": 15000, "afterQuietMs": 3500, "voice": "ack_thanks", "label": "ack"}
       ]
     },
     "lesson-chain": {
@@ -75,10 +75,10 @@
       "actions": [
         {"atMs": 3000, "voice": "l_moon", "label": "lesson"},
         {"atMs": 6000, "afterSpeechMs": 8000, "voice": "q_mid", "label": "question"},
-        {"atMs": 7000, "afterQuietMs": 1500, "voice": "q_continue", "label": "continue"},
-        {"atMs": 8000, "afterQuietMs": 2000, "voice": "l_star", "label": "lesson"},
+        {"atMs": 7000, "afterQuietMs": 3500, "voice": "q_continue", "label": "continue"},
+        {"atMs": 8000, "afterQuietMs": 3500, "voice": "l_star", "label": "lesson"},
         {"atMs": 9000, "afterSpeechMs": 7000, "voice": "bc_en", "label": "backchannel"},
-        {"atMs": 10000, "afterQuietMs": 2000, "voice": "l_rainbow", "label": "lesson"}
+        {"atMs": 10000, "afterQuietMs": 3500, "voice": "l_rainbow", "label": "lesson"}
       ]
     },
     "side-talk": {
@@ -88,10 +88,10 @@
         {"atMs": 3000, "voice": "l_bee", "label": "lesson"},
         {"atMs": 6000, "afterSpeechMs": 6000, "voice": "by_dinner", "label": "bystander"},
         {"atMs": 7000, "afterSpeechMs": 4000, "voice": "fr_zenme", "label": "fragment"},
-        {"atMs": 8000, "afterQuietMs": 2500, "voice": "q_chat", "label": "question"},
-        {"atMs": 9000, "afterQuietMs": 3000, "voice": "by_door", "label": "bystander"},
+        {"atMs": 8000, "afterQuietMs": 3500, "voice": "q_chat", "label": "question"},
+        {"atMs": 9000, "afterQuietMs": 3500, "voice": "by_door", "label": "bystander"},
         {"atMs": 10000, "afterQuietMs": 6000, "voice": "q_time", "label": "question"},
-        {"atMs": 11000, "afterQuietMs": 2000, "voice": "ack_thanks", "label": "ack"}
+        {"atMs": 11000, "afterQuietMs": 3500, "voice": "ack_thanks", "label": "ack"}
       ]
     },
     "task-followup": {
@@ -99,13 +99,13 @@
       "durationMs": 295000,
       "actions": [
         {"atMs": 3000, "voice": "task_nobel", "label": "task"},
-        {"atMs": 6000, "afterQuietMs": 1200, "voice": "ack_ok", "label": "ack"},
-        {"atMs": 14000, "afterQuietMs": 2500, "voice": "ack_dui", "label": "ack"},
-        {"atMs": 95000, "afterQuietMs": 2500, "voice": "again_result", "label": "again"},
-        {"atMs": 100000, "afterQuietMs": 1500, "voice": "ack_ok", "label": "ack"},
-        {"atMs": 110000, "afterQuietMs": 2500, "voice": "q_search", "label": "question"},
-        {"atMs": 120000, "afterQuietMs": 2500, "voice": "q_time", "label": "question"},
-        {"atMs": 130000, "afterQuietMs": 2000, "voice": "ack_ok", "label": "ack"}
+        {"atMs": 6000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"},
+        {"atMs": 14000, "afterQuietMs": 3500, "voice": "ack_dui", "label": "ack"},
+        {"atMs": 95000, "afterQuietMs": 3500, "voice": "again_result", "label": "again"},
+        {"atMs": 100000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"},
+        {"atMs": 110000, "afterQuietMs": 3500, "voice": "q_search", "label": "question"},
+        {"atMs": 120000, "afterQuietMs": 3500, "voice": "q_time", "label": "question"},
+        {"atMs": 130000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"}
       ]
     },
     "images": {
@@ -113,11 +113,11 @@
       "durationMs": 295000,
       "actions": [
         {"atMs": 3000, "voice": "img_cat", "label": "image"},
-        {"atMs": 6000, "afterQuietMs": 1500, "voice": "ack_ok", "label": "ack"},
-        {"atMs": 60000, "afterQuietMs": 2500, "voice": "img_fail", "label": "image-fail"},
-        {"atMs": 110000, "afterQuietMs": 2500, "voice": "img_wall", "label": "image"},
-        {"atMs": 200000, "afterQuietMs": 2500, "voice": "q_done", "label": "question"},
-        {"atMs": 240000, "afterQuietMs": 2000, "voice": "ack_ok", "label": "ack"}
+        {"atMs": 6000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"},
+        {"atMs": 60000, "afterQuietMs": 3500, "voice": "img_fail", "label": "image-fail"},
+        {"atMs": 110000, "afterQuietMs": 3500, "voice": "img_wall", "label": "image"},
+        {"atMs": 200000, "afterQuietMs": 3500, "voice": "q_done", "label": "question"},
+        {"atMs": 240000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"}
       ]
     },
     "camera-proactive": {
@@ -128,12 +128,12 @@
         {"atMs": 1000, "camera": "on", "scene": "empty", "proactive": true},
         {"atMs": 5000, "scene": "red"},
         {"atMs": 8000, "voice": "q_color", "label": "question"},
-        {"atMs": 40000, "afterQuietMs": 2000, "voice": "by_camera", "label": "bystander"},
+        {"atMs": 40000, "afterQuietMs": 3500, "voice": "by_camera", "label": "bystander"},
         {"atMs": 70000, "scene": "three"},
         {"atMs": 100000, "scene": "green"},
         {"atMs": 120000, "scene": "three"},
-        {"atMs": 125000, "afterQuietMs": 1500, "voice": "q_count", "label": "question"},
-        {"atMs": 160000, "afterQuietMs": 2000, "voice": "ack_thanks", "label": "ack"},
+        {"atMs": 125000, "afterQuietMs": 3500, "voice": "q_count", "label": "question"},
+        {"atMs": 160000, "afterQuietMs": 3500, "voice": "ack_thanks", "label": "ack"},
         {"atMs": 175000, "scene": "empty"}
       ]
     }
