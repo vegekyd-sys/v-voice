@@ -12,7 +12,9 @@ scripts/candidate/regression/run.sh --candidate rebuild-20261204 --port 29742 --
 - 每通都是付费模型调用（SeedRealtime、SeedDuplex 等）。`core` 是 6 个场景，3 个回声强度共 18 通，约 80 分钟。
 - 批量在 V 上脱离终端跑（`batch.sh`），每 15 秒写一行心跳；`run.sh` 跟着日志，跑完把 `run.json`、`score.json`（只有数字）拷回本机 `$VOICE_REGRESSION_DIR`，打出表格。加 `--detach` 只启动不跟。
 - 同一个 Candidate 上一次只跑一批。两个 Candidate 可以同时跑。
-- A/B 表：`scripts/candidate/regression/run.sh --report <本机 run 目录> <本机 run 目录>`。
+- A/B 表：`scripts/candidate/regression/run.sh --report <本机 run 目录> <本机 run 目录>`，每个目录一列。`<目录 a>+<目录 b>` 合成一列：b 里同场景同回声的通话替换 a 的（补跑几通时用）。
+- 一通没接通或服务出错（`dial.error`/`error`，比如 Gateway 重启），自动隔 30 秒重拨一次；原来那次留作 `*.failed.json`，不计分。通话接通后表现不好不重拨，那是结果。
+- 换了打分规则：`run.sh --candidate <候选> --port <端口> --model <模型> --rescore <run 名>` 用当前的 `score.mjs` 在 V 上重新打分并拷回数字，不打电话。
 
 参数：`--set core|lessons|smoke|<场景,...>`，`--echo`（0–0.5，把 V 的下行按比例混回上行，模拟回声消除漏掉的部分），`--kbps`（上行带宽，默认 96），`--no-judge`（不调判定模型，三个判定项显示 —）。
 

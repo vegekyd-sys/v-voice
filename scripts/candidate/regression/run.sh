@@ -6,7 +6,8 @@
 #
 #   scripts/candidate/regression/run.sh --candidate <name> --port <port> --model <seedrealtime|seedduplex|...>
 #       [--set core|lessons|smoke|<scenario,...>] [--echo 0,0.05,0.1] [--kbps 96] [--no-judge] [--detach]
-#   scripts/candidate/regression/run.sh --report <local run dir> [<local run dir>...]   (A/B table of finished runs)
+#   scripts/candidate/regression/run.sh --report <local run dir>[+<local run dir>] [<local run dir>...]   (A/B table of finished runs)
+#   scripts/candidate/regression/run.sh --candidate <name> --port <port> --model <model> --rescore <run name>   (score again, fetch)
 #
 # Local copies go to $VOICE_REGRESSION_DIR (default $TMPDIR/v-voice-regression): numbers only. V's words and the
 # caller's stay on V (said.private.json in the run directory).
@@ -16,15 +17,16 @@ main() {
 HERE=$(cd "$(dirname "$0")/../../.." && pwd)
 LOCAL=${VOICE_REGRESSION_DIR:-${TMPDIR:-/tmp}/v-voice-regression}
 ROOT=/var/lib/v-voice-candidates/regression-suite
-SET=core; ECHO=0,0.05,0.1; KBPS=96; JUDGE=1; DETACH=0; C=; PORT=; MODEL=
+SET=core; ECHO=0,0.05,0.1; KBPS=96; JUDGE=1; DETACH=0; C=; PORT=; MODEL=; RESCORE=
 if [[ ${1:-} == --report ]]; then shift; exec node "$HERE/scripts/candidate/regression/report.mjs" "$@"; fi
 while (($#)); do case $1 in
   --candidate) C=$2; shift 2;; --port) PORT=$2; shift 2;; --model) MODEL=$2; shift 2;;
   --set) SET=$2; shift 2;; --echo) ECHO=$2; shift 2;; --kbps) KBPS=$2; shift 2;;
-  --no-judge) JUDGE=0; shift;; --detach) DETACH=1; shift;;
+  --no-judge) JUDGE=0; shift;; --detach) DETACH=1; shift;; --rescore) RESCORE=$2; shift 2;;
   *) echo "unknown argument $1" >&2; exit 2;; esac; done
 [[ $C =~ ^[a-z0-9-]{4,48}$ && $PORT =~ ^29[0-9]{3}$ && $MODEL =~ ^[a-z0-9.-]{2,40}$ && $ECHO =~ ^[0-9.,]+$ && $KBPS =~ ^[0-9]+$ ]] \
   || { sed -n 2,12p "$0"; exit 2; }
+[[ -z $RESCORE || $RESCORE =~ ^[0-9]{8}-[0-9]{6}-[a-z0-9-]+$ ]] || { echo "bad run name"; exit 2; }
 SCENARIOS=$(node -e 'const s=require(process.argv[1]);const want=process.argv[2];const list=s.sets[want]??want.split(",");
   for(const n of list)if(!s.scenarios[n])throw Error("unknown scenario "+n);console.log(list.join(","))' "$HERE/scripts/candidate/regression/scenarios.json" "$SET")
 
@@ -48,9 +50,13 @@ ssh v "sudo -n test -f $ROOT/material/$SHA/material.json" 2>/dev/null || {
   COPYFILE_DISABLE=1 tar -C "$MAT" -czf - . | ssh v "sudo -n bash -c 'set -e; mkdir -p $ROOT/material/$SHA.part$$; tar -xzf - -C $ROOT/material/$SHA.part$$; mv -T $ROOT/material/$SHA.part$$ $ROOT/material/$SHA 2>/dev/null || rm -rf $ROOT/material/$SHA.part$$; chown -R openclaw:openclaw $ROOT'"; }
 
 NAME=$(date +%Y%m%d-%H%M%S)-$C-$MODEL
+[[ -n $RESCORE ]] && { NAME=$RESCORE; SCENARIOS=rescore; }
 RUN=$ROOT/runs/$NAME
+if [[ -n $RESCORE ]]; then
+  ssh v "sudo -n bash -c 'test -d $RUN && bash $ROOT/runners/$RH/scripts/candidate/regression/batch.sh $RUN $ROOT/runners/$RH $ROOT/material/$SHA $C $PORT $MODEL rescore $ECHO $KBPS $JUDGE >>$RUN.log 2>&1'" || { echo "rescore failed"; exit 1; }
+else
 ssh v "sudo -n bash -c 'mkdir -p $ROOT/runs && chown openclaw:openclaw $ROOT/runs && chmod 700 $ROOT/runs; \
-  setsid nohup bash $ROOT/runners/$RH/scripts/candidate/regression/batch.sh $RUN $ROOT/runners/$RH $ROOT/material/$SHA $C $PORT $MODEL $SCENARIOS $ECHO $KBPS $JUDGE >$RUN.log 2>&1 </dev/null &'"
+  setsid nohup bash $ROOT/runners/$RH/scripts/candidate/regression/batch.sh $RUN $ROOT/runners/$RH $ROOT/material/$SHA $C $PORT $MODEL $SCENARIOS $ECHO $KBPS $JUDGE >>$RUN.log 2>&1 </dev/null &'"
 echo "started $NAME on V ($ROOT/runs/$NAME.log)"
 ((DETACH)) && exit 0
 
@@ -65,6 +71,7 @@ until ssh v "sudo -n grep -q '^batch done' $RUN.log" 2>/dev/null; do
   echo "$lines" | grep '^heartbeat' | tail -1
   grep -q '^stopped:' <<<"$lines" && break
 done
+fi
 mkdir -p "$LOCAL/runs/$NAME"
 for f in run.json score.json; do ssh v "sudo -n cat $RUN/$f" >"$LOCAL/runs/$NAME/$f"; done
 node "$HERE/scripts/candidate/regression/report.mjs" "$LOCAL/runs/$NAME"

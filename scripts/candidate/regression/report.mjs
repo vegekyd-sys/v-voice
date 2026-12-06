@@ -1,18 +1,24 @@
 // Tables from regression runs (each a directory with run.json and score.json from score.mjs): numbers only.
 // One run: its totals per echo gain and per call. Two or more: an A/B table, one column per run, then each run's own.
 //
-//   node report.mjs <run dir> [<run dir>...]        (markdown on stdout)
+//   node report.mjs <run dir>[+<run dir>] [<run dir>...]        (markdown on stdout)
 import {readFile} from 'node:fs/promises';
 import {join, basename} from 'node:path';
 import {median, p90} from './score.mjs';
 
 const dirs = process.argv.slice(2);
 if (!dirs.length) throw Error('usage: report.mjs <run dir>...');
-const runs = await Promise.all(dirs.map(async dir => ({
-  dir, name: basename(dir),
-  meta: JSON.parse(await readFile(join(dir, 'run.json'), 'utf8').catch(() => '{}')),
-  scores: JSON.parse(await readFile(join(dir, 'score.json'), 'utf8')).filter(s => !s.error),
-})));
+// `a+b`: one column from two runs of the same Candidate and model, b's calls replacing a's for the same scenario and echo
+// (a few calls run again after a Gateway restart, or after a harness fix).
+const runs = await Promise.all(dirs.map(async spec => {
+  const parts = spec.split('+');
+  const loaded = await Promise.all(parts.map(async dir => ({dir,
+    meta: JSON.parse(await readFile(join(dir, 'run.json'), 'utf8').catch(() => '{}')),
+    scores: JSON.parse(await readFile(join(dir, 'score.json'), 'utf8')).filter(s => !s.error)})));
+  const calls = new Map();
+  for (const part of loaded) for (const s of part.scores) calls.set(`${s.scenario}@${s.echo}`, s);
+  return {dir: spec, name: parts.map(p => basename(p)).join(' + '), meta: loaded[0].meta, scores: [...calls.values()]};
+}));
 
 const sum = (scores, f) => scores.reduce((n, s) => n + (f(s) ?? 0), 0);
 // A judged count is null when it was not judged: say so rather than 0.
