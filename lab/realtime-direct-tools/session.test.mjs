@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
-import {createDirectVoiceService,directInstructions} from './session.mjs';
+import {createDirectVoiceService,directInstructions,editImages} from './session.mjs';
 import {traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
@@ -19,7 +19,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
  if(model==='seedrealtime'&&!('traitsFor' in options))options={...options,traitsFor:traitsWithTrials(['seedrealtime-own-adapter'])};
  const peers=[],audit=[],invocations=[];let sdkTask;
  class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));}
-  send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
+  send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.setup)queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({setupComplete:{}})),false));if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
   close(){this.readyState=3;this.emit('close');}}
  class Server {handleUpgrade(req,socket,head,done){done(socket);}close(){}}
  const gateway={request:async(method,args)=>{
@@ -1595,7 +1595,9 @@ test('media catalog revocation stops local execution without attempting Gateway 
  const f=await fixture(async()=>{throw Error('must not call Gateway tool');},'grok',{catalog,mediaCli:{forCall:async()=>({execute:async()=>{local++;return {};}})}});t.after(()=>f.service.dispose());
  catalog.splice(0);f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'x'"},'revoked-media');
  await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='revoked-media'));
- assert.equal(local,0);assert.equal(f.invocations.length,0);assert.match(f.audit.find(e=>e.type==='tool.delivered').result.error,/撤回/);
+ assert.equal(local,0);assert.equal(f.invocations.length,0);
+ // (Told in the not-made shape; why stays in the audit.)
+ const delivered=f.audit.find(e=>e.type==='tool.delivered');assert.equal(delivered.errorKind,'authorization-revoked');assert.equal(delivered.result.retry,'no');assert.equal(delivered.result.status,'not-made');
 });
 
 for(const model of ['grok','seeduplex'])test(`${model} long local exec returns a real process handle and final native tool result across interruption, without media memory`,async t=>{
@@ -3674,6 +3676,208 @@ test('a model whose traits ask for it gets V and the camera put into a picture t
   }
 });
 
+// 12/06 production (SeedRealtime): another version asked for right after a new picture went up was made from the older
+// picture the model named, and without V's own look though the caller asked for V to change. For the models whose traits
+// judge the request, the decision model is asked about both; every step is written for the private record of creations.
+async function shelfCall(t,model,answers){
+  const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+  const {createVisualSubjectsJudge}=await import('./visual-subjects.mjs');
+  const assets=createAssetShelf({standing:[SELF_IMAGE]});assets.share=async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null;
+  const commands=[],judged=[];
+  const visualSubjects=createVisualSubjectsJudge({evaluate:async(state,questions)=>{const [[name]]=Object.entries(questions);judged.push({name,state});return {answers:{[name]:{type:'noul',noul:answers[name]??0}}};}});
+  const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'fixture-key',grok:'fixture-key'},ownerMedia:true,assets,visualSubjects,traitsFor:currentTraits,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  // Two pictures already made in the call: the newest, a2, is the one just put up.
+  assets.add(id,{url:'https://cdn.test/a1.png',source:'made',describe:false});
+  assets.add(id,{url:'https://cdn.test/a2.png',source:'made',describe:false});
+  const said=(item,text)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:item});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:item,question_id:item,transcript:text});};
+  const ask=(callId,args)=>['seedrealtime','seeduplex'].includes(model)
+    ?f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify(args)}]})
+    :f.call('create_visual',args,callId);
+  const delivered=callId=>until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId));
+  return {f,id,assets,commands,judged,said,ask,delivered,steps:callId=>f.audit.filter(e=>e.type?.startsWith('creation.')&&e.callId===callId)};
+}
+
+test('SeedRealtime works from the picture just put up and puts V\'s own look in when the judge reads the caller so',async t=>{
+  const c=await shelfCall(t,'seedrealtime',{selfReference:0.92,latestBase:0.88,withCamera:0.05});
+  c.said('u1','再来一版，把你自己换成一只小狐狸，其他人别动');
+  c.ask('fox',{kind:'image',prompt:'把 V 换成小狐狸，其他人不变',images:['a1']});
+  assert(await c.delivered('fox'));
+  assert.equal(c.commands.length,1);
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a2\.png' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.doesNotMatch(c.commands[0],/a1\.png/u);
+  assert.deepEqual(c.judged.map(j=>j.name).sort(),['latestBase','selfReference']);
+  assert.deepEqual(c.judged[0].state.screen,{named:{id:'a1',what:''},latest:{id:'a2',what:''}});
+  assert.equal(c.judged[0].state.request,'再来一版，把你自己换成一只小狐狸，其他人别动');
+  const status=c.f.audit.find(e=>e.stage==='visual-subjects');
+  assert.equal(status.rebased,true);assert.deepEqual(status.added,['v']);assert.equal(status.latestBase,0.88);
+  // The private record: as the model asked, what was filled in, what was submitted and what came of it.
+  const steps=c.steps('fox');
+  assert.deepEqual(steps.map(e=>e.type),['creation.asked','creation.filled','creation.submitted','creation.made']);
+  assert.deepEqual(steps[0].args.images,['a1']);assert.equal(steps[0].tool,'create_visual');assert.equal(steps[0].model,'seedrealtime');
+  const fill=steps[1].fills.find(x=>x.step==='visual-subjects');
+  assert.deepEqual(fill.base,{from:'a1',to:'a2'});assert.deepEqual(fill.added,['v']);assert.deepEqual(steps[1].images,['a2','v']);
+  assert.equal(steps[2].command,c.commands[0]);
+  assert.deepEqual(steps[2].references,[{flag:'image',value:'https://cdn.test/a2.png'},{flag:'ref',value:'https://lent.test/v-avatar.jpg'}]);
+  assert.equal(steps[2].asset,'a3');assert.equal(steps[2].from,'a2');assert.deepEqual(steps[2].refs,['a2','v']);
+  assert.deepEqual([steps[3].ok,steps[3].asset,steps[3].url],[true,'a3','https://cdn.test/made-1.png']);
+  // The caller does mean the older one: it stays, and V is not added where the judge reads no change to V.
+  const d=await shelfCall(t,'seedrealtime',{selfReference:0.1,latestBase:0.15});
+  d.said('u1','第一张那个，换成晚上');
+  d.ask('night',{kind:'image',prompt:'改成夜景',images:['a1']});
+  assert(await d.delivered('night'));
+  assert.match(d.commands[0],/--image 'https:\/\/cdn\.test\/a1\.png' '/u);
+  assert.doesNotMatch(d.commands[0],/v-avatar|a2\.png/u);
+  assert.equal(d.steps('night')[1].fills.find(x=>x.step==='visual-subjects').base,undefined);
+});
+
+test('SeedRealtime naming no picture makes another version of the newest one when the judge reads the caller so',async t=>{
+  // (Synthetic call of 12/06 on the Candidate: the model named nothing, V's own look was filled in, and the picture was
+  // made from V's look alone instead of from the group photo just put up.)
+  const c=await shelfCall(t,'seedrealtime',{fromLatest:0.9,withV:0.9,selfReference:0.9});
+  c.said('u1','再来一版，你自己的形象变成一只小狐狸，我们几个都别动');
+  c.ask('again',{kind:'image',prompt:'V 变成小狐狸，其他人不变'});
+  assert(await c.delivered('again'));
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a2\.png' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  const asked=c.judged.map(j=>j.name);
+  assert(asked.includes('fromLatest')&&!asked.includes('latestBase'),asked.join());
+  assert.deepEqual(c.judged.find(j=>j.name==='fromLatest').state.screen,{latest:{id:'a2',what:''}});
+  const fills=c.steps('again').find(e=>e.type==='creation.filled').fills;
+  assert.deepEqual(fills.map(x=>x.step),['reference-filled','visual-subjects']);
+  assert.deepEqual(fills[1].base,{from:null,to:'a2'});
+  // A new picture that has nothing to do with the screen: made as asked.
+  const d=await shelfCall(t,'seedrealtime',{fromLatest:0.05,withV:0.05});
+  d.said('u1','画一只在海边跑的小狗');
+  d.ask('dog',{kind:'image',prompt:'海边奔跑的小狗',images:[]});
+  assert(await d.delivered('dog'));
+  assert.doesNotMatch(d.commands[0],/a2\.png|v-avatar/u);
+});
+
+test('SeedRealtime judges a picture on the words the caller is still saying when the call comes, not the line before',async t=>{
+  const c=await shelfCall(t,'seedrealtime',{withV:0.9,withCamera:0});
+  c.said('u1','今天天气不错');
+  await delay(20);
+  // The caller's next turn has begun; the model asks for the picture before it is recognised.
+  c.f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+  c.ask('together',{kind:'image',prompt:'大家站在一起',images:[]});
+  await delay(150);
+  assert.equal(c.judged.length,0,'waits for the words');
+  c.f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',question_id:'u2',transcript:'我们一起拍张合影吧，你也进来'});
+  assert(await c.delivered('together'));
+  assert.equal(c.judged[0].state.request,'我们一起拍张合影吧，你也进来');
+  assert.match(c.commands[0],/--image 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  const waited=c.steps('together')[1].fills.find(x=>x.step==='caller-words');
+  assert(waited.waitedMs>=100,`waited ${waited.waitedMs} ms`);
+  // With no turn open nothing is waited for.
+  c.said('u3','再做一张小狗的');
+  c.ask('dog',{kind:'image',prompt:'一只小狗',images:[]});
+  assert(await c.delivered('dog'));
+  assert(!c.steps('dog').find(e=>e.type==='creation.filled')?.fills.some(x=>x.step==='caller-words'));
+});
+
+test('Grok, retired, submits the picture the model named, with no judge and no wait',async t=>{
+  const c=await shelfCall(t,'grok',{selfReference:1,latestBase:1,withV:1,withCamera:1});
+  c.f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+  c.ask('fox',{kind:'image',prompt:'把 V 换成小狐狸',images:['a1']});
+  assert(await c.delivered('fox'));
+  assert.equal(c.judged.length,0);
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a1\.png' '/u);
+  assert.doesNotMatch(c.commands[0],/v-avatar|a2\.png/u);
+  // Recorded all the same (for the private record only).
+  assert.deepEqual(c.steps('fox').map(e=>e.type),['creation.asked','creation.submitted','creation.made']);
+});
+
+// docs/UPDATE-GUIDE.md §10 (Tianyi, 12/06): a product feature reaches every model in use. SeedDuplex, on its own wire, has
+// no camera: only V's own look and which picture it is made from are weighed, and the camera is never asked about.
+test('SeedDuplex works from the picture just put up, with V\'s own look, and is never asked about a camera it does not have',async t=>{
+  const c=await shelfCall(t,'seeduplex',{selfReference:0.92,latestBase:0.88,withCamera:1});
+  c.said('u1','再来一版，把你自己换成一只小狐狸，其他人别动');
+  c.ask('fox',{kind:'image',prompt:'把 V 换成小狐狸，其他人不变',images:['a1']});
+  assert(await c.delivered('fox'));
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a2\.png' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.deepEqual(c.judged.map(j=>j.name).sort(),['latestBase','selfReference']);
+  assert(c.judged.every(j=>j.state.cameraOn===false));
+  const steps=c.steps('fox');
+  assert.deepEqual(steps.map(e=>e.type),['creation.asked','creation.filled','creation.submitted','creation.made']);
+  assert.equal(steps[0].model,'seeduplex');
+  assert.deepEqual(steps[1].fills.find(x=>x.step==='visual-subjects').base,{from:'a1',to:'a2'});
+  // A picture of V asked for with nothing named: V goes in, the camera is not asked about.
+  const d=await shelfCall(t,'seeduplex',{withV:0.9,withCamera:1,fromLatest:0.1});
+  d.said('u1','画一张你和一只小猫的合照');
+  d.ask('cat',{kind:'image',prompt:'V 和一只小猫',images:[]});
+  assert(await d.delivered('cat'));
+  assert(!d.judged.some(j=>j.name==='withCamera'));
+  assert.match(d.commands[0],/--image 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.doesNotMatch(d.commands[0],/a2\.png/u);
+});
+
+// GPT Live 1.1 has no create_visual: it delegates a sentence and its router writes the `makaron edit` (gpt-live-router.mjs).
+// On its own wire (a delegation from the ChatGPT login, routed), the router's command is weighed like create_visual's images.
+function gptLiveMedia(){
+  const signal=()=>({listeners:[],subscribe(fn){this.listeners.push(fn);},emit(v){for(const fn of this.listeners)fn(v);}});
+  class RTCPeerConnection{constructor(){this.onTrack=signal();this.connectionStateChange=signal();this.track={kind:'audio',onReceiveRtp:signal()};}
+    addTransceiver(){return {sender:{sendRtp:async()=>{}},receiver:{track:this.track}};}
+    async createOffer(){return {type:'offer',sdp:'v=0\r\noffer'};}async setLocalDescription(d){this.localDescription=d;}async setRemoteDescription(){}async close(){}}
+  class OpusScript{static Application={VOIP:1};encode(){return Buffer.from([1,2]);}decode(){return Buffer.alloc(3840);}delete(){}}
+  return {werift:{RTCPeerConnection,useOPUS:o=>o,RtpHeader:class{constructor(o){Object.assign(this,o);}},RtpPacket:class{constructor(h,p){this.header=h;this.payload=p;}}},OpusScript};
+}
+async function gptLiveShelfCall(t,answers,routed,extra={}){
+  const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+  const {createVisualSubjectsJudge}=await import('./visual-subjects.mjs');
+  const assets=createAssetShelf({standing:[SELF_IMAGE]});assets.share=async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null;
+  const commands=[],judged=[];let peers=null;
+  const visualSubjects=createVisualSubjectsJudge({evaluate:async(state,questions)=>{const [[name]]=Object.entries(questions);judged.push({name,state});return {answers:{[name]:{type:'noul',noul:answers[name]??0}}};}});
+  const gptLive={resolveAuth:async()=>({token:'tok',accountId:'acct'}),loadMedia:async()=>gptLiveMedia(),voice:'sol',
+    // The ChatGPT login answers the offer; the call's socket then reports the session started.
+    fetchImpl:async()=>{const opened=setInterval(()=>{const ws=peers?.find(p=>/\/v1\/live\//u.test(p.url));if(ws){clearInterval(opened);ws.emit('message',Buffer.from(JSON.stringify({type:'session.started',session:{id:'rtc_x',status:'active'}})),false);}},2);
+      return {ok:true,status:201,headers:new Headers({location:'/v1/realtime/calls/rtc_u23_Em7Mvp3oMOyinaFyEylD7nKHGz6ZmT38'}),text:async()=>'v=0\r\nanswer'};},
+    // The routing model: the command it writes is the test's.
+    complete:async({tools})=>tools.some(tool=>tool.name==='exec')?{name:'exec',args:{command:routed}}:null};
+  const f=await fixture(undefined,'gpt-live-11',{ownerMedia:true,assets,visualSubjects,traitsFor:currentTraits,gptLive,beforeAttach:context=>{peers=context.peers;},...extra,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  assets.add(id,{url:'https://cdn.test/a1.png',source:'made',describe:false});
+  assets.add(id,{url:'https://cdn.test/a2.png',source:'made',describe:false});
+  const ws=()=>peers.find(p=>/\/v1\/live\//u.test(p.url)),send=v=>ws().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const delegate=(n,text)=>{const itemId='item_'+String(n).padStart(24,'A');
+    send({type:'turn.done',turn:{id:'turn_'+n,role:'user',transcript:text}});
+    send({type:'delegation.created',item:{id:itemId,type:'delegation',target:'client',content:[{type:'input_text',text}]},offset_ms:5000});return itemId;};
+  return {f,commands,judged,delegate,steps:callId=>f.audit.filter(e=>e.type?.startsWith('creation.')&&e.callId===callId),delivered:callId=>until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId))};
+}
+
+test('GPT Live 1.1: the edit its router writes is made from the picture just put up, with V\'s own look, and recorded',async t=>{
+  const c=await gptLiveShelfCall(t,{selfReference:0.92,latestBase:0.88},"makaron edit --image-model gpt-image-2.6-flare --image a1 '把 V 换成小狐狸，其他人不变'");
+  const callId=c.delegate(1,'再来一版，把你自己换成一只小狐狸，其他人别动');
+  assert(await c.delivered(callId));
+  assert.equal(c.commands.length,1);
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a2\.png' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/u);
+  assert.doesNotMatch(c.commands[0],/a1\.png/u);
+  assert.deepEqual(c.judged.map(j=>j.name).sort(),['latestBase','selfReference']);
+  assert.equal(c.judged[0].state.request,'再来一版，把你自己换成一只小狐狸，其他人别动');
+  assert.equal(c.judged[0].state.prompt,'把 V 换成小狐狸，其他人不变');
+  const steps=c.steps(callId);
+  assert.deepEqual(steps.map(e=>e.type),['creation.asked','creation.filled','creation.submitted','creation.made']);
+  assert.equal(steps[0].tool,'exec');assert.equal(steps[0].model,'gpt-live-11');assert.match(steps[0].args.command,/--image a1 /u);
+  assert.deepEqual(steps[1].images,['a2','v']);
+  assert.deepEqual(steps[2].references,[{flag:'image',value:'https://cdn.test/a2.png'},{flag:'ref',value:'https://lent.test/v-avatar.jpg'}]);
+  assert.deepEqual([steps[3].ok,steps[3].url],[true,'https://cdn.test/made-1.png']);
+});
+
+test('GPT Live 1.1: an edit the judge reads as the older picture, without V, is submitted exactly as the router wrote it',async t=>{
+  const routed="makaron edit --image-model gpt-image-2.6-flare --aspect 4:3 --image a1 '改成夜景'";
+  const c=await gptLiveShelfCall(t,{selfReference:0.1,latestBase:0.1},routed);
+  const callId=c.delegate(1,'第一张那个，换成晚上');
+  assert(await c.delivered(callId));
+  assert.match(c.commands[0],/--image 'https:\/\/cdn\.test\/a1\.png'/u);
+  assert.doesNotMatch(c.commands[0],/v-avatar|a2\.png/u);
+  assert.match(c.commands[0],/--aspect 4:3/u);
+  const filled=c.steps(callId).find(e=>e.type==='creation.filled');
+  assert.deepEqual(filled.images,['a1']);assert.equal(filled.fills[0].base,undefined);
+});
+
 // 12/04: with 主动说话 on, SeedRealtime opened caller turns itself on a silent line ("好") and asked for a second picture
 // nobody wanted. A turn without the caller's voice is the model's own; a creation needs new words from the caller.
 test('with 主动说话 on, a turn on a silent line is the model\'s own, and another creation needs new words from the caller',async t=>{
@@ -3804,4 +4008,278 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   // The camera's frames reach the model.
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
+});
+
+// 12/06 17:57 (Candidate, SeedRealtime on SeedDuplex's adapter): the Gateway stalled for 49 s, and two group photos each
+// waited 20 s for its tools.catalog before failing. A Gateway double here: the call's own catalog is read at once, then
+// every later question waits until the test answers it. SeedDuplex (production) shares this path.
+function stallingGateway(){
+  const questions=[];let opened=false;
+  const tools=ids=>({groups:[{tools:ids.map(id=>({id}))}]});
+  return {questions,
+    answer(ids){questions.shift().resolve(tools(ids));},
+    fail(code='TIMEOUT'){questions.shift().reject(Object.assign(Error('Gateway request tools.catalog '+code),{code}));},
+    request:async method=>{
+      if(method!=='tools.catalog')return {ok:true};
+      if(!opened){opened=true;return tools(['memory_search','web_search','exec','process']);}
+      return new Promise((resolve,reject)=>questions.push({resolve,reject}));
+    }};
+}
+// Every model with function tools takes this path (GPT Live 1.1's router calls the same tools: gpt-live-provider.test.mjs).
+const stallModels=[['seeduplex',{}],['seedrealtime',{apiKeys:{seedrealtime:'sr-key'},traitsFor:currentTraits}],['gemini-4-live',{apiKeys:{geminiLive:'g-key'}}]];
+// The caller's words and the model's tool call, each on its model's own wire.
+const wireOf=model=>model==='gemini-4-live'?{
+  says:(f,text)=>f.event({serverContent:{inputTranscription:{text,finished:true}}}),
+  calls:(f,id,name,args)=>f.event({toolCall:{functionCalls:[{id,name,args}]}}),
+}:{
+  says:(f,text)=>f.event({type:'conversation.item.input_audio_transcription.completed',transcript:text}),
+  calls:(f,id,name,args)=>f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name,arguments:JSON.stringify(args)}]}),
+};
+
+for(const [model,extra] of stallModels)test(`${model}: with the Gateway not answering, a creation goes ahead on the call's recent confirmation instead of waiting 20 s`,async t=>{
+  const gateway=stallingGateway(),commands=[],wire=wireOf(model);
+  const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:80},
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const startedAt=Date.now();
+  wire.says(f,'画一只纸船');
+  wire.calls(f,'stalled','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"});
+  assert(await until(()=>commands.length===1,2000),'made while the Gateway is silent');
+  assert(Date.now()-startedAt<1500);
+  assert.equal(gateway.questions.length,1,'the Gateway was asked once, and the question stays open');
+  assert.equal(f.audit.find(e=>e.type==='media.authorization').outcome,'provisional');
+  gateway.answer(['exec','process']);await delay(20);
+  // A second creation once the Gateway answers again: no grace, a plain grant.
+  wire.says(f,'再画一只');
+  wire.calls(f,'answered','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"});
+  assert(await until(()=>gateway.questions.length===1));
+  gateway.answer(['exec','process']);
+  assert(await until(()=>commands.length===2));
+  assert.deepEqual(f.audit.filter(e=>e.type==='media.authorization').map(e=>e.outcome),['provisional','granted']);
+});
+
+for(const [model,extra] of stallModels)test(`${model}: the Gateway's no still stops creations, a running one included, and V is told it in one shape`,async t=>{
+  const gateway=stallingGateway(),commands=[],wire=wireOf(model);let aborted=null;
+  const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:80,waitMs:200},
+    mediaCli:{forCall:async()=>({execute:async(command,signal)=>{commands.push(command);await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));aborted=signal.reason;throw signal.reason;}})}});
+  t.after(()=>f.service.dispose());
+  wire.says(f,'画一只纸船');
+  wire.calls(f,'running','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"});
+  assert(await until(()=>commands.length===1));
+  // The open question is answered: exec and process are gone. The creation that went ahead on the earlier answer stops.
+  gateway.answer(['memory_search']);
+  assert(await until(()=>aborted!==null));
+  assert.equal(aborted.kind,'authorization-revoked');
+  // Asked again, the Gateway is silent: its last answer was no, so nothing goes ahead.
+  wire.says(f,'再画一只');
+  wire.calls(f,'after','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"});
+  const delivered=()=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='after');
+  assert(await until(delivered));
+  assert.equal(commands.length,1,'nothing more made');
+  assert.equal(delivered().errorKind,'authorization-revoked');
+  assert.equal(delivered().result.retry,'no');
+  assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u,'no machinery for V to repeat');
+});
+
+for(const [model,extra] of stallModels)test(`${model}: a Gateway that does not answer and has not confirmed lately: the creation fails within the wait as "try again", and the audit says why`,async t=>{
+  const gateway=stallingGateway(),commands=[],wire=wireOf(model);
+  const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:20,waitMs:120,freshMs:0},
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  await delay(5);
+  const startedAt=Date.now();
+  wire.says(f,'画一只纸船');
+  wire.calls(f,'silent','exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"});
+  const delivered=()=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='silent');
+  assert(await until(delivered));
+  assert(Date.now()-startedAt<1000,'not 20 s');
+  assert.equal(commands.length,0);
+  assert.equal(delivered().errorKind,'authorization-unanswered');
+  assert.equal(delivered().result.retry,'again');assert.equal(delivered().result.status,'not-made');
+  assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u);
+  // On the model's own wire (Gemini: its setup, then a toolResponse).
+  if(model==='gemini-4-live')assert(f.upstream.sent.some(e=>e.setup)&&f.upstream.sent.some(e=>e.toolResponse?.functionResponses?.some(r=>r.id==='silent'&&r.response?.status==='not-made')));
+  else assert(JSON.stringify(f.upstream.sent).includes('not-made'));
+});
+
+// 12/06 (made-up words here): a request, then an addition said while V answered; the addition was refused twice. The
+// model's create_visual for the addition came 0.3 s before the addition's words were recognised.
+test('with 主动说话 on, a creation for words the caller is still saying is not refused as "no new request"',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:currentTraits,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  const refused=callId=>f.audit.find(e=>e.type==='tool.refused'&&e.callId===callId);
+  const create=callId=>event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'V 和三只纸船排成一排'})}]});
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const voiced=async()=>{const before=up().sent.length;for(let i=0;i<300&&up().sent.slice(before).filter(e=>e.type==='input_audio_buffer.append').length<10;i++){f.client.emit('message',loud,true);await delay(20);}};
+  assert.equal(await f.service.setProactive(id,true),true);
+  // The caller asks: made.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});await voiced();
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'你也站到纸船旁边'});
+  create('first');
+  assert(await until(()=>delivered('first')));
+  assert.equal(commands.length,1);
+  // The caller goes on ("…in the middle") and the model asks again before those words are recognised.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});await voiced();
+  create('addition');
+  await delay(150);
+  assert(!refused('addition'),'not refused while the caller\'s words are still being recognised');
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',transcript:'站在蓝船和绿船之间'});
+  assert(await until(()=>delivered('addition')));
+  assert.equal(commands.length,2);
+  // The same again, with nothing new from the caller: refused, and V is not handed anything to say about it.
+  create('again');
+  assert(await until(()=>refused('again')));
+  assert.equal(commands.length,2);
+  const told=up().sent.find(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('again'))??up().sent.filter(e=>JSON.stringify(e).includes('already-requested')).at(-1);
+  assert(told,'the refusal reaches the model');
+  assert.doesNotMatch(JSON.stringify(told),/提交|扣费|没有提出/u);
+  // A turn the provider opened that turns out to be no words at all: refused after the wait, not held.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u3'});
+  create('nothing-said');
+  event({type:'conversation.item.input_audio_transcription.failed',item_id:'u3'});
+  assert(await until(()=>refused('nothing-said')));
+  assert.equal(commands.length,2);
+});
+
+test('with 主动说话 on, a creation that made nothing leaves the caller\'s request for one more try',async t=>{
+  const commands=[];let fail=true;
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:currentTraits,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);if(fail){fail=false;throw Object.assign(Error('generator down'),{submission:'not-submitted'});}return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  const create=callId=>event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'纸船'})}]});
+  assert.equal(await f.service.setProactive(id,true),true);
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  for(let i=0;i<20;i++){f.client.emit('message',loud,true);await delay(20);}
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'画一只纸船'});
+  create('failed');
+  assert(await until(()=>delivered('failed')));
+  assert.equal(delivered('failed').errorKind,'execution-failed');
+  create('retry');
+  assert(await until(()=>delivered('retry')));
+  assert.equal(commands.length,2);
+  // Only once: a third call for the same words is refused.
+  create('third');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='third')));
+});
+
+// The end of the caller's sentence began a second before V's next reply (which repeated it) reached the phone, and was
+// taken for its echo (12/06; made-up words here).
+for(const [name,beforeReply,expectEcho] of [
+  ['words begun before V\'s reply reached the phone are not its echo',true,false],
+  ['words begun after it, made of it, still are',false,true],
+])test(name,async t=>{
+  const f=await fixture(undefined,'seeduplex');t.after(()=>f.service.dispose());
+  const pcm=Buffer.alloc(8);pcm.writeFloatLE(.1,0);pcm.writeFloatLE(.2,4);
+  const reply=(id,text)=>{f.event({type:'response.output_text.delta',response_id:id,delta:text});f.event({type:'response.output_text.done',response_id:id,text});
+    f.event({type:'response.output_audio.started',response_id:id});f.event({type:'response.output_audio.delta',response_id:id,delta:pcm.toString('base64')});};
+  reply('first','好，我先站到纸船旁边。');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  if(beforeReply){f.event({type:'conversation.item.input_audio_transcription.started'});await delay(5);}
+  reply('second','明白，我站到蓝船和绿船之间。');
+  if(!beforeReply){await delay(5);f.event({type:'conversation.item.input_audio_transcription.started'});}
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'绿船之间'});
+  const row=f.audit.find(e=>e.type==='transcript'&&e.role==='user');
+  assert.equal(row.playbackEcho===true,expectEcho);
+});
+
+// 12/06 Candidate (made-up words, catalog double): the creation call came 0.2 s before the caller's words were
+// recognised. It was answered as not made and V said so; the unkept-promise check, finding no creation in the turn
+// those words opened, then spoke its fixed nudge for a creation that had been asked for and answered.
+test('a creation started while the caller is still being recognised counts for that turn: no unkept-promise nudge',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:currentTraits,
+    mediaPromise:async()=>({promised:true,probability:0.9,ms:1}),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:true,content:[{type:'text',text:'generator down'}],details:{status:'failed',submission:'not-submitted',code:'executor_unavailable',exitCode:1}};}})}});
+  t.after(()=>f.service.dispose());
+  const nudged=()=>f.audit.filter(e=>e.type==='media.unfulfilled-promise-recovery').length;
+  const say=(id,text)=>{f.event({type:'response.output_text.delta',response_id:id,delta:text});f.event({type:'response.output_text.done',response_id:id,text});f.event({type:'response.done',response:{id,status:'completed'}});};
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'early',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船合影'"})}]});
+  await delay(30);
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'跟纸船拍张合影'});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='early')));
+  assert.equal(commands.length,1);
+  say('r1','好，我来做这张合影。这次没做成，等下再试试。');
+  await delay(1800);
+  assert.equal(nudged(),0,'the turn\'s creation was asked for and answered');
+  // The check itself still works: a promise with no creation in its turn is nudged.
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',transcript:'再拍一张'});
+  say('r2','好，我来做这张合影。');
+  assert(await until(()=>nudged()===1,4000));
+});
+
+// The private record of creations (creation-archive.mjs) and #352's not-made results: one outcome row per creation,
+// carrying the same category tool.delivered carries, whether it ran, failed, threw or never started.
+test('each creation has one outcome row in the private record, with the category its delivery carries',async t=>{
+  let mode='made';const catalog=['exec','process'];
+  const f=await fixture(async()=>{throw Error('must not call Gateway tool');},'grok',{catalog,mediaCli:{forCall:async()=>({execute:async()=>{
+    if(mode==='throws')throw Object.assign(Error('generator down'),{submission:'not-submitted'});
+    if(mode==='error')return {isError:true,why:'refused by generator',content:[{type:'text',text:'failed'}],details:{status:'failed'}};
+    return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const run=async(callId,next)=>{mode=next;f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"},callId);
+    await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId));await delay(10);
+    return {made:f.audit.filter(e=>e.type==='creation.made'&&e.callId===callId),delivered:f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId)};};
+  let {made,delivered}=await run('ok','made');
+  assert.equal(made.length,1);assert.equal(made[0].ok,true);assert.equal(made[0].url,'https://cdn.test/made.png');assert.equal(made[0].errorKind,undefined);
+  ({made,delivered}=await run('error','error'));
+  assert.equal(made.length,1);assert.equal(made[0].ok,false);assert.equal(made[0].errorKind,'execution-failed');assert.equal(made[0].why,'refused by generator');
+  ({made,delivered}=await run('throws','throws'));
+  assert.equal(made.length,1,'a thrown execution is recorded once, at delivery');assert.equal(made[0].ok,false);assert.equal(made[0].errorKind,delivered.errorKind);
+  catalog.splice(0);
+  ({made,delivered}=await run('revoked','made'));
+  assert.equal(delivered.errorKind,'authorization-revoked');
+  assert.equal(made.length,1,'never started, still one row');
+  assert.deepEqual([made[0].ok,made[0].errorKind,made[0].notMade],[false,'authorization-revoked','not-made']);
+  // Every creation asked for has its outcome, and nothing else is recorded as one.
+  assert.deepEqual(f.audit.filter(e=>e.type==='creation.asked').map(e=>e.callId),['ok','error','throws','revoked']);
+  assert.deepEqual(f.audit.filter(e=>e.type==='creation.made').map(e=>e.callId),['ok','error','throws','revoked']);
+});
+
+test('a router-written edit: its pictures in order, and the same command with another list in their place',async()=>{
+  const {mediaArgv}=await import('./media-cli.mjs');
+  const command="makaron edit --image-model gpt-image-2.6-flare --ref v --aspect 3:4 --image 'a1' \"V 说 'hi'，在 a&b 门口\"";
+  const edit=editImages(command);
+  assert.deepEqual(edit.names,['a1','v']);assert.equal(edit.prompt,"V 说 'hi'，在 a&b 门口");
+  const rebuilt=edit.rebuild(['a2','camera','https://lent.test/x.jpg?a=1&b=2']);
+  assert.deepEqual(mediaArgv(rebuilt),['edit','--image','a2','--ref','camera','--ref','https://lent.test/x.jpg?a=1&b=2','--image-model','gpt-image-2.6-flare','--aspect','3:4',"V 说 'hi'，在 a&b 门口"]);
+  assert.match(rebuilt,/^makaron edit --image a2 /u);
+  // Not an edit, or not a command: nothing to weigh.
+  assert.equal(editImages("makaron video create --image a1 --script '动起来'"),null);
+  assert.equal(editImages('makaron edit $(rm -rf ~)'),null);
+});
+
+// GPT Live 1.1 tries a creation not made once more itself (gpt-live-provider.mjs, retry 'again'): in the private record the
+// second try is a creation of its own, with its own id, the arguments it went with and its own outcome.
+test('GPT Live 1.1: a creation tried again after the Gateway did not answer is recorded as a second creation, not folded into the first',async t=>{
+  const gateway=stallingGateway();
+  const routed="makaron edit --image-model gpt-image-2.6-flare --image a2 '纸船'";
+  const c=await gptLiveShelfCall(t,{},routed,{gateway,mediaAuthorization:{graceMs:20,waitMs:120,freshMs:0}});
+  await delay(5);
+  const first=c.delegate(1,'把这张改成纸船');
+  assert(await c.delivered(first));
+  assert.equal(c.commands.length,0);
+  const second=first+':r1';
+  assert(await until(()=>c.f.audit.some(e=>e.type==='creation.asked'&&e.callId===second)),'the second try reaches the service');
+  assert(await until(()=>gateway.questions.length>0));
+  gateway.answer(['exec','process']);
+  assert(await c.delivered(second));
+  assert.equal(c.commands.length,1);
+  const one=c.steps(first),two=c.steps(second);
+  assert.deepEqual(one.map(e=>e.type),['creation.asked','creation.filled','creation.made']);
+  assert.deepEqual([one.at(-1).ok,one.at(-1).errorKind,one.at(-1).notMade],[false,'authorization-unanswered','not-made']);
+  assert.deepEqual(two.map(e=>e.type),['creation.asked','creation.filled','creation.submitted','creation.made']);
+  assert.equal(two[0].args.command,routed,'the arguments it went with');
+  assert.equal(two.at(-1).ok,true);
+  assert.equal(c.f.audit.filter(e=>e.type==='creation.made').length,2);
 });

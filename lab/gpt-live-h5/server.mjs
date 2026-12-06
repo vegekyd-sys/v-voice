@@ -43,6 +43,7 @@ import {createMediaAccounts} from '../realtime-direct-tools/media-accounts.mjs';
 import {createVoiceMediaCli} from '../realtime-direct-tools/media-cli.mjs';
 import {createVoiceLarkReader,personalLarkReader} from '../realtime-direct-tools/lark-readonly.mjs';
 import { createVoiceTranscriptLog } from '../realtime-direct-tools/transcript-log.mjs';
+import { createCreationArchive } from '../realtime-direct-tools/creation-archive.mjs';
 import {VOICE_CONTEXT_HISTORY_REQUEST,voiceConversationContext} from '../realtime-direct-tools/conversation-context.mjs';
 import {grokVoice} from '../realtime-direct-tools/grok-provider.mjs';
 import {gptLiveVoice} from '../realtime-direct-tools/gpt-live-provider.mjs';
@@ -1633,6 +1634,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const nativeInterrupt=nativeInterruptModule
       ? ({inputSampleRate,...callbacks})=>new nativeInterruptModule.NativeInterruptAsr({apiKey:process.env.VOLCENGINE_ASR_API_KEY,inputSampleRate,...callbacks}):undefined;
     const voiceAudit=productionSpeaker?.audit??transcriptLog.audit;
+    // Every picture and video made in a call: the model's arguments, what was filled in, the command submitted and a copy of
+    // the file, in a private directory beside the call logs (creation-archive.mjs; VOICE_CREATION_ARCHIVE=0 turns it off).
+    const creations=process.env.VOICE_CREATION_ARCHIVE==='0'?null:createCreationArchive({directory:process.env.VOICE_CREATION_DIR??join(dirname(historyDirectories.transcripts),'creations'),
+      onError:({code})=>console.warn(JSON.stringify({type:'voice.creation-archive-error',code}))});
+    void creations?.prune().catch(()=>{});
     // Timing and outcome only; the picture's content is not written to the call log.
     // With lessons on, the board has one way of drawing: V's own answers are
     // illustrated by the lesson writer too (VOICE_BOARD_UNIFIED=0 keeps the old line-by-line director for them).
@@ -1702,7 +1708,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       grokModel:process.env.XAI_VOICE_MODEL,
       grokSpeed:Number(process.env.XAI_VOICE_SPEED ?? 1),
       grokExpressiveTags:process.env.XAI_VOICE_EXPRESSIVE_TAGS === '1',
-      audit:board?event=>{board.observe(event);assets?.observe(event);voiceAudit(event);}:voiceAudit,
+      audit:board?event=>{creations?.record(event);board.observe(event);assets?.observe(event);voiceAudit(event);}:event=>{creations?.record(event);voiceAudit(event);},
       toolEnvironment:Object.fromEntries(["LARKSUITE_CLI_CONFIG_DIR","LARKSUITE_CLI_DATA_DIR"].filter(key=>process.env[key]).map(key=>[key,process.env[key]])),
       apiKeys:{
       geminiLive:process.env.VOICE_GEMINI_LIVE==='1'?process.env.GOOGLE_API_KEY:undefined,

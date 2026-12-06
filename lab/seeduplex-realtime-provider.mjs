@@ -1232,6 +1232,8 @@ export class SeeduplexRealtimeVoiceBridge {
       // (A typed message is already shown as typed: what recognition makes of its speech is not a caption.)
       this.captionItem = this.typedTurns > 0 ? null : event.item_id;
       this.playbackEchoAt = null;
+      // (When the utterance began: what V was saying then is what its echo could be. playback-echo.mjs)
+      this.inputStartedAt = Date.now();
       if(this.request.nativeDuplex)this.request.onInputSpeech?.(true,this.typedTurns>0?{typed:true}:undefined);
       // Speech the service speaks for us (a board lesson) does not stop for the caller by
       // itself. On a native duplex call the phone already holds playback while someone talks;
@@ -1259,7 +1261,8 @@ export class SeeduplexRealtimeVoiceBridge {
       if(this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:Boolean(spoken?.trim()),...(this.typedTranscript?{typed:true}:{})});
       // V's own voice, heard again from a loud phone speaker while its reply still plays: the
       // reply goes on, and the model's answer to the echo is never played.
-      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&this.request.isPlaybackEcho?.(spoken)){
+      const startedAt=this.inputStartedAt;this.inputStartedAt=null;
+      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&this.request.isPlaybackEcho?.(spoken,{startedAt})){
         this.playbackEchoAt=Date.now();
         this.request.onEvent?.({direction:'server',type:'native.playback-echo',preservedResponseId:this.audioResponseId});
       }
@@ -1275,7 +1278,7 @@ export class SeeduplexRealtimeVoiceBridge {
       if (spoken && this.bargeInPending && this.playbackEchoAt === null) this.#cancelUpstreamResponse();
       this.bargeInPending = false;
     }
-    if(type === "conversation.item.input_audio_transcription.failed"){this.injectedCancelPending = false;if(this.typedTurns>0)this.typedTurns -= 1;}
+    if(type === "conversation.item.input_audio_transcription.failed"){this.injectedCancelPending = false;this.inputStartedAt = null;if(this.typedTurns>0)this.typedTurns -= 1;}
     if(type === "conversation.item.input_audio_transcription.failed" && this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:false});
     const continuingBatch = this.toolBatches.find((batch) => batch.continuing);
     const internalContinuationResponse =

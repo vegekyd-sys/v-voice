@@ -4,6 +4,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
+import {TOOL_ERROR_KINDS} from './tool-errors.mjs';
 
 /** Text and whitelisted connection diagnostics. No PCM, protocol or credentials. */
 export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},maxPending=256}={}) {
@@ -109,11 +110,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.on==='boolean')safe.on=event.on;
       // Argument names and their JSON types only (e.g. "kind:string,images:string").
       if(typeof event.argShape==='string'&&/^(?:[a-z_]{1,24}:(?:string|number|boolean|object|array|undefined),?){0,8}$/u.test(event.argShape))safe.argShape=event.argShape;
-      // Who a picture was judged to need (visual-subjects.mjs): two probabilities and the kinds of pictures named, never words.
+      // Who a picture was judged to need (visual-subjects.mjs): the probabilities and the kinds of pictures named, never words.
       // Why V was stopped (seedrealtime-provider.mjs): a word, never what was said.
       if(['caller-interrupted','cancel-unconfirmed'].includes(event.stage)&&typeof event.reason==='string'&&/^[a-z-]{1,40}$/u.test(event.reason))safe.reason=event.reason;
       if(event.stage==='visual-subjects'){
-        for(const key of ['withV','withCamera'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
+        for(const key of ['withV','withCamera','latestBase'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
+        // (The newest picture on the screen was put in place of the older one V named.)
+        if(event.rebased===true)safe.rebased=true;
         for(const key of ['added','images'])if(Array.isArray(event[key]))safe[key]=event[key].filter(kind=>['camera','v','other'].includes(kind)).slice(0,4);
         if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;
       }
@@ -141,9 +144,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.type==='tool.delivered')safe.status=event.result?.error||event.result?.isError?'error':event.result?.cancelled?'cancelled':'ok';
       // The live tool's refusals are service-written reasons, kept so a failed start or direction can be explained.
       if(event.type==='tool.delivered'&&['improv_live','send_task_updates'].includes(event.name)&&typeof event.result?.error==='string')safe.error=event.result.error.slice(0,120);
+      // Where a failed call failed: a category the service names (session.mjs TOOL_ERROR_KINDS), never a message.
+      if(event.type==='tool.delivered'&&safe.status==='error'&&TOOL_ERROR_KINDS.includes(event.errorKind))safe.errorKind=event.errorKind;
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // Each creation's permission check (media-authorization.mjs): what the Gateway's answer was and how long it took.
+    if(event.type==='media.authorization'&&['granted','provisional','unanswered','revoked','refused'].includes(event.outcome)&&Number.isFinite(event.ms))
+      return enqueue({...owner,type:event.type,outcome:event.outcome,ms:Math.max(0,Math.round(event.ms)),...(Number.isFinite(event.ageMs)?{ageMs:Math.max(0,Math.round(event.ageMs))}:{})});
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.

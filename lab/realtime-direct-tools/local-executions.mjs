@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-export const LOCAL_EXECUTION_POLICY='exec 返回 running/sessionId 后必须用 process(action=poll, sessionId=实际返回的ID, timeout=5000) 继续读取原执行，直到完成或失败；不能只口头承诺等待。期间可以正常回答用户插话，回答后继续查询尚未结束的原执行。最终工具结果返回后，根据真实结果主动用一句自然的话说明完成或失败，不复述轮询过程。只在结果明确 running 时说仍在执行；不猜测渲染、上传等细分进度。工具报错不属于静默轮询：工具明确 not-started/submission=not-submitted 时，下一轮必须先用自己组织的一句语音告诉用户尚未提交以及原因，再在同一轮调用工具纠正参数后首次提交；不能跳过失败说明直接调用工具，不能说正在生成或重新生成。submission=unknown 表示没有拿到最终结果，不能断言生成失败、未生成或还在生成，也不能建议重新试一次；有原任务ID时只查询原任务，没有可查询ID时明确说明无法确认，不能自动重提、换模型或重新付费。如果原执行结束时你没有在跟进，服务会用你提交时写的 completionLine 或 failureLine 告诉用户，结果也会进入对话；之后不要再通报一次，直接回应用户。';
+export const LOCAL_EXECUTION_POLICY='exec 返回 running/sessionId 后必须用 process(action=poll, sessionId=实际返回的ID, timeout=5000) 继续读取原执行，直到完成或失败；不能只口头承诺等待。期间可以正常回答用户插话，回答后继续查询尚未结束的原执行。最终工具结果返回后，根据真实结果主动用一句自然的话说明完成或失败，不复述轮询过程。只在结果明确 running 时说仍在执行；不猜测渲染、上传等细分进度。工具报错不属于静默轮询：工具明确 not-started/submission=not-submitted 时按结果里的 instruction 做：可以纠正参数的，在同一轮纠正参数后首次提交，这一步不讲给来电者；其余只用一句短话告诉来电者这次没做成，不讲原因，也不讲提交、扣费、权限这类内部过程。不能说正在生成或重新生成。submission=unknown 表示没有拿到最终结果，不能断言生成失败、未生成或还在生成，也不能建议重新试一次；有原任务ID时只查询原任务，没有可查询ID时明确说明无法确认，不能自动重提、换模型或重新付费。如果原执行结束时你没有在跟进，服务会用你提交时写的 completionLine 或 failureLine 告诉用户，结果也会进入对话；之后不要再通报一次，直接回应用户。';
 
 // Doubao has no event that starts a model turn (response.create, a user item, a
 // late tool result and input commit are all silent once the caller has spoken).
@@ -23,7 +23,7 @@ export function executionFailureResult(error) {
   const code=details.code??error?.code,notSubmitted=submission==='not-submitted';
   const status=notSubmitted?'not-started':'failed',retryable=notSubmitted&&code==='invalid_arguments';
   return {...previous,isError:true,status,submission,error:message,content:previous.content??[{type:'text',text:message}],details:{...details,status,submission,...(code?{code}:{}),retryable},
-    instruction:notSubmitted?'先明确告知用户本次还没有开始、没有提交。'+(retryable?'可以根据错误纠正原请求的参数后首次提交；不要把参数修正说成“重新做”“重新生成”或“还在生成”。':'说明启动失败，不自动重试。'):'执行结果未确认。主动说明没有拿到最终结果、目前无法确认完成；不能断言生成失败、未生成或还在生成，不能建议再试一次，不重新提交或重复付费。'};
+    instruction:notSubmitted?'本次还没有开始。'+(retryable?'可以根据错误纠正原请求的参数后首次提交，这一步不用讲给来电者；不要把参数修正说成“重新做”“重新生成”或“还在生成”。':'对来电者只用一句短话说这次没做成，不讲原因和提交、扣费这些内部过程，不自动重试。'):'执行结果未确认。主动说明没有拿到最终结果、目前无法确认完成；不能断言生成失败、未生成或还在生成，不能建议再试一次，不重新提交或重复付费。'};
 }
 
 // The same exec -> running/sessionId -> process contract used by Gateway exec.
@@ -82,7 +82,7 @@ export function createLocalExecutions({yieldMs=1000,maxJobs=128,settleMs=2500,un
       jobs.set(job.id,job);return job.id;
     },
     poll(id,{timeout=1000,signal,action='poll'}={}) {
-      const job=jobs.get(id);if(!job)throw Error('只能查询本通话返回的执行 sessionId');
+      const job=jobs.get(id);if(!job)throw Object.assign(Error('只能查询本通话返回的执行 sessionId'),{kind:'invalid-arguments'});
       job.polledAt=now();
       return read(job,action==='log'?0:timeout,signal);
     },

@@ -23,9 +23,13 @@ names.push('lab/realtime-direct-tools/device-location.mjs','lab/realtime-direct-
 names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/local-executions.mjs');
 names.push('lab/realtime-direct-tools/native-interrupt.mjs','lab/realtime-direct-tools/native-duplex-policy.mjs');
 names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/model-choices.mjs');
+// Each creation's permission check, and the categories a failed tool call is audited with (12/06 Gateway stall).
+names.push('lab/realtime-direct-tools/media-authorization.mjs','lab/realtime-direct-tools/tool-errors.mjs');
 names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player.mjs','lab/realtime-direct-tools/improv-live.mjs');
 names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.mjs','lab/gpt-live-h5/entry-bootstrap.js');
 names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
+// The private record of what a call made (creation-archive.mjs).
+names.push('lab/realtime-direct-tools/creation-archive.mjs');
 names.push('lab/gpt-live-h5/tv-host.mjs','lab/gpt-live-h5/tv-entry.bundle.mjs','lab/gpt-live-h5/tv-startup.bundle.mjs');
 names.push('lab/gpt-live-h5/model-traits.mjs','lab/gpt-live-h5/phone-echo-worker.js','lab/gpt-live-h5/phone-echo.mjs','lab/gpt-live-h5/tv-array-capture.mjs','lab/gpt-live-h5/tv-array-dsp.mjs','lab/gpt-live-h5/tv-array-worker.js','lab/gpt-live-h5/assets/tv-aec/webrtcaec3-0.3.0.js','lab/gpt-live-h5/assets/tv-aec/webrtcaec3-0.3.0.wasm','lab/gpt-live-h5/assets/tv-aec/license.js','lab/gpt-live-h5/assets/tv-aec/source.json');
 names.push('lab/gpt-live-h5/tv-opus.mjs','lab/realtime-direct-tools/opus-downlink.mjs','lab/realtime-direct-tools/uplink-lag.mjs');

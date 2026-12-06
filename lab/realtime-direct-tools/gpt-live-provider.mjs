@@ -108,8 +108,13 @@ const whole=text=>{
   return kept+' [已截断]';
 };
 /** A tool result as the plain text the model is given to answer from. */
+// A creation the service did not make, with what the model is to do about it (media-cli-policy.mjs `creationNotMade`).
+const notMade=result=>result?.status==='not-made'&&typeof result.error==='string';
 export function gptLiveResultText(name,result){
   if(typeof result==='string')return whole(result);
+  // Its instruction goes with it: one short sentence, no reasons. A second try is the provider's own (`submitToolResult`),
+  // so what is left after one is the sentence the instruction ends with.
+  if(notMade(result))return `没有成功：${bound(result.error,400)}\n${result.retry==='again'?'用一句很短的话说稍后再试，不讲原因。':bound(String(result.instruction??''),400)}`.trim();
   if(typeof result?.error==='string')return `没有成功：${bound(result.error,400)}`;
   if(result?.cancelled===true)return '这件事已取消，不要再提旧结果。';
   const value=compactSearchResult(name,result);
@@ -517,7 +522,7 @@ export class GptLiveBridge {
         if(this.closed||this.guess!==guess)return;
         this.guess=null;this.served={text,at:this.now()};
         const id=`host_${++this.ownCalls}`;
-        this.delegations.set(id,{text,state:'running',polls:0,name:choice.name,own:true});
+        this.delegations.set(id,{text,state:'running',polls:0,name:choice.name,args:choice.args,own:true});
         this.remember('tool','',{name:choice.name,query:String(choice.args?.topic??choice.args?.query??choice.args?.question??choice.args?.url??'')});
         this.request.onDiagnostic?.({stage:choice.name==='explain_on_board'?'lesson-unprompted':'typed-unprompted',elapsedMs:Math.round(this.now()-this.startedAt)});
         this.request.onToolCall?.({callId:id,name:choice.name,args:choice.args});
@@ -552,7 +557,7 @@ export class GptLiveBridge {
     }
     // The call is already being hung up (the service did it when V said goodbye without delegating).
     if(choice.name==='end_call'){if(this.ending){entry.state='done';return;}this.ending=true;this.endingAt=this.now();}
-    entry.name=choice.name;entry.state='running';
+    entry.name=choice.name;entry.args=choice.args;entry.state='running';
     this.remember('tool','',{name:choice.name,query:String(choice.args?.query??choice.args?.topic??choice.args?.question??choice.args?.url??'')});
     if(choice.name===GPT_LIVE_SELF_TOOL.name){
       // Nothing to look up: the model is told so, or it would wait for a result that is not coming.
@@ -628,7 +633,7 @@ export class GptLiveBridge {
         if(this.guess===guess)this.guess=null;
         this.served={text:guess.text,at:this.now()};
         const id=`host_${++this.ownCalls}`;
-        this.delegations.set(id,{text:guess.text,state:'running',polls:0,name:choice.name,own:true});
+        this.delegations.set(id,{text:guess.text,state:'running',polls:0,name:choice.name,args:choice.args,own:true});
         this.remember('tool','',{name:choice.name,query:String(choice.args?.query??choice.args?.topic??choice.args?.question??choice.args?.url??'')});
         this.request.onDiagnostic?.({stage:'promise-kept',elapsedMs:Math.round(this.now()-this.startedAt)});
         this.request.onToolCall?.({callId:id,name:choice.name,args:choice.args});
@@ -656,6 +661,13 @@ export class GptLiveBridge {
     const follow=this.follows.get(callId);if(follow)this.follows.delete(callId);
     const id=follow??callId,entry=this.delegations.get(id);
     if(!entry||entry.state==='done')return;
+    // A creation that was not made this time and may be on a second try (media-cli-policy.mjs, retry 'again'): a model
+    // with function tools is told to call once more with the same arguments; here the router made the call, so it does.
+    if(notMade(result)&&result.retry==='again'&&!entry.retried&&entry.args){
+      entry.retried=true;const retryId=`${id}:r1`;this.follows.set(retryId,id);
+      this.request.onToolCall?.({callId:retryId,name:entry.name,args:entry.args});
+      return;
+    }
     const sessionId=entry.name==='exec'||follow?runningExecution(result):null;
     // A creation that is still running is followed here, on the same execution,
     // the way a tool-calling model polls it; the model hears only the outcome.

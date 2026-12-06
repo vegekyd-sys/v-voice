@@ -90,8 +90,11 @@ export function createAssetsClient({request, onChange = () => {}, onSync = () =>
       if (closed) return '';
       try { const reply = await request({rev: rev(), address: id}); return reply?.address?.id === id && typeof reply.address.url === 'string' ? reply.address.url : ''; } catch { return ''; }
     },
-    /** A thing's picture is on screen. */
-    shown(id,ratio) { if (closed || seen.has(id) && (!ratio || shapes.has(id))) return; if(seen.has(id))told.delete(id); if(Number.isFinite(ratio) && ratio>0)shapes.set(id,ratio); seen.add(id); if (!asking && timer === null) schedule(300); },
+    /**
+     * A thing's picture is on screen. Told with the next request; one already on its way did not carry it, so another
+     * follows it (12/06 production: a picture loaded during a request was only reported 47 s later, with the next thing made).
+     */
+    shown(id,ratio) { if (closed || seen.has(id) && (!ratio || shapes.has(id))) return; if(seen.has(id))told.delete(id); if(Number.isFinite(ratio) && ratio>0)shapes.set(id,ratio); seen.add(id); if (asking) again = true; else if (timer === null) schedule(300); },
     dispose() { closed = true; clearTimer(timer); timer = null; },
   };
 }
