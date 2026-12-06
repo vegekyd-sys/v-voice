@@ -2,7 +2,7 @@
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
-import {modelTraits,RELAY_MODELS,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
+import {modelTraits,RELAY_MODELS,traitsWith,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
 import {NATIVE_FEATURES} from '../realtime-direct-tools/native-runtime.mjs';
 import {readJpegMark} from './frame-mark.mjs';
 import {LIVE_FRAME_LEND_MS} from '../realtime-direct-tools/live-frame.mjs';
@@ -1689,8 +1689,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // the `mediaPromise: 'judged'` trait. Without the key those models are never nudged: no word list stands in for it.
     const mediaPromise=decisions?createMediaPromiseJudge({evaluate:decisions}):null;
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
-    // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path; production names none.
-    const traitsFor=traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(','));
+    // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
+    // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
+    const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
     const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,assets,floorJudge,visualSubjects,mediaPromise,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.

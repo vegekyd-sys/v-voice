@@ -12,6 +12,10 @@
  *                 'delegation' — it hands over one sentence, and gpt-live-router.mjs picks the tool.
  * explains:       'lesson'     — an explanation is the explain_on_board tool: a script read out with the board;
  *                 'speech'     — the model explains in its own words and the board follows what it says.
+ * scriptAsResult: (with explains:'lesson') the lesson tool's result is held until the script is written and is the
+ *                 script itself, which the model reads out in its own turn. Without it a model that takes no typed
+ *                 turns (Doubao) answers the call at once ("好，我讲讲") and the service speaks the script for it
+ *                 later as a turn of its own (speech_text_buffer.commit), outside the model's turn state.
  * hostToolSpeech: the service speaks around a tool call for the model (cached start/progress lines in its
  *                 voice, or the model told to say one short line first).
  * typedTurns:     a text message from the service (a nudge, not the caller) can make the model act
@@ -84,6 +88,22 @@ export function traitsWithTrials(names=[]){
   const changed=new Map();
   for(const name of trials){const {model,traits}=TRAIT_TRIALS[name];changed.set(model,Object.freeze({...(changed.get(model)??modelTraits(model)),...traits}));}
   return model=>changed.get(model)??modelTraits(model);
+}
+/**
+ * A Candidate's own traits for some models, as JSON ({"seedrealtime":{"scriptAsResult":true}}), to compare ways of
+ * taking part without a model's name in code. Only the traits below may be set, to the values listed; anything
+ * else is refused, so a typo cannot quietly leave a Candidate on production's behaviour.
+ */
+const OVERRIDABLE=Object.freeze({explains:['lesson','speech'],scriptAsResult:[true,false]});
+export function traitsWith(text,base=modelTraits){
+  if(!text)return base;
+  const parsed=JSON.parse(text),overrides={};
+  for(const [model,traits] of Object.entries(parsed)){
+    if(!MODEL_TRAITS[model]||!traits||typeof traits!=='object')throw Error('Unknown model in trait overrides: '+model);
+    for(const [key,value] of Object.entries(traits))if(!OVERRIDABLE[key]?.includes(value))throw Error(`Trait ${key} cannot be set to ${JSON.stringify(value)}`);
+    overrides[model]=Object.freeze({...base(model),...traits});
+  }
+  return model=>overrides[model]??base(model);
 }
 /** The relay models a page or the App may dial, in one list (a new model is added above, nowhere else). */
 export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
