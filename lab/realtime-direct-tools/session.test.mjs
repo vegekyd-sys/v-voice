@@ -3278,6 +3278,46 @@ for(const client of ['web','app']){
     });
   }
 }
+// The same on the seedrealtime-duplex trial, with the caller's voice heard first and the words seconds later.
+for(const client of ['app']){
+  for(const toV of [true,false]){
+    test(`${client}, SeedRealtime duplex trial: over a lesson, words ${toV?'said to V stop it':'not said to V leave it playing'}`,async t=>{
+      const judged=[];
+      const script='长城建在山脊上。每隔一段有一座烽火台。烽火台用来传递消息。'.repeat(3);
+      const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativePlaybackPolicy:'assisted',traitsFor:traitsWithTrials(['seedrealtime-duplex']),
+        lesson:{available:true,audience:'all',prepare:async()=>({say:script})},
+        floorJudge:async input=>{judged.push(input);return {toV,probability:toV?0.9:0.1,ms:5};},
+        ...(client==='app'?{nativeRuntimeVersion:1}:{})});
+      t.after(()=>f.service.dispose());
+      const clears=()=>clientEffects(f,'audio.clear').length;
+      // V's lesson, read from a script: made in one go, still playing on the phone.
+      f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲长城'});
+      f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'长城'})}]});
+      assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script)));
+      f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+      f.event({type:'response.created',question_id:'lesson'});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+      f.event({type:'response.done',question_id:'lesson'});
+      // The caller speaks; Seed cancels the finished line and answers.
+      f.event({type:'response.canceled',question_id:'lesson'});
+      f.event({type:'conversation.item.input_audio_transcription.started',item_id:'over'});
+      {const loud=Buffer.alloc(960);for(let k=0;k<loud.length;k+=2)loud.writeInt16LE(k%4?3000:-3000,k);for(let k=0;k<20;k++){f.client.emit('message',loud,true);await delay(20);}}
+      await delay(1500);
+      f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'over',delta:toV?'停一下我问你':'妈妈你看这个'});
+      f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'over',transcript:toV?'停一下我问你':'妈妈你看这个'});
+      f.event({type:'response.created',question_id:'over'});
+      f.event({type:'response.output_audio.delta',question_id:'over',response_id:'answer',delta:pcmOfChars(5)});
+      assert(await until(()=>judged.length===1,2000),'the floor judge weighs the words');
+      assert(client==='app'?clientEffects(f,'playback.hold').length>0:f.client.sent.some(e=>e.type==='input.speech.started'),'the phone holds V while the caller speaks');
+      await delay(50);
+      assert.equal(clears(),toV?1:0);
+      const answered=f.client.sent.some(e=>e.type==='audio'&&e.responseId==='over'||e.type==='native.runtime'&&e.effects.some(x=>x.op==='audio.append'&&x.responseId==='over'));
+      assert.equal(answered,toV,'the model\'s answer plays only if the words were for V');
+    });
+  }
+}
 test('App media: every relay model gets Opus and uplink shedding unless the service leaves it out; older Apps keep PCM',async t=>{
  // Older App: no media declaration, nothing changes.
  const old=await fixture(undefined,'grok',{nativeRuntimeVersion:1});t.after(()=>old.service.dispose());
@@ -3897,9 +3937,12 @@ test('SeedRealtime duplex trial: a call made for V\'s own voice heard back is no
   assert.deepEqual(calls,[]);
   const answer=sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='again'));
   assert(answer&&JSON.parse(answer.items[0].content[0].text).ignored===true);
-  // What the model says on after that answer is not played either.
+  // What the model says on after that answer is not played either, nor are the calls it makes.
   bridge.receive({type:'response.created',question_id:'echo'});
   assert(diagnostics.includes('echo-reply-dropped'));
+  bridge.receive({type:'response.function_call_arguments.done',items:[{call_id:'again2',name:'explain_on_board',arguments:'{"topic":"月亮"}'}]});
+  assert.deepEqual(calls,[]);
+  assert(sent.some(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='again2')));
   // A remark the floor judge found not for V: the model's answer to it neither clears V nor drops the rest of V's line.
   const before=said().length;
   bridge.floorHold={host:null,scripted:true,items:new Set(['aside']),timer:null};

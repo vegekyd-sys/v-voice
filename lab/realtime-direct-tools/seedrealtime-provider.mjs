@@ -408,8 +408,12 @@ export class SeedRealtimeBridge {
         this.retire(id);
         this.send({type:'response.cancel'});
         r.onDiagnostic?.({stage:'echo-reply-dropped'});
+        // Its calls carry no id of theirs: on the duplex path, a call before the next reply is this one's (12/06: each echo
+        // of a lesson asked for the lesson again, and it restarted).
+        if (this.duplex) this.droppedReply = id;
         return;
       }
+      this.droppedReply = null;
       this.audioResponseId = id ?? randomUUID();
       this.outputId = null;
       // With V's line just sent and nobody mid-turn, this response is that line.
@@ -623,6 +627,7 @@ export class SeedRealtimeBridge {
         const question = e.question_id ?? this.inputOpen;
         for (const call of calls) {
           if (call.args === null) this.submitToolResult(call.callId,{error:'工具参数格式有误'});
+          else if (this.droppedReply) this.submitToolResult(call.callId,ECHO_CALL);
           else this.afterQuestion(question,()=>r.onToolCall?.(call),this.duplex ? () => this.submitToolResult(call.callId,ECHO_CALL) : undefined);
         }
         break;
@@ -725,6 +730,8 @@ export class SeedRealtimeBridge {
     clearTimeout(held?.timer);
     this.floorHold = null;
     if (outcome === 'cut') {
+      // (The session has cleared the phone itself: the answer that follows has nothing left to replace.)
+      if (this.duplex) this.playingId = null;
       const spoken = held?.host ? {host:held.host} : this.spoken;
       this.spoken = null;
       this.hostQueue = this.hostQueue.filter(line => !line.resume);
@@ -748,8 +755,9 @@ export class SeedRealtimeBridge {
     }
   }
   // Duplex: the model's answer (not one of V's own lines) replaces what the phone still plays of an earlier reply, as a
-  // new response replaces the speech on SeedDuplex. A held lesson is left to the floor judge (the session holds this
-  // answer, and the clear with it, until it has judged).
+  // new response replaces the speech on SeedDuplex. A lesson still playing is left to the floor judge: said to V, the
+  // session stops it itself; not for V, it plays on and this answer is dropped there. (Cleared here as well, it was
+  // cleared twice, the second time after the answer had begun; and a lesson the judge did not weigh was cut by a remark.)
   replaceOnPhone() {
     const id = this.audioResponseId, previous = this.playingId;
     if (this.playingId === id || this.passedOver.has(id)) return;
@@ -764,6 +772,7 @@ export class SeedRealtimeBridge {
       if (rest) this.cutLine = {text:rest,source:held.host.source,at:performance.now()};
     }
     if (!held?.scripted) this.hostQueue = this.hostQueue.filter(line => !line.resume);
+    if (held?.scripted || this.request.scriptedPlaying?.()) return;
     if (!(this.clientPlaying || performance.now() - (this.clientStoppedAt ?? -Infinity) < 300)) return;
     this.request.onDiagnostic?.({stage:'response-replaced'});
     this.request.onClearAudio?.('response-replaced',{retiredResponseId:previous});

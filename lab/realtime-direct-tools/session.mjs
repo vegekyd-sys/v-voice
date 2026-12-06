@@ -451,9 +451,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const floorSpeech=(s,active,detail)=>{
     if(!floorJudge||!floorModel(s)||s.speakerRouting||detail?.typed)return;
     if(active){
-      if(s.floor&&s.floor.state!=='dropped')return;
+      if(s.floor&&s.floor.state!=='dropped'){audit({type:'call.provider-status',voiceSessionId:s.id,stage:'floor-busy'});return;}
       const position=stillPlaying(s);
       s.floor=position?{state:'heard',responseId:position.responseId,position,held:[],calls:[],timer:null}:null;
+      // Whether what the caller is starting to say will be weighed, and if not why (no text: the state of V's speech only).
+      const seen=s.playing?s.playback.snapshot({chars:Array.from(s.playbackText.text).length}):null;
+      audit({type:'call.provider-status',voiceSessionId:s.id,stage:position?'floor-heard':!s.playing?'floor-not-playing':!seen?'floor-nothing-left':!seen.scripted?'floor-not-scripted':'floor-short'});
       return;
     }
     const floor=s.floor;if(!floor||floor.state!=='heard')return;
