@@ -60,5 +60,8 @@ export function gptLiveFromEnv(env=process.env,{fetchImpl,gatewayRequest}={}){
     ...(env.VOICE_GPT_LIVE_SCRIPTED_LESSONS==='1'?{scriptedLessons:true}:{}),
     ...(env.VOICE_GPT_LIVE_MODEL?{model:env.VOICE_GPT_LIVE_MODEL}:{}),
     ...(env.VOICE_GPT_LIVE_VOICE?{voice:env.VOICE_GPT_LIVE_VOICE}:{}),
+    // A Candidate's probe of the call's own session settings (12/07: the ChatGPT app opens its voice with
+    // voice_mode 'wingman' and language_code 'zh-cn'): a JSON object of extra fields, never on production.
+    ...(()=>{try{const fields=JSON.parse(env.VOICE_GPT_LIVE_SESSION_FIELDS??'null');return fields&&typeof fields==='object'&&!Array.isArray(fields)?{sessionFields:fields}:{};}catch{return {};}})(),
   };
 }

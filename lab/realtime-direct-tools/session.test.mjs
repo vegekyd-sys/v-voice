@@ -3805,3 +3805,48 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
 });
+
+test('talk:human swaps only the duplex rhythm paragraph, only for the model its trial names',async t=>{
+  const {nativeDuplexPolicy,NATIVE_DUPLEX_POLICY}=await import('./native-duplex-policy.mjs');
+  const instructionsOf=async(model,trials,options={})=>{
+    const f=await fixture(undefined,model,{...options,traitsFor:traitsWithTrials(trials)});t.after(()=>f.service.dispose());
+    return f.upstream.sent.find(e=>e.type==='session.create'||e.type==='session.update').session.instructions;
+  };
+  const strip=text=>text.replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/gu,'<time>').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu,'<id>');
+  const human=nativeDuplexPolicy({talk:'human'});
+  assert.equal(nativeDuplexPolicy(),NATIVE_DUPLEX_POLICY);assert.equal(nativeDuplexPolicy({talk:undefined}),NATIVE_DUPLEX_POLICY);
+  // Only the rhythm paragraph differs; the people, side-talk and barge-in rules stay word for word.
+  assert.equal(human.slice(human.indexOf('多人姓名：')),NATIVE_DUPLEX_POLICY.slice(NATIVE_DUPLEX_POLICY.indexOf('多人姓名：')));
+  // Style, not lines: its quoted phrases are marked as examples, and it keeps tools immediate and facts plain.
+  assert.match(human,/不是台词/u);assert.match(human,/立即调用工具/u);assert.match(human,/问题听清了就直接回答/u);assert.match(human,/不靠语气词/u);
+  for(const model of ['seeduplex','seedrealtime']){
+    const trial=model+'-human-talk',apiKeys={seeduplex:'test',seedrealtime:'test'};
+    const plain=await instructionsOf(model,[],{apiKeys}),on=await instructionsOf(model,[trial],{apiKeys}),other=await instructionsOf(model,[model==='seeduplex'?'seedrealtime-human-talk':'seeduplex-human-talk'],{apiKeys});
+    assert(plain.includes(NATIVE_DUPLEX_POLICY),model+': production keeps its rhythm');assert(!plain.includes(human));
+    assert(on.includes(human),model+': the trial tells the human rhythm');assert(!on.includes(NATIVE_DUPLEX_POLICY));
+    assert.equal(strip(on.replace(human,NATIVE_DUPLEX_POLICY)),strip(plain),model+': nothing else in the instructions changes');
+    assert.equal(strip(other),strip(plain),model+': the other model\'s trial leaves it as it is');
+  }
+});
+
+test('talk:human on a model without the duplex policy is one paragraph of its own, shaped by its traits',async t=>{
+  const {humanTalkPolicy,nativeDuplexPolicy}=await import('./native-duplex-policy.mjs');
+  const strip=text=>text.replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/gu,'<time>').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu,'<id>');
+  // Production: no model names a talk style, so no instructions change.
+  for(const model of ['seeduplex','seedrealtime','gemini-4-live','gpt-live-11','grok'])assert.equal(humanTalkPolicy(currentTraits(model)),'',model);
+  // Each trial reaches its own model; the text follows the model's traits, never its name.
+  const gemini=humanTalkPolicy(traitsWithTrials(['gemini-4-live-human-talk'])('gemini-4-live'));
+  const gpt=humanTalkPolicy(traitsWithTrials(['gpt-live-11-human-talk'])('gpt-live-11'));
+  const gptScripted=humanTalkPolicy({...traitsWithTrials(['gpt-live-11-human-talk'])('gpt-live-11'),explains:'lesson'});
+  assert.match(gemini,/立即调用工具/u);assert.match(gemini,/念讲稿时照稿/u);
+  assert.match(gpt,/立即委派/u);assert.doesNotMatch(gpt,/调用工具/u);assert.doesNotMatch(gpt,/念讲稿时照稿/u);assert.match(gptScripted,/念讲稿时照稿/u);
+  assert.equal(humanTalkPolicy(traitsWithTrials(['seedrealtime-human-talk'])('gemini-4-live')),'','another model\'s trial');
+  // The same paragraphs the duplex models get, so one wording reaches every model.
+  const duplexRhythm=nativeDuplexPolicy({talk:'human'}).split('\n多人姓名：')[0];
+  assert.equal(humanTalkPolicy({talk:'human',tools:'function',explains:'speech'}),duplexRhythm);
+  // In a call: the paragraph is added once and nothing else in the instructions changes.
+  const instructionsOf=async traitsFor=>{const f=await fixture(undefined,'grok',{traitsFor});t.after(()=>f.service.dispose());return f.upstream.sent.find(e=>e.type==='session.update').session.instructions;};
+  const plain=await instructionsOf(currentTraits),on=await instructionsOf(model=>({...currentTraits(model),talk:'human'}));
+  const paragraph=humanTalkPolicy({...currentTraits('grok'),talk:'human'});
+  assert.equal(on.split(paragraph).length,2);assert.equal(strip(on.replace(paragraph,'')),strip(plain));
+});

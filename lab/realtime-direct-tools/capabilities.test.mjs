@@ -91,3 +91,21 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
   assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:null,'gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
 });
+
+test('the human-talk trials set talk:human on one model each and on nothing else',async()=>{
+  const {traitsWithTrials,modelTraits,RELAY_MODELS}=await import('./capabilities.mjs');
+  for(const model of RELAY_MODELS)assert.equal(modelTraits(model).talk,undefined,model+': production names no talk style');
+  const models=['seeduplex','seedrealtime','gemini-4-live','gpt-live-11'];
+  for(const model of models){
+    const one=traitsWithTrials([model+'-human-talk']);
+    for(const other of RELAY_MODELS)assert.deepEqual(one(other),other===model?{...modelTraits(other),talk:'human'}:modelTraits(other),model+' trial on '+other);
+  }
+  const all=traitsWithTrials(models.map(model=>model+'-human-talk'));
+  for(const model of RELAY_MODELS)assert.equal(all(model).talk,models.includes(model)?'human':undefined);
+});
+test('the model-turns trial sets turns:model on GPT Live 1.1 alone; production names no turn owner',async()=>{
+  const {traitsWithTrials,modelTraits,RELAY_MODELS}=await import('./capabilities.mjs');
+  for(const model of RELAY_MODELS)assert.equal(modelTraits(model).turns,undefined,model);
+  const one=traitsWithTrials(['gpt-live-11-model-turns']);
+  for(const other of RELAY_MODELS)assert.deepEqual(one(other),other==='gpt-live-11'?{...modelTraits(other),turns:'model'}:modelTraits(other),other);
+});

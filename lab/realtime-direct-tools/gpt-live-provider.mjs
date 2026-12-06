@@ -25,6 +25,10 @@ const APPEND_MAX_BYTES=480,RESULT_MAX_CHARS=2400,SCRIPT_MAX_CHARS=3200;
 // (V's voice before its turn is known of, see `audio`: begun after this much quiet, kept this long at most, and passed on if V was still speaking this short a time ago.)
 const EARLY_PAUSE_MS=200,EARLY_MAX_MS=4000,EARLY_FRESH_MS=1000;
 const AUDIBLE=200,TAIL_MS=700,POLL_MS=5000,MAX_POLLS=48,MEDIA_TIMEOUT_MS=8000;
+// `turns: 'model'`: V's voice goes out the moment it is heard, as a reply of its own until an event names it (one no event
+// names is over this long after its last sound); a caller's sound does not cut V: once V has been quiet this long after it,
+// the model has stopped, and what the phone still holds of the reply is dropped (looked for this long at most).
+const EAGER_WAIT_MS=1500,YIELD_QUIET_MS=400,YIELD_MAX_MS=2500;
 // The model is not certain to speak when asked to open the call: ask again until it does.
 const GREETING_RETRY_MS=1900,GREETING_TRIES=3,HISTORY_TURNS=12,GUESS_MS=8000,TURN_WAIT_MS=1500,UNPROMPTED_MS=2500,SERVED_MS=30000;
 const same=(a,b)=>a.replace(/[\s\p{P}]/gu,'')===b.replace(/[\s\p{P}]/gu,'');
@@ -58,13 +62,24 @@ export const GPT_LIVE_IDENTITY=[
 ].join('\n');
 /** What the frontend model is told. It never sees schemas, only what the backend can do. */
 const onScreen=names=>`用户的屏幕上已经摆好了这几样的照片，按顺序是：${names.join('、')}。就按这个顺序把这几样讲到，讲到哪一样就说出它的名字；想补充别的，放在这几样之后。`;
-export function gptLiveDelegationPolicy(names,{display=true}={}){
+// talk:'human' (Tianyi 12/07, measured against the ChatGPT app on one made-up call): there, a pause in the middle of the
+// caller's sentence got a short sound and the finished sentence a one- or two-sentence reply with one question, in about
+// 0.9 s; here, the finished sentence got only a short sound and later answers ran 11-20 s of advice and lines to say.
+const HUMAN_TURNS=[
+  'Backchannel policy: 对方一句话说到一半停下来想的时候，可以很短地应一声让他知道你在听，然后接着听，不抢他的话。对方把一件事说完了，就马上真正回应：先接住他话里的感受或具体的那一点，用一两句话说，最多问一个问题。倾诉和闲聊时不给成段的建议，也不替他拟好要说的话；他问“怎么办”，先说最要紧的一点，他想听再往下讲。',
+  'Interruption policy: 你说话时对方只是轻声附和，你就接着把话说完；他真的插话、提出新问题或让你停，就停下来听，按他的新话回应；被打断的内容不自己续讲，除非他让你接着说。',
+];
+// Put first, ahead of the identity, the conversation so far and the tools: placed with the tools at the end, the two lines
+// above were not followed (12/07, second run: still 19-25 s of advice with lines for the caller to say).
+export const GPT_LIVE_HUMAN_HEAD='Turn-taking (highest priority, over every rule below, the Delivery exceptions included): 聊天和倾诉时，每次只说一两句短话，五秒上下：先接住对方话里的感受或具体那一点，再最多问一个问题，然后停下来听。不列建议，不替对方拟好要说的话；他问“怎么办”，只说最要紧的一点，他想听再往下讲。只有在念查到的结果、讲稿，或他明确要你讲解、讲故事时才说长。';
+export function gptLiveDelegationPolicy(names,{display=true,talk}={}){
   const has=name=>names.has(name);
   // What the backend can do: one line per tool this call has, shared with every delegation model (capabilities.mjs).
   const can=toolBriefs(names,{display});
   return [
+    ...(talk==='human'?HUMAN_TURNS:[
     'Backchannel policy: 用户说话时可以轻轻附和（嗯、对、哈哈），不抢话，不打断他的思路。',
-    'Interruption policy: 用户一开口就停下来听，按他的新话回应；被打断的内容不自己续讲，除非他让你接着说。',
+    'Interruption policy: 用户一开口就停下来听，按他的新话回应；被打断的内容不自己续讲，除非他让你接着说。']),
     'Delegation policy:',
     'Backend tools:',
     ...can.map(line=>`- ${line}`),
@@ -163,8 +178,10 @@ export function gptLiveInitialItems(instructions){
 const verbatim=text=>`原样念出 <say> 里的内容，不加开场白，不解释，不改写，不省略：<say>${text}</say>`;
 
 export class GptLiveBridge {
-  constructor(request,{createWebSocket,resolveAuth,route,loadMedia,fetchImpl=fetch,model=GPT_LIVE_MODEL,voice=GPT_LIVE_VOICE,notes='',screen=null,judge=null,resume=null,display=true,connectTimeoutMs=25000,pollGapMs=1500,now=()=>Date.now()}){
-    Object.assign(this,{request,createWebSocket,resolveAuth,route,loadMedia,fetchImpl,model,voice:gptLiveVoice(voice),notes,screen,judge,resume,display,connectTimeoutMs,pollGapMs,now});
+  constructor(request,{createWebSocket,resolveAuth,route,loadMedia,fetchImpl=fetch,model=GPT_LIVE_MODEL,voice=GPT_LIVE_VOICE,notes='',screen=null,judge=null,resume=null,display=true,connectTimeoutMs=25000,pollGapMs=1500,now=()=>Date.now(),turns=null,talk=null,sessionFields=null}){
+    Object.assign(this,{request,createWebSocket,resolveAuth,route,loadMedia,fetchImpl,model,voice:gptLiveVoice(voice),notes,screen,judge,resume,display,connectTimeoutMs,pollGapMs,now,talk});
+    // (Model traits: who decides when V speaks and stops, and how it is told to talk; see capabilities.mjs.)
+    this.sessionFields=sessionFields&&typeof sessionFields==='object'?sessionFields:null;this.modelTurns=turns==='model';this.alias=new Map();this.eagerTurns=0;this.voiceAt=-Infinity;this.provisional=null;
     this.delegations=new Map();this.background=new Set();this.follows=new Map();this.abort=new AbortController();
     this.early=[];this.earlyMs=0;this.earlyLoudAt=-Infinity;this.pauseMs=Infinity;this.lateMs=0;
     this.closed=false;this.ready=false;this.muted=false;this.bargeAt=0;this.judging=0;this.loudMs=0;this.loudAt=-Infinity;this.callerLoudAt=-Infinity;this.userDoneAt=-Infinity;this.skippedReported=0;this.turnOpen=false;this.turnLoud=false;this.turnDoneAt=0;this.turnId=null;this.userText='';this.replyText='';this.script=null;this.reading=false;this.heldBack=false;this.ending=false;this.nudged=false;this.delegated_=0;
@@ -192,11 +209,11 @@ export class GptLiveBridge {
       const headers={Authorization:`Bearer ${auth.token}`,'chatgpt-account-id':auth.accountId,'OpenAI-Alpha':'quicksilver=v2','session-id':randomUUID(),'thread-id':randomUUID(),'x-session-id':randomUUID()};
       const sdp=await this.peer.offer();
       const names=new Set((this.request.tools??[]).map(tool=>tool.name));
-      const instructions=[this.request.instructions,gptLiveDelegationPolicy(names,{display:this.display!==false})].join('\n');
+      const instructions=[...(this.talk==='human'?[GPT_LIVE_HUMAN_HEAD,'']:[]),this.request.instructions,gptLiveDelegationPolicy(names,{display:this.display!==false,talk:this.talk})].join('\n');
       const response=await this.fetchImpl(CALL_URL,{method:'POST',headers:{...headers,'content-type':'application/json'},signal:AbortSignal.timeout(20000),
-        body:JSON.stringify({sdp,session:{model:this.model,instructions,audio:{output:{voice:this.voice}},delegation:{type:'client'},initial_items:gptLiveInitialItems(instructions)}})});
+        body:JSON.stringify({sdp,session:{model:this.model,instructions,audio:{output:{voice:this.voice}},delegation:{type:'client'},initial_items:gptLiveInitialItems(instructions),...(this.sessionFields??{})}})});
       if(this.closed)return;
-      if(!response.ok){await response.text?.().catch(()=>'');return this.fail(response.status===401?'GPT Live 登录已过期，请稍后重试':`GPT Live 拒绝了这通电话（${response.status}）`);}
+      if(!response.ok){const body=await response.text?.().catch(()=>'')??'';let reason='';try{const error=JSON.parse(body)?.error??JSON.parse(body)?.detail;reason=String(error?.code??error?.param??(typeof error==='string'?error:'')).replace(/[^\w.\- ]/gu,'').slice(0,80);}catch{}this.request.onDiagnostic?.({stage:'provider-refused',code:`${response.status}${reason?':'+reason:''}`});return this.fail(response.status===401?'GPT Live 登录已过期，请稍后重试':`GPT Live 拒绝了这通电话（${response.status}）`);}
       const answer=await response.text();
       const callId=String(response.headers.get('location')??'').split('/').filter(Boolean).find(part=>CALL_ID.test(part));
       if(!callId||!answer.trim())return this.fail('GPT Live 没有返回通话信息');
@@ -337,6 +354,7 @@ export class GptLiveBridge {
       if(!this.ready||['authentication_error','invalid_api_key','invalid_token','token_expired','forbidden'].includes(code)||event.error?.status===401)this.fail(code==='forbidden'||!this.ready?'GPT Live 拒绝了这次会话，请重新拨号':'GPT Live 登录已过期，请重新拨号');
       return;
     }
+    if(this.modelTurns)event=this.claim(event);
     this.request.onEvent?.({direction:'server',type:event.type,responseId:event.turn?.id??event.turn_id});
     if(event.type==='session.started'&&!this.ready){this.ready=true;clearTimeout(this.timer);this.resolve();this.request.onReady?.();
       // A mid-call snapshot: the close-time one is dropped once the call is no longer current.
@@ -351,13 +369,18 @@ export class GptLiveBridge {
       this.userSpeaking=true;this.heard=true;this.userText='';this.request.onInputSpeech?.(true);
       if(!this.userTurn){let done;const settled=new Promise(resolve=>{done=resolve;});this.userTurn={done,settled};}
       // (While the call is being hung up the goodbye is left to play: the caller's own "拜拜" over it is not an interruption.)
-      if(!this.ending&&(this.turnOpen||this.now()-this.turnDoneAt<TAIL_MS)){this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});this.muted=true;this.bargeAt=this.now();}
+      if(!this.ending&&(this.turnOpen||this.now()-this.turnDoneAt<TAIL_MS)){
+        if(this.modelTurns)this.yieldIfStopped(this.turnId);
+        else{this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});this.muted=true;this.bargeAt=this.now();}
+      }
     }
     if(event.type==='turn.created'&&event.turn?.role==='assistant'){
       const id=event.turn.id,transcript=String(event.turn.transcript??'');
-      this.finishReply();
-      this.turnOpen=true;this.turnId=id;this.turnLoud=false;this.muted=false;this.spoke=true;this.replyText=transcript;
-      this.sayEarly(id);
+      // (A reply whose voice already went out under its own name, `eager`: it goes on under that name.)
+      const claimed=this.provisional?.id===id;if(claimed)this.provisional=null;
+      if(!claimed)this.finishReply();
+      this.turnOpen=true;this.turnId=id;this.turnLoud=claimed&&this.turnLoud;this.muted=false;this.spoke=true;this.replyText=transcript;
+      if(!claimed)this.sayEarly(id);
       // While a script is waiting to be read, a reply is not shown until it is known whether it is the script.
       if(this.script&&this.now()-this.script.at>SCRIPT_WINDOW_MS)this.script=null;
       this.reading=this.script?null:false;
@@ -456,6 +479,8 @@ export class GptLiveBridge {
     if(this.closed)return;
     let loud=false;for(let i=0;i+1<pcm.length;i+=2)if(Math.abs(pcm.readInt16LE(i))>AUDIBLE){loud=true;break;}
     const ms=pcm.length/48,pause=this.pauseMs;this.pauseMs=loud?0:pause+ms;
+    if(loud)this.voiceAt=this.now();
+    if(this.modelTurns)return this.eager(pcm,loud,ms,pause);
     // (Within 250 ms of a reply being cut off: its audio still in flight.)
     if((this.turnOpen||this.now()-this.turnDoneAt<TAIL_MS)&&!this.muted&&this.now()-this.bargeAt>=250){
       if(!this.turnLoud){if(!loud)return;this.turnLoud=true;}
@@ -474,6 +499,53 @@ export class GptLiveBridge {
     // (Not the reply the caller has just cut off: its last packets are still on their way for a moment.)
     }else if(loud&&pause>=EARLY_PAUSE_MS&&this.now()-this.bargeAt>=500){this.early=[pcm];this.earlyMs=ms;this.earlyLoudAt=this.now();}
     else if(loud)this.lateMs+=ms;
+  }
+  // `turns: 'model'`: what the model says goes out as it is heard, the way its own app plays it. A sound with no reply
+  // announced yet (a short one between the caller's words, or a reply whose event comes later) is a reply of its own
+  // until the event names it (`claim`), and over when none has after EAGER_WAIT_MS. Sound that goes straight on from a
+  // reply that is over is still its end, not a beginning.
+  eager(pcm,loud,ms,pause){
+    if(!(this.turnOpen||this.now()-this.turnDoneAt<TAIL_MS)){
+      if(!loud||pause<EARLY_PAUSE_MS){if(loud)this.lateMs+=ms;return;}
+      this.finishReply();
+      const id=`eager_${++this.eagerTurns}`;this.provisional={id,timer:null};
+      this.turnOpen=true;this.turnId=id;this.turnLoud=true;this.spoke=true;this.replyText='';
+      this.request.onDiagnostic?.({stage:'media-eager',elapsedMs:Math.round(this.now()-this.startedAt)});
+    }
+    const p=this.provisional;
+    if(p&&loud){clearTimeout(p.timer);p.timer=setTimeout(()=>this.unclaimed(p),EAGER_WAIT_MS);p.timer.unref?.();}
+    if(!this.turnLoud){if(!loud)return;this.turnLoud=true;}
+    this.request.onAudio?.(pcm,{responseId:this.turnId});
+  }
+  // A sound no reply ever claimed is over.
+  unclaimed(p){
+    if(this.closed||this.provisional!==p)return;
+    this.provisional=null;
+    if(this.turnId===p.id){this.turnOpen=false;this.turnDoneAt=0;}
+    this.request.onResponseDone?.({responseId:p.id,status:'completed'});
+  }
+  // The event that announces a reply whose voice is already out: from now on its events go under the name its voice went out with.
+  claim(event){
+    const p=this.provisional;
+    if(event.type==='turn.created'&&event.turn?.role==='assistant'&&p&&!this.alias.has(event.turn.id)){
+      clearTimeout(p.timer);this.alias.set(event.turn.id,p.id);if(this.alias.size>32)this.alias.delete(this.alias.keys().next().value);
+    }
+    const id=event.turn?.id,turnId=event.turn_id;
+    if(id&&this.alias.has(id))event={...event,turn:{...event.turn,id:this.alias.get(id)}};
+    if(turnId&&this.alias.has(turnId))event={...event,turn_id:this.alias.get(turnId)};
+    return event;
+  }
+  // `turns: 'model'`: whether the caller's sound stops V is the model's call. Once V has gone quiet after it, the
+  // model has stopped and what the phone still holds of the reply is dropped; V going on over a "嗯" is left alone.
+  yieldIfStopped(id){
+    clearTimeout(this.yieldTimer);const from=this.now();
+    const check=()=>{
+      if(this.closed||this.ending)return;
+      if(this.now()-this.voiceAt<YIELD_QUIET_MS){if(this.now()-from<YIELD_MAX_MS){this.yieldTimer=setTimeout(check,100);this.yieldTimer.unref?.();}return;}
+      this.request.onClearAudio?.('barge-in',{retiredResponseId:id});
+      this.request.onDiagnostic?.({stage:'model-yielded',elapsedMs:Math.round(this.now()-this.startedAt)});
+    };
+    this.yieldTimer=setTimeout(check,YIELD_QUIET_MS);this.yieldTimer.unref?.();
   }
   // What was kept of V's voice before this reply was announced goes out as its beginning.
   sayEarly(id){
@@ -685,7 +757,7 @@ export class GptLiveBridge {
     if(this.turnOpen)this.cutReply=gptLiveText(this.replyText);
     if(this.peer)this.request.onDiagnostic?.({stage:'media-stats',elapsedMs:Math.round(this.now()-this.startedAt),...this.peer.stats});
     this.finishReply();
-    this.closed=true;this.ready=false;clearInterval(this.statsTimer);clearTimeout(this.timer);clearTimeout(this.mediaTimer);clearTimeout(this.greetingTimer);clearTimeout(this.finishTimer);clearTimeout(this.netTimer);this.abort.abort();this.userTurn?.done();
+    this.closed=true;this.ready=false;clearInterval(this.statsTimer);clearTimeout(this.timer);clearTimeout(this.mediaTimer);clearTimeout(this.greetingTimer);clearTimeout(this.finishTimer);clearTimeout(this.netTimer);clearTimeout(this.yieldTimer);clearTimeout(this.provisional?.timer);this.abort.abort();this.userTurn?.done();
     try{if(this.socket?.readyState===1)this.socket.send(JSON.stringify({type:'session.close'}));}catch{}
     this.socket?.close();this.peer?.close();this.reject?.(Error('通话已关闭'));this.request.onClose?.('completed');
   }
