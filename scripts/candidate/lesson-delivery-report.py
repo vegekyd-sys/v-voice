@@ -59,6 +59,38 @@ for path in results:
         starts = [e['at'] for e in log if e['type'] == 'audio.start' and begin < e['at'] < end]
         content = [at for at in starts if lessons and at >= lessons[0]['ms']]
         scenes = sum(1 for r in drawn if r.get('type') == 'board.run' for op in r.get('drawn') or [] if isinstance(op, dict) and op.get('op') == 'scene')
+        # What of the lesson reached the phone. The text of a script is shown whole whatever happens, so it is measured
+        # in audio: the answer that begins when the script is handed over (the service's own reading, or the model's),
+        # heard = the audio generated for it, cut where an audio.clear retired it (playing starts with its first
+        # packet and runs in real time). Against the script's length at about five characters a second.
+        spans = {}
+        for r in events:
+            rid = r.get('responseId')
+            if r.get('type') == 'audio.delivery' and rid:
+                span = spans.setdefault(rid, {'id': rid, 'first': None, 'audioMs': 0, 'elapsedMs': None})
+                if r.get('phase') == 'first' and span['first'] is None: span['first'] = r['ms']
+                if r.get('phase') != 'first': span['audioMs'] = max(span['audioMs'], r.get('audioMs') or 0)
+                if r.get('phase') in ('summary',): span['elapsedMs'] = r.get('elapsedMs')
+        cleared = {r.get('retiredResponseId'): r for r in audit if r.get('type') == 'audio.clear' and r.get('retiredResponseId')}
+        # (The reading is the longest answer begun between the lesson's call and a few seconds after its script was handed
+        # over: the service's reading after a short "好，我讲讲", or the model's own answer, which may have begun with that
+        # line before the call. Without a lesson call, V's first answer after the caller's words.)
+        called = next((r['ms'] for r in events if r.get('type') == 'tool.call' and r.get('name') == 'explain_on_board'), None)
+        handed = next((r['ms'] for r in events if r.get('type') == 'tool.delivered' and r.get('name') == 'explain_on_board' and r.get('status') == 'ok'), None)
+        started = [v for v in spans.values() if v['first'] is not None]
+        if called is not None and handed is not None:
+            reading = max((v for v in started if called - 1500 <= v['first'] <= handed + 4000), key=lambda v: v['audioMs'], default=None)
+        else:
+            reading = min((v for v in started if v['first'] >= begin - 300), key=lambda v: v['first'], default=None)
+        heard = cut = None
+        if reading:
+            clear = cleared.get(reading['id'])
+            heard = reading['audioMs'] if not clear else min(reading['audioMs'], clear['ms'] - reading['first'])
+            if clear and clear['ms'] - reading['first'] < reading['audioMs'] - 500:
+                before = [(at, name) for name, at in said.items() if at <= clear['ms'] + 300]
+                cut = {'reason': clear.get('reason'), 'afterStep': max(before)[1] if before else None,
+                       'msAfterWords': round(clear['ms'] - max(before)[0]) if before else None}
+        expected = len(letters(script)) / 5.0 * 1000 if script else None
         entry = {
             'lessonCalls': len(calls), 'duplicates': sum(1 for r in events if r.get('type') == 'lesson.duplicate'),
             'scripts': len(lessons), 'scriptChars': len(letters(script)),
@@ -72,6 +104,10 @@ for path in results:
             'provider': sorted({r.get('stage') for r in events if r.get('type') == 'call.provider-status' and r.get('stage') in
                                 ('script-read', 'host-resumed', 'caller-interrupted', 'cancel-unconfirmed', 'playback-echo', 'echo-reply-dropped', 'turn-unanswered')}),
             'floor': [r.get('outcome') or r.get('toV') for r in events if r.get('type') == 'floor.judged'],
+            'readingAudioSec': round(reading['audioMs'] / 1000, 1) if reading else None,
+            'generatedInSec': round(reading['elapsedMs'] / 1000, 1) if reading and reading['elapsedMs'] is not None else None,
+            'heardSec': round(heard / 1000, 1) if heard is not None else None,
+            'heardShare': round(min(1.0, heard / expected), 2) if heard is not None and expected else None, 'cut': cut,
             'v': [text[:60] for text in v][:8],
         }
         for inner in ('hm', 'mid'):
