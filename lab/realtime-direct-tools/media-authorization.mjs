@@ -52,7 +52,7 @@ export function createMediaAuthorization({read, granted, confirmedAt = null, now
     error => unanswered(error) ? {answer: 'none', error} : deny(mediaError(String(error?.message ?? error), 'authorization-refused')),
   ).finally(() => { inflight = null; });
   const within = (promise, ms) => new Promise(resolve => {
-    const timer = setTimeout(() => resolve({answer: 'pending'}), ms);timer.unref?.();
+    const timer = setTimeout(() => resolve({answer: 'pending'}), ms);
     promise.then(value => { clearTimeout(timer);resolve(value); });
   });
   return {
