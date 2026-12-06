@@ -20,8 +20,9 @@ export const SEEDUPLEX_VOICE = "xiaohe";
 // refused upstream: the session opens, the model answers in text, and no audio ever arrives (a
 // silent call). So a caller's choice is checked against this list and nothing else is sent.
 // A lesson script handed to the model as its tool's result (trait scriptAsResult): how it is to be read. The page was
-// drawn sentence by sentence from the script, so it is read as written (as GPT Live is told, gpt-live-provider.mjs).
-export const READ_SCRIPT = '这是写好的讲稿，屏幕上的画面是按它一句一句准备的。现在从第一句开始按顺序原样讲完：字句和顺序照稿，不跳句、不换说法、不加开场白和结束语，不要先说“好”。“一次说一两句”不适用于讲稿，中途不要停下来等对方。讲的时候像自己讲给朋友听，有轻重、有停顿，不要念稿腔。讲完不要再调用讲解工具。';
+// drawn sentence by sentence from the script, and its mark follows the words, so it is read word for word (as Gemini is
+// told to read a script, gemini-live-provider.mjs flushNotice), only the voice its own.
+export const READ_SCRIPT = '这是写好的讲稿，屏幕上的画面是按它一句一句准备的。现在从第一句开始逐字读完：每个字和顺序都照稿，不跳句、不换说法、不加开场白和结束语，不要先说“好”。“一次说一两句”不适用于讲稿，中途不要停下来等对方。语气自然、有轻重和停顿，但字句不改。读完不要再调用讲解工具。';
 export const DOUBAO_PERSONAL_GREETING = "天懿，你好，我是 V，在呢。";
 export const SEEDUPLEX_VOICE_CHOICES = Object.freeze([
   ["xiaohe", "小何 · 甜美活泼"],
