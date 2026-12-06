@@ -158,6 +158,21 @@ export function directInstructions(catalog,context='',model='',options={}) {
 export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageGapMs:15000,factGapMs:6000,idleMs:45000,idleMax:2,quietAfterUserMs:4000,startMs:2500,max:12,correctionDelayMs:400,abandonedResponseMs:8000});
 
 // Every picture a creation command works from (--image / --ref), as written in it: links once they are lent.
+// The pictures a `makaron edit` command is made from (its base, then its references) and the same command with another
+// list in their place. A delegation model's router writes the command itself (gpt-live-router.mjs): its pictures are
+// weighed like create_visual's images. Null for anything else; the rest of the command is kept as it was.
+export function editImages(command){
+  let argv;try{argv=mediaArgv(command);}catch{return null;}
+  if(argv[0]!=='edit')return null;
+  const base=[],refs=[],rest=[];
+  for(let i=1;i<argv.length;i++){
+    if(['--image','--ref'].includes(argv[i])&&i+1<argv.length){(argv[i]==='--image'?base:refs).push(argv[++i]);continue;}
+    rest.push(argv[i]);
+  }
+  const at=rest.indexOf('--prompt'),prompt=at>=0?rest[at+1]??'':rest.at(-1)??'';
+  const word=token=>/^[\w.:/=@+-]+$/u.test(token)?token:"'"+token.replaceAll("'","'\\''")+"'";
+  return {names:[...base,...refs],prompt,rebuild:images=>['makaron','edit',...images.flatMap((name,i)=>[i?'--ref':'--image',name]),...rest].map(word).join(' ')};
+}
 const creationReferences=command=>{try{const argv=mediaArgv(command);const out=[];for(let i=0;i<argv.length-1;i++)if(['--image','--ref'].includes(argv[i]))out.push({flag:argv[i].slice(2),value:argv[i+1]});return out.slice(0,8);}catch{return [];}};
 
 // A creation's one outcome row in the private record (creation-archive.mjs): from the execution when it ran, otherwise
@@ -1095,6 +1110,31 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
       let callError=null;
+      const judgesSubjects=Boolean(visualSubjects&&traitsOf(s).visualSubjects==='judged');
+      // (Shared by create_visual and a delegation model's `makaron edit`: `named` is the pictures as the voice model or
+      // its router named them. Resolves to null when nothing was asked, or the call is gone.)
+      const judgeSubjects=async(named,{prompt,kind,tool})=>{
+        const cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
+        const isSelf=name=>String(name).trim().replace(/^@/u,'').toLowerCase()==='v',kindOf=name=>isLiveFrameName(name)?'camera':isSelf(name)?'v':'other';
+        const shelf=shelfFor(s)?assets:null,base=named.find(name=>kindOf(name)==='other'),worksFrom=base!==undefined;
+        // (The newest picture is the one the caller has picked, else the last one made: what "this one" is.)
+        const latest=shelf?.current?.(s.id)??null,madeBase=base&&shelf?.get?.(s.id,base.trim().replace(/^@/u,''));
+        // (Naming no picture on the screen while there is one, V may yet be asked for another version of it: synthetic call of
+        // 12/06 on the Candidate, "make another, you as a sprite, us unchanged" made from V's look alone.)
+        const fromLatest=!worksFrom&&Boolean(latest&&shelf?.get?.(s.id,latest));
+        const ask=[...(!named.some(isSelf)?(worksFrom?['selfReference']:fromLatest?['withV','selfReference']:['withV']):[]),...(cameraOn&&!named.some(isLiveFrameName)?['withCamera']:[]),
+          ...(madeBase?.kind==='image'&&latest&&madeBase.id!==latest&&!named.includes(latest)?['latestBase']:fromLatest?['fromLatest']:[])];
+        if(!ask.length)return null;
+        const what=id=>{const item=id&&shelf?.get?.(s.id,id);return item?{id:item.id,what:item.see||item.prompt||''}:null;};
+        const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt,kind,cameraOn,
+          ...(ask.includes('latestBase')?{screen:{named:what(madeBase.id),latest:what(latest)}}:ask.includes('fromLatest')?{screen:{latest:what(latest)}}:{})},{ask}).catch(()=>null);
+        if(!current(s))return null;
+        const {images,added,base:replaced}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,latest,isCamera:isLiveFrameName,isSelf});
+        const probabilities=Object.fromEntries(ask.map(name=>[name,verdict?.probabilities?.[name]??null]));
+        const fill={step:'visual-subjects',request:s.latestUserTurn?.text??'',asked:ask,probabilities,added,...(replaced?{base:replaced}:{})};
+        audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool,withV:verdict?.probabilities?.withV??verdict?.probabilities?.selfReference??null,withCamera:verdict?.probabilities?.withCamera??null,...(ask.includes('latestBase')?{latestBase:verdict?.probabilities?.latestBase??null}:ask.includes('fromLatest')?{latestBase:verdict?.probabilities?.fromLatest??null}:{}),ms:verdict?.ms??null,added,images:images.map(kindOf),...(replaced?{rebased:true}:{})});
+        return {images,fill,changed:Boolean(added.length||replaced)};
+      };
       if(call.name===CREATE_VISUAL_TOOL.name){
         // A picture the caller pointed at and the model left out is put in (call of 12/02 01:04: V's own
         // look, "the second one" and "a similar one" all made from words, so the video was not of the picture).
@@ -1102,7 +1142,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // when that is all the model named: the thing already shows V (synthetic calls of 12/02: 2 of 3 videos of V instead).
         let visual=call.args;
         const listed=visual?visualImages(visual.images):[];
-        const judged=Boolean(visual&&visualSubjects&&traitsOf(s).visualSubjects==='judged'&&s.visualTool),fills=[];
+        const judged=Boolean(visual&&judgesSubjects&&s.visualTool),fills=[];
         // The model answers what it hears before the words are recognised: the call can come while the caller's turn is
         // still being recognised, and what was said before it is then taken for the request (12/06 production: a group
         // photo judged on the line before, so neither V nor the camera was put in). For the models whose traits judge the
@@ -1124,33 +1164,30 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // Only `camera` and `v` are ever added, and only the newest picture put in place of, or before, what was named;
         // no answer in time changes nothing.
         if(judged&&Array.isArray(visualImages(visual.images))){
-          const named=visualImages(visual.images).map(String),cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
-          const isSelf=name=>String(name).trim().replace(/^@/u,'').toLowerCase()==='v',kindOf=name=>isLiveFrameName(name)?'camera':isSelf(name)?'v':'other';
-          const shelf=shelfFor(s)?assets:null,base=named.find(name=>kindOf(name)==='other'),worksFrom=base!==undefined;
-          // (The newest picture is the one the caller has picked, else the last one made: what "this one" is.)
-          const latest=shelf?.current?.(s.id)??null,madeBase=base&&shelf?.get?.(s.id,base.trim().replace(/^@/u,''));
-          // (Naming no picture on the screen while there is one, V may yet be asked for another version of it: synthetic call of
-          // 12/06 on the Candidate, "make another, you as a sprite, us unchanged" made from V's look alone.)
-          const fromLatest=!worksFrom&&Boolean(latest&&shelf?.get?.(s.id,latest));
-          const ask=[...(!named.some(isSelf)?(worksFrom?['selfReference']:fromLatest?['withV','selfReference']:['withV']):[]),...(cameraOn&&!named.some(isLiveFrameName)?['withCamera']:[]),
-            ...(madeBase?.kind==='image'&&latest&&madeBase.id!==latest&&!named.includes(latest)?['latestBase']:fromLatest?['fromLatest']:[])];
-          if(ask.length){
-            const what=id=>{const item=id&&shelf?.get?.(s.id,id);return item?{id:item.id,what:item.see||item.prompt||''}:null;};
-            const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt:visual.prompt,kind:visual.kind,cameraOn,
-              ...(ask.includes('latestBase')?{screen:{named:what(madeBase.id),latest:what(latest)}}:ask.includes('fromLatest')?{screen:{latest:what(latest)}}:{})},{ask}).catch(()=>null);
-            if(!current(s))return;
-            const {images,added,base:replaced}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,latest,isCamera:isLiveFrameName,isSelf});
-            const probabilities=Object.fromEntries(ask.map(name=>[name,verdict?.probabilities?.[name]??null]));
-            fills.push({step:'visual-subjects',request:s.latestUserTurn?.text??'',asked:ask,probabilities,added,...(replaced?{base:replaced}:{})});
-            audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??verdict?.probabilities?.selfReference??null,withCamera:verdict?.probabilities?.withCamera??null,...(ask.includes('latestBase')?{latestBase:verdict?.probabilities?.latestBase??null}:ask.includes('fromLatest')?{latestBase:verdict?.probabilities?.fromLatest??null}:{}),ms:verdict?.ms??null,added,images:images.map(kindOf),...(replaced?{rebased:true}:{})});
-            if(added.length||replaced)visual={...visual,images};
-          }
+          const judgement=await judgeSubjects(visualImages(visual.images).map(String),{prompt:visual.prompt,kind:visual.kind,tool:CREATE_VISUAL_TOOL.name});
+          if(!current(s))return;
+          if(judgement){fills.push(judgement.fill);if(judgement.changed)visual={...visual,images:judgement.images};}
         }
         if(fills.length||visual!==call.args)audit({type:'creation.filled',voiceSessionId:s.id,callId:call.callId,images:visual?visualImages(visual.images):null,fills});
         try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=Object.assign(Error(error.message),{kind:s.visualTool?'invalid-arguments':'tool-not-allowed'});
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
+      }else if(call.name==='exec'&&judgesSubjects&&s.mediaCliAvailable){
+        // A delegation model's picture is a `makaron edit` its router wrote (GPT Live 1.1): its pictures are weighed the same
+        // way, the caller's words waited for the same way. (A video's script names its pictures by position: not rewritten.)
+        const edit=editImages(call.args?.command),fills=[];
+        if(edit){
+          if(s.inputOpen){
+            const waitFrom=performance.now();
+            await callerWordsSettled(s,CALLER_WORDS_WAIT_MS);if(!current(s))return;
+            fills.push({step:'caller-words',waitedMs:Math.round(performance.now()-waitFrom)});
+          }
+          const judgement=await judgeSubjects(edit.names,{prompt:edit.prompt,kind:'image',tool:'exec'});
+          if(!current(s))return;
+          if(judgement){fills.push(judgement.fill);if(judgement.changed)call={...call,args:{...call.args,command:edit.rebuild(judgement.images)}};}
+          if(fills.length)audit({type:'creation.filled',voiceSessionId:s.id,callId:call.callId,images:judgement?.changed?judgement.images:edit.names,fills});
+        }
       }
       const signature=JSON.stringify([call.name,call.args]),old=s.seen.get(call.callId);
       if(old){if(old!==signature)emit(s,{type:'error',message:'工具身份冲突'});return;}
@@ -1469,7 +1506,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
         screen:shelfFor(s)?()=>assets.context(s.id):null,
-        route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})})});
+        route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})}),...(gptLive.fetchImpl?{fetchImpl:gptLive.fetchImpl}:{})});
       return s.model==='seeduplex'?new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket})
         :new GrokVoiceBridge(owned,{createWebSocket,apiKey:apiKeys.grok,model:grokModel,voice:s.voice,speed:grokSpeed,expressiveTags:grokExpressiveTags});
     };
