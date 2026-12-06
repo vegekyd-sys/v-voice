@@ -109,12 +109,13 @@ export function createVisualExecution(args) {
 // at most one short sentence and never the machinery behind it. (12/06, Candidate: refusals that read "本次没有提交、
 // 没有扣费" came back to the caller as "刚才那次没真正提交成功……这次还是没提交成功，我不重复硬发".)
 // `retry`: 'again' — nothing went wrong that lasts, one more call now; 'no' — not in this call; 'requested' — the
-// same request is already out, and this call is simply not used.
+// same request is already out, and this call is simply not used. `status: 'not-made'`, not 'not-started': the
+// Candidate's V retold 'not-started' as "我刚才其实没真正发起" and offered "你说一声开始做" (12/06, revoked catalog double).
 const NOT_MADE = Object.freeze({
-  again: Object.freeze({error: '这次没做成', status: 'not-started', retry: 'again',
+  again: Object.freeze({error: '这次没做成', status: 'not-made', retry: 'again',
     instruction: '对来电者最多说一句很短的话请对方稍等，不讲原因；接着用同样的参数再调用一次。再没做成，就用一句话说稍后再试，不再调用。'}),
-  no: Object.freeze({error: '这通电话现在不能创作', status: 'not-started', retry: 'no',
-    instruction: '用一句话告诉来电者现在做不了这个，不讲原因，不再调用。'}),
+  no: Object.freeze({error: '这通电话现在不能创作', status: 'not-made', retry: 'no',
+    instruction: '用一句话告诉来电者现在做不了这个，不讲原因。不要主动提出再做；来电者之后再要求时可以再调用一次，做不做得成由工具结果决定。'}),
   requested: Object.freeze({ok: false, status: 'already-requested', retry: 'no',
     instruction: '这个要求已经交出去了，这次调用没有用上。不用为它开口，也不要说做好了或没做成；那件作品的结果出来时照常告诉来电者。'}),
 });

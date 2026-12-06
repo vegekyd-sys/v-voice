@@ -1597,7 +1597,7 @@ test('media catalog revocation stops local execution without attempting Gateway 
  await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='revoked-media'));
  assert.equal(local,0);assert.equal(f.invocations.length,0);
  // (Told in the not-made shape; why stays in the audit.)
- const delivered=f.audit.find(e=>e.type==='tool.delivered');assert.equal(delivered.errorKind,'authorization-revoked');assert.equal(delivered.result.retry,'no');
+ const delivered=f.audit.find(e=>e.type==='tool.delivered');assert.equal(delivered.errorKind,'authorization-revoked');assert.equal(delivered.result.retry,'no');assert.equal(delivered.result.status,'not-made');
 });
 
 for(const model of ['grok','seeduplex'])test(`${model} long local exec returns a real process handle and final native tool result across interruption, without media memory`,async t=>{
@@ -3884,7 +3884,7 @@ test('a Gateway that does not answer and has not confirmed lately: the creation 
   assert(Date.now()-startedAt<1000,'not 20 s');
   assert.equal(commands.length,0);
   assert.equal(delivered().errorKind,'authorization-unanswered');
-  assert.equal(delivered().result.retry,'again');
+  assert.equal(delivered().result.retry,'again');assert.equal(delivered().result.status,'not-made');
   assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u);
 });
 
