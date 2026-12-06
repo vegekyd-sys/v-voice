@@ -3278,6 +3278,31 @@ for(const client of ['web','app']){
     });
   }
 }
+// SeedRealtime makes a lesson faster than it plays, and the service paces it to the phone: the lesson made in full is
+// still the floor judge's while it plays (12/06: a remark 8 s into a lesson was not weighed, "less than 2 s left").
+test('a SeedRealtime lesson made in full but still paced to the phone is still weighed by the floor judge',async t=>{
+  const judged=[];
+  const script='长城建在山脊上。每隔一段有一座烽火台。烽火台用来传递消息。'.repeat(3);
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativePlaybackPolicy:'assisted',nativeRuntimeVersion:1,
+    lesson:{available:true,audience:'all',prepare:async()=>({say:script})},
+    floorJudge:async input=>{judged.push(input);return {toV:false,probability:0.1,ms:5};}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲长城'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'长城'})}]});
+  assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script)));
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  f.event({type:'response.created',question_id:'lesson'});
+  // Ten seconds of it, made at once and finished.
+  for(let i=0;i<10;i++)f.event({type:'response.output_audio.delta',question_id:'lesson',response_id:'lv',delta:Buffer.alloc(48000).toString('base64')});
+  f.event({type:'response.done',question_id:'lesson'});
+  await delay(1200);
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'over'});
+  {const loud=Buffer.alloc(960);for(let k=0;k<loud.length;k+=2)loud.writeInt16LE(k%4?3000:-3000,k);for(let k=0;k<10;k++){f.client.emit('message',loud,true);await delay(20);}}
+  f.event({type:'conversation.item.input_audio_transcription.delta',item_id:'over',delta:'妈妈你看这个'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'over',transcript:'妈妈你看这个'});
+  assert(await until(()=>judged.length===1,2000),'the floor judge weighs the words');
+  assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='floor-heard'));
+});
 // The same on the seedrealtime-duplex trial, with the caller's voice heard first and the words seconds later.
 for(const client of ['app']){
   for(const toV of [true,false]){
