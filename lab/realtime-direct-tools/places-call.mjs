@@ -10,6 +10,8 @@ export const PLACES_ROUTING = '推荐地方用 recommend_places，不要用 expl
 export const PLACES_FOLLOW_UP = '之后：用户问其中某一家（第几个怎么样、几点关门、多远、电话），用这些事实直接回答，不要再调用；要换一批（近一点、便宜点、换一类、再来几家），带着新要求再调用 recommend_places，want 和 query 按新要求重写，near 沿用这次的，除非用户说了新地方；要订位、订房、排号或查某一家的详细评价，用 delegate_to_v，写上那一家的名字和地址。';
 // "here": the caller's own position. The voice model writes it as told (PLACES_TOOL); anything else names a place.
 const PLACES_NOTE_NONE = '\u0000places-note';
+// The city each call was last about (Amap's lookup gives it): a place named again without its city is looked for there.
+const regions = new Map();
 const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
 
 /**
@@ -32,7 +34,10 @@ export async function recommendPlaces({call, owner, bridge, location, places, as
     }
   }
   let found = {places: [], center: here, from: here ? 'here' : 'none'}, failure = '';
-  try { found = await places.search.search({query, near: nearCaller(near) ? '' : near, here, signal}); }
+  try {
+    found = await places.search.search({query, near: nearCaller(near) ? '' : near, here, region: regions.get(owner) ?? '', signal});
+    if (found.city) { regions.delete(owner); regions.set(owner, found.city); while (regions.size > 200) regions.delete(regions.keys().next().value); }
+  }
   catch (error) { failure = String(error?.message ?? error).slice(0, 120); }
   // "Near me" without the phone's position: the writer asks for a place instead of saying nothing was found.
   if (nearCaller(near) && !here) found = {...found, missing: 'location'};

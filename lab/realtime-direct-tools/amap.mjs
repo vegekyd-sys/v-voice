@@ -81,35 +81,40 @@ export function createAmapSearch({key = '', fetchImpl = amapFetch, now = Date.no
   };
   // A named place: the first point of interest that answers to the name, anywhere in China.
   const anchors = new Map();
-  const locate = async (named, signal) => {
-    if (anchors.has(named)) return anchors.get(named);
-    const body = await get('/v5/place/text', {keywords: named, page_size: '1'}, signal);
+  // `region`: the city the call was last about, so "新天地" said in a call about Shanghai is Shanghai's (12-06: it was
+  // Beijing's, 25 minutes from a Burger King).
+  const locate = async (named, region, signal) => {
+    const cached = `${region}\u0000${named}`;
+    if (anchors.has(cached)) return anchors.get(cached);
+    const body = await get('/v5/place/text', {keywords: named, page_size: '1', ...(region ? {region} : {})}, signal);
     const poi = body?.pois?.[0], at = lngLat(poi?.location);
-    const anchor = at ? {key: poi.id ? createHash('sha256').update(String(poi.id)).digest('hex').slice(0, 12) : '', name: text(poi.name, 80) || named, ...at} : null;
-    anchors.set(named, anchor); while (anchors.size > 300) anchors.delete(anchors.keys().next().value);
+    const anchor = at ? {key: poi.id ? createHash('sha256').update(String(poi.id)).digest('hex').slice(0, 12) : '', name: text(poi.name, 80) || named, city: text(poi.cityname, 20), ...at} : null;
+    anchors.set(cached, anchor); while (anchors.size > 300) anchors.delete(anchors.keys().next().value);
     return anchor;
   };
   // Around a point: within 3 km in Amap's own order (how well each fits and is thought of), else the nearest
   // within 15 km. Amap measures each one's distance from the point.
   const around = async (center, words, signal) => {
     const ask = (radius, sortrule) => get('/v5/place/around', {location: `${center.lng.toFixed(6)},${center.lat.toFixed(6)}`, keywords: words, radius: String(radius), sortrule,
-      page_size: '20', show_fields: 'business,photos'}, signal).then(body => (body?.pois ?? []).map(poi => placeFromAmap(poi, {now: now()})).filter(Boolean));
+      page_size: '20', show_fields: 'business,photos'}, signal).then(body => ({city: text(body?.pois?.[0]?.cityname, 20), places: (body?.pois ?? []).map(poi => placeFromAmap(poi, {now: now()})).filter(Boolean)}));
     const near = await ask(3000, 'weight');
-    return near.length >= 3 ? near : ask(15000, 'distance');
+    return near.places.length >= 3 ? near : ask(15000, 'distance');
   };
   return {
     available: Boolean(key),
-    async search({query, near = '', here = null, signal} = {}) {
+    async search({query, near = '', here = null, region = '', signal} = {}) {
       const words = text(query, 40);
       if (!words) throw Error('没有搜索词');
       const named = here ? '' : text(near, 60);
       if (!here && !named) return {places: [], center: null, from: 'unknown'};
-      const anchor = named ? await locate(named, signal) : null;
+      const anchor = named ? await locate(named, text(region, 20), signal) : null;
       if (named && !anchor) return {places: [], center: null, from: 'unknown'};
       const center = here ? wgs84ToGcj02(here) : {lat: anchor.lat, lng: anchor.lng};
-      const found = distinctPlaces(await around(center, words, signal)).filter(place => !anchor?.key || place.key !== anchor.key)
+      const nearby = await around(center, words, signal);
+      const found = distinctPlaces(nearby.places).filter(place => !anchor?.key || place.key !== anchor.key)
         .map(place => ({...place, metres: place.metres ?? distanceM(center, place)}));
-      return {places: found.slice(0, limit), center, datum: 'gcj02', from: here ? 'here' : 'named', ...(anchor ? {anchor: anchor.name} : {}), source: 'amap'};
+      const city = anchor?.city || nearby.city;
+      return {places: found.slice(0, limit), center, datum: 'gcj02', from: here ? 'here' : 'named', ...(anchor ? {anchor: anchor.name} : {}), ...(city ? {city} : {}), source: 'amap'};
     },
   };
 }

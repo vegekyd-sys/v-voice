@@ -79,3 +79,14 @@ test('the lookup: no position and no place is nothing to look around, not a sear
   const brave = {available: true, async search() { throw Error('should not be asked'); }};
   assert.deepEqual(await createPlaceLookup({brave}).search({query: '川菜', near: '', here: null}), {places: [], center: null, from: 'none'});
 });
+
+test('a place named again without its city is looked for in the city the call was about', async () => {
+  const {asked, fetchImpl} = fakeAmap({text: [poi('T', '示例广场', 121.47, 31.22, {cityname: '上海市'})], around: [[poi('A', '甲', 121.471, 31.22, {cityname: '上海市'}), poi('B', '乙', 121.472, 31.22), poi('C', '丙', 121.473, 31.22)]]});
+  const amap = createAmapSearch({key: 'k', fetchImpl});
+  const first = await amap.search({query: '川菜', near: '上海示例广场'});
+  assert.equal(first.city, '上海市');
+  await amap.search({query: '汉堡', near: '示例广场', region: first.city});
+  const texts = asked.filter(url => url.pathname.endsWith('/place/text'));
+  assert.equal(texts[0].searchParams.get('region'), null);
+  assert.equal(texts[1].searchParams.get('region'), '上海市');
+});

@@ -12,7 +12,7 @@ export const PLACES_TOOL = Object.freeze({type: 'function', name: 'recommend_pla
   parameters: {type: 'object', additionalProperties: false, required: ['want', 'query', 'near'], properties: {
     want: {type: 'string', description: '用户要什么，用用户的话写全（口味、预算、人数、不要哪几家）。'},
     query: {type: 'string', description: '地图搜索词，只写类别：国内用中文（川菜、火锅、酒店、咖啡），国外用英文（hotpot、hotel）。'},
-    near: {type: 'string', description: '用户说附近、这里、我家附近时写 here（工具自己取位置）；否则写那个地方的当地叫法，例如 上海新天地、Shibuya Station。'},
+    near: {type: 'string', description: '用户说附近、这里、我家附近时写 here（工具自己取位置）；否则写那个地方的当地叫法，带上城市，例如 上海新天地、Shibuya Station。'},
   }}});
 
 /** How far apart two points are, in metres (haversine, on WGS84 coordinates). */

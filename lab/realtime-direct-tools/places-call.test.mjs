@@ -13,7 +13,7 @@ test('"here": the phone is asked once, the position goes to the lookup, and V sa
     recommender: {hold() {}, recommend: async ({found}) => ({say: 'Near One 走八分钟。', cards: found.places})}};
   const result = await recommendPlaces({call: {callId: 'c1', args: {want: '附近好吃的', query: 'noodles', near: 'here'}}, owner: 'call', bridge: bridgeFor(log), location, places, audit: event => audited.push(event)});
   assert.deepEqual(result, {placesDelivered: true, cards: 1});
-  assert.deepEqual(searched[0], {query: 'noodles', near: '', here: {lat: 31.2235, lng: 121.4453}, signal: undefined});
+  assert.deepEqual(searched[0], {query: 'noodles', near: '', here: {lat: 31.2235, lng: 121.4453}, region: '', signal: undefined});
   const [, id, delivered, options] = log.find(entry => entry[0] === 'complete');
   assert.equal(id, 'c1');
   assert.equal(options.spokenText, 'Near One 走八分钟。', 'V says only the script');
