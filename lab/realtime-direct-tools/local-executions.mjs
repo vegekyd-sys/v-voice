@@ -23,7 +23,7 @@ export function executionFailureResult(error) {
   const code=details.code??error?.code,notSubmitted=submission==='not-submitted';
   const status=notSubmitted?'not-started':'failed',retryable=notSubmitted&&code==='invalid_arguments';
   return {...previous,isError:true,status,submission,error:message,content:previous.content??[{type:'text',text:message}],details:{...details,status,submission,...(code?{code}:{}),retryable},
-    instruction:notSubmitted?'先明确告知用户本次还没有开始、没有提交。'+(retryable?'可以根据错误纠正原请求的参数后首次提交；不要把参数修正说成“重新做”“重新生成”或“还在生成”。':'说明启动失败，不自动重试。'):'执行结果未确认。主动说明没有拿到最终结果、目前无法确认完成；不能断言生成失败、未生成或还在生成，不能建议再试一次，不重新提交或重复付费。'};
+    instruction:notSubmitted?'本次还没有开始。'+(retryable?'可以根据错误纠正原请求的参数后首次提交，这一步不用讲给来电者；不要把参数修正说成“重新做”“重新生成”或“还在生成”。':'对来电者只用一句短话说这次没做成，不讲原因和提交、扣费这些内部过程，不自动重试。'):'执行结果未确认。主动说明没有拿到最终结果、目前无法确认完成；不能断言生成失败、未生成或还在生成，不能建议再试一次，不重新提交或重复付费。'};
 }
 
 // The same exec -> running/sessionId -> process contract used by Gateway exec.

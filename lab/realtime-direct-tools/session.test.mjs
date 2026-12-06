@@ -1595,7 +1595,9 @@ test('media catalog revocation stops local execution without attempting Gateway 
  const f=await fixture(async()=>{throw Error('must not call Gateway tool');},'grok',{catalog,mediaCli:{forCall:async()=>({execute:async()=>{local++;return {};}})}});t.after(()=>f.service.dispose());
  catalog.splice(0);f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare 'x'"},'revoked-media');
  await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='revoked-media'));
- assert.equal(local,0);assert.equal(f.invocations.length,0);assert.match(f.audit.find(e=>e.type==='tool.delivered').result.error,/撤回/);
+ assert.equal(local,0);assert.equal(f.invocations.length,0);
+ // (Told in the not-made shape; why stays in the audit.)
+ const delivered=f.audit.find(e=>e.type==='tool.delivered');assert.equal(delivered.errorKind,'authorization-revoked');assert.equal(delivered.result.retry,'no');
 });
 
 for(const model of ['grok','seeduplex'])test(`${model} long local exec returns a real process handle and final native tool result across interruption, without media memory`,async t=>{
@@ -3804,4 +3806,172 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   // The camera's frames reach the model.
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
+});
+
+// 12/06 17:57 (Candidate, SeedRealtime on SeedDuplex's adapter): the Gateway stalled for 49 s, and two group photos each
+// waited 20 s for its tools.catalog before failing. A Gateway double here: the call's own catalog is read at once, then
+// every later question waits until the test answers it. SeedDuplex (production) shares this path.
+function stallingGateway(){
+  const questions=[];let opened=false;
+  const tools=ids=>({groups:[{tools:ids.map(id=>({id}))}]});
+  return {questions,
+    answer(ids){questions.shift().resolve(tools(ids));},
+    fail(code='TIMEOUT'){questions.shift().reject(Object.assign(Error('Gateway request tools.catalog '+code),{code}));},
+    request:async method=>{
+      if(method!=='tools.catalog')return {ok:true};
+      if(!opened){opened=true;return tools(['memory_search','web_search','exec','process']);}
+      return new Promise((resolve,reject)=>questions.push({resolve,reject}));
+    }};
+}
+const stallModels=[['seeduplex',{}],['seedrealtime',{apiKeys:{seedrealtime:'sr-key'},traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex'])}]];
+
+for(const [model,extra] of stallModels)test(`${model}: with the Gateway not answering, a creation goes ahead on the call's recent confirmation instead of waiting 20 s`,async t=>{
+  const gateway=stallingGateway(),commands=[];
+  const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:80},
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const startedAt=Date.now();
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只纸船'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'stalled',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"})}]});
+  assert(await until(()=>commands.length===1,2000),'made while the Gateway is silent');
+  assert(Date.now()-startedAt<1500);
+  assert.equal(gateway.questions.length,1,'the Gateway was asked once, and the question stays open');
+  assert.equal(f.audit.find(e=>e.type==='media.authorization').outcome,'provisional');
+  gateway.answer(['exec','process']);await delay(20);
+  // A second creation once the Gateway answers again: no grace, a plain grant.
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'再画一只'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'answered',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"})}]});
+  assert(await until(()=>gateway.questions.length===1));
+  gateway.answer(['exec','process']);
+  assert(await until(()=>commands.length===2));
+  assert.deepEqual(f.audit.filter(e=>e.type==='media.authorization').map(e=>e.outcome),['provisional','granted']);
+});
+
+for(const [model,extra] of stallModels)test(`${model}: the Gateway's no still stops creations, a running one included, and V is told it in one shape`,async t=>{
+  const gateway=stallingGateway(),commands=[];let aborted=null;
+  const f=await fixture(undefined,model,{...extra,gateway,mediaAuthorization:{graceMs:80,waitMs:200},
+    mediaCli:{forCall:async()=>({execute:async(command,signal)=>{commands.push(command);await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));aborted=signal.reason;throw signal.reason;}})}});
+  t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只纸船'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'running',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"})}]});
+  assert(await until(()=>commands.length===1));
+  // The open question is answered: exec and process are gone. The creation that went ahead on the earlier answer stops.
+  gateway.answer(['memory_search']);
+  assert(await until(()=>aborted!==null));
+  assert.equal(aborted.kind,'authorization-revoked');
+  // Asked again, the Gateway is silent: its last answer was no, so nothing goes ahead.
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'再画一只'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'after',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船二'"})}]});
+  const delivered=()=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='after');
+  assert(await until(delivered));
+  assert.equal(commands.length,1,'nothing more made');
+  assert.equal(delivered().errorKind,'authorization-revoked');
+  assert.equal(delivered().result.retry,'no');
+  assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u,'no machinery for V to repeat');
+});
+
+test('a Gateway that does not answer and has not confirmed lately: the creation fails within the wait as "try again", and the audit says why',async t=>{
+  const gateway=stallingGateway(),commands=[];
+  const f=await fixture(undefined,'seeduplex',{gateway,mediaAuthorization:{graceMs:20,waitMs:120,freshMs:0},
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  await delay(5);
+  const startedAt=Date.now();
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'画一只纸船'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'silent',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"})}]});
+  const delivered=()=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='silent');
+  assert(await until(delivered));
+  assert(Date.now()-startedAt<1000,'not 20 s');
+  assert.equal(commands.length,0);
+  assert.equal(delivered().errorKind,'authorization-unanswered');
+  assert.equal(delivered().result.retry,'again');
+  assert.doesNotMatch(JSON.stringify(delivered().result),/提交|扣费|核验|权限|Gateway|catalog/u);
+});
+
+// The same call: "你把你自己放进去一起合影吧" … "放在那个小" … "们的中间" (the first two made, the third refused twice). The model's
+// create_visual for the caller's addition came 0.3 s before the addition's words were recognised.
+test('with 主动说话 on, a creation for words the caller is still saying is not refused as "no new request"',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex']),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  const refused=callId=>f.audit.find(e=>e.type==='tool.refused'&&e.callId===callId);
+  const create=callId=>event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一家人和 V 在沙发上合影'})}]});
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const voiced=async()=>{const before=up().sent.length;for(let i=0;i<300&&up().sent.slice(before).filter(e=>e.type==='input_audio_buffer.append').length<10;i++){f.client.emit('message',loud,true);await delay(20);}};
+  assert.equal(await f.service.setProactive(id,true),true);
+  // The caller asks: made.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});await voiced();
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'把你自己也放进来一起合影'});
+  create('first');
+  assert(await until(()=>delivered('first')));
+  assert.equal(commands.length,1);
+  // The caller goes on ("…in the middle") and the model asks again before those words are recognised.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u2'});await voiced();
+  create('addition');
+  await delay(150);
+  assert(!refused('addition'),'not refused while the caller\'s words are still being recognised');
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u2',transcript:'放在两个小朋友中间'});
+  assert(await until(()=>delivered('addition')));
+  assert.equal(commands.length,2);
+  // The same again, with nothing new from the caller: refused, and V is not handed anything to say about it.
+  create('again');
+  assert(await until(()=>refused('again')));
+  assert.equal(commands.length,2);
+  const told=up().sent.find(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('again'))??up().sent.filter(e=>JSON.stringify(e).includes('already-requested')).at(-1);
+  assert(told,'the refusal reaches the model');
+  assert.doesNotMatch(JSON.stringify(told),/提交|扣费|没有提出/u);
+  // A turn the provider opened that turns out to be no words at all: refused after the wait, not held.
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u3'});
+  create('nothing-said');
+  event({type:'conversation.item.input_audio_transcription.failed',item_id:'u3'});
+  assert(await until(()=>refused('nothing-said')));
+  assert.equal(commands.length,2);
+});
+
+test('with 主动说话 on, a creation that made nothing leaves the caller\'s request for one more try',async t=>{
+  const commands=[];let fail=true;
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex']),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);if(fail){fail=false;throw Object.assign(Error('generator down'),{submission:'not-submitted'});}return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const delivered=callId=>f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  const create=callId=>event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'纸船'})}]});
+  assert.equal(await f.service.setProactive(id,true),true);
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  for(let i=0;i<20;i++){f.client.emit('message',loud,true);await delay(20);}
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',transcript:'画一只纸船'});
+  create('failed');
+  assert(await until(()=>delivered('failed')));
+  assert.equal(delivered('failed').errorKind,'execution-failed');
+  create('retry');
+  assert(await until(()=>delivered('retry')));
+  assert.equal(commands.length,2);
+  // Only once: a third call for the same words is refused.
+  create('third');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='third')));
+});
+
+// "们的中间" began a second before V's next reply ("……夹在两个小朋友中间") reached the phone, and was taken for its echo.
+for(const [name,beforeReply,expectEcho] of [
+  ['words begun before V\'s reply reached the phone are not its echo',true,false],
+  ['words begun after it, made of it, still are',false,true],
+])test(name,async t=>{
+  const f=await fixture(undefined,'seeduplex');t.after(()=>f.service.dispose());
+  const pcm=Buffer.alloc(8);pcm.writeFloatLE(.1,0);pcm.writeFloatLE(.2,4);
+  const reply=(id,text)=>{f.event({type:'response.output_text.delta',response_id:id,delta:text});f.event({type:'response.output_text.done',response_id:id,text});
+    f.event({type:'response.output_audio.started',response_id:id});f.event({type:'response.output_audio.delta',response_id:id,delta:pcm.toString('base64')});};
+  reply('first','好，我站到船边跟大家合一张。');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  if(beforeReply){f.event({type:'conversation.item.input_audio_transcription.started'});await delay(5);}
+  reply('second','明白，我坐到两个小朋友中间。');
+  if(!beforeReply){await delay(5);f.event({type:'conversation.item.input_audio_transcription.started'});}
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'们的中间'});
+  const row=f.audit.find(e=>e.type==='transcript'&&e.role==='user');
+  assert.equal(row.playbackEcho===true,expectEcho);
 });
