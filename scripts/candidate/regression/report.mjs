@@ -27,7 +27,7 @@ const by = (scores, key) => { const o = {}; for (const s of scores) for (const [
 const CUT_NAMES = {echo: '回声', interjection: '嗯/碎片', bystander: '旁人', ack: '好的', caller: '真插话', nothing: '无人说话'};
 const cutText = o => Object.entries(o ?? {}).map(([k, n]) => `${CUT_NAMES[k] ?? k} ${n}`).join('、') || '0';
 const cutBy = scores => { const o = {}; for (const s of scores) for (const [k, n] of Object.entries(s.lessons?.cutBy ?? {})) o[k] = (o[k] ?? 0) + n; return cutText(o); };
-const wrongBy = scores => { const o = {}; for (const s of scores) for (const [k, n] of Object.entries(s.cuts?.by ?? {})) if (k !== 'caller') o[k] = (o[k] ?? 0) + n; return cutText(o); };
+const wrongBy = scores => { const o = {}; for (const s of scores) for (const [k, n] of Object.entries(s.cuts?.by ?? {})) if (!['caller', 'ack'].includes(k)) o[k] = (o[k] ?? 0) + n; return cutText(o); };
 const latency = scores => { const v = scores.flatMap(s => s.firstAudioMs?.values ?? []); return v.length ? `${median(v)} / ${p90(v)}` : '—'; };
 
 const METRICS = [

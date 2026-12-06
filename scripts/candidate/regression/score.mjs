@@ -149,6 +149,7 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
 
   // 6–8. Lines that need reading, asked of the Decisions model one at a time.
   const judged = {premature: null, repeat: null, madeAfterFail: null, restart: null, ackTwice: null};
+  const yes = [];  // which lines were judged yes (only with --text, for reading on V)
   const ask = async (name, predicate, instructions, state) => {
     if (!judge) return null;
     const p = await judge(name, {predicate, instructions}, state).catch(() => null);
@@ -157,7 +158,7 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
   const tally = async (key, items, fn) => {
     if (!judge) return;
     let n = 0, asked = 0;
-    for (const item of items) { const v = await fn(item); if (v != null) { asked++; if (v) n++; } }
+    for (const item of items) { const v = await fn(item); if (v != null) { asked++; if (v) { n++; yes.push({key, at: item.r?.at ?? item.reply?.at ?? item.at ?? item.later?.at ?? item.l?.at ?? null}); } } }
     judged[key] = n; judged[key + 'Asked'] = asked;
   };
   const modelLines = [...byResponse.values()].filter(r => r.source == null && r.text);
@@ -229,6 +230,7 @@ export async function scoreCall(result, audit, {judge = null, text = false, file
     firstAudioMs: {p50: median(latencies), p90: p90(latencies), n: latencies.length, values: latencies.map(Math.round)},
     judged: Boolean(judge), judgedAsked: Object.fromEntries(Object.entries(judged).filter(([k]) => k.endsWith('Asked'))),
   };
+  if (text) score.judgedYes = yes.map(y => ({key: y.key, s: y.at == null ? null : Math.round((y.at - result.startedWall) / 100) / 10}));
   if (text) score.said = [...byResponse.values()].map(r => ({s: Math.round((r.at - result.startedWall) / 100) / 10, who: r.source ? 'V·' + r.source : 'V', text: r.text.slice(0, 120)}))
     .concat(transcripts.filter(t => t.role === 'user' && t.final !== false).map(t => ({s: Math.round((t.at - result.startedWall) / 100) / 10, who: '来电者', text: (t.text ?? '').slice(0, 80)})))
     .sort((a, b) => a.s - b.s);
