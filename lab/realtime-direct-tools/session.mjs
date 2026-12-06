@@ -69,6 +69,24 @@ export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用
 // A lookup the voice model's own tool cannot make (no permission, not set up) is not the end of the
 // request: the backend has its own access. Said with the refusal itself, where the model reads it.
 export const handoffHint=(name,message,tools=[])=>!tools.some(tool=>tool.name==='delegate_to_v')?'':name==='send_task_updates'?(/尚未要求|交付入口|工具参数/u.test(String(message??''))?SEND_ELSEWHERE_HINT:''):['feishu_calendar','lark_read','memory_search','read','web_fetch','openclaw_tool'].includes(name)&&/permission|denied|forbidden|unauthori[sz]ed|scope|权限|未授权|未配置|没有这个|not granted/iu.test(String(message??''))?'（这是你这里查不了，不是这件事办不成：用 delegate_to_v 把用户的原话交给后台去查，并告诉用户交给后台了。）':'';
+// A caller turn the provider has opened and not yet recognised (onInputSpeech). Its words come after it closes, in
+// the same event; whoever waits for them is told on the next turn of the event loop, once they are in.
+const CALLER_WORDS_WAIT_MS=3000;
+function callerTurnOpen(s,open){
+  s.inputOpen=open;
+  if(open||!s.inputWaiters?.size)return;
+  const waiting=[...s.inputWaiters];s.inputWaiters.clear();
+  setImmediate(()=>{for(const resolve of waiting)resolve();});
+}
+function callerWordsSettled(s,ms){
+  return new Promise(resolve=>{
+    const done=()=>{clearTimeout(timer);s.inputWaiters?.delete(done);resolve();};
+    const timer=setTimeout(done,ms);timer.unref?.();
+    (s.inputWaiters??=new Set()).add(done);
+  });
+}
+// A tool call ended because the call or the request went away (never a failure to report).
+const cancelledError=()=>Object.assign(Error('本次任务已取消'),{kind:'cancelled'});
 // send_task_updates only forwards this call's backend task to the call's own group. Sending what was
 // made in the call, or to another group, is a send the backend does. Call efecdf3d (11-25): "把这个视频
 // 发到我跟艾瑞特和你的那个群" went to send_task_updates, whose refusal read as "ask the user to confirm";
@@ -136,6 +154,9 @@ export function directInstructions(catalog,context='',model='',options={}) {
 // Pacing of task narration (ms). A stage must hold for settleMs before it is
 // announced, so a burst of quick tool calls becomes one line.
 export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageGapMs:15000,factGapMs:6000,idleMs:45000,idleMax:2,quietAfterUserMs:4000,startMs:2500,max:12,correctionDelayMs:400,abandonedResponseMs:8000});
+
+// Every picture a creation command works from (--image / --ref), as written in it: links once they are lent.
+const creationReferences=command=>{try{const argv=mediaArgv(command);const out=[];for(let i=0;i<argv.length-1;i++)if(['--image','--ref'].includes(argv[i]))out.push({flag:argv[i].slice(2),value:argv[i+1]});return out.slice(0,8);}catch{return [];}};
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
@@ -868,6 +889,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(!lent&&!made)throw Error(LIVE_FRAME_MISSING);
           if(made)audit({type:'call.live-frame',voiceSessionId:s.id,use:'create',lapsed:true,asset:made});
           args={...args,command:withLiveFrameLink(args.command,lent?.url??made)};
+          (s.creationFrames??=new Map()).set(callId,lent?{ageMs:lent.ageMs,until:lent.until??null}:{stoodIn:made});
           // Without the board's shelf nothing turns V's own look into a link: lend it the way the shelf does.
           if(!shelfFor(s)&&namesSelfImage(args.command)){
             let self=null;try{self=await assets?.share?.('standing:v');}catch{self=null;}
@@ -905,6 +927,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             }catch{/* The draft is what is submitted. */}
             if(executionSignal.aborted||!current(s)&&!(s.lost&&shelved.id))throw Error('本次任务已取消');
           }
+          // What is submitted, every link in it, and what the board takes it to be made from (creation-archive.mjs).
+          const madeAs=shelved.id?assets.get?.(s.id,shelved.id):null,frame=s.creationFrames?.get(callId);s.creationFrames?.delete(callId);
+          audit({type:'creation.submitted',voiceSessionId:s.id,callId,command,references:creationReferences(command),...(shelved.id?{asset:shelved.id,from:madeAs?.from||null,refs:madeAs?.refs??[]}:{}),...(frame?{frame}:{})});
           const work=mediaRunner().then(runner=>runner.execute(command,executionSignal,{reuseExisting:mediaStatusQuestion(requestToken.text),requestToken}));
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
           const cleanup=work.then(()=>{},()=>{});cleanup.outlives=Boolean(shelved.id);s.localCleanups.add(cleanup);
@@ -912,6 +937,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
+          audit({type:'creation.made',voiceSessionId:s.id,callId,...(shelved.id?{asset:shelved.id}:{}),ok:!output.isError&&Boolean(output.media?.url),...(output.media?.url?{kind:output.media.kind,url:output.media.url,...(output.media.taskId?{taskId:output.media.taskId}:{})}:{}),...(output.isError?{why:String(output.why??output.content?.[0]?.text??'').slice(0,400)}:{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
           if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
@@ -1027,6 +1053,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // The model's own arguments, before anything here fills them in: for comparing models on synthetic calls only
       // (VOICE_AUDIT_TOOL_ARGUMENTS=1 on a Candidate). They may hold the caller's words: off by default.
       if(auditToolArguments)audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
+      // Every picture or video asked for, as the model asked for it, for the private record of creations (creation-archive.mjs:
+      // on V only, never the call log or the page). With what the caller had last said when it came.
+      if(call.name===CREATE_VISUAL_TOOL.name||call.name==='exec'&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??''))
+        audit({type:'creation.asked',voiceSessionId:s.id,callId:call.callId,tool:call.name,model:s.model,args:call.args??null,request:s.latestUserTurn?.text??''});
       // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
       // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
       const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
@@ -1046,24 +1076,47 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // when that is all the model named: the thing already shows V (synthetic calls of 12/02: 2 of 3 videos of V instead).
         let visual=call.args;
         const listed=visual?visualImages(visual.images):[];
+        const judged=Boolean(visual&&visualSubjects&&traitsOf(s).visualSubjects==='judged'&&s.visualTool),fills=[];
+        // The model answers what it hears before the words are recognised: the call can come while the caller's turn is
+        // still being recognised, and what was said before it is then taken for the request (12/06 production: a group
+        // photo judged on the line before, so neither V nor the camera was put in). For the models whose traits judge the
+        // request, the turn the provider opened is waited for, briefly (the same wait as the 主动说话 guard's).
+        if(judged&&s.inputOpen){
+          const waitFrom=performance.now();
+          await callerWordsSettled(s,CALLER_WORDS_WAIT_MS);if(!current(s))return;
+          fills.push({step:'caller-words',waitedMs:Math.round(performance.now()-waitFrom)});
+        }
         if(visual&&Array.isArray(listed)&&shelfFor(s)){
           const id=assets.pointed?.(s.id,s.latestUserTurn?.text);
-          if(id&&!listed.includes(id)&&(!listed.length||id!=='v'&&listed.every(name=>name==='v'))){visual={...visual,images:[id]};audit({type:'call.provider-status',voiceSessionId:s.id,stage:'reference-filled',tool:CREATE_VISUAL_TOOL.name});}
+          if(id&&!listed.includes(id)&&(!listed.length||id!=='v'&&listed.every(name=>name==='v'))){visual={...visual,images:[id]};fills.push({step:'reference-filled',from:listed,to:[id]});audit({type:'call.provider-status',voiceSessionId:s.id,stage:'reference-filled',tool:CREATE_VISUAL_TOOL.name});}
         }
         // Who has to be in it (V itself, what the camera shows) is also weighed from the caller's words by a decision
         // model, for a model whose traits say so (visual-subjects.mjs): the voice model leaves `v` or `camera` out of a
-        // group photo (12/04: production twice in one call, Candidate both). Only `camera` and `v` are ever added, and
-        // only to a call that names nothing else on the screen; no answer in time adds nothing.
-        if(visual&&Array.isArray(visualImages(visual.images))&&visualSubjects&&traitsOf(s).visualSubjects==='judged'&&s.visualTool){
+        // group photo (12/04: production twice in one call, Candidate both). When it works from a picture on the screen,
+        // the same model is asked whether the caller means the newest one instead, and whether V's own look is wanted as
+        // well (12/06). Only `camera` and `v` are ever added, and only the newest picture put in place of the one named;
+        // no answer in time changes nothing.
+        if(judged&&Array.isArray(visualImages(visual.images))){
           const named=visualImages(visual.images).map(String),cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
           const isSelf=name=>String(name).trim().replace(/^@/u,'').toLowerCase()==='v',kindOf=name=>isLiveFrameName(name)?'camera':isSelf(name)?'v':'other';
-          if(!named.some(name=>kindOf(name)==='other')&&(!named.some(isSelf)||cameraOn&&!named.some(isLiveFrameName))){
-            const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt:visual.prompt,kind:visual.kind,cameraOn}).catch(()=>null);
-            const {images,added}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,isCamera:isLiveFrameName,isSelf});
-            audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??null,withCamera:verdict?.probabilities?.withCamera??null,ms:verdict?.ms??null,added,images:images.map(kindOf)});
-            if(added.length)visual={...visual,images};
+          const shelf=shelfFor(s)?assets:null,base=named.find(name=>kindOf(name)==='other'),worksFrom=base!==undefined;
+          // (The newest picture is the one the caller has picked, else the last one made: what "this one" is.)
+          const latest=shelf?.current?.(s.id)??null,madeBase=base&&shelf?.get?.(s.id,base.trim().replace(/^@/u,''));
+          const ask=[...(!named.some(isSelf)?[worksFrom?'selfReference':'withV']:[]),...(cameraOn&&!named.some(isLiveFrameName)?['withCamera']:[]),
+            ...(madeBase?.kind==='image'&&latest&&madeBase.id!==latest&&!named.includes(latest)?['latestBase']:[])];
+          if(ask.length){
+            const what=id=>{const item=id&&shelf?.get?.(s.id,id);return item?{id:item.id,what:item.see||item.prompt||''}:null;};
+            const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt:visual.prompt,kind:visual.kind,cameraOn,
+              ...(ask.includes('latestBase')?{screen:{named:what(madeBase.id),latest:what(latest)}}:{})},{ask}).catch(()=>null);
+            if(!current(s))return;
+            const {images,added,base:replaced}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,latest,isCamera:isLiveFrameName,isSelf});
+            const probabilities=Object.fromEntries(ask.map(name=>[name,verdict?.probabilities?.[name]??null]));
+            fills.push({step:'visual-subjects',request:s.latestUserTurn?.text??'',asked:ask,probabilities,added,...(replaced?{base:replaced}:{})});
+            audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??verdict?.probabilities?.selfReference??null,withCamera:verdict?.probabilities?.withCamera??null,...(ask.includes('latestBase')?{latestBase:verdict?.probabilities?.latestBase??null}:{}),ms:verdict?.ms??null,added,images:images.map(kindOf),...(replaced?{rebased:true}:{})});
+            if(added.length||replaced)visual={...visual,images};
           }
         }
+        if(fills.length||visual!==call.args)audit({type:'creation.filled',voiceSessionId:s.id,callId:call.callId,images:visual?visualImages(visual.images):null,fills});
         try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
@@ -1301,7 +1354,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // and native-runtime clients get them only when they declared `caption`.
       onInputCaption: s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting
         ? text => emit(s, {type:'input.caption', text:request.isPlaybackEcho(text) ? '' : text}) : undefined,
-      onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
+      onInputSpeech:(active,detail)=>{callerTurnOpen(s,active);floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
       onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
       onTranscript:(role,text,final,source,metadata={})=>{
