@@ -657,14 +657,15 @@ test('the App page reads the same default model as /api/status, with no call (pa
   const offered={models:()=>[{id:'seeduplex',available:true},{id:'seedrealtime',directVision:true,available:true}],dispose:async()=>{},close:async()=>{}};
   const f=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:offered});
   const reply=await f.request('page/default-model',{});assert.equal(reply.status,200);
-  assert.deepEqual(await reply.json(),{defaultModel:'seedrealtime',chosen:null});
+  const catalog=[{id:'seeduplex',label:'seeduplex',available:true},{id:'seedrealtime',label:'seedrealtime',available:true,directVision:true}];
+  assert.deepEqual(await reply.json(),{defaultModel:'seedrealtime',chosen:null,models:catalog});
   assert.equal(f.calls.length,0);
   // The caller's pick on the App is kept and answered with the default from then on; a model not offered is refused.
   assert.equal((await f.request('page/model-choice',{model:'seeduplex'})).status,200);
-  assert.deepEqual(await (await f.request('page/default-model',{})).json(),{defaultModel:'seedrealtime',chosen:'seeduplex'});
+  assert.deepEqual(await (await f.request('page/default-model',{})).json(),{defaultModel:'seedrealtime',chosen:'seeduplex',models:catalog});
   assert.equal((await f.request('page/model-choice',{model:'grok'})).status,400);
   const without={models:()=>[{id:'seeduplex',available:true}],dispose:async()=>{},close:async()=>{}};
   const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
-  assert.deepEqual(await (await g.request('page/default-model',{})).json(),{defaultModel:'seeduplex',chosen:null});
+  assert.deepEqual(await (await g.request('page/default-model',{})).json(),{defaultModel:'seeduplex',chosen:null,models:[{id:'seeduplex',label:'seeduplex',available:true}]});
   assert.equal((await f.request('page/no-such-feature',{})).status,404);
 });

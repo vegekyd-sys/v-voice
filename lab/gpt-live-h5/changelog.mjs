@@ -229,6 +229,13 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-island-camera.20261206.1',date:'2026-12-06',
+    title:'从灵动岛打的电话，相机也是视频通话',
+    items:[
+      '修复：从灵动岛、操作按钮或 Siri 打的 SeedRealtime 电话，进到 App 里相机显示成拍照按钮，像是换成了小何。现在和在 App 里拨号一样，是实时视频；不用更新 App。',
+    ],
+  },
+  {
     version:'voice-seedrealtime-duplex.20261206.1',date:'2026-12-06',
     title:'SeedRealtime 改用 SeedDuplex 的通话方式：讲解更完整，少抢话',
     items:[

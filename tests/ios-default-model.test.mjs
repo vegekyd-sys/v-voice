@@ -133,3 +133,20 @@ test('the service keeps each caller\'s pick in a private file, model ids only', 
     assert.deepEqual(Object.keys(JSON.parse(await readFile(file, 'utf8'))['tianyi:']).sort(), ['at', 'model']);
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
+
+test('a call started before the App read the catalog: the entry catalog says which model watches the camera', async () => {
+  const {withCatalog} = await import('../ios/H5/default-model.mjs');
+  const builtIn = [{id: 'seeduplex', label: '小何', available: true}, {id: 'grok', label: 'Grok', available: true}, {id: 'gpt-live', label: 'GPT Live One', available: true}];
+  const catalog = [{id: 'seeduplex', label: '小何', available: true}, {id: 'seedrealtime', label: 'SeedRealtime', available: true, directVision: true}];
+  // Island call of 12/05 on SeedRealtime: the built-in list has no SeedRealtime and no word on the camera.
+  const filled = withCatalog(builtIn, 'seedrealtime', catalog);
+  assert.equal(filled.find(m => m.id === 'seedrealtime')?.directVision, true);
+  assert.equal(filled.find(m => m.id === 'seeduplex')?.directVision, false);
+  assert.equal(filled.length, 4);
+  // Not the call's model: nothing added that the App could not dial.
+  assert.equal(withCatalog(builtIn, 'seeduplex', catalog).length, 3);
+  // The App's own catalog list is kept as it is; no catalog, nothing changes.
+  const own = [{id: 'seedrealtime', label: 'SeedRealtime', available: true, directVision: true}, {id: 'seeduplex', label: '小何', available: true, directVision: false}];
+  assert.equal(withCatalog(own, 'seedrealtime', catalog), own);
+  assert.equal(withCatalog(builtIn, 'seedrealtime', null), builtIn);
+});

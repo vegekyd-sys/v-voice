@@ -1156,7 +1156,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!feature) return json(res,404,{error:'没有这个入口'});
         ({pathname, params} = feature(params));
       }
-      if (pathname === "/api/page-default-model") return json(res, 200, {defaultModel, chosen: await modelChoices.get(choiceKey(binding))});
+      // (With the entry's catalog: an App that dialed from the island before it read /api/status has only its built-in list,
+      // which knows nothing of SeedRealtime or what can watch the camera, and the page showed a photo button, 12/05.)
+      if (pathname === "/api/page-default-model") return json(res, 200, {defaultModel, chosen: await modelChoices.get(choiceKey(binding)),
+        models: entryModels(binding).map(m => ({id: m.id, label: m.label ?? m.id, available: m.available !== false, ...(m.directVision ? {directVision: true} : {})}))});
       if (pathname === "/api/page-model-choice") {
         const model = typeof params?.model === 'string' ? params.model : '';
         if (!phoneModels().some(m => m.id === model && m.available)) return json(res, 400, {error: '没有这个模型'});
