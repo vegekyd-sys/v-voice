@@ -13,7 +13,8 @@ import datetime, difflib, json, pathlib, re, sys
 name, results = sys.argv[1], sys.argv[2:]
 root = pathlib.Path('/var/lib/v-voice-candidates') / name / 'transcripts'
 letters = lambda text: ''.join(re.findall(r'[一-鿿\w]', text or ''))
-iso = lambda value: datetime.datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp() * 1000
+# An audit row's time: epoch milliseconds, or an ISO string.
+iso = lambda value: value if isinstance(value, (int, float)) else datetime.datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp() * 1000
 
 
 def lines(pattern, call):
@@ -35,8 +36,8 @@ for path in results:
     if not call:
         print(json.dumps({'result': path, 'error': 'no call'}))
         continue
-    audit = [dict(row, ms=iso(row['at']) - wall) for row in lines('2*.jsonl', call) if isinstance(row.get('at'), str)]
-    board = [dict(row, ms=iso(row['at']) - wall) for row in lines('board-*.jsonl', call) if isinstance(row.get('at'), str)]
+    timed = lambda rows: [dict(row, ms=iso(row['at']) - wall) for row in rows if isinstance(row.get('at'), (str, int, float))]
+    audit, board = timed(lines('2*.jsonl', call)), timed(lines('board-*.jsonl', call))
     said = {e['step']: e['at'] for e in log if e['type'] == 'said'}
     order = [step for step in ['l1', 'last', 'l2', 'hm', 'l3', 'mid'] if step in said]
     # A step runs from the end of its words to the end of the next lesson's words (hm and mid are inside theirs).
