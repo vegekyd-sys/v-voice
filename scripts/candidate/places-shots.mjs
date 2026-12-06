@@ -83,7 +83,9 @@ const layout = () => page.evaluate(() => {
   const controls = [...document.querySelectorAll('#stop, #start, .call-controls, [data-call-controls]')].filter(el => rect(el).width > 0).map(rect);
   const covered = r => controls.some(c => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
   const map = block.querySelector('.board-place-map'), cards = [...block.querySelectorAll('.board-place-cards > *')];
-  const focus = cards.find(card => card.querySelector('[data-now="true"]') || card.dataset.now === 'true') ?? cards[0];
+  // The card V is on, else (V has finished) the one the strip shows: the strip stays where V left it.
+  const strip = block.querySelector('.board-place-cards'), shown = card => { const a = rect(card), b = rect(strip); return Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) / a.width; };
+  const focus = cards.find(card => card.dataset.now !== undefined) ?? [...cards].sort((a, b) => shown(b) - shown(a))[0];
   const inside = r => r.left >= -1 && r.right <= view.w + 1 && r.top >= -1 && r.bottom <= view.h + 1;
   const parts = [map, focus, ...(focus ? [...focus.querySelectorAll('a, button')] : [])].filter(Boolean);
   return {view, cards: cards.length, inked: cards.filter(card => card.querySelector('[data-ink="true"]') || card.dataset.ink === 'true').length,
@@ -107,6 +109,11 @@ try {
       const p = window.__probe, end = p.wire.findLast(e => e.type === 'test.end').at;
       return p.wire.some(e => e.type === 'audio.done' && e.at > end) && !p.playing;
     }, {}, {timeout: 70000, polling: 200}).catch(() => {});
+    // A tool's result follows V's short first line: the answer is over when V has been quiet for a while.
+    await page.waitForFunction(() => {
+      const p = window.__probe, last = Math.max(0, ...p.wire.filter(e => e.type === 'audio' || e.type === 'audio.done').map(e => e.at));
+      return !p.playing && performance.now() - last > 7000;
+    }, {}, {timeout: 60000, polling: 250}).catch(() => {});
     const turn = {name: q.name, shots: []};
     turn.firstAudioMs = await page.evaluate(() => { const p = window.__probe, end = p.wire.findLast(e => e.type === 'test.end'); const a = p.wire.find(e => e.type === 'audio' && e.at > end.at); return a ? Math.round(a.at - end.at) : null; });
     for (const size of SIZES) {
