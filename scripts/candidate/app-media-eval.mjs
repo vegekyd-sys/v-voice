@@ -85,6 +85,11 @@ const log = [], turns = [];
 const audioStarts = new Set();
 const gestureAudio = [];
 let recordGestures = false;
+// VOICE_TEST_ECHO_GAIN (0–0.5): V's own voice leaks back into the microphone at this gain while it plays, as an App
+// whose echo canceller lets some through does (12/05: a lesson cut by its own words heard back). 0: a clean line.
+const echoGain = Number(process.env.VOICE_TEST_ECHO_GAIN ?? 0);
+if (!(echoGain >= 0 && echoGain <= 0.5)) throw Error('Echo gain is 0–0.5');
+let echo = Buffer.alloc(0);
 const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion: '1', ...(declare ? {nativeMediaVersion: '1'} : {})});
 const features=(status.nativeFeatures??[]).filter(value=>['resume','caption'].includes(value));
 if(cameraData&&features.length)query.set('nativeFeatures',features.join(','));
@@ -112,9 +117,9 @@ let reservation, nativeMedia = null, behind = false, shed = 0, ready = false, re
 const encoder = new OpusScript(24000, 1, OpusScript.Application.VOIP); encoder.setBitrate(24000);
 const decoder = createDecoder();
 // Playback: a clock that plays what arrived at real time, as the App's player does.
-const play = {until: 0, outputBytes: 0, speaking: false, firstAfter: null};
+const play = {until: 0, outputBytes: 0, speaking: false, firstAfter: null, lastAudioAt: 0, quietSince: 0};
 const onAudio = pcmBytes => {
-  const start = Math.max(now(), play.until); play.until = start + pcmBytes / 48; play.outputBytes += pcmBytes;
+  const start = Math.max(now(), play.until); play.until = start + pcmBytes / 48; play.outputBytes += pcmBytes; play.lastAudioAt = now();
   if (play.firstAfter === null) play.firstAfter = now();
 };
 const clear = () => { play.until = now(); };
@@ -131,11 +136,13 @@ ws.on('message', raw => {
       if(cameraData&&e.responseId&&!audioStarts.has(e.responseId)){
         audioStarts.add(e.responseId);log.push({type:'audio.first',at:now(),playAt:Math.max(now(),play.until),id:e.responseId});
       }
-      const raw = e.codec ? decoder(e.packets, e.samples, recordGestures) : Buffer.from(e.audio, 'base64');
+      const raw = e.codec ? decoder(e.packets, e.samples, recordGestures || echoGain > 0) : Buffer.from(e.audio, 'base64');
+      if (echoGain > 0 && Buffer.isBuffer(raw)) echo = Buffer.concat([echo, raw]);
       if(recordGestures)gestureAudio.push({at:Math.max(now(),play.until),pcm:raw});
       onAudio(typeof raw==='number'?raw:raw.length);
     }
-    if (e.op === 'audio.clear') { clear(); if(itinerary)log.push({type:e.op,at:now(),responseId:e.responseId}); }
+    // (How much of V's audio the clear took off the phone unplayed.)
+    if (e.op === 'audio.clear') { const droppedMs = Math.max(0, play.until - now()); clear(); echo = Buffer.alloc(0); if(itinerary)log.push({type:e.op,at:now(),responseId:e.retiredResponseId??e.responseId,droppedMs}); }
     if(itinerary&&['task.upsert','task.remove','document.present'].includes(e.op))
       log.push({type:e.op,at:now(),id:e.id??e.document?.id,activity:e.activity,stage:e.stage,outcome:e.outcome,
         // A made picture's address, for looking at what was made from synthetic material.
@@ -177,10 +184,15 @@ let speech = null, offset = 0, frames = 0, opusPackets = 0;
 const mic = setInterval(() => {
   if (!ready) return;
   const frame = Buffer.alloc(960);
-  if (speech) { speech.copy(frame, 0, offset, Math.min(offset + 960, speech.length)); offset += 960; if (offset >= speech.length) { speech = null; turn().endedAt = now(); } }
+  if (speech) { speech.copy(frame, 0, offset, Math.min(offset + 960, speech.length)); offset += 960; if (offset >= speech.length) { speech = null; turn().endedAt = now(); if (itinerary) log.push({type: 'voice.end', at: now(), voice: turn().name}); } }
+  // What the phone is playing now, heard back at echoGain on top of the caller's own speech.
+  if (echoGain > 0 && echo.length && play.until > now()) {
+    const heard = echo.subarray(0, 960); echo = echo.subarray(heard.length);
+    for (let i = 0; i + 1 < heard.length; i += 2) frame.writeInt16LE(Math.max(-32768, Math.min(32767, frame.readInt16LE(i) + Math.round(heard.readInt16LE(i) * echoGain))), i);
+  } else if (play.until <= now()) echo = Buffer.alloc(0);
   // Speaking state follows the player, as the App reports it.
   const speaking = play.until > now();
-  if (speaking !== play.speaking) { play.speaking = speaking; send({type: 'playback.state', speaking}); }
+  if (speaking !== play.speaking) { play.speaking = speaking; if (speaking) play.since = now(); else play.quietSince = now(); send({type: 'playback.state', speaking}); if (itinerary) log.push({type: 'play', at: now(), speaking}); }
   frames++;
   if (behind) { shed++; return; }
   if (nativeMedia?.input === 'opus24-v1') { send({type: 'input.opus', audio: encoder.encode(frame, 480).toString('base64')}); opusPackets++; }
@@ -238,11 +250,30 @@ async function cameraRun() {
     for(const step of itinerary.actions){
       await until(()=>now()-stressStart>=step.atMs||ws.readyState!==WebSocket.OPEN,Math.max(1,step.atMs-(now()-stressStart)+100));
       if(ws.readyState!==WebSocket.OPEN)break;
+      // `afterSpeechMs`: said once V has been speaking that long without a break, as a person cuts in on what V is
+      // saying (a side remark, a stop). Not said if V does not speak for that long within 45 s.
+      if(step.afterSpeechMs){
+        const from=now();
+        const ok=await until(()=>play.speaking&&play.since>=from-60000&&now()-Math.max(play.since,from)>=step.afterSpeechMs||ws.readyState!==WebSocket.OPEN,45000);
+        if(!ok||ws.readyState!==WebSocket.OPEN){event('itinerary.skipped',step);continue;}
+      }
+      // `tailMs` (scripts/candidate/regression): said on the last stretch of a long reply, when V has spoken 8 s or more,
+      // no new audio has come for 0.7 s and at most this much is left to play, as a caller who answers or asks as V
+      // finishes. `afterQuietMs`: said once V has been quiet that long after speaking. Each gives up after 60 s.
+      if(step.tailMs){
+        const ok=await until(()=>play.speaking&&now()-play.since>=8000&&now()-play.lastAudioAt>=700&&play.until-now()<=step.tailMs||ws.readyState!==WebSocket.OPEN,60000);
+        if(!ok||ws.readyState!==WebSocket.OPEN){event('itinerary.skipped',step);continue;}
+      }
+      if(step.afterQuietMs){
+        const ok=await until(()=>!play.speaking&&!speech&&play.quietSince>0&&now()-play.quietSince>=step.afterQuietMs||ws.readyState!==WebSocket.OPEN,60000);
+        if(!ok||ws.readyState!==WebSocket.OPEN){event('itinerary.skipped',step);continue;}
+      }
       event('itinerary.step',step);
       if(step.camera==='on')void camera();
       if(step.proactive!==undefined){proactive=await toggle(step.proactive)?step.proactive:proactive;event('proactive',{on:proactive});}
       if(step.scene){if(!cameraData.frames[step.scene])throw Error('Unknown synthetic scene');scene=step.scene;}
-      if(step.voice){if(speech)throw Error('Overlapping synthetic speech');await voice(step.voice);}
+      // (A line that waited for V's speech can still be playing when the next one is due: the next one waits for it.)
+      if(step.voice){if(speech&&!await until(()=>!speech,30000))throw Error('Overlapping synthetic speech');await voice(step.voice);}
     }
     await until(()=>now()-stressStart>=itinerary.durationMs||ws.readyState!==WebSocket.OPEN,itinerary.durationMs);
     running=false;clearTimeout(frameTask);
@@ -328,7 +359,7 @@ for (let i = 0; ready && !cameraData && i < rounds && ws.readyState === WebSocke
 clearInterval(mic); clearInterval(marks); clearInterval(heartbeat);
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);
 cameraAgent?.destroy();shaped?.close();
-const result = {model, buildCommit, media, declared: declare, nativeMedia, kbps, rounds, startedWall,...(cameraData?{camera}:{}),
+const result = {model, buildCommit, media, declared: declare, nativeMedia, kbps, rounds, startedWall, echoGain, ...(itinerary?.scenario ? {scenario: itinerary.scenario} : {}),...(cameraData?{camera}:{}),
   turns: turns.map(t => ({name: t.name, heard: t.userFinal.map(u => u.text).join(' / '), endToUserFinalMs: t.userFinal[0] ? t.userFinal[0].at - t.endedAt : null,
     endToFirstAudioMs: t.firstAudioAt && t.endedAt ? t.firstAudioAt - t.endedAt : null, answer: t.answer})),
   uplink: {sentBytes: link.sent, peakQueuedBytes: link.peak, frames, opusPackets, shedFrames: shed}, log};
