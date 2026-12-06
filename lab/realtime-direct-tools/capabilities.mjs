@@ -51,8 +51,12 @@
  *                 by a decision model (media-turn-recovery.mjs), not by its words: with 主动说话 on, SeedRealtime's description of
  *                 the camera ("现在画面切到桌面") was taken for a promise and answered with a made-up "还没开始做" (12/05).
  *                 A product feature, on for all four models in use. A model that takes typed turns is nudged with one; one
- *                 that does not has V say it has not started, and where explaining is the lesson tool (explains: 'lesson'),
- *                 a promise to explain with no lesson call starts the lesson on the caller's question.
+ *                 that does not is told nothing (no fixed lines, and Doubao cannot be given facts to say), and where
+ *                 explaining is the lesson tool (explains: 'lesson'), a promise to explain with no lesson call starts the
+ *                 lesson on the caller's question. The same judge asks whether V said it had handed the caller's request to the
+ *                 backend when it had not; that is made a real hand-off of the caller's words (the model told to call
+ *                 delegate_to_v, or, for one that takes no typed turn, the service calling it). A picture just made and shown
+ *                 is a fact the judge is given: a line about it is no promise.
  * transport:      'seeduplex' — the model is spoken to through SeedDuplex's adapter (seeduplex-realtime-provider.mjs) with a
  *                 profile of its own (address, model, voices, the camera's video). SeedRealtime is SeedDuplex's dialogue
  *                 with pictures: the same session, events and audio (raw API 12/06, scripts/candidate/seed-protocol-probe.mjs).

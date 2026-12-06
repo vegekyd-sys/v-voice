@@ -287,6 +287,8 @@ export class GptLiveBridge {
   }
   // A line the service wants said as it is (task progress, a notice).
   speakProgress(text){this.append(verbatim(String(text).slice(0,1200)),{channel:'speakable'});}
+  // Facts the model tells the caller in its own words (a correction, what became of a hand-off): no line is given to it.
+  speakFromFacts(text){this.append(String(text).slice(0,1200),{channel:'speakable'});}
   updateTerminalContext(text,previous){
     this.request.instructions=this.request.instructions.replace(previous,text);
     this.append(`[设备状态更新，仅供参考，不用念出来]\n${text}`,{channel:'commentary'});

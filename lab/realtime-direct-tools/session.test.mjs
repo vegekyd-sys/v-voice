@@ -4348,6 +4348,15 @@ const JUDGED_WIRES=[seedWire('seedrealtime'),seedWire('seeduplex'),geminiWire,gp
 const openJudged=async(t,w,invoke,options)=>{gptRoute.choice=null;gptRoute.asked=[];const f=await fixture(invoke,w.model,{...w.options,...options});t.after(()=>f.service.dispose());return f;};
 const delegatedOn=async(w,f,question)=>{w.tool(f,'q0',question,'delegate_to_v',{question});assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));};
 const NOT_DONE='等一下，这个我还没弄完，弄好了告诉你。',NOT_MADE='这张我这边还没拿到结果，先不能说做好了。';
+// A correction: where the model can be given facts to speak from (Gemini, GPT Live), it is given the facts and words it
+// itself; no fixed line is sent. Doubao cannot be (its text items are never answered): it still says the fixed line.
+const corrected=async(w,f,line,fact)=>{
+  if(w.typedTurns){
+    assert(await until(()=>w.heard(f).some(x=>x.includes('系统事实')&&x.includes(fact))),'the model is given the facts');
+    assert(!w.heard(f).some(x=>x.includes(line)),'and no fixed line');
+    assert(f.audit.some(e=>e.type==='speech.facts-told'));
+  }else assert(await until(()=>w.heard(f).some(x=>x.includes(line))),'Doubao: the line, until a way to give it facts is chosen');
+};
 
 // Candidate 12/05 (SeedRealtime): "对，是这样" during a calendar lookup, and V answered "对，是4个" with the task at work.
 for(const w of JUDGED_WIRES)test(`judged task claims (${w.model}): a reply giving a running task's result is retired on the judge's word, not on its words`,async t=>{
@@ -4365,7 +4374,7 @@ for(const w of JUDGED_WIRES)test(`judged task claims (${w.model}): a reply givin
   // (Only a provider with a cancel is told to stop; GPT Live's and Gemini's are dropped here, by their reply's id.)
   if(w.cancels)assert(f.upstream.sent.some(x=>x.type==='response.cancel'),'and cancelled upstream');
   w.done(f,'b');
-  assert(await until(()=>w.heard(f).some(x=>x.includes(NOT_DONE))),'and the caller told it is not done');
+  await corrected(w,f,NOT_DONE,task);
   assert.deepEqual(asked.map(a=>a.task),[task,task]);
   // Each reply is asked about once.
   assert.equal(f.audit.filter(e=>e.type==='speech.pending-claim-judged').length,2);
@@ -4412,7 +4421,7 @@ for(const w of JUDGED_WIRES)test(`judged task claims (${w.model}): saying a pict
   assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the claim is stopped');
   assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='premature-claim'));
   w.done(f,'2');
-  assert(await until(()=>w.heard(f).some(x=>x.includes(NOT_MADE))),'and corrected');
+  await corrected(w,f,NOT_MADE,'绯红女巫');
   assert.match(asked[0].task,/绯红女巫/u);
 });
 // GPT Live's bridge follows a creation still running with process polls: the poll that brings its failure counts the same.
@@ -4429,11 +4438,13 @@ test('judged task claims (gpt-live-11): a creation that fails after it was follo
   gptWire.caller(f,'q2','好了吗');gptWire.says(f,'2','画好了，你看看这张绯红女巫。');
   assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the claim is stopped');
   gptWire.done(f,'2');
-  assert(await until(()=>gptWire.heard(f).some(x=>x.includes(NOT_MADE))));
+  await corrected(gptWire,f,NOT_MADE,'没有拿到做好的结果');
 });
 // A judged promise of a picture with no creation tool: a model that takes a typed turn is nudged with one; one that does
-// not (SeedRealtime, SeedDuplex) has V say it has not started; GPT Live's bridge repairs its own (`repairsOwnPromises`), so
-// the session's verdict is audited and nothing is sent: no typed message, nothing routed as the caller's words.
+// not (SeedRealtime, SeedDuplex) is no longer given a fixed line to say (no fixed lines: Tianyi), and it cannot be given facts
+// to say in its own words, so nothing is said and the recovery is audited told:false; GPT Live's bridge repairs its own
+// (`repairsOwnPromises`), so the session's verdict is audited and nothing is sent: no typed message, nothing routed as the
+// caller's words.
 for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a promised picture with no creation call is followed up once`,async t=>{
   const asked=[];
   const mediaPromise=async({request,said})=>{asked.push({request,said});const promised=/画一张/u.test(said);return {promised,explains:false,probability:promised?0.9:0.02,explainsProbability:0.02,ms:2};};
@@ -4450,8 +4461,75 @@ for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a promised pictu
     assert(!gptRoute.asked.some(x=>x.includes('系统执行检查')),'nothing routed as the caller\'s words');
   }
   else if(w.typedTurns)assert(await until(()=>w.heard(f).some(x=>x.includes('你刚才答应了图片或视频创作'))),'with a typed turn to the model');
-  else assert(await until(()=>w.heard(f).some(x=>x.includes('刚才那个我其实还没开始做')))," or V's own line");
+  else{
+    assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.owner==='none'&&e.told===false),'audited as not told');
+    await delay(100);assert(!w.heard(f).some(x=>x.includes('还没开始做')),'no fixed line');
+  }
   await delay(30);assert.equal(f.audit.filter(e=>e.type==='media.unfulfilled-promise-recovery').length,1,'once');
+});
+// Synthetic regression 12/06: V said "已经交给后台了" in a turn with no delegate_to_v call and nothing running. Judged (with
+// whether the caller's words asked for that work); recovered as a real hand-off of the caller's own words: a model that takes
+// typed turns is told to call delegate_to_v; Doubao has the service hand them off through the model's own admission path
+// (no tool result for a call it never made); GPT Live's bridge repairs its own.
+const handOffJudge=asked=>async input=>{asked.push(input);const handedOff=/交给后台/u.test(input.said)&&/查/u.test(input.request);return {promised:false,explains:false,handedOff,probability:0.02,explainsProbability:0.02,handedOffProbability:handedOff?0.9:0.02,ms:2};};
+for(const w of JUDGED_WIRES)test(`judged hand-offs (${w.model}): "已经交给后台" with no hand-off becomes a real one, on the caller's own words`,async t=>{
+  const asked=[],words='帮我查一下明天上海到北京的高铁';
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{mediaPromise:handOffJudge(asked)});
+  w.caller(f,'q0','哈哈好的');w.says(f,'0','嗯，已经交给后台了。');w.done(f,'0');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='media.promise-judged'),5000));
+  await delay(50);assert(!f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'),'the caller asked for nothing: no task is invented');
+  w.caller(f,'q1',words);w.says(f,'1','好，已经交给后台了，查到告诉你。');w.done(f,'1');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='delegation'),5000),'the fake hand-off is recovered');
+  assert.equal(asked.at(-1).request,words);assert.equal(asked.at(-1).backendTask,null);
+  assert(f.audit.some(e=>e.type==='media.promise-judged'&&e.handedOff===true));
+  if(w===gptWire){
+    assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='delegation'&&e.owner==='bridge'),'left to the bridge');
+    assert(!gptWire.heard(f).some(x=>x.includes('系统执行检查')));
+  }else if(w.typedTurns){
+    assert(await until(()=>w.heard(f).some(x=>x.includes('delegate_to_v')&&x.includes(words))),'the model is told to hand off the caller\'s words');
+    assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='delegation'&&e.owner==='model'));
+  }else{
+    assert(await until(()=>f.audit.some(e=>e.type==='backend.started'),5000),'the service hands it off');
+    const row=f.audit.find(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='delegation');
+    assert.equal(row.owner,'service');
+    assert(f.audit.some(e=>e.type==='tool.call'&&e.name==='delegate_to_v'&&e.callId===row.callId&&e.args.question===words&&e.hostStarted===true),'on the caller\'s own words');
+    assert(!f.upstream.sent.some(x=>x.type==='conversation.item.create'&&x.items?.some(i=>i.call_id===row.callId)),'no result for a call the model never made');
+    assert(!w.heard(f).some(x=>x.includes('好，我去看看')),'and no fixed acknowledgement');
+  }
+  await delay(30);assert.equal(f.audit.filter(e=>e.type==='media.unfulfilled-promise-recovery').length,1,'once');
+});
+// The backend is busy with another task: Doubao's hand-off is refused at admission, and nothing is made up; the caller
+// cannot be told by the model (no way to give Doubao facts), and it is audited so.
+for(const w of JUDGED_WIRES.filter(w=>!w.typedTurns))test(`judged hand-offs (${w.model}): with the backend busy the hand-off does not start, and is audited as not told`,async t=>{
+  const asked=[];
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{mediaPromise:handOffJudge(asked),narration:{...FAST_NARRATION,firstMs:60000}});
+  await delegatedOn(w,f,'比较三所学校');
+  w.caller(f,'q1','再帮我查一下明天的天气');w.says(f,'1','好，已经交给后台了。');w.done(f,'1');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='delegation.host-start-failed'),5000),'refused at admission');
+  assert.equal(asked.at(-1).backendTask,'比较三所学校','the judge knew what was running');
+  const failed=f.audit.find(e=>e.type==='delegation.host-start-failed');
+  assert.equal(failed.busy,true);assert.equal(failed.told,false);
+  assert.equal(f.audit.filter(e=>e.type==='backend.started').length,1,'the running task is untouched');
+});
+// Production, once: a picture made and shown, and V's next line about it was answered with "刚才那个我其实还没开始做".
+for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a line about a picture just made and shown is no unkept promise`,async t=>{
+  const asked=[];
+  const mediaPromise=async input=>{asked.push(input);const promised=!input.recentCreation;return {promised,explains:false,handedOff:false,probability:promised?0.9:0.05,explainsProbability:0.02,ms:2};};
+  const media={forCall:async()=>({execute:async()=>({isError:false,media:{kind:'image',url:'https://cdn.test/qban.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}})})};
+  const f=await openJudged(t,w,undefined,{mediaPromise,mediaCli:media,contentAckTimeoutMs:50});
+  w.create(f,'q1','给我们俩画一张Q版的。','Q版的我们俩');
+  assert(await until(()=>f.audit.some(e=>e.type==='creation.made'&&e.ok===true),5000),'the picture is made');
+  w.caller(f,'q2','哇好可爱');w.says(f,'2','对吧，这张Q版的做好了，左边是你，右边是我。');w.done(f,'2');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='media.promise-judged'),5000),'the line is judged');
+  const judged=asked.at(-1);
+  assert(judged.recentCreation,'with the picture just made as a fact');assert.equal(judged.recentCreation.kind,'image');
+  await delay(100);
+  assert(!f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'),'no recovery');
+  assert(!w.heard(f).some(x=>x.includes('还没开始做')||x.includes('你刚才答应了图片或视频创作')));
 });
 // Production 12/05 10:14 (SeedRealtime): "你给我们讲解一下。" → "好，我讲讲。" and no lesson tool: no script, no new board.
 for(const w of JUDGED_WIRES.filter(w=>w.lessons&&!w.typedTurns))test(`judged promises (${w.model}): a promise to explain with no lesson call starts the lesson on the caller's question`,async t=>{

@@ -291,7 +291,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // (Its words may all be in already, and its audio on the phone: stopped there too.)
         if(s.replyId===responseId&&s.replyHead)s.droppedReply=responseId??null;
         if(responseId){s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);emit(s,{type:'audio.clear',reason:'premature-claim',retiredResponseId:responseId});}
-        retireClaim(s,responseId,unconfirmed?UNCONFIRMED_LINE:NOT_DONE_LINE);
+        retireClaim(s,responseId,unconfirmed?{line:UNCONFIRMED_LINE,facts:`刚才那个创作（「${made.task}」）这边没有拿到做好的结果，不能说已经做好了；它也不一定是失败了。`}
+          :{line:NOT_DONE_LINE,facts:`后台任务「${s.backgroundTask??''}」还在做，还没有结果。`});
       });
       return false;
     }
@@ -303,17 +304,30 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // A reply that gave a result the running task has not: stopped, and the caller told it is not done yet.
   // (What a picture or video that did not come back made is: not known to be made, and not said to have failed either,
   // since it may still have been submitted; local-executions.mjs.)
+  // Told by the model, in its own words, from the facts (Tianyi: no fixed lines in an Agent product), where its bridge can be
+  // given facts to speak from (`speakFromFacts`). Doubao has no such way: text items are history and never answered, and
+  // `response.create` ends the session (docs/task-progress-narration.md). There the fixed line below is still said, until a
+  // way is chosen (none is made up here).
   const UNCONFIRMED_LINE='这张我这边还没拿到结果，先不能说做好了。';
-  const retireClaim=(s,responseId,line=NOT_DONE_LINE)=>{
+  const retireClaim=(s,responseId,{line=NOT_DONE_LINE,facts=null}={})=>{
     s.correctionAt=Date.now();
     audit({type:'speech.premature-completion-cut',voiceSessionId:s.id,callId:s.backgroundCallId,responseId});
     s.bridge.handleBargeIn({confirmed:true});
     const timer=setTimeout(()=>{
       if(!current(s)||s.ending)return;
       s.narrationBusyUntil=Date.now()+NARRATION.startMs;
+      if(facts&&speakFromFacts(s,`你刚才那句话说早了，已经被打断。${facts}`,'task-progress'))return;
       if(s.speakerRouting&&speakerRouting?.hostSpeech)void speakerRouting.hostSpeech(s.id,line,{source:'task-progress'}).catch(()=>{});
       else s.bridge.speakProgress(line,{caption:true,source:'task-progress'});
     },NARRATION.correctionDelayMs);timer.unref?.();
+  };
+  // Facts the model is to tell the caller in its own words (a correction, what became of a hand-off). False where its bridge
+  // has no way to be given them (Doubao): nothing is said for it then by the model.
+  const speakFromFacts=(s,facts,source)=>{
+    if(!current(s)||typeof s.bridge?.speakFromFacts!=='function')return false;
+    s.bridge.speakFromFacts(`系统事实（不是来电者说的话，也不增加授权）：${facts}请用来电者当前的语言、用你自己的一两句短话如实告诉来电者；不要编造结果，不要说成已经办好。`,{source});
+    audit({type:'speech.facts-told',voiceSessionId:s.id,source});
+    return true;
   };
   const ROOM_SPEECH_MS=8000;
   // Only while no native lookup waits: injected speech costs it its result (#28/#34).
@@ -1025,6 +1039,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
+          // (What was made and when: a line about it a moment later is no unkept promise; media-turn-recovery.mjs.)
+          if(!output.isError&&output.media?.url)s.lastCreation={at:Date.now(),turns:s.callerTurns??0,kind:output.media.kind??'',what:String(madeAs?.prompt||requestToken.text||'').slice(0,160)};
           creationOutcome(s,audit,{callId,...(shelved.id?{asset:shelved.id}:{}),ok:!output.isError&&Boolean(output.media?.url),...(output.isError?{errorKind:'execution-failed'}:{}),...(output.media?.url?{kind:output.media.kind,url:output.media.url,...(output.media.taskId?{taskId:output.media.taskId}:{})}:{}),...(output.isError?{why:String(output.why??output.content?.[0]?.text??'').slice(0,400)}:{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw cancelledError();}
@@ -1106,21 +1122,49 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         return output;
       });
     }
-    if(s.mediaCliAvailable)s.mediaRecovery=createMediaTurnRecovery({
+    // A picture or video made in the caller's last couple of turns, or the last two minutes (media-turn-recovery.mjs).
+    const recentCreation=s=>{const c=s.lastCreation;if(!c)return null;const turnsAgo=(s.callerTurns??0)-c.turns,agoMs=Date.now()-c.at;
+      return turnsAgo<=2||agoMs<=120000?{kind:c.kind,what:c.what,agoMs,turnsAgo}:null;};
+    // V said it had handed the caller's request to the backend, and had not (judged, with the caller's words asking for it).
+    // A model that takes typed turns is told to hand it off; for Doubao, which takes none, the service hands off the caller's
+    // own words itself, through the same admission a call of the model's goes through (`hostStarted`: no result is sent to
+    // the model for a call it never made). Busy or refused: the caller is told the truth by the model where it can be given
+    // facts (`speakFromFacts`, in onToolCall); Doubao cannot, and it is audited (delegation.host-start-failed, told:false).
+    const handOff=(s,nudge)=>{
+      if(traitsOf(s).typedTurns){s.bridge?.sendUserMessage(nudge);return {owner:'model'};}
+      const words=String(s.latestUserTurn?.text??'').trim();
+      if(!words||!s.toolNames?.has('delegate_to_v'))return {owner:'none'};
+      const callId='handoff-'+randomUUID();
+      void onToolCall({callId,name:'delegate_to_v',args:{question:words.slice(0,2000),context:'来电者原话：'+words.slice(0,2000)},hostStarted:true});
+      return {owner:'service',callId};
+    };
+    s.mediaRecovery=createMediaTurnRecovery({
       // (No judge for a judged model: never nudged, rather than by the words.)
       judge:traitsOf(s).mediaPromise==='judged'?(input=>mediaPromise?askJudge(mediaPromise,input):Promise.resolve(null)):null,
+      // (Pictures, videos and lessons are recovered on a call that can make them; a fake hand-off on one that can hand off.)
+      creates:()=>Boolean(s.mediaCliAvailable),
+      delegates:()=>Boolean(s.toolNames?.has('delegate_to_v')),
       // (A promised explanation is a slip only where explaining is the lesson tool; a model that explains in its own words has none.)
       lessons:()=>traitsOf(s).explains==='lesson',
       // (A bridge that repairs its own unkept promises, GPT Live's, is sent no nudge: there a typed message is the caller's words.)
       ownRepair:()=>s.bridge?.repairsOwnPromises===true,
-      state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking}),
-      // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
-      // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
-      // (A promised explanation on a model that takes no typed turn: the lesson is started for it on the caller's question,
-      // as if it had called the tool, so the script and a new board come. 12/05 10:14: "好，我讲讲" and nothing.
-      // `hostStarted`: the model made no such call, so none is answered; SeedDuplex's adapter knows only its own calls.)
-      resume:(text,{kind='media'}={})=>kind==='lesson'&&!traitsOf(s).typedTurns&&lessonTools(s).length&&s.latestUserTurn?.text?void onToolCall({callId:'lesson-'+randomUUID(),name:'explain_on_board',args:{topic:String(s.latestUserTurn.text).slice(0,400)},hostStarted:true})
-        :!traitsOf(s).typedTurns?(kind==='lesson'?undefined:s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true})):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
+      state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,pendingForeground:s.pending.size-(s.backgroundCallId&&s.pending.has(s.backgroundCallId)?1:0),making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking,
+        recentCreation:recentCreation(s),backendTask:s.backend.snapshot()?(s.backgroundTask||'（后台有一个任务在做）'):null}),
+      // A model that takes typed turns is nudged with one. Doubao takes none:
+      // - a promised explanation: the lesson is started for it on the caller's question, as if it had called the tool, so the
+      //   script and a new board come (12/05 10:14: "好，我讲讲" and nothing);
+      // - a hand-off it said it made: the caller's own words are handed off for it (`handOff`);
+      // - a promised picture or video: nothing is said. It used to say a fixed line (「刚才那个我其实还没开始做……」), and said it
+      //   once about a picture already made and shown; fixed lines are gone (Tianyi), and Doubao cannot be given facts to say
+      //   in its own words (`speakFromFacts`). Audited as told:false.
+      // (`hostStarted`: the model made no such call, so none is answered; SeedDuplex's adapter knows only its own calls.)
+      resume:(text,{kind='media'}={})=>{
+        if(kind==='delegation')return handOff(s,text);
+        if(traitsOf(s).typedTurns){s.bridge?.sendUserMessage(text);return {owner:'model'};}
+        if(kind==='lesson'&&lessonTools(s).length&&s.latestUserTurn?.text){void onToolCall({callId:'lesson-'+randomUUID(),name:'explain_on_board',args:{topic:String(s.latestUserTurn.text).slice(0,400)},hostStarted:true});return {owner:'service'};}
+        return {owner:'none',told:false};
+      },
+      audit:event=>audit({...event,voiceSessionId:s.id}),
     });
     s.lookup=createLookupRecovery({...lookupRecovery,
       state:()=>({pending:s.pending.size,background:Boolean(s.backend.snapshot()),ending:Boolean(s.ending),
@@ -1309,7 +1353,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(s.backend.snapshot())throw Error('新任务未启动，未加入队列：这通电话已有一个 V 后台任务正在做（这不是失败，不用重试）。来电者只是追问或附和时，什么都不用调用，告诉他还在做、做完会说。来电者明确要改或补充原任务时，才调用 openclaw_agent_control 的 steer/followup；明确取消时先调用 cancel_task，再委派新任务。');
           admittedUserTurns.set(call.callId,s.latestUserTurn);
           if(s.heldResult){audit({type:'backend.result-superseded',voiceSessionId:s.id,callId:s.heldResult.callId});s.heldResult=null;}
-          s.backgroundCallId=call.callId;s.backgroundTask=String(call.args.question??'').slice(0,300);s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question);backgroundAck=true;
+          s.backgroundCallId=call.callId;s.backgroundTask=String(call.args.question??'').slice(0,300);s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;
+          // (One the service started itself, for a hand-off V said it had made: taken over as V's background task, not answered.)
+          if(call.hostStarted)ownerBridge.adoptBackgroundTool(call.callId,call.args.question);else ownerBridge.beginBackgroundTool(call.callId,call.args.question);backgroundAck=true;
         }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
@@ -1451,6 +1497,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(creates&&failed&&failure!=='cancelled'&&s.creationTurn===creationTurn&&s.creationRetried!==creationTurn){s.creationRetried=creationTurn;s.creationTurn=priorCreationTurn;}
       if(recorded&&failed)creationOutcome(s,audit,{callId:call.callId,ok:false,errorKind:failure,...(typeof result?.status==='string'?{notMade:result.status}:{})});
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result}),...(failed?{errorKind:failure}:{})});
+      // A hand-off the service started for V that did not start (the backend busy with another task, or refused): the caller,
+      // who heard V say it was handed off, is told the truth, by the model from the facts where it can be given them.
+      if(call.hostStarted&&call.name==='delegate_to_v'&&!backgroundAck&&failed&&failure!=='cancelled'){
+        const busy=Boolean(s.backend.snapshot());
+        const told=speakFromFacts(s,`来电者刚才要办的事（「${String(call.args?.question??'').slice(0,200)}」）没有交给后台：${busy?`后台正在做另一件事（「${s.backgroundTask??''}」），这次没交上。`:'这次没交上。'}`,'handoff');
+        audit({type:'delegation.host-start-failed',voiceSessionId:s.id,callId:call.callId,busy,errorKind:failure,told});
+      }
       // A picture or video that did not come back made: until the caller's next turn, V's saying it is made is weighed
       // like a running task's result (guardReply). Production 12/05 09:22: exit 1, and V said "画好了，这就是……".
       // (A creation that runs on is followed with process polls, by the model or, for a delegation model, its bridge: the
