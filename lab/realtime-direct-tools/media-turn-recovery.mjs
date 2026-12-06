@@ -8,7 +8,9 @@
 // every model in use; only a model without the trait (none of them now) keeps the words.
 // `lessons()`: whether an explanation is the lesson tool on this call (explains: 'lesson'). Where the model explains in
 // its own words, a judged promise to explain is no slip and is not acted on.
-export function createMediaTurnRecovery({state,resume,judge=null,lessons=()=>true,audit=()=>{},now=Date.now,settleMs=1200}) {
+// `ownRepair()`: the model's bridge repairs an unkept promise itself (GptLiveBridge `repairsOwnPromises`). The promise is still
+// judged and its verdict audited, but nothing is sent: the recovery is audited as the bridge's (`owner: 'bridge'`).
+export function createMediaTurnRecovery({state,resume,judge=null,lessons=()=>true,ownRepair=()=>false,audit=()=>{},now=Date.now,settleMs=1200}) {
   let turn=0,invoked=false,attempted=false,promise=null,request='';
   const committed=text=>{
     const value=String(text??'').trim();
@@ -48,6 +50,7 @@ export function createMediaTurnRecovery({state,resume,judge=null,lessons=()=>tru
       if(s.pending||s.playing||s.responseActive||s.userSpeaking)return;
       attempted=true;
       const kind=promise.kind??'media';promise=null;
+      if(ownRepair()){audit({type:'media.unfulfilled-promise-recovery',kind,owner:'bridge'});return;}
       // (A promised explanation: the lesson is started on the caller's own question; see session.mjs.)
       if(kind==='lesson'){resume('系统执行检查（不是新的用户请求，也不增加授权）：你刚才答应了讲解，但本轮没有调用讲解工具。请现在调用 explain_on_board 讲来电者刚才问的内容，不要只口头答应。',{kind});audit({type:'media.unfulfilled-promise-recovery',kind});return;}
       resume('系统执行检查（不是新的用户请求，也不增加授权）：你刚才答应了图片或视频创作，但本轮没有发起创作工具。请依据真实用户原要求和已有授权继续未完成步骤；若只是咨询或仍缺必要条件就澄清。不要再只口头答应、不要重复接话；已有或状态未知的任务只能继续原任务，不能重复付费生成。');

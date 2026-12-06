@@ -1044,6 +1044,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       judge:traitsOf(s).mediaPromise==='judged'?mediaPromise??(async()=>null):null,
       // (A promised explanation is a slip only where explaining is the lesson tool; a model that explains in its own words has none.)
       lessons:()=>traitsOf(s).explains==='lesson',
+      // (A bridge that repairs its own unkept promises, GPT Live's, is sent no nudge: there a typed message is the caller's words.)
+      ownRepair:()=>s.bridge?.repairsOwnPromises===true,
       state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking}),
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)

@@ -3848,10 +3848,10 @@ function gptMedia(){
   class OpusScript{static Application={VOIP:1};encode(){return Buffer.from([1,2]);}decode(){return Buffer.alloc(3840);}delete(){}}
   return {werift:{RTCPeerConnection,useOPUS:o=>o,RtpHeader:class{constructor(o){Object.assign(this,o);}},RtpPacket:class{constructor(h,p){this.header=h;this.payload=p;}}},OpusScript};
 }
-const gptRoute={choice:null};
+const gptRoute={choice:null,asked:[]};
 const gptWire={
   model:'gpt-live-11',cancels:false,lessons:false,typedTurns:true,
-  options:{gptLive:{resolveAuth:async()=>({token:'t',accountId:'a'}),loadMedia:async()=>gptMedia(),complete:async()=>gptRoute.choice,
+  options:{gptLive:{resolveAuth:async()=>({token:'t',accountId:'a'}),loadMedia:async()=>gptMedia(),complete:async({user})=>{gptRoute.asked.push(user);return gptRoute.choice;},
     fetchImpl:async()=>({ok:true,status:201,headers:new Headers({location:'/v1/realtime/calls/rtc_fixture'}),text:async()=>'v=0\r\nanswer'})},
     onSocket:ws=>ws.emit('message',Buffer.from(JSON.stringify({type:'session.started',session:{id:'rtc_fixture'}})),false)},
   caller:(f,id,words)=>{f.event({type:'turn.created',turn:{id,role:'user'}});f.event({type:'turn.done',turn:{id,role:'user',transcript:words}});},
@@ -3865,7 +3865,7 @@ const gptWire={
   create:(f,id,words,prompt)=>gptWire.tool(f,id,words,'exec',{command:`makaron create '${prompt}'`}),
 };
 const JUDGED_WIRES=[seedWire('seedrealtime'),seedWire('seeduplex'),geminiWire,gptWire];
-const openJudged=async(t,w,invoke,options)=>{gptRoute.choice=null;const f=await fixture(invoke,w.model,{...w.options,...options});t.after(()=>f.service.dispose());return f;};
+const openJudged=async(t,w,invoke,options)=>{gptRoute.choice=null;gptRoute.asked=[];const f=await fixture(invoke,w.model,{...w.options,...options});t.after(()=>f.service.dispose());return f;};
 const delegatedOn=async(w,f,question)=>{w.tool(f,'q0',question,'delegate_to_v',{question});assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));};
 const NOT_DONE='等一下，这个我还没弄完，弄好了告诉你。',NOT_MADE='这张我这边还没拿到结果，先不能说做好了。';
 
@@ -3952,7 +3952,8 @@ test('judged task claims (gpt-live-11): a creation that fails after it was follo
   assert(await until(()=>gptWire.heard(f).some(x=>x.includes(NOT_MADE))));
 });
 // A judged promise of a picture with no creation tool: a model that takes a typed turn is nudged with one; one that does
-// not (SeedRealtime, SeedDuplex) has V say it has not started.
+// not (SeedRealtime, SeedDuplex) has V say it has not started; GPT Live's bridge repairs its own (`repairsOwnPromises`), so
+// the session's verdict is audited and nothing is sent: no typed message, nothing routed as the caller's words.
 for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a promised picture with no creation call is followed up once`,async t=>{
   const asked=[];
   const mediaPromise=async({request,said})=>{asked.push({request,said});const promised=/画一张/u.test(said);return {promised,explains:false,probability:promised?0.9:0.02,explainsProbability:0.02,ms:2};};
@@ -3961,7 +3962,14 @@ for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a promised pictu
   f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
   assert(await until(()=>f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='media'),5000),'the promise is followed up');
   assert.equal(asked[0].request,'给我画一张Q版的。');
-  if(w.typedTurns)assert(await until(()=>w.heard(f).some(x=>x.includes('你刚才答应了图片或视频创作'))),'with a typed turn to the model');
+  assert(f.audit.some(e=>e.type==='media.promise-judged'&&e.promised===true),'the verdict is audited');
+  if(w===gptWire){
+    assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.owner==='bridge'),'left to the bridge, and so audited');
+    await delay(3000);
+    assert(!gptWire.heard(f).some(x=>x.includes('系统执行检查')),'no typed message');
+    assert(!gptRoute.asked.some(x=>x.includes('系统执行检查')),'nothing routed as the caller\'s words');
+  }
+  else if(w.typedTurns)assert(await until(()=>w.heard(f).some(x=>x.includes('你刚才答应了图片或视频创作'))),'with a typed turn to the model');
   else assert(await until(()=>w.heard(f).some(x=>x.includes('刚才那个我其实还没开始做')))," or V's own line");
   await delay(30);assert.equal(f.audit.filter(e=>e.type==='media.unfulfilled-promise-recovery').length,1,'once');
 });
@@ -3988,4 +3996,18 @@ test('judged promises (gpt-live-11): a promise to explain is no slip where the m
   await delay(1500);
   assert(!f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'));
   assert(!gptWire.heard(f).some(x=>x.includes('explain_on_board')));
+});
+// With scripted lessons GPT Live explains with the lesson tool; its bridge still repairs its own unkept promise (it starts
+// the lesson the caller's words were routed to), so the session's typed "call explain_on_board" is not sent.
+test('judged promises (gpt-live-11, scripted lessons): a promise to explain is left to the bridge, no typed nudge',async t=>{
+  const mediaPromise=async()=>({promised:false,explains:true,probability:0,explainsProbability:0.9,ms:2});
+  const f=await openJudged(t,gptWire,undefined,{mediaPromise,mediaCli:{forCall:async()=>({execute:async()=>({})})},gptLive:{...gptWire.options.gptLive,scriptedLessons:true},
+    lesson:{available:true,audience:'all',prepare:async()=>null}});
+  gptWire.caller(f,'q1','你给我们讲解一下赛罗的绝招。');gptWire.says(f,'1','好，我讲讲。');gptWire.done(f,'1');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'),5000));
+  assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='lesson'&&e.owner==='bridge'));
+  await delay(300);
+  assert(!gptWire.heard(f).some(x=>x.includes('系统执行检查')));
+  assert(!gptRoute.asked.some(x=>x.includes('系统执行检查')));
 });
