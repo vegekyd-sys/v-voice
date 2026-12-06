@@ -71,15 +71,25 @@ export function distinctPlaces(places) {
  * where the places are measured from (the caller, or the place they named), `from` says which of the two.
  */
 export function createPlaceSearch({braveKey = '', fetchImpl = fetch, now = Date.now, timeoutMs = 6000, limit = 12} = {}) {
-  const ask = async (q, {at = null, signal} = {}) => {
+  const fetchBody = async (q, {at = null, signal, locations = true} = {}) => {
     const url = new URL('https://api.search.brave.com/res/v1/web/search');
-    url.searchParams.set('q', q); url.searchParams.set('result_filter', 'locations'); url.searchParams.set('count', '20');
+    url.searchParams.set('q', q); url.searchParams.set('count', locations ? '20' : '5');
+    if (locations) url.searchParams.set('result_filter', 'locations');
     const timer = AbortSignal.timeout(timeoutMs), both = signal ? AbortSignal.any([signal, timer]) : timer;
     const response = await fetchImpl(url, {signal: both, headers: {'x-subscription-token': braveKey, accept: 'application/json',
       ...(at ? {'x-loc-lat': at.lat.toFixed(5), 'x-loc-long': at.lng.toFixed(5)} : {})}});
     if (!response.ok) throw Object.assign(Error(`place search HTTP ${response.status}`), {status: response.status});
-    const body = await response.json();
-    return (Array.isArray(body?.locations?.results) ? body.locations.results : []).map(raw => placeFromBrave(raw, {now: now()})).filter(Boolean);
+    return response.json();
+  };
+  const placesOf = body => (Array.isArray(body?.locations?.results) ? body.locations.results : []).map(raw => placeFromBrave(raw, {now: now()})).filter(Boolean);
+  const ask = async (q, options) => placesOf(await fetchBody(q, options));
+  // Where a named place is: a landmark or a station is rarely a "local result" of its own, so this is an ordinary
+  // search, whose answer box carries the coordinates of a place, else its first local result.
+  const locate = async (named, {signal} = {}) => {
+    const body = await fetchBody(named, {signal, locations: false});
+    const box = body?.infobox?.results?.find?.(result => result?.subtype === 'location' && Array.isArray(result.coordinates));
+    if (box) { const [lat, lng] = box.coordinates.map(Number); if (Number.isFinite(lat) && Number.isFinite(lng)) return {key: '', name: text(box.title, 80) || named, lat, lng}; }
+    return placesOf(body)[0] ?? null;
   };
   return {
     available: Boolean(braveKey),
@@ -90,9 +100,9 @@ export function createPlaceSearch({braveKey = '', fetchImpl = fetch, now = Date.
       const named = here ? '' : text(near, 80);
       // A named place is looked up beside the places, so they can be measured from it.
       const [found, anchor] = await Promise.all([ask(named ? `${words} near ${named}` : words, {at: here, signal}),
-        named ? ask(named, {signal}).then(list => list[0] ?? null, () => null) : Promise.resolve(null)]);
+        named ? locate(named, {signal}).catch(() => null) : Promise.resolve(null)]);
       const center = here ?? (anchor ? {lat: anchor.lat, lng: anchor.lng} : null);
-      let places = distinctPlaces(found).filter(place => !anchor || place.key !== anchor.key);
+      let places = distinctPlaces(found).filter(place => !anchor || (anchor.key ? place.key !== anchor.key : distanceM(anchor, place) > 8));
       if (center) {
         places = places.map(place => ({...place, metres: distanceM(center, place)}));
         // "Near" is the closest ring that still has a few places in it (2, 5, then 15 km), the lookup's order kept

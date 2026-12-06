@@ -2472,7 +2472,7 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-pin circle { fill: var(--pen); stroke: #fff; stroke-width: .6; transition: r .3s, fill .5s; }
 .board-place-pin text { font-size: 3.8px; font-weight: 700; fill: #fff; text-anchor: middle; dominant-baseline: middle; }
 .board-place-pin[data-ink="false"] circle { fill: var(--pencil); }
-.board-place-pin[data-now] circle { stroke: #fff4c7; stroke-width: .9; }
+.board-place-pin[data-at] circle { stroke: #fff4c7; stroke-width: .9; }
 .board-place-scale line { stroke: var(--ink-soft); stroke-width: .5; }
 .board-places .board-place-cards { flex-shrink: 0; display: flex; gap: 10px; margin: 0; padding: 10px 8px 10px 10px; scroll-padding-left: 10px; list-style: none; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
 .board-place-cards::-webkit-scrollbar { display: none; }
@@ -2493,3 +2493,5 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-acts a:first-child { background: var(--lav-strong); color: #fff; }
 [data-ink="false"] .board-place-acts a { opacity: .45; }
 .board-place-source { font-size: 11px; color: var(--faint); }
+/* A short phone: the map gives way, so the card being spoken fits under it above the call's own captions. */
+@media (max-height: 760px) { .board-places .board-place-map { max-height: 22vh; } }

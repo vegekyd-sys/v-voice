@@ -73,7 +73,8 @@ export function placesBlock({cards, picks, center, from, title = ''}) {
       ...(card.phone ? {phone: card.phone} : {}), ...(card.address ? {address: card.address} : {}), ...(card.site ? {site: card.site} : {}),
       ...(card.picture ? {img: `place:${card.key}`} : {}), ...(pick.q ? {q: pick.q} : {})};
   });
-  return {id: 'places', t: 'places', ...(title ? {h: title} : {}), ...(center ? {here: {...center, from}} : {}), items};
+  // (No heading of its own: the page's title is the recommendation's.)
+  return {id: 'places', t: 'places', ...(center ? {here: {...center, from}} : {}), items};
 }
 
 /**

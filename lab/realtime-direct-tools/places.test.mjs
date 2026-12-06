@@ -45,14 +45,15 @@ test('the lookup: near the caller it sends the position, near a named place it l
   const asked = [];
   const fetchImpl = async (url, {headers}) => {
     const q = new URL(url).searchParams.get('q');
-    asked.push({q, lat: headers['x-loc-lat'] ?? null});
-    const results = q === 'Fixture Temple' ? [raw('Fixture Temple', 31.2235, 121.4453)]
-      : [raw('Near One', 31.2262, 121.4418), raw('Far Branch', 39.9, 116.4), raw('Across Town', 31.19, 121.37), raw('Near Two', 31.2201, 121.4502), raw('Near Three', 31.2251, 121.4468)];
+    asked.push({q, lat: headers['x-loc-lat'] ?? null, locals: new URL(url).searchParams.get('result_filter') === 'locations'});
+    // A landmark is found by an ordinary search, in its answer box.
+    if (q === 'Fixture Temple') return {ok: true, json: async () => ({infobox: {results: [{subtype: 'location', title: 'Fixture Temple', coordinates: [31.2235, 121.4453]}]}})};
+    const results = [raw('Near One', 31.2262, 121.4418), raw('Far Branch', 39.9, 116.4), raw('Across Town', 31.19, 121.37), raw('Near Two', 31.2201, 121.4502), raw('Near Three', 31.2251, 121.4468)];
     return {ok: true, json: async () => ({locations: {results}})};
   };
   const search = createPlaceSearch({braveKey: 'fixture', fetchImpl});
   const near = await search.search({query: 'noodles', here: CENTRE});
-  assert.deepEqual(asked, [{q: 'noodles', lat: '31.22350'}]);
+  assert.deepEqual(asked, [{q: 'noodles', lat: '31.22350', locals: true}]);
   assert.equal(near.from, 'here');
   assert.deepEqual(near.places.map(place => place.name), ['Near One', 'Near Two', 'Near Three'], 'the far-off branch and the one across town are not "near" when a few are close');
   assert(near.places.every(place => Number.isFinite(place.metres)));
@@ -60,6 +61,7 @@ test('the lookup: near the caller it sends the position, near a named place it l
   const named = await search.search({query: 'noodles', near: 'Fixture Temple'});
   assert.deepEqual(asked.map(item => item.q).sort(), ['Fixture Temple', 'noodles near Fixture Temple']);
   assert(asked.every(item => item.lat === null), 'no position is sent for a named place');
+  assert.equal(asked.find(item => item.q === 'Fixture Temple').locals, false);
   assert.equal(named.from, 'named');
   assert.equal(named.anchor, 'Fixture Temple');
   assert(named.places[0].metres < 1000);

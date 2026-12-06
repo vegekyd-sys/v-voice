@@ -847,7 +847,8 @@ function Places({block, view}) {
           {pins.map((spot, index) => {
             const item = items[index], id = `${block.id}/${item.id}`;
             return (
-              <g key={item.id} className="board-place-pin" data-ink={String(!view.ahead.has(id))} data-now={view.focus === id || undefined}>
+              // (data-at, not data-now: the board brings the first [data-now] into view, and that is the card.)
+              <g key={item.id} className="board-place-pin" data-ink={String(!view.ahead.has(id))} data-at={view.focus === id || undefined}>
                 <circle cx={spot.x} cy={spot.y} r={view.focus === id ? 4.4 : 3.4} />
                 <text x={spot.x} y={spot.y + .2}>{index + 1}</text>
               </g>

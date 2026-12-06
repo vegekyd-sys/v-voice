@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {recommendPlaces} from './places-call.mjs';
 
 // Made-up places (test material only).
-const bridgeFor = log => ({beginBackgroundTool: (id, q) => log.push(['begin', id, q]), completeBackgroundTool: (id, result, options) => log.push(['complete', id, result, options]), sendUserMessage: text => log.push(['user', text])});
+const bridgeFor = log => ({beginBackgroundTool: (id, q) => log.push(['begin', id, q]), completeBackgroundTool: (id, result, options) => log.push(['complete', id, result, options]), sendUserMessage: text => log.push(['user', text]), updateTerminalContext: (text, previous, options) => log.push(['note', text, options.notice])});
 const CARD = {key: 'k1', name: 'Near One', lat: 31.2262, lng: 121.4418, metres: 450, price: '$$'};
 
 test('"here": the phone is asked once, the position goes to the lookup, and V says the script with the cards behind it', async () => {
@@ -18,6 +18,10 @@ test('"here": the phone is asked once, the position goes to the lookup, and V sa
   assert.equal(id, 'c1');
   assert.equal(options.spokenText, 'Near One 走八分钟。', 'V says only the script');
   assert.match(delivered.result, /1\. Near One；450 米/u, 'the model has the cards as numbered on the screen');
+  // ...and as a standing note, which a cut-in does not trim away, sent before V starts reading.
+  const note = log.findIndex(entry => entry[0] === 'note');
+  assert.match(log[note][1], /1\. Near One；450 米/u); assert.equal(log[note][2], '屏幕地点卡通知');
+  assert(note < log.findIndex(entry => entry[0] === 'complete'));
   // Where the caller is is not in the call's record.
   assert.equal(audited[0].located, 'ok');
   assert(!JSON.stringify(audited).includes('31.22'));

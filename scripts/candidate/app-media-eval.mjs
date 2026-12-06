@@ -25,6 +25,8 @@ if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !(entryFile || process.env.VOIC
 const [model = 'seedrealtime', media = 'opus', kbpsText = '0', roundsText = '4'] = process.argv.slice(2);
 if (!['opus', 'pcm'].includes(media)) throw Error('media: opus | pcm');
 const kbps = Number(kbpsText), rounds = Number(roundsText);
+// VOICE_TEST_QUIET_MS: how long V is quiet before the next question (a tool's result can follow a short first line).
+const quietMs = Number(process.env.VOICE_TEST_QUIET_MS ?? 1200);
 const cameraDir = process.env.VOICE_TEST_CAMERA_DIR;
 const itinerary = process.env.VOICE_TEST_ITINERARY ? JSON.parse(await readFile(process.env.VOICE_TEST_ITINERARY)) : null;
 if(itinerary&&(!cameraDir||!Array.isArray(itinerary.actions)||!Number.isFinite(itinerary.durationMs)||itinerary.durationMs<180000||itinerary.durationMs>300000))throw Error('An itinerary requires camera material and a 3–5 minute duration');
@@ -323,7 +325,7 @@ for (let i = 0; ready && !cameraData && i < rounds && ws.readyState === WebSocke
   // The answer: its first audio after the question ended, then until it has played out.
   await until(() => play.firstAfter !== null && play.firstAfter > turn().endedAt, 25000);
   turn().firstAudioAt = play.firstAfter;
-  await until(() => play.until < now() - 1200, 40000);
+  await until(() => play.until < now() - quietMs, 40000);
 }
 clearInterval(mic); clearInterval(marks); clearInterval(heartbeat);
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);
