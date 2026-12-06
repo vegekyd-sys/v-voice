@@ -68,7 +68,7 @@ export function placeFromAmap(poi, {now = Date.now()} = {}) {
  * know the place the caller named (somewhere abroad), so the caller can ask the other lookup.
  */
 export function createAmapSearch({key = '', fetchImpl = amapFetch, now = Date.now, timeoutMs = 6000, limit = 12} = {}) {
-  const get = async (path, query, signal) => {
+  const get = async (path, query, signal, again = true) => {
     const url = new URL(`https://restapi.amap.com${path}`);
     for (const [name, value] of Object.entries({...query, key})) url.searchParams.set(name, value);
     const timer = AbortSignal.timeout(timeoutMs), both = signal ? AbortSignal.any([signal, timer]) : timer;
@@ -76,7 +76,12 @@ export function createAmapSearch({key = '', fetchImpl = amapFetch, now = Date.no
     if (!response.ok) throw Object.assign(Error(`amap HTTP ${response.status}`), {status: response.status});
     const body = await response.json();
     // (Amap answers 200 with status "0" and an `info` code for a bad key, a used-up quota and the like.)
-    if (String(body?.status) !== '1') throw Error(`amap ${text(String(body?.info ?? 'error'), 40)}`);
+    if (String(body?.status) !== '1') {
+      // Too many requests this second (a personal key allows a few a second; 12-06, lookups in quick succession
+      // from the Shanghai machine): once more, a little later.
+      if (again && /CUQPS|QPS_HAS_EXCEEDED/u.test(String(body?.info))) { await new Promise(resolve => setTimeout(resolve, 400)); return get(path, query, signal, false); }
+      throw Error(`amap ${text(String(body?.info ?? 'error'), 40)}`);
+    }
     return body;
   };
   // A named place: the first point of interest that answers to the name, anywhere in China.

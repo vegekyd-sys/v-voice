@@ -90,3 +90,12 @@ test('a place named again without its city is looked for in the city the call wa
   assert.equal(texts[0].searchParams.get('region'), null);
   assert.equal(texts[1].searchParams.get('region'), '上海市');
 });
+
+test('too many requests this second: asked once more a little later, then the error stands', async () => {
+  let calls = 0;
+  const busy = async () => ({ok: true, json: async () => (++calls === 1 ? {status: '0', info: 'CUQPS_HAS_EXCEEDED_THE_LIMIT'} : {status: '1', pois: [poi('T', '示例站', 121.4, 31.2)]})});
+  const found = await createAmapSearch({key: 'k', fetchImpl: busy}).search({query: '川菜', near: '示例站'});
+  assert.equal(found.from, 'named'); assert(calls >= 2);
+  const always = async () => ({ok: true, json: async () => ({status: '0', info: 'CUQPS_HAS_EXCEEDED_THE_LIMIT'})});
+  await assert.rejects(createAmapSearch({key: 'k', fetchImpl: always}).search({query: '川菜', near: '示例站'}), /CUQPS/u);
+});
