@@ -1,0 +1,12 @@
+[
+ {"said": "帮我在手机上打开小宇宙", "expect": ["iphone_open"]},
+ {"said": "在大众点评上搜一下附近的川菜", "expect": ["iphone_open"]},
+ {"said": "用QQ音乐放一首周杰伦的晴天", "expect": ["iphone_play"]},
+ {"said": "在小宇宙里接着放我上次听的那个播客", "expect": ["iphone_play"]},
+ {"said": "我手机屏幕上这家店评分多少", "expect": ["iphone_screen"]},
+ {"said": "看一下我手机上现在开着的是什么页面", "expect": ["iphone_screen"]},
+ {"said": "帮我在微信里给小王写一句明天上午十点开会，先别发", "expect": ["iphone_send"]},
+ {"said": "用短信跟老李说我晚点到，帮我写好我自己发", "expect": ["iphone_send"]},
+ {"said": "在手机上帮我把这三家餐厅的评分、人均和距离都查一遍，整理成表发到飞书", "expect": ["delegate_to_v"]},
+ {"said": "今天上海天气怎么样", "expect": ["web_search"]}
+]

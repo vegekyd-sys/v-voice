@@ -102,6 +102,7 @@ export const TOOL_BRIEFS=Object.freeze([
   {tools:['exec'],line:'创作：直接生成或修改一张图片、一个短视频'},
   {tools:['show_content'],line:'上屏：把已有的真实内容放到屏幕上',display:true},
   {tools:['explain_on_board'],line:'讲解：准备一段带画面和真实图片的讲解稿或故事，由你念出来'},
+  {tools:['iphone_open','iphone_play','iphone_screen','iphone_send'],line:'手机：在用户本人的 iPhone 上打开 App 并搜索、放歌或播客、看屏幕回答、写好消息草稿（不替用户发送），一件事几秒到二十几秒'},
   {tools:['delegate_to_v'],line:'办事：多步调研、写文档、发消息、改日程等长任务或写操作，由后台持续完成'},
   {tools:['cancel_task'],line:'取消：取消正在执行的后台任务'},
   {tools:['send_task_updates'],line:'进展发群：把任务进展和结果发到飞书群'},

@@ -5,9 +5,10 @@ import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs} from './capab
 import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
 import {DIRECT_MODELS} from './session.mjs';
+import {IPHONE_TOOLS} from '../../lib/iphone/tools.mjs';
 import {gptLiveDelegationPolicy} from './gpt-live-provider.mjs';
 
-const offerable=[...TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL].map(tool=>tool.name);
+const offerable=[...TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,...IPHONE_TOOLS].map(tool=>tool.name);
 const briefed=TOOL_BRIEFS.flatMap(brief=>brief.tools);
 
 test('every model a call can choose has its traits, and every trait has a known value',()=>{

@@ -5,6 +5,7 @@
 #
 #   scripts/candidate/routing-eval-on-v.sh cases.json [repeats] [git-ref] [candidate-name]
 #
+# ROUTING_MODEL=seeduplex|seedrealtime|gemini-4-live, ROUTING_IPHONE=1 (the owner's call with a stand-in iPhone).
 # git-ref: the code under test (default the working tree); a commit runs that commit's code
 # with this checkout's harness, which is how "before" and "after" are compared.
 set -euo pipefail
@@ -29,8 +30,8 @@ for item in json.load(open(sys.argv[1])):
 PY
 ssh v "mkdir $work/audio"; tar cf - -C artifacts/routing-audio . | ssh v "tar xf - -C $work/audio"
 ssh v "cat > $work/cases.json" < "$cases"
-ssh v "sudo -n -u openclaw /opt/node-v22.23.1/bin/node $root/launch.private.cjs $root/environment.private.json /usr/bin/env ROUTING_DEBUG='${ROUTING_DEBUG:-}' ROUTING_ONLY='${ROUTING_ONLY:-}' ROUTING_LANES='${ROUTING_LANES:-2}' /opt/node-v22.23.1/bin/node $work/code/scripts/candidate/routing-eval.mjs $work/cases.json $work/out $repeats"
-out="artifacts/routing-eval-$stamp${ref:+-${ref:0:8}}"; mkdir -p "$out"
+ssh v "sudo -n -u openclaw /opt/node-v22.23.1/bin/node $root/launch.private.cjs $root/environment.private.json /usr/bin/env ROUTING_DEBUG='${ROUTING_DEBUG:-}' ROUTING_ONLY='${ROUTING_ONLY:-}' ROUTING_LANES='${ROUTING_LANES:-2}' ROUTING_MODEL='${ROUTING_MODEL:-seeduplex}' ROUTING_IPHONE='${ROUTING_IPHONE:-}' /opt/node-v22.23.1/bin/node $work/code/scripts/candidate/routing-eval.mjs $work/cases.json $work/out $repeats"
+out="artifacts/routing-eval-$stamp-${ROUTING_MODEL:-seeduplex}${ROUTING_IPHONE:+-phone}${ref:+-${ref:0:8}}"; mkdir -p "$out"
 ssh v "sudo -n cat $work/out/results.json" > "$out/results.json"
 ssh v "rm -rf $work/code $work/cases.json $work/audio; sudo -n rm -rf $work" || true
 echo "$out/results.json"

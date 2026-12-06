@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Where a request goes: done by the voice model itself, or handed to V's backend. Each case is
-// spoken (synthesized speech, 16 kHz PCM beside the cases: audio/<sha1 of the words>.pcm) to the real voice model (SeedDuplex) with the real instructions and tool declarations of
+// spoken (synthesized speech, 16 kHz PCM beside the cases: audio/<sha1 of the words>.pcm) to the real voice model
+// (ROUTING_MODEL: seeduplex by default, seedrealtime or gemini-4-live) with the real instructions and tool declarations of
 // the code under test (VOICE_EVAL_ROOT, default this checkout); everything a tool would do is a
 // stand-in here: no Gateway, no backend task, no message sent, nothing generated or paid for but
 // the voice model's own turn. What is recorded is what was set going: a creation command, a
@@ -31,8 +32,15 @@ const {TOOLS} = await from('lab/realtime-direct-tools/tools.mjs');
 // (Code from before the check existed has no such module.)
 const materialModule = await from('lab/realtime-direct-tools/material-check.mjs').catch(() => null);
 const {WebSocket} = createRequire(join(root, 'package.json'))('ws');
-const key = process.env.VOLCENGINE_REALTIME_API_KEY ?? process.env.DOUBAO_SPEECH_API_KEY;
+// The model under test and its key, as the service reads them (server.mjs apiKeys).
+const MODEL = process.env.ROUTING_MODEL ?? 'seeduplex';
+const volc = process.env.VOLCENGINE_REALTIME_API_KEY ?? process.env.DOUBAO_SPEECH_API_KEY;
+const apiKeys = {seeduplex: volc, seedrealtime: process.env.VOICE_SEED_REALTIME_API_KEY ?? volc, geminiLive: process.env.GOOGLE_API_KEY};
+const key = {seeduplex: apiKeys.seeduplex, seedrealtime: apiKeys.seedrealtime, 'gemini-4-live': apiKeys.geminiLive}[MODEL];
 if (!key) throw Error('The voice model credential is not in this environment');
+// ROUTING_IPHONE=1: the call is the owner's personal call with the owner's iPhone (lib/iphone), and the phone is a
+// stand-in that only records what it was asked. Code without the phone ignores it; both sides get the same call.
+const PHONE = process.env.ROUTING_IPHONE === '1';
 const cases = JSON.parse(await readFile(casesFile, 'utf8')).filter(item => !process.env.ROUTING_ONLY || new RegExp(process.env.ROUTING_ONLY, 'u').test(item.id));
 await mkdir(out, {recursive: true});
 const speech = async text => readFile(join(dirname(resolve(casesFile)), 'audio', createHash('sha1').update(text).digest('hex') + '.pcm'));
@@ -86,6 +94,10 @@ async function run(item, round) {
         if (event.type === 'response.function_call_arguments.done') for (const call of event.items ?? []) { record.calls.push({at: stamp(), turn: turnAt ? 1 : 0, name: call.name, args: String(call.arguments ?? '').slice(0, 600)}); lastActivity = Date.now(); }
         if (event.type === 'response.done') lastDone = Date.now();
         if (/^response\.|speech_started|TTS/u.test(event.type ?? '')) busyAt = Date.now();
+        // Gemini Live: no `type`; tool calls, a finished turn and speech in progress have their own fields.
+        for (const call of event.toolCall?.functionCalls ?? []) { record.calls.push({at: stamp(), turn: turnAt ? 1 : 0, name: call.name, args: JSON.stringify(call.args ?? {}).slice(0, 600)}); lastActivity = Date.now(); }
+        if (event.serverContent?.turnComplete || event.serverContent?.generationComplete) lastDone = Date.now();
+        if (event.serverContent?.modelTurn || event.serverContent?.outputTranscription) busyAt = Date.now();
       });
     }
     send(data, ...rest) {
@@ -109,13 +121,17 @@ async function run(item, round) {
     prepare: async ({topic}) => { effect('lesson', topic); return {title: String(topic).slice(0, 12), say: '（评测替身讲稿）好，这件事简单说是这样的。', show: []}; }}, {get: (target, name) => name in target ? target[name] : () => null});
   const calendar = async args => { effect('lookup', 'feishu_calendar ' + JSON.stringify(args)); if (fail('feishu_calendar')) throw Error(fail('feishu_calendar')); return AGENDA; };
   const larkRead = async args => { effect('lookup', 'lark_read ' + JSON.stringify(args)); if (fail('lark_read')) throw Error(fail('lark_read')); return {items: []}; };
+  const iphone = PHONE ? {configured: () => true, connected: () => true, run: async (kind, args) => { effect('phone', `${kind} ${JSON.stringify(args)}`);
+    return kind === 'send' ? {status: 'draft_ready', result: '文字已填好，停在发送前。', to: args.to, text: args.text, next: '草稿已在手机上，请用户本人看一眼后自己点发送。V 不会替用户发送。'}
+      : kind === 'screen' ? {status: 'observed', front: '示例App', answer: args.question ? '（替身）屏幕上是一个示例页面，价格 128 元。' : undefined, screen: '示例页面\n价格 128 元'}
+      : {status: 'observed', front: args.app ?? '示例App', result: `（替身）已在${args.app ?? '手机'}上完成`}; }} : null;
   let service, timer;
   const client = new Client();
   try {
-    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seeduplex: key}, mediaCli, assets, lesson, calendar, larkRead,
+    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys, mediaCli, assets, lesson, calendar, larkRead, ...(iphone ? {iphone} : {}),
       ...(materialModule && boardModel ? {materialCheck: materialModule.createMaterialCheck({complete: boardModel})} : {}), loadContext: async () => '', searchAcknowledgment: 'off',
       audit: event => { board.observe?.(event); assets.observe?.(event); if (event.type === 'tool.delivered' && event.status && event.status !== 'ok') record.errors.push(`${event.name}: ${event.status}`); }});
-    const reservation = await service.reserve({model: 'seeduplex', sessionKey: 'agent:makaron:feishu:group:routing_eval', inputSampleRate: 16000, ...(item.setup?.entry === 'bound' ? {sessionBound: true} : {})});
+    const reservation = await service.reserve({model: MODEL, sessionKey: 'agent:makaron:feishu:group:routing_eval', inputSampleRate: 16000, ...(PHONE ? {ownerMedia: true} : {}), ...(item.setup?.entry === 'bound' ? {sessionBound: true} : {})});
     const id = reservation.voiceSessionId;
     service.upgrade({}, client, Buffer.alloc(0), id, reservation.relayTicket);
     for (const deadline = Date.now() + 15000; !client.ready && Date.now() < deadline && client.readyState === 1;) await delay(20);

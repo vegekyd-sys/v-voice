@@ -3820,3 +3820,28 @@ test('the owner iPhone tools are offered only on the owner personal call and go 
  const output=owner.upstream.sent.find(x=>x.item?.type==='function_call_output'&&x.item.call_id==='phone-1');
  assert.match(output.item.output,/observed/u);
 });
+
+test('the owner iPhone tools are declared on SeedDuplex and SeedRealtime as on Grok; SeedRealtime keeps a message short',async t=>{
+ const iphone={configured:()=>true,run:async()=>({status:'observed'})};
+ const toolsOf=f=>f.upstream.sent.find(e=>e.type==='session.create').session.tools;
+ for(const model of ['seeduplex','seedrealtime']){
+  const f=await fixture(undefined,model,{iphone,ownerMedia:true,traitsFor:currentTraits,...(model==='seedrealtime'?{apiKeys:{seedrealtime:'test'}}:{})});t.after(()=>f.service.dispose());
+  const tools=toolsOf(f);
+  for(const name of ['iphone_open','iphone_play','iphone_screen','iphone_send'])assert(tools.some(tool=>tool.name===name),`${model} declares ${name}`);
+  const send=tools.find(tool=>tool.name==='iphone_send');
+  if(currentTraits(model).shortToolCalls){assert.equal(send.parameters.properties.text.maxLength,60);assert.match(send.description,/delegate_to_v/u);}
+  else assert.equal(send.parameters.properties.text.maxLength,1000);
+  assert.match(f.upstream.sent.find(e=>e.type==='session.create').session.instructions,/iphone_ 开头的工具/u);
+ }
+ const unconfigured=await fixture(undefined,'seeduplex',{iphone:{...iphone,configured:()=>false},ownerMedia:true,traitsFor:currentTraits});t.after(()=>unconfigured.service.dispose());
+ assert(!toolsOf(unconfigured).some(tool=>tool.name.startsWith('iphone_')),'no phone in the connector file: no phone tools');
+});
+
+test('GPT Live is told of the phone and its router gets the phone rule only when the call has the phone',async()=>{
+ const {routerNotes}=await import('./session.mjs');
+ const {gptLiveDelegationPolicy}=await import('./gpt-live-provider.mjs');
+ assert.match(routerNotes({phone:true}),/iphone_ 开头的工具/u);
+ assert.doesNotMatch(routerNotes({}),/iphone_/u);
+ assert.match(gptLiveDelegationPolicy(new Set(['iphone_open','iphone_send','delegate_to_v'])),/- 手机：在用户本人的 iPhone 上/u);
+ assert.doesNotMatch(gptLiveDelegationPolicy(new Set(['delegate_to_v'])),/手机：/u);
+});
