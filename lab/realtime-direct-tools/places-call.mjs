@@ -5,7 +5,9 @@
 import {PLACES_TOOL, placesDigest} from './places.mjs';
 
 export {PLACES_TOOL};
-export const PLACES_ROUTING = '推荐地方（吃饭、住宿、咖啡、去哪玩）用 recommend_places：它会查真实的店、在屏幕上放地图和卡片、写好讲稿，你照着念，不要自己先推荐，不要编店名，也不要为此调用 explain_on_board、web_search 或 delegate_to_v。用户问屏幕上的某一家（第几个怎么样、几点关门、多远、电话），用工具结果里那几家的事实直接回答，不要为此再调用。用户要换一批（近一点、便宜点、换一类、再来几家）时，带着新要求再调用一次，near 沿用上一次的，除非用户说了新的地方。用户要你去订位、订房、排号，或者查某一家的详细评价时，用 delegate_to_v，把那一家的名字和地址写进去。';
+// One line in the instructions; the rest comes with a recommendation's result (PLACES_FOLLOW_UP), when it applies.
+export const PLACES_ROUTING = '推荐地方用 recommend_places，不要用 explain_on_board、web_search 或 delegate_to_v 代替。';
+export const PLACES_FOLLOW_UP = '之后：用户问其中某一家（第几个怎么样、几点关门、多远、电话），用这些事实直接回答，不要再调用；要换一批（近一点、便宜点、换一类、再来几家），带着新要求再调用 recommend_places，near 沿用这次的，除非用户说了新地方；要订位、订房、排号或查某一家的详细评价，用 delegate_to_v，写上那一家的名字和地址。';
 // "here": the caller's own position. The voice model writes it as told (PLACES_TOOL); anything else names a place.
 const PLACES_NOTE_NONE = '\u0000places-note';
 const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
@@ -43,7 +45,7 @@ export async function recommendPlaces({call, owner, bridge, location, places, as
     bridge.sendUserMessage?.(`（找地方的工具这次没有准备好。请你直接告诉我没查到，不要编店名，问我要不要换个说法或者换个地方再找：${Array.from(String(ask || want)).slice(-200).join('')}）`);
     return {placesDelivered: false};
   }
-  const cards = made.cards.length ? `屏幕上的地点卡，按顺序编号；用户说“第几个”指这里。卡片上的事实只能用这里的，没有的不要编：\n${placesDigest(made.cards)}` : '';
+  const cards = made.cards.length ? `屏幕上的地点卡，按顺序编号；用户说“第几个”指这里。卡片上的事实只能用这里的，没有的不要编：\n${placesDigest(made.cards)}\n${PLACES_FOLLOW_UP}` : '';
   // The cards also go to the model as a standing note of what is on the screen, beside V's own turn: when the
   // caller cuts in while V is reading, that turn is kept only as far as it was heard, and "the second one" would
   // have nothing to point at. (No instructions line is replaced: PLACES_NOTE_NONE is never in them.)

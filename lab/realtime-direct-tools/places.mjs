@@ -5,12 +5,14 @@
 // (board-places.mjs) and the voice model's to decide: nothing here ranks by words.
 import {createHash} from 'node:crypto';
 
+// Kept short: every call of a model with the trait carries it, and a longer setup made Gemini's first voice slower
+// (12-06 A/B). What to do after a recommendation comes with its result (places-call.mjs PLACES_FOLLOW_UP).
 export const PLACES_TOOL = Object.freeze({type: 'function', name: 'recommend_places',
-  description: '推荐地点：用户想找吃饭、住宿、喝咖啡、玩的地方，问“附近有什么好吃的”“帮我找个酒店”“这附近哪里能坐一下”，或者对刚推荐的几家接着要求（“第二个怎么样”“有没有近一点的”“便宜点的”“换成日料”）时调用。它会查真实的店，在屏幕上放一张小地图和几张地点卡，并写好讲稿由你念出来。调用后只说一句很短的话（比如“我找找”），然后等讲稿，不要自己先推荐，也不要编店名。用户问的是刚推荐过的某一家的小问题（几点关门、电话多少），而工具结果里已经有答案时直接回答，不用再调用。',
+  description: '推荐真实的地方：用户想找吃饭、住宿、喝咖啡、玩的地方，或要换一批（近一点、便宜点、换一类）时调用。它查真实的店，在屏幕上放地图和卡片，写好讲稿给你念。调用后只说一句短话等讲稿，不要自己推荐或编店名。',
   parameters: {type: 'object', additionalProperties: false, required: ['want', 'query', 'near'], properties: {
-    want: {type: 'string', description: '用户要找什么、有什么要求，用用户的话写全（口味、预算、人数、安静、离得近、刚才哪几家不要）。'},
-    query: {type: 'string', description: '地图搜索词，用英文写这类地方最通行的叫法，只写类别，不写要求和地名，例如 "Shanghainese restaurant"、"hotpot"、"hotel"、"coffee"。'},
-    near: {type: 'string', description: '在哪附近找：用户说“附近”“这里”“我这儿”时写 here；说了一个地方就写那个地方（地名、车站、商场、城市，用当地通行的写法，例如 "Jing\'an Temple, Shanghai"、"Shibuya Station"）。'},
+    want: {type: 'string', description: '用户要什么，用用户的话写全（口味、预算、人数、不要哪几家）。'},
+    query: {type: 'string', description: '英文地图搜索词，只写类别，例如 "hotpot"、"hotel"、"coffee"。'},
+    near: {type: 'string', description: '用户说附近、这里时写 here；否则写那个地方，例如 "Jing\'an Temple, Shanghai"。'},
   }}});
 
 /** How far apart two points are, in metres (haversine, on WGS84 coordinates). */

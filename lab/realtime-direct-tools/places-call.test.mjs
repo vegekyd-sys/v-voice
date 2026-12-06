@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recommendPlaces} from './places-call.mjs';
+import {recommendPlaces, PLACES_ROUTING, PLACES_FOLLOW_UP} from './places-call.mjs';
 
 // Made-up places (test material only).
 const bridgeFor = log => ({beginBackgroundTool: (id, q) => log.push(['begin', id, q]), completeBackgroundTool: (id, result, options) => log.push(['complete', id, result, options]), sendUserMessage: text => log.push(['user', text]), updateTerminalContext: (text, previous, options) => log.push(['note', text, options.notice])});
@@ -23,6 +23,10 @@ test('"here": the phone is asked once, the position goes to the lookup, and V sa
   const note = log.findIndex(entry => entry[0] === 'note');
   assert.match(log[note][1], /1\. Near One；450 米/u); assert.equal(log[note][2], '屏幕地点卡通知');
   assert(note < log.findIndex(entry => entry[0] === 'complete'));
+  // What to do next (a card's question answered, another batch asked for, a booking handed over) comes with the cards,
+  // in the result and the standing note, not in every call's instructions.
+  assert(delivered.result.includes(PLACES_FOLLOW_UP) && log[note][1].includes(PLACES_FOLLOW_UP));
+  assert(PLACES_ROUTING.length < 100, 'the instructions keep one short line');
   // Where the caller is is not in the call's record.
   assert.equal(audited[0].located, 'ok');
   assert(!JSON.stringify(audited).includes('31.22'));
