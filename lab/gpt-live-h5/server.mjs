@@ -43,6 +43,7 @@ import {createMediaAccounts} from '../realtime-direct-tools/media-accounts.mjs';
 import {createVoiceMediaCli} from '../realtime-direct-tools/media-cli.mjs';
 import {createVoiceLarkReader,personalLarkReader} from '../realtime-direct-tools/lark-readonly.mjs';
 import { createVoiceTranscriptLog } from '../realtime-direct-tools/transcript-log.mjs';
+import { createCreationArchive } from '../realtime-direct-tools/creation-archive.mjs';
 import {VOICE_CONTEXT_HISTORY_REQUEST,voiceConversationContext} from '../realtime-direct-tools/conversation-context.mjs';
 import {grokVoice} from '../realtime-direct-tools/grok-provider.mjs';
 import {gptLiveVoice} from '../realtime-direct-tools/gpt-live-provider.mjs';
@@ -55,6 +56,8 @@ import {iphoneFromEnv} from '../../lib/iphone/from-env.mjs';
 import {createFloorJudge,floorJudgeFromEnv,createOpenAIDecisionEvaluator} from '../realtime-direct-tools/floor-judge.mjs';
 import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subjects.mjs';
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
+import {createPendingClaimJudge,createRepeatJudge} from '../realtime-direct-tools/pending-claims.mjs';
+import {createFactsWriter} from '../realtime-direct-tools/host-speech.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
@@ -1642,6 +1645,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const nativeInterrupt=nativeInterruptModule
       ? ({inputSampleRate,...callbacks})=>new nativeInterruptModule.NativeInterruptAsr({apiKey:process.env.VOLCENGINE_ASR_API_KEY,inputSampleRate,...callbacks}):undefined;
     const voiceAudit=productionSpeaker?.audit??transcriptLog.audit;
+    // Every picture and video made in a call: the model's arguments, what was filled in, the command submitted and a copy of
+    // the file, in a private directory beside the call logs (creation-archive.mjs; VOICE_CREATION_ARCHIVE=0 turns it off).
+    const creations=process.env.VOICE_CREATION_ARCHIVE==='0'?null:createCreationArchive({directory:process.env.VOICE_CREATION_DIR??join(dirname(historyDirectories.transcripts),'creations'),
+      onError:({code})=>console.warn(JSON.stringify({type:'voice.creation-archive-error',code}))});
+    void creations?.prune().catch(()=>{});
     // Timing and outcome only; the picture's content is not written to the call log.
     // With lessons on, the board has one way of drawing: V's own answers are
     // illustrated by the lesson writer too (VOICE_BOARD_UNIFIED=0 keeps the old line-by-line director for them).
@@ -1697,11 +1705,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Whether V's line promised a picture or a video it then did not start (media-turn-recovery.mjs), for the models with
     // the `mediaPromise: 'judged'` trait. Without the key those models are never nudged: no word list stands in for it.
     const mediaPromise=decisions?createMediaPromiseJudge({evaluate:decisions}):null;
+    // Whether V's reply gives a running backend task's result before it has one (pending-claims.mjs), for `taskClaims: 'judged'`.
+    const pendingClaims=decisions?createPendingClaimJudge({evaluate:decisions}):null;
+    // And whether V's reply repeats a result it has just told, unasked (createRepeatJudge).
+    const resultRepeats=decisions?createRepeatJudge({evaluate:decisions}):null;
+    // What V says about a wait, and its corrections for Doubao, are written from the facts by the board's fast text model
+    // (host-speech.mjs; VOICE_BOARD=1 and its key). Without it nothing is said; VOICE_HOST_LINES=0 turns it off.
+    const factsWriter=process.env.VOICE_HOST_LINES==='0'?null:createFactsWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'80'})});
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path; production names none.
     const traitsFor=traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(','));
     const iphone=iphoneFromEnv(process.env);
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,iphone:iphone?.operator??null,lesson,assets,floorJudge,visualSubjects,mediaPromise,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,iphone:iphone?.operator??null,lesson,assets,factsWriter,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
@@ -1712,7 +1727,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       grokModel:process.env.XAI_VOICE_MODEL,
       grokSpeed:Number(process.env.XAI_VOICE_SPEED ?? 1),
       grokExpressiveTags:process.env.XAI_VOICE_EXPRESSIVE_TAGS === '1',
-      audit:board?event=>{board.observe(event);assets?.observe(event);voiceAudit(event);}:voiceAudit,
+      audit:board?event=>{creations?.record(event);board.observe(event);assets?.observe(event);voiceAudit(event);}:event=>{creations?.record(event);voiceAudit(event);},
       toolEnvironment:Object.fromEntries(["LARKSUITE_CLI_CONFIG_DIR","LARKSUITE_CLI_DATA_DIR"].filter(key=>process.env[key]).map(key=>[key,process.env[key]])),
       apiKeys:{
       geminiLive:process.env.VOICE_GEMINI_LIVE==='1'?process.env.GOOGLE_API_KEY:undefined,

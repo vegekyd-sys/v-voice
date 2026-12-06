@@ -8,7 +8,6 @@ import * as ws from 'ws';
 import OpusScript from 'opusscript';
 import {createDirectVoiceService} from './session.mjs';
 import {TOOL_FAILURE_LINE,TOOL_RESULT_PROMPT_LINE} from './lookup-recovery.mjs';
-import {TOOL_PROGRESS_LINES} from './tool-start-audio.mjs';
 import {createDeviceEndpoint,parseDeviceEntries,BACKGROUND_LEAVE_LINE,UNHEARD_TURN_LINE} from './device-endpoint.mjs';
 import {createStreamingSpeakerRoutingService} from '../speaker-native/stream-service.mjs';
 
@@ -27,11 +26,11 @@ async function fixture(options = {}) {
     close() {this.readyState = 3;this.emit('close');}
   }
   const gateway = options.gateway ?? {request:async method => method === 'tools.catalog' ? {groups:[{tools:[{id:'web_search'}]}]} : {ok:true}};
-  const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},speakerRouting:options.speakerRouting,toolProgressClips:options.toolProgressClips,lookupRecovery:{toolProgressMs:options.toolProgressMs??5000,toolProgressRepeatMs:options.toolProgressRepeatMs??5000,toolProgressMax:options.toolProgressMax??3,toolFailureMs:options.toolFailureMs??5000,resultSilenceMs:options.resultSilenceMs??5000,staleSpeechMs:options.staleSpeechMs??150},audit:v => audit.push(v)});
+  const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},speakerRouting:options.speakerRouting,factsWriter:options.factsWriter,hostTts:options.hostTts,lookupRecovery:{waitAskMs:options.waitAskMs??[5000],toolFailureMs:options.toolFailureMs??5000,resultSilenceMs:options.resultSilenceMs??5000,staleSpeechMs:options.staleSpeechMs??150},audit:v => audit.push(v)});
   let busy = false;
   const endpoint = createDeviceEndpoint({directVoice,wsModule:ws,devices:parseDeviceEntries(options.records??[record(options.record),...(options.extraDevices ?? [])],options.fixedEntries??[]),audit:v => audit.push(v),
     maxBufferedBytes:options.maxBufferedBytes,robotEvaluate:options.robotEvaluate,visionPath:options.visionPath,describeImage:options.describeImage,isSessionBusy:() => busy,tickMs:10,idleMs:options.idleMs ?? 5000,initialIdleMs:options.initialIdleMs ?? 5000,followUpMs:options.followUpMs ?? 5000,chatterMs:options.chatterMs ?? 5000,
-    chatterSpeechGraceMs:options.chatterSpeechGraceMs ?? 5000,toolHoldMs:options.toolHoldMs ?? 5000,toolProgressMs:options.toolProgressMs ?? 5000,toolProgressRepeatMs:options.toolProgressRepeatMs ?? 5000,toolProgressMax:options.toolProgressMax ?? 3,toolFailureMs:options.toolFailureMs ?? 5000,staleSpeechMs:options.staleSpeechMs ?? 5000,
+    chatterSpeechGraceMs:options.chatterSpeechGraceMs ?? 5000,toolHoldMs:options.toolHoldMs ?? 5000,toolFailureMs:options.toolFailureMs ?? 5000,staleSpeechMs:options.staleSpeechMs ?? 5000,
     resultSilenceMs:options.resultSilenceMs ?? 5000,unheardTurnMs:options.unheardTurnMs ?? 5000,inputSilentMs:options.inputSilentMs ?? 3000});
   const server = createServer((req, res) => {if (endpoint.visionPath && req.url === endpoint.visionPath) return endpoint.handleVision(req, res);res.writeHead(404);res.end();});
   server.on('upgrade', (req, socket, head) => endpoint.handleUpgrade(req, socket, head, {dialect:req.url.startsWith('/device/xiaozhi') ? 'xiaozhi' : 'native'}));
@@ -220,7 +219,9 @@ const slowGateway = () => {
     return {ok:true};
   }};
 };
-const PROGRESS = TOOL_PROGRESS_LINES.map((text, i) => ({text,pcm:Buffer.alloc(480, i + 1),sampleRate:24000,source:'cached-native-tool-progress',sha256:`fixture-${i}`}));
+// Waiting lines are written from the wait's facts (host-speech.mjs); here a stand-in writer and speech, in the device's voice.
+const WAIT_LINES = ['这个记录有点多，我还在翻。', '还在找，快翻完了。'];
+const waitSpeech = () => {const asked = [];return {asked,factsWriter:async request => {asked.push(request);return WAIT_LINES[asked.length - 1] ?? '';},hostTts:async text => Buffer.alloc(480, WAIT_LINES.indexOf(text) + 1)};};
 const provide = (f, value) => f.peers[0].emit('message', Buffer.from(JSON.stringify(value)), false);
 const nativeCall = (f, callId, name, args = {}) => provide(f, {type:'response.function_call_arguments.done',items:[{call_id:callId,name,arguments:JSON.stringify(args)}]});
 const waitFor = async (predicate, label, ms = 5000) => {const end = Date.now() + ms;while (!predicate() && Date.now() < end) await delay(10);assert(predicate(), label);};
@@ -232,8 +233,9 @@ const commits = f => f.peers[0].sent.filter(e => e.type === 'speech_text_buffer.
 
 test('a slow lookup while the room talks is answered, not taken for background talk (2026-10-20 10:55)', async t => {
   const gateway = slowGateway();
-  const f = await fixture({gateway,toolProgressClips:PROGRESS,followUpMs:300,chatterMs:300,chatterSpeechGraceMs:150,staleSpeechMs:150,
-    toolProgressMs:100,toolProgressRepeatMs:250,toolProgressMax:2,idleMs:10000,toolHoldMs:10000});t.after(f.close);
+  const speech = waitSpeech();
+  const f = await fixture({gateway,...speech,followUpMs:300,chatterMs:300,chatterSpeechGraceMs:150,staleSpeechMs:150,
+    waitAskMs:[100,350],idleMs:10000,toolHoldMs:10000});t.after(f.close);
   const device = await f.connect();t.after(() => device.close());
   device.send(JSON.stringify({type:'call.start'}));
   await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
@@ -245,14 +247,16 @@ test('a slow lookup while the room talks is answered, not taken for background t
   // Someone in the room talks over the wait; ASR starts a turn it never finishes.
   provide(f, {type:'conversation.item.input_audio_transcription.started'});
   // Well past the chatter window and its grace: the old rule left here.
-  await waitFor(() => f.audit.filter(e => e.type === 'lookup.progress').length === 2, 'two progress lines, then no more');
+  await waitFor(() => f.audit.filter(e => e.type === 'lookup.progress').length === 2, 'asked twice, then no more');
   await delay(400);
   assert(!device.events.some(e => e.type === 'call.closed'), 'a running lookup holds the call');
   const progress = f.audit.filter(e => e.type === 'lookup.progress');
-  assert.deepEqual(progress.map(e => e.played), [true,true]);
-  assert(progress[1].waitedMs - progress[0].waitedMs >= 250, 'progress lines are spaced');
-  assert.deepEqual(f.audit.filter(e => e.type === 'transcript' && e.source === 'tool-progress').map(e => e.text), PROGRESS.slice(0, 2).map(c => c.text));
-  assert(device.audio.some(pcm => pcm.includes(PROGRESS[0].pcm)), 'the cached line reaches the speaker');
+  assert.deepEqual(progress.map(e => e.asked), [true,true]);
+  assert(progress[0].waitedMs >= 100 && progress[1].waitedMs >= 350, 'asked at the growing points of the wait only');
+  await waitFor(() => f.audit.filter(e => e.type === 'transcript' && e.source === 'tool-progress').length === 2, 'both written lines said');
+  assert.deepEqual(f.audit.filter(e => e.type === 'transcript' && e.source === 'tool-progress').map(e => e.text), WAIT_LINES);
+  assert.equal(speech.asked[0].facts.waitingFor[0].tool, 'memory_search');
+  assert(device.audio.some(pcm => pcm.includes(Buffer.alloc(480, 1))), 'the written line reaches the speaker');
   assert.deepEqual(commits(f), [], 'no upstream TTS while the native function waits');
 
   gateway.waiting.get('memory_search')({ok:true,output:{content:[{type:'text',text:'V Voice、Makaron'}]}});

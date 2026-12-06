@@ -103,3 +103,23 @@ export function createVisualExecution(args) {
   const work=image?'图':'视频';
   return {command,timeoutSeconds:120,completionLine:work+'做好了，你看看。',failureLine:'这次没拿到'+work+'。'};
 }
+
+// A creation that was not made answers the model in one shape: the state of the work, whether trying again helps,
+// and how much to say. Why it was not made stays with the service (the audit keeps its category); the caller hears
+// at most one short sentence and never the machinery behind it. (12/06, Candidate: a refusal that explained what had
+// not been submitted or charged was retold to the caller, submission and all.)
+// `retry`: 'again' — nothing went wrong that lasts, one more call now; 'no' — not in this call; 'requested' — the
+// same request is already out, and this call is simply not used. `status` is what the caller is left with
+// ('not-made'), not where the work stopped: a status of where it stopped is one more thing to retell.
+const NOT_MADE = Object.freeze({
+  again: Object.freeze({error: '这次没做成', status: 'not-made', retry: 'again',
+    instruction: '对来电者最多说一句很短的话请对方稍等，不讲原因；接着用同样的参数再调用一次。再没做成，就用一句话说稍后再试，不再调用。'}),
+  no: Object.freeze({error: '这通电话现在不能创作', status: 'not-made', retry: 'no',
+    instruction: '用一句话告诉来电者现在做不了这个，不讲原因。不要主动提出再做；来电者之后再要求时可以再调用一次，做不做得成由工具结果决定。'}),
+  requested: Object.freeze({ok: false, status: 'already-requested', retry: 'no',
+    instruction: '这个要求已经交出去了，这次调用没有用上。不用为它开口，也不要说做好了或没做成；那件作品的结果出来时照常告诉来电者。'}),
+});
+/** What the model is told about a creation that was not made (see NOT_MADE). */
+export const creationNotMade = retry => NOT_MADE[retry] ?? NOT_MADE.no;
+/** Error categories a creation's authorization fails with (media-authorization.mjs), and what the model is told. */
+export const NOT_MADE_BY_KIND = Object.freeze({'authorization-unanswered': 'again', 'authorization-revoked': 'no', 'authorization-refused': 'no'});

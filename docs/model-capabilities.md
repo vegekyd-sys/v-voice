@@ -20,7 +20,7 @@ The two Doubao adapters share lesson generation, tool permissions, background wo
   |---|---|---|---|---|---|
   | `tools` | function | function | function | delegation | schemas offered directly, or one sentence routed by `gpt-live-router.mjs` |
   | `explains` | lesson | lesson | lesson | speech | `explain_on_board` scripts, or the model explains in its own words and the board follows |
-  | `hostToolSpeech` | yes | yes | – | – | cached start/progress lines and the "say one line first" prompt |
+  | `hostToolSpeech` | yes | yes | – | – | waiting/correction lines written from facts and said as host PCM in the call's own voice (host-speech.mjs; silent where the speech API lacks that voice), and the "say one line first" prompt |
   | `typedTurns` | – | – | yes | yes | whether a text message from the service (a nudge, not the caller) can make the model act |
   | `typedInput` | speech | speech | text | text | how a message the caller types reaches the model: as a text turn, or said aloud in a voice not V's as the caller's own turn (`typed-speech.mjs`), with the exact words as text beside it |
   | `compactResults` | yes | yes | – | – | search results compacted by the service (GPT Live's bridge words results itself) |

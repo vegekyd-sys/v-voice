@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createLocalExecutions,executionFinishedLine,executionResultFacts} from './local-executions.mjs';
+import {createLocalExecutions,executionFinishedLine,executionResultFacts,LOCAL_EXECUTION_POLICY} from './local-executions.mjs';
+import {toolErrorKind} from './tool-errors.mjs';
 test('exec yields a real handle; polls return the same eventual result and never execute twice',async()=>{
  const jobs=createLocalExecutions({yieldMs:1});let resolve,calls=0;
  const running=await jobs.start(()=>{calls++;return new Promise(r=>resolve=r);});
@@ -85,4 +86,15 @@ test('an execution the model is not following may be told at once; one it is pol
  clock=13000;finish({isError:false,content:[{type:'text',text:'ok'}]});await new Promise(resolve=>setImmediate(resolve));
  clock=13450;assert.equal(jobs.takeUnread(),null);
  clock=15600;assert.equal(jobs.takeUnread().metadata.completionLine,'视频好了');
+});
+
+// 12/06 Candidate: a process poll for an id this call never returned was logged as errorKind "other"; and the standing
+// policy still asked V to tell the caller "尚未提交以及原因", which is how talk of submission reached the caller.
+test('an unknown poll id is the model\'s argument error, and the standing policy defers a not-started failure to its result',async()=>{
+ const jobs=createLocalExecutions();
+ assert.throws(()=>jobs.poll('voice-exec-unknown'),error=>toolErrorKind(error)==='invalid-arguments');
+ assert.doesNotMatch(LOCAL_EXECUTION_POLICY,/告诉用户尚未提交以及原因/);
+ assert.match(LOCAL_EXECUTION_POLICY,/按结果里的 instruction/);
+ const notRetryable=await jobs.start(()=>{throw Object.assign(Error('executor down'),{code:'executor_unavailable',submission:'not-submitted'});});
+ assert.equal(notRetryable.details.retryable,false);assert.match(notRetryable.instruction,/一句短话/);
 });

@@ -10,10 +10,27 @@ for(const failed of [false,true])test(`shared recovery: ${failed?'failure':'resu
 test('answered, cancelled, retired and routed lookups never speak stale recovery',()=>{
  for(const mode of ['answered','cancelled','retired','routed']){const f=fixture(),call={callId:'a',name:'memory_search'};f.r.started(call);f.r.finished(call,mode==='cancelled'?{cancelled:true}:{answer:'private'},mode!=='retired');if(mode==='answered')f.r.answered();if(mode==='routed')f.s.routed=true;f.advance(9000);assert.deepEqual(f.spoken,[],mode);}
 });
-test('pending lookup keeps its native turn: only capped PCM progress, never injected TTS',()=>{
+test('pending lookup keeps its native turn: never injected TTS; asked only at growing points of the wait',()=>{
  const f=fixture(),call={callId:'a',name:'memory_search'};f.r.started(call);f.s.pending=1;
- for(let i=0;i<5;i++)f.advance(16000);
- assert.equal(f.events.filter(e=>e.type==='lookup.progress').length,3);assert.deepEqual(f.spoken,[]);
+ // A tick every second for five minutes: no talking every few seconds.
+ for(let i=0;i<300;i++)f.advance(1000);
+ const asks=f.events.filter(e=>e.type==='lookup.progress');
+ assert.deepEqual(asks.map(e=>e.reason),Array(6).fill('elapsed'));
+ assert.deepEqual(asks.map(e=>Math.round(e.waitedMs/1000)),[8,20,45,90,180,300].map(n=>n),'asked at 8, 20, 45, 90, 180, 300 s only');
+ assert.deepEqual(f.spoken,[]);
+});
+test('a real stage of the work asks at once (after a floor), and nothing new asks nothing',()=>{
+ const f=fixture(),call={callId:'a',name:'iphone'};f.r.started(call);f.s.pending=1;
+ f.advance(1000);f.r.staged('a');f.advance(200);
+ assert.deepEqual(f.events.filter(e=>e.type==='lookup.progress').map(e=>e.reason),['stage'],'a new stage asks');
+ f.r.staged('a');f.advance(1000);
+ assert.equal(f.events.filter(e=>e.type==='lookup.progress').length,1,'not twice within the floor');
+ f.advance(6000);assert.deepEqual(f.events.filter(e=>e.type==='lookup.progress').map(e=>e.reason),['stage','stage'],'the held stage asks after it');
+ f.advance(1000);f.r.staged('other');f.advance(7000);
+ assert.equal(f.events.filter(e=>e.type==='lookup.progress').length,2,'a stage of no running lookup asks nothing');
+ // Someone is speaking: nothing is asked, whatever is due.
+ f.s.userSpeaking=true;f.s.lastUserAt=Infinity;f.r.staged('a');f.advance(7000);f.advance(20000);
+ assert.equal(f.events.filter(e=>e.type==='lookup.progress').length,2);
 });
 test('recovery expires instead of holding an unavailable receiver forever',()=>{
  const f=fixture(),call={callId:'a',name:'web_search'};f.r.started(call);f.r.finished(call,{answer:'fact'},true);f.s.playing=true;f.advance(30000);assert(!f.r.waiting());assert.deepEqual(f.spoken,[]);

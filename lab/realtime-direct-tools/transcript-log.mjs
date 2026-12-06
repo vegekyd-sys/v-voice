@@ -4,6 +4,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
+import {TOOL_ERROR_KINDS} from './tool-errors.mjs';
 
 /** Text and whitelisted connection diagnostics. No PCM, protocol or credentials. */
 export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},maxPending=256}={}) {
@@ -94,7 +95,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','host-line'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -109,11 +110,15 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.on==='boolean')safe.on=event.on;
       // Argument names and their JSON types only (e.g. "kind:string,images:string").
       if(typeof event.argShape==='string'&&/^(?:[a-z_]{1,24}:(?:string|number|boolean|object|array|undefined),?){0,8}$/u.test(event.argShape))safe.argShape=event.argShape;
-      // Who a picture was judged to need (visual-subjects.mjs): two probabilities and the kinds of pictures named, never words.
+      // Who a picture was judged to need (visual-subjects.mjs): the probabilities and the kinds of pictures named, never words.
       // Why V was stopped (seedrealtime-provider.mjs): a word, never what was said.
       if(['caller-interrupted','cancel-unconfirmed'].includes(event.stage)&&typeof event.reason==='string'&&/^[a-z-]{1,40}$/u.test(event.reason))safe.reason=event.reason;
+      // Whether the response after one of V's own lines was taken as that line (seedrealtime-provider.mjs), and the caller's turn then.
+      if(event.stage==='host-line'){safe.host=event.host===true;if(['none','after','voiced','open'].includes(event.turn))safe.turn=event.turn;}
       if(event.stage==='visual-subjects'){
-        for(const key of ['withV','withCamera'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
+        for(const key of ['withV','withCamera','latestBase'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
+        // (The newest picture on the screen was put in place of the older one V named.)
+        if(event.rebased===true)safe.rebased=true;
         for(const key of ['added','images'])if(Array.isArray(event[key]))safe[key]=event[key].filter(kind=>['camera','v','other'].includes(kind)).slice(0,4);
         if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;
       }
@@ -141,9 +146,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.type==='tool.delivered')safe.status=event.result?.error||event.result?.isError?'error':event.result?.cancelled?'cancelled':'ok';
       // The live tool's refusals are service-written reasons, kept so a failed start or direction can be explained.
       if(event.type==='tool.delivered'&&['improv_live','send_task_updates'].includes(event.name)&&typeof event.result?.error==='string')safe.error=event.result.error.slice(0,120);
+      // Where a failed call failed: a category the service names (session.mjs TOOL_ERROR_KINDS), never a message.
+      if(event.type==='tool.delivered'&&safe.status==='error'&&TOOL_ERROR_KINDS.includes(event.errorKind))safe.errorKind=event.errorKind;
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // Each creation's permission check (media-authorization.mjs): what the Gateway's answer was and how long it took.
+    if(event.type==='media.authorization'&&['granted','provisional','unanswered','revoked','refused'].includes(event.outcome)&&Number.isFinite(event.ms))
+      return enqueue({...owner,type:event.type,outcome:event.outcome,ms:Math.max(0,Math.round(event.ms)),...(Number.isFinite(event.ageMs)?{ageMs:Math.max(0,Math.round(event.ageMs))}:{})});
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
@@ -205,10 +215,19 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     if(event.type==='tool.refused'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name))return enqueue({...owner,type:event.type,name:event.name,reason:event.reason==='no-new-request'?'no-new-request':'other',...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // Whether a line of V's was judged a promise to make a picture or a video, and the nudge when one was not kept
     // (media-turn-recovery.mjs): a verdict and a probability, never words.
-    if(event.type==='media.promise-judged')return enqueue({...owner,type:event.type,promised:event.promised===true,
+    if(event.type==='media.promise-judged')return enqueue({...owner,type:event.type,promised:event.promised===true,explains:event.explains===true,
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
-    if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type});
+    if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type,...(['media','lesson'].includes(event.kind)?{kind:event.kind}:{})});
+    // Whether V's reply was judged to repeat a result it had just told, and the stop (pending-claims.mjs): never words.
+    if(event.type==='speech.repeat-judged')return enqueue({...owner,type:event.type,repeats:event.repeats===true,
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    if(event.type==='speech.repeat-cut')return enqueue({...owner,type:event.type,...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{})});
+    // Whether V's reply was judged to give a running task's result (pending-claims.mjs): a verdict, never words.
+    if(event.type==='speech.pending-claim-judged')return enqueue({...owner,type:event.type,claims:event.claims===true,
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{}),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;

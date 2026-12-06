@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createTaskStages,stageLine,stageKey,stepDetail,toolStageLabel,spawnedChild,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE} from './task-progress.mjs';
+import {createTaskStages,stageLine,stageKey,stepDetail,toolStageLabel,spawnedChild,IDLE_LINES,TASK_FAILED_LINE} from './task-progress.mjs';
 
 test('one tool call is one step, whether it arrives as a tool event, an item event or both',()=>{
  let t=0;const stages=createTaskStages({now:()=>t});
@@ -52,7 +52,7 @@ test('spoken lines are V doing the work: no second party, no duration, no claim 
  assert.equal(stageLine(step('查记忆','StackChan')),'我翻翻记忆里StackChan的记录。');
  assert.equal(stageLine(step('读网页','nba.com',false)),'我在看 nba.com 上的内容。');
  assert.equal(stageLine(step('读 PDF 文档',null)),'我在读 PDF 文档。');
- for(const line of [stageLine(step('查记忆',null)),stageLine(step('生成图片',null)),'刚才有一步没走通，我还在弄。',...IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE]){
+ for(const line of [stageLine(step('查记忆',null)),stageLine(step('生成图片',null)),'刚才有一步没走通，我还在弄。',...IDLE_LINES,TASK_FAILED_LINE]){
   assert.doesNotMatch(line,/后台|后端|模型|子任务|转交|\d+\s*秒|分钟/u,line);assert.doesNotMatch(line,/查到了|结果是/u,line);}
 });
 

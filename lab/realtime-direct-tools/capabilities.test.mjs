@@ -88,7 +88,8 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   // A model only reads sharp frames if it looks at frames at all.
   for(const m of Object.keys(MODEL_TRAITS))if(modelTraits(m).sharpFrames)assert.equal(modelTraits(m).directVision,true,m);
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live']);
-  // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
+  // Who is in a picture and which one it is made from is a product feature (docs/UPDATE-GUIDE.md §10): every model in use;
+  // Grok, retired, keeps what its model names.
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seeduplex','seedrealtime','gemini-4-live','gpt-live-11']);
   assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:null,'gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
 });

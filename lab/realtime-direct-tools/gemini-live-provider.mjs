@@ -252,10 +252,27 @@ export class GeminiLiveBridge {
     this.flushNotice();
   }
 
+  // Facts the model tells the caller in its own words (a correction, what became of a hand-off): no line is given to it.
+  // Queued like a notice, so it is not sent over a reply or the caller's turn.
+  speakFromFacts(text, {source = 'facts'} = {}) {
+    if (!text || !this.ready) return;
+    if (source === 'task-progress') this.notices = this.notices.filter(notice => notice.source !== source);
+    this.notices.push({text,source,facts:true});
+    this.flushNotice();
+  }
+
+  // Whether the model is held on a function call of its own: with BLOCKING functions (thinking MINIMAL, the default) it
+  // waits for that result, and a text turn sent meanwhile is unproven (it may be taken as the caller's new turn and the
+  // call cancelled, toolCallCancellation): nothing is sent then. A NON_BLOCKING call goes on talking by design.
+  get holdsToolTurn() {
+    return this.calls.size > 0 && this.thinkingLevel === 'MINIMAL';
+  }
+
   flushNotice() {
     if (this.response || this.input || this.nextNotice || !this.notices.length) return;
     const notice = this.notices.shift();
     this.nextNotice = notice;
+    if (notice.facts) return void this.send({realtimeInput:{text:notice.text}});
     const wording = notice.script ? '用来电者当前的语言朗读稿件。稿件本来就是当前语言时逐字读' : '用来电者当前的语言简短播报这条消息';
     this.send({realtimeInput:{text:'这是 V 的通话播报。请' + wording + '，不要调用工具：' + notice.text}});
   }

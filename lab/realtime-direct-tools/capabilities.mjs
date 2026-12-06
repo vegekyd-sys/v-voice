@@ -6,14 +6,17 @@
 // model's name: a capability added once then reaches every model with that trait, and a new model is
 // one entry here plus its bridge (transport, audio and its own persona stay with the bridge).
 // docs/model-capabilities.md lists what is shared, what still forks, and how to add either.
+// A product feature is on for every model in use (SeedRealtime, Gemini 4 Live, SeedDuplex, GPT Live 1.1; Grok is retired);
+// only a mechanism that makes up for one model's own weakness stays a trait of that model alone.
 
 /**
  * tools:          'function'   — the model is given the tool schemas and calls them itself;
  *                 'delegation' — it hands over one sentence, and gpt-live-router.mjs picks the tool.
  * explains:       'lesson'     — an explanation is the explain_on_board tool: a script read out with the board;
  *                 'speech'     — the model explains in its own words and the board follows what it says.
- * hostToolSpeech: the service speaks around a tool call for the model (cached start/progress lines in its
- *                 voice, or the model told to say one short line first).
+ * hostToolSpeech: the service speaks around a tool call for the model: a line a text model writes from the facts
+ *                 (host-speech.mjs), said here as PCM in the call's own voice while the dialogue waits on a function
+ *                 result (or not at all where the speech API lacks that voice), or the model told to say one short line first.
  * typedTurns:     a text message from the service (a nudge, not the caller) can make the model act
  *                 (Doubao takes none: the caller is asked instead).
  * typedInput:     how a message the caller types reaches the model. 'text' — as a text turn;
@@ -41,26 +44,41 @@
  *                 (the page asks the service, /api/page/proactive); off unless switched on.
  * visualSubjects: 'judged' — who must be in a picture (V itself, the camera's picture) is also decided by a decision
  *                 model from the caller's words (visual-subjects.mjs) and added to create_visual's images when the voice
- *                 model left it out (12/04: group photos on SeedRealtime came out without V, on production and Candidate).
+ *                 model left it out (12/04: group photos on SeedRealtime came out without V, on production and Candidate);
+ *                 with a picture already on the screen, which one is the base and whether V's own look goes with it (12/06).
+ *                 A product feature (docs/UPDATE-GUIDE.md §10): on for every model in use; a delegation model's router-written
+ *                 `makaron edit` is weighed the same way. Grok, retired, stays without it.
  * mediaPromise: 'judged' — whether V's line promised a picture or a video (and was not followed by the tool) is decided
  *                 by a decision model (media-turn-recovery.mjs), not by its words: with 主动说话 on, SeedRealtime's description of
  *                 the camera ("现在画面切到桌面") was taken for a promise and answered with a made-up "还没开始做" (12/05).
+ *                 A product feature, on for all four models in use. A model that takes typed turns is nudged with one; one
+ *                 that does not is told nothing (no fixed lines, and Doubao cannot be given facts to say), and where
+ *                 explaining is the lesson tool (explains: 'lesson'), a promise to explain with no lesson call starts the
+ *                 lesson on the caller's question. The same judge asks whether V said it had handed the caller's request to the
+ *                 backend when it had not; that is made a real hand-off of the caller's words (the model told to call
+ *                 delegate_to_v, or, for one that takes no typed turn, the service calling it). A picture just made and shown
+ *                 is a fact the judge is given: a line about it is no promise.
  * transport:      'seeduplex' — the model is spoken to through SeedDuplex's adapter (seeduplex-realtime-provider.mjs) with a
  *                 profile of its own (address, model, voices, the camera's video). SeedRealtime is SeedDuplex's dialogue
  *                 with pictures: the same session, events and audio (raw API 12/06, scripts/candidate/seed-protocol-probe.mjs).
+ * taskClaims: 'judged' — while a task handed to the backend runs, whether V's reply gives its result or says it is done is
+ *                 decided by a decision model (pending-claims.mjs), not by its words: SeedRealtime said "对，是4个" for a calendar
+ *                 lookup still at work and the words did not catch it (Candidate, 12/05). The same judge stops a picture or
+ *                 video that did not come back made being called made, and a second judge a result just told being repeated
+ *                 unasked. A product feature, on for all four models in use.
  * selfInterrupts: the provider stops its own reply on whatever its voice detection hears in the uplink (no echo
  *                 filter of ours in between). The iOS App's echo canceller has not yet heard V when the greeting
  *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
  */
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
+  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,visualSubjects:'judged',mediaPromise:'judged',taskClaims:'judged'}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts, redial)
   // and seedrealtime-provider.mjs are no longer used.
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true}),
-  'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged'}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,taskClaims:'judged'}),
+  'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',taskClaims:'judged'}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
-  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'}),
+  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',visualSubjects:'judged',mediaPromise:'judged',taskClaims:'judged'}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */

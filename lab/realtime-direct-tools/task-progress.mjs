@@ -115,6 +115,4 @@ export function stageLine(stage) {
 }
 // For a long silence with nothing new. Bounded, and it never states a duration.
 export const IDLE_LINES = Object.freeze(['还在弄，有新进展我就说。', '这个有点费工夫，我还在看。']);
-// The model said a job is done before it is: V corrects itself at once.
-export const NOT_DONE_LINE = '等一下，这个我还没弄完，弄好了告诉你。';
 export const TASK_FAILED_LINE = '这个我没弄成，要不要我再试一次？';

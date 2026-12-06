@@ -257,7 +257,7 @@ const STATUS = {
   approval: 'runner: running\nrelay: ready\napproval waiting on the phone: 发送示例消息 (send, id a1)\nrunning: do: tap 7',
 };
 
-test('while Poki works its status is followed: steps are counted, an approval is told at once, nothing of either is recorded', async t => {
+test('while Poki works its status is followed: each step and an approval are stages, nothing of either is passed on or recorded', async t => {
   const h = await harness(t);
   const script = ['idle', 'tap', 'tap', 'type', 'approval', 'approval', 'tap'];
   let reads = 0, release;
@@ -268,12 +268,13 @@ test('while Poki works its status is followed: steps are counted, an approval is
     return finishedNow.then(() => finished('给示例好友发了消息'));
   });
   t.after(() => phone.ws.close());
-  const records = [], stages = [], progress = [];
+  const records = [], stages = [];
   const worker = createPokiWorker({relay: h.relay, label: h.key.label, record: e => records.push(e), statusEveryMs: 10});
-  const outcome = await worker.run('task', {task: '给示例好友发一条示例消息'}, {onStage: s => stages.push(s), onProgress: p => progress.push(p)});
+  const outcome = await worker.run('task', {task: '给示例好友发一条示例消息'}, {onStage: s => stages.push(s)});
   assert.equal(outcome.status, 'done');
-  assert.deepEqual(stages.slice(0, 5), ['手机：交给手机上的 Poki', '手机：Poki 在手机上做第 1 步', '手机：Poki 在手机上做第 2 步', '手机：Poki 在手机上做第 3 步', '手机：等你在手机上确认']);
-  assert.deepEqual(progress, [{kind: 'approval', summary: '发送示例消息'}], 'one approval is told once');
+  assert.deepEqual(stages.slice(0, 5), ['手机：交给手机上的 Poki', '手机：Poki 在手机上做第 1 步', '手机：Poki 在手机上做第 2 步', '手机：Poki 在手机上做第 3 步', '手机：有一步在等你在手机上确认，确认前 Poki 不会继续']);
+  assert.equal(stages.filter(s => /确认/u.test(s)).length, 1, 'one approval is one stage');
+  assert.ok(!stages.some(s => /示例/u.test(s)), 'what the approval is for stays on the phone');
   const timing = records[0].timing;
   assert.ok(timing.statusReads >= script.length && timing.steps >= 4 && timing.approvals === 1 && timing.firstStepMs > 0 && timing.approvalWaitMs >= 0, JSON.stringify(timing));
   assert.ok(!/示例|tap \d|do: /u.test(JSON.stringify(records)), 'no step or approval content is recorded');

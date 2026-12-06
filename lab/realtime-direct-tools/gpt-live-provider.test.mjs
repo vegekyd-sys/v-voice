@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {Eve
 import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice} from './gpt-live-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
+import {creationNotMade} from './media-cli-policy.mjs';
 const signal=()=>({listeners:[],subscribe(fn){this.listeners.push(fn);},emit(v){for(const fn of this.listeners)fn(v);}});
 function media(state){
   class RTCPeerConnection{constructor(){state.peer=this;this.onTrack=signal();this.connectionStateChange=signal();this.track={kind:'audio',onReceiveRtp:signal()};}
@@ -710,4 +711,41 @@ test('the router is told what is on the screen at the moment it routes',async()=
   assert.equal(seen.at(-1).screen,shown,'read again for each routing, never kept from the start of the call');
   const plain=await fixture({route:async input=>{seen.push(input);return {name:'answer_directly',args:{}};}});await ready(plain);
   userSays(plain,'u1','你好呀，今天过得怎么样');await pause(10);assert.equal(seen.at(-1).screen,'','a call without a screen has none');
+});
+
+// A creation the service did not make (media-cli-policy.mjs `creationNotMade`, as session.mjs sends it), on GPT Live's wire:
+// the router made the tool call, so a second try is the provider's, and what the model hears keeps the instruction.
+test('a creation that was not made: tried once more with the same arguments, then said in one short sentence without reasons',async()=>{
+  const exec={name:'exec',args:{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"}};
+  const f=await fixture({route:async()=>exec});await ready(f);
+  f.ws.emit('message',Buffer.from(JSON.stringify({type:'turn.done',turn:{id:'turn_p',role:'user',transcript:'画一只纸船'}})),false);
+  say(f,idOf(41),'画一只纸船');await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual(f.calls.map(c=>[c.callId,c.name]),[[idOf(41),'exec']]);
+  f.bridge.submitToolResult(idOf(41),creationNotMade('again'));
+  assert.deepEqual(f.calls.map(c=>[c.callId,c.args]),[[idOf(41),exec.args],[idOf(41)+':r1',exec.args]],'once more, the same arguments');
+  assert.equal(appends(f).length,0,'nothing for the model to say before the second try is answered');
+  f.bridge.submitToolResult(idOf(41)+':r1',creationNotMade('again'));
+  assert.equal(f.calls.length,2,'not a third time');
+  const told=appends(f);assert.equal(told.length,1);assert.equal(told[0].delegation_item_id,idOf(41));assert.equal(told[0].channel,'speakable');
+  assert.match(told[0].content[0].text,/没有成功：这次没做成\n用一句很短的话说稍后再试，不讲原因。/u);
+  assert.doesNotMatch(told[0].content[0].text,/提交|扣费|权限|Gateway|调用/u);
+});
+
+test('a creation that cannot be made in this call is not tried again; its instruction is what the model hears',async()=>{
+  const exec={name:'exec',args:{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"}};
+  const f=await fixture({route:async()=>exec});await ready(f);
+  f.ws.emit('message',Buffer.from(JSON.stringify({type:'turn.done',turn:{id:'turn_q',role:'user',transcript:'画一只纸船'}})),false);
+  say(f,idOf(42),'画一只纸船');await new Promise(r=>setTimeout(r,5));
+  f.bridge.submitToolResult(idOf(42),creationNotMade('no'));
+  assert.equal(f.calls.length,1);
+  const told=appends(f);assert.equal(told.length,1);
+  assert.equal(told[0].content[0].text,`exec：没有成功：${creationNotMade('no').error}\n${creationNotMade('no').instruction}`);
+  // A second try that is made runs as any creation does: followed on the same delegation.
+  const g=await fixture({route:async()=>exec});await ready(g);
+  g.ws.emit('message',Buffer.from(JSON.stringify({type:'turn.done',turn:{id:'turn_r',role:'user',transcript:'画一只纸船'}})),false);
+  say(g,idOf(43),'画一只纸船');await new Promise(r=>setTimeout(r,5));
+  g.bridge.submitToolResult(idOf(43),creationNotMade('again'));
+  g.bridge.submitToolResult(idOf(43)+':r1',{content:[{type:'text',text:'running'}],details:{status:'running',sessionId:'voice-exec-1'}});
+  assert.match(appends(g)[0].content[0].text,/已经开始做了/u);
+  g.bridge.close();f.bridge.close();
 });

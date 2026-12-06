@@ -108,8 +108,13 @@ const whole=text=>{
   return kept+' [已截断]';
 };
 /** A tool result as the plain text the model is given to answer from. */
+// A creation the service did not make, with what the model is to do about it (media-cli-policy.mjs `creationNotMade`).
+const notMade=result=>result?.status==='not-made'&&typeof result.error==='string';
 export function gptLiveResultText(name,result){
   if(typeof result==='string')return whole(result);
+  // Its instruction goes with it: one short sentence, no reasons. A second try is the provider's own (`submitToolResult`),
+  // so what is left after one is the sentence the instruction ends with.
+  if(notMade(result))return `没有成功：${bound(result.error,400)}\n${result.retry==='again'?'用一句很短的话说稍后再试，不讲原因。':bound(String(result.instruction??''),400)}`.trim();
   if(typeof result?.error==='string')return `没有成功：${bound(result.error,400)}`;
   if(result?.cancelled===true)return '这件事已取消，不要再提旧结果。';
   const value=compactSearchResult(name,result);
@@ -282,6 +287,11 @@ export class GptLiveBridge {
   }
   // A line the service wants said as it is (task progress, a notice).
   speakProgress(text){this.append(verbatim(String(text).slice(0,1200)),{channel:'speakable'});}
+  // Facts the model tells the caller in its own words (a correction, what became of a hand-off): no line is given to it.
+  speakFromFacts(text){this.append(String(text).slice(0,1200),{channel:'speakable'});}
+  // A delegation is asynchronous on the wire: the model keeps talking while it runs, and its result goes to the delegation
+  // item itself (delegation.context.append). Nothing the session says meanwhile holds it up.
+  get holdsToolTurn(){return false;}
   updateTerminalContext(text,previous){
     this.request.instructions=this.request.instructions.replace(previous,text);
     this.append(`[设备状态更新，仅供参考，不用念出来]\n${text}`,{channel:'commentary'});
@@ -517,7 +527,7 @@ export class GptLiveBridge {
         if(this.closed||this.guess!==guess)return;
         this.guess=null;this.served={text,at:this.now()};
         const id=`host_${++this.ownCalls}`;
-        this.delegations.set(id,{text,state:'running',polls:0,name:choice.name,own:true});
+        this.delegations.set(id,{text,state:'running',polls:0,name:choice.name,args:choice.args,own:true});
         this.remember('tool','',{name:choice.name,query:String(choice.args?.topic??choice.args?.query??choice.args?.question??choice.args?.url??'')});
         this.request.onDiagnostic?.({stage:choice.name==='explain_on_board'?'lesson-unprompted':'typed-unprompted',elapsedMs:Math.round(this.now()-this.startedAt)});
         this.request.onToolCall?.({callId:id,name:choice.name,args:choice.args});
@@ -552,7 +562,7 @@ export class GptLiveBridge {
     }
     // The call is already being hung up (the service did it when V said goodbye without delegating).
     if(choice.name==='end_call'){if(this.ending){entry.state='done';return;}this.ending=true;this.endingAt=this.now();}
-    entry.name=choice.name;entry.state='running';
+    entry.name=choice.name;entry.args=choice.args;entry.state='running';
     this.remember('tool','',{name:choice.name,query:String(choice.args?.query??choice.args?.topic??choice.args?.question??choice.args?.url??'')});
     if(choice.name===GPT_LIVE_SELF_TOOL.name){
       // Nothing to look up: the model is told so, or it would wait for a result that is not coming.
@@ -589,6 +599,11 @@ export class GptLiveBridge {
     });
   }
   // After an ordinary reply: was it a goodbye nobody acted on, or a promise nobody is keeping?
+  // A promise nobody is keeping is repaired here, by this bridge (`repairsOwnPromises`): what the caller's words were routed
+  // to is started, or the model is told to delegate or answer now. So the session sends this model no nudge of its own for
+  // an unkept promise of a picture, a video or a lesson: on this bridge a typed message is the caller's own words, and is
+  // routed as their request (media-turn-recovery.mjs, session.mjs `ownRepair`).
+  get repairsOwnPromises(){return true;}
   afterReply(text){
     clearTimeout(this.netTimer);
     if(this.closed||this.ending||!this.judge||Array.from(text).length>NET_MAX_CHARS)return;
@@ -628,7 +643,7 @@ export class GptLiveBridge {
         if(this.guess===guess)this.guess=null;
         this.served={text:guess.text,at:this.now()};
         const id=`host_${++this.ownCalls}`;
-        this.delegations.set(id,{text:guess.text,state:'running',polls:0,name:choice.name,own:true});
+        this.delegations.set(id,{text:guess.text,state:'running',polls:0,name:choice.name,args:choice.args,own:true});
         this.remember('tool','',{name:choice.name,query:String(choice.args?.query??choice.args?.topic??choice.args?.question??choice.args?.url??'')});
         this.request.onDiagnostic?.({stage:'promise-kept',elapsedMs:Math.round(this.now()-this.startedAt)});
         this.request.onToolCall?.({callId:id,name:choice.name,args:choice.args});
@@ -656,6 +671,13 @@ export class GptLiveBridge {
     const follow=this.follows.get(callId);if(follow)this.follows.delete(callId);
     const id=follow??callId,entry=this.delegations.get(id);
     if(!entry||entry.state==='done')return;
+    // A creation that was not made this time and may be on a second try (media-cli-policy.mjs, retry 'again'): a model
+    // with function tools is told to call once more with the same arguments; here the router made the call, so it does.
+    if(notMade(result)&&result.retry==='again'&&!entry.retried&&entry.args){
+      entry.retried=true;const retryId=`${id}:r1`;this.follows.set(retryId,id);
+      this.request.onToolCall?.({callId:retryId,name:entry.name,args:entry.args});
+      return;
+    }
     const sessionId=entry.name==='exec'||follow?runningExecution(result):null;
     // A creation that is still running is followed here, on the same execution,
     // the way a tool-calling model polls it; the model hears only the outcome.
