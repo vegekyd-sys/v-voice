@@ -3823,7 +3823,7 @@ function gptLiveMedia(){
   class OpusScript{static Application={VOIP:1};encode(){return Buffer.from([1,2]);}decode(){return Buffer.alloc(3840);}delete(){}}
   return {werift:{RTCPeerConnection,useOPUS:o=>o,RtpHeader:class{constructor(o){Object.assign(this,o);}},RtpPacket:class{constructor(h,p){this.header=h;this.payload=p;}}},OpusScript};
 }
-async function gptLiveShelfCall(t,answers,routed){
+async function gptLiveShelfCall(t,answers,routed,extra={}){
   const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
   const {createVisualSubjectsJudge}=await import('./visual-subjects.mjs');
   const assets=createAssetShelf({standing:[SELF_IMAGE]});assets.share=async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null;
@@ -3835,7 +3835,7 @@ async function gptLiveShelfCall(t,answers,routed){
       return {ok:true,status:201,headers:new Headers({location:'/v1/realtime/calls/rtc_u23_Em7Mvp3oMOyinaFyEylD7nKHGz6ZmT38'}),text:async()=>'v=0\r\nanswer'};},
     // The routing model: the command it writes is the test's.
     complete:async({tools})=>tools.some(tool=>tool.name==='exec')?{name:'exec',args:{command:routed}}:null};
-  const f=await fixture(undefined,'gpt-live-11',{ownerMedia:true,assets,visualSubjects,traitsFor:currentTraits,gptLive,beforeAttach:context=>{peers=context.peers;},
+  const f=await fixture(undefined,'gpt-live-11',{ownerMedia:true,assets,visualSubjects,traitsFor:currentTraits,gptLive,beforeAttach:context=>{peers=context.peers;},...extra,
     mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
   t.after(()=>f.service.dispose());
   const id=f.reservation.voiceSessionId;
@@ -4257,4 +4257,29 @@ test('a router-written edit: its pictures in order, and the same command with an
   // Not an edit, or not a command: nothing to weigh.
   assert.equal(editImages("makaron video create --image a1 --script '动起来'"),null);
   assert.equal(editImages('makaron edit $(rm -rf ~)'),null);
+});
+
+// GPT Live 1.1 tries a creation not made once more itself (gpt-live-provider.mjs, retry 'again'): in the private record the
+// second try is a creation of its own, with its own id, the arguments it went with and its own outcome.
+test('GPT Live 1.1: a creation tried again after the Gateway did not answer is recorded as a second creation, not folded into the first',async t=>{
+  const gateway=stallingGateway();
+  const routed="makaron edit --image-model gpt-image-2.6-flare --image a2 '纸船'";
+  const c=await gptLiveShelfCall(t,{},routed,{gateway,mediaAuthorization:{graceMs:20,waitMs:120,freshMs:0}});
+  await delay(5);
+  const first=c.delegate(1,'把这张改成纸船');
+  assert(await c.delivered(first));
+  assert.equal(c.commands.length,0);
+  const second=first+':r1';
+  assert(await until(()=>c.f.audit.some(e=>e.type==='creation.asked'&&e.callId===second)),'the second try reaches the service');
+  assert(await until(()=>gateway.questions.length>0));
+  gateway.answer(['exec','process']);
+  assert(await c.delivered(second));
+  assert.equal(c.commands.length,1);
+  const one=c.steps(first),two=c.steps(second);
+  assert.deepEqual(one.map(e=>e.type),['creation.asked','creation.filled','creation.made']);
+  assert.deepEqual([one.at(-1).ok,one.at(-1).errorKind,one.at(-1).notMade],[false,'authorization-unanswered','not-made']);
+  assert.deepEqual(two.map(e=>e.type),['creation.asked','creation.filled','creation.submitted','creation.made']);
+  assert.equal(two[0].args.command,routed,'the arguments it went with');
+  assert.equal(two.at(-1).ok,true);
+  assert.equal(c.f.audit.filter(e=>e.type==='creation.made').length,2);
 });
