@@ -165,6 +165,19 @@ test('the backend and a voice task do not work the phone at the same time', asyn
   assert.equal(calls.length, before);
   release();
   assert.equal((await voice).status, 'done');
+  // A task handed to Poki by the backend holds the phone while Poki says it is working, past the usual hold.
+  let working = true;
+  const asking = createPokiWorker({relay: {connected: () => true, async callTool(_l, name, args) {
+    return {content: [{type: 'text', text: name === 'ask_poki' && (args.task || working) ? 'working: started' : 'result: done: 好了\nPoki said: 好了'}]};
+  }}, label: 'p', now: () => clock, backendHoldMs: 1000, maxMs: 300_000, statusEveryMs: 1e9});
+  clock = 10_000;
+  assert.equal((await asking.run('ask', {task: '读待办'}, {holder: 'backend'})).status, 'observed');
+  clock += 120_000;
+  assert.equal((await asking.run('task', {task: '放首歌'})).status, 'busy', 'still Poki\'s task: the voice waits');
+  working = false;
+  assert.match((await asking.run('ask', {check: true}, {holder: 'backend'})).text, /^result: done/u);
+  clock += 1001;
+  assert.equal((await asking.run('task', {task: '放首歌'})).status, 'done', 'answered: the usual hold, then the voice goes');
   // Without a finish the hold lapses on its own.
   await worker.run('look', {}, {holder: 'backend'});
   assert.equal((await worker.run('task', {task: '再放一首'})).status, 'busy');
