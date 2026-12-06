@@ -51,6 +51,8 @@ const VOICED_CANCEL_MS = 400;
 const OWN_TURN_MAX_VOICED = 5;
 // How long a lesson the model canceled waits for the floor judge before it is said on regardless.
 const FLOOR_WAIT_MS = 6000;
+// Duplex: what a call of a turn that was V's own voice heard back is answered with (not made).
+const ECHO_CALL = Object.freeze({ignored:true,instruction:'刚才听到的是你自己的声音传回来了，不是用户说的，这次没有执行。保持安静，不要回应，正在讲的内容会继续。'});
 const ECHO_MEMORY_MS = 20000;
 // A cut lesson is said on from the sentence V had reached; it starts when what was made of it has played.
 const RESUME_LEAD_MS = 800;
@@ -115,6 +117,7 @@ export class SeedRealtimeBridge {
     this.ready = false;
     this.said = [];
     this.ignoredQuestions = new Set();
+    this.passedOver = new Set();
     this.proactive = request.proactive ?? PROACTIVE;
     this.callLog = [];
     // On SeedDuplex's full-duplex path (a Candidate's trait trial, capabilities.mjs): the model's own cancel never clears
@@ -369,19 +372,27 @@ export class SeedRealtimeBridge {
   rememberQuestion(id) {
     if (!id || this.pendingQuestions.has(id)) return;
     if (this.pendingQuestions.size >= 8) this.finishQuestion(this.pendingQuestions.keys().next().value);
-    this.pendingQuestions.set(id,{deliveries:[],timer:null});
+    this.pendingQuestions.set(id,{deliveries:[],drops:[],timer:null,echo:false});
   }
   finishQuestion(id) {
     const question = this.pendingQuestions.get(id);
     if (!question) return;
     this.pendingQuestions.delete(id);
     clearTimeout(question.timer);
+    // Duplex: the calls of a turn that was V's own voice heard back are not made (a lesson asked for again by its own
+    // echo was put on the board again, 12/06); what the model says on after being told so is dropped as well.
+    if (question.echo && question.drops.length) {
+      this.ignoredQuestions.add(id);
+      for (const drop of question.drops) drop();
+      return;
+    }
     for (const deliver of question.deliveries) deliver();
   }
-  afterQuestion(id,deliver) {
+  afterQuestion(id,deliver,drop) {
     const question = this.pendingQuestions.get(id);
     if (!question) return deliver();
     question.deliveries.push(deliver);
+    if (drop) question.drops.push(drop);
     question.timer ??= setTimeout(() => this.finishQuestion(id),4000);
   }
   receive(e) {
@@ -517,6 +528,8 @@ export class SeedRealtimeBridge {
             // answer to it is dropped.
             if (question) this.ignoredQuestions.add(question);
             if (this.ignoredQuestions.size > 64) this.ignoredQuestions.delete(this.ignoredQuestions.values().next().value);
+            const pending = this.duplex && this.pendingQuestions.get(inputItem);
+            if (pending) pending.echo = true;
             r.onDiagnostic?.({stage:'playback-echo'});
             if (this.turn?.item === inputItem) this.turn.phantom = true;
             r.onTranscript?.('user',text,true,undefined,{turnId:question,playbackEcho:true});
@@ -610,7 +623,7 @@ export class SeedRealtimeBridge {
         const question = e.question_id ?? this.inputOpen;
         for (const call of calls) {
           if (call.args === null) this.submitToolResult(call.callId,{error:'工具参数格式有误'});
-          else this.afterQuestion(question,()=>r.onToolCall?.(call));
+          else this.afterQuestion(question,()=>r.onToolCall?.(call),this.duplex ? () => this.submitToolResult(call.callId,ECHO_CALL) : undefined);
         }
         break;
       }
@@ -722,6 +735,9 @@ export class SeedRealtimeBridge {
     if (!held) return;
     // Not for V (or nothing said): the lesson plays on, and what the model had not yet made of it is said on.
     if (outcome === 'none') for (const item of held.items) this.ignoredQuestions.add(item);
+    // Duplex: the model's answer to what was not for V does not replace V's line, nor take the rest of it off the queue.
+    if (this.duplex && (outcome === 'none' || outcome === 'dropped')) for (const item of held.items) this.passedOver.add(item);
+    if (this.passedOver.size > 32) this.passedOver.delete(this.passedOver.values().next().value);
     if (held.host && !held.generated && held.host.text) {
       const rest = this.hostRemainder(held.host);
       if (rest) {
@@ -736,7 +752,7 @@ export class SeedRealtimeBridge {
   // answer, and the clear with it, until it has judged).
   replaceOnPhone() {
     const id = this.audioResponseId, previous = this.playingId;
-    if (this.playingId === id) return;
+    if (this.playingId === id || this.passedOver.has(id)) return;
     this.playingId = id;
     if (this.hostResponse || !previous) return;
     // The model answered: V's line it had stopped making is not said on (kept for "go on").

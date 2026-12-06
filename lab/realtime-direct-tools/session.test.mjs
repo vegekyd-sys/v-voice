@@ -3878,3 +3878,36 @@ test('SeedRealtime duplex trial: V\'s line cut by its own voice heard back is sa
   assert(bridge.takeCutLine());
   assert(!said().some(text=>/再说一遍/u.test(text)),'the model staying quiet is not met with "say it again"');
 });
+
+test('SeedRealtime duplex trial: a call made for V\'s own voice heard back is not made; an answer to what was not for V leaves the lesson queued',async t=>{
+  const calls=[];
+  const {bridge,sent,cleared,diagnostics,said}=seedBridge(t,{nativeDuplex:true,onToolCall:call=>calls.push(call.name)});
+  const line='第一句是结果。第二句讲为什么。第三句讲接下来怎么办。';
+  bridge.adoptBackgroundTool('task','查一下');
+  bridge.completeBackgroundTool('task',{result:line},{spokenText:line});
+  await delay(60);
+  bridge.playbackState(true);
+  bridge.receive({type:'response.created',question_id:'host0'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'host0',response_id:'hv0',delta:pcmOfChars(8)});
+  bridge.receive({type:'response.done',question_id:'host0',response:{status:'completed'}});
+  // V's own words heard back, and the model asks for the lesson again on them: not made, and told why.
+  bridge.receive({type:'conversation.item.input_audio_transcription.started',item_id:'echo'});
+  bridge.receive({type:'response.function_call_arguments.done',items:[{call_id:'again',name:'explain_on_board',arguments:'{"topic":"月亮"}'}]});
+  bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'echo',transcript:'第一句是结果'});
+  assert.deepEqual(calls,[]);
+  const answer=sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='again'));
+  assert(answer&&JSON.parse(answer.items[0].content[0].text).ignored===true);
+  // What the model says on after that answer is not played either.
+  bridge.receive({type:'response.created',question_id:'echo'});
+  assert(diagnostics.includes('echo-reply-dropped'));
+  // A remark the floor judge found not for V: the model's answer to it neither clears V nor drops the rest of V's line.
+  const before=said().length;
+  bridge.floorHold={host:null,scripted:true,items:new Set(['aside']),timer:null};
+  bridge.hostQueue.push({text:'第三句讲接下来怎么办。',caption:false,source:'test',again:false,resume:true,notBefore:0});
+  bridge.floorVerdict('dropped');
+  bridge.receive({type:'response.created',question_id:'aside'});
+  bridge.receive({type:'response.output_audio.delta',question_id:'aside',response_id:'sv',delta:pcmOfChars(4)});
+  assert.deepEqual(cleared,[]);
+  bridge.receive({type:'response.done',question_id:'aside',response:{status:'completed'}});
+  assert(await until(()=>said().length>before,3000),'the rest of V\'s line is still said');
+});

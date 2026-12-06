@@ -261,7 +261,8 @@ async function cameraRun() {
       if(step.camera==='on')void camera();
       if(step.proactive!==undefined){proactive=await toggle(step.proactive)?step.proactive:proactive;event('proactive',{on:proactive});}
       if(step.scene){if(!cameraData.frames[step.scene])throw Error('Unknown synthetic scene');scene=step.scene;}
-      if(step.voice){if(speech)throw Error('Overlapping synthetic speech');await voice(step.voice);}
+      // (A line that waited for V's speech can still be playing when the next one is due: the next one waits for it.)
+      if(step.voice){if(speech&&!await until(()=>!speech,30000))throw Error('Overlapping synthetic speech');await voice(step.voice);}
     }
     await until(()=>now()-stressStart>=itinerary.durationMs||ws.readyState!==WebSocket.OPEN,itinerary.durationMs);
     running=false;clearTimeout(frameTask);
