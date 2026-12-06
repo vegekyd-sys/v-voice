@@ -3808,10 +3808,12 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
 // Trait scriptAsResult (a Candidate's, capabilities.mjs traitsWith): a Doubao lesson's call stays open until the
 // script is written and is answered with the script, which the model reads in its own turn; the service does not
 // speak it. The model's reading is still V's lesson to the service (the floor judge's `scripted` playback).
-for(const model of ['seedrealtime','seeduplex'])test(`${model} with scriptAsResult: the lesson call is answered with its script, read by the model`,async t=>{
+// (SeedRealtime by default runs on SeedDuplex's adapter; on its own adapter, the rollback trial, the reading is also
+// marked as V's lesson for the floor judge.)
+for(const [model,trials] of [['seedrealtime',[]],['seedrealtime',['seedrealtime-own-adapter']],['seeduplex',[]]])test(`${model}${trials.length?' ('+trials+')':''} with scriptAsResult: the lesson call is answered with its script, read by the model`,async t=>{
  let release;const written=new Promise(resolve=>release=resolve);
  const lesson={available:true,prepare:async()=>{await written;return {say:'海豚用回声找鱼。声音碰到鱼会弹回来。'};}};
- const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:true}}))});
+ const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:true}}),traitsWithTrials(trials))});
  t.after(()=>f.service.dispose());
  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
@@ -3826,7 +3828,7 @@ for(const model of ['seedrealtime','seeduplex'])test(`${model} with scriptAsResu
  await delay(30);
  assert.equal(results().length,1,'answered once');
  assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text)),'the service does not speak it');
- if(model==='seedrealtime'){
+ if(trials.includes('seedrealtime-own-adapter')){
   f.event({type:'response.created',question_id:'read'});
   f.event({type:'response.output_audio.delta',response_id:'read-audio',question_id:'read',delta:Buffer.alloc(9600).toString('base64')});
   assert(await until(()=>f.client.sent.some(e=>e.type==='audio'&&e.source==='injected-speech')),'the reading is V\'s lesson to the floor judge');

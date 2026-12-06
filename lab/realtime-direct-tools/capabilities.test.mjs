@@ -96,7 +96,7 @@ test('a Candidate sets only the lesson traits, and only to their values; unset i
   assert.equal(traitsWith(undefined),modelTraits);
   assert.equal(traitsWith(''),modelTraits);
   const traits=traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true},seeduplex:{explains:'speech'}}));
-  assert.equal(traits('seedrealtime').scriptAsResult,true);assert.equal(traits('seedrealtime').providerTurnEvents,true,'the rest is kept');
+  assert.equal(traits('seedrealtime').scriptAsResult,true);assert.equal(traits('seedrealtime').directVision,true,'the rest is kept');
   assert.equal(traits('seeduplex').explains,'speech');
   assert.deepEqual(traits('gpt-live-11'),modelTraits('gpt-live-11'));
   assert.equal(modelTraits('seedrealtime').scriptAsResult,undefined,'production is untouched');
