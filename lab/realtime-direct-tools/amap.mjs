@@ -4,6 +4,7 @@
 // (`datum: 'gcj02'`), so the caller's own position (WGS84, from the phone) is converted before it is used, and the
 // map and the navigation links are drawn in GCJ-02 throughout.
 import {createHash} from 'node:crypto';
+import {Agent, request} from 'node:https';
 import {distanceM, distinctPlaces, hoursToday} from './places.mjs';
 
 // WGS84 to GCJ-02, the published approximation (Krasovsky ellipsoid offsets); within a few metres.
@@ -21,6 +22,23 @@ export function wgs84ToGcj02(point) {
   if (outOfChina(point)) return {lat: point.lat, lng: point.lng};
   const d = shift(point.lng - 105, point.lat - 35), rad = point.lat / 180 * Math.PI, magic = 1 - EE * Math.sin(rad) ** 2, root = Math.sqrt(magic);
   return {lat: point.lat + d.lat * 180 / (A * (1 - EE) / (magic * root) * Math.PI), lng: point.lng + d.lng * 180 / (A / root * Math.cos(rad) * Math.PI)};
+}
+
+// Amap is in mainland China and V is not: a connection takes 0.3-2 s to open (SYNs and handshakes lost on the way),
+// longer than fetch's 250 ms per address, after which it gives up (12-06, "fetch failed" from V). So the requests go
+// on one kept-alive connection, and each address is given 3 s to answer.
+const keepAlive = new Agent({keepAlive: true, keepAliveMsecs: 15000, maxSockets: 4});
+export function amapFetch(url, {signal} = {}) {
+  return new Promise((resolve, reject) => {
+    const sent = request(url, {agent: keepAlive, autoSelectFamilyAttemptTimeout: 3000, headers: {accept: 'application/json'}, signal}, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => resolve({ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8'))}));
+      response.on('error', reject);
+    });
+    sent.on('error', reject);
+    sent.end();
+  });
 }
 
 const text = (value, limit) => typeof value === 'string' ? Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, limit).join('') : '';
@@ -49,7 +67,7 @@ export function placeFromAmap(poi, {now = Date.now()} = {}) {
  * The Amap lookup. `search` answers as places.mjs's does, or {places: [], from: 'unknown'} when Amap does not
  * know the place the caller named (somewhere abroad), so the caller can ask the other lookup.
  */
-export function createAmapSearch({key = '', fetchImpl = fetch, now = Date.now, timeoutMs = 5000, limit = 12} = {}) {
+export function createAmapSearch({key = '', fetchImpl = amapFetch, now = Date.now, timeoutMs = 6000, limit = 12} = {}) {
   const get = async (path, query, signal) => {
     const url = new URL(`https://restapi.amap.com${path}`);
     for (const [name, value] of Object.entries({...query, key})) url.searchParams.set(name, value);
