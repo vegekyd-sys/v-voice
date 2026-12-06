@@ -95,10 +95,12 @@ Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机�
 Poki 的 relay 必须放在一个独立域名的根路径上，所以要新开一个对外入口。这里不写具体域名和凭据，它们只放在 V 的私有配置里。
 
 - **域名**：一个专用主机名，只给 Poki 拨入用，由 Tianyi 来定。Voice 服务只在 `VOICE_IPHONE_RELAY_HOST` 等于这个主机名时接受 relay 连接。
-- **鉴权**：V 不另发令牌，沿用 Poki 自己的两层凭据。
-  - 手机：用 Ed25519 私钥给 challenge 签名，公钥必须和配置里的 label 一致。
-  - 连接器：hello 里的 access 列表必须包含 V 这个连接器的哈希。
-  - 密钥本身由 Poki 生成，只出现在 Tianyi 手机上显示的连接器 URL 里。在 Mac 上用 `scripts/iphone-connector-entry.mjs` 从标准输入换算成 `{owner, label, secretHash}`，V 上只存这个条目（600 权限），不存密钥。
+- **鉴权**：凭据是手机的 Ed25519 私钥。连接器哈希只用来标识是哪个连接器，不能当凭据用。
+  - **公钥在登记时就固定了。** label 就是手机公钥的 base32 编码（32 字节，编码后 52 个字符）。在 V 上登记 label，就等于登记了公钥，不需要另外存一份。
+  - **每次连接都要现签。** relay 每次连接先发一个 32 字节的随机 nonce，手机用私钥对 `poki-relay-v1:<label>:` + nonce 签名。V 先确认 hello 里带的公钥编码后等于登记的 label，再用这把公钥验签。验签不过就以 4401 关闭。
+  - **连接器哈希是第二道条件。** 签名验证通过后，还要求 hello 的 access 列表里有 V 这个连接器的哈希，这代表本人在 Poki 里把 V 加成了连接器。只拿到哈希的人没有私钥，过不了第一道。
+  - **截获重放无效。** 截获一次完整的 hello 再原样重放，会因为 nonce 已经换了而被拒；用别的密钥配上同一个哈希也会被拒（`tests/iphone-control.test.mjs` 有对应测试）。
+  - **V 上不存密钥。** 连接器密钥由 Poki 生成，只出现在 Tianyi 手机上显示的连接器 URL 里。在 Mac 上用 `scripts/iphone-connector-entry.mjs` 从标准输入把这个 URL 换算成 `{owner, label, secretHash}`，V 上只存这一条（600 权限）。
 - **作废**：在 Poki 里删掉这个连接器后，手机会马上发出新的 access 列表，relay 当场断开；在 Poki 里关掉 relay 也会断开。另一种做法是删掉 V 上的配置条目，需要重启 Voice 服务，不用重启 Gateway。
 - **转发规则**：反向代理在这个主机上只转发 `GET /v1/<52位label>/connect` 的 WebSocket 升级，其余路径一律返回 404。服务端自己也再检查一遍主机名和路径。
 - **限流**：

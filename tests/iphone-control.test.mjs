@@ -212,3 +212,35 @@ test('the private config can hold the hash alone, and must be private', async t 
   await chmod(file, 0o644);
   assert.throws(() => readIphoneConfig(file), /private/u);
 });
+
+test('a captured hello cannot be replayed: the secret hash alone gets nobody in', async t => {
+  const h = await harness(t);
+  // A real phone connects once; an eavesdropper keeps its hello (key, signature, access hashes).
+  let captured;
+  {
+    const ws = new WebSocket(`ws://127.0.0.1:${h.port}/v1/${h.key.label}/connect`);
+    await new Promise((resolve, reject) => {
+      ws.on('error', reject);
+      ws.on('message', data => {
+        const frame = JSON.parse(data.toString());
+        if (frame.t === 'challenge') {
+          const message = Buffer.concat([Buffer.from(`poki-relay-v1:${h.key.label}:`), Buffer.from(frame.nonce, 'base64')]);
+          captured = {t: 'hello', v: 1, key: h.key.raw.toString('base64'), sig: sign(null, message, h.key.privateKey).toString('base64'), access: [secretHash(h.secret)], app: '0.5.2'};
+          ws.send(JSON.stringify(captured));
+        } else if (frame.t === 'ready') resolve();
+      });
+    });
+    ws.close();
+  }
+  // Replaying it on a new connection answers a different nonce, so the signature no longer verifies.
+  const replay = new WebSocket(`ws://127.0.0.1:${h.port}/v1/${h.key.label}/connect`);
+  const code = await new Promise(resolve => {
+    replay.on('message', data => { if (JSON.parse(data.toString()).t === 'challenge') replay.send(JSON.stringify(captured)); });
+    replay.on('close', resolve);
+  });
+  assert.equal(code, 4401);
+  // Nor does the hash with any other key: the label pins the phone's public key.
+  const stranger = phoneKey();
+  await assert.rejects(dialPhone(h.port, {...stranger, label: h.key.label}, h.secret, () => ''), error => error.code === 4401);
+  assert.equal(h.relay.connected(h.key.label), false);
+});
