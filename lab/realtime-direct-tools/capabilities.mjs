@@ -65,10 +65,14 @@ export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
  * A/B against the table above. Production names none, so the table is what it runs.
  * seedrealtime-duplex: SeedRealtime on SeedDuplex's full-duplex path. What the phone already has plays on through the
  *   model's own cancel; a new answer replaces it, as SeedDuplex's does; what is said over a lesson is the floor judge's.
- *   The call gets the native duplex conversation policy. No echo gate of ours on the uplink (selfInterrupts off).
+ *   The call gets the native duplex conversation policy. The uplink's echo gate stays (selfInterrupts).
+ * seedrealtime-no-echo-gate: SeedRealtime without the uplink's echo gate and the greeting's quiet. With it, V's own
+ *   voice left after the App's echo canceller reached the model, and V answered its own words in a loop (12/06,
+ *   synthetic App calls with a 5 % echo: ten lesson calls in one call against two). Kept to measure that again.
  */
 export const TRAIT_TRIALS=Object.freeze({
-  'seedrealtime-duplex':Object.freeze({model:'seedrealtime',traits:Object.freeze({nativeDuplex:true,selfInterrupts:false})}),
+  'seedrealtime-duplex':Object.freeze({model:'seedrealtime',traits:Object.freeze({nativeDuplex:true})}),
+  'seedrealtime-no-echo-gate':Object.freeze({model:'seedrealtime',traits:Object.freeze({selfInterrupts:false})}),
 });
 /** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */
 export function traitsWithTrials(names=[]){

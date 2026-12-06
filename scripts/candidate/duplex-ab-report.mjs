@@ -33,8 +33,11 @@ for (const file of results) {
     const next = steps.find(s => s.at > step.at && s.voice)?.at ?? Infinity;
     const clear = clientClears.find(c => c.at >= step.at && c.at < next);
     const stoppedAt = plays.find(p => p.at >= step.at && !p.speaking)?.at;
+    // Side talk while V is quiet: did V start speaking within 12 s of the line (before the next one)?
+    const startedAt = plays.find(p => p.at >= step.at && p.at < Math.min(next, step.at + 12000) && p.speaking)?.at;
     turns.push({voice: step.voice, at: step.at, skipped: step.type === 'itinerary.skipped', speakingAtStart: speakingAt(step.at),
       clearMs: clear ? clear.at - step.at : null, droppedMs: clear?.droppedMs ?? null, stoppedMs: stoppedAt != null && stoppedAt < next ? stoppedAt - step.at : null,
+      repliedMs: startedAt != null ? startedAt - step.at : null,
       // A side remark: is V still speaking 4 s after it began (the clip is about 4 s)?
       speakingAfter4s: speakingAt(step.at + 4000)});
   }

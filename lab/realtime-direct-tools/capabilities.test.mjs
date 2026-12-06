@@ -98,9 +98,12 @@ test('a trait trial changes only its own model, and only when a Candidate names 
   assert.throws(()=>traitsWithTrials(['seedrealtime-duplx']),/Unknown trait trial/u);
   const traits=traitsWithTrials(['seedrealtime-duplex']);
   assert.equal(traits('seedrealtime').nativeDuplex,true);
-  assert.equal(traits('seedrealtime').selfInterrupts,false);
+  assert.equal(traits('seedrealtime').selfInterrupts,true,'the uplink\'s echo gate stays');
   assert.equal(traits('seedrealtime').providerTurnEvents,true,'its other traits are kept');
   assert.equal(traits('seedrealtime').directVision,true);
   for(const model of Object.keys(MODEL_TRAITS).filter(m=>m!=='seedrealtime'))assert.equal(traits(model),modelTraits(model),model);
   assert.equal(modelTraits('seedrealtime').nativeDuplex,false,'the table itself is unchanged');
+  const both=traitsWithTrials(['seedrealtime-duplex','seedrealtime-no-echo-gate'])('seedrealtime');
+  assert.equal(both.nativeDuplex,true,'trials of one model add up');
+  assert.equal(both.selfInterrupts,false);
 });

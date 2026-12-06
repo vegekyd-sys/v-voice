@@ -3790,7 +3790,7 @@ test('with 主动说话 on, the rest of the question V is already answering does
 
 // The seedrealtime-duplex trial (capabilities.mjs TRAIT_TRIALS): SeedRealtime on SeedDuplex's full-duplex path.
 const duplexTraits=traitsWithTrials(['seedrealtime-duplex']);
-test('SeedRealtime duplex trial: the call takes the duplex policy, the service replaces V\'s speech itself, no echo gate',async t=>{
+test('SeedRealtime duplex trial: the call takes the duplex policy, the service replaces V\'s speech itself, the echo gate stays',async t=>{
   const tone=amp=>{const b=Buffer.alloc(960);for(let i=0;i<b.length;i+=2)b.writeInt16LE(i%4?amp:-amp,i);return b;};
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1,traitsFor:duplexTraits,
     nativeInterrupt:()=>assert.fail('the keyword stop lane stays SeedDuplex\'s')});
@@ -3806,7 +3806,15 @@ test('SeedRealtime duplex trial: the call takes the duplex policy, the service r
   for(let i=0;i<5;i++){f.client.emit('message',tone(200),true);await delay(25);}
   await delay(60);
   const heard=f.upstream.sent.slice(before).filter(e=>e.type==='input_audio_buffer.append').map(e=>Buffer.from(e.audio,'base64'));
-  assert(heard.some(b=>b.some(x=>x!==0)),'the uplink reaches the model as it is, under V too');
+  assert(heard.length&&heard.every(b=>b.every(x=>x===0)),'what is left of V\'s voice under V is silence to the model');
+  // With the echo gate off as well (seedrealtime-no-echo-gate), the uplink reaches the model as it is.
+  const open=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1,traitsFor:traitsWithTrials(['seedrealtime-duplex','seedrealtime-no-echo-gate'])});
+  t.after(()=>open.service.dispose());
+  open.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  const mark=open.upstream.sent.length;
+  for(let i=0;i<5;i++){open.client.emit('message',tone(200),true);await delay(25);}
+  await delay(60);
+  assert(open.upstream.sent.slice(mark).filter(e=>e.type==='input_audio_buffer.append').some(e=>Buffer.from(e.audio,'base64').some(x=>x!==0)));
   // Main's path is unchanged without the trial.
   const plain=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},nativeRuntimeVersion:1});
   t.after(()=>plain.service.dispose());
