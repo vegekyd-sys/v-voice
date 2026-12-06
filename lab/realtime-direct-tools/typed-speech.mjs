@@ -34,8 +34,9 @@ export function spokenPart(text, limit = TYPED_SPOKEN_CHARS) {
 /**
  * `createTypedSpeech({apiKey})` → `speak(text, {speaker, signal})`, resolving 16 kHz mono PCM16LE.
  * One HTTP request per message; the answer streams JSON lines, each with a piece of audio.
+ * (`audioParams`: speed and loudness, for a line said in V's own voice; host-speech.mjs.)
  */
-export function createTypedSpeech({apiKey, fetchImpl = fetch, timeoutMs = 8000, sampleRate = 16000, randomId = randomUUID} = {}) {
+export function createTypedSpeech({apiKey, fetchImpl = fetch, timeoutMs = 8000, sampleRate = 16000, randomId = randomUUID, audioParams = {}, uid = 'v-voice-typed'} = {}) {
   if (!apiKey) return null;
   return async function speak(text, {speaker = CALLER_SPEAKERS[0], signal} = {}) {
     const controller = new AbortController(), abort = () => controller.abort();
@@ -44,7 +45,7 @@ export function createTypedSpeech({apiKey, fetchImpl = fetch, timeoutMs = 8000, 
     try {
       const response = await fetchImpl(ENDPOINT, {method: 'POST', signal: controller.signal,
         headers: {'X-Api-Key': apiKey, 'X-Api-Resource-Id': RESOURCE, 'X-Api-Request-Id': randomId(), 'Content-Type': 'application/json'},
-        body: JSON.stringify({user: {uid: 'v-voice-typed'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: sampleRate}}})});
+        body: JSON.stringify({user: {uid}, req_params: {text, speaker, audio_params: {...audioParams, format: 'pcm', sample_rate: sampleRate}}})});
       if (!response.ok) throw Error(`语音合成没有完成（${response.status}）`);
       const pieces = [];
       for (const line of (await response.text()).split('\n')) {

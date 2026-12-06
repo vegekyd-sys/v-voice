@@ -14,8 +14,9 @@
  *                 'delegation' — it hands over one sentence, and gpt-live-router.mjs picks the tool.
  * explains:       'lesson'     — an explanation is the explain_on_board tool: a script read out with the board;
  *                 'speech'     — the model explains in its own words and the board follows what it says.
- * hostToolSpeech: the service speaks around a tool call for the model (cached start/progress lines in its
- *                 voice, or the model told to say one short line first).
+ * hostToolSpeech: the service speaks around a tool call for the model: a line a text model writes from the facts
+ *                 (host-speech.mjs), said here as PCM in the call's own voice while the dialogue waits on a function
+ *                 result (or not at all where the speech API lacks that voice), or the model told to say one short line first.
  * typedTurns:     a text message from the service (a nudge, not the caller) can make the model act
  *                 (Doubao takes none: the caller is asked instead).
  * typedInput:     how a message the caller types reaches the model. 'text' — as a text turn;

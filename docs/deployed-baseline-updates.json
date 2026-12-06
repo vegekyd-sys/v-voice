@@ -77,5 +77,27 @@
       "path": "lab/gpt-live-h5/avatar-approved-reactions.test.mjs",
       "sha256": "e0dfddee51bcfd56769b44acb37d31808f43391d47c1b28dfdb3646ebb1e89e1"
     }
+  ],
+  "retired": [
+    {
+      "path": "lab/realtime-direct-tools/tool-start-audio.mjs",
+      "reason": "Fixed tool-start clips, no longer spoken; waiting speech is written from facts (host-speech.mjs)"
+    },
+    {
+      "path": "lab/realtime-direct-tools/assets/tool-start-provenance.json",
+      "reason": "Fixed tool-start clips, no longer spoken; waiting speech is written from facts (host-speech.mjs)"
+    },
+    {
+      "path": "lab/realtime-direct-tools/assets/tool-start-memory.pcm",
+      "reason": "Fixed tool-start clips, no longer spoken; waiting speech is written from facts (host-speech.mjs)"
+    },
+    {
+      "path": "lab/realtime-direct-tools/assets/tool-start-web.pcm",
+      "reason": "Fixed tool-start clips, no longer spoken; waiting speech is written from facts (host-speech.mjs)"
+    },
+    {
+      "path": "lab/realtime-direct-tools/assets/tool-start-other.pcm",
+      "reason": "Fixed tool-start clips, no longer spoken; waiting speech is written from facts (host-speech.mjs)"
+    }
   ]
 }

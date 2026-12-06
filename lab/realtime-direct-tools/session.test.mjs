@@ -737,28 +737,139 @@ test('speaker delegation freezes admitted ASR, ignoring earlier speculative nati
  f.completeBackend('完成');await delay(30);
 });
 
-test('a slow native lookup gets a cached progress line, never upstream TTS, and a failed one is marked failed',async t=>{
- const {TOOL_PROGRESS_LINES}=await import('./tool-start-audio.mjs');
- const PROGRESS=TOOL_PROGRESS_LINES.map((text,i)=>({text,pcm:Buffer.alloc(240,i+1),source:'cached-native-tool-progress',sha256:'fixture-'+i}));
- let finish;
- const f=await fixture((args)=>args.name==='web_search'?{ok:false,error:{code:'unavailable',message:'搜索不可用'}}:new Promise(resolve=>{finish=resolve;}),'seeduplex',{toolProgressClips:PROGRESS,surface:'speaker'});
- t.after(()=>f.service.dispose());
- const id=f.reservation.voiceSessionId,native=(callId,name,args)=>f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name,arguments:JSON.stringify(args)}]});
- assert.equal(f.service.progressNotice(id,0),false,'nothing is running');
- native('mem','memory_search',{query:'项目'});
- for(let i=0;i<100&&!finish;i++)await delay(2);
- assert.equal(f.service.progressNotice(id,1),true);
- const audio=f.client.sent.filter(e=>e.type==='audio'&&e.source==='cached-native-tool-progress');
- assert.equal(audio.length,1);assert.deepEqual(Buffer.from(audio[0].audio,'base64'),PROGRESS[1].pcm);
- assert(f.client.sent.some(e=>e.type==='transcript'&&e.source==='tool-progress'&&e.text===PROGRESS[1].text));
+// Waiting speech is written from facts (host-speech.mjs): a writer model gets the facts of the wait and may say nothing; for
+// Doubao, whose dialogue waits on the function result, the line is said here as PCM in the call's own voice.
+const waitKit=({say=()=> '还在翻记录，稍等我一下。'}={})=>{
+ const writes=[],tts=[];
+ return {writes,tts,factsWriter:async request=>{writes.push(request);return typeof say==='function'?say(request):say;},
+  hostTts:async(text,{speaker})=>{tts.push({text,speaker});return Buffer.alloc(480,7);}};
+};
+const slowLookup=()=>{const finish={};return {finish,invoke:args=>args.name==='web_search'?{ok:false,error:{code:'unavailable',message:'搜索不可用'}}:new Promise(resolve=>{finish[args.name]=resolve;})};};
+const nativeCall=(f,callId,name,args)=>f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name,arguments:JSON.stringify(args)}]});
+const hostAudio=f=>f.client.sent.filter(e=>e.type==='audio'&&e.source==='host-speech');
+const hostLines=f=>f.audit.filter(e=>e.type==='speech.host-line');
+// (No elapsed asks unless a test makes them: the tests ask with `waitUpdate`, or by a stage.)
+const QUIET_WAIT={waitAskMs:[600000]};
+
+test('SeedDuplex: a slow lookup\'s wait is written from its facts and said in the call\'s voice as host PCM, never upstream',async t=>{
+ const kit=waitKit(),slow=slowLookup();
+ const f=await fixture(slow.invoke,'seeduplex',{...kit,lookupRecovery:QUIET_WAIT});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ assert.equal(f.service.waitUpdate(id,{waitedMs:9000}),false,'nothing is running');
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'我在帮哪些项目'});await delay(1300);
+ nativeCall(f,'mem','memory_search',{query:'在帮哪些项目'});
+ assert(await until(()=>slow.finish.memory_search));
+ assert.equal(f.service.waitUpdate(id,{waitedMs:9000}),true);
+ assert(await until(()=>hostAudio(f).length===1),'the written line is said');
+ const facts=kit.writes[0].facts;
+ assert.equal(kit.writes[0].purpose,'wait');
+ assert.equal(facts.waitingFor[0].tool,'memory_search');assert.equal(facts.waitingFor[0].about,'在帮哪些项目');
+ assert.equal(facts.request,'我在帮哪些项目');assert(Number.isInteger(facts.waitedSeconds));assert.equal(facts.lastSaidAboutTheWait,null);
+ assert.deepEqual(kit.tts,[{text:'还在翻记录，稍等我一下。',speaker:SEEDUPLEX_VOICES.xiaohe}],'in the call\'s own voice');
+ const audio=hostAudio(f)[0];assert.match(audio.responseId,/^host-/);assert.deepEqual(Buffer.from(audio.audio,'base64'),Buffer.alloc(480,7));
+ assert(f.client.sent.some(e=>e.type==='transcript'&&e.source==='tool-progress'&&e.text==='还在翻记录，稍等我一下。'&&e.responseId===audio.responseId));
+ assert(await until(()=>f.client.sent.some(e=>e.type==='audio.done'&&e.responseId===audio.responseId)));
  assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'),'the pending native function keeps its turn');
- finish({ok:true,output:{answer:'V Voice'}});
- for(let i=0;i<100&&!f.client.sent.some(e=>e.type==='tool.result'&&e.callId==='mem');i++)await delay(2);
+ const spoke=hostLines(f).find(e=>e.outcome==='spoke');assert.equal(spoke.channel,'host-pcm');assert(Number.isFinite(spoke.ms));
+ assert(!JSON.stringify(hostLines(f)).includes('在帮哪些项目'),'the facts are not logged');
+ // Asked again: the writer is told what V last said about this wait.
+ assert.equal(f.service.waitUpdate(id,{waitedMs:21000}),true);
+ assert(await until(()=>kit.writes.length===2));
+ assert.equal(kit.writes[1].facts.lastSaidAboutTheWait.text,'还在翻记录，稍等我一下。');
+ slow.finish.memory_search({ok:true,output:{answer:'V Voice'}});
+ assert(await until(()=>f.client.sent.some(e=>e.type==='tool.result'&&e.callId==='mem')));
  assert.equal(f.client.sent.find(e=>e.type==='tool.result'&&e.callId==='mem').failed,undefined);
- assert.equal(f.service.progressNotice(id,0),false,'nothing left to wait for');
- native('web','web_search',{query:'NBA'});
- for(let i=0;i<100&&!f.client.sent.some(e=>e.type==='tool.result'&&e.callId==='web');i++)await delay(2);
+ assert.equal(f.service.waitUpdate(id,{waitedMs:30000}),false,'nothing left to wait for');
+ nativeCall(f,'web','web_search',{query:'NBA'});
+ assert(await until(()=>f.client.sent.some(e=>e.type==='tool.result'&&e.callId==='web')));
  assert.equal(f.client.sent.find(e=>e.type==='tool.result'&&e.callId==='web').failed,true);
+});
+test('waiting speech: the writer\'s silence is kept; a failure or a timeout is silent; no fixed line is ever said',async t=>{
+ let mode='silent';
+ const kit=waitKit({say:()=>mode==='silent'?'':mode==='fail'?Promise.reject(Error('writer down')):new Promise(()=>{})}),slow=slowLookup();
+ const f=await fixture(slow.invoke,'seeduplex',{...kit,lookupRecovery:QUIET_WAIT,hostLineCaps:{capMs:150,writerMs:100}});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ nativeCall(f,'mem','memory_search',{query:'项目'});assert(await until(()=>slow.finish.memory_search));
+ for(const [step,outcome,reason] of [['silent','silent','writer'],['fail','failed','error'],['hang','failed','timeout']]){
+  mode=step;const before=hostLines(f).length;
+  assert.equal(f.service.waitUpdate(id,{waitedMs:9000}),true);
+  assert(await until(()=>hostLines(f).length>before),step);
+  assert.deepEqual([hostLines(f).at(-1).outcome,hostLines(f).at(-1).reason],[outcome,reason],step);
+ }
+ assert.deepEqual(kit.tts,[],'nothing is spoken');assert.equal(hostAudio(f).length,0);
+ assert(!f.client.sent.some(e=>e.type==='transcript'&&e.source==='tool-progress'),'and no line of any kind stands in');
+ assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'));
+ slow.finish.memory_search({ok:true,output:{}});
+});
+test('waiting speech: a real progress event asks the writer with the stage; with nothing new it is not asked again',async t=>{
+ const kit=waitKit(),slow=slowLookup();
+ const f=await fixture(slow.invoke,'seeduplex',{...kit,lookupRecovery:{...QUIET_WAIT,waitStageGapMs:0}});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ nativeCall(f,'job','memory_search',{query:'放一首周杰伦'});assert(await until(()=>slow.finish.memory_search));
+ await delay(600);assert.equal(kit.writes.length,0,'no talking every few seconds: nothing new, nothing asked');
+ assert.equal(f.service.toolStage(id,'job','打开 QQ 音乐',{remainingMs:20000}),true);
+ assert(f.client.sent.some(e=>e.type==='tool.progress'&&e.callId==='job'&&e.stage==='打开 QQ 音乐'),'the page sees it');
+ assert(await until(()=>kit.writes.length===1),'a new stage asks');
+ assert.equal(kit.writes[0].facts.waitingFor[0].stage,'打开 QQ 音乐');assert.equal(kit.writes[0].facts.asked,'the work reported a new stage');
+ assert(kit.writes[0].facts.waitingFor[0].expectedRemainingSeconds<=20);
+ assert(await until(()=>hostAudio(f).length===1));
+ f.service.toolStage(id,'job','打开 QQ 音乐');await delay(600);
+ assert.equal(kit.writes.length,1,'the same stage again is nothing new');
+ assert.equal(f.service.toolStage(id,'other','x'),false,'only a running call reports a stage');
+ slow.finish.memory_search({ok:true,output:{}});
+});
+test('waiting speech: the result is still spoken right after the wait line, and a line made too late is dropped',async t=>{
+ let release;const kit=waitKit({say:()=>new Promise(resolve=>{release=resolve;})}),slow=slowLookup();
+ const f=await fixture(slow.invoke,'seeduplex',{...kit,lookupRecovery:QUIET_WAIT});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ nativeCall(f,'mem','memory_search',{query:'项目'});assert(await until(()=>slow.finish.memory_search));
+ // The result comes while the line is still being written: it is not said after the result.
+ f.service.waitUpdate(id,{waitedMs:9000});assert(await until(()=>release));
+ slow.finish.memory_search({ok:true,output:{answer:'V Voice 和 Makaron'}});
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('Makaron'))),'the result goes to the model at once');
+ release('还在查。');
+ assert(await until(()=>hostLines(f).some(e=>e.outcome==='dropped')));assert.equal(hostAudio(f).length,0);
+ // A line already playing when the result comes: the model's answer follows it on the same downlink.
+ const kit2=waitKit(),slow2=slowLookup();
+ const g=await fixture(slow2.invoke,'seeduplex',{...kit2,lookupRecovery:QUIET_WAIT});t.after(()=>g.service.dispose());
+ nativeCall(g,'mem','memory_search',{query:'项目'});assert(await until(()=>slow2.finish.memory_search));
+ g.service.waitUpdate(g.reservation.voiceSessionId,{waitedMs:9000});assert(await until(()=>hostAudio(g).length===1));
+ slow2.finish.memory_search({ok:true,output:{answer:'V Voice 和 Makaron'}});
+ assert(await until(()=>g.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('Makaron'))));
+ g.event({type:'response.created',response:{id:'answer'}});g.event({type:'response.output_audio.started',response_id:'answer',tts_type:'default'});
+ g.event({type:'response.output_audio.delta',response_id:'answer',delta:Buffer.from(new Float32Array(240).fill(.2).buffer).toString('base64')});
+ assert(await until(()=>g.client.sent.some(e=>e.type==='audio'&&e.responseId==='answer')),'the answer is spoken');
+ assert(!g.client.sent.some(e=>e.type==='audio.clear'&&e.retiredResponseId==='answer'));
+});
+test('waiting speech: the caller speaking cuts the host line like V\'s own reply; V\'s own voice heard back does not',async t=>{
+ const kit=waitKit(),slow=slowLookup();
+ const f=await fixture(slow.invoke,'seeduplex',{...kit,lookupRecovery:QUIET_WAIT});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ nativeCall(f,'mem','memory_search',{query:'项目'});assert(await until(()=>slow.finish.memory_search));
+ f.service.waitUpdate(id,{waitedMs:9000});assert(await until(()=>hostAudio(f).length===1));
+ const line=hostAudio(f)[0].responseId;
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+ // The line itself, heard back from the phone's speaker: not the caller.
+ f.event({type:'conversation.item.input_audio_transcription.started',item_id:'echo'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'echo',transcript:'翻记录'});await delay(20);
+ assert(!f.client.sent.some(e=>e.type==='audio.clear'&&e.retiredResponseId===line),'an echo is not a barge-in');
+ f.event({type:'conversation.item.input_audio_transcription.started',item_id:'caller'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'caller',transcript:'算了，不用查了'});
+ assert(await until(()=>f.client.sent.some(e=>e.type==='audio.clear'&&e.retiredResponseId===line&&e.reason==='barge-in')),'the caller cuts it');
+ slow.finish.memory_search({ok:true,output:{}});
+});
+test('waiting speech is in the call\'s own voice or none: another Doubao voice is its own speaker; SeedRealtime\'s voices are silent',async t=>{
+ for(const [model,voice,speaker] of [['seeduplex','vv',SEEDUPLEX_VOICES.vv],['seeduplex','yunzhou',SEEDUPLEX_VOICES.yunzhou],['seedrealtime',undefined,null],['seedrealtime','zh_female_vv_jupiter_bigtts',null]]){
+  const kit=waitKit(),slow=slowLookup();
+  const f=await fixture(slow.invoke,model,{...kit,voice,lookupRecovery:QUIET_WAIT,...(model==='seedrealtime'?{apiKeys:{seedrealtime:'test',seeduplex:'k'},traitsFor:currentTraits}:{})});t.after(()=>f.service.dispose());
+  nativeCall(f,'mem','memory_search',{query:'项目'});assert(await until(()=>slow.finish.memory_search),model);
+  f.service.waitUpdate(f.reservation.voiceSessionId,{waitedMs:9000});
+  assert(await until(()=>hostLines(f).length===1),model+' '+voice);
+  if(speaker){assert(await until(()=>kit.tts.length===1));assert.equal(kit.tts[0].speaker,speaker);assert.equal(hostLines(f)[0].outcome,'spoke');}
+  else{assert.deepEqual([hostLines(f)[0].outcome,hostLines(f)[0].reason],['silent','voice'],voice);assert.equal(kit.writes.length,0,'not even written');assert.deepEqual(kit.tts,[]);}
+  assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'),'never upstream while the function waits');
+  slow.finish.memory_search({ok:true,output:{}});
+ }
 });
 
 test('streaming pickup asks the Speaker host to open a greeting gate before native SayHello',async t=>{
@@ -845,7 +956,7 @@ test('phone lookups have no cached speech, even with a legacy notice setting',as
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered')));
  assert.equal(f.client.sent.some(e=>e.type==='audio'&&e.source==='cached-native-tool-start'),false);
  assert.equal(f.client.sent.some(e=>e.type==='transcript'&&e.source==='tool-start'),false);
- assert.equal(f.service.progressNotice(f.reservation.voiceSessionId,0),false,'no cached waiting line either');
+ assert.equal(f.service.waitUpdate(f.reservation.voiceSessionId),false,'nothing to say about a wait that is over');
 });
 test('household devices share phone search behavior without cached start notices',async t=>{
  const f=await fixture(async()=>({ok:true,output:{answer:'查到了'}}),'seeduplex',{surface:'speaker'});t.after(()=>f.service.dispose());
@@ -1049,7 +1160,7 @@ test('native replacement propagates a scoped clear before first new PCM, drops o
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lookup',name:'web_search',arguments:JSON.stringify({query:'synthetic fixture'})}]});
  assert(await until(()=>f.client.sent.some(e=>e.type==='tool.result'&&e.callId==='lookup')));
  assert(!f.client.sent.some(e=>e.type==='audio'&&e.source?.startsWith('cached-native')));
- assert.equal(f.service.progressNotice(f.reservation.voiceSessionId,0),false);
+ assert.equal(f.service.waitUpdate(f.reservation.voiceSessionId),false);
  const boundary=f.client.sent.length;
  f.event({type:'response.output_text.delta',response_id:'next',delta:'下一轮回答'});
  assert.deepEqual(f.client.sent.slice(boundary).filter(e=>e.type==='audio.clear').map(({type,reason,retiredResponseId})=>({type,reason,retiredResponseId})),[{type:'audio.clear',reason:'response-replaced',retiredResponseId:'old'}]);
@@ -1087,7 +1198,7 @@ test('candidate model acknowledgment uses native instructions without host PCM o
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered')));
  assert.equal(f.client.sent.some(e=>e.type==='audio'&&e.source==='cached-native-tool-start'),false);
  assert.equal(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'),false);
- assert.equal(f.service.progressNotice(f.reservation.voiceSessionId,0),false);
+ assert.equal(f.service.waitUpdate(f.reservation.voiceSessionId),false);
 });
 
 
@@ -1455,17 +1566,40 @@ const heard=f=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').m
 // (SeedDuplex's replies are weighed by the pending-claim judge now, `taskClaims: 'judged'`; the stand-in judges below answer for it.)
 test('call ca2433b7: "整理好了" before the task ended is cut, corrected, and the real result still arrives',async t=>{
  const pendingClaims=async({said})=>({claims:/整理好了，核心/u.test(said),probability:0.9,ms:1});
- const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ // Doubao's correction is written from the facts by the writer, and its dialogue says it (no function of its own waits).
+ const writes=[],factsWriter=async request=>{writes.push(request);return '我说早了，学校对比还在做，好了马上告诉你。';};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{pendingClaims,factsWriter,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
  await delegated(f);
  f.event({type:'response.output_audio.started',response_id:'made-up',tts_type:'default'});
  modelSays(f,'made-up','后台','整理','好了','，核心区别很明确：');
  assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the judged claim is caught');
  assert(f.upstream.sent.some(x=>x.type==='response.cancel'),'the reply is cancelled upstream');
- assert(await until(()=>heard(f).includes('等一下，这个我还没弄完，弄好了告诉你。')));
+ assert(await until(()=>heard(f).includes('我说早了，学校对比还在做，好了马上告诉你。')),'the written correction is said');
+ assert.equal(writes[0].purpose,'correct');assert.match(writes[0].facts,/比较三所学校/);
+ assert(f.audit.some(e=>e.type==='speech.host-line'&&e.outcome==='spoke'&&e.channel==='upstream'));
  modelSays(f,'made-up','耀中 YCIS 双母语打底');
  assert.equal(f.client.sent.some(e=>e.type==='transcript'&&e.text?.includes('耀中')),false,'the rest of the made-up answer never shows');
  f.completeBackend('耀中偏双语，上中国际学术最强，包玉刚重全人。');
  assert(await until(()=>heard(f).some(x=>x.includes('上中国际学术最强'))),'the real result follows');
+});
+test('a Doubao correction with no writer, or with its dialogue waiting on a lookup in a voice the speech API lacks, is silent',async t=>{
+ const pendingClaims=async({said})=>({claims:/整理好了/u.test(said),probability:0.9,ms:1});
+ const plain=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>plain.service.dispose());
+ await delegated(plain);
+ plain.event({type:'response.output_audio.started',response_id:'made-up',tts_type:'default'});modelSays(plain,'made-up','后台整理好了，核心是');
+ assert(await until(()=>plain.audit.some(e=>e.type==='speech.host-line')));
+ assert.deepEqual(['outcome','reason'].map(k=>plain.audit.find(e=>e.type==='speech.host-line')[k]),['silent','no-writer']);
+ assert.deepEqual(heard(plain),[],'no fixed line stands in');
+ // A lookup of the dialogue's own still waits: the line can only be host PCM, in the call's voice; SeedRealtime's has none.
+ const finish={},writes=[];
+ const sr=await fixture(args=>args.name==='memory_search'?new Promise(resolve=>{finish.memory_search=resolve;}):{ok:true,output:{}},'seedrealtime',{apiKeys:{seedrealtime:'test',seeduplex:'k'},traitsFor:currentTraits,pendingClaims,factsWriter:async r=>{writes.push(r);return '说早了。';},hostTts:async()=>Buffer.alloc(480),narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>sr.service.dispose());
+ await delegated(sr);
+ sr.event({type:'response.function_call_arguments.done',items:[{call_id:'mem',name:'memory_search',arguments:JSON.stringify({query:'x'})}]});assert(await until(()=>finish.memory_search));
+ sr.event({type:'response.output_audio.started',response_id:'made-up',tts_type:'default'});modelSays(sr,'made-up','后台整理好了，核心是');
+ assert(await until(()=>sr.audit.some(e=>e.type==='speech.host-line')));
+ assert.deepEqual(['outcome','reason'].map(k=>sr.audit.find(e=>e.type==='speech.host-line')[k]),['silent','voice']);
+ assert.equal(writes.length,0);assert.deepEqual(heard(sr),[],'never upstream while its lookup waits');
+ finish.memory_search({ok:true,output:{}});
 });
 test('saying what is still to come, or answering once the task is over, is not cut',async t=>{
  const asked=[],pendingClaims=async({said})=>{asked.push(said);const claims=!/还在弄|还没查到/u.test(said);return {claims,probability:claims?0.9:0.05,ms:1};};
@@ -2200,21 +2334,6 @@ test('Doubao speaks in the voice the caller chose on the page; a dial without on
  assert.equal(device.reservation.voice,'xiaohe');assert.equal(output(device),SEEDUPLEX_VOICES.xiaohe);
  // Not on the page's list: refused before a session exists (upstream it would open and stay silent).
  await assert.rejects(plain.service.reserve({model:'seeduplex',sessionKey:'agent:makaron:explicit:personal-fixture',voice:'sol'}),/豆包音色/u);
-});
-
-test('the cached waiting line is in the default voice: a call in another Doubao voice waits quietly',async t=>{
- const {TOOL_PROGRESS_LINES}=await import('./tool-start-audio.mjs');
- const PROGRESS=TOOL_PROGRESS_LINES.map((text,i)=>({text,pcm:Buffer.alloc(240,i+1),source:'cached-native-tool-progress',sha256:'fixture-'+i}));
- for(const [voice,spoken] of [[undefined,true],['vv',false]]){
-  let finish;
-  const f=await fixture(()=>new Promise(resolve=>{finish=resolve;}),'seeduplex',{toolProgressClips:PROGRESS,voice});
-  t.after(()=>f.service.dispose());
-  f.event({type:'response.function_call_arguments.done',items:[{call_id:'mem',name:'memory_search',arguments:JSON.stringify({query:'项目'})}]});
-  for(let i=0;i<100&&!finish;i++)await delay(2);
-  assert.equal(f.service.progressNotice(f.reservation.voiceSessionId,0),spoken);
-  assert.equal(f.client.sent.some(e=>e.type==='audio'&&e.source==='cached-native-tool-progress'),spoken);
-  finish({ok:true,output:{answer:'V Voice'}});
- }
 });
 
 test('the owner entry hands the media runner an owner scope; other sessions keep their own binding',async t=>{
@@ -4345,17 +4464,23 @@ const gptWire={
   create:(f,id,words,prompt)=>gptWire.tool(f,id,words,'exec',{command:`makaron create '${prompt}'`}),
 };
 const JUDGED_WIRES=[seedWire('seedrealtime'),seedWire('seeduplex'),geminiWire,gptWire];
-const openJudged=async(t,w,invoke,options)=>{gptRoute.choice=null;gptRoute.asked=[];const f=await fixture(invoke,w.model,{...w.options,...options});t.after(()=>f.service.dispose());return f;};
+const openJudged=async(t,w,invoke,options)=>{gptRoute.choice=null;gptRoute.asked=[];const writes=[];const f=await fixture(invoke,w.model,{...w.options,factsWriter:async request=>{writes.push(request);return WRITTEN;},...options});f.writes=writes;t.after(()=>f.service.dispose());return f;};
 const delegatedOn=async(w,f,question)=>{w.tool(f,'q0',question,'delegate_to_v',{question});assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));};
+// The fixed correction lines this branch used to say for Doubao: never said any more, on any model.
 const NOT_DONE='等一下，这个我还没弄完，弄好了告诉你。',NOT_MADE='这张我这边还没拿到结果，先不能说做好了。';
 // A correction: where the model can be given facts to speak from (Gemini, GPT Live), it is given the facts and words it
-// itself; no fixed line is sent. Doubao cannot be (its text items are never answered): it still says the fixed line.
+// itself. Doubao cannot be (its text items are never answered): the writer (`factsWriter`, every fixture of `openJudged`)
+// writes the line from the same facts and the dialogue says it word for word. No fixed line on any model.
+const WRITTEN='我刚才说早了，这个还没好，有结果我马上说。';
 const corrected=async(w,f,line,fact)=>{
   if(w.typedTurns){
     assert(await until(()=>w.heard(f).some(x=>x.includes('系统事实')&&x.includes(fact))),'the model is given the facts');
-    assert(!w.heard(f).some(x=>x.includes(line)),'and no fixed line');
     assert(f.audit.some(e=>e.type==='speech.facts-told'));
-  }else assert(await until(()=>w.heard(f).some(x=>x.includes(line))),'Doubao: the line, until a way to give it facts is chosen');
+  }else{
+    assert(await until(()=>w.heard(f).some(x=>x===WRITTEN)),'Doubao: the line written from the facts');
+    assert(f.writes.some(r=>r.purpose==='correct'&&String(r.facts).includes(fact)),'written from the facts');
+  }
+  assert(!w.heard(f).some(x=>x.includes(line)),'and no fixed line');
 };
 
 // Candidate 12/05 (SeedRealtime): "对，是这样" during a calendar lookup, and V answered "对，是4个" with the task at work.
@@ -4502,7 +4627,7 @@ for(const w of JUDGED_WIRES)test(`judged hand-offs (${w.model}): "已经交给�
 });
 // The backend is busy with another task: Doubao's hand-off is refused at admission, and nothing is made up; the caller
 // cannot be told by the model (no way to give Doubao facts), and it is audited so.
-for(const w of JUDGED_WIRES.filter(w=>!w.typedTurns))test(`judged hand-offs (${w.model}): with the backend busy the hand-off does not start, and is audited as not told`,async t=>{
+for(const w of JUDGED_WIRES.filter(w=>!w.typedTurns))test(`judged hand-offs (${w.model}): with the backend busy the hand-off does not start, and the caller is told in a line written from the facts`,async t=>{
   const asked=[];
   const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{mediaPromise:handOffJudge(asked),narration:{...FAST_NARRATION,firstMs:60000}});
   await delegatedOn(w,f,'比较三所学校');
@@ -4511,8 +4636,54 @@ for(const w of JUDGED_WIRES.filter(w=>!w.typedTurns))test(`judged hand-offs (${w
   assert(await until(()=>f.audit.some(e=>e.type==='delegation.host-start-failed'),5000),'refused at admission');
   assert.equal(asked.at(-1).backendTask,'比较三所学校','the judge knew what was running');
   const failed=f.audit.find(e=>e.type==='delegation.host-start-failed');
-  assert.equal(failed.busy,true);assert.equal(failed.told,false);
+  assert.equal(failed.busy,true);assert.equal(failed.told,true);
+  assert(await until(()=>w.heard(f).includes(WRITTEN)),'said by the dialogue, word for word');
+  const asked2=f.writes.find(r=>r.purpose==='handoff');assert.match(asked2.facts,/再帮我查一下明天的天气/);assert.match(asked2.facts,/比较三所学校/);
   assert.equal(f.audit.filter(e=>e.type==='backend.started').length,1,'the running task is untouched');
+});
+// Waiting speech on each model's own wire. Doubao: the line is written and said as host PCM in the call's voice (or nothing,
+// in a voice the speech API does not have). Gemini 4 Live: told the facts only when no BLOCKING function holds it.
+// GPT Live 1.1: its delegation is asynchronous, so it is told the facts and words the line itself.
+for(const w of JUDGED_WIRES)test(`waiting speech (${w.model}): a slow lookup's facts reach the writer, and the line goes the way this model can take it`,async t=>{
+  const writes=[],tts=[],finish={};
+  const invoke=args=>new Promise(resolve=>{finish[args.name]=resolve;});
+  const f=await openJudged(t,w,invoke,{factsWriter:async request=>{writes.push(request);return '还在找，这个记录有点多。';},hostTts:async(text,{speaker})=>{tts.push({text,speaker});return Buffer.alloc(480,3);},lookupRecovery:QUIET_WAIT});
+  w.tool(f,'q1','我最近在忙哪些项目','memory_search',{query:'最近的项目'});
+  assert(await until(()=>finish.memory_search,4000),'the lookup runs');
+  await delay(1300);
+  assert.equal(f.service.waitUpdate(f.reservation.voiceSessionId,{waitedMs:9000}),true);
+  assert(await until(()=>hostLines(f).length||f.audit.some(e=>e.type==='speech.host-line')),'decided');
+  await until(()=>hostLines(f).some(e=>['spoke','silent','failed','dropped'].includes(e.outcome)));
+  const line=hostLines(f).at(-1);
+  if(w.model==='seeduplex'){
+    assert.equal(line.outcome,'spoke');assert.equal(line.channel,'host-pcm');assert.equal(tts[0].speaker,SEEDUPLEX_VOICES.xiaohe);
+    assert(hostAudio(f).length===1);assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'));
+  }else if(w.model==='seedrealtime'){
+    // SeedRealtime's default voice is its own (jupiter): the speech API has no such voice, so nothing is said.
+    assert.deepEqual([line.outcome,line.reason],['silent','voice']);assert.equal(writes.length,0);assert.deepEqual(tts,[]);
+    assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'));
+  }else if(w.model==='gemini-4-live'){
+    // MINIMAL thinking (the default): BLOCKING functions; a text turn mid-call is unproven, so nothing is sent.
+    assert.deepEqual([line.outcome,line.reason],['silent','provider-waits']);assert.equal(writes.length,0);
+    assert(!w.heard(f).some(x=>x.includes('系统事实')));
+  }else{
+    assert.equal(line.outcome,'spoke');assert.equal(line.channel,'model');
+    assert(await until(()=>w.heard(f).some(x=>x.includes('系统事实')&&x.includes('memory_search')&&x.includes('waitedSeconds'))),'the model is given the facts');
+    assert.equal(writes[0].facts.waitingFor[0].tool,'memory_search');assert.deepEqual(tts,[]);
+  }
+  assert(!w.heard(f).some(x=>/还在查，稍等一下|这个查得有点久|还在等结果，再给我一点时间/u.test(x)),'no fixed waiting line');
+  finish.memory_search({ok:true,output:{answer:'V Voice'}});
+  assert(await until(()=>f.client.sent.some(e=>e.type==='tool.result')),'the result is delivered');
+});
+test('waiting speech (gemini-4-live, NON_BLOCKING thinking): the model is given the wait\'s facts and words the line itself',async t=>{
+  const writes=[],finish={};
+  const f=await openJudged(t,geminiWire,args=>new Promise(resolve=>{finish[args.name]=resolve;}),{geminiThinking:'LOW',factsWriter:async request=>{writes.push(request);return '还在找。';},lookupRecovery:QUIET_WAIT});
+  f.event({toolCall:{functionCalls:[{id:'q1',name:'memory_search',args:{query:'最近的项目'}}]}});
+  assert(await until(()=>finish.memory_search));
+  assert.equal(f.service.waitUpdate(f.reservation.voiceSessionId,{waitedMs:9000}),true);
+  assert(await until(()=>geminiWire.heard(f).some(x=>x.includes('系统事实')&&x.includes('memory_search'))),'told the facts mid-call');
+  assert.equal(writes.length,1);assert(!geminiWire.heard(f).includes('还在找。'),'the model words it, not the writer\'s line');
+  finish.memory_search({ok:true,output:{}});
 });
 // Production, once: a picture made and shown, and V's next line about it was answered with "刚才那个我其实还没开始做".
 for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a line about a picture just made and shown is no unkept promise`,async t=>{

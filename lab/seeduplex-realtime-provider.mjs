@@ -15,6 +15,9 @@ export const SEEDUPLEX_VOICES = Object.freeze({
   yunzhou: "zh_male_m191_uranus_bigtts",
 });
 export const SEEDUPLEX_VOICE = "xiaohe";
+// How fast and how loud the dialogue speaks: its defaults. A line the service says for V in the same voice
+// (host-speech.mjs) is made with the same, so it does not sound like a second V.
+export const SEEDUPLEX_OUTPUT_TUNING = Object.freeze({ speed: 0, loudness: 0 });
 // The voices a caller may choose on the call page, in the order shown. Each one answered a short
 // real call on this model before it was listed (11/23). A speaker this model does not know is not
 // refused upstream: the session opens, the model answers in text, and no audio ever arrives (a
@@ -170,8 +173,8 @@ export function buildSeeduplexSession(providerConfig, request, profile = null) {
         output: {
           format: { type: "pcm", rate: 24_000 },
           voice: voice.speaker,
-          speed: 0,
-          loudness: 0,
+          speed: SEEDUPLEX_OUTPUT_TUNING.speed,
+          loudness: SEEDUPLEX_OUTPUT_TUNING.loudness,
         },
       },
       tools,
@@ -772,6 +775,14 @@ export class SeeduplexRealtimeVoiceBridge {
   }
 
   setMediaTimestamp(_timestamp) {}
+
+  /**
+   * Whether the dialogue is waiting on a function result of its own: anything spoken upstream now (speech_text_buffer)
+   * can cost that call its result. A background task's call was answered at once (`beginBackgroundTool`).
+   */
+  get holdsToolTurn() {
+    return this.pendingToolCalls.size > 0 || this.toolBatches.length > 0;
+  }
 
   beginBackgroundTool(callId, question) {
     // Finish the native function immediately; the host owns the async job.

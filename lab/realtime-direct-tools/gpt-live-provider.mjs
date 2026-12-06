@@ -289,6 +289,9 @@ export class GptLiveBridge {
   speakProgress(text){this.append(verbatim(String(text).slice(0,1200)),{channel:'speakable'});}
   // Facts the model tells the caller in its own words (a correction, what became of a hand-off): no line is given to it.
   speakFromFacts(text){this.append(String(text).slice(0,1200),{channel:'speakable'});}
+  // A delegation is asynchronous on the wire: the model keeps talking while it runs, and its result goes to the delegation
+  // item itself (delegation.context.append). Nothing the session says meanwhile holds it up.
+  get holdsToolTurn(){return false;}
   updateTerminalContext(text,previous){
     this.request.instructions=this.request.instructions.replace(previous,text);
     this.append(`[设备状态更新，仅供参考，不用念出来]\n${text}`,{channel:'commentary'});

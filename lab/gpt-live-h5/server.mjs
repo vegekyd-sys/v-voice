@@ -56,6 +56,7 @@ import {createFloorJudge,floorJudgeFromEnv,createOpenAIDecisionEvaluator} from '
 import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subjects.mjs';
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
 import {createPendingClaimJudge,createRepeatJudge} from '../realtime-direct-tools/pending-claims.mjs';
+import {createFactsWriter} from '../realtime-direct-tools/host-speech.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
@@ -1699,10 +1700,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const pendingClaims=decisions?createPendingClaimJudge({evaluate:decisions}):null;
     // And whether V's reply repeats a result it has just told, unasked (createRepeatJudge).
     const resultRepeats=decisions?createRepeatJudge({evaluate:decisions}):null;
+    // What V says about a wait, and its corrections for Doubao, are written from the facts by the board's fast text model
+    // (host-speech.mjs; VOICE_BOARD=1 and its key). Without it nothing is said; VOICE_HOST_LINES=0 turns it off.
+    const factsWriter=process.env.VOICE_HOST_LINES==='0'?null:createFactsWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'80'})});
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path; production names none.
     const traitsFor=traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(','));
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,assets,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,assets,factsWriter,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',

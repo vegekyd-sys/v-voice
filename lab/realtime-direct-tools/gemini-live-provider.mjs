@@ -261,6 +261,13 @@ export class GeminiLiveBridge {
     this.flushNotice();
   }
 
+  // Whether the model is held on a function call of its own: with BLOCKING functions (thinking MINIMAL, the default) it
+  // waits for that result, and a text turn sent meanwhile is unproven (it may be taken as the caller's new turn and the
+  // call cancelled, toolCallCancellation): nothing is sent then. A NON_BLOCKING call goes on talking by design.
+  get holdsToolTurn() {
+    return this.calls.size > 0 && this.thinkingLevel === 'MINIMAL';
+  }
+
   flushNotice() {
     if (this.response || this.input || this.nextNotice || !this.notices.length) return;
     const notice = this.notices.shift();
