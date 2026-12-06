@@ -94,3 +94,24 @@ test('a host line logged without a responseId (SeedDuplex) is the response whose
   assert.equal(s.lessons.cut, 1);
   assert.deepEqual(s.lessons.cutBy, {interjection: 1});
 });
+
+test('a scenario that may hand work to V runs only into the named test session', async () => {
+  const {gate, backendLabels} = await import('../scripts/candidate/regression/gate.mjs');
+  const {mkdtempSync, writeFileSync} = await import('node:fs');
+  const {createHash} = await import('node:crypto');
+  const {tmpdir} = await import('node:os');
+  const spec = JSON.parse(readFileSync(new URL('../scripts/candidate/regression/scenarios.json', import.meta.url)));
+  const blocked = Object.entries(spec.scenarios).filter(([, s]) => backendLabels(s).length).map(([n]) => n).sort();
+  assert.deepEqual(blocked, ['images', 'task-followup']);
+  const dir = mkdtempSync(`${tmpdir()}/gate-`);
+  const task = {actions: [{voice: 'task_nobel', label: 'task'}]};
+  assert.equal((await gate({actions: [{voice: 'l_rainbow', label: 'lesson'}, {scene: 'red'}]}, dir, '')).dial, true);
+  assert.equal((await gate(task, dir, '')).dial, false, 'no test session named');
+  assert.equal((await gate({actions: [{voice: 'x', label: 'handoff'}]}, dir, '')).dial, false, "someone else's label counts as backend work");
+  const hash = key => createHash('sha256').update(key).digest('hex');
+  assert.equal((await gate(task, dir, hash('test:session'))).dial, false, 'no earlier call to show where calls go');
+  writeFileSync(`${dir}/2026-12-06.jsonl`, JSON.stringify({type: 'call.created', sessionKey: 'made-up:real'}) + '\n');
+  assert.equal((await gate(task, dir, hash('test:session'))).dial, false, 'calls go to another session');
+  writeFileSync(`${dir}/2026-12-07.jsonl`, JSON.stringify({type: 'call.created', sessionKey: 'test:session'}) + '\n');
+  assert.equal((await gate(task, dir, hash('test:session'))).dial, true);
+});

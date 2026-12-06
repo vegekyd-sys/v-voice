@@ -19,6 +19,15 @@ scripts/candidate/regression/run.sh --candidate rebuild-20261204 --port 29742 --
 
 参数：`--set core|lessons|smoke|<场景,...>`，`--echo`（0–0.5，把 V 的下行按比例混回上行，模拟回声消除漏掉的部分），`--kbps`（上行带宽，默认 96），`--no-judge`（不调判定模型，三个判定项显示 —）。
 
+## 会交给后台 V 的场景：只拨测试会话
+
+候选的电话落在入口映射的飞书会话上，目前就是真实会话。交给后台的工作（`delegate_to_v`、作图任务，以及 Gateway agent 随后做的事：群里的交办卡片、日历日程）都会真的发生在那个会话里。所以 V 上的 `batch.sh` 每通之前跑 `gate.mjs`：
+
+- 台词标签只有 `lesson/question/tail/recall/continue/backchannel/fragment/ack/bystander` 的场景照常拨。
+- 其他标签（`task`、`again`、`image`、`image-fail`，以及别的分支自己加的标签，如 `stop`）一律当作会交给后台：没有 `--test-session <sessionKey>` 就跳过（日志 `skipped <通话>: …`）；给了，也要这个候选最近一通的 sessionKey 和它一致才拨（只比 sha256，不打印会话）。
+- 本套里会被拦的：`task-followup`、`images`。真机或测试会话准备好之前，`core` 实际只跑另外四个场景。
+- 闸只管场景标签。别的场景里 V 自己调 Gateway 工具（`web_search`、`memory_search`、偶尔 `exec`）同样在映射的会话里执行，它拦不住。
+
 ## 场景（`scenarios.json`）
 
 所有台词都是编造的，由 macOS `say` 合成（来电者 Tingting；旁人 Reed、Flo，压低 8 dB），相机画面是 ffmpeg 画的灰底色块。`make-material.mjs` 在本机按 `scenarios.json` 重新生成，产物不进仓库。

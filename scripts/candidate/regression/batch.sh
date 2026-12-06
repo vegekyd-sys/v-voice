@@ -2,9 +2,11 @@
 # One regression run on V (started by run.sh, as root through sudo): every scenario of the set at every echo gain,
 # one synthetic App call at a time, into one Candidate; then the score. Paid calls to a Candidate only.
 #
-#   batch.sh <run dir> <runner dir> <material dir> <candidate> <port> <model> <scenarios,...> <echo gains,...> <kbps> <judge 0|1>
+#   batch.sh <run dir> <runner dir> <material dir> <candidate> <port> <model> <scenarios,...> <echo gains,...> <kbps> <judge 0|1> [<test session sha256>]
+#
+# A scenario that may hand work to V's backend runs only into the named test session (gate.mjs); otherwise it is skipped.
 set -uo pipefail
-RUN=$1; RUNNER=$2; MAT=$3; C=$4; PORT=$5; MODEL=$6; SCENARIOS=$7; ECHOES=$8; KBPS=$9; JUDGE=${10}
+RUN=$1; RUNNER=$2; MAT=$3; C=$4; PORT=$5; MODEL=$6; SCENARIOS=$7; ECHOES=$8; KBPS=$9; JUDGE=${10}; TEST_SESSION=${11:-}
 R=/var/lib/v-voice-candidates/$C
 NODE=${VOICE_TEST_NODE:-/opt/node-v22.23.1/bin/node}
 [[ $C =~ ^[a-z0-9-]{4,48}$ && -f $R/entry-link.private && -d $R/transcripts ]] || { echo "no such Candidate: $C"; exit 2; }
@@ -28,6 +30,9 @@ for S in "${SS[@]}"; do for E in "${EE[@]}"; do
   # Nobody else on the Candidate: wait up to 10 minutes for a person's call to end, else stop the run.
   for i in $(seq 1 20); do "$NODE" scripts/candidate/regression/live-calls.mjs "$R/transcripts" >/dev/null && break; echo "live call on $C, waiting"; sleep 30; done
   "$NODE" scripts/candidate/regression/live-calls.mjs "$R/transcripts" >/dev/null || { echo "stopped: a live call on $C"; break 2; }
+  # Backend work (delegate_to_v, media jobs) lands in the Feishu session the Candidate maps to: only into a named test session.
+  WHY=$(sudo -n -u openclaw "$NODE" scripts/candidate/regression/gate.mjs "$MAT/itineraries/$S.json" "$R/transcripts" "$TEST_SESSION" 2>&1)
+  [[ $? == 0 ]] || { echo "skipped $NAME: ${WHY:-gate failed}"; continue; }
   for TRY in 1 2; do
   echo "call $NAME start $(date +%T)"
   sudo -n -u openclaw env VOICE_TEST_ECHO_GAIN="$E" VOICE_TEST_ALLOW_PAID=1 VOICE_TEST_ENTRY_FILE="$R/entry-link.private" \
@@ -45,6 +50,7 @@ for S in "${SS[@]}"; do for E in "${EE[@]}"; do
 done; done
 # Every call's result, not the attempts set aside for a retry.
 mapfile -t CALLS < <(ls "$RUN"/*-e*.json | grep -v '\.failed\.json$')
+[[ ${#CALLS[@]} -gt 0 ]] || { echo "no calls to score"; echo "batch done $(date +%T)"; exit 0; }
 JUDGE_ARGS=(); [[ $JUDGE == 1 ]] && JUDGE_ARGS=(--judge-env "$R/environment.private.json")
 sudo -n -u openclaw "$NODE" scripts/candidate/regression/score.mjs --transcripts "$R/transcripts" "${JUDGE_ARGS[@]}" --out "$RUN/score.json" "${CALLS[@]}" \
   && sudo -n -u openclaw "$NODE" scripts/candidate/regression/score.mjs --transcripts "$R/transcripts" --text --out "$RUN/said.private.json" "${CALLS[@]}"
