@@ -1094,7 +1094,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // model, for a model whose traits say so (visual-subjects.mjs): the voice model leaves `v` or `camera` out of a
         // group photo (12/04: production twice in one call, Candidate both). When it works from a picture on the screen,
         // the same model is asked whether the caller means the newest one instead, and whether V's own look is wanted as
-        // well (12/06). Only `camera` and `v` are ever added, and only the newest picture put in place of the one named;
+        // well; when it names none while there is one, whether the caller wants another version of the newest (12/06).
+        // Only `camera` and `v` are ever added, and only the newest picture put in place of, or before, what was named;
         // no answer in time changes nothing.
         if(judged&&Array.isArray(visualImages(visual.images))){
           const named=visualImages(visual.images).map(String),cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
@@ -1102,17 +1103,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           const shelf=shelfFor(s)?assets:null,base=named.find(name=>kindOf(name)==='other'),worksFrom=base!==undefined;
           // (The newest picture is the one the caller has picked, else the last one made: what "this one" is.)
           const latest=shelf?.current?.(s.id)??null,madeBase=base&&shelf?.get?.(s.id,base.trim().replace(/^@/u,''));
-          const ask=[...(!named.some(isSelf)?[worksFrom?'selfReference':'withV']:[]),...(cameraOn&&!named.some(isLiveFrameName)?['withCamera']:[]),
-            ...(madeBase?.kind==='image'&&latest&&madeBase.id!==latest&&!named.includes(latest)?['latestBase']:[])];
+          // (Naming no picture on the screen while there is one, V may yet be asked for another version of it: synthetic call of
+          // 12/06 on the Candidate, "make another, you as a sprite, us unchanged" made from V's look alone.)
+          const fromLatest=!worksFrom&&Boolean(latest&&shelf?.get?.(s.id,latest));
+          const ask=[...(!named.some(isSelf)?(worksFrom?['selfReference']:fromLatest?['withV','selfReference']:['withV']):[]),...(cameraOn&&!named.some(isLiveFrameName)?['withCamera']:[]),
+            ...(madeBase?.kind==='image'&&latest&&madeBase.id!==latest&&!named.includes(latest)?['latestBase']:fromLatest?['fromLatest']:[])];
           if(ask.length){
             const what=id=>{const item=id&&shelf?.get?.(s.id,id);return item?{id:item.id,what:item.see||item.prompt||''}:null;};
             const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt:visual.prompt,kind:visual.kind,cameraOn,
-              ...(ask.includes('latestBase')?{screen:{named:what(madeBase.id),latest:what(latest)}}:{})},{ask}).catch(()=>null);
+              ...(ask.includes('latestBase')?{screen:{named:what(madeBase.id),latest:what(latest)}}:ask.includes('fromLatest')?{screen:{latest:what(latest)}}:{})},{ask}).catch(()=>null);
             if(!current(s))return;
             const {images,added,base:replaced}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,latest,isCamera:isLiveFrameName,isSelf});
             const probabilities=Object.fromEntries(ask.map(name=>[name,verdict?.probabilities?.[name]??null]));
             fills.push({step:'visual-subjects',request:s.latestUserTurn?.text??'',asked:ask,probabilities,added,...(replaced?{base:replaced}:{})});
-            audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??verdict?.probabilities?.selfReference??null,withCamera:verdict?.probabilities?.withCamera??null,...(ask.includes('latestBase')?{latestBase:verdict?.probabilities?.latestBase??null}:{}),ms:verdict?.ms??null,added,images:images.map(kindOf),...(replaced?{rebased:true}:{})});
+            audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??verdict?.probabilities?.selfReference??null,withCamera:verdict?.probabilities?.withCamera??null,...(ask.includes('latestBase')?{latestBase:verdict?.probabilities?.latestBase??null}:ask.includes('fromLatest')?{latestBase:verdict?.probabilities?.fromLatest??null}:{}),ms:verdict?.ms??null,added,images:images.map(kindOf),...(replaced?{rebased:true}:{})});
             if(added.length||replaced)visual={...visual,images};
           }
         }

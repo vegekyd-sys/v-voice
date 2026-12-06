@@ -74,6 +74,17 @@ test('the newest picture takes the place of an older one V named only when the j
   assert.deepEqual(withVisualSubjects(['a1', 'a2'], {latestBase: true}, {latest: 'a2'}).images, ['a1', 'a2']);
 });
 
+test('another version of the newest picture puts it first when V named none, V staying as a reference', () => {
+  assert.deepEqual(withVisualSubjects(['v'], {fromLatest: true}, {latest: 'a3'}), {images: ['a3', 'v'], added: [], base: {from: null, to: 'a3'}});
+  // V named nothing at all: V's own look goes in by the question for a picture worked from (selfReference), not withV.
+  assert.deepEqual(withVisualSubjects([], {fromLatest: true, withV: true, selfReference: false}, {latest: 'a3'}).images, ['a3']);
+  assert.deepEqual(withVisualSubjects([], {fromLatest: true, withV: false, selfReference: true}, {latest: 'a3'}).images, ['a3', 'v']);
+  // Not another version: as before.
+  assert.deepEqual(withVisualSubjects([], {fromLatest: false, withV: true}, {latest: 'a3'}).images, ['v']);
+  // The camera's picture, wanted too, follows the picture worked from.
+  assert.deepEqual(withVisualSubjects(['v'], {fromLatest: true, withCamera: true}, {latest: 'a3', cameraOn: true}).images, ['a3', 'camera', 'v']);
+});
+
 test('only the questions asked are asked, and the pictures on the screen are shown to the judge by what they show', async () => {
   const asked = [];
   const judge = createVisualSubjectsJudge({evaluate: async (state, questions) => {
