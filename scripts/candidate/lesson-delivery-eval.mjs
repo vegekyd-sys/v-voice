@@ -7,7 +7,11 @@
 //
 //   VOICE_TEST_ALLOW_PAID=1 VOICE_TEST_ENTRY_FILE=<entry-link.private> VOICE_TEST_COOKIE_FILE=<cookie.private>
 //   VOICE_TEST_AUDIO_DIR=<dir with the step files, 24 kHz PCM16> VOICE_TEST_OUT=<result.json> [VOICE_TEST_BASE=http://127.0.0.1:<port>]
-//   [VOICE_TEST_ECHO_GAIN=0..0.5] node lesson-delivery-eval.mjs <model> [kbps=96]
+//   [VOICE_TEST_ECHO_GAIN=0..0.5] [VOICE_TEST_BOARD=0] node lesson-delivery-eval.mjs <model> [kbps=96]
+//
+// The App's page asks for the board's pictures itself (board-client.mjs over /api/board, as the native bridge does
+// with `collect`) from the rows it shows; this does the same unless VOICE_TEST_BOARD=0, so a call whose V explains in
+// its own words gets the pictures it would get on the phone.
 //
 // Steps (files in the audio directory): l1 a lesson; last "what did you last ask me" once it is over; l2 a second
 // lesson with a backchannel (hm) a few seconds into it; l3 a third with a question (mid) over it.
@@ -16,6 +20,7 @@ import http from 'node:http';
 import WebSocket from 'ws';
 import OpusScript from 'opusscript';
 import {createMicDecoder} from '../../lab/realtime-direct-tools/opus-downlink.mjs';
+import {createBoardClient} from '../../lab/gpt-live-h5/board-client.mjs';
 
 const {VOICE_TEST_ENTRY_FILE: entryFile, VOICE_TEST_AUDIO_DIR: dir, VOICE_TEST_OUT: out} = process.env;
 if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !entryFile || !dir || !out) throw Error('Explicit paid Candidate entry file, audio directory and output path required');
@@ -69,6 +74,17 @@ const drain = setInterval(() => {
 const send = value => enqueue(JSON.stringify(value), false);
 
 let reservation, nativeMedia = null, ready = false, revision = 0, behind = false;
+// The page's board: the rows the App shows (in the order they first appeared), and the page's own requests.
+const shown = new Map();
+const board = process.env.VOICE_TEST_BOARD === '0' ? null : createBoardClient({
+  observe: value => { if (value.type !== 'done') event('board', {trigger: value.trigger, what: value.type, durationMs: value.durationMs}); },
+  request: async (payload, {signal, onEvent}) => {
+    if (signal.aborted) throw Error('aborted');
+    const r = await request('POST', '/voice/api/board', {...headers, origin, 'content-type': 'application/json'}, JSON.stringify({voiceSessionId: reservation.voiceSessionId, ...payload, collect: true}));
+    if (r.status !== 200) throw Error('board ' + r.status);
+    for (const op of JSON.parse(r.body).ops ?? []) onEvent(op);
+  },
+});
 const encoder = new OpusScript(24000, 1, OpusScript.Application.VOIP); encoder.setBitrate(24000);
 const mic = createMicDecoder();
 const decode = (packets, samples) => Buffer.concat(packets.map(p => mic.decode(p))).subarray(1272, 1272 + samples * 2);
@@ -93,6 +109,10 @@ ws.on('message', raw => {
     if (e.op === 'audio.clear') { play.until = now(); echo = Buffer.alloc(0); event('audio.clear', {responseId: e.responseId ?? null}); }
     if (e.op === 'uplink.lag') behind = e.behind;
     if (e.op === 'conversation.row' && e.row.complete && ['user', 'assistant'].includes(e.row.role)) event('row', {role: e.row.role, id: e.row.id, text: e.row.text});
+    if (e.op === 'conversation.row' && board && reservation && !e.row.listenOnly) {
+      shown.set(e.row.id, {key: e.row.id, role: e.row.role, text: e.row.text ?? '', complete: e.row.complete === true, ...(e.row.documentId ? {document: true} : {})});
+      board.update({snapshot: {history: [...shown.values()]}});
+    }
   }
 });
 const closed = new Promise(resolve => ws.on('close', code => { event('closed', {code}); resolve(); }));
@@ -146,9 +166,9 @@ if (ready) {
   // 3. A lesson with a question over it.
   at = await say('l3'); await playedFor(at, 12000); const asked = await say('mid'); await answered(asked, 9000);
 }
-clearInterval(ticker); clearInterval(marks); clearInterval(heartbeat);
+clearInterval(ticker); clearInterval(marks); clearInterval(heartbeat); board?.dispose();
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);
-const result = {model, kbps, echoGain, nativeMedia, startedWall, voiceSessionId: reservation?.voiceSessionId ?? null, uplinkPeakBytes: uplink.peak, log};
+const result = {model, kbps, echoGain, pageBoard: Boolean(board), nativeMedia, startedWall, voiceSessionId: reservation?.voiceSessionId ?? null, uplinkPeakBytes: uplink.peak, log};
 await writeFile(out, JSON.stringify(result, null, 2), {mode: 0o600});
 console.log(JSON.stringify({model, echoGain, voiceSessionId: result.voiceSessionId, steps: log.filter(e => e.type === 'said').length, clears: log.filter(e => e.type === 'audio.clear').length}));
 process.exit(ready ? 0 : 1);
