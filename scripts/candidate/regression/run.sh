@@ -29,17 +29,21 @@ SCENARIOS=$(node -e 'const s=require(process.argv[1]);const want=process.argv[2]
 # Material: made here (macOS say + ffmpeg), once per version of scenarios.json.
 SHA=$(shasum -a 256 "$HERE/scripts/candidate/regression/scenarios.json" | cut -c1-12)
 MAT=$LOCAL/material-$SHA
-[[ -f $MAT/material.json ]] || node "$HERE/scripts/candidate/regression/make-material.mjs" "$MAT" >/dev/null
+# (Built aside and moved into place: two runs started together must not write the same files.)
+if [[ ! -f $MAT/material.json ]]; then
+  node "$HERE/scripts/candidate/regression/make-material.mjs" "$MAT.$$" >/dev/null
+  if [[ -e $MAT ]]; then rm -rf "$MAT.$$"; else mv "$MAT.$$" "$MAT"; fi; [[ -f $MAT/material.json ]] || { echo "material not made"; exit 1; }
+fi
 # The runner: this checkout's lab/ and scripts/ (tracked and new files), once per content.
 FILES=$(cd "$HERE" && git ls-files -co --exclude-standard -- lab scripts package.json)
 RH=$(cd "$HERE" && echo "$FILES" | tr '\n' '\0' | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)
 ssh v "sudo -n test -f $ROOT/runners/$RH/package.json" 2>/dev/null || {
   echo "sync runner $RH"
-  (cd "$HERE" && echo "$FILES" | tr '\n' '\0' | COPYFILE_DISABLE=1 tar --null -T - -czf -) | ssh v "sudo -n bash -c 'set -e; mkdir -p $ROOT/runners/$RH.part; tar -xzf - -C $ROOT/runners/$RH.part; \
-    ln -sfn /var/lib/v-voice-candidates/$C/voice/node_modules $ROOT/runners/$RH.part/node_modules; mv $ROOT/runners/$RH.part $ROOT/runners/$RH; chown -R openclaw:openclaw $ROOT'"; }
+  (cd "$HERE" && echo "$FILES" | tr '\n' '\0' | COPYFILE_DISABLE=1 tar --null -T - -czf -) | ssh v "sudo -n bash -c 'set -e; mkdir -p $ROOT/runners/$RH.part$$; tar -xzf - -C $ROOT/runners/$RH.part$$; \
+    ln -sfn /var/lib/v-voice-candidates/$C/voice/node_modules $ROOT/runners/$RH.part$$/node_modules; mv -T $ROOT/runners/$RH.part$$ $ROOT/runners/$RH 2>/dev/null || rm -rf $ROOT/runners/$RH.part$$; chown -R openclaw:openclaw $ROOT'"; }
 ssh v "sudo -n test -f $ROOT/material/$SHA/material.json" 2>/dev/null || {
   echo "sync material $SHA"
-  COPYFILE_DISABLE=1 tar -C "$MAT" -czf - . | ssh v "sudo -n bash -c 'set -e; mkdir -p $ROOT/material/$SHA.part; tar -xzf - -C $ROOT/material/$SHA.part; mv $ROOT/material/$SHA.part $ROOT/material/$SHA; chown -R openclaw:openclaw $ROOT'"; }
+  COPYFILE_DISABLE=1 tar -C "$MAT" -czf - . | ssh v "sudo -n bash -c 'set -e; mkdir -p $ROOT/material/$SHA.part$$; tar -xzf - -C $ROOT/material/$SHA.part$$; mv -T $ROOT/material/$SHA.part$$ $ROOT/material/$SHA 2>/dev/null || rm -rf $ROOT/material/$SHA.part$$; chown -R openclaw:openclaw $ROOT'"; }
 
 NAME=$(date +%Y%m%d-%H%M%S)-$C-$MODEL
 RUN=$ROOT/runs/$NAME
