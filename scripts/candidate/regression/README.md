@@ -14,6 +14,7 @@ scripts/candidate/regression/run.sh --candidate rebuild-20261204 --port 29742 --
 - 同一个 Candidate 上一次只跑一批。两个 Candidate 可以同时跑。
 - A/B 表：`scripts/candidate/regression/run.sh --report <本机 run 目录> <本机 run 目录>`，每个目录一列。`<目录 a>+<目录 b>` 合成一列：b 里同场景同回声的通话替换 a 的（补跑几通时用）。
 - 一通没接通或服务出错（`dial.error`/`error`，比如 Gateway 重启），自动隔 30 秒重拨一次；原来那次留作 `*.failed.json`，不计分。通话接通后表现不好不重拨，那是结果。
+- 暂停（比如 V 的 Gateway 要重启）：`ssh v sudo -n touch /var/lib/v-voice-candidates/regression-suite/pause`，正在打的那通打完后不再开新的；删掉这个文件就接着跑。
 - 换了打分规则：`run.sh --candidate <候选> --port <端口> --model <模型> --rescore <run 名>` 用当前的 `score.mjs` 在 V 上重新打分并拷回数字，不打电话。
 
 参数：`--set core|lessons|smoke|<场景,...>`，`--echo`（0–0.5，把 V 的下行按比例混回上行，模拟回声消除漏掉的部分），`--kbps`（上行带宽，默认 96），`--no-judge`（不调判定模型，三个判定项显示 —）。

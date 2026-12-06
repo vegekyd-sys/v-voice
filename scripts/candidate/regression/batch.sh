@@ -23,6 +23,8 @@ IFS=, read -ra SS <<<"$SCENARIOS"; IFS=, read -ra EE <<<"$ECHOES"
 [[ $SCENARIOS == rescore ]] && SS=()
 for S in "${SS[@]}"; do for E in "${EE[@]}"; do
   NAME="$S-e${E}"
+  # A pause file (<regression root>/pause, e.g. while V's Gateway restarts): no new call until it is gone.
+  while [[ -e ${RUNNER%/runners/*}/pause ]]; do echo "paused $(date +%T)"; sleep 30; done
   # Nobody else on the Candidate: wait up to 10 minutes for a person's call to end, else stop the run.
   for i in $(seq 1 20); do "$NODE" scripts/candidate/regression/live-calls.mjs "$R/transcripts" >/dev/null && break; echo "live call on $C, waiting"; sleep 30; done
   "$NODE" scripts/candidate/regression/live-calls.mjs "$R/transcripts" >/dev/null || { echo "stopped: a live call on $C"; break 2; }
