@@ -32,6 +32,12 @@
 
 **语音模型能用的 4 个工具**（`lib/iphone/tools.mjs`）。只在本人已识别的个人通话（`ownerMedia`）里声明；访客、actor-scoped 和公开通话都没有。
 
+**四个模型都能用**（Tianyi 12-06：一次更新，多处收益；Grok 不管）。
+- SeedDuplex、SeedRealtime、Gemini 4 Live 都是函数调用模型，共用 `session.mjs` 里同一张工具表，所以都会声明这 4 个工具，也都带上同一段手机路由说明。
+- SeedRealtime 有个限制：函数调用约 1 s 内没发完参数就会被自己取消（`shortToolCalls`）。所以它的 `iphone_send` 消息限 60 字，更长的交给 `delegate_to_v`。
+- GPT Live 1.1 没有函数工具，靠委派。它的委派说明里多了一行「手机」（`TOOL_BRIEFS`），知道后台能操作手机；它的路由器在有手机的通话里会拿到 `IPHONE_ROUTING`，并在这 4 个工具里挑。
+- 对比方法：`scripts/candidate/routing-eval.mjs` 用 `ROUTING_MODEL` 切换模型，`ROUTING_IPHONE=1` 表示本人通话，接一台只记录的替身手机；`scripts/candidate/router-eval.mjs` 用 `ROUTER_IPHONE=1`。另外有两组编造的手机用例：`routing-cases-iphone.json`、`router-cases-iphone.json`。
+
 | 工具 | 参数 | 目标（调用 → 完成） |
 | --- | --- | --- |
 | `iphone_open` | app，query（可选） | 只打开：一次 Poki 调用；带搜索：≤ 6 s |
