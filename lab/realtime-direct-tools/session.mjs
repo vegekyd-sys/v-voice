@@ -231,9 +231,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const made=s.unconfirmedCreation,unconfirmed=traitsOf(s).taskClaims==='judged'&&Boolean(made)&&Date.now()-made.at<30000&&(s.callerTurns??0)-made.turns<=1;
     if(s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs)return false;
     if(!unconfirmed&&(!working||Date.now()-(s.nativeResultAt??0)<20000))return false;
-    // `taskClaims: 'judged'` (SeedRealtime, Gemini 4 Live): a decision model reads the line, once per reply, as soon as
+    // `taskClaims: 'judged'` (every model in use): a decision model reads the line, once per reply, as soon as
     // there are a few words of it (pending-claims.mjs); the reply plays on meanwhile and is retired if it gives a result
-    // the task has not. No answer, or no judge: nothing is retired. The words below stay for the other models.
+    // the task has not. No answer, or no judge: nothing is retired. The words below stay only for a model without the trait.
     if(traitsOf(s).taskClaims==='judged'){
       if(!pendingClaims||s.claimAsked===responseId||!final&&Array.from(head.replace(/\s/gu,'')).length<PENDING_CLAIM_MIN_CHARS)return false;
       s.claimAsked=responseId;const callId=unconfirmed?null:s.backgroundCallId,epoch=s.epoch;
@@ -504,6 +504,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   const openFloor=s=>{const floor=s.floor;if(!floor)return;s.floor=null;clearTimeout(floor.timer);for(const item of floor.held)item.deliver();};
   // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
+  // A media command that makes something (not one asking how it is going).
+  const createsMedia=command=>/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(command??'');
   const dropReply=(s,responseId)=>{(s.droppedReplies??=new Set()).add(responseId);if(s.droppedReplies.size>8)s.droppedReplies.delete(s.droppedReplies.values().next().value);};
   const stopSpeech=(s,responseId)=>{
     endYield(s);s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);
@@ -980,7 +982,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
           if(shelved.id)await assets.finish(s.id,shelved.id,output);
           return output;
-        },{signal,metadata:{stage,outlives:Boolean(shelved.id),lost:()=>Boolean(shelved.id&&s.lost),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine}});
+        },{signal,metadata:{stage,...(createsMedia(args.command)?{creation:String(requestToken.text||args.command).slice(0,300)}:{}),outlives:Boolean(shelved.id),lost:()=>Boolean(shelved.id&&s.lost),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine}});
       }
       if(name==='process'&&args.action!=='list'&&!s.processes.has(args.sessionId))throw Error('只能管理本次电话发起的执行会话');
       if(name==='exec')args={...args,yieldMs:1000,...(!s.actorScoped&&Object.keys(toolEnvironment).length?{env:{...args.env,...toolEnvironment}}:{})};
@@ -1040,6 +1042,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.mediaCliAvailable)s.mediaRecovery=createMediaTurnRecovery({
       // (No judge for a judged model: never nudged, rather than by the words.)
       judge:traitsOf(s).mediaPromise==='judged'?mediaPromise??(async()=>null):null,
+      // (A promised explanation is a slip only where explaining is the lesson tool; a model that explains in its own words has none.)
+      lessons:()=>traitsOf(s).explains==='lesson',
       state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking}),
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
@@ -1078,7 +1082,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(auditToolArguments)audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
       // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
       // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
-      const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
+      const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&createsMedia(call.args?.command);
       if(creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0)){
         audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
         try{s.bridge.submitToolResult(call.callId,{error:'来电者在上一次之后没有提出新的要求，本次没有提交、没有扣费。不要说已经在做或做好了；上一件作品的结果会照常告诉来电者。'});}catch{}
@@ -1301,6 +1305,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{})}:typeof result?.error==='string'&&!controller.signal.aborted?{spokenText:TASK_FAILED_LINE}:presentation?{spokenText}:{};
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
+          // (What is to be told: once V has said it, a reply that only repeats it is weighed against it; see `deliver`.)
+          if(!result?.cancelled)s.resultToTell={text:String(options.spokenText??presentation?.text??'').slice(0,600),replyId:s.replyId};
           if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
           target.completeBackgroundTool(call.callId,payload,options);
         }
@@ -1310,9 +1316,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
       // A picture or video that did not come back made: until the caller's next turn, V's saying it is made is weighed
       // like a running task's result (guardReply). Production 12/05 09:22: exit 1, and V said "画好了，这就是……".
-      if(creates&&call.name!=='delegate_to_v')s.unconfirmedCreation=result?.isError||typeof result?.error==='string'||result?.status==='failed'?{at:Date.now(),turns:s.callerTurns??0,task:String(call.args?.prompt??call.args?.command??'').slice(0,300)}:null;
-      if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
+      // (A creation that runs on is followed with process polls, by the model or, for a delegation model, its bridge: the
+      // poll that brings its end is weighed the same way.)
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
+      const polledCreation=call.name==='process'&&execution?.creation&&result?.status!=='running'&&result?.details?.status!=='running';
+      if(creates&&call.name!=='delegate_to_v'||polledCreation)s.unconfirmedCreation=result?.isError||typeof result?.error==='string'||result?.status==='failed'?{at:Date.now(),turns:s.callerTurns??0,task:polledCreation?execution.creation:String(call.args?.prompt??call.args?.command??'').slice(0,300)}:null;
+      if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       s.lookup.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{});
       // All receivers observe the same tool completion.
       emit(s,{type:'tool.result',callId:call.callId,name:call.name,...((typeof result?.error==='string'||result?.isError===true)||call.name==='get_current_location'&&result?.ok===false?{failed:true}:{}),...(result?.cancelled===true?{cancelled:true}:{})});
@@ -1377,8 +1386,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
         // (What V has just told as a result: what a reply that only repeats it is weighed against. SeedDuplex's adapter
-        // shows a result as 'V-backend' when it says it, or as 'V-backend-summary' once a captioned line plays.)
-        if(role==='assistant'&&final&&(source==='V-backend'||source==='V-backend-summary')&&text.trim())s.announced={text:text.slice(0,600),at:Date.now(),turns:s.callerTurns??0};
+        // shows a result as 'V-backend' when it says it, or as 'V-backend-summary' once a captioned line plays; a model
+        // given the result to tell in its own words (GPT Live) has told it when its next reply after the hand-over ends.)
+        if(role==='assistant'&&final&&text.trim()){
+          if(source==='V-backend'||source==='V-backend-summary'){s.announced={text:text.slice(0,600),at:Date.now(),turns:s.callerTurns??0};s.resultToTell=null;}
+          else if(!source&&s.resultToTell?.text&&metadata.responseId!=null&&metadata.responseId!==s.resultToTell.replyId){s.announced={text:s.resultToTell.text,at:Date.now(),turns:s.callerTurns??0};s.resultToTell=null;}
+        }
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
         if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
         // Speech from the caller while the call is being hung up is a change of mind, unless the voice path
@@ -1431,7 +1444,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice}});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
-      if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
+      if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,...(gptLive.fetchImpl?{fetchImpl:gptLive.fetchImpl}:{}),model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
         screen:shelfFor(s)?()=>assets.context(s.id):null,

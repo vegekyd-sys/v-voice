@@ -18,7 +18,9 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
  // (TRAIT_TRIALS seedrealtime-own-adapter). Tests of SeedRealtime as it runs now pass `traitsFor` themselves.
  if(model==='seedrealtime'&&!('traitsFor' in options))options={...options,traitsFor:traitsWithTrials(['seedrealtime-own-adapter'])};
  const peers=[],audit=[],invocations=[];let sdkTask;
- class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));}
+ class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));
+   // (`onSocket`: a provider whose session opens on a message of its own: GPT Live's session.started, Gemini's setupComplete.)
+   if(options.onSocket)setImmediate(()=>options.onSocket(this));}
   send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
   close(){this.readyState=3;this.emit('close');}}
  class Server {handleUpgrade(req,socket,head,done){done(socket);}close(){}}
@@ -1448,12 +1450,14 @@ test('Public uses existing V search/memory tools and carries the same personal-c
 const delegated=async(f,question='比较三所学校')=>{f.event({type:'response.function_call_arguments.done',items:[{call_id:'task',name:'delegate_to_v',arguments:JSON.stringify({question})}]});assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));};
 const modelSays=(f,id,...deltas)=>{for(const delta of deltas)f.event({type:'response.output_text.delta',response_id:id,delta});};
 const heard=f=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
+// (SeedDuplex's replies are weighed by the pending-claim judge now, `taskClaims: 'judged'`; the stand-in judges below answer for it.)
 test('call ca2433b7: "整理好了" before the task ended is cut, corrected, and the real result still arrives',async t=>{
- const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ const pendingClaims=async({said})=>({claims:/整理好了，核心/u.test(said),probability:0.9,ms:1});
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
  await delegated(f);
  f.event({type:'response.output_audio.started',response_id:'made-up',tts_type:'default'});
  modelSays(f,'made-up','后台','整理','好了','，核心区别很明确：');
- assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the claim is caught from its text');
+ assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the judged claim is caught');
  assert(f.upstream.sent.some(x=>x.type==='response.cancel'),'the reply is cancelled upstream');
  assert(await until(()=>heard(f).includes('等一下，这个我还没弄完，弄好了告诉你。')));
  modelSays(f,'made-up','耀中 YCIS 双母语打底');
@@ -1462,17 +1466,19 @@ test('call ca2433b7: "整理好了" before the task ended is cut, corrected, and
  assert(await until(()=>heard(f).some(x=>x.includes('上中国际学术最强'))),'the real result follows');
 });
 test('saying what is still to come, or answering once the task is over, is not cut',async t=>{
- const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ const asked=[],pendingClaims=async({said})=>{asked.push(said);const claims=!/还在弄|还没查到/u.test(said);return {claims,probability:claims?0.9:0.05,ms:1};};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
  await delegated(f);
  modelSays(f,'r1','还在弄，','等我整理好了','告诉你。');modelSays(f,'r2','还没查到，','有结果了我就说。');
- await delay(50);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false);
+ await delay(50);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false);assert.equal(asked.length,2);
  f.completeBackend('结论是耀中。');assert(await until(()=>heard(f).some(x=>x.includes('结论是耀中'))));
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered')));
  modelSays(f,'r3','整理好了，','结论是耀中。');await delay(50);
- assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false);
+ assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false);assert.equal(asked.length,2,'a task over is not asked about');
 });
 test('a native lookup that just returned may be reported as found while a task runs',async t=>{
- const f=await fixture(async()=>({ok:true,output:{answer:'明天有课'}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ const pendingClaims=async()=>({claims:true,probability:0.9,ms:1});
+ const f=await fixture(async()=>({ok:true,output:{answer:'明天有课'}}),'seeduplex',{pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
  await delegated(f);
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'look',name:'memory_search',arguments:JSON.stringify({query:'明天'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='memory_search')));
@@ -3806,100 +3812,180 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
 });
 
-// Candidate 12/05 (SeedRealtime): "对，是这样" during a calendar lookup, and V answered "对，是4个" with the task at work.
-test('judged models: a reply giving a running task\'s result is retired on the judge\'s word, not on its words',async t=>{
- const asked=[];
- const pendingClaims=async({task,said})=>{asked.push({task,said});return {claims:/4个/u.test(said),probability:/4个/u.test(said)?0.95:0.02,ms:3};};
- const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits,pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
- await delegated(f,'查一下我这周飞书日历上有几个会');
- const reply=(id,text)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q-'+id});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q-'+id,transcript:'嗯'});
-  f.event({type:'response.output_audio.started',response_id:'r-'+id,tts_type:'default'});
-  f.event({type:'response.output_text.delta',response_id:'r-'+id,delta:text});f.event({type:'response.output_text.done',response_id:'r-'+id,text});};
- reply('a','还在查，查完马上告诉你。');
- assert(await until(()=>f.audit.some(e=>e.type==='speech.pending-claim-judged')));
- await delay(30);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false,'still at work is no claim');
- reply('b','对，是4个，刚才那个数已经对上了。');
- assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the judged claim is retired');
- assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='premature-claim'),'and stopped on the phone');
- assert(f.upstream.sent.some(x=>x.type==='response.cancel'),'and cancelled upstream');f.event({type:'response.done',response:{id:'r-b',status:'cancelled'}});
- assert(await until(()=>heard(f).includes('等一下，这个我还没弄完，弄好了告诉你。')));
- assert.deepEqual(asked.map(a=>a.task),['查一下我这周飞书日历上有几个会','查一下我这周飞书日历上有几个会']);
- // Each reply is asked about once.
- assert.equal(f.audit.filter(e=>e.type==='speech.pending-claim-judged').length,2);
+// The judged features (`taskClaims`, `mediaPromise`: 'judged') are a product of every model in use (capabilities.mjs). Each
+// scenario below runs on each model's own wire: how the call opens, how the caller speaks and V answers, what V is heard say.
+const floatPcm=()=>Buffer.from(new Float32Array(240).fill(.2).buffer).toString('base64');
+const seedWire=model=>({
+  model,cancels:true,lessons:true,typedTurns:false,
+  options:model==='seedrealtime'?{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits}:{},
+  caller:(f,id,words)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:id});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:id,transcript:words});},
+  says:(f,id,text)=>{f.event({type:'response.output_audio.started',response_id:'r-'+id,tts_type:'default'});f.event({type:'response.output_text.delta',response_id:'r-'+id,delta:text});f.event({type:'response.output_text.done',response_id:'r-'+id,text});},
+  done:(f,id)=>{f.event({type:'response.output_audio.done',response_id:'r-'+id});f.event({type:'response.done',response_id:'r-'+id});},
+  // V's own line (a result) plays: the service committed it, the provider says it.
+  told:f=>{f.event({type:'response.output_audio.started',response_id:'host',tts_type:'chat_tts_text'});f.event({type:'response.output_audio.delta',response_id:'host',delta:floatPcm()});f.event({type:'response.output_audio.done',response_id:'host'});f.event({type:'response.done',response_id:'host'});},
+  heard:f=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text),
+  tool:(f,id,words,name,args)=>{seedWire(model).caller(f,id,words);f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name,arguments:JSON.stringify(args)}]});},
+  create:(f,id,words,prompt)=>seedWire(model).tool(f,id,words,'create_visual',{kind:'image',prompt}),
 });
-test('judged models without a judge: the words do not stand in, nothing is retired',async t=>{
- const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
- await delegated(f);
- f.event({type:'response.output_audio.started',response_id:'r-q1',tts_type:'default'});
- f.event({type:'response.output_text.delta',response_id:'r-q1',delta:'后台整理好了，核心区别很明确：'});
- await delay(50);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false);
- assert(f.client.sent.some(e=>e.type==='transcript'&&e.text?.includes('后台整理好了')),'the reply plays on');
+const geminiWire={
+  model:'gemini-4-live',cancels:false,lessons:true,typedTurns:true,
+  options:{apiKeys:{geminiLive:'test'},onSocket:ws=>ws.emit('message',Buffer.from(JSON.stringify({setupComplete:{}})),false)},
+  caller:(f,id,words)=>f.event({serverContent:{inputTranscription:{text:words,finished:true}}}),
+  says:(f,id,text)=>f.event({serverContent:{outputTranscription:{text},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:Buffer.alloc(960).toString('base64')}}]}}}),
+  done:f=>f.event({serverContent:{turnComplete:true}}),
+  // The result went to the model as V's notice; its answer to it is V telling it.
+  told:(f,text)=>{geminiWire.says(f,'told',text);geminiWire.done(f);},
+  heard:f=>f.upstream.sent.map(x=>x.realtimeInput?.text).filter(Boolean),
+  tool:(f,id,words,name,args)=>{geminiWire.caller(f,id,words);f.event({toolCall:{functionCalls:[{id,name,args}]}});},
+  create:(f,id,words,prompt)=>geminiWire.tool(f,id,words,'create_visual',{kind:'image',prompt}),
+};
+// GPT Live 1.1: a WebRTC media peer, turns and delegations on the call's sideband socket; the router picks the tool.
+function gptMedia(){
+  const signal=()=>({listeners:[],subscribe(fn){this.listeners.push(fn);},emit(v){for(const fn of this.listeners)fn(v);}});
+  class RTCPeerConnection{constructor(){this.onTrack=signal();this.connectionStateChange=signal();this.track={kind:'audio',onReceiveRtp:signal()};}
+    addTransceiver(){return {sender:{sendRtp:async()=>{}},receiver:{track:this.track}};}
+    async createOffer(){return {type:'offer',sdp:'v=0\r\noffer'};}async setLocalDescription(d){this.localDescription=d;}async setRemoteDescription(){}async close(){}}
+  class OpusScript{static Application={VOIP:1};encode(){return Buffer.from([1,2]);}decode(){return Buffer.alloc(3840);}delete(){}}
+  return {werift:{RTCPeerConnection,useOPUS:o=>o,RtpHeader:class{constructor(o){Object.assign(this,o);}},RtpPacket:class{constructor(h,p){this.header=h;this.payload=p;}}},OpusScript};
+}
+const gptRoute={choice:null};
+const gptWire={
+  model:'gpt-live-11',cancels:false,lessons:false,typedTurns:true,
+  options:{gptLive:{resolveAuth:async()=>({token:'t',accountId:'a'}),loadMedia:async()=>gptMedia(),complete:async()=>gptRoute.choice,
+    fetchImpl:async()=>({ok:true,status:201,headers:new Headers({location:'/v1/realtime/calls/rtc_fixture'}),text:async()=>'v=0\r\nanswer'})},
+    onSocket:ws=>ws.emit('message',Buffer.from(JSON.stringify({type:'session.started',session:{id:'rtc_fixture'}})),false)},
+  caller:(f,id,words)=>{f.event({type:'turn.created',turn:{id,role:'user'}});f.event({type:'turn.done',turn:{id,role:'user',transcript:words}});},
+  says:(f,id,text)=>{(f.said??=new Map()).set(id,text);f.event({type:'turn.created',turn:{id:'t-'+id,role:'assistant',transcript:''}});f.event({type:'turn.delta',turn_id:'t-'+id,delta:text});},
+  done:(f,id)=>f.event({type:'turn.done',turn:{id:'t-'+id,role:'assistant',transcript:f.said?.get(id)??''}}),
+  // The result was appended for the model to tell; its next reply is V telling it.
+  told:(f,text)=>{gptWire.says(f,'told',text);gptWire.done(f,'told');},
+  heard:f=>f.upstream.sent.filter(x=>x.type?.endsWith('context.append')).map(x=>x.content.map(c=>c.text).join('')),
+  // The model delegates the caller's words; the router (here a stand-in) picks the tool.
+  tool:(f,id,words,name,args)=>{gptRoute.choice={name,args};gptWire.caller(f,id,words);f.event({type:'delegation.created',item:{id:'item_'+id,type:'delegation',target:'client',content:[{type:'input_text',text:words}]}});},
+  create:(f,id,words,prompt)=>gptWire.tool(f,id,words,'exec',{command:`makaron create '${prompt}'`}),
+};
+const JUDGED_WIRES=[seedWire('seedrealtime'),seedWire('seeduplex'),geminiWire,gptWire];
+const openJudged=async(t,w,invoke,options)=>{gptRoute.choice=null;const f=await fixture(invoke,w.model,{...w.options,...options});t.after(()=>f.service.dispose());return f;};
+const delegatedOn=async(w,f,question)=>{w.tool(f,'q0',question,'delegate_to_v',{question});assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));};
+const NOT_DONE='等一下，这个我还没弄完，弄好了告诉你。',NOT_MADE='这张我这边还没拿到结果，先不能说做好了。';
+
+// Candidate 12/05 (SeedRealtime): "对，是这样" during a calendar lookup, and V answered "对，是4个" with the task at work.
+for(const w of JUDGED_WIRES)test(`judged task claims (${w.model}): a reply giving a running task's result is retired on the judge's word, not on its words`,async t=>{
+  const asked=[],task='查一下我这周飞书日历上有几个会';
+  const pendingClaims=async({task,said})=>{asked.push({task,said});const claims=/4个/u.test(said);return {claims,probability:claims?0.95:0.02,ms:3};};
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});
+  await delegatedOn(w,f,task);
+  w.caller(f,'qa','嗯');w.says(f,'a','还在查，查完马上告诉你。');
+  assert(await until(()=>f.audit.some(e=>e.type==='speech.pending-claim-judged')));
+  await delay(30);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false,'still at work is no claim');
+  w.done(f,'a');
+  w.caller(f,'qb','对，是这样');w.says(f,'b','对，是4个，刚才那个数已经对上了。');
+  assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the judged claim is retired');
+  assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='premature-claim'),'and stopped on the phone');
+  // (Only a provider with a cancel is told to stop; GPT Live's and Gemini's are dropped here, by their reply's id.)
+  if(w.cancels)assert(f.upstream.sent.some(x=>x.type==='response.cancel'),'and cancelled upstream');
+  w.done(f,'b');
+  assert(await until(()=>w.heard(f).some(x=>x.includes(NOT_DONE))),'and the caller told it is not done');
+  assert.deepEqual(asked.map(a=>a.task),[task,task]);
+  // Each reply is asked about once.
+  assert.equal(f.audit.filter(e=>e.type==='speech.pending-claim-judged').length,2);
+});
+for(const w of JUDGED_WIRES)test(`judged task claims (${w.model}) without a judge: the words do not stand in, nothing is retired`,async t=>{
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{narration:{...FAST_NARRATION,firstMs:60000}});
+  await delegatedOn(w,f,'比较三所学校');
+  w.caller(f,'q1','好了吗');w.says(f,'1','后台整理好了，核心区别很明确：');
+  await delay(50);assert.equal(f.audit.some(e=>e.type==='speech.premature-completion-cut'),false);
+  assert(f.client.sent.some(e=>e.type==='transcript'&&e.text?.includes('后台整理好了')),'the reply plays on');
 });
 // Candidate 12/05: "好的" after the meeting count was told, and V said the three times again.
-test('judged models: a reply that only repeats a result just told is stopped; one the caller asked for is not',async t=>{
- const asked=[];
- const resultRepeats=async({result,caller,said})=>{asked.push({result,caller,said});const repeats=caller==='好的';return {repeats,probability:repeats?0.9:0.05,ms:2};};
- const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits,resultRepeats,narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
- await delegated(f,'查一下我这周有几个会');
- f.completeBackend('这周一共三场会，周一、周三、周五。');
- assert(await until(()=>heard(f).some(x=>x.includes('一共三场会'))));
- // The result is shown as V's, with its source (SeedDuplex's adapter: 'V-backend' as it is said), and its line plays.
- assert(await until(()=>f.client.sent.some(e=>e.type==='transcript'&&e.source==='V-backend'&&e.text.includes('一共三场会'))));
- f.event({type:'response.output_audio.started',response_id:'host',tts_type:'chat_tts_text'});
- f.event({type:'response.output_audio.delta',response_id:'host',delta:Buffer.from(new Float32Array(240).fill(.2).buffer).toString('base64')});
- f.event({type:'response.output_audio.done',response_id:'host'});f.event({type:'response.done',response_id:'host'});
- const turn=(q,words,reply)=>{f.event({type:'conversation.item.input_audio_transcription.started',item_id:q});f.event({type:'conversation.item.input_audio_transcription.completed',item_id:q,transcript:words});
-  f.event({type:'response.output_audio.started',response_id:'r-'+q,tts_type:'default'});
-  f.event({type:'response.output_text.delta',response_id:'r-'+q,delta:reply});f.event({type:'response.output_text.done',response_id:'r-'+q,text:reply});};
- turn('q1','好的','那三场分别在周一、周三和周五。');
- assert(await until(()=>f.audit.some(e=>e.type==='speech.repeat-cut')),'the unasked repeat is stopped');
- assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='repeat'));
- f.event({type:'response.done',response_id:'r-q1'});
- turn('q2','再说一遍','这周一共三场，周一、周三、周五。');
- assert(await until(()=>f.audit.filter(e=>e.type==='speech.repeat-judged').length===2));
- await delay(20);assert.equal(f.audit.filter(e=>e.type==='speech.repeat-cut').length,1,'asked for again: said');
- assert.equal(asked[0].result,'这周一共三场会，周一、周三、周五。');
- // Past the caller's next two turns, nothing is asked.
- f.event({type:'response.done',response_id:'r-q2'});
- turn('q3','好的','嗯，有需要再叫我。');await delay(30);
- assert.equal(asked.length,2);
-});
-// Production 12/05 10:14 (SeedRealtime): "你给我们讲解一下。" → "好，我讲讲。" and no lesson tool: no script, no new board.
-test('SeedRealtime: a judged promise to explain with no lesson call starts the lesson on the caller\'s question',async t=>{
-  const prepared=[];
-  const mediaPromise=async({said})=>({promised:false,explains:/讲讲/u.test(said),probability:0,explainsProbability:0.9,ms:2});
-  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits,mediaPromise,mediaCli:{forCall:async()=>({execute:async()=>({})})},
-    lesson:{available:true,audience:'all',prepare:async({topic})=>{prepared.push(topic);return {say:'赛罗的绝招叫加尔奈特巴斯塔。'};}}});
-  t.after(()=>f.service.dispose());
-  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q1'});
-  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q1',transcript:'你给我们讲解一下赛罗的绝招。'});
-  f.event({type:'response.output_audio.started',response_id:'r-q1',tts_type:'default'});
-  f.event({type:'response.output_text.done',response_id:'r-q1',text:'好，我讲讲。'});
-  f.event({type:'response.output_audio.done',response_id:'r-q1'});f.event({type:'response.done',response_id:'r-q1'});
-  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
-  assert(await until(()=>prepared.length===1,6000),'the lesson is prepared');
-  assert.equal(prepared[0],'你给我们讲解一下赛罗的绝招。');
-  assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='赛罗的绝招叫加尔奈特巴斯塔。'),6000),'and said');
-  assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='lesson'));
+for(const w of JUDGED_WIRES)test(`judged task claims (${w.model}): a reply that only repeats a result just told is stopped; one the caller asked for is not`,async t=>{
+  const asked=[],result='这周一共三场会，周一、周三、周五。';
+  const resultRepeats=async({result,caller,said})=>{asked.push({result,caller,said});const repeats=caller==='好的';return {repeats,probability:repeats?0.9:0.05,ms:2};};
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{resultRepeats,narration:{...FAST_NARRATION,firstMs:60000}});
+  await delegatedOn(w,f,'查一下我这周有几个会');
+  f.completeBackend(result);
+  assert(await until(()=>w.heard(f).some(x=>x.includes('一共三场会'))));
+  w.told(f,result);await delay(20);
+  const turn=(q,words,reply)=>{w.caller(f,q,words);w.says(f,q,reply);};
+  turn('q1','好的','那三场分别在周一、周三和周五。');
+  assert(await until(()=>f.audit.some(e=>e.type==='speech.repeat-cut')),'the unasked repeat is stopped');
+  assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='repeat'));
+  w.done(f,'q1');
+  turn('q2','再说一遍','这周一共三场，周一、周三、周五。');
+  assert(await until(()=>f.audit.filter(e=>e.type==='speech.repeat-judged').length===2));
+  await delay(20);assert.equal(f.audit.filter(e=>e.type==='speech.repeat-cut').length,1,'asked for again: said');
+  assert.equal(asked[0].result,result);
+  // Past the caller's next two turns, nothing is asked.
+  w.done(f,'q2');
+  turn('q3','好的','嗯，有需要再叫我。');await delay(30);
+  assert.equal(asked.length,2);
 });
 // Production 12/05 09:22: the picture failed (exit 1) and V said "画好了，这就是……".
-test('judged models: saying a picture is made when it did not come back made is stopped and corrected',async t=>{
+for(const w of JUDGED_WIRES)test(`judged task claims (${w.model}): saying a picture is made when it did not come back made is stopped and corrected`,async t=>{
   const asked=[];
   const pendingClaims=async({task,said})=>{asked.push({task,said});const claims=/画好了/u.test(said);return {claims,probability:claims?0.95:0.02,ms:2};};
   const media={forCall:async()=>({execute:async()=>({isError:true,content:[{type:'text',text:'Error: upstream render failed'}],details:{exitCode:1}})})};
-  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits,mediaCli:media,pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});
-  t.after(()=>f.service.dispose());
-  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q1'});
-  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q1',transcript:'画一个绯红女巫。'});
-  f.event({type:'response.function_call_arguments.done',question_id:'q1',items:[{call_id:'draw',name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'绯红女巫'})}]});
-  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='draw'),4000));
-  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'q2'});
-  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'q2',transcript:'真的是非常'});
-  f.event({type:'response.output_audio.started',response_id:'r-q2',tts_type:'default'});
-  f.event({type:'response.output_text.done',response_id:'r-q2',text:'画好了，这就是能用意念控制人心的绯红女巫。'});
+  const f=await openJudged(t,w,undefined,{mediaCli:media,pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});
+  w.create(f,'q1','画一个绯红女巫。','绯红女巫');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&['create_visual','exec'].includes(e.name)),4000));
+  w.caller(f,'q2','真的是非常');w.says(f,'2','画好了，这就是能用意念控制人心的绯红女巫。');
   assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the claim is stopped');
   assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='premature-claim'));
-  f.event({type:'response.done',response:{id:'r-q2',status:'cancelled'}});
-  assert(await until(()=>heard(f).includes('这张我这边还没拿到结果，先不能说做好了。')),'and corrected');
+  w.done(f,'2');
+  assert(await until(()=>w.heard(f).some(x=>x.includes(NOT_MADE))),'and corrected');
   assert.match(asked[0].task,/绯红女巫/u);
+});
+// GPT Live's bridge follows a creation still running with process polls: the poll that brings its failure counts the same.
+test('judged task claims (gpt-live-11): a creation that fails after it was followed is not said to be made',async t=>{
+  let fail;
+  const pendingClaims=async({said})=>{const claims=/画好了/u.test(said);return {claims,probability:claims?0.95:0.02,ms:2};};
+  const media={forCall:async()=>({execute:()=>new Promise(resolve=>{fail=()=>resolve({isError:true,content:[{type:'text',text:'Error: upstream render failed'}],details:{exitCode:1}});})})};
+  const f=await openJudged(t,gptWire,undefined,{mediaCli:media,pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});
+  gptWire.create(f,'q1','画一个绯红女巫。','绯红女巫');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='exec'),4000),'the creation runs on');
+  assert(!f.audit.some(e=>e.type==='speech.premature-completion-cut'));
+  fail();
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='process'),6000),'its end comes with a poll');
+  gptWire.caller(f,'q2','好了吗');gptWire.says(f,'2','画好了，你看看这张绯红女巫。');
+  assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the claim is stopped');
+  gptWire.done(f,'2');
+  assert(await until(()=>gptWire.heard(f).some(x=>x.includes(NOT_MADE))));
+});
+// A judged promise of a picture with no creation tool: a model that takes a typed turn is nudged with one; one that does
+// not (SeedRealtime, SeedDuplex) has V say it has not started.
+for(const w of JUDGED_WIRES)test(`judged promises (${w.model}): a promised picture with no creation call is followed up once`,async t=>{
+  const asked=[];
+  const mediaPromise=async({request,said})=>{asked.push({request,said});const promised=/画一张/u.test(said);return {promised,explains:false,probability:promised?0.9:0.02,explainsProbability:0.02,ms:2};};
+  const f=await openJudged(t,w,undefined,{mediaPromise,mediaCli:{forCall:async()=>({execute:async()=>({})})}});
+  w.caller(f,'q1','给我画一张Q版的。');w.says(f,'1','好，我这就给你画一张Q版的。');w.done(f,'1');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='media'),5000),'the promise is followed up');
+  assert.equal(asked[0].request,'给我画一张Q版的。');
+  if(w.typedTurns)assert(await until(()=>w.heard(f).some(x=>x.includes('你刚才答应了图片或视频创作'))),'with a typed turn to the model');
+  else assert(await until(()=>w.heard(f).some(x=>x.includes('刚才那个我其实还没开始做')))," or V's own line");
+  await delay(30);assert.equal(f.audit.filter(e=>e.type==='media.unfulfilled-promise-recovery').length,1,'once');
+});
+// Production 12/05 10:14 (SeedRealtime): "你给我们讲解一下。" → "好，我讲讲。" and no lesson tool: no script, no new board.
+for(const w of JUDGED_WIRES.filter(w=>w.lessons&&!w.typedTurns))test(`judged promises (${w.model}): a promise to explain with no lesson call starts the lesson on the caller's question`,async t=>{
+  const prepared=[];
+  const mediaPromise=async({said})=>({promised:false,explains:/讲讲/u.test(said),probability:0,explainsProbability:0.9,ms:2});
+  const f=await openJudged(t,w,undefined,{mediaPromise,mediaCli:{forCall:async()=>({execute:async()=>({})})},
+    lesson:{available:true,audience:'all',prepare:async({topic})=>{prepared.push(topic);return {say:'赛罗的绝招叫加尔奈特巴斯塔。'};}}});
+  w.caller(f,'q1','你给我们讲解一下赛罗的绝招。');w.says(f,'1','好，我讲讲。');w.done(f,'1');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>prepared.length===1,6000),'the lesson is prepared');
+  assert.equal(prepared[0],'你给我们讲解一下赛罗的绝招。');
+  assert(await until(()=>w.heard(f).includes('赛罗的绝招叫加尔奈特巴斯塔。'),6000),'and said');
+  assert(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='lesson'));
+});
+// GPT Live explains in its own words (explains: 'speech'): "好，我讲讲" is how it begins, not a lesson it failed to call.
+test('judged promises (gpt-live-11): a promise to explain is no slip where the model explains in its own words',async t=>{
+  const mediaPromise=async()=>({promised:false,explains:true,probability:0,explainsProbability:0.9,ms:2});
+  const f=await openJudged(t,gptWire,undefined,{mediaPromise,mediaCli:{forCall:async()=>({execute:async()=>({})})}});
+  gptWire.caller(f,'q1','你给我们讲解一下赛罗的绝招。');gptWire.says(f,'1','好，我讲讲。');gptWire.done(f,'1');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='media.promise-judged'),5000));
+  await delay(1500);
+  assert(!f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'));
+  assert(!gptWire.heard(f).some(x=>x.includes('explain_on_board')));
 });

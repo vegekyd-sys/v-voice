@@ -4,9 +4,11 @@
 // `judge` (a model trait, `mediaPromise: 'judged'`): whether V's line promised a picture or a video is decided by a
 // decision model, not by the words below. With 主动说话 on, SeedRealtime describes what the camera sees ("好，我顺着镜头
 // 慢慢说。现在画面切到桌面……"), which the words took for a promise to make a picture, and the caller heard "刚才那个我其实
-// 还没开始做。你说一声“开始做”" for something they never asked for (production, 12/05 02:16). Models without the
-// trait keep the words as they were (SeedDuplex and GPT Live 1.1 are not changed without an A/B).
-export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},now=Date.now,settleMs=1200}) {
+// 还没开始做。你说一声“开始做”" for something they never asked for (production, 12/05 02:16). It is a product feature of
+// every model in use; only a model without the trait (none of them now) keeps the words.
+// `lessons()`: whether an explanation is the lesson tool on this call (explains: 'lesson'). Where the model explains in
+// its own words, a judged promise to explain is no slip and is not acted on.
+export function createMediaTurnRecovery({state,resume,judge=null,lessons=()=>true,audit=()=>{},now=Date.now,settleMs=1200}) {
   let turn=0,invoked=false,attempted=false,promise=null,request='';
   const committed=text=>{
     const value=String(text??'').trim();
@@ -34,7 +36,7 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
         if(promise.verdict===undefined){
           const asked=promise;asked.verdict=null;asked.pending=true;
           Promise.resolve().then(()=>judge({request,said:asked.text})).catch(()=>null).then(verdict=>{
-            asked.pending=false;asked.kind=verdict?.promised===true?'media':verdict?.explains===true?'lesson':null;asked.verdict=asked.kind!==null;
+            asked.pending=false;asked.kind=verdict?.promised===true?'media':verdict?.explains===true&&lessons()?'lesson':null;asked.verdict=asked.kind!==null;
             audit({type:'media.promise-judged',promised:verdict?.promised===true,explains:verdict?.explains===true,probability:verdict?.probability??null,ms:verdict?.ms??null});
             if(!asked.verdict&&promise===asked)promise=null;
           });
