@@ -11,6 +11,8 @@
 # Local copies go to $VOICE_REGRESSION_DIR (default $TMPDIR/v-voice-regression): numbers only. V's words and the
 # caller's stay on V (said.private.json in the run directory).
 set -euo pipefail
+# (All of it in a function, read whole before it runs: editing this file mid-run cannot break a run that follows a batch.)
+main() {
 HERE=$(cd "$(dirname "$0")/../../.." && pwd)
 LOCAL=${VOICE_REGRESSION_DIR:-${TMPDIR:-/tmp}/v-voice-regression}
 ROOT=/var/lib/v-voice-candidates/regression-suite
@@ -67,3 +69,5 @@ mkdir -p "$LOCAL/runs/$NAME"
 for f in run.json score.json; do ssh v "sudo -n cat $RUN/$f" >"$LOCAL/runs/$NAME/$f"; done
 node "$HERE/scripts/candidate/regression/report.mjs" "$LOCAL/runs/$NAME"
 echo "numbers: $LOCAL/runs/$NAME   compare: $0 --report <run dir> <run dir>"
+}
+main "$@"
