@@ -179,3 +179,36 @@ test('tool arguments are checked; backend raw do needs an intent', () => {
   assert.deepEqual(iphoneOperation('iphone.look', {}), ['look', {full: false}]);
   assert.throws(() => iphoneOperation('iphone.pay', {}), /Unknown/u);
 });
+
+test('sockets that never say hello are bounded; the owner phone still gets in once they go', async t => {
+  const h = await harness(t, {maxWaiting: 2});
+  const silent = [];
+  const closes = [];
+  for (let i = 0; i < 3; i++) {
+    const ws = new WebSocket(`ws://127.0.0.1:${h.port}/v1/${h.key.label}/connect`);
+    silent.push(ws);
+    closes.push(new Promise(resolve => ws.on('close', code => resolve(code))));
+    // The first two get a challenge; the third is closed before one is sent.
+    await Promise.race([new Promise(resolve => ws.on('message', resolve)), closes[i]]);
+  }
+  const third = await Promise.race([closes[2], new Promise(r => setTimeout(() => r('open'), 1000))]);
+  assert.equal(third, 4429, 'the third waiting socket is refused');
+  for (const ws of silent) ws.terminate();
+  await Promise.all(closes.slice(0, 2));
+  const phone = await dialPhone(h.port, h.key, h.secret, () => screenText('示例音乐'));
+  t.after(() => phone.ws.close());
+  assert.equal(h.relay.connected(h.key.label), true);
+});
+
+test('the private config can hold the hash alone, and must be private', async t => {
+  const {mkdtemp, writeFile, chmod} = await import('node:fs/promises');
+  const {join} = await import('node:path');
+  const {tmpdir} = await import('node:os');
+  const {readIphoneConfig} = await import('../lib/iphone/tools.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'iphone-config-'));
+  const key = phoneKey(), file = join(dir, 'phones.json');
+  await writeFile(file, JSON.stringify({phones: [{owner: 'owner-fixture', label: key.label, secretHash: secretHash('fixture-secret')}]}), {mode: 0o600});
+  assert.deepEqual(readIphoneConfig(file).phones, [{owner: 'owner-fixture', label: key.label, secretHash: secretHash('fixture-secret')}]);
+  await chmod(file, 0o644);
+  assert.throws(() => readIphoneConfig(file), /private/u);
+});

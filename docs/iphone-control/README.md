@@ -85,10 +85,27 @@ Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机�
 
 | 环境变量 | 作用 |
 | --- | --- |
-| `VOICE_IPHONE_CONNECTOR_FILE` | 私有 JSON（600）：`{"phones":[{"owner":"tianyi","connector":"https://<relay host>/v1/<label>/<secret>/mcp"}]}`。connector URL 是用户在 Poki 里添加 V 为连接器时显示的那个地址 |
+| `VOICE_IPHONE_CONNECTOR_FILE` | 私有 JSON（600）：`{"phones":[{"owner":"tianyi","label":"…","secretHash":"…"}]}`，由 `scripts/iphone-connector-entry.mjs` 从 Poki 显示的连接器 URL 换算得到，不存密钥本身 |
 | `VOICE_IPHONE_RELAY_HOST` | 手机拨入的主机名；反向代理把这个主机的 `/v1/` 转发到 Voice 服务 |
 | `VOICE_IPHONE_MODEL` / `VOICE_IPHONE_API_KEY` | 执行器使用的模型；不设时使用 DeepSeek / OpenRouter 现有的 key |
 | `VOICE_IPHONE_LOG_DIR` | 计时日志（只有耗时）目录 |
+
+## 公网入口方案（开之前需要 Tianyi 明确同意）
+
+Poki 的 relay 必须放在一个独立域名的根路径上，所以要新开一个对外入口。这里不写具体域名和凭据，它们只放在 V 的私有配置里。
+
+- **域名**：一个专用主机名，只给 Poki 拨入用，由 Tianyi 来定。Voice 服务只在 `VOICE_IPHONE_RELAY_HOST` 等于这个主机名时接受 relay 连接。
+- **鉴权**：V 不另发令牌，沿用 Poki 自己的两层凭据。
+  - 手机：用 Ed25519 私钥给 challenge 签名，公钥必须和配置里的 label 一致。
+  - 连接器：hello 里的 access 列表必须包含 V 这个连接器的哈希。
+  - 密钥本身由 Poki 生成，只出现在 Tianyi 手机上显示的连接器 URL 里。在 Mac 上用 `scripts/iphone-connector-entry.mjs` 从标准输入换算成 `{owner, label, secretHash}`，V 上只存这个条目（600 权限），不存密钥。
+- **作废**：在 Poki 里删掉这个连接器后，手机会马上发出新的 access 列表，relay 当场断开；在 Poki 里关掉 relay 也会断开。另一种做法是删掉 V 上的配置条目，需要重启 Voice 服务，不用重启 Gateway。
+- **转发规则**：反向代理在这个主机上只转发 `GET /v1/<52位label>/connect` 的 WebSocket 升级，其余路径一律返回 404。服务端自己也再检查一遍主机名和路径。
+- **限流**：
+  - 代理层：按 IP 限制新连接频率，建议每分钟不超过 10 次。
+  - 服务端：每个 label 只保留一个连接，新连接会替换旧连接；还没发 hello 的连接最多同时保留 3 个，超出的直接拒绝（4429）；10 s 内不发 hello 就关闭；90 s 没有任何消息就断开。
+- **日志**：Voice 服务只记连接、断开的状态和原因，以及每件事的计时，不记屏幕内容。代理的访问日志建议只保留状态码和时间；路径里的 label 是手机公钥指纹，不是密钥。
+- **带宽**：所有请求都不带截图（`picture:false`），回包只有屏幕的文字元素，通常几 KB 到几十 KB，单个回包封顶 1 MiB。一件事最多约 8 次调用，按每次 25 KB 估算约 200 KB；就算每分钟 10 件事，也只有约 0.3 Mbps，不到 50 Mbps 出口的 1%。保活是每 25 s 一个 `ping`，可以忽略。
 
 ## 路线图
 
