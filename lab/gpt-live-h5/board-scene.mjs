@@ -471,6 +471,31 @@ export const loose = value => value.replace(/[\s，。！？、；：,.!?;:"'“
 // The start of a quote that counts as "V has begun saying it". Four Chinese
 // characters are distinctive; four Latin letters ("ther") are not.
 export const quoteHead = quote => quote.slice(0, Math.min(quote.length, /^[\x00-\x7f]*$/u.test(quote) ? 10 : 4));
+// Where V said a quote in other words: a model reading a script it was handed says a phrase its own way now and
+// then ("又散开来的" for "再散开来的"), and the quote, copied from the script, is then nowhere in its words. The
+// start of the stretch of `all` (loose) of the quote's length that shares the most pairs of neighbouring characters
+// with it, if they are at least 60% of both (and three or more): searched from `from` on first, so pieces follow the
+// voice in order, then anywhere. -1 when nothing is that close. Only for a quote that is not there word for word.
+const pairsOf = chars => { const pairs = new Map(); for (let i = 0; i + 1 < chars.length; i++) { const pair = chars[i] + chars[i + 1]; pairs.set(pair, (pairs.get(pair) ?? 0) + 1); } return pairs; };
+export function reworded(quote, all, from = 0) {
+  const q = Array.from(quote), text = Array.from(all);
+  if (q.length < 4 || text.length < q.length) return -1;
+  const want = pairsOf(q), total = q.length - 1;
+  const best = (start, end) => {
+    let score = 0, where = -1;
+    for (let i = start; i + q.length <= end; i++) {
+      const have = pairsOf(text.slice(i, i + q.length));
+      let shared = 0;
+      for (const [pair, count] of want) shared += Math.min(count, have.get(pair) ?? 0);
+      if (shared >= 3 && shared / total >= 0.6 && shared > score) { score = shared; where = i; }
+    }
+    return where;
+  };
+  // (Positions in characters, as `all.indexOf` counts them for the loose text: one per code unit here is the same
+  // for Chinese and Latin; a character outside the BMP would shift it, and loose text has none in practice.)
+  const ahead = best(Math.max(0, from), text.length);
+  return ahead >= 0 ? ahead : best(0, text.length);
+}
 // The words in V's reply that an item hangs on: the director's quote when it
 // is really there, else the item's own wording where V used the same words
 // (its heading, a leading part of it, or its number with unit).
@@ -501,8 +526,24 @@ export function spokenProgress(scene, spoken, index) {
     const quote = block.q ? loose(block.q) : '';
     if (quote && all.includes(quote) && heard.indexOf(quoteHead(quote)) < 0) ahead.push(block.id);
   }
+  // (Where the last piece was found in V's words: a quote said in other words is looked for after it first.)
+  let cursor = 0;
   for (const block of scene.blocks) for (const item of focusTargets(block)) {
     const quote = anchorOf(item, all);
+    // (Only a piece with nothing of V's words to hang on — its quote is not there and neither are its name or number —
+    // is looked for in other words: every piece that hung on something before hangs on the same thing.)
+    const own = item.q ? loose(item.q) : '';
+    if (!quote && own) {
+      const found = reworded(own, all, cursor);
+      if (found >= 0) {
+        cursor = found;
+        // (As for a quote said word for word: it counts once V has begun it, the length of its head.)
+        if (heard.length < found + quoteHead(own).length) { ahead.push(`${block.id}/${item.id}`); continue; }
+        if (found > at) { at = found; focus = `${block.id}/${item.id}`; }
+        continue;
+      }
+    }
+    if (quote) cursor = Math.max(cursor, all.indexOf(quote));
     // No words of V's to tie the item to (or a miscopied quote): it is never held back.
     if (!quote) continue;
     // The quote counts once V has started saying it, not only when finished.
@@ -544,13 +585,15 @@ export function spokenProgress(scene, spoken, index) {
 }
 const quotesOf = scene => scene.blocks.flatMap(block => [block.q, ...focusTargets(block).map(item => item.q), ...(block.t === 'flow' || block.t === 'stage' ? block.edges.map(edge => edge[3]) : [])]).filter(Boolean);
 /** Whether `text` is (part of) the script this scene's pieces hang on. */
-export const speaksOf = (scene, text) => { const all = loose(String(text ?? '')); return quotesOf(scene).some(quote => all.includes(loose(quote))); };
+export const speaksOf = (scene, text) => { const all = loose(String(text ?? '')); return quotesOf(scene).some(quote => all.includes(loose(quote)) || reworded(loose(quote), all) >= 0); };
 /**
  * A script captioned as far as the voice has got (a model that reads it itself): the cues it has
  * not reached are not in the caption yet. They are put after it, so those pieces wait for the
  * voice like the rest instead of counting as tied to nothing V says.
  */
-export const withCuesToCome = (scene, text) => `${text ?? ''}\n${quotesOf(scene).join('。')}`;
+// (A cue V has already said, word for word or in other words, is not put after it again: said in other words, the
+// copy at the end would be found first and the piece would wait for the end of the caption.)
+export const withCuesToCome = (scene, text) => { const all = loose(String(text ?? '')); return `${text ?? ''}\n${quotesOf(scene).filter(quote => all.includes(loose(quote)) || reworded(loose(quote), all) < 0).join('。')}`; };
 /** A lesson before its first word: every piece that hangs on the script is still to come. */
 export const unspoken = scene => spokenProgress(scene, quotesOf(scene).join('。'), 0);
 export const edgeId = (block, from, to) => `${block.id}/${from}>${to}`;

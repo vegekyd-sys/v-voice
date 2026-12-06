@@ -3822,7 +3822,7 @@ for(const model of ['seedrealtime','seeduplex'])test(`${model} with scriptAsResu
  release();
  assert(await until(()=>results().length===1));
  const given=JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text);
- assert.equal(given.script,'海豚用回声找鱼。声音碰到鱼会弹回来。');assert.match(given.instruction,/原样讲完/u);
+ assert.equal(given.script,'海豚用回声找鱼。声音碰到鱼会弹回来。');assert.match(given.instruction,/逐字读完/u);
  await delay(30);
  assert.equal(results().length,1,'answered once');
  assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text)),'the service does not speak it');
