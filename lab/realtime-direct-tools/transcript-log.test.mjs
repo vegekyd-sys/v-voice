@@ -155,6 +155,17 @@ test('upstream cancels and their refusals are kept as event types only',async t=
   assert(!JSON.stringify(rows).includes('SECRET'));
 });
 
+// The end of the caller's turn as the provider closed it: with transcription started and completed and V's first audio,
+// a slow turn splits into speaking, recognising and answering (production 12/06: 33 s windows for 15-character turns).
+test('the provider closing the caller\'s turn is kept as a time point only',async t=>{
+  const f=await fixture(t);f.created();
+  f.log.audit({type:'provider.event',voiceSessionId:'v1',providerEventType:'input_audio_buffer.committed',item_id:'SECRET',transcript:'SECRET'});
+  await f.log.close();const rows=(await f.rows()).filter(r=>r.type==='provider.event');
+  assert.deepEqual(rows.map(r=>r.providerEventType),['input_audio_buffer.committed']);
+  assert.equal(typeof rows[0].at,'number');
+  assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
 test('where a background result went is recorded without its content',async t=>{
   const f=await fixture(t);f.created();
   for(const type of ['backend.read-retry','backend.result-held','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken'])
