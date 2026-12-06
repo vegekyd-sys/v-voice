@@ -3835,6 +3835,20 @@ for(const [model,trials] of [['seedrealtime',[]],['seedrealtime',['seedrealtime-
   assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='script-read'));
  }
 });
+// Without scriptAsResult a lesson's script reaches a model as it did before: Gemini 4 Live announces it as a notice,
+// not as a script to read word for word (that is scriptAsResult's, and not A/B'd for Gemini's lessons).
+test('Gemini 4 Live: a lesson script is announced as before scriptAsResult',async t=>{
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼。声音碰到鱼会弹回来。'})};
+ // (Gemini is ready once its setup is answered.)
+ const beforeAttach=({peers})=>{peers.push=function(ws){Array.prototype.push.call(this,ws);const send=ws.send.bind(ws);ws.send=raw=>{send(raw);if(JSON.parse(raw).setup)setImmediate(()=>ws.emit('message',Buffer.from(JSON.stringify({setupComplete:{}})),false));};return this.length;};};
+ const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},lesson,beforeAttach});
+ t.after(()=>f.service.dispose());
+ f.event({toolCall:{functionCalls:[{id:'lesson-call',name:'explain_on_board',args:{topic:'海豚怎么找鱼'}}]}});
+ const notice=()=>f.upstream.sent.find(e=>typeof e.realtimeInput?.text==='string'&&/海豚用回声找鱼/u.test(e.realtimeInput.text));
+ assert(await until(notice),'the script reaches Gemini');
+ assert.match(notice().realtimeInput.text,/简短播报这条消息/u);
+ assert.doesNotMatch(notice().realtimeInput.text,/逐字读/u);
+});
 test('scriptAsResult: a script that is not written answers the held call with "explain it yourself"',async t=>{
  const lesson={available:true,prepare:async()=>null};
  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true}}))});

@@ -1162,7 +1162,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 script=lesson.accept({owner:s.id,text:reply?.result,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,startedAt});}
               catch(error){audit({type:'lesson.backend-failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});lesson.accept({owner:s.id,text:'',topic:call.args.topic,startedAt});}
               if(s.lessonPending===call.callId)s.lessonPending=null;
-              if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true,script:Boolean(script)});}
+              if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true,...(held&&script?{script:true}:{})});}
               else if(held)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
               result={lessonDelivered:Boolean(script),writer:'backend'};
             }else{
@@ -1184,7 +1184,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
             finally{if(s.lessonPending===call.callId)s.lessonPending=null;}
             if(current(s)&&s.epoch===epoch){
-              if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say},{spokenText:script.say,displayedFullResult:true,script:true});
+              // (`script` only for a held call: it is what the model is handed to read. Unheld, each model announces a script as
+              // it did before scriptAsResult; Gemini reads a `script` notice word for word, which is not A/B'd for lessons.)
+              if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say},{spokenText:script.say,displayedFullResult:true,...(held?{script:true}:{})});
               else if(held){
                 // The call is still open: its result tells the model to answer the question itself.
                 s.lessonFailedFor=s.lessonFor;audit({type:'lesson.unavailable',voiceSessionId:s.id,callId:call.callId});
