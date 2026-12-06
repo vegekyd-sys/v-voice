@@ -1044,8 +1044,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
       // (A promised explanation on a model that takes no typed turn: the lesson is started for it on the caller's question,
-      // as if it had called the tool, so the script and a new board come. 12/05 10:14: "好，我讲讲" and nothing.)
-      resume:(text,{kind='media'}={})=>kind==='lesson'&&!traitsOf(s).typedTurns&&lessonTools(s).length&&s.latestUserTurn?.text?void onToolCall({callId:'lesson-'+randomUUID(),name:'explain_on_board',args:{topic:String(s.latestUserTurn.text).slice(0,400)}})
+      // as if it had called the tool, so the script and a new board come. 12/05 10:14: "好，我讲讲" and nothing.
+      // `hostStarted`: the model made no such call, so none is answered; SeedDuplex's adapter knows only its own calls.)
+      resume:(text,{kind='media'}={})=>kind==='lesson'&&!traitsOf(s).typedTurns&&lessonTools(s).length&&s.latestUserTurn?.text?void onToolCall({callId:'lesson-'+randomUUID(),name:'explain_on_board',args:{topic:String(s.latestUserTurn.text).slice(0,400)},hostStarted:true})
         :!traitsOf(s).typedTurns?(kind==='lesson'?undefined:s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true})):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
     });
     s.lookup=createLookupRecovery({...lookupRecovery,
@@ -1181,17 +1182,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // says the script word for word (the same hand-over a backend result uses).
         if(call.name==='explain_on_board'){
           if(!lesson?.available)throw Error('讲解画面尚未就绪');
+          // (A lesson the service started itself has no model call to answer: it is only taken over as V's background line.)
+          const begin=()=>call.hostStarted?ownerBridge.adoptBackgroundTool(call.callId,call.args.topic):ownerBridge.beginBackgroundTool(call.callId,call.args.topic);
           // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
           // topic alone (call 6462905b: a second, different story with invented lore, after 11 s of silence).
           const rest=CONTINUE_ASK.test(s.latestUserTurn?.text??'')?ownerBridge.takeCutLine?.():null;
-          if(rest){ownerBridge.beginBackgroundTool(call.callId,call.args.topic);lessonHandled=true;ownerBridge.completeBackgroundTool(call.callId,{result:rest},{spokenText:rest,displayedFullResult:true});audit({type:'lesson.resumed',voiceSessionId:s.id,callId:call.callId,chars:Array.from(rest).length});result={lessonDelivered:true,resumed:true};}
+          if(rest){begin();lessonHandled=true;ownerBridge.completeBackgroundTool(call.callId,{result:rest},{spokenText:rest,displayedFullResult:true});audit({type:'lesson.resumed',voiceSessionId:s.id,callId:call.callId,chars:Array.from(rest).length});result={lessonDelivered:true,resumed:true};}
           else{
           // The voice model sometimes asks twice for one request (call c2c47e58:
           // the second lesson replaced the first while V was reading it).
           if(s.lessonFor&&s.lessonFor===(s.latestUserTurn??s)){audit({type:'lesson.duplicate',voiceSessionId:s.id,callId:call.callId});result=s.lessonFailedFor===s.lessonFor?{lessonUnavailable:true,instruction:'讲稿这次没有准备好。请你现在自己直接把这个问题讲清楚，不要再调用本工具，也不要提讲稿或画面。'}:{alreadyExplaining:true,instruction:'这段讲解已经在准备或正在讲。不要再调用，也不要自己再讲一遍。'};}
           else{
             s.lessonFor=s.latestUserTurn??s;
-            ownerBridge.beginBackgroundTool(call.callId,call.args.topic);lessonHandled=true;
+            begin();lessonHandled=true;
             // The pictures V has just promised ("配上图"，"画面版") are this lesson's: without this the
             // unfulfilled-promise check told the model to start a creation as the script began.
             s.mediaRecovery?.started();
@@ -1302,8 +1305,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           target.completeBackgroundTool(call.callId,payload,options);
         }
       }else if(lessonHandled){/* already answered through the background hand-over */}
-      else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
-      catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
+      else if(ownerBridge===s.bridge&&!call.hostStarted)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
+      catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge&&!call.hostStarted)ownerBridge.submitToolResult(call.callId,result);}
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
       // A picture or video that did not come back made: until the caller's next turn, V's saying it is made is weighed
       // like a running task's result (guardReply). Production 12/05 09:22: exit 1, and V said "画好了，这就是……".
@@ -1373,8 +1376,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const deliver=()=>{
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
-        // (What V has just told as a result: what a reply that only repeats it is weighed against.)
-        if(role==='assistant'&&final&&source==='V-backend-summary'&&text.trim())s.announced={text:text.slice(0,600),at:Date.now(),turns:s.callerTurns??0};
+        // (What V has just told as a result: what a reply that only repeats it is weighed against. SeedDuplex's adapter
+        // shows a result as 'V-backend' when it says it, or as 'V-backend-summary' once a captioned line plays.)
+        if(role==='assistant'&&final&&(source==='V-backend'||source==='V-backend-summary')&&text.trim())s.announced={text:text.slice(0,600),at:Date.now(),turns:s.callerTurns??0};
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
         if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
         // Speech from the caller while the call is being hung up is a change of mind, unless the voice path
