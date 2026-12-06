@@ -9,7 +9,7 @@ import {createDirectVoiceService,directInstructions} from './session.mjs';
 import {traitsWith,traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
-import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES,SEED_REALTIME_UPSTREAM} from '../seeduplex-realtime-provider.mjs';
+import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES,SEED_REALTIME_UPSTREAM,SCRIPT_READ_WAIT_MS} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
 import {VOICE_CAPABILITY_POLICY} from '../gpt-live-h5/capability-policy.mjs';
 
@@ -3834,6 +3834,28 @@ for(const [model,trials] of [['seedrealtime',[]],['seedrealtime',['seedrealtime-
   assert(await until(()=>f.client.sent.some(e=>e.type==='audio'&&e.source==='injected-speech')),'the reading is V\'s lesson to the floor judge');
   assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='script-read'));
  }
+});
+// A held lesson whose turn was replaced before its script came back (V's echo or a "嗯" taken as a new turn): the
+// script's result has no turn to answer it. With no audio of any answer within SCRIPT_READ_WAIT_MS, V reads it as the
+// service does without scriptAsResult; when the model's reading begins, the service stays out of it.
+for(const read of [false,true])test(`seeduplex with scriptAsResult: ${read?'the model reads the script, the service does not':'a script no turn answers is read by the service'}`,async t=>{
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼。声音碰到鱼会弹回来。'})};
+ const f=await fixture(undefined,'seeduplex',{apiKeys:{seeduplex:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seeduplex:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ const answered=()=>f.upstream.sent.some(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ assert(await until(answered));
+ const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text));
+ if(read){
+  f.event({type:'response.created',response:{id:'read'}});
+  f.event({type:'response.output_audio.delta',response_id:'read',delta:Buffer.from(new Float32Array(480).buffer).toString('base64')});
+ }
+ await delay(SCRIPT_READ_WAIT_MS+300);
+ if(read){assert.equal(spoken().length,0,'the model is reading: the service says nothing');return;}
+ assert.equal(spoken().length,1,'unanswered: the service reads the script');
+ assert.equal(spoken()[0].text,'海豚用回声找鱼。声音碰到鱼会弹回来。');
+ assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='script-unread'));
 });
 test('scriptAsResult: a script that is not written answers the held call with "explain it yourself"',async t=>{
  const lesson={available:true,prepare:async()=>null};

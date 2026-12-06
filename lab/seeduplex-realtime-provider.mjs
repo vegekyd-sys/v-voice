@@ -23,6 +23,7 @@ export const SEEDUPLEX_VOICE = "xiaohe";
 // drawn sentence by sentence from the script, and its mark follows the words, so it is read word for word (as Gemini is
 // told to read a script, gemini-live-provider.mjs flushNotice), only the voice its own.
 export const READ_SCRIPT = '这是写好的讲稿，屏幕上的画面是按它一句一句准备的。现在从第一句开始逐字读完：每个字和顺序都照稿，不跳句、不换说法、不加开场白和结束语，不要先说“好”。“一次说一两句”不适用于讲稿，中途不要停下来等对方。语气自然、有轻重和停顿，但字句不改。读完不要再调用讲解工具。';
+export const SCRIPT_READ_WAIT_MS = 3000;
 export const DOUBAO_PERSONAL_GREETING = "天懿，你好，我是 V，在呢。";
 export const SEEDUPLEX_VOICE_CHOICES = Object.freeze([
   ["xiaohe", "小何 · 甜美活泼"],
@@ -799,6 +800,7 @@ export class SeeduplexRealtimeVoiceBridge {
     if (this.heldTools?.delete(callId)) {
       const script = options.script === true && typeof options.spokenText === 'string' && options.spokenText ? options.spokenText : null;
       this.submitToolResult(callId, script ? {script, instruction: READ_SCRIPT} : result?.cancelled ? {cancelled: true, instruction: '这件事不用讲了，不要提它。'} : result);
+      if (script) this.#awaitScriptReading(script);
       return;
     }
     if (result?.cancelled) return;
@@ -815,6 +817,25 @@ export class SeeduplexRealtimeVoiceBridge {
     if (options.speak) return void options.speak(spoken);
     if (!options.displayedFullResult) this.request.onTranscript?.("assistant", spoken, true, "V-backend");
     this.speakProgress(spoken, { caption: options.displayedFullResult === true });
+  }
+
+  // A script handed to the model is read by the turn that called for it. If that turn was replaced before the script
+  // came back (V's own echo or a "嗯" taken as a new turn), the result has no turn to answer it, and SeedDuplex does
+  // not answer a lone item: the lesson was lost in silence (call 971f7033, 11 s until the caller spoke again). The
+  // model's reading normally begins within 2 s of the script (66 lessons on 12/06: at most 1.9 s); with no audio of
+  // any answer by SCRIPT_READ_WAIT_MS, V reads it as the service does without scriptAsResult.
+  #awaitScriptReading(script) {
+    clearTimeout(this.scriptReading?.timer);
+    const reading = { script, timer: null };
+    reading.timer = setTimeout(() => {
+      if (this.scriptReading !== reading) return;
+      this.scriptReading = null;
+      if (this.terminal) return;
+      this.#diagnostic({ stage: "script-unread", waitedMs: SCRIPT_READ_WAIT_MS });
+      this.speakProgress(script, { caption: true });
+    }, SCRIPT_READ_WAIT_MS);
+    reading.timer.unref?.();
+    this.scriptReading = reading;
   }
 
   speakProgress(text, { caption = false, source = "V-backend-summary" } = {}) {
@@ -1029,6 +1050,8 @@ export class SeeduplexRealtimeVoiceBridge {
 
   close() {
     this.nativeAsideCandidates.clear();
+    clearTimeout(this.scriptReading?.timer);
+    this.scriptReading = null;
     if (this.terminal) return;
     this.terminal = true;
     this.ready = false;
@@ -1414,7 +1437,7 @@ export class SeeduplexRealtimeVoiceBridge {
         // most recent TTS start, not a new answer's earlier text event.
         const deliveredId=responseId??(this.request.nativeDuplex?this.nativeTtsResponseId:this.audioResponseId);
         if(this.request.nativeDuplex&&(!deliveredId||this.retiredResponses.has(deliveredId)))return;
-        if(audio.length){this.deliveredAudioResponseId=deliveredId;this.producedAudio=true;}
+        if(audio.length){this.deliveredAudioResponseId=deliveredId;this.producedAudio=true;if(this.scriptReading){clearTimeout(this.scriptReading.timer);this.scriptReading=null;}}
         this.request.onAudio(audio, { ...(this.injectedSpeech ? {source:"injected-speech"} : {}), responseId: deliveredId });
         this.request.onMark?.(`seeduplex-audio-${randomUUID()}`);
       } catch {
