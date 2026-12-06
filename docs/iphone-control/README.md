@@ -37,15 +37,14 @@ V 仍然自己充当 Poki 的 relay，手机直接连到 V，不经过 Mac。发
 **语音模型：一个工具 `iphone_task`**（`lib/iphone/tools.mjs`），参数只有 `task`：用一句完整的话说清要在手机上做什么。只在本人已识别的个人通话（`ownerMedia`）里，而且连接器文件里有本人的手机时才声明；访客、actor-scoped 和公开通话都没有。
 
 - **四个模型都能用。** SeedDuplex、SeedRealtime、Gemini 4 Live 共用 `session.mjs` 的同一张工具表和同一段手机路由说明（`IPHONE_ROUTING`）。SeedRealtime 的参数要在约 1 s 内发完，所以它的 task 限 80 字（`shortToolCalls`）。GPT Live 1.1 靠委派：`TOOL_BRIEFS` 里有一行「手机」，它的路由器在有手机的通话里能选 `iphone_task`。
-- **交出去就回话。** 这次调用走后台任务那条路：工具马上回 `working`，V 只说一句已经交给手机；Poki 做完后，结果按后台结果的方式念出来，同样会显示在屏幕上。做的过程中，通话页的任务提示会显示「手机：交给手机上的 Poki」「手机：Poki 在手机上做第 N 步」「手机：等你在手机上确认」。
+- **交出去就回话。** 这次调用走后台任务那条路：工具马上回 `working`，V 只说一句已经交给手机；Poki 做完后，结果按后台结果的方式念出来，同样会显示在屏幕上。做的过程中，通话页的任务提示会显示「手机：交给手机上的 Poki」「手机：Poki 在手机上做第 N 步」「手机：有一步在等你在手机上确认…」。
 - **对比方法。** `scripts/candidate/routing-eval.mjs` 用 `ROUTING_MODEL` 切换模型，`ROUTING_IPHONE=1` 接一台只记录的替身手机；`scripts/candidate/router-eval.mjs` 用 `ROUTER_IPHONE=1`。手机用例都是编造的：`routing-cases-iphone.json`、`router-cases-iphone.json`。
 
 **Worker**（`lib/iphone/worker.mjs`）的做法：
 
 1. 经 relay 调用 Poki 的 `ask_poki {task}`。Poki 用自己的智能体在手机上做：用本人配的模型、存过的技能、操作确认，必要时用手机上的小模型做判断。
 2. 超过 relay 的等待时间时，Poki 会先回 `working:`，Worker 就在同一个 MCP 会话里用 `{check: true}` 继续等结果，一件事最多跟 5 分钟。
-3. **真实进度。** 交接期间，Worker 每 5 秒读一次 Poki 的 `status`（只读，不占 Poki 一次一个调用的闸门）。`running:` 换了就算新的一步，只更新任务提示上的步数，不转述这一步做了什么（动作标签里可能有正在输入的文字）。出现 `approval waiting on the phone:` 时，马上在通话里说一句「手机上有一步要你确认，看一下手机。」，并记 `iphone.approval-told`。Poki 默认等确认 115 秒，等不到就回 not done。12-06 真机测试中，微信那件事 144 秒后 not done，当时没人告诉本人去看手机。
-   这句提醒目前由宿主直接说出（和后台任务进度同一条路）。等共用的进度旁白改成「把真实进度交给模型、由模型用自己的话说」以后，Worker 已经通过 `onProgress({kind:'approval', summary})` 把事件交出来，可以直接接上。
+3. **真实进度。** 交接期间，Worker 每 5 秒读一次 Poki 的 `status`（只读，不占 Poki 一次一个调用的闸门）。`running:` 换了就是新的一步，出现 `approval waiting on the phone:` 就是「有一步在等你在手机上确认」。两者都作为这次调用的阶段交给通话的 `toolStage`：页面任务提示显示；写话模型拿到的是事实（连同等了多久、上次说过什么），由它决定说不说、用自己的一句话说，不念固定话术。阶段里不带这一步做了什么或确认的内容（可能含正在输入的文字）。Poki 默认等确认 115 秒，等不到就回 not done；12-06 真机测试中，微信那件事 144 秒后 not done，当时没人提醒本人去看手机。
 4. 只按结构读 Poki 的回答：`result: done|not done: 摘要`、紧跟其后的答案行、`Poki said:`、`error:`。读出来的内容原样交还给 V。
 
 **结果状态：** `done` 是做完了，把结果告诉用户；`not_done` 和 `failed` 如实转述原因；`busy` 表示 Poki 正在做别的事；`offline` 表示 Poki 没有连到 V；`unavailable` 表示 Poki 没有开 ask_poki 或没有设置模型，会告诉用户去哪里打开；`unknown` 表示连接中途断了，这件事可能已经做了，不重试；`still_working` 表示 5 分钟还没做完。
@@ -147,8 +146,8 @@ Poki 的 relay 必须放在一个独立域名的根路径上，所以要新开�
 
 **已验证（合成测试）：**
 
-- `tests/iphone-control.test.mjs`：假 Poki 手机（本地 Ed25519 密钥、编造的回答）经真实 WebSocket 拨入。覆盖握手、拒绝错误的密钥或 connector、重放、连接器文件热加载；交接任务、用 check 跟进到出结果、按结构读回答；跟读 status 计步、发现确认马上提醒一次；Poki 没开 ask_poki、Poki 正忙、手机离线、中途断线；以及计时不含任务和回答；
-- `lab/realtime-direct-tools/session.test.mjs`：只有本人通话会声明 `iphone_task`；工具马上回 working，Poki 等确认时通话里提醒一次，结果回来后再交给 V；审计日志里没有任务、确认内容和回答。
+- `tests/iphone-control.test.mjs`：假 Poki 手机（本地 Ed25519 密钥、编造的回答）经真实 WebSocket 拨入。覆盖握手、拒绝错误的密钥或 connector、重放、连接器文件热加载；交接任务、用 check 跟进到出结果、按结构读回答；跟读 status：每一步和等确认各是一个阶段，阶段和记录里都没有内容；Poki 没开 ask_poki、Poki 正忙、手机离线、中途断线；以及计时不含任务和回答；
+- `lab/realtime-direct-tools/session.test.mjs`：只有本人通话会声明 `iphone_task`；工具马上回 working，Poki 的阶段（含等确认）经 `toolStage` 作为事实交给写话模型，不原样念出；结果回来后再交给 V；审计日志里没有任务、阶段和回答。
 
 **未验证：**
 
