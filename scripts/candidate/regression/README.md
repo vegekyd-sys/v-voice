@@ -4,9 +4,16 @@
 
 ## 一条命令
 
+> **现在不能跑**：合成模式（`--synthetic` 候选 + `scripts/candidate/synthetic-guard.mjs`）合入 main 之前，任何候选都不打合成电话（cos，2026-12-06）。V 上的 pause 文件保持。
+
 ```bash
-scripts/candidate/regression/run.sh --candidate rebuild-20261204 --port 29742 --model seedrealtime --set core --echo 0,0.05,0.1
+# 开发：只跑 SeedRealtime（默认模型）
+scripts/candidate/regression/run.sh --candidate <候选> --port <端口> --set core --echo 0,0.05,0.1
+# 发布前最终验收：四个模型（seedrealtime、gemini-4-live、seeduplex、gpt-live-11）各在候选和线上基线候选上跑一遍，每个模型一张 A/B 表
+scripts/candidate/regression/run.sh --final-gate --candidate <候选> --port <端口> --baseline <跑线上提交的候选> --baseline-port <端口>
 ```
+
+- 测试顺序（Tianyi，12-06）：架构统一后先把 SeedRealtime 测好，四个模型只在最终验收里测。开发时 `--model` 不是 `seedrealtime` 会被拒（`--rescore` 只重算分，不受限）。`--final-gate` 的"线上"是跑线上提交的另一个候选，从不拨生产；`--models` 可以改模型列表。
 
 - 只拨 V 上的 Candidate，从不拨生产。每通之前用 `live-calls.mjs` 看 Candidate 的审计日志，有人在通话就等，10 分钟还没结束就停。
 - 每通都是付费模型调用（SeedRealtime、SeedDuplex 等）。`core` 是 6 个场景，3 个回声强度共 18 通，约 80 分钟。
@@ -25,6 +32,7 @@ scripts/candidate/regression/run.sh --candidate rebuild-20261204 --port 29742 --
 
 - 台词标签只有 `lesson/question/tail/recall/continue/backchannel/fragment/ack/bystander` 的场景照常拨。
 - 其他标签（`task`、`again`、`image`、`image-fail`，以及别的分支自己加的标签，如 `stop`）一律当作会交给后台：没有 `--test-session <sessionKey>` 就跳过（日志 `skipped <通话>: …`）；给了，也要这个候选最近一通的 sessionKey 和它一致才拨（只比 sha256，不打印会话）。
+- 让后台写东西的场景（行程规划、记日程、写文档、给别人发消息）在后台能强制拦住写入之前一律跳过，给了 `--test-session` 也跳过：按名字（`gate.mjs` 的 `WRITE_SCENARIOS`，目前 `handoff-plan`、`handoff-hangup`），或在 `scenarios.json` 的场景上写 `"writes": true`。
 - 本套里会被拦的：`task-followup`、`images`。真机或测试会话准备好之前，`core` 实际只跑另外四个场景。
 - 闸只管场景标签。别的场景里 V 自己调 Gateway 工具（`web_search`、`memory_search`、偶尔 `exec`）同样在映射的会话里执行，它拦不住。
 

@@ -12,6 +12,11 @@ import {readFile, readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 
+// Scenarios that ask the backend to write (a trip plan, calendar entries, a document, a message to someone): skipped
+// even into a test session until the backend can be made to refuse writes (Tianyi/cos, 12-06). Labels cannot tell these
+// apart (a trip plan was labelled `task`), so by name, or `"writes": true` on the scenario in scenarios.json.
+export const WRITE_SCENARIOS = new Set(['handoff-plan', 'handoff-hangup']);
+
 export const SAFE_LABELS = new Set(['lesson', 'question', 'tail', 'recall', 'continue', 'backchannel', 'fragment', 'ack', 'bystander']);
 
 /** Labels of an itinerary that may start backend work (empty: safe without a test session). */
@@ -32,6 +37,8 @@ export async function latestSessionKey(dir) {
 }
 
 export async function gate(itinerary, dir, testSessionHash) {
+  if (itinerary.writes === true || WRITE_SCENARIOS.has(itinerary.scenario))
+    return {dial: false, why: 'asks the backend to write (plans, calendar, documents, messages): skipped until the backend can refuse writes'};
   const labels = backendLabels(itinerary);
   if (!labels.length) return {dial: true, why: 'no backend work'};
   if (!/^[0-9a-f]{64}$/u.test(testSessionHash ?? '')) return {dial: false, why: `may hand work to V's backend (${labels.join(', ')}); no --test-session`};

@@ -51,7 +51,7 @@ for (const [name, scenario] of Object.entries(spec.scenarios)) {
     if (step.voice && !spec.labels[step.label]) throw Error(`${name}: unknown label ${step.label}`);
     if (step.scene && !spec.scenes[step.scene]) throw Error(`${name}: unknown scene ${step.scene}`);
   }
-  writeFileSync(join(out, 'itineraries', name + '.json'), JSON.stringify({scenario: name, durationMs: scenario.durationMs, actions: scenario.actions}));
+  writeFileSync(join(out, 'itineraries', name + '.json'), JSON.stringify({scenario: name, durationMs: scenario.durationMs, ...(scenario.writes ? {writes: true} : {}), actions: scenario.actions}));
 }
 rmSync(join(out, 'tmp'), {recursive: true, force: true});
 const material = {scenariosSha256: createHash('sha256').update(source).digest('hex').slice(0, 12), lines: Object.keys(spec.lines).length, scenarios: Object.keys(spec.scenarios)};

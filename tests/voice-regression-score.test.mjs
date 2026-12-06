@@ -115,3 +115,16 @@ test('a scenario that may hand work to V runs only into the named test session',
   writeFileSync(`${dir}/2026-12-07.jsonl`, JSON.stringify({type: 'call.created', sessionKey: 'test:session'}) + '\n');
   assert.equal((await gate(task, dir, hash('test:session'))).dial, true);
 });
+
+test('a scenario that asks the backend to write is skipped even into a test session', async () => {
+  const {gate} = await import('../scripts/candidate/regression/gate.mjs');
+  const {mkdtempSync, writeFileSync} = await import('node:fs');
+  const {createHash} = await import('node:crypto');
+  const {tmpdir} = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/gate-`);
+  writeFileSync(`${dir}/2026-12-07.jsonl`, JSON.stringify({type: 'call.created', sessionKey: 'test:session'}) + '\n');
+  const hash = createHash('sha256').update('test:session').digest('hex');
+  assert.equal((await gate({scenario: 'handoff-plan', actions: [{voice: 'x', label: 'task'}]}, dir, hash)).dial, false);
+  assert.equal((await gate({scenario: 'made-up', writes: true, actions: [{voice: 'x', label: 'question'}]}, dir, hash)).dial, false);
+  assert.equal((await gate({scenario: 'task-followup', actions: [{voice: 'x', label: 'task'}]}, dir, hash)).dial, true);
+});
