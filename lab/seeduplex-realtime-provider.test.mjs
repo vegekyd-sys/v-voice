@@ -19,6 +19,8 @@ import {
   resolveSeeduplexApiKey,
   resolveSeeduplexVoice,
   stripEnglishLeadIn,
+  SEED_REALTIME_PROFILE,
+  SEED_REALTIME_UPSTREAM,
 } from "./seeduplex-realtime-provider.mjs";
 
 class FakeSocket extends EventEmitter {
@@ -1111,4 +1113,123 @@ test('typing while V speaks stops V, and a reconnect forgets a typed turn that w
  f.socket.message({type:'session.created'});assert.equal(f.bridge.typedTurns,0);
  f.socket.message({type:'conversation.item.input_audio_transcription.completed',text:'真的说出来的话'});
  assert.deepEqual(f.texts.filter(t=>t[0]==='user').map(t=>t[1]),['真的说出来的话']);
+});
+
+// SeedRealtime is SeedDuplex's dialogue with pictures (raw API 12/06): the same adapter with its profile.
+async function seedRealtimeBridge(request = {}) {
+  const sockets = [], urls = [], headers = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({providerConfig: {model: "1.3.0.0", apiKey: "k"}, instructions: "你是 V。", onError: error => assert.fail(error.message), onClose() {}, ...request},
+    {profile: {...SEED_REALTIME_PROFILE, speaker: "zh_female_vv_jupiter_bigtts"}, reconnectDelayMs: 0,
+      createWebSocket: async (url, options) => { const socket = new FakeSocket(); sockets.push(socket); urls.push(url); headers.push(options.headers); return socket; }});
+  const connecting = bridge.connect();
+  await new Promise(resolve => setImmediate(resolve));
+  sockets[0].open();
+  sockets[0].message({type: "session.created", session: {id: "dialog-1"}});
+  await connecting;
+  return {bridge, sockets, urls, headers};
+}
+
+test("SeedRealtime goes through SeedDuplex's adapter: its address, model, voice and the camera's video", async () => {
+  const {sockets, urls, headers} = await seedRealtimeBridge();
+  assert.deepEqual(urls, [SEED_REALTIME_UPSTREAM]);
+  assert.equal(headers[0]["X-Api-Key"], "k");
+  assert.equal(headers[0]["X-Api-Resource-Id"], undefined);
+  const create = sockets[0].sent.find(event => event.type === "session.create");
+  assert.equal(create.session.model, "1.3.0.0");
+  assert.equal(create.session.audio.output.voice, "zh_female_vv_jupiter_bigtts");
+  // The output asked for as SeedDuplex asks: the same float32 frames come back.
+  assert.equal(create.session.audio.output.format.type, "pcm");
+  assert.deepEqual(create.extension, {video: {frame_format: "JPEG", frame_rate: 2}, extra: {enable_proactive_speak: false}});
+  // SeedDuplex itself is unchanged: no video, its own model.
+  const duplex = buildSeeduplexSession({voice: "xiaohe"}, {instructions: "x"});
+  assert.equal(duplex.extension, undefined);
+  assert.equal(duplex.session.model, SEEDUPLEX_MODEL);
+  assert.throws(() => buildSeeduplexSession({model: "1.3.0.0"}, {}), /Unsupported Seeduplex model/);
+});
+
+test("SeedRealtime on SeedDuplex's adapter: live frames at most two a second, a photo chosen while V answers waits for the caller", async () => {
+  const {bridge, sockets} = await seedRealtimeBridge();
+  const images = () => sockets[0].sent.filter(event => event.type === "input_image_buffer.append");
+  assert.equal(bridge.sendImage(Buffer.from("frame-1")), true);
+  assert.equal(bridge.sendImage(Buffer.from("frame-2")), false);
+  assert.deepEqual(images().map(event => Buffer.from(event.image, "base64").toString()), ["frame-1"]);
+  // V is answering: the photo is the next question's.
+  sockets[0].message({type: "response.output_audio.started", response_id: "r1", tts_type: "default"});
+  assert.equal(bridge.sendImage(Buffer.from("photo"), {still: true}), true);
+  assert.equal(images().length, 1);
+  sockets[0].message({type: "conversation.item.input_audio_transcription.started", item_id: "u1"});
+  assert.equal(Buffer.from(images().at(-1).image, "base64").toString(), "photo");
+  // A frame held back while the caller's audio was late is shown when they start to speak.
+  bridge.holdFrame(Buffer.from("held"));
+  sockets[0].message({type: "conversation.item.input_audio_transcription.completed", item_id: "u1", transcript: "这是什么"});
+  sockets[0].message({type: "conversation.item.input_audio_transcription.started", item_id: "u2"});
+  assert.equal(Buffer.from(images().at(-1).image, "base64").toString(), "held");
+  // SeedDuplex itself takes no pictures.
+  const plain = new SeeduplexRealtimeVoiceBridge({providerConfig: {voice: "xiaohe"}}, {});
+  assert.equal(plain.sendImage(Buffer.from("x")), false);
+});
+
+test("SeedRealtime on SeedDuplex's adapter: 主动说话 on opens a new dialog with what was said; off goes back to the same", async () => {
+  const transcripts = [];
+  const {bridge, sockets} = await seedRealtimeBridge({onTranscript: (...args) => transcripts.push(args)});
+  sockets[0].message({type: "conversation.item.input_audio_transcription.started", item_id: "u1"});
+  sockets[0].message({type: "conversation.item.input_audio_transcription.completed", item_id: "u1", transcript: "看看我的桌子"});
+  assert.equal(transcripts.length, 1);
+  const switching = bridge.setProactive(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  sockets[1].open();
+  const create = sockets[1].sent.find(event => event.type === "session.create");
+  assert.equal(create.session.id, undefined);
+  assert.equal(create.extension.extra.enable_proactive_speak, true);
+  assert.match(create.session.instructions, /用户：看看我的桌子/);
+  sockets[1].message({type: "session.created", session: {id: "dialog-2"}});
+  assert.equal(await switching, true);
+  const off = bridge.setProactive(false);
+  await new Promise(resolve => setImmediate(resolve));
+  sockets[2].open();
+  const again = sockets[2].sent.find(event => event.type === "session.create");
+  assert.equal(again.session.id, "dialog-2");
+  assert.equal(again.extension.extra.enable_proactive_speak, false);
+  sockets[2].message({type: "session.created", session: {id: "dialog-2"}});
+  assert.equal(await off, false);
+});
+
+test("SeedRealtime on SeedDuplex's adapter with 主动说话 on: a steady two frames a second, a photo kept until its question is in, and the model's own turns told from the caller's", async t => {
+  const transcripts = [], captions = [];
+  const {bridge, sockets} = await seedRealtimeBridge({onTranscript: (...args) => transcripts.push(args), onInputCaption: text => captions.push(text)});
+  const realNow = Date.now; let now = realNow(); Date.now = () => now; t.after(() => { Date.now = realNow; });
+  const switching = bridge.setProactive(true);
+  await new Promise(resolve => setImmediate(resolve));
+  sockets[1].open(); sockets[1].message({type: "session.created", session: {id: "dialog-2"}});
+  assert.equal(await switching, true);
+  const socket = sockets[1];
+  const images = () => socket.sent.filter(event => event.type === "input_image_buffer.append").map(event => Buffer.from(event.image, "base64").toString());
+  // One 20 ms frame of the caller's line (24 kHz PCM16), quiet or loud, with the clock moved on.
+  const frame = (ms, loud = false) => { now += ms; const pcm = Buffer.alloc(960); if (loud) for (let i = 0; i < 480; i++) pcm.writeInt16LE(i % 2 ? 8000 : -8000, i * 2); bridge.sendAudio(pcm); };
+  // The phone's one frame a second is shown again in between.
+  assert.equal(bridge.sendImage(Buffer.from("live-1")), true);
+  frame(250); assert.deepEqual(images(), ["live-1"]);
+  frame(260); assert.deepEqual(images(), ["live-1", "live-1"]);
+  frame(510); assert.deepEqual(images(), ["live-1", "live-1", "live-1"]);
+  // A camera that stopped is not shown on.
+  frame(7_000); frame(510); assert.equal(images().length, 3);
+  // A chosen photo goes again, for ten seconds.
+  assert.equal(bridge.sendImage(Buffer.from("photo"), {still: true}), true);
+  frame(510); frame(510); assert.deepEqual(images().slice(-3), ["photo", "photo", "photo"]);
+  frame(10_000); const sent = images().length; frame(510); assert.equal(images().length, sent);
+  // A turn on a silent line is the model's own: no draft, kept apart from the caller's words.
+  socket.message({type: "conversation.item.input_audio_transcription.started", item_id: "own-1"});
+  socket.message({type: "conversation.item.input_audio_transcription.delta", item_id: "own-1", delta: "你"});
+  socket.message({type: "conversation.item.input_audio_transcription.completed", item_id: "own-1", transcript: "你"});
+  assert.deepEqual(captions.filter(Boolean), []);
+  assert.deepEqual(transcripts.at(-1).slice(0, 2), ["user", "你"]);
+  assert.equal(transcripts.at(-1)[4].own, true);
+  // The caller's own voice makes it theirs.
+  for (let i = 0; i < 8; i++) frame(20, true);
+  socket.message({type: "conversation.item.input_audio_transcription.started", item_id: "u-2"});
+  socket.message({type: "conversation.item.input_audio_transcription.delta", item_id: "u-2", delta: "这是几"});
+  socket.message({type: "conversation.item.input_audio_transcription.completed", item_id: "u-2", transcript: "这是几"});
+  assert.deepEqual(captions.filter(Boolean), ["这是几"]);
+  assert.equal(transcripts.at(-1)[4].own, undefined);
 });

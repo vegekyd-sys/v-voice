@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-seedrealtime-duplex.20261206.1',date:'2026-12-06',
+    title:'SeedRealtime 改用 SeedDuplex 的通话方式：讲解更完整，少抢话',
+    items:[
+      'SeedRealtime 现在和 SeedDuplex 走同一套接入，听你说话、打断和讲解的处理都和 SeedDuplex 一样；讲解时你插一句「嗯」「对」，它会接着讲。',
+      '视频通话和主动说话保留：开相机后每秒稳定送 2 帧，比手指猜数字能跟上；你选的照片会留到你问它为止。',
+      '回声和旁人说话更少被当成你在说话，V 更少被误打断。',
+    ],
+  },
+  {
     version:'voice-media-promise.20261205.1',date:'2026-12-05',
     title:'开着相机让 V 描述画面，它不会再莫名说「还没开始做」',
     items:[

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-06 — SeedRealtime runs on SeedDuplex's adapter (`voice-seedrealtime-duplex.20261206.1`)
+
+- SeedRealtime 1.3.0.0 is spoken to through SeedDuplex's adapter (`lab/seeduplex-realtime-provider.mjs`, `SEED_REALTIME_PROFILE`) with SeedDuplex's traits plus the camera: `MODEL_TRAITS.seedrealtime` is now `nativeDuplex:true`, `transport:'seeduplex'`, with `directVision`, `sharpFrames`, `proactiveSpeech`, `visualSubjects`/`mediaPromise:'judged'`, `shortToolCalls`; `providerTurnEvents`, `selfInterrupts` and `redial` are off. Lessons, interruptions, echo and the floor judge behave as on SeedDuplex (PR #350; raw protocol probe and regression in `docs/candidates/seedrealtime-on-seeduplex-20261206.md`).
+- 主动说话 as tuned on 12/03: a steady 2 fps (the newest frame repeated between the phone's frames for up to 6.5 s), a chosen photo kept for 10 s, a turn the model opens on a silent line counted as its own (fewer than 5 voiced caller frames).
+- Accepted by Tianyi on Candidate `sr-on-duplex-20261206` (d1010ef2; lessons and finger digits on a real iPhone, 12/06). The trial `seedrealtime-on-seeduplex` is retired. The old path stays as a way back: `VOICE_TRAIT_TRIALS=seedrealtime-own-adapter` runs SeedRealtime on `seedrealtime-provider.mjs` with its old traits; both go once the new path has run on production. On iPhone Safari (web, not the App) SeedRealtime no longer adds the browser echo stage, and the page no longer redials it after a lost link, as for SeedDuplex. SeedDuplex, GPT Live 1.1, Gemini and Grok are unchanged.
+
 ## 2026-12-05 — Describing the camera is no promise to make a picture (`voice-media-promise.20261205.1`)
 
 - Models with the new `mediaPromise:'judged'` trait (SeedRealtime, Gemini 4 Live): whether V's line promised a picture or a video it then did not start is decided by the Decisions model (`createMediaPromiseJudge`, `media-turn-recovery.mjs`), not by its words. With 主动说话 on, SeedRealtime's description of the camera ("现在画面切到桌面…") matched the word check, and V said 「刚才那个我其实还没开始做。你说一声“开始做”」 for a picture never asked for (production, 12/05 02:16). No answer or no key: never nudged. SeedDuplex and GPT Live 1.1 keep the word check unchanged.

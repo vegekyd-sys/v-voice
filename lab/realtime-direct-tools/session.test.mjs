@@ -6,13 +6,17 @@ import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
 import {createDirectVoiceService,directInstructions} from './session.mjs';
+import {traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
-import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
+import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES,SEED_REALTIME_UPSTREAM} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
 import {VOICE_CAPABILITY_POLICY} from '../gpt-live-h5/capability-policy.mjs';
 
 async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}),model='grok',options={}) {
+ // SeedRealtime's own adapter (until 12/06) is what most SeedRealtime tests below exercise: it stays the way back
+ // (TRAIT_TRIALS seedrealtime-own-adapter). Tests of SeedRealtime as it runs now pass `traitsFor` themselves.
+ if(model==='seedrealtime'&&!('traitsFor' in options))options={...options,traitsFor:traitsWithTrials(['seedrealtime-own-adapter'])};
  const peers=[],audit=[],invocations=[];let sdkTask;
  class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));}
   send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
@@ -3784,4 +3788,20 @@ test('with 主动说话 on, the rest of the question V is already answering does
   event({type:'conversation.item.input_audio_transcription.started',item_id:'q2',question_id:'q2'});
   event({type:'conversation.item.input_audio_transcription.delta',item_id:'q2',question_id:'q2',delta:'等一下等一下'});
   assert(await until(()=>clears()>0),'a new question over V stops it');
+});
+
+test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address, model, voice and camera',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},nativeRuntimeVersion:1,traitsFor:currentTraits});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.upstream.url,SEED_REALTIME_UPSTREAM);
+  const create=f.upstream.sent.find(e=>e.type==='session.create');
+  assert.equal(create.session.model,'1.3.0.0');
+  assert.match(create.session.audio.output.voice,/_jupiter_bigtts$/);
+  assert.equal(create.extension.video.frame_format,'JPEG');
+  // SeedDuplex's full-duplex path (no SeedRealtime-only turn handling).
+  const media=f.audit.find(e=>e.type==='call.media');
+  assert.equal(media.nativeDuplex,true);
+  // The camera's frames reach the model.
+  assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
+  assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
 });
