@@ -28,9 +28,12 @@ to be read as written (`script: true`, as a lesson is).
    the numbered facts (no coordinates), the wish, what is already on screen and the last script, and returns a title,
    a 3–7 sentence script and its picks (number, a short reason, and a cue copied from the script). It may pick none
    and say so. Facts on the cards come from the lookup only; the writer adds the reason.
-5. **Page.** A new lesson page (`director.page`) with one `places` block. Cards stay in pencil until V says their
-   cue, then ink in and the strip scrolls to them; the map's pin for the card being spoken is enlarged with a dashed
-   line from the caller.
+5. **Page.** A new lesson page (`director.page`) with one `places` block: a map, and under it every card at once
+   (one under another on a phone, side by side where there is room; a sideways strip hid the cards before the one V
+   was on). Cards stay in pencil until V says their cue, then ink in; the map's pin for the card being spoken is
+   enlarged with the place's name over it and a dashed line from the caller. Amap's places are drawn on Amap's own
+   map (JS API 2.0, `AmapPlaces` in `ui/board.jsx`), which the caller can drag and zoom; elsewhere, or when that map
+   does not load in 8 s, a sketch drawn from the coordinates.
 6. **Voice.** V says the script (`completeBackgroundTool` with `spokenText`). The model also gets the cards' facts
    numbered as on screen, so it can answer "when does the second one close" directly and does not invent.
 7. **Nothing found / failure.** The writer says so, or the call is cancelled and the model is told to say nothing was
@@ -41,7 +44,11 @@ Booking, queueing or detailed reviews go to `delegate_to_v` with the place's nam
 
 ## Bandwidth and privacy
 
-- The map is a sketch drawn in SVG from a few coordinates, with no tiles. The block is a few KB, and only the picked
+- Amap's map is loaded by the phone straight from Amap (in China, near the caller): its script and tiles never pass
+  through V or the Shanghai machine. It needs a browser key (`VOICE_AMAP_JS_KEY`) and its security code
+  (`VOICE_AMAP_JS_CODE`), which go to the page in the places block: Amap makes these keys to be in a page and lets them
+  be limited to the pages' domains (Tianyi chose this, 12-07). The Web service key the lookup uses never does.
+- Elsewhere the map is a sketch drawn in SVG from a few coordinates, with no tiles. The block is a few KB, and only the picked
   cards' thumbnails are fetched, through the existing board picture path (`photos.pin`). Nothing rides the audio.
 - The call's record keeps whether the position was known, how many places were found and how long it took — never
   coordinates. The writer gets distances, not coordinates. The page block carries the caller's position only for

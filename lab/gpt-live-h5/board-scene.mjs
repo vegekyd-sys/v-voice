@@ -303,7 +303,11 @@ const BLOCKS = {
     if (!items.length) return null;
     const here = coord(raw.here);
     // `datum`: gcj02 when the places came from Amap (its coordinates and links are in GCJ-02); else WGS84.
-    return optional(optional(optional({items}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : '') : null);
+    const block = optional(optional(optional({items}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : '') : null);
+    // `map`: Amap's browser key and security code, for a real map of Amap's places (board-places.mjs).
+    const hex = value => typeof value === 'string' && /^[0-9a-f]{32}$/u.test(value);
+    if (block.datum === 'gcj02' && hex(raw.map?.key) && hex(raw.map?.code)) block.map = {key: raw.map.key, code: raw.map.code};
+    return block;
   },
 };
 // Numbers from 0 to 1000 (a place on a picture or a pitch), or null.

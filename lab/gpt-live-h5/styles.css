@@ -2241,6 +2241,8 @@ button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offse
   .board-body[data-side] { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); grid-auto-flow: row dense; }
   .board-body[data-side] .board-block[data-size="wide"] { grid-column: 1; }
   .board-body[data-side] .board-block[data-size="small"] { grid-column: 2; width: 100%; max-width: 250px; justify-self: center; align-self: start; }
+  /* (Places take the whole width: a note beside them left the map and the cards a narrow column, 12-07.) */
+  .board-body[data-side] .board-block[data-type="places"] { grid-column: 1 / -1; }
   .board-body:not([data-side]) .board-block { max-width: 720px; }
   .board-body:not([data-side]) .board-block[data-size="small"] { max-width: 300px; justify-self: start; }
   /* a gallery takes the page's whole width; the notes beside it go under it, side by side */
@@ -2465,6 +2467,16 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-places { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .board-place-map { flex-shrink: 0; display: block; width: 100%; height: auto; max-height: 34vh; aspect-ratio: 100 / 56; border-radius: 12px; font-family: var(--hand); }
 .board-place-ground { fill: #e6eef9; }
+/* The real map (Amap's JS API, board.jsx AmapPlaces): its own tiles; our pins and the caller's dot drawn over them. */
+.board-place-amap { flex-shrink: 0; width: 100%; aspect-ratio: 16 / 10; max-height: 40vh; min-height: 200px; border-radius: 12px; overflow: hidden; background: #e6eef9; }
+.board-place-amap .amap-marker-label { padding: 0; border: 0; background: transparent; }
+.board-amap-pin { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--pen); color: #fff; font: 700 13px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 2px 6px #4d356066; transition: transform .3s; }
+.board-amap-pin[data-ink="false"] { background: var(--pencil); }
+.board-amap-pin[data-at] { transform: scale(1.3); border-color: #fff4c7; }
+.board-amap-name { display: block; max-width: 180px; padding: 3px 8px; border-radius: 8px; background: #fffdfb; color: var(--ink); font: 700 13px/1.3 system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px #4d356040; }
+.board-amap-me { position: relative; display: block; width: 16px; height: 16px; }
+.board-amap-me i { position: absolute; inset: 0; border-radius: 50%; background: #4a7bd8; border: 3px solid #fff; box-shadow: 0 0 0 6px #4a7bd833; }
+.board-amap-me b { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 700 12px/1 system-ui, sans-serif; color: #2f4f8f; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 .board-place-map pattern circle { fill: #c3d2e8; }
 .board-place-way { stroke: var(--pen); stroke-width: .5; stroke-dasharray: 1.4 1.1; stroke-linecap: round; }
 .board-place-me circle { fill: #4a7bd8; stroke: #fff; stroke-width: .9; }
@@ -2474,11 +2486,15 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-pin[data-ink="false"] circle { fill: var(--pencil); }
 .board-place-pin[data-at] circle { stroke: #fff4c7; stroke-width: .9; }
 .board-place-scale line { stroke: var(--ink-soft); stroke-width: .5; }
-.board-places .board-place-cards { flex-shrink: 0; display: flex; gap: 10px; margin: 0; padding: 10px 8px 10px 10px; scroll-padding-left: 10px; list-style: none; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
-.board-place-cards::-webkit-scrollbar { display: none; }
-.board-place { position: relative; flex: 0 0 min(86%, 340px); min-width: 0; scroll-snap-align: start; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 10px 10px 12px; border-radius: 12px; background: #fffdfb; box-shadow: 0 8px 18px -14px #4d356099; transition: box-shadow .4s, opacity .5s; }
+/* All the cards at once, one under another (two or three across where there is room): a strip that scrolled
+   sideways hid the cards before the one V was on, 12-07. */
+.board-places .board-place-cards { flex-shrink: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; margin: 0; padding: 4px 2px; list-style: none; }
+.board-place { position: relative; min-width: 0; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 10px 10px 12px; border-radius: 12px; background: #fffdfb; box-shadow: 0 8px 18px -14px #4d356099; transition: box-shadow .4s, opacity .5s; }
 .board-place[data-now] { box-shadow: 0 0 0 2px var(--pen), 0 8px 18px -14px #4d356099; }
-.board-place .board-thumb { width: 72px; height: 72px; padding: 3px; }
+.board-place .board-thumb { grid-column: 1; grid-row: 1; width: 64px; height: 64px; padding: 3px; }
+/* (The words keep their own column whatever happens to the picture: a card without one squeezed them into the
+   picture's 72 px, 12-07.) */
+.board-place-text { grid-column: 2; grid-row: 1; }
 .board-place .board-thumb img { object-fit: cover; }
 .board-place-blank { background: #f0eaf5; }
 .board-place-n { position: absolute; left: 4px; top: 4px; z-index: 1; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--pen); color: #fff; font-size: 12px; font-weight: 700; }
@@ -2494,4 +2510,4 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 [data-ink="false"] .board-place-acts a { opacity: .45; }
 .board-place-source { font-size: 11px; color: var(--faint); }
 /* A short phone: the map gives way, so the card being spoken fits under it above the call's own captions. */
-@media (max-height: 760px) { .board-places .board-place-map { max-height: 22vh; } }
+@media (max-height: 760px) { .board-places .board-place-map { max-height: 22vh; } .board-place-amap { max-height: 30vh; min-height: 170px; } }

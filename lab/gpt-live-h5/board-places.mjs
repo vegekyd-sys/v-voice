@@ -68,7 +68,10 @@ export function parsePicks(text, count) {
 }
 
 /** The board block for the picks: the lookup's facts, the writer's line of why and its cue. */
-export function placesBlock({cards, picks, center, from, datum = '', title = ''}) {
+// `map`: Amap's browser key and its security code (VOICE_AMAP_JS_KEY / VOICE_AMAP_JS_CODE), for the page to draw a
+// real map with Amap's JS API when the places are Amap's (GCJ-02). A browser key, made to be in the page (Tianyi,
+// 12-07); never the Web service key the lookup uses.
+export function placesBlock({cards, picks, center, from, datum = '', title = '', map = null}) {
   const items = picks.map((pick, index) => {
     const card = cards[pick.n - 1];
     return {id: `p${index + 1}`, h: card.name, lat: card.lat, lng: card.lng, ...(pick.why ? {d: pick.why} : {}), ...(from !== 'none' && card.metres !== undefined ? {metres: card.metres} : {}),
@@ -77,7 +80,7 @@ export function placesBlock({cards, picks, center, from, datum = '', title = ''}
       ...(card.picture ? {img: `place:${card.key}`} : {}), ...(pick.q ? {q: pick.q} : {})};
   });
   // (No heading of its own: the page's title is the recommendation's.)
-  return {id: 'places', t: 'places', ...(datum ? {datum} : {}), ...(center ? {here: {...center, from}} : {}), items};
+  return {id: 'places', t: 'places', ...(datum ? {datum} : {}), ...(datum === 'gcj02' && map?.key && map?.code ? {map: {key: map.key, code: map.code}} : {}), ...(center ? {here: {...center, from}} : {}), items};
 }
 
 /**
@@ -85,7 +88,7 @@ export function placesBlock({cards, picks, center, from, datum = '', title = ''}
  * `pin(name, url)` tells the photo finder where a card's picture is. `recommend` answers {say, cards, digest}
  * (`cards`: the picked places in the order they are told) or null when nothing usable was written.
  */
-export function createPlaceRecommender({complete, director, pin = () => false, now = Date.now, record = () => {}, totalMs = 12000} = {}) {
+export function createPlaceRecommender({complete, director, pin = () => false, now = Date.now, record = () => {}, totalMs = 12000, map = null} = {}) {
   // What each call was last shown and told, so "the second one" and "something else" have something to refer to.
   const last = new Map();
   return {
@@ -107,7 +110,7 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
       const say = spokenScript(made.say), picked = made.picks.map(pick => cards[pick.n - 1]);
       if (picked.length) {
         for (const card of picked) if (card.picture) pin(`place:${card.key}`, card.picture);
-        const block = placesBlock({cards, picks: made.picks, center: found.center, from: found.from, datum: found.datum, title: made.title});
+        const block = placesBlock({cards, picks: made.picks, center: found.center, from: found.from, datum: found.datum, title: made.title, map});
         // Held while the script is said (about five characters a second) and a little after.
         // (`lesson`: the page keeps each card back until V names it, as with a lesson's pieces.)
         director.page(owner, [normalizeOp({op: 'scene', title: made.title, lesson: true}), normalizeOp({op: 'put', block})].filter(Boolean), Math.round(Array.from(say).length / 5 * 1000) + 8000);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPlaceRecommender, parsePicks, placesBlock} from './board-places.mjs';
 import {callLink, distanceLabel, inChina, routeLink, sketchMap} from './place-links.mjs';
+import {normalizeOp} from './board-scene.mjs';
 
 // Made-up places (test material only).
 const CARDS = [
@@ -89,4 +90,17 @@ test('the sketched map keeps every mark on the sheet, with a round scale', () =>
   assert.equal(distanceLabel(450), '450 m · 走 8 分钟');
   assert.equal(distanceLabel(2600), '2.6 km');
   assert.equal(distanceLabel(undefined), '');
+});
+
+test('Amap\'s places carry the browser map key to the page; other places, a malformed key or a missing code do not', () => {
+  // (Made-up keys.)
+  const map = {key: 'a'.repeat(32), code: 'b'.repeat(32)};
+  const amap = placesBlock({cards: CARDS, picks: [{n: 1, why: ''}], center: FOUND.center, from: 'here', datum: 'gcj02', map});
+  assert.deepEqual(amap.map, map);
+  assert.equal(placesBlock({cards: CARDS, picks: [{n: 1, why: ''}], center: FOUND.center, from: 'here', map}).map, undefined, 'Brave places: the sketch');
+  assert.equal(placesBlock({cards: CARDS, picks: [{n: 1, why: ''}], center: FOUND.center, from: 'here', datum: 'gcj02', map: {key: map.key}}).map, undefined);
+  const page = normalizeOp({op: 'put', block: amap});
+  assert.deepEqual(page.block.map, map);
+  assert.equal(normalizeOp({op: 'put', block: {...amap, map: {key: 'k"><script>', code: map.code}}}).block.map, undefined);
+  assert.equal(normalizeOp({op: 'put', block: {...amap, datum: '', map}}).block.map, undefined);
 });

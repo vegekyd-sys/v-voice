@@ -1679,7 +1679,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const amapKey=process.env.VOICE_AMAP_KEY??'',amapDirect=amapKey?createAmapSearch({key:amapKey}):null;
     const amap=amapKey&&process.env.VOICE_AMAP_RELAY?createAmapRelaySearch({urls:process.env.VOICE_AMAP_RELAY.split(','),key:amapKey,fallback:amapDirect}):amapDirect;
     const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({amap,brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
-      recommender:createPlaceRecommender({complete:placesWriter,director:board,pin:(query,url)=>photos?.pin?.(query,url)??false,record:board.log})}:null;
+      recommender:createPlaceRecommender({complete:placesWriter,director:board,pin:(query,url)=>photos?.pin?.(query,url)??false,record:board.log,
+        map:process.env.VOICE_AMAP_JS_KEY&&process.env.VOICE_AMAP_JS_CODE?{key:process.env.VOICE_AMAP_JS_KEY,code:process.env.VOICE_AMAP_JS_CODE}:null})}:null;
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)

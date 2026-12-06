@@ -814,30 +814,100 @@ function Draw({block, view}) {
 const Tape = () => <i className="board-tape" aria-hidden="true" />;
 const Sticky = ({block}) => <><Tape /><p className="board-sticky-text">{em(block.text)}</p></>;
 
-// A real photograph, fetched through the Voice service. Until it arrives the
-// print is still developing; if nothing is found the print is taken away.
-// Places V recommends (board-places.mjs): a small sketched map, north up, with a numbered pin for each and the
-// caller (or the place they named) in the middle of things; under it a strip of cards, one per place, that turns to
-// the one V is talking about. Nothing is downloaded for the map: it is drawn from the places' own coordinates.
+// Amap's JS API, loaded once per page by the phone itself, straight from Amap (in China, near the caller): its
+// tiles never pass through V and never share the call's own connection to V. The key is a browser key made to be
+// in a page (board-places.mjs). Given up on after 8 s; the sketch is drawn instead.
+let amapLoading = null;
+function loadAmap({key, code}) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.reject(Error('no page'));
+  if (window.AMap?.Map) return Promise.resolve(window.AMap);
+  amapLoading ??= new Promise((resolve, reject) => {
+    window._AMapSecurityConfig = {securityJsCode: code};
+    const script = document.createElement('script'), timer = setTimeout(() => reject(Error('amap timed out')), 8000);
+    script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}`;
+    script.async = true;
+    script.onload = () => { clearTimeout(timer); window.AMap?.Map ? resolve(window.AMap) : reject(Error('amap missing')); };
+    script.onerror = () => { clearTimeout(timer); reject(Error('amap failed')); };
+    document.head.appendChild(script);
+  }).catch(error => { amapLoading = null; throw error; });
+  return amapLoading;
+}
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/gu, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[char]);
+
+// The real map: a numbered pin for each place and a dot for the caller (or the place they named), all in view;
+// the pin V is on is enlarged with its name over it, a dashed line from the dot, and kept in view. Pins of places
+// V has not named yet are in pencil. The caller can drag and zoom it.
+function AmapPlaces({block, view, onFail}) {
+  const box = useRef(null), drawn = useRef(null), updater = useRef(null);
+  const items = block.items, here = block.here ?? null;
+  const shape = items.map(item => `${item.id}:${item.lat},${item.lng}`).join('|') + (here ? `|${here.lat},${here.lng}` : '');
+  const pinHtml = (index, state) => `<span class="board-amap-pin" data-ink="${state.ink}"${state.at ? ' data-at="true"' : ''}>${index + 1}</span>`;
+  useEffect(() => {
+    let live = true, map = null;
+    loadAmap(block.map).then(AMap => {
+      if (!live || !box.current) return;
+      map = new AMap.Map(box.current, {zoom: 15, center: here ? [here.lng, here.lat] : [items[0].lng, items[0].lat], resizeEnable: true, jogEnable: false, pitchEnable: false, rotateEnable: false, showIndoorMap: false});
+      const pins = items.map((item, index) => new AMap.Marker({position: [item.lng, item.lat], content: pinHtml(index, {ink: 'false'}), anchor: 'center', zIndex: 120 + items.length - index, title: item.h}));
+      const me = here ? new AMap.Marker({position: [here.lng, here.lat], content: `<span class="board-amap-me"><i></i><b>${here.from === 'here' ? '你' : '这里'}</b></span>`, anchor: 'center', zIndex: 110}) : null;
+      const way = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 3, strokeStyle: 'dashed', strokeDasharray: [8, 6], strokeOpacity: .9, zIndex: 100}) : null;
+      map.add([...pins, ...(me ? [me] : []), ...(way ? [way] : [])]);
+      map.setFitView([...pins, ...(me ? [me] : [])], true, [52, 40, 40, 40], 18);
+      drawn.current = {map, pins, way, AMap, focus: null};
+      updater.current?.();
+    }, () => { if (live) onFail(); });
+    return () => { live = false; drawn.current = null; try { map?.destroy(); } catch {} };
+  }, [shape, block.map?.key]);
+  // What V is on now, and which places it has named.
+  const focused = items.findIndex(item => view.focus === `${block.id}/${item.id}`);
+  const inked = items.map(item => !view.ahead.has(`${block.id}/${item.id}`)).join('');
+  useEffect(() => {
+    const update = () => {
+      const state = drawn.current;
+      if (!state) return;
+      state.pins.forEach((pin, index) => {
+        const at = index === focused;
+        pin.setContent(pinHtml(index, {ink: String(!view.ahead.has(`${block.id}/${items[index].id}`)), at}));
+        pin.setzIndex(at ? 200 : 120 + items.length - index);
+        pin.setLabel({content: at ? `<span class="board-amap-name">${escapeHtml(items[index].h)}</span>` : '', direction: 'top', offset: new state.AMap.Pixel(0, -4)});
+      });
+      if (state.way) {
+        const target = focused >= 0 ? items[focused] : null;
+        state.way.setPath(target ? [[here.lng, here.lat], [target.lng, target.lat]] : [[here.lng, here.lat], [here.lng, here.lat]]);
+      }
+      // (The pin V is on is brought into view only when it is off the map: the caller may have moved it.)
+      if (focused >= 0 && state.focus !== focused) {
+        state.focus = focused;
+        const bounds = state.map.getBounds?.(), item = items[focused];
+        if (bounds && !bounds.contains?.([item.lng, item.lat])) state.map.panTo([item.lng, item.lat]);
+      }
+    };
+    updater.current = update;
+    update();
+  }, [focused, inked]);
+  return <div className="board-place-amap" ref={box} role="img" aria-label={`地图：${items.map(item => item.h).join('、')}`} />;
+}
+
+// Places V recommends (board-places.mjs): a map, with a numbered pin for each and the caller (or the place they
+// named); under it a card for each place, the one V is talking about marked. Amap's places are
+// drawn on Amap's own map (AmapPlaces); elsewhere, or when that map cannot be loaded, a sketch drawn from the
+// places' coordinates, with nothing downloaded.
 // The buttons open the map app on the way there, and the phone (not yet in the App, which opens https links only).
 function Places({block, view}) {
-  const strip = useRef(null);
   const here = block.here ?? null, items = block.items;
-  const {spots, scale} = sketchMap([...(here ? [here] : []), ...items]);
+  const [mapFailed, setMapFailed] = useState(false);
+  const [noPicture, setNoPicture] = useState(() => new Set());
+  const real = Boolean(block.map && block.datum === 'gcj02') && !mapFailed;
+  const {spots, scale} = real ? {spots: [], scale: null} : sketchMap([...(here ? [here] : []), ...items]);
   const pins = here ? spots.slice(1) : spots, me = here ? spots[0] : null;
   const app = typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.voice);
   const iphone = app || typeof navigator !== 'undefined' && /iPhone|iPad/u.test(navigator.userAgent ?? '');
   const focused = items.findIndex(item => view.focus === `${block.id}/${item.id}`);
-  // The card V is on comes into view along the strip (the strip only: the page itself does not move sideways).
-  useEffect(() => {
-    const host = strip.current, card = focused >= 0 ? host?.children[focused] : null;
-    if (!host || !card) return;
-    host.scrollTo?.({left: card.offsetLeft - host.offsetLeft - 4, behavior: 'smooth'});
-  }, [focused]);
+  // (The card V is on is brought into view by the board itself: it is the page's first [data-now].)
   return (
     <>
       <Heading block={block} />
       <div className="board-places">
+        {real ? <AmapPlaces block={block} view={view} onFail={() => setMapFailed(true)} /> : (
         <svg className="board-place-map" viewBox="0 0 100 56" role="img" aria-label={`地图：${items.map(item => item.h).join('、')}`}>
           <defs><pattern id="board-place-dots" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".35" /></pattern></defs>
           <rect className="board-place-ground" width="100" height="56" rx="3" />
@@ -855,15 +925,17 @@ function Places({block, view}) {
             );
           })}
           {scale && <g className="board-place-scale"><line x1={96 - scale.length} y1="52" x2="96" y2="52" /><text x={96 - scale.length / 2} y="50">{scale.label}</text></g>}
-        </svg>
-        <ol className="board-place-cards" ref={strip}>
+        </svg>)}
+        <ol className="board-place-cards">
           {items.map((item, index) => {
             const state = itemState(view, block, item), tel = callLink(item, {app});
             const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
+            // (A card whose picture is not found keeps its blank square: the words stay in their own column, 12-07.)
+            const picture = item.img && !noPicture.has(item.img);
             return (
               <li key={item.id} className="board-piece board-place" {...state.props}>
                 <span className="board-place-n" aria-hidden="true">{index + 1}</span>
-                {item.img ? <Thumb query={item.img} name={item.h} view={view} seed={state.id} /> : <span className="board-thumb board-place-blank" aria-hidden="true" />}
+                {picture ? <Thumb query={item.img} name={item.h} view={view} seed={state.id} onGone={() => setNoPicture(old => new Set(old).add(item.img))} /> : <span className="board-thumb board-place-blank" aria-hidden="true" />}
                 <div className="board-place-text">
                   <Label item={item} state={state} />
                   {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
@@ -883,6 +955,8 @@ function Places({block, view}) {
     </>
   );
 }
+// A real photograph, fetched through the Voice service. Until it arrives the
+// print is still developing; if nothing is found the print is taken away.
 function Photo({block, loadPhoto, onMissing, enlarge, view = null}) {
   const [src, setSrc] = useState(null);
   const [ratio, setRatio] = useState(0);
