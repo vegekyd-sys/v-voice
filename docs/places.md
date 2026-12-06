@@ -1,12 +1,16 @@
 # Places: maps and recommendations as a kind of explanation
 
 When a caller asks where to eat, stay or have a coffee, V looks up real places, puts a sketched map and a strip of
-cards on the screen, and says a short recommendation written for those cards. Asking again ("第二个呢", "近一点的",
-"便宜点") is a new call of the same tool with the new wish; the writer is told what is on the screen.
+cards on the screen, and says a short recommendation written for those cards. A question about one card ("第二个怎么样")
+is answered from the cards' facts; asking for another batch ("近一点的", "便宜点") is a new call of the same tool with the
+new wish, and the writer is told what is on the screen.
 
-Phase 1 (this document) is off by default: the service offers it only with `VOICE_PLACES=1`, and only to models with
-the `places` trait (SeedRealtime, Gemini). SeedDuplex and GPT Live 1.1 are not offered it and their instructions are
-unchanged.
+Phase 1 (this document) is off by default: the service offers it only with `VOICE_PLACES=1`, to models with the
+`places` trait: every model V keeps up to date (SeedRealtime, Gemini 4 Live, SeedDuplex, GPT Live 1.1; Tianyi 12-06,
+one change for every model). Grok is not kept up and is not offered it. Function-tool models call the tool and get its
+routing in their instructions. GPT Live 1.1 has no function tools: the tool is described to it as one of the things it
+can hand over, its router is offered `recommend_places` with the same routing in its notes, and the script comes back
+to be read as written (`script: true`, as a lesson is).
 
 ## Flow
 

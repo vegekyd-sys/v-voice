@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
-import {createDirectVoiceService,directInstructions} from './session.mjs';
+import {createDirectVoiceService,directInstructions,routerNotes} from './session.mjs';
 import {traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
@@ -3831,18 +3831,22 @@ test('recommend_places: offered with the places trait where lessons are, told to
  assert(!without.instructions.includes('recommend_places'));
 });
 
-test('recommend_places: models without the trait (SeedDuplex) send their provider the same first request, byte for byte, with places on or off',async t=>{
+test('recommend_places: Grok, the one model not kept up to date, sends its provider the same first request, byte for byte, with places on or off',async t=>{
  const places={search:{available:true,search:async()=>({places:[],center:null,from:'none'})},recommender:{available:true,hold(){},recommend:async()=>null}};
  const lesson={available:true,prepare:async()=>({say:'x'})};
+ // Every model V keeps up to date has the trait (Tianyi, 12-06); Grok does not.
+ for(const model of ['seeduplex','seedrealtime','gemini-4-live','gpt-live-11'])assert.equal(currentTraits(model).places,true,model);
+ assert(!currentTraits('grok').places);
  // (Times and the call's own ids are the clock's and the call's, not the change's.)
  const first=f=>JSON.stringify(f.peers.flatMap(peer=>peer.sent).slice(0,3)).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu,'id').replace(/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?/gu,'T').replace(/\d{1,2}:\d{2}/gu,'t');
- // GPT Live 1.1 is told its tools by brief, for the tools a call is offered only, and has no places trait.
- for(const model of ['seeduplex','gpt-live-11'])assert(!currentTraits(model).places,model);
- for(const model of ['seeduplex','grok']){
-  const on=await fixture(async()=>({ok:true,output:{}}),model,{lesson,places});t.after(()=>on.service.dispose());
-  const off=await fixture(async()=>({ok:true,output:{}}),model,{lesson});t.after(()=>off.service.dispose());
-  assert(first(on).length>200,model+' sent its session');
-  assert.equal(first(on),first(off),model);
-  assert(!first(on).includes('recommend_places'),model);
- }
+ const on=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson,places});t.after(()=>on.service.dispose());
+ const off=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson});t.after(()=>off.service.dispose());
+ assert(first(on).length>200);
+ assert.equal(first(on),first(off));
+ // SeedDuplex, now offered it: the tool and its routing are there, without a lesson tool being needed.
+ const duplex=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{places});t.after(()=>duplex.service.dispose());
+ assert.match(first(duplex),/recommend_places/u);
+ // GPT Live's router is told the same routing when the call offers the tool.
+ assert.match(routerNotes({places:true}),/recommend_places/u);
+ assert(!routerNotes({}).includes('recommend_places'));
 });

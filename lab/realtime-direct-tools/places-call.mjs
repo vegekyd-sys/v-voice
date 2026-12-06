@@ -48,6 +48,6 @@ export async function recommendPlaces({call, owner, bridge, location, places, as
   // caller cuts in while V is reading, that turn is kept only as far as it was heard, and "the second one" would
   // have nothing to point at. (No instructions line is replaced: PLACES_NOTE_NONE is never in them.)
   if (cards) bridge.updateTerminalContext?.(cards, PLACES_NOTE_NONE, {notice: '屏幕地点卡通知', reply: '好，之后说第几家、哪一家，以这份为准。'});
-  bridge.completeBackgroundTool(call.callId, {result: made.say + (cards ? `\n\n（${cards}）` : '')}, {spokenText: made.say, displayedFullResult: true});
+  bridge.completeBackgroundTool(call.callId, {result: made.say + (cards ? `\n\n（${cards}）` : '')}, {spokenText: made.say, displayedFullResult: true, script: true});
   return {placesDelivered: true, cards: made.cards.length};
 }

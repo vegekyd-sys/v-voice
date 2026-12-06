@@ -5,7 +5,7 @@
     "ui/call-ui.jsx": "ad080eabcc6bb889fc1d81662d41892072a69956efa016008ffc848bf0a7b90a",
     "ui/camera.jsx": "1abcfaa359e06bdd4bfeaba7a96d012e69616ef1d3ce18d2abcd3e80c4acaa96",
     "camera-photo.mjs": "f9a8baa8e440bfab4c1989ac1e34c064ff51b5ffb9431d73555962026fa6efb8",
-    "ui-bundle.mjs": "53201e28d511e7c25c983bde146eb8c13457b6a09157bdf38f066c9956c310c6",
+    "ui-bundle.mjs": "8e6dc789117a30785d1317e604005e1b86c2bfe0d9e1654630cbee5551621219",
     "app-handoff.mjs": "31705d0424c9043e64844ac047ef090fe4582f475b74d78e4b5dec04ebca3465",
     "call-view.mjs": "060ebf4551de10aacf2bd9fa7af77487ec72befe3890f0e511f220fcd5cd16dd",
     "content-view.mjs": "bf168ed5bc6acffb092d6878eae29d3ef21921db56279076c2d927691ff59995",
@@ -134,11 +134,11 @@
     "ios/H5/native-h5.mjs": "f48fc3218b599f291ba8d0124eb9bb89da7f848554d5d02267d2c586e5fa30f4",
     "ios/H5/default-model.mjs": "2bb8fbe9ad82507fc290be350b98addb6fddedbb1ca942cb11c819ece336b5cb"
   },
-  "build": "67f030e76cbb",
+  "build": "134127838411",
   "updated": "2026-12-06",
   "outputs": {
     "index.html": "4d285f4bfc68bc892dca9da55bd577371731895b0f22ef99fa9e8cd21b73dd5b",
-    "native-h5.js": "f3017d1ce8fc0b058722d2f54df56c3009e3a4a94a4b2dd3ae97390ca5361d36",
+    "native-h5.js": "66c978f3c1c9235f02d349a88bd13254904b0826f3e1882bf71bec2c7d244956",
     "comparison.html": "7beb6c5d3e5933b5c020ddf23e200679318faa98568904f927d0553ea3d33076",
     "styles.css": "a7bcba8cdbb90e9c4e3e37b773a73a5f004164e5f21e31c4ab762a27bef14048",
     "comparison.css": "ae9fbcffb322e32737e2ce0ed830c1b86f9f27406b4ce8b686dc8cac9f36ba16",

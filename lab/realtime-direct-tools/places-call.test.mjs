@@ -17,6 +17,7 @@ test('"here": the phone is asked once, the position goes to the lookup, and V sa
   const [, id, delivered, options] = log.find(entry => entry[0] === 'complete');
   assert.equal(id, 'c1');
   assert.equal(options.spokenText, 'Near One 走八分钟。', 'V says only the script');
+  assert.equal(options.script, true, 'read as written, as a lesson is: the cards light up with its sentences (GPT Live and Gemini otherwise retell it)');
   assert.match(delivered.result, /1\. Near One；450 米/u, 'the model has the cards as numbered on the screen');
   // ...and as a standing note, which a cut-in does not trim away, sent before V starts reading.
   const note = log.findIndex(entry => entry[0] === 'note');
