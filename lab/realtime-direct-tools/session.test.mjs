@@ -6,7 +6,7 @@ import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
 import {createDirectVoiceService,directInstructions} from './session.mjs';
-import {traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
+import {traitsWith,traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
 import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES,SEED_REALTIME_UPSTREAM} from '../seeduplex-realtime-provider.mjs';
@@ -3804,4 +3804,58 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   // The camera's frames reach the model.
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
+});
+// Trait scriptAsResult (a Candidate's, capabilities.mjs traitsWith): a Doubao lesson's call stays open until the
+// script is written and is answered with the script, which the model reads in its own turn; the service does not
+// speak it. The model's reading is still V's lesson to the service (the floor judge's `scripted` playback).
+for(const model of ['seedrealtime','seeduplex'])test(`${model} with scriptAsResult: the lesson call is answered with its script, read by the model`,async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,prepare:async()=>{await written;return {say:'海豚用回声找鱼。声音碰到鱼会弹回来。'};}};
+ const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
+ await delay(40);
+ assert.equal(results().length,0,'not answered ("好，我讲讲") while the script is written');
+ release();
+ assert(await until(()=>results().length===1));
+ const given=JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text);
+ assert.equal(given.script,'海豚用回声找鱼。声音碰到鱼会弹回来。');assert.match(given.instruction,/原样讲完/u);
+ await delay(30);
+ assert.equal(results().length,1,'answered once');
+ assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text)),'the service does not speak it');
+ if(model==='seedrealtime'){
+  f.event({type:'response.created',question_id:'read'});
+  f.event({type:'response.output_audio.delta',response_id:'read-audio',question_id:'read',delta:Buffer.alloc(9600).toString('base64')});
+  assert(await until(()=>f.client.sent.some(e=>e.type==='audio'&&e.source==='injected-speech')),'the reading is V\'s lesson to the floor judge');
+  assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='script-read'));
+ }
+});
+test('scriptAsResult: a script that is not written answers the held call with "explain it yourself"',async t=>{
+ const lesson={available:true,prepare:async()=>null};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ assert(await until(()=>results().length===1));
+ const given=JSON.parse(results()[0].items[0].content[0].text);
+ assert.equal(given.lessonUnavailable,true);assert.match(given.instruction,/自己直接/u);
+ assert(!f.upstream.sent.some(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.role==='user')),'no made-up caller turn');
+});
+// explains:'speech' on a function-tool model: no lesson tool; told to explain in its own words, and the page follows.
+test('a Doubao that explains in its own words has no lesson tool and is told to explain itself',async t=>{
+ const lesson={available:true,prepare:async()=>({say:'x'})};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,catalog:['memory_search','web_search','web_fetch','exec','process','openclaw_agent_control'],traitsFor:traitsWith(JSON.stringify({seedrealtime:{explains:'speech'}}))});
+ t.after(()=>f.service.dispose());
+ const session=f.upstream.sent.find(e=>e.type==='session.create').session;
+ assert(!session.tools.some(tool=>tool.name==='explain_on_board'));
+ assert.match(session.instructions,/你说的话会被自动配成屏幕上的图示/u);assert.doesNotMatch(session.instructions,/调用 explain_on_board 时只说/u);
+ assert.equal(f.service.unscripted(f.reservation.voiceSessionId),true);
+ const production=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson});
+ t.after(()=>production.service.dispose());
+ const before=production.upstream.sent.find(e=>e.type==='session.create').session;
+ assert(before.tools.some(tool=>tool.name==='explain_on_board'));assert.doesNotMatch(before.instructions,/你说的话会被自动配成屏幕上的图示/u);
 });

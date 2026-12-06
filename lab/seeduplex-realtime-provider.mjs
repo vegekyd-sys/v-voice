@@ -19,6 +19,9 @@ export const SEEDUPLEX_VOICE = "xiaohe";
 // real call on this model before it was listed (11/23). A speaker this model does not know is not
 // refused upstream: the session opens, the model answers in text, and no audio ever arrives (a
 // silent call). So a caller's choice is checked against this list and nothing else is sent.
+// A lesson script handed to the model as its tool's result (trait scriptAsResult): how it is to be read. The page was
+// drawn sentence by sentence from the script, so it is read as written (as GPT Live is told, gpt-live-provider.mjs).
+export const READ_SCRIPT = '这是写好的讲稿，屏幕上的画面是按它一句一句准备的。现在从第一句开始按顺序原样讲完：字句和顺序照稿，不跳句、不换说法、不加开场白和结束语，不要先说“好”。“一次说一两句”不适用于讲稿，中途不要停下来等对方。讲的时候像自己讲给朋友听，有轻重、有停顿，不要念稿腔。讲完不要再调用讲解工具。';
 export const DOUBAO_PERSONAL_GREETING = "天懿，你好，我是 V，在呢。";
 export const SEEDUPLEX_VOICE_CHOICES = Object.freeze([
   ["xiaohe", "小何 · 甜美活泼"],
@@ -773,10 +776,13 @@ export class SeeduplexRealtimeVoiceBridge {
 
   setMediaTimestamp(_timestamp) {}
 
-  beginBackgroundTool(callId, question) {
+  beginBackgroundTool(callId, question, {hold = false} = {}) {
     // Finish the native function immediately; the host owns the async job.
     // Keeping a native continuation open suppresses later conversational turns.
     this.backgroundTools.set(callId, question);
+    // (`hold`, trait scriptAsResult: a lesson's call stays open for the few seconds its script takes, and the script
+    // is its result, said by the model in its own turn.)
+    if (hold) { (this.heldTools ??= new Set()).add(callId); return; }
     this.submitToolResult(callId, {accepted:true,status:"working",message:"好，我去看看。",instruction:"只用一句极短的话自然回应（比如“好，我去看看”），不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。"}, {backgroundAck:true});
   }
 
@@ -789,6 +795,11 @@ export class SeeduplexRealtimeVoiceBridge {
     const question = this.backgroundTools.get(callId);
     if (question === undefined) return;
     this.backgroundTools.delete(callId);
+    if (this.heldTools?.delete(callId)) {
+      const script = options.script === true && typeof options.spokenText === 'string' && options.spokenText ? options.spokenText : null;
+      this.submitToolResult(callId, script ? {script, instruction: READ_SCRIPT} : result?.cancelled ? {cancelled: true, instruction: '这件事不用讲了，不要提它。'} : result);
+      return;
+    }
     if (result?.cancelled) return;
     const text = spokenToolResult(result);
     if (!text) return;

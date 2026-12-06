@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs} from './capabilities.mjs';
+import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs,traitsWith} from './capabilities.mjs';
 import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
 import {DIRECT_MODELS} from './session.mjs';
@@ -90,4 +90,17 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
   assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:null,'gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
+});
+
+test('a Candidate sets only the lesson traits, and only to their values; unset is production',()=>{
+  assert.equal(traitsWith(undefined),modelTraits);
+  assert.equal(traitsWith(''),modelTraits);
+  const traits=traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true},seeduplex:{explains:'speech'}}));
+  assert.equal(traits('seedrealtime').scriptAsResult,true);assert.equal(traits('seedrealtime').providerTurnEvents,true,'the rest is kept');
+  assert.equal(traits('seeduplex').explains,'speech');
+  assert.deepEqual(traits('gpt-live-11'),modelTraits('gpt-live-11'));
+  assert.equal(modelTraits('seedrealtime').scriptAsResult,undefined,'production is untouched');
+  assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{tools:'delegation'}})),/cannot be set/u);
+  assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{explains:'retell'}})),/cannot be set/u);
+  assert.throws(()=>traitsWith(JSON.stringify({doubao:{explains:'speech'}})),/Unknown model/u);
 });
