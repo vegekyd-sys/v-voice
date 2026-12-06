@@ -286,8 +286,23 @@ test('the connector file is read again: a phone added after start gets in, a rem
 
   writeFileSync(file, JSON.stringify({phones: []}), {mode: 0o600});
   clock += 1500;
-  assert.deepEqual(iphone.relay.labels(), []);
+  assert.equal(iphone.relay.handles(`/v1/${key.label}/connect`), false, 'removal closes the relay at the next dial');
   assert.equal(iphone.operator.connected(), false);
+  assert.deepEqual(iphone.relay.labels(), []);
+
+  // Two phones in the file; one removed: that one is refused at its next dial, the other still gets in.
+  const other = phoneKey(), otherSecret = randomBytes(32).toString('base64url');
+  const both = [{owner: 'owner-fixture', label: key.label, secretHash: secretHash(secret)}, {owner: 'someone', label: other.label, secretHash: secretHash(otherSecret)}];
+  writeFileSync(file, JSON.stringify({phones: both}), {mode: 0o600});
+  clock += 1500;
+  const again = await dialPhone(port, key, secret, () => screenText('Calculator'));
+  t.after(() => again.ws.close());
+  writeFileSync(file, JSON.stringify({phones: both.slice(1)}), {mode: 0o600});
+  clock += 1500;
+  await assert.rejects(dialPhone(port, key, secret, () => screenText('Calculator')), /404/u);
+  assert.equal(iphone.relay.connected(key.label), false, 'its live link is dropped too');
+  const kept = await dialPhone(port, other, otherSecret, () => screenText('Calculator'));
+  t.after(() => kept.ws.close());
 
   assert.equal(relayHostFromEnv({VOICE_IPHONE_RELAY_HOST: 'relay.example', RTC_H5_PUBLIC_ORIGIN: 'https://other.example'}), 'relay.example');
   assert.equal(relayHostFromEnv({}), '');
