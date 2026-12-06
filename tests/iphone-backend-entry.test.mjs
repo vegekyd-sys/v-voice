@@ -59,6 +59,7 @@ async function setup(t, {withToken = true, phone = true} = {}) {
   const dialled = phone ? await dialPhone(port, key, secret, ({name, arguments: args}) =>
     name === 'look' ? 'app: 设置   read: 2026-12-06T12:00:00Z (300 ms)\n  1 Button "无线局域网" [0,0,10,10]'
       : name === 'do' ? `app: 设置   read: 2026-12-06T12:00:01Z (310 ms)\nintent=${args.intent}`
+        : name === 'skills' ? `skills: saved "${args.name}" (1 steps). do {run: "${args.name}"} repeats it.`
         : args.check ? 'result: done: 已打开\n亮度 40%\nPoki said: 好了' : 'working: started') : null;
   t.after(() => { dialled?.ws.close(); relay.close(); server.close(); });
   const post = (body, headers = {}) => new Promise((resolve, reject) => {
@@ -69,7 +70,7 @@ async function setup(t, {withToken = true, phone = true} = {}) {
     });
     req.on('error', reject); req.end(data);
   });
-  return {post, calls: dialled?.calls ?? [], port};
+  return {post, calls: dialled?.calls ?? [], port, operator};
 }
 
 test('look, do with intent, ask and check reach the phone outside any call', async t => {
@@ -120,4 +121,64 @@ test('a phone that is not connected answers offline, not an error', async t => {
   const r = await h.post({operation: 'iphone.look'});
   assert.equal(r.status, 200);
   assert.equal(r.body.status, 'offline');
+});
+
+test('skills: the library actions reach the phone; memory-writing and whole-library actions do not', async t => {
+  const h = await setup(t);
+  const saved = await h.post({operation: 'iphone.skills', args: {action: 'save', name: '开无线局域网', description: '设置里打开无线局域网', expect: ['无线局域网']}});
+  assert.equal(saved.body.status, 'ok');
+  assert.match(saved.body.result.text, /saved "开无线局域网"/u);
+  assert.deepEqual(h.calls.at(-1), {name: 'skills', arguments: {action: 'save', name: '开无线局域网', description: '设置里打开无线局域网', expect: ['无线局域网']}});
+  for (const args of [{action: 'export'}, {action: 'import', data: '{}'}, {action: 'remember', text: 'x'}, {action: 'write_page', text: 'x'}, {action: 'save'}, {action: 'list', name: 1}]) {
+    assert.equal((await h.post({operation: 'iphone.skills', args})).status, 400, JSON.stringify(args));
+  }
+  assert.equal(h.calls.length, 1);
+});
+
+test('do: no actions only to finish', async t => {
+  const h = await setup(t);
+  assert.equal((await h.post({operation: 'iphone.do', args: {actions: [], intent: '收尾'}})).status, 400);
+  const r = await h.post({operation: 'iphone.do', args: {actions: [], intent: '收尾', finish: true}});
+  assert.equal(r.body.status, 'ok');
+  assert.deepEqual(h.calls.at(-1), {name: 'do', arguments: {actions: [], picture: false, intent: '收尾', finish: true}});
+});
+
+test('the backend and a voice task do not work the phone at the same time', async () => {
+  let clock = 0, release;
+  const calls = [];
+  const relay = {connected: () => true, async callTool(_label, name, args) {
+    calls.push(name);
+    if (name === 'ask_poki' && !args.check && release === undefined) await new Promise(r => { release = r; });
+    return {content: [{type: 'text', text: name === 'ask_poki' ? 'result: done: 好了\nPoki said: 好了' : 'app: 设置   read: x (1 ms)'}]};
+  }};
+  const worker = createPokiWorker({relay, label: 'p', now: () => clock, backendHoldMs: 1000, statusEveryMs: 1e9});
+  // The backend's look holds the phone: a voice task is told busy until the hold ends or a do finishes.
+  assert.equal((await worker.run('look', {}, {holder: 'backend'})).status, 'observed');
+  assert.equal((await worker.run('task', {task: '放首歌'})).status, 'busy');
+  clock = 500;
+  assert.equal((await worker.run('do', {actions: [], intent: '收尾', finish: true}, {holder: 'backend'})).status, 'observed');
+  // A voice task under way: the backend is told busy, and the phone sees nothing from it.
+  const voice = worker.run('task', {task: '放首歌'});
+  await new Promise(r => setImmediate(r));
+  const before = calls.length;
+  assert.equal((await worker.run('look', {}, {holder: 'backend'})).status, 'busy');
+  assert.equal(calls.length, before);
+  release();
+  assert.equal((await voice).status, 'done');
+  // Without a finish the hold lapses on its own.
+  await worker.run('look', {}, {holder: 'backend'});
+  assert.equal((await worker.run('task', {task: '再放一首'})).status, 'busy');
+  clock += 1001;
+  assert.equal((await worker.run('task', {task: '再放一首'})).status, 'done');
+});
+
+test('a token file that is not private keeps the entry closed and says so', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'iphone-backend-'));
+  const file = join(dir, 'token');
+  writeFileSync(file, 'k'.repeat(64), {mode: 0o644});
+  chmodSync(file, 0o644);
+  const warned = [];
+  assert.equal(backendTokenFile(file, {log: {warn: m => warned.push(m)}})(), '');
+  assert.match(warned[0], /chmod 600/u);
+  assert.doesNotMatch(warned[0], /k{8}/u);
 });

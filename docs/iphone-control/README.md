@@ -77,7 +77,7 @@ Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机�
 | --- | --- |
 | `VOICE_IPHONE_CONNECTOR_FILE` | 私有 JSON（600）：`{"phones":[{"owner":"tianyi","label":"…","secretHash":"…"}]}`，由 `scripts/iphone-connector-entry.mjs` 从 Poki 显示的连接器 URL 换算得到，不存密钥本身 |
 | `VOICE_IPHONE_RELAY_HOST` | 手机拨入的主机名；反向代理把这个主机的 `/v1/` 转发到 Voice 服务。不设时用 `RTC_H5_PUBLIC_ORIGIN` 的主机 |
-| `VOICE_IPHONE_BACKEND_TOKEN_FILE` | 私有令牌文件（600，至少 32 字符）。有它才开 `POST /internal/iphone-request`：通话外的后台 V（OpenClaw 的 v-iphone 插件）经这里用 `iphone.look`/`iphone.do`/`iphone.ask`/`iphone.status`。只接受本机回环、回环 Host、不带代理头和 Origin 的请求；谁能用手机由插件按发起人判断（只限本人）。见 `lib/iphone/backend-entry.mjs` |
+| `VOICE_IPHONE_BACKEND_TOKEN_FILE` | 私有令牌文件（600，至少 32 字符）。有它才开 `POST /internal/iphone-request`：通话外的后台 V（OpenClaw 的 v-iphone 插件）经这里用 `iphone.look`/`iphone.do`/`iphone.ask`/`iphone.skills`/`iphone.status`。`iphone.skills` 只放行 list/show/save/edit/forget（export/import、remember/write_page 不开）；`iphone.do` 可以不带动作只 `finish`。后台使用期间（最后一次调用后 2 分钟内，或直到带 finish 的 do）语音交给 Poki 的任务回 busy，语音任务进行中后台也回 busy：同一台手机、同一个 Poki 会话，交错会互相干扰，存技能也会混进别人的步骤。只接受本机回环、回环 Host、不带代理头和 Origin 的请求；谁能用手机由插件按发起人判断（只限本人）。见 `lib/iphone/backend-entry.mjs` |
 | `VOICE_IPHONE_LOG_DIR` | 计时日志（只有耗时）目录 |
 
 ## 验收：在手机上把 Poki 连到候选
