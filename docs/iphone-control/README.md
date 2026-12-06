@@ -104,7 +104,14 @@ Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机�
    - 接入 MusicKit 和系统短信面板；
    - 用 `AVAudioSession.isOtherAudioPlaying` 作为“已在播放”的证据；
    - 在灵动岛加确认按钮。
-3. **阶段 3：后台 V 在通话外（飞书）也能用。** OpenClaw 工具插件调用 Voice 服务的同一套工具，只开放给已确认的本人。这是平台 PR，由 Monitor 把关；需要重启 Gateway 时先问 Tianyi。
+3. **阶段 3：后台 V 在通话外（飞书）也能用。** OpenClaw 工具插件调用 Voice 服务的同一套工具，只开放给已确认的本人。这是平台 PR，由 Monitor 把关；需要重启 Gateway 时先问 Tianyi。Monitor 12-06 给出的平台注意事项：
+   - **身份**：照抄 V Browser 插件的做法，按发起人过滤设备，只给发起人自己的设备。`/vcc` 回环路径不带 requesterSenderId，桌面接管插件是靠 owner 兜底才跑通的。worker、vcodex、vds、vcc 四个 harness 都要实测，不能只测一个。
+   - **参数**：用显式参数，不要靠 before_tool_call hook 改写参数。Codex 的 PreToolUse 会拦下这种 hook。
+   - **配置**：插件要同时写进主 openclaw.json 和 worker 子进程读的 `experiments/agent-worker-isolation-v1/worker-openclaw.json`。只改主配置的话，worker 回合里看不到这个工具。
+   - **上线**：不要在运行中的 Gateway 上写 plugins.* 配置，插件代码在 9.1 上也不能热换。用 `v-self-restart --while-stopped`：先在副本上准备好配置，停机后一次替换，重启时间由 Monitor 按重启守则安排。
+   - **工具描述预算**：/neon 的工具声明预算约 5 万字符，现在已经压在线内，新增工具的描述要尽量短。另外，agy 自带的 shell 不经过 OpenClaw 的审批和 hook，这个缺口还没补。
+   - **顺序**：先在 VLab 验证（candidate 或拿 lease 用共享 VLab）→ Tianyi 明确批准后合入 dev → 用插件自己的安装脚本装到 V → 最后跑 align（插件属于 sidecar，要在 align 之前装好）。
+   - **旧路径**：以前的“Mac 的 iPhone 镜像 + MacBook Pro 的 computer 工具”（见记忆 iphone-via-mac-mirroring）要么留作兜底，要么明确废弃，在阶段 3 决定。
 4. **阶段 4：把 Poki 并入 App，改名为 V standalone。**
    - 按这个顺序搬进 App：PokiCore（读屏、点按、技能）、启动器、回环 VPN。
    - 保留 bundle id，只改显示名，这样绑定、Action Button、小组件都不受影响。
