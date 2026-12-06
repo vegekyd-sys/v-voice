@@ -6,8 +6,8 @@ import {PLACES_TOOL, placesDigest} from './places.mjs';
 
 export {PLACES_TOOL};
 // One line in the instructions; the rest comes with a recommendation's result (PLACES_FOLLOW_UP), when it applies.
-export const PLACES_ROUTING = '推荐地方用 recommend_places，不要用 explain_on_board、web_search 或 delegate_to_v 代替。';
-export const PLACES_FOLLOW_UP = '之后：用户问其中某一家（第几个怎么样、几点关门、多远、电话），用这些事实直接回答，不要再调用；要换一批（近一点、便宜点、换一类、再来几家），带着新要求再调用 recommend_places，near 沿用这次的，除非用户说了新地方；要订位、订房、排号或查某一家的详细评价，用 delegate_to_v，写上那一家的名字和地址。';
+export const PLACES_ROUTING = '推荐地方用 recommend_places，不要用 explain_on_board、web_search 或 delegate_to_v 代替；要找附近的，直接调用它（near 写 here），不要先调用 get_current_location。';
+export const PLACES_FOLLOW_UP = '之后：用户问其中某一家（第几个怎么样、几点关门、多远、电话），用这些事实直接回答，不要再调用；要换一批（近一点、便宜点、换一类、再来几家），带着新要求再调用 recommend_places，want 和 query 按新要求重写，near 沿用这次的，除非用户说了新地方；要订位、订房、排号或查某一家的详细评价，用 delegate_to_v，写上那一家的名字和地址。';
 // "here": the caller's own position. The voice model writes it as told (PLACES_TOOL); anything else names a place.
 const PLACES_NOTE_NONE = '\u0000places-note';
 const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
@@ -34,6 +34,8 @@ export async function recommendPlaces({call, owner, bridge, location, places, as
   let found = {places: [], center: here, from: here ? 'here' : 'none'}, failure = '';
   try { found = await places.search.search({query, near: nearCaller(near) ? '' : near, here, signal}); }
   catch (error) { failure = String(error?.message ?? error).slice(0, 120); }
+  // "Near me" without the phone's position: the writer asks for a place instead of saying nothing was found.
+  if (nearCaller(near) && !here) found = {...found, missing: 'location'};
   // (Where the caller is is not written down: only whether it was known, and how far the lookup got.)
   audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(failure ? {failure} : {})});
   // Nothing found is the writer's to say too: it knows what was asked and asks back.

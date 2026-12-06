@@ -11,8 +11,8 @@ export const PLACES_TOOL = Object.freeze({type: 'function', name: 'recommend_pla
   description: '推荐真实的地方：用户想找吃饭、住宿、喝咖啡、玩的地方，或要换一批（近一点、便宜点、换一类）时调用。它查真实的店，在屏幕上放地图和卡片，写好讲稿给你念。调用后只说一句短话等讲稿，不要自己推荐或编店名。',
   parameters: {type: 'object', additionalProperties: false, required: ['want', 'query', 'near'], properties: {
     want: {type: 'string', description: '用户要什么，用用户的话写全（口味、预算、人数、不要哪几家）。'},
-    query: {type: 'string', description: '英文地图搜索词，只写类别，例如 "hotpot"、"hotel"、"coffee"。'},
-    near: {type: 'string', description: '用户说附近、这里时写 here；否则写那个地方，例如 "Jing\'an Temple, Shanghai"。'},
+    query: {type: 'string', description: '地图搜索词，只写类别：国内用中文（川菜、火锅、酒店、咖啡），国外用英文（hotpot、hotel）。'},
+    near: {type: 'string', description: '用户说附近、这里、我家附近时写 here（工具自己取位置）；否则写那个地方的当地叫法，例如 上海新天地、Shibuya Station。'},
   }}});
 
 /** How far apart two points are, in metres (haversine, on WGS84 coordinates). */
@@ -27,7 +27,7 @@ export const walkMinutes = metres => Math.max(1, Math.round(metres * 1.3 / 75));
 const text = (value, limit) => typeof value === 'string' ? Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, limit).join('') : '';
 const point = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite) && Math.abs(value[0]) <= 90 && Math.abs(value[1]) <= 180 ? {lat: value[0], lng: value[1]} : null;
 // Hours of today, as the place keeps them ("10:00–23:00"), and whether it is open at `now` in its own time zone.
-function hoursToday(hours, timezone, now) {
+export function hoursToday(hours, timezone, now) {
   const today = Array.isArray(hours?.current_day) ? hours.current_day.filter(slot => /^\d{1,2}:\d{2}$/u.test(slot?.opens ?? '') && /^\d{1,2}:\d{2}$/u.test(slot?.closes ?? '')) : [];
   if (!today.length) return null;
   const span = today.map(slot => `${slot.opens}–${slot.closes}`).join(', ');

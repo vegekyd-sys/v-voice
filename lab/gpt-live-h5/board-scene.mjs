@@ -302,7 +302,8 @@ const BLOCKS = {
     }).filter(Boolean), 'p');
     if (!items.length) return null;
     const here = coord(raw.here);
-    return optional(optional({items}, 'h', text(raw.h, 40)), 'here', here ? optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : '') : null);
+    // `datum`: gcj02 when the places came from Amap (its coordinates and links are in GCJ-02); else WGS84.
+    return optional(optional(optional({items}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : '') : null);
   },
 };
 // Numbers from 0 to 1000 (a place on a picture or a pitch), or null.

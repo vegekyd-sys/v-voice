@@ -58,6 +58,8 @@ import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
 import {createPlaceRecommender} from './board-places.mjs';
 import {createPlaceSearch} from '../realtime-direct-tools/places.mjs';
+import {createAmapSearch, createPlaceLookup} from '../realtime-direct-tools/amap.mjs';
+import {inChina} from './place-links.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
 import {createBoardEye} from './board-eye.mjs';
 import {scenePictures,namedThings} from './board-scene.mjs';
@@ -1670,7 +1672,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
     const placesWriter=process.env.VOICE_PLACES_MODEL?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:process.env.VOICE_PLACES_MODEL,VOICE_BOARD_REASONING:process.env.VOICE_PLACES_REASONING??'',VOICE_BOARD_MAX_TOKENS:'2000'})
       :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):directorWriter;
-    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),
+    // In China the places come from Amap (VOICE_AMAP_KEY, its Web service key); elsewhere, or when Amap does not
+    // know the place, from Brave's local results.
+    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({amap:process.env.VOICE_AMAP_KEY?createAmapSearch({key:process.env.VOICE_AMAP_KEY}):null,brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
       recommender:createPlaceRecommender({complete:placesWriter,director:board,pin:(query,url)=>photos?.pin?.(query,url)??false,record:board.log})}:null;
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),

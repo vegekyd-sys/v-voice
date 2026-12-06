@@ -2,15 +2,15 @@
 // on the way there, and the phone. Pure: the page passes in whether it is on an iPhone and whether it runs in the
 // App (whose web view opens https links in their own apps, and nothing else yet).
 
-// Mainland China and its neighbours' maps are best on Amap; its links take WGS84 (`coordinate=wgs84`) as the
-// lookup gives it. A rough box: the cards only choose which map app to open, never where anything is.
+// Mainland China and its neighbours' maps are best on Amap; its links take the lookup's coordinates as they are:
+// GCJ-02 from Amap (`coordinate=gaode`), WGS84 from Brave (`coordinate=wgs84`). A rough box: the cards only choose which map app to open, never where anything is.
 export const inChina = ({lat, lng}) => lat >= 18 && lat <= 54 && lng >= 73 && lng <= 135 && !(lat < 25.5 && lng > 119.3 && lng < 122.2 && lat > 21.8);
 
 /** The link that opens the way to a place: walking when it is near, else public transport. */
-export function routeLink(place, {iphone = false, metres = place.metres} = {}) {
+export function routeLink(place, {iphone = false, metres = place.metres, datum = ''} = {}) {
   const near = Number.isFinite(metres) && metres <= 1500, name = encodeURIComponent(place.h ?? place.name ?? '');
   const {lat, lng} = place;
-  if (inChina(place)) return `https://uri.amap.com/navigation?to=${lng},${lat},${name}&mode=${near ? 'walk' : 'bus'}&coordinate=wgs84&callnative=1`;
+  if (inChina(place)) return `https://uri.amap.com/navigation?to=${lng},${lat},${name}&mode=${near ? 'walk' : 'bus'}&coordinate=${datum === 'gcj02' ? 'gaode' : 'wgs84'}&callnative=1`;
   if (iphone) return `https://maps.apple.com/?daddr=${lat},${lng}&q=${name}&dirflg=${near ? 'w' : 'r'}`;
   return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=${near ? 'walking' : 'transit'}`;
 }

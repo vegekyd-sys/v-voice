@@ -870,7 +870,7 @@ function Places({block, view}) {
                   {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{item.hours.open === false ? '现在没开 · ' : ''}今天 {item.hours.span}</span>}
                   {item.d && <span className="board-place-why">{em(item.d)}</span>}
                   <span className="board-place-acts">
-                    <a href={routeLink(item, {iphone})} target="_blank" rel="noopener noreferrer">导航</a>
+                    <a href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer">导航</a>
                     {tel && <a href={tel}>电话</a>}
                   </span>
                 </div>

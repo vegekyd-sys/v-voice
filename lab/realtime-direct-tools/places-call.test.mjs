@@ -26,7 +26,7 @@ test('"here": the phone is asked once, the position goes to the lookup, and V sa
   // What to do next (a card's question answered, another batch asked for, a booking handed over) comes with the cards,
   // in the result and the standing note, not in every call's instructions.
   assert(delivered.result.includes(PLACES_FOLLOW_UP) && log[note][1].includes(PLACES_FOLLOW_UP));
-  assert(PLACES_ROUTING.length < 100, 'the instructions keep one short line');
+  assert(PLACES_ROUTING.length < 140, 'the instructions keep one short line (a longer setup made Gemini slower, 12-06)');
   // Where the caller is is not in the call's record.
   assert.equal(audited[0].located, 'ok');
   assert(!JSON.stringify(audited).includes('31.22'));
