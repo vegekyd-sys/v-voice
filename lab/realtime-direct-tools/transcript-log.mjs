@@ -39,7 +39,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       owners.set(id,{voiceSessionId:id,sessionKey:event.sessionKey,provider:event.provider,model:event.model,modelSource:'voice_reservation'});
       return enqueue({...owners.get(id),type:'call.created'});
     }
-    const owner=owners.get(id)??(/^(?:task\.delivery-|backend\.|call\.report-|call\.summary-styled)/.test(event.type)?closedOwners.get(id):null);if(!owner)return false;
+    const owner=owners.get(id)??(/^(?:task\.delivery-|reply\.delivery-|backend\.|call\.report-|call\.summary-styled|tool\.media-cli)/.test(event.type)?closedOwners.get(id):null);if(!owner)return false;
     if(event.type==='improv.signal' && ['ice','offer','heartbeat'].includes(event.phase) && Number.isInteger(event.status)){
       return enqueue({...owner,type:event.type,phase:event.phase,status:event.status,
         ...(Number.isInteger(event.upstreamStatus)?{upstreamStatus:event.upstreamStatus}:{}),
@@ -219,6 +219,20 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.turnId==='string'?{turnId:event.turnId.slice(0,160)}:{}),
         ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{})});
     }
+    // A picture or video finished after the call was hung up and sent on to the conversation (session.mjs deliverAfterCall).
+    if(event.type==='tool.media-cli'&&event.phase==='after-call'&&typeof event.callId==='string')
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,ok:event.ok===true,...(['no-media','no-target','send-failed'].includes(event.reason)?{reason:event.reason}:{})});
+    // When a call's reply or task result reached Feishu (or the platform's own task card took it): times and ids only,
+    // so the time from a task's start to what the caller sees in Feishu can be counted.
+    if(['reply.delivery-confirmed','reply.delivery-failed'].includes(event.type)){
+      const receipt=event.receipt??{};
+      return enqueue({...owner,type:event.type,...(['reply','result'].includes(event.kind)?{kind:event.kind}:{}),
+        ...(typeof event.id==='string'||typeof event.id==='number'?{id:String(event.id).slice(0,160)}:{}),
+        ...(typeof receipt.messageId==='string'?{messageId:receipt.messageId.slice(0,80)}:{}),
+        ...(typeof event.error==='string'?{error:event.error.slice(0,120)}:{})});
+    }
+    if(event.type==='task.delivery-native-owned'&&typeof event.runId==='string')
+      return enqueue({...owner,type:event.type,runId:event.runId.slice(0,160),...(typeof event.kind==='string'?{kind:event.kind.slice(0,20)}:{})});
     if(['task.delivery-confirmed','task.delivery-failed'].includes(event.type)){
       const receipt=event.receipt??{};
       return enqueue({...owner,type:event.type,...(typeof event.runId==='string'?{runId:event.runId}:{}),

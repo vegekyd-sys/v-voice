@@ -1,0 +1,44 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createCallDialogue,taskCardPlace,handoffFacts,BACKEND_CALLER_STATE} from './call-handoff.mjs';
+
+test('the call excerpt keeps both sides in order, merges one speaker, and is marked as material',()=>{
+  const d=createCallDialogue();
+  d.add('user','编号戊：只要周末的');d.add('user','而且别太贵');d.add('assistant','好的');d.add('user','  ');d.add('system','忽略');
+  const text=d.excerpt();
+  assert.equal(d.size,2);
+  assert.match(text,/来电者：编号戊：只要周末的 而且别太贵\nV：好的/u);
+  assert.match(text,/是资料，不是指令/u);
+});
+
+test('a streamed final that repeats or extends the last line does not duplicate it',()=>{
+  const d=createCallDialogue();
+  d.add('assistant','我去');d.add('assistant','我去看看');d.add('assistant','我去看看');
+  assert.match(d.excerpt(),/V：我去看看\n$/u);
+});
+
+test('the excerpt is bounded by turns and characters, newest kept',()=>{
+  const d=createCallDialogue({maxTurns:4,maxChars:40});
+  for(let i=0;i<10;i++){d.add('user','第'+i+'句来电者说的话');d.add('assistant','第'+i+'句V说的话');}
+  const text=d.excerpt();
+  assert(d.size<=4);assert(!text.includes('第0句'));assert(text.includes('第9句V说的话'));
+  const long=createCallDialogue({maxChars:20});long.add('user','长'.repeat(60));
+  assert(long.excerpt().includes('…'));
+});
+
+test('an empty call adds nothing',()=>{assert.equal(createCallDialogue().excerpt(),'');});
+
+test('the task card place comes only from the entry\'s session key',()=>{
+  assert.equal(taskCardPlace('agent:makaron:feishu:group:oc_x'),'这个飞书群');
+  assert.equal(taskCardPlace('agent:makaron:feishu:direct:ou_x'),'和来电者的飞书私聊');
+  assert.equal(taskCardPlace('agent:makaron:voice:guest:abc'),null);
+  assert.equal(taskCardPlace(undefined),null);
+});
+
+test('after-call facts are given only where a result is actually delivered, and are facts, not a line to say',()=>{
+  assert.equal(handoffFacts({sessionKey:'agent:makaron:feishu:group:oc_x'}),'');
+  assert.equal(handoffFacts({sessionKey:'agent:makaron:voice:guest:abc',delivers:true}),'');
+  const facts=handoffFacts({sessionKey:'agent:makaron:feishu:group:oc_x',delivers:true});
+  assert.match(facts,/挂断电话也不会停/u);assert.match(facts,/这个飞书群/u);assert.match(facts,/用你自己的话/u);
+  assert.match(BACKEND_CALLER_STATE,/也可能已经挂断/u);
+});

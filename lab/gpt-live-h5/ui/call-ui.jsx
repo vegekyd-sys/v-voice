@@ -97,6 +97,7 @@ function StatusLine({status, onTask, actions}) {
       {status.spinner && <span className="status-spinner" aria-hidden="true" />}
       <span className="status-text">{status.text}{who && <> <b className="status-who" data-tone={who.tone}>{who.label}</b></>}</span>
       {status.time && <span className="status-time">{status.time}</span>}
+      {status.hint && <span className="status-hint">{status.hint}</span>}
       {status.tappable && <span className="status-chevron" aria-hidden="true">›</span>}
     </>
   );

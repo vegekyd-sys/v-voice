@@ -691,6 +691,27 @@ for(const model of ['grok','seeduplex']) test(`${model} delegates the actual fin
  f.completeBackend('本次子任务已返回新查询的实际结果');await delay(250);
 });
 
+// call-handoff.mjs: a model with the callHandoff trait hands the backend the call's own words and is told what happens to
+// the task after the call; SeedDuplex as it runs (no such trait) is unchanged, word for word.
+for(const handoff of [true,false])test(`a delegated task ${handoff?'carries the call\'s own words and the after-call facts':'is unchanged for a model without callHandoff'}`,async t=>{
+ const replyTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_handoff',accountId:'lab',to:'oc_handoff'};
+ const f=await fixture(async(args,method)=>method==='send'?{messageId:'om_fixture'}:{ok:true},'seeduplex',{replyTarget,sessionKey:replyTarget.sessionKey,sessionBound:true,
+   traitsFor:model=>model==='seeduplex'&&handoff?{...currentTraits(model),callHandoff:true}:currentTraits(model)});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'编号丁：预算不超过三千块，只要靠窗的座位。'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'好，帮我订下周二去成都的票。'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'trip',name:'delegate_to_v',arguments:JSON.stringify({question:'订下周二去成都的票'})}]});
+ for(let n=0;n<100&&!f.invocations.some(x=>x.question);n++)await delay(2);
+ const prompt=f.invocations.find(x=>x.question).question;
+ assert.equal(prompt.includes('编号丁：预算不超过三千块'),handoff,'the earlier condition reaches the backend only through the excerpt');
+ assert.equal(prompt.includes('本通电话最近的对话'),handoff);
+ assert.equal(prompt.includes('也可能已经挂断'),handoff);
+ assert.equal(prompt.includes('用户正在电话那头等'),!handoff);
+ const ack=f.upstream.sent.map(e=>JSON.stringify(e)).find(x=>x.includes('accepted')&&x.includes('working'));
+ assert(ack);assert.equal(ack.includes('挂断电话也不会停'),handoff);assert.equal(ack.includes('这个飞书群'),handoff);
+ f.completeBackend('已订好');await delay(250);
+});
+
 test('typed supplement becomes the original turn for a new delegation',async t=>{
  const f=await fixture();t.after(()=>f.service.dispose());
  await f.service.steer(f.reservation.voiceSessionId,{mode:'append',text:'独立编号丙，创建新任务'});
@@ -1995,13 +2016,32 @@ for(const [name,options,playing,expectEcho] of [
  assert.equal(f.audit.some(e=>e.type==='input.playback-echo-reply'&&e.responseId==='echo-answer'),expectEcho);
 });
 
-test('what a call was making when its connection was lost is finished where the call goes on; a hang-up ends it',async t=>{
+test('on a model without callHandoff, a hang-up still stops what the call was making',async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const board=createBoardDirector({complete:async function*(){yield '{"op":"none"}\n';},stream:{instructions:'',refine:op=>op,cue:true}}),assets=createAssetShelf({director:board});
+ board.shelf=assets;
+ let finish,aborted=false;const sends=[];
+ const replyTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_fixture',accountId:'lab',to:'oc_fixture'};
+ const f=await fixture(async(args,method)=>{if(method==='send'){sends.push(args);return {messageId:'om_x'};}throw Error('must not use Gateway');},'grok',{assets,replyTarget,mediaCli:{forCall:async()=>({execute:(command,signal)=>new Promise((resolve,reject)=>{finish=resolve;signal.addEventListener('abort',()=>{aborted=true;reject(signal.reason);});})})}});
+ t.after(()=>f.service.dispose());
+ const first=f.reservation.voiceSessionId;
+ f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare '一只猫'",completionLine:'猫画好了。'},'make-cat');
+ for(let i=0;i<200&&!finish;i++)await delay(5);
+ await f.service.close(first,'requested');
+ for(let i=0;i<200&&!aborted;i++)await delay(5);
+ assert.equal(aborted,true);
+ assert.equal(f.service.backgroundTaskCount(),0);
+ assert.equal(sends.filter(x=>x.mediaUrl).length,0);
+});
+
+test('what a call was making when its connection was lost is finished where the call goes on; after a hang-up it is finished and sent to the conversation',async t=>{
  const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
  for(const [why,lost] of [['redial',true],['requested',false]]){
   const board=createBoardDirector({complete:async function*(){yield '{"op":"none"}\n';},stream:{instructions:'',refine:op=>op,cue:true}}),assets=createAssetShelf({director:board});
   board.shelf=assets;
-  let finish,aborted=false;
-  const f=await fixture(async()=>{throw Error('must not use Gateway');},'grok',{assets,mediaCli:{forCall:async()=>({execute:(command,signal)=>new Promise((resolve,reject)=>{finish=resolve;signal.addEventListener('abort',()=>{aborted=true;reject(signal.reason);});})})}});
+  let finish,aborted=false;const sends=[];
+  const replyTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_fixture',accountId:'lab',to:'oc_fixture'};
+  const f=await fixture(async(args,method)=>{if(method==='send'){sends.push(args);return {messageId:'om_after_call'};}throw Error('must not use Gateway');},'grok',{assets,replyTarget,traitsFor:m=>({...currentTraits(m),callHandoff:true}),mediaCli:{forCall:async()=>({execute:(command,signal)=>new Promise((resolve,reject)=>{finish=resolve;signal.addEventListener('abort',()=>{aborted=true;reject(signal.reason);});})})}});
   t.after(()=>f.service.dispose());
   const first=f.reservation.voiceSessionId;
   f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare '一只猫'",completionLine:'猫画好了。'},'make-cat');
@@ -2009,8 +2049,18 @@ test('what a call was making when its connection was lost is finished where the 
   assert.equal(assets.page(first).busy,true);
   await f.service.close(first,why);
   assert.equal(f.service.lostCall(first),lost);
-  assert.equal(aborted,!lost,why);
-  if(!lost)continue;
+  assert.equal(aborted,false,why);
+  if(!lost){
+   // Hung up: the release hold still counts it, and when it is made it goes to the call's conversation.
+   assert.equal(f.service.backgroundTaskCount(),1);
+   finish({media:{kind:'image',url:'https://cdn.example/cat.png'},content:[{type:'text',text:'ok'}]});
+   for(let i=0;i<200&&!sends.some(x=>x.mediaUrl);i++)await delay(5);
+   const media=sends.filter(x=>x.mediaUrl);assert.equal(media.length,1);assert.equal(media[0].mediaUrl,'https://cdn.example/cat.png');assert.equal(media[0].to,'oc_fixture');
+   assert(f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='after-call'&&e.ok===true));
+   for(let i=0;i<200&&f.service.backgroundTaskCount();i++)await delay(5);
+   assert.equal(f.service.backgroundTaskCount(),0);
+   continue;
+  }
   // Connected again: another session, on the same board.
   const again=await f.service.reserve({model:'grok',sessionKey:'agent:makaron:explicit:personal-fixture'}),second=again.voiceSessionId;
   assert.equal(board.adopt(second,first),true);

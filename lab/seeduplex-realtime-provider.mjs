@@ -773,11 +773,12 @@ export class SeeduplexRealtimeVoiceBridge {
 
   setMediaTimestamp(_timestamp) {}
 
-  beginBackgroundTool(callId, question) {
+  beginBackgroundTool(callId, question, {facts} = {}) {
     // Finish the native function immediately; the host owns the async job.
     // Keeping a native continuation open suppresses later conversational turns.
     this.backgroundTools.set(callId, question);
-    this.submitToolResult(callId, {accepted:true,status:"working",message:"好，我去看看。",instruction:"只用一句极短的话自然回应（比如“好，我去看看”），不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。"}, {backgroundAck:true});
+    // `facts`: what happens to the task after the call (call-handoff.mjs), only for models with that trait.
+    this.submitToolResult(callId, {accepted:true,status:"working",message:"好，我去看看。",instruction:"只用一句极短的话自然回应（比如“好，我去看看”），不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。",...(facts?{afterCall:facts}:{})}, {backgroundAck:true});
   }
 
   /** Take over a background task whose native session was replaced for the same audience. */

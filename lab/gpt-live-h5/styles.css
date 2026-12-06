@@ -320,6 +320,8 @@ p, h1, h2, h3 { margin: 0; }
 .status-who[data-tone="3"] { color: #6e88af; }
 .status-who[data-tone="4"] { color: #ab7587; }
 .status-time { color: var(--faint); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.status-hint { color: var(--faint); font-size: 13.5px; white-space: nowrap; }
+@media (max-width: 340px) { .status-hint { display: none; } }
 .status-chevron { color: var(--faint); }
 .status-spinner {
   flex: 0 0 auto;

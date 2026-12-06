@@ -96,6 +96,7 @@ const HOST_CALL_ENDING='通话控制由主机负责：主机独立判断多人�
 
 import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALTIME_VOICES, seedRealtimeVoice} from './seedrealtime-provider.mjs';
 
+import {createCallDialogue,handoffFacts} from './call-handoff.mjs';
 import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
 
 export const DIRECT_MODELS = [
@@ -321,18 +322,31 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     audit({type:'speaker.end-played',voiceSessionId:s.id});
     void close(s.id,'end-played').catch(()=>{});
   };
-  const cancel=async(s,{includeBackend=true}={})=>{s.epoch++;for(const [id,c] of s.pending)if(includeBackend||id!==s.backgroundCallId)c.abort();clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();
+  const cancel=async(s,{includeBackend=true,hangup=false}={})=>{s.epoch++;for(const [id,c] of s.pending)if(includeBackend||id!==s.backgroundCallId)c.abort();clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();
     // (A call that lost its connection and may be connected again: what it was making is made all the same.)
-    await s.localExecutions?.cancelAll(metadata=>Boolean(s.lost&&metadata?.outlives));
+    // (Hung up: a picture or video the caller asked for is finished and sent to the conversation in Feishu.)
+    await s.localExecutions?.cancelAll(metadata=>Boolean(s.lost&&metadata?.outlives||hangup&&metadata?.afterCall));
     s.progress=null;s.backendResult?.resolve();s.backendResult=null;
     const backend=await Promise.allSettled([includeBackend?s.backend?.cancel():undefined]);
-    const local=await Promise.allSettled([...s.localCleanups].filter(work=>!(s.lost&&work.outlives)));
+    const local=await Promise.allSettled([...s.localCleanups].filter(work=>!(s.lost&&work.outlives||hangup&&work.afterCall)));
     const results=[...backend,...local,...await Promise.allSettled([...s.processes].map(id=>killOwned(s,id)))];
     const failures=results.filter(r=>r.status==='rejected').length;
     s.cancelCleanupFailed=failures>0;
     return {cancelled:failures===0,cancelRequested:true,processCleanupFailures:failures};};
+  // A picture or video asked for on a call that has since been hung up goes to the call's conversation in Feishu
+  // (two weeks to 12/06: 3 of 80 creations were cut off by the call ending and never arrived anywhere).
+  async function deliverAfterCall(s,output,callId) {
+    const media=!output?.isError&&output?.media?.url&&/^https:\/\//u.test(output.media.url)?output.media:null;
+    if(!media||!s.replyTarget){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'after-call',ok:false,reason:!media?'no-media':'no-target'});return;}
+    try{
+      const receipt=await s.gateway.request('send',{...s.replyTarget,message:media.kind==='video'?'电话里说的视频做好了。':'电话里说的图做好了。',mediaUrl:media.url,idempotencyKey:`voice-after-call:${s.id}:${callId}`},{timeoutMs:30000});
+      const sent=Boolean(receipt&&receipt.ok!==false&&(receipt.messageId||receipt.messageIds?.length||receipt.results?.some(r=>r.messageId)));
+      audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'after-call',ok:sent});
+    }catch(error){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'after-call',ok:false,reason:'send-failed'});}
+  }
   async function landOnHeir(s,assetId,output,callId,metadata) {
     const fact=await assets.finish(s.id,assetId,output),next=sessions.get(assets.heir?.(s.id)??s.id);
+    if(fact&&(!next||next===s||!current(next))&&s.hungUp)return deliverAfterCall(s,output,callId);
     if(!fact||!next||next===s||!current(next))return;
     audit({type:'tool.media-cli',voiceSessionId:next.id,callId,phase:'carried',ok:true});
     void publishContent(next,callId,fact.kind==='image'?`![生成图片](${output.media.url})`:`[生成视频](${output.media.url})`).catch(()=>{});
@@ -369,7 +383,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.delivery?.close();
       if(s.backend?.snapshot())detached.add(s);
       // Retire local tools/audio only; the admitted Agent retains its controller.
-      const result=await cancel(s,{includeBackend:false});
+      s.hungUp=true;
+      const result=await cancel(s,{includeBackend:false,hangup:true});
+      if([...s.localCleanups].some(work=>work.afterCall))detached.add(s);
       for(const id of s.pending.keys())if(id!==s.backgroundCallId)s.pending.delete(id);
       s.outputEncoder?.close();s.micDecoder?.close();clearInterval(s.progressTimer);s.interruptDetector?.close();if(!s.unidentified)speakerRouting?.close(id);for(const lane of s.stagedBridges??[])lane.discard();s.bridge?.close();for(const old of s.retiredBridges??[])old.close();s.retiredBridges?.clear();
       // A remotely lost provider link must reach browser/iOS as a transport loss.
@@ -672,6 +688,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // Worker-owned IDs live in a different native registry. Their exact Worker
     // controller is responsible for cleanup; Gateway process is never fallback.
     s.playbackText=createPlaybackText();
+    // The call's own words, for a task handed to the backend (call-handoff.mjs).
+    s.dialogue=createCallDialogue();s.replyTarget=replyTarget;
     s.playback=createPlaybackPosition();
     s.replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:s.id,audit,callReport:callReportFactory?.(s.id),onStatus:value=>emit(s,{type:'reply.sync',...value})});
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
@@ -889,6 +907,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         }
         const shelved=shelfFor(s)&&!mediaStatusQuestion(requestToken.text)?assets.begin(s.id,{command:args.command,turn:requestToken}):{command:args.command};
         if(shelved.error){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'refused'});throw Error(shelved.error);}
+        // What was asked to be made, not a question about it: finished and sent on if the caller hangs up.
+        const afterCall=Boolean(traitsOf(s).callHandoff)&&!mediaStatusQuestion(requestToken.text);
         return s.localExecutions.start(async executionSignal=>{
           // A video's script is written over by a director before it is submitted (media-script.mjs): the
           // voice model writes one line of what was asked for, and a video made from that barely moves.
@@ -903,17 +923,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 if(rewritten){command=rewritten;assets.scripted(s.id,shelved.id,{draft:parts.draft,script});}
               }
             }catch{/* The draft is what is submitted. */}
-            if(executionSignal.aborted||!current(s)&&!(s.lost&&shelved.id))throw Error('本次任务已取消');
+            if(executionSignal.aborted||!current(s)&&!(s.lost&&shelved.id||s.hungUp&&afterCall))throw Error('本次任务已取消');
           }
           const work=mediaRunner().then(runner=>runner.execute(command,executionSignal,{reuseExisting:mediaStatusQuestion(requestToken.text),requestToken}));
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
-          const cleanup=work.then(()=>{},()=>{});cleanup.outlives=Boolean(shelved.id);s.localCleanups.add(cleanup);
-          cleanup.then(()=>s.localCleanups.delete(cleanup));
+          const cleanup=work.then(()=>{},()=>{});cleanup.outlives=Boolean(shelved.id);cleanup.afterCall=afterCall;s.localCleanups.add(cleanup);
+          cleanup.then(()=>{s.localCleanups.delete(cleanup);if(s.closed&&!s.backend.snapshot()&&![...s.localCleanups].some(w=>w.afterCall))detached.delete(s);});
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
+          if(!executionSignal.aborted&&!current(s)&&s.hungUp&&afterCall){await deliverAfterCall(s,output,callId);throw Error('本次任务已取消');}
           if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
           if(output.media&&!output.isError){
             const {kind,url}=output.media;
@@ -935,7 +956,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
           if(shelved.id)await assets.finish(s.id,shelved.id,output);
           return output;
-        },{signal,metadata:{stage,outlives:Boolean(shelved.id),lost:()=>Boolean(shelved.id&&s.lost),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine}});
+        },{signal,metadata:{stage,outlives:Boolean(shelved.id),afterCall,lost:()=>Boolean(shelved.id&&s.lost||afterCall&&s.hungUp),epoch:s.epoch,owner:s.bridge,requester:audienceOf(audienceKeys.get(s.bridge)),question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine}});
       }
       if(name==='process'&&args.action!=='list'&&!s.processes.has(args.sessionId))throw Error('只能管理本次电话发起的执行会话');
       if(name==='exec')args={...args,yieldMs:1000,...(!s.actorScoped&&Object.keys(toolEnvironment).length?{env:{...args.env,...toolEnvironment}}:{})};
@@ -972,7 +993,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       return work.then(result=>{audit({type:'tool.local-result',voiceSessionId:s.id,callId,name,result});return result;});
     });
     const admittedUserTurns=new Map();
-    const execute=createToolExecutor({invoke,allowedTools,calendar:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>publishContent(s,callId,markdown),speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);return s.backend.run({...args,context:(args.context??'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
+    const execute=createToolExecutor({invoke,allowedTools,calendar:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>publishContent(s,callId,markdown),speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);const handoff=Boolean(traitsOf(s).callHandoff);return s.backend.run({...args,handoff,context:(args.context??'')+(handoff?s.dialogue.excerpt():'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
     s.progressTimer=setInterval(()=>{idleTick(s);deferred(s);},200);s.progressTimer.unref?.();
     // A lesson may ask for one picture to be drawn (board-assets.mjs): made by this call's own
     // creation executor, under the same live permission as a picture the caller asks for.
@@ -1082,7 +1103,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
-      audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{})});
+      audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{}),...(call.name==='delegate_to_v'?{afterCall:true}:{})});
       s.lookup.started(call);
       let result,backgroundAck=false,lessonHandled=false;
       try {
@@ -1127,7 +1148,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(s.backend.snapshot())throw Error('新任务未启动：这通电话已有一个 V 后台任务。未加入队列，不要说正在做。修改或补充原任务请调用 openclaw_agent_control 的 steer/followup；用户明确取消时先调用 cancel_task，再委派新任务。');
           admittedUserTurns.set(call.callId,s.latestUserTurn);
           if(s.heldResult){audit({type:'backend.result-superseded',voiceSessionId:s.id,callId:s.heldResult.callId});s.heldResult=null;}
-          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question);backgroundAck=true;
+          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,traitsOf(s).callHandoff?{facts:handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)})}:undefined);backgroundAck=true;
         }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
@@ -1208,7 +1229,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(call.name==='cancel_task')result=await cancel(s);
         if(call.name==='end_call'&&current(s)&&s.epoch===epoch)acceptEnding(s,call.callId);
       } catch(error){result={error:controller.signal.aborted?'任务已取消。不要继续旧任务。':error.message+(s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
-      finally{admittedUserTurns.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot())detached.delete(s);}}
+      finally{admittedUserTurns.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot()&&![...s.localCleanups].some(work=>work.afterCall))detached.delete(s);}}
       if(!current(s))return;
       // Explicit cancellation retires results, while ordinary conversational
       // interruption leaves background work alive. Never feed a late old fact.
@@ -1322,6 +1343,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const deliver=()=>{
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
+        if(final)s.dialogue?.add(role,text);
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
         if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
         // Speech from the caller while the call is being hung up is a change of mind, unless the voice path
@@ -1616,7 +1638,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
     contentShown(id,callId){const s=sessions.get(id);if(!current(s)||!s.presentation.documents.has(callId))return false;s.contentWaiters.get(callId)?.(true);return true;},
-    handleEvent(event){for(const s of new Set([...sessions.values(),...detached])){s.backend.handleEvent(event);if(s.closed&&!s.backend.snapshot())detached.delete(s);}},
+    handleEvent(event){for(const s of new Set([...sessions.values(),...detached])){s.backend.handleEvent(event);if(s.closed&&!s.backend.snapshot()&&![...s.localCleanups].some(work=>work.afterCall))detached.delete(s);}},
     upgrade(req,socket,head,id,ticket){
       const s=sessions.get(id);if(!s||s.ticket!==ticket||s.client){socket.destroy();return;}
       s.ticket=null;websocketServer.handleUpgrade(req,socket,head,client=>attachClient(s,client));
