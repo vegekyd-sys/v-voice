@@ -46,7 +46,7 @@ names.push('lab/gpt-live-h5/model-options.mjs');
 names.push('lab/gpt-live-h5/dial-connection.mjs');
 names.push('lib/terminal-context.mjs','lib/device-requests.mjs','lab/gpt-live-h5/device-location.mjs','scripts/device-call.mjs','skills/device-use/SKILL.md');
 // The owner's iPhone through Poki, with V as its relay (docs/iphone-control/README.md).
-names.push(...['poki-relay','screen','worker','tools','from-env'].map(n=>`lib/iphone/${n}.mjs`),'scripts/iphone-connector-entry.mjs');
+names.push(...['poki-relay','screen','worker','tools','from-env','backend-entry'].map(n=>`lib/iphone/${n}.mjs`),'scripts/iphone-connector-entry.mjs');
 names.push('lab/robot/robot-semantics.mjs');
 names.push('lab/realtime-direct-tools/idle-hangup.mjs');
 names.push(...['peer','provider','router','auth'].map(n=>`lab/realtime-direct-tools/gpt-live-${n}.mjs`));
