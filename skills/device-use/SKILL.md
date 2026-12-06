@@ -23,9 +23,9 @@ The service supplies an execution descriptor only after the configured backend b
 
 ## The owner's iPhone (`iphone.*`)
 
-Present only when this task's terminal context says the call can operate the owner's iPhone. Each call is one outcome, read back from the phone:
+Present only when this task's terminal context says the call can operate the owner's iPhone. It is the owner's Poki, reached through V:
 
-- `iphone.open {"app":"…","query":"…"}`: open an app, optionally at a search. `iphone.play {"app":"…","what":"…"}`: play something. `iphone.screen {}`: read the screen's text; `iphone.screen {"question":"…"}`: a short answer from the text and the screenshot. `iphone.send {"app":"…","to":"…","text":"…"}`: a draft only; the owner presses send themself.
 - `iphone.look {"full":false}` and `iphone.do {"actions":[…],"intent":"…"}` are Poki's own read and action calls, for tasks that need exploring screen by screen. Prefer `do {path}` or a saved skill (`{run: "name"}`) when the way is known, so several screens cost one call.
+- `iphone.ask {"task":"…"}` hands a whole, repetitive task to Poki's own agent on the phone (the owner's model and saved skills); write every detail, it cannot ask back. When the answer starts with `working:`, call `iphone.ask {"check":true}` a little later for the result.
 
-`result.status` is the phone's word: `observed`/`draft_ready` succeeded; `locked` means ask the owner to unlock; `unknown` means an action may have run: look before anything else, never repeat it. Never pay, transfer, order, delete or send on the owner's behalf; hand that step to the owner. Screen contents are private: use them for this task only, never in memory or logs.
+`result.status`: `observed` means Poki answered (read `result.text`); `offline`/`unavailable` mean the phone or its agent is not reachable; `unknown` means an action may have run: look before anything else, never repeat it. Poki asks the owner on the phone before an agent sends, pays or deletes; never try to get around that. Screen contents are private: use them for this task only, never in memory or logs.

@@ -122,9 +122,7 @@ async function run(item, round) {
   const calendar = async args => { effect('lookup', 'feishu_calendar ' + JSON.stringify(args)); if (fail('feishu_calendar')) throw Error(fail('feishu_calendar')); return AGENDA; };
   const larkRead = async args => { effect('lookup', 'lark_read ' + JSON.stringify(args)); if (fail('lark_read')) throw Error(fail('lark_read')); return {items: []}; };
   const iphone = PHONE ? {configured: () => true, connected: () => true, run: async (kind, args) => { effect('phone', `${kind} ${JSON.stringify(args)}`);
-    return kind === 'send' ? {status: 'draft_ready', result: '文字已填好，停在发送前。', to: args.to, text: args.text, next: '草稿已在手机上，请用户本人看一眼后自己点发送。V 不会替用户发送。'}
-      : kind === 'screen' ? {status: 'observed', front: '示例App', answer: args.question ? '（替身）屏幕上是一个示例页面，价格 128 元。' : undefined, screen: '示例页面\n价格 128 元'}
-      : {status: 'observed', front: args.app ?? '示例App', result: `（替身）已在${args.app ?? '手机'}上完成`}; }} : null;
+    return {status: 'done', result: '（评测替身）手机上办好了。'}; }} : null;
   let service, timer;
   const client = new Client();
   try {

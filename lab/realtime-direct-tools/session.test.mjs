@@ -3805,33 +3805,38 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
 });
-test('the owner iPhone tools are offered only on the owner personal call and go straight to the operator',async t=>{
- const runs=[];const iphone={run:async(kind,args,{signal}={})=>{runs.push({kind,args,signal});return {status:'observed',front:'示例点评',result:'搜索结果页',steps:2,ms:1800};}};
+test('the owner iPhone task is offered only on the owner personal call, handed over at once and told when the phone answers',async t=>{
+ const runs=[];let answer;const answered=new Promise(r=>{answer=r;});
+ const iphone={run:async(kind,args,{signal,onStage}={})=>{runs.push({kind,args,signal});onStage('手机：交给手机上的 Poki');await answered;return {status:'done',result:'示例音乐在放示例歌',ms:9000};}};
  const declared=f=>f.upstream.sent.find(e=>e.type==='session.update').session.tools.map(t=>t.name);
  const owner=await fixture(undefined,'grok',{iphone,ownerMedia:true});t.after(()=>owner.service.dispose());
- assert(declared(owner).includes('iphone_open'));assert(declared(owner).includes('iphone_send'));
+ assert.deepEqual(declared(owner).filter(name=>name.startsWith('iphone_')),['iphone_task']);
  const other=await fixture(undefined,'grok',{iphone});t.after(()=>other.service.dispose());
  assert(!declared(other).some(name=>name.startsWith('iphone_')),'a call that is not the owner personal call gets no phone tools');
- owner.call('iphone_open',{app:'示例点评',query:'川菜'},'phone-1');
- for(let i=0;i<100&&!owner.client.sent.some(e=>e.type==='tool.result'&&e.callId==='phone-1');i++)await delay(2);
- assert.deepEqual(runs.map(r=>[r.kind,r.args]),[['open',{app:'示例点评',query:'川菜'}]]);
+ owner.call('iphone_task',{task:'在示例音乐里放示例歌'},'phone-1');
+ for(let i=0;i<100&&!owner.upstream.sent.some(x=>x.item?.call_id==='phone-1');i++)await delay(2);
+ const ack=owner.upstream.sent.find(x=>x.item?.type==='function_call_output'&&x.item.call_id==='phone-1');
+ assert.match(ack.item.output,/working/u,'the voice model is answered at once: handed over, not done');
+ assert(owner.client.sent.some(e=>e.type==='tool.progress'&&e.callId==='phone-1'&&e.stage==='手机：交给手机上的 Poki'));
+ assert.deepEqual(runs.map(r=>[r.kind,r.args]),[['task',{task:'在示例音乐里放示例歌'}]]);
  assert(runs[0].signal instanceof AbortSignal);
  assert.equal(owner.invocations.length,0,'no Gateway call and no backend model in between');
- const output=owner.upstream.sent.find(x=>x.item?.type==='function_call_output'&&x.item.call_id==='phone-1');
- assert.match(output.item.output,/observed/u);
+ answer();
+ for(let i=0;i<100&&!owner.client.sent.some(e=>e.type==='tool.result'&&e.callId==='phone-1');i++)await delay(2);
+ assert(owner.client.sent.some(e=>e.type==='tool.result'&&e.callId==='phone-1'&&!e.failed));
+ const logged=JSON.stringify(owner.audit.filter(e=>e.callId==='phone-1'));
+ assert(!logged.includes('示例歌'),'neither the task nor the phone answer is in the audit log');
 });
 
-test('the owner iPhone tools are declared on SeedDuplex and SeedRealtime as on Grok; SeedRealtime keeps a message short',async t=>{
- const iphone={configured:()=>true,run:async()=>({status:'observed'})};
+test('the owner iPhone task is declared on SeedDuplex and SeedRealtime as on Grok; SeedRealtime keeps the task line short',async t=>{
+ const iphone={configured:()=>true,run:async()=>({status:'done',result:'好了'})};
  const toolsOf=f=>f.upstream.sent.find(e=>e.type==='session.create').session.tools;
  for(const model of ['seeduplex','seedrealtime']){
   const f=await fixture(undefined,model,{iphone,ownerMedia:true,traitsFor:currentTraits,...(model==='seedrealtime'?{apiKeys:{seedrealtime:'test'}}:{})});t.after(()=>f.service.dispose());
-  const tools=toolsOf(f);
-  for(const name of ['iphone_open','iphone_play','iphone_screen','iphone_send'])assert(tools.some(tool=>tool.name===name),`${model} declares ${name}`);
-  const send=tools.find(tool=>tool.name==='iphone_send');
-  if(currentTraits(model).shortToolCalls){assert.equal(send.parameters.properties.text.maxLength,60);assert.match(send.description,/delegate_to_v/u);}
-  else assert.equal(send.parameters.properties.text.maxLength,1000);
-  assert.match(f.upstream.sent.find(e=>e.type==='session.create').session.instructions,/iphone_ 开头的工具/u);
+  const task=toolsOf(f).find(tool=>tool.name==='iphone_task');
+  assert(task,`${model} declares iphone_task`);
+  assert.equal(task.parameters.properties.task.maxLength,currentTraits(model).shortToolCalls?80:300);
+  assert.match(f.upstream.sent.find(e=>e.type==='session.create').session.instructions,/iphone_task/u);
  }
  const unconfigured=await fixture(undefined,'seeduplex',{iphone:{...iphone,configured:()=>false},ownerMedia:true,traitsFor:currentTraits});t.after(()=>unconfigured.service.dispose());
  assert(!toolsOf(unconfigured).some(tool=>tool.name.startsWith('iphone_')),'no phone in the connector file: no phone tools');
@@ -3840,8 +3845,8 @@ test('the owner iPhone tools are declared on SeedDuplex and SeedRealtime as on G
 test('GPT Live is told of the phone and its router gets the phone rule only when the call has the phone',async()=>{
  const {routerNotes}=await import('./session.mjs');
  const {gptLiveDelegationPolicy}=await import('./gpt-live-provider.mjs');
- assert.match(routerNotes({phone:true}),/iphone_ 开头的工具/u);
+ assert.match(routerNotes({phone:true}),/iphone_task/u);
  assert.doesNotMatch(routerNotes({}),/iphone_/u);
- assert.match(gptLiveDelegationPolicy(new Set(['iphone_open','iphone_send','delegate_to_v'])),/- 手机：在用户本人的 iPhone 上/u);
+ assert.match(gptLiveDelegationPolicy(new Set(['iphone_task','delegate_to_v'])),/- 手机：把一件要在用户本人 iPhone 上做的事/u);
  assert.doesNotMatch(gptLiveDelegationPolicy(new Set(['delegate_to_v'])),/手机：/u);
 });

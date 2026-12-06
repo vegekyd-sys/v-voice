@@ -682,7 +682,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
-    if(s.iphone&&s.backendDeviceContext){const base=s.backendDeviceContext;s.backendDeviceContext=()=>{const text=base();return text?text+'\n本通话可经同一 device-use 通道操作用户本人的 iPhone：iphone.open/iphone.play/iphone.screen/iphone.send 一次完成一件事，iphone.look/iphone.do 是 Poki 的读屏与动作（do 必须带 intent）。iphone.send 只准备草稿，发送由用户本人在手机上点。':text;};}
+    if(s.iphone&&s.backendDeviceContext){const base=s.backendDeviceContext;s.backendDeviceContext=()=>{const text=base();return text?text+'\n本通话可经同一 device-use 通道操作用户本人的 iPhone（Poki）：iphone.look/iphone.do 是 Poki 的读屏与动作（do 必须带 intent），iphone.ask 把一件重复性的事整个交给手机上 Poki 自己的智能体（未完成时用 {"check":true} 再取结果）。Poki 发消息、付款、删除前会在手机上请用户本人确认。':text;};}
     sessions.set(s.id,s);
     audit({type:'call.created',voiceSessionId:s.id,sessionKey,provider:model,model:spec.model,voice:s.voice,surface,...(model==='grok'?{speed:grokSpeed,expressiveTags:grokExpressiveTags}:{})});
     // The page dialled again by itself after its connection was cut: what it saw is kept with this call, and
@@ -1087,16 +1087,25 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
-      audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{})});
+      audit({type:'tool.call',voiceSessionId:s.id,...call,...(IPHONE_TOOL_NAMES.has(call.name)?{args:{chars:String(call.args?.task??'').length}}:{})});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{})});
       s.lookup.started(call);
-      let result,backgroundAck=false,lessonHandled=false;
+      let result,backgroundAck=false,lessonHandled=false,phoneStatus=null;
       try {
         if(s.unidentified&&!(call.name==='explain_on_board'&&lessonTools(s).length)&&!(s.publicVoice?PUBLIC_CALL_TOOLS.has(call.name):['show_content','end_call'].includes(call.name)))throw Error('当前通话没有账号工具权限');
         if(s.sessionBound&&!s.actorReader&&['feishu_calendar','lark_read'].includes(call.name))throw Error('请使用当前会话的工具或委派给当前会话的 V');
         if(callError)throw Error(callError);
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
         call={...call,args:IPHONE_TOOL_NAMES.has(call.name)?call.args:validateTool(call.name,call.args)};
-        if(IPHONE_TOOL_NAMES.has(call.name)){if(!s.iphone)throw Error('当前通话不能操作手机');result=await s.iphone.run(...iphoneCall(call.name,call.args),{signal:controller.signal,onStage:stage=>{if(current(s))emit(s,{type:'tool.progress',callId:call.callId,name:call.name,stage});}});}
+        if(IPHONE_TOOL_NAMES.has(call.name)){
+          // A task handed to Poki's own agent on the owner's iPhone: V says it is handed over at once and tells
+          // the result when the phone answers, the way a backend task is told (lib/iphone/worker.mjs).
+          if(!s.iphone)throw Error('当前通话不能操作手机');
+          const [kind,args]=iphoneCall(call.name,call.args);
+          ownerBridge.beginBackgroundTool(call.callId,args.task);backgroundAck=true;
+          const outcome=await s.iphone.run(kind,args,{signal:controller.signal,onStage:stage=>{if(current(s))emit(s,{type:'tool.progress',callId:call.callId,name:call.name,stage});}});
+          phoneStatus=outcome.status;
+          result=outcome.status==='done'?{result:outcome.result}:outcome.status==='cancelled'?{cancelled:true}:{result:`手机上${outcome.status==='not_done'?'没办完':'没办成'}：${outcome.message}`};
+        }
         if(call.name===IMPROV_TOOL.name){
           if(!s.improv)throw Error('当前通话没有即兴直播');
           const turn=s.latestUserTurn;
@@ -1262,7 +1271,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       }else if(lessonHandled){/* already answered through the background hand-over */}
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
       catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
-      audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
+      audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:IPHONE_TOOL_NAMES.has(call.name)?{status:phoneStatus}:{result})});
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
       s.lookup.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{});
@@ -1648,7 +1657,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!s||s.deviceRetired||!s.deviceCurrent()||s.unidentified||!s.deviceRequests)throw Error('Device call ownership expired');
       if(operation==='device.probe'){if(typeof args?.challenge!=='string'||args.challenge.length>80)throw Error('Invalid probe');return {version:1,voiceSessionId:s.id,operation,status:'ok',result:{challenge:args.challenge}};}
       if(operation==='location.current'){if(!s.location)throw Error('Current terminal does not support location');if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)throw Error('Location takes no arguments');const receipt=await s.location.request();return {version:1,voiceSessionId:s.id,operation,requestId:receipt.requestId,status:receipt.ok?'ok':receipt.status??'failed',...(receipt.ok?{result:receipt.location}:{reason:receipt.reason})};}
-      if(typeof operation==='string'&&operation.startsWith('iphone.')){if(!s.iphone)throw Error('This call cannot operate the iPhone');const outcome=await s.iphone.run(...iphoneOperation(operation,args));return {version:1,voiceSessionId:s.id,operation,status:['observed','draft_ready'].includes(outcome.status)?'ok':outcome.status==='unknown'?'unknown':'failed',result:outcome};}
+      if(typeof operation==='string'&&operation.startsWith('iphone.')){if(!s.iphone)throw Error('This call cannot operate the iPhone');const outcome=await s.iphone.run(...iphoneOperation(operation,args));return {version:1,voiceSessionId:s.id,operation,status:['observed','done'].includes(outcome.status)?'ok':outcome.status==='unknown'?'unknown':'failed',result:outcome};}
       return s.deviceRequests.request(operation,args);
     },
     activity(id){

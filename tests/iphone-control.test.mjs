@@ -6,7 +6,7 @@ import http from 'node:http';
 import {generateKeyPairSync, sign, randomBytes} from 'node:crypto';
 import WebSocket from 'ws';
 import {createPokiRelay, base32, secretHash, parseConnectorURL} from '../lib/iphone/poki-relay.mjs';
-import {createIphoneOperator, parseDecision} from '../lib/iphone/operator.mjs';
+import {createPokiWorker, readPokiAnswer} from '../lib/iphone/worker.mjs';
 import {readScreen} from '../lib/iphone/screen.mjs';
 import {iphoneCall, iphoneOperation} from '../lib/iphone/tools.mjs';
 
@@ -98,92 +98,6 @@ test('a key that does not match the label is refused', async t => {
   const h = await harness(t);
   const stranger = phoneKey();
   await assert.rejects(dialPhone(h.port, {...stranger, label: h.key.label}, h.secret, () => ''), error => error.code === 4401);
-});
-
-test('open with a search: launch, then the model drives until done; time is split by leg', async t => {
-  const h = await harness(t);
-  const phone = await dialPhone(h.port, h.key, h.secret, params => params.name === 'do' && params.arguments.actions[0]?.launch
-    ? screenText('示例点评', ['  1 SearchField "搜索商户"', '  2 Button "附近"'])
-    : screenText('示例点评', ['+ 7 Cell "示例川菜馆 4.8分"', '+ 8 Cell "示例面馆 4.5分"']));
-  t.after(() => phone.ws.close());
-  const {complete, seen} = model([{do: [{type: '川菜', ref: 1}, {key: 'return'}], why: '搜索'}, {done: true, result: '搜索结果页，第一家示例川菜馆 4.8 分'}]);
-  const records = [];
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete, record: e => records.push(e)});
-  const outcome = await operator.run(...iphoneCall('iphone_open', {app: '示例点评', query: '川菜'}));
-  assert.equal(outcome.status, 'observed');
-  assert.match(outcome.result, /示例川菜馆/u);
-  assert.equal(phone.calls.length, 2, 'one launch and one action batch; no extra look or connection check');
-  assert.match(seen[0], /搜索「川菜」/u);
-  const [record] = records;
-  assert.equal(record.timing.pokiCalls, 2);
-  assert.equal(record.timing.phoneReadMs, 840);
-  assert.ok(!JSON.stringify(record).includes('示例川菜馆'), 'screen content stays out of the timing record');
-});
-
-test('a draft stops at the text: Return is refused and nothing after typing is sent', async t => {
-  const h = await harness(t);
-  const text = '我晚十分钟到，示例消息';
-  const phone = await dialPhone(h.port, h.key, h.secret, params => {
-    const actions = params.arguments.actions ?? [];
-    if (actions[0]?.launch) return screenText('示例聊天', ['  3 Cell "示例好友"']);
-    if (actions.some(a => a.type)) return screenText('示例聊天', ['  9 TextField "输入框"'], `\nthe field now reads "${text}"`);
-    return screenText('示例聊天', ['  9 TextField "输入框"', ' 10 Button "发送"']);
-  });
-  t.after(() => phone.ws.close());
-  const {complete} = model([
-    {do: [{tap: 3}], why: '打开对话'},
-    {do: [{type: text, ref: 9}, {tap: 10}], why: '填好并发送'},
-    {do: [{key: 'return'}], why: '发送'},
-  ]);
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete});
-  const outcome = await operator.run(...iphoneCall('iphone_send', {app: '示例聊天', to: '示例好友', text}));
-  assert.equal(outcome.status, 'draft_ready');
-  assert.equal(outcome.text, text);
-  const sent = phone.calls.flatMap(call => call.arguments.actions ?? []);
-  assert.ok(!sent.some(a => a.tap === 10), 'the tap after typing was cut from the batch');
-  assert.ok(!sent.some(a => a.key === 'return'), 'Return is never sent while drafting');
-});
-
-test('a locked phone stops the task and says so', async t => {
-  const h = await harness(t);
-  const phone = await dialPhone(h.port, h.key, h.secret, () => screenText('Home screen', [], '\nscreen: locked (the owner has to unlock the phone before anything can be done)'));
-  t.after(() => phone.ws.close());
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete: model([]).complete});
-  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'});
-  assert.equal(outcome.status, 'locked');
-});
-
-test('no phone connected answers offline at once', async t => {
-  const h = await harness(t);
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete: model([]).complete});
-  assert.equal((await operator.run('screen', {})).status, 'offline');
-});
-
-test('a phone that drops mid-action reports unknown, never success', async t => {
-  const h = await harness(t);
-  const phone = await dialPhone(h.port, h.key, h.secret, () => { setTimeout(() => phone.ws.terminate(), 20); return undefined; });
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete: model([]).complete});
-  const outcome = await operator.run('open', {app: '示例音乐'});
-  assert.equal(outcome.status, 'unknown');
-});
-
-test('done is not believed when another app is in front', async t => {
-  const h = await harness(t);
-  let n = 0;
-  const phone = await dialPhone(h.port, h.key, h.secret, () => (n++ === 0 ? screenText('示例音乐') : screenText('示例浏览器')));
-  t.after(() => phone.ws.close());
-  const {complete} = model([{do: [{tap: 4}], why: '播放'}, {done: true, result: '在播放'}]);
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete});
-  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'});
-  assert.equal(outcome.status, 'unconfirmed');
-});
-
-test('tool arguments are checked; backend raw do needs an intent', () => {
-  assert.throws(() => iphoneCall('iphone_play', {what: '示例歌'}), /App/u);
-  assert.deepEqual(iphoneCall('iphone_screen', {}), ['screen', {}]);
-  assert.throws(() => iphoneOperation('iphone.do', {actions: [{tap: 1}]}), /intent/u);
-  assert.deepEqual(iphoneOperation('iphone.look', {}), ['look', {full: false}]);
-  assert.throws(() => iphoneOperation('iphone.pay', {}), /Unknown/u);
 });
 
 test('sockets that never say hello are bounded; the owner phone still gets in once they go', async t => {
@@ -310,102 +224,77 @@ test('the connector file is read again: a phone added after start gets in, a rem
 });
 
 // A made-up "screenshot": random bytes standing in for a JPEG; only its passage is checked.
-const fakePicture = () => randomBytes(3000).toString('base64');
 
-test('each step the model sees the screenshot beside the elements; the record keeps its size only', async t => {
+// Poki's hand-off answers, in the shape AskPoki.swift / ChatModel.runDelegated give them.
+const WORKING = 'working: Poki is still on the task. Call ask_poki with {"check": true} in a minute for the result.';
+const finished = (summary, {answer, said = '好的。', done = true} = {}) =>
+  [`result: ${done ? 'done' : 'not done'}: ${summary}`, ...(answer ? [answer] : []), `Poki said: ${said}`].join('\n');
+
+test('a task goes to Poki whole; a long one is followed with check until its result, which comes back as it is', async t => {
   const h = await harness(t);
-  const picture = fakePicture();
-  const phone = await dialPhone(h.port, h.key, h.secret, params => params.arguments.picture === false
-    ? screenText('示例音乐')
-    : {text: params.arguments.actions?.[0]?.launch ? screenText('示例音乐', ['  1 SearchField "搜索"']) : screenText('示例音乐', ['+ 4 Button "暂停"']), image: picture});
+  let checks = 0;
+  const phone = await dialPhone(h.port, h.key, h.secret, params => {
+    if (params.name !== 'ask_poki') return 'unexpected';
+    if (params.arguments.task) return WORKING;
+    return ++checks < 2 ? WORKING : finished('在示例音乐里放了示例歌');
+  });
   t.after(() => phone.ws.close());
-  const asked = [];
-  const complete = async function* ({messages}) { asked.push(messages.at(-1).content); yield JSON.stringify(asked.length === 1 ? {do: [{tap: [120, 640]}], why: '点封面'} : {done: true, result: '正在播放示例歌曲'}); };
-  const records = [];
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete, record: e => records.push(e)});
-  const outcome = await operator.run(...iphoneCall('iphone_play', {app: '示例音乐', what: '示例歌曲'}));
-  assert.equal(outcome.status, 'observed');
-  assert.ok(phone.calls.every(call => call.arguments.picture === true), 'pictures are asked for on every driven step');
-  assert.deepEqual(phone.calls[1].arguments.actions, [{tap: [120, 640]}], 'a point the model read off the picture is passed through');
-  for (const content of asked) {
-    assert.ok(Array.isArray(content));
-    assert.equal(content[1].image_url.url, `data:image/jpeg;base64,${picture}`);
-  }
-  const text = JSON.stringify(records);
-  assert.ok(!text.includes(picture.slice(0, 40)), 'the picture never reaches the record');
-  assert.equal(records[0].segments.find(s => s.kind === 'poki').pictureBytes, 3000);
-});
-
-test('opening an app without a search asks for no picture; a screen question is answered from one', async t => {
-  const h = await harness(t);
-  const picture = fakePicture();
-  const phone = await dialPhone(h.port, h.key, h.secret, params => params.arguments.picture
-    ? {text: screenText('示例相册', ['  1 Image "照片"']), image: picture} : screenText('示例相册', ['  1 Image "照片"']));
-  t.after(() => phone.ws.close());
-  const asked = [];
-  const complete = async function* ({messages}) { asked.push(messages.at(-1).content); yield '照片里是一只编造的橘猫。'; };
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete});
-  assert.equal((await operator.run(...iphoneCall('iphone_open', {app: '示例相册'}))).status, 'observed');
-  assert.equal(phone.calls[0].arguments.picture, false);
-  assert.equal(asked.length, 0);
-
-  const plain = await operator.run(...iphoneCall('iphone_screen', {}));
-  assert.equal(phone.calls[1].arguments.picture, false, 'labels only when nothing is asked');
-  assert.equal(plain.answer, undefined);
-
-  const outcome = await operator.run(...iphoneCall('iphone_screen', {question: '照片里是什么'}));
-  assert.equal(phone.calls[2].arguments.picture, true);
-  assert.equal(outcome.answer, '照片里是一只编造的橘猫。');
-  assert.match(asked[0][0].text, /照片里是什么/u);
-  assert.equal(asked[0][1].image_url.url, `data:image/jpeg;base64,${picture}`);
-
-  const noPictures = createIphoneOperator({relay: h.relay, label: h.key.label, complete, pictures: false});
-  await noPictures.run(...iphoneCall('iphone_screen', {question: '照片里是什么'}));
-  assert.equal(phone.calls[3].arguments.picture, false, 'VOICE_IPHONE_PICTURES=0 keeps to the elements');
-});
-
-test('a slow cold start whose answer has no screen is checked with a look before it is called a failure', async t => {
-  const h = await harness(t);
-  const phone = await dialPhone(h.port, h.key, h.secret, params => params.name === 'do' && params.arguments.actions[0]?.launch
-    ? 'launch: still waiting for the app'
-    : params.name === 'look' ? screenText('示例音乐', ['  1 SearchField "搜索"']) : screenText('示例音乐', ['  9 Button "暂停"']));
-  t.after(() => phone.ws.close());
-  const {complete} = model([{do: [{type: '示例歌', ref: 1}], why: '搜索'}, {done: true, result: '正在播放示例歌'}]);
-  const records = [];
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete, record: e => records.push(e)});
-  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'});
-  assert.equal(outcome.status, 'observed');
-  assert.deepEqual(phone.calls.map(c => c.name), ['do', 'look', 'do']);
-  assert.equal(records[0].segments[0].noScreen, true);
-});
-
-test('a reply that is not an action is asked for once more; its kind is recorded, its words are not', async t => {
-  const h = await harness(t);
-  const phone = await dialPhone(h.port, h.key, h.secret, () => screenText('示例音乐', ['  1 Button "播放"']));
-  t.after(() => phone.ws.close());
-  const replies = ['好的，我来点播放。', JSON.stringify({do: [{tap: 1}], why: '点播放'}), JSON.stringify({done: true, result: '在播放'})];
-  const complete = async function* () { yield replies.shift(); };
   const records = [], stages = [];
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete, record: e => records.push(e)});
-  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'}, {onStage: s => stages.push(s)});
-  assert.equal(outcome.status, 'observed');
-  assert.deepEqual(records[0].segments.filter(s => s.kind === 'model').map(s => s.decision), ['unparsed', 'do', 'done']);
-  assert.ok(!JSON.stringify(records[0]).includes('我来点播放'));
-  assert.deepEqual(stages, ['手机：打开示例音乐', '手机：点播放']);
+  const worker = createPokiWorker({relay: h.relay, label: h.key.label, record: e => records.push(e)});
+  const outcome = await worker.run(...iphoneCall('iphone_task', {task: '在示例音乐里放一首示例歌'}), {onStage: s => stages.push(s)});
+  assert.deepEqual([outcome.status, outcome.result], ['done', '在示例音乐里放了示例歌']);
+  assert.deepEqual(phone.calls.map(c => c.arguments), [{task: '在示例音乐里放一首示例歌'}, {check: true}, {check: true}]);
+  assert.deepEqual(stages, ['手机：交给手机上的 Poki', '手机：Poki 还在手机上做', '手机：Poki 还在手机上做']);
+  assert.deepEqual([records[0].status, records[0].timing.pokiCalls, records[0].timing.waits], ['done', 3, 2]);
+  assert.ok(!JSON.stringify(records).includes('示例歌'), 'neither the task nor the answer is recorded');
 });
 
-test('the operator model failing is said as such, not as a dropped phone', async t => {
+test("Poki's answer is read by its structure: the answer line first, a task not done says why", () => {
+  assert.deepEqual(readPokiAnswer(finished('读了屏幕', {answer: '页面上是示例川菜馆，4.8 分'})).say, '页面上是示例川菜馆，4.8 分');
+  const notDone = readPokiAnswer(finished('没找到示例好友', {done: false}) + '\nerror: 联系人不存在');
+  assert.deepEqual([notDone.state, notDone.say], ['not_done', '没找到示例好友 联系人不存在']);
+  assert.equal(readPokiAnswer('Poki said: 屏幕上是设置页').state, 'answered');
+  assert.equal(readPokiAnswer(WORKING).state, 'working');
+});
+
+test('a phone whose Poki agent is off says how to turn it on; busy and offline are said at once', async t => {
   const h = await harness(t);
-  const phone = await dialPhone(h.port, h.key, h.secret, () => screenText('示例音乐'));
+  const offline = createPokiWorker({relay: h.relay, label: h.key.label});
+  assert.equal((await offline.run('task', {task: '打开示例相册'})).status, 'offline');
+  let reply = 'unknown tool ask_poki; the tools are look, do, status';
+  const phone = await dialPhone(h.port, h.key, h.secret, () => reply);
   t.after(() => phone.ws.close());
-  const complete = async function* () { throw Error('board model HTTP 502'); };
-  const operator = createIphoneOperator({relay: h.relay, label: h.key.label, complete});
-  const outcome = await operator.run('play', {app: '示例音乐', what: '示例歌'});
-  assert.equal(outcome.status, 'failed');
-  assert.match(outcome.message, /模型/u);
+  const worker = createPokiWorker({relay: h.relay, label: h.key.label});
+  // Poki marks an unknown tool isError: true, which the fake phone above does not.
+  const off = await createPokiWorker({relay: {...h.relay, connected: () => true, callTool: async () => ({content: [{type: 'text', text: reply}], isError: true})}, label: h.key.label}).run('task', {task: '打开示例相册'});
+  assert.equal(off.status, 'unavailable');
+  assert.match(off.message, /ask_poki/u);
+  reply = "busy: Poki's agent is already working on a task on this iPhone; nothing was done.";
+  assert.equal((await worker.run('task', {task: '打开示例相册'})).status, 'busy');
 });
 
-test('the first whole JSON object is read: fences, a second object and braces in strings', () => {
-  assert.deepEqual(parseDecision('```json\n{"do":[{"tap":1}],"why":"a}"}\n```\n{"done":true}'), {do: [{tap: 1}], why: 'a}'});
-  assert.equal(parseDecision('没有 JSON'), null);
+test('a phone that drops while Poki works reports unknown, never success', async t => {
+  const h = await harness(t);
+  const phone = await dialPhone(h.port, h.key, h.secret, () => { setTimeout(() => phone.ws.terminate(), 20); return undefined; });
+  const worker = createPokiWorker({relay: h.relay, label: h.key.label});
+  assert.equal((await worker.run('task', {task: '打开示例音乐'})).status, 'unknown');
+});
+
+test('tool arguments are checked; the backend gets raw look and do (with an intent) and the hand-off', () => {
+  assert.throws(() => iphoneCall('iphone_task', {task: ''}), /手机任务/u);
+  assert.throws(() => iphoneCall('iphone_open', {app: '示例'}), /未知/u);
+  assert.throws(() => iphoneOperation('iphone.do', {actions: [{tap: 1}]}), /intent/u);
+  assert.deepEqual(iphoneOperation('iphone.look', {}), ['look', {full: false}]);
+  assert.deepEqual(iphoneOperation('iphone.ask', {check: true}), ['ask', {check: true}]);
+  assert.throws(() => iphoneOperation('iphone.pay', {}), /Unknown/u);
+});
+
+test('the backend raw do reaches Poki with its intent and no picture; its answer comes back as text', async t => {
+  const h = await harness(t);
+  const phone = await dialPhone(h.port, h.key, h.secret, () => screenText('示例设置', ['  1 Button "无线局域网"']));
+  t.after(() => phone.ws.close());
+  const worker = createPokiWorker({relay: h.relay, label: h.key.label});
+  const outcome = await worker.run(...iphoneOperation('iphone.do', {actions: [{tap: 1}], intent: '打开无线局域网设置'}));
+  assert.deepEqual([outcome.status, outcome.front], ['observed', '示例设置']);
+  assert.deepEqual(phone.calls[0], {name: 'do', arguments: {actions: [{tap: 1}], picture: false, intent: '打开无线局域网设置'}});
 });

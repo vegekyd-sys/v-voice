@@ -4,7 +4,11 @@
 
 ## 结论
 
-语音 V 和后台 V 共用一套手机工具。语音模型一次调用就把事做完。能用系统能力（链接、Apple Music、短信面板）的就不点屏幕。必须点屏幕时，由手机上的 Poki 执行，并且由 V 直接连到手机，不再经过 Mac。发消息只准备草稿，由用户本人点发送；付款等操作一律交给用户本人。
+**12-06 晚改了方向（Tianyi）。** 手机上的事交给手机上 Poki 自己的智能体去做，把它当成一个 Worker。语音 V 只用一句话把任务交出去，结果回来再告诉用户，所以语音模型的负担很轻。后台 V 另外拿到 Poki 原样的 look/do，再加上同一个交接入口；这套工具接进 OpenClaw、在 VLab 测，由 Monitor 安排。
+
+先前的做法是 V 上跑一个快模型（DeepSeek flash），逐屏驱动 Poki 的 look/do。首次真机测试（放周杰伦，3 次）全部失败，而且这个做法本身上限就低：模型弱，最多 6 步，没有技能和记忆。这套已经删掉。
+
+V 仍然自己充当 Poki 的 relay，手机直接连到 V，不经过 Mac。发消息、付款、删除之前，Poki 会在手机上请本人确认。
 
 ## 现状（12-05 Codex 联动）
 
@@ -30,58 +34,34 @@
 
 ## 工具
 
-**语音模型能用的 4 个工具**（`lib/iphone/tools.mjs`）。只在本人已识别的个人通话（`ownerMedia`）里声明；访客、actor-scoped 和公开通话都没有。
+**语音模型：一个工具 `iphone_task`**（`lib/iphone/tools.mjs`），参数只有 `task`：用一句完整的话说清要在手机上做什么。只在本人已识别的个人通话（`ownerMedia`）里，而且连接器文件里有本人的手机时才声明；访客、actor-scoped 和公开通话都没有。
 
-**四个模型都能用**（Tianyi 12-06：一次更新，多处收益；Grok 不管）。
-- SeedDuplex、SeedRealtime、Gemini 4 Live 都是函数调用模型，共用 `session.mjs` 里同一张工具表，所以都会声明这 4 个工具，也都带上同一段手机路由说明。
-- SeedRealtime 有个限制：函数调用约 1 s 内没发完参数就会被自己取消（`shortToolCalls`）。所以它的 `iphone_send` 消息限 60 字，更长的交给 `delegate_to_v`。
-- GPT Live 1.1 没有函数工具，靠委派。它的委派说明里多了一行「手机」（`TOOL_BRIEFS`），知道后台能操作手机；它的路由器在有手机的通话里会拿到 `IPHONE_ROUTING`，并在这 4 个工具里挑。
-- 对比方法：`scripts/candidate/routing-eval.mjs` 用 `ROUTING_MODEL` 切换模型，`ROUTING_IPHONE=1` 表示本人通话，接一台只记录的替身手机；`scripts/candidate/router-eval.mjs` 用 `ROUTER_IPHONE=1`。另外有两组编造的手机用例：`routing-cases-iphone.json`、`router-cases-iphone.json`。
+- **四个模型都能用。** SeedDuplex、SeedRealtime、Gemini 4 Live 共用 `session.mjs` 的同一张工具表和同一段手机路由说明（`IPHONE_ROUTING`）。SeedRealtime 的参数要在约 1 s 内发完，所以它的 task 限 80 字（`shortToolCalls`）。GPT Live 1.1 靠委派：`TOOL_BRIEFS` 里有一行「手机」，它的路由器在有手机的通话里能选 `iphone_task`。
+- **交出去就回话。** 这次调用走后台任务那条路：工具马上回 `working`，V 只说一句已经交给手机；Poki 做完后，结果按后台结果的方式念出来，同样会显示在屏幕上。做的过程中，通话页的任务提示会显示「手机：交给手机上的 Poki」「手机：Poki 还在手机上做」。
+- **对比方法。** `scripts/candidate/routing-eval.mjs` 用 `ROUTING_MODEL` 切换模型，`ROUTING_IPHONE=1` 接一台只记录的替身手机；`scripts/candidate/router-eval.mjs` 用 `ROUTER_IPHONE=1`。手机用例都是编造的：`routing-cases-iphone.json`、`router-cases-iphone.json`。
 
-| 工具 | 参数 | 目标（调用 → 完成） |
-| --- | --- | --- |
-| `iphone_open` | app，query（可选） | 只打开：一次 Poki 调用；带搜索：≤ 6 s |
-| `iphone_play` | what，app | ≤ 4 s 出声（阶段 2 加系统信号后可达） |
-| `iphone_screen` | question（可选） | 只读文字 ≤ 2 s；带问题时看截图作答 ≤ 4 s |
-| `iphone_send` | app，to，text | 草稿 ≤ 6 s，不发送 |
+**Worker**（`lib/iphone/worker.mjs`）的做法：
 
-**后台 V 能用的操作。** 通话中经已有的 `/internal/device-request` 租约使用：`iphone.open`、`iphone.play`、`iphone.screen`、`iphone.send`，以及 Poki 原样的 `iphone.look` / `iphone.do`（`do` 必须带 intent）。用法写在 `skills/device-use/SKILL.md`。
+1. 经 relay 调用 Poki 的 `ask_poki {task}`。Poki 用自己的智能体在手机上做：用本人配的模型、存过的技能、操作确认，必要时用手机上的小模型做判断。
+2. 超过 relay 的等待时间时，Poki 会先回 `working:`，Worker 就在同一个 MCP 会话里用 `{check: true}` 继续等结果，一件事最多跟 5 分钟。
+3. 只按结构读 Poki 的回答：`result: done|not done: 摘要`、紧跟其后的答案行、`Poki said:`、`error:`。读出来的内容原样交还给 V。
 
-**执行器**（`lib/iphone/operator.mjs`）的步骤：
+**结果状态：** `done` 是做完了，把结果告诉用户；`not_done` 和 `failed` 如实转述原因；`busy` 表示 Poki 正在做别的事；`offline` 表示 Poki 没有连到 V；`unavailable` 表示 Poki 没有开 ask_poki 或没有设置模型，会告诉用户去哪里打开；`unknown` 表示连接中途断了，这件事可能已经做了，不重试；`still_working` 表示 5 分钟还没做完。
 
-1. 用 Poki 的 `launch` 打开 App。
-2. 由一个快模型（默认 DeepSeek flash，不开思考）同时看编号元素和 Poki 的截图（一个像素就是一个屏幕点），决定下一批动作。截图让只在画面里的东西（图片、没有文字标签的图标、视频画面）也看得到，元素列表里没有的可以按截图上的点去点。动作可以是 Poki 的 `path`、技能回放 `run`，也可以是点按和输入。只打开 App、不搜索时不用模型，也不要截图。`VOICE_IPHONE_PICTURES=0` 可以只用元素，用来对比速度。
-3. 每步都用 `do` 自带的读屏作为证据，不再另调 `look`。
-4. 最多 6 步，整件事 25 s 封顶。
-5. 完成的判定只看读回：前台 App 必须是开头打开的那个；草稿必须由 Poki 读回输入框里确实是这段文字。
+**后台 V 能用的操作。** 通话中经已有的 `/internal/device-request` 租约使用：`iphone.look`、`iphone.do`（必须带 intent），以及 `iphone.ask {task}` / `iphone.ask {check:true}`，后者就是同一个交接入口。用法写在 `skills/device-use/SKILL.md`。通话外、飞书里的后台 V，由 Monitor 做成 OpenClaw 工具（见路线图第 3 条）。
 
-**结果状态：**
+**手机上要做的设置。** `ask_poki` 在 Poki 0.5.2 里默认是关的：
 
-- `observed` / `draft_ready`：完成；
-- `locked`：手机锁着，请用户解锁；
-- `unknown`：连接中途断了，动作可能已经执行，不重试；
-- `needs_owner`：需要本人登录、输验证码或付款；
-- `offline` / `busy` / `unfinished` / `unconfirmed`：如实转述，不算完成。
+1. 在 Poki 的「设置 › 诊断 › 测试」里打开「ask_poki 工具」，下次启动 Poki 才生效。
+2. 在 Poki 里设置好它自己的模型，比如用 ChatGPT 登录或填一个 API key。
 
-**计时。** 每件事记一条 `iphone.task`：Poki 调用次数，每次调用的往返时间，其中手机自己读屏的时间和传输时间分开记，再加模型时间和每张截图的字节数。日志里不写屏幕内容，也不存截图。
+Poki 做事时，屏幕内容会发给这个模型服务商。
 
-**截图给后台 V（待做）。** 后台 V 的 `iphone.look` / `iphone.do` 现在只回文字：结果经 `scripts/device-call.mjs` 原样打到后台的标准输出，base64 放进去只会撑大上下文。要让后台也看图，得让 device-call 把截图存成私有文件、只回路径，这会改后台设备包，单独做。
+**计时。** 每件事记一条 `iphone.task`，只记状态、总耗时、relay 调用次数和等待次数，不记任务内容、回答，也不记屏幕。通话审计里，这个工具的参数只记字数，结果只记状态。
 
 ## 风险操作
 
-`iphone_send` 走草稿模式，代码层有三条结构规则，不依赖关键词：
-
-- 一批动作里，输入文字是最后一个动作，之后的动作会被截掉；
-- 草稿模式下永远不发送回车；
-- 文字填进去之后，任何后续动作都会被拒绝。
-
-确认方式依次是：
-
-1. 用户本人在 App 里点发送（默认）；
-2. 阶段 2 在灵动岛加“确认发送”按钮，需要 Face ID；
-3. 只口头说“发吧”不算数。
-
-此外，Poki 对外部 Agent 发起的发送、支付、删除步骤，自己还会在手机上再要一次批准。
+发消息、付款、删除、打电话、输密码之前，Poki 会在手机上请本人批准（实时活动或通知）。V 不绕过这一步，也不替用户点批准。只在电话里说一句「发吧」不算数，要在手机上点。
 
 ## 连接方式
 
@@ -90,13 +70,12 @@ Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机�
 - 只接受私有配置里的 label，并且要求 hello 里的 access 列表包含 V 这个 connector 的哈希；
 - secret 只放在私有配置里，不出现在其他地方；
 - Poki 要求 relay 在自己域名的根路径（`/v1/<label>/connect`），所以只在 relay 主机名上提供服务：`VOICE_IPHONE_RELAY_HOST`，不设时取服务自己的公开地址（候选就是它的 quick tunnel 主机）。
-- 连接器文件会重新读取（最多每秒检查一次）：手机加进文件后，下一次拨入就能连上，不用重启；从文件里删掉的手机会被断开。文件里没有手机（或文件还不存在）时 relay 是关着的：`/v1/` 路径完全不接管，和没有 relay 的服务一样。把本人的手机写进文件就打开，删掉就关上，都不用重启；电话里的 iphone_ 工具也要等文件里有本人的手机才会提供。
+- 连接器文件会重新读取（最多每秒检查一次）：手机加进文件后，下一次拨入就能连上，不用重启；从文件里删掉的手机会被断开。文件里没有手机（或文件还不存在）时 relay 是关着的：`/v1/` 路径完全不接管，和没有 relay 的服务一样。把本人的手机写进文件就打开，删掉就关上，都不用重启；电话里的 iphone_task 也要等文件里有本人的手机才会提供。
 
 | 环境变量 | 作用 |
 | --- | --- |
 | `VOICE_IPHONE_CONNECTOR_FILE` | 私有 JSON（600）：`{"phones":[{"owner":"tianyi","label":"…","secretHash":"…"}]}`，由 `scripts/iphone-connector-entry.mjs` 从 Poki 显示的连接器 URL 换算得到，不存密钥本身 |
 | `VOICE_IPHONE_RELAY_HOST` | 手机拨入的主机名；反向代理把这个主机的 `/v1/` 转发到 Voice 服务。不设时用 `RTC_H5_PUBLIC_ORIGIN` 的主机 |
-| `VOICE_IPHONE_MODEL` / `VOICE_IPHONE_API_KEY` | 执行器使用的模型；不设时使用 DeepSeek / OpenRouter 现有的 key |
 | `VOICE_IPHONE_LOG_DIR` | 计时日志（只有耗时）目录 |
 
 ## 验收：在手机上把 Poki 连到候选
@@ -109,7 +88,7 @@ Poki 自带 relay 协议（`docs/ios-core.md` §1，见 Poki 仓库）：手机�
 4. 在 Mac 上，用 `pbpaste | node scripts/iphone-connector-entry.mjs tianyi` 把剪贴板里的地址（通用剪贴板会同步过来）换算成 `{owner, label, secretHash}`，写进候选的连接器文件（600），然后清空剪贴板。stderr 里打印的 relay host 应该就是候选的主机。
 5. 保持 Poki 开着。「远程连接服务」那一行显示「在线」就说明握手通过了（之前会是「正在连接」或「离线」）；一分钟还没变，就把开关关掉再打开。
 
-之后的真机测速只做草稿：iphone_send 停在发送前，由本人决定发不发。测完在 Poki 的「外部连接」里撤销这个智能体，或者把「服务地址」改回原来的值。
+之后做真机测试前，先按上面「手机上要做的设置」打开 ask_poki。发消息由 Poki 在手机上请本人批准。测完在 Poki 的「外部连接」里撤销这个智能体，或者把「服务地址」改回原来的值。
 
 ## 公网入口方案（开之前需要 Tianyi 明确同意）
 
@@ -128,13 +107,14 @@ Poki 的 relay 必须放在一个独立域名的根路径上，所以要新开�
   - 代理层：按 IP 限制新连接频率，建议每分钟不超过 10 次。
   - 服务端：每个 label 只保留一个连接，新连接会替换旧连接；还没发 hello 的连接最多同时保留 3 个，超出的直接拒绝（4429）；10 s 内不发 hello 就关闭；90 s 没有任何消息就断开。
 - **日志**：Voice 服务只记连接、断开的状态和原因，以及每件事的计时，不记屏幕内容。代理的访问日志建议只保留状态码和时间；路径里的 label 是手机公钥指纹，不是密钥。
-- **带宽**：Tianyi 12-06 定：截图要传，不传会压低上限。Poki 的截图按屏幕点（约 393×852 的 JPEG），通常几十 KB 到一两百 KB；relay 单个回包封顶 4 MiB，与 Poki 自己的 Worker relay 一致。一件事最多约 8 次调用，按每次 150 KB 估算约 1.2 MB；截图还要再发给模型一次，V 的出口合计约 2.4 MB。就算每分钟 10 件事，也只有约 3 Mbps，约为 50 Mbps 出口的 6%。只打开 App、只读文字时不带截图。实际字节数记在计时里，真机测时核对。保活是每 25 s 一个 `ping`，可以忽略。
+- **带宽**：现在 V 只交任务、拿结果，截图留在手机和本人配置的模型之间，不经过 V，带宽可以忽略。保活是每 25 s 一个 `ping`。
 
 ## 路线图
 
-1. **阶段 1（本 PR）：服务端工具，V 直接连 Poki，不装新包。** 需要 Tianyi 做三件事：
+1. **阶段 1（本 PR）：语音 V 把任务交给手机上的 Poki，V 直接连 Poki，不装新包。** 需要 Tianyi 做四件事：
    - 在 Poki 设置里填一次 relay 地址；
    - 添加 V 为连接器；
+   - 打开 ask_poki，并设置 Poki 的模型；
    - 允许在真机上实测。
 
    入口域名的配置需要和 Monitor 协调。
@@ -144,7 +124,7 @@ Poki 的 relay 必须放在一个独立域名的根路径上，所以要新开�
    - 接入 MusicKit 和系统短信面板；
    - 用 `AVAudioSession.isOtherAudioPlaying` 作为“已在播放”的证据；
    - 在灵动岛加确认按钮。
-3. **阶段 3：后台 V 在通话外（飞书）也能用。** OpenClaw 工具插件调用 Voice 服务的同一套工具，只开放给已确认的本人。这是平台 PR，由 Monitor 把关；需要重启 Gateway 时先问 Tianyi。Monitor 12-06 给出的平台注意事项：
+3. **阶段 3：后台 V 在通话外（飞书）也能用。** OpenClaw 工具插件提供 Poki 的 look/do 和 ask_poki，只开放给已确认的本人。新的或难的手机任务由后台 V 自己用 look/do 做，做成后存成 Poki 的技能，以后交给 Poki 一步重放。这个阶段由 Monitor 安排，在 VLab 测。这是平台 PR，由 Monitor 把关；需要重启 Gateway 时先问 Tianyi。Monitor 12-06 给出的平台注意事项：
    - **身份**：照抄 V Browser 插件的做法，按发起人过滤设备，只给发起人自己的设备。`/vcc` 回环路径不带 requesterSenderId，桌面接管插件是靠 owner 兜底才跑通的。worker、vcodex、vds、vcc 四个 harness 都要实测，不能只测一个。
    - **参数**：用显式参数，不要靠 before_tool_call hook 改写参数。Codex 的 PreToolUse 会拦下这种 hook。
    - **配置**：插件要同时写进主 openclaw.json 和 worker 子进程读的 `experiments/agent-worker-isolation-v1/worker-openclaw.json`。只改主配置的话，worker 回合里看不到这个工具。
@@ -161,17 +141,16 @@ Poki 的 relay 必须放在一个独立域名的根路径上，所以要新开�
 
 ## 已验证与未验证
 
+**首次真机测试（12-06，旧做法）：** 用 SeedRealtime 说「用手机放一首周杰伦的歌」，3 次全部报失败。第 1 次是冷启动用了 15.5 s，Poki 回来的结果里没有屏幕，被误判成没打开；第 2、3 次是快模型没给出能执行的动作。旧做法因此换掉。
+
 **已验证（合成测试）：**
 
-- `tests/iphone-control.test.mjs`：假 Poki 手机（本地 Ed25519 密钥、编造的屏幕）经真实 WebSocket 拨入，覆盖握手、拒绝错误的密钥或 connector、打开加搜索、草稿不发送、锁屏、断线返回 unknown、前台不符不算完成，以及计时不含屏幕内容；
-- `lab/realtime-direct-tools/session.test.mjs`：只有本人通话会声明这些工具，调用直达执行器，不经过 Gateway；
-- 全量 `npm test`：1837 项。
+- `tests/iphone-control.test.mjs`：假 Poki 手机（本地 Ed25519 密钥、编造的回答）经真实 WebSocket 拨入。覆盖握手、拒绝错误的密钥或 connector、重放、连接器文件热加载；交接任务、用 check 跟进到出结果、按结构读回答；Poki 没开 ask_poki、Poki 正忙、手机离线、中途断线；以及计时不含任务和回答；
+- `lab/realtime-direct-tools/session.test.mjs`：只有本人通话会声明 `iphone_task`；工具马上回 working，结果回来后再交给 V；审计日志里没有任务和回答。
 
 **未验证：**
 
-- 真机速度和成功率；
-- 真实 Poki 0.5.2 与本 relay 的握手；
-- 快模型在真实 App 界面上的判断质量；
+- 真机上 ask_poki 的速度和成功率（要先开 ask_poki 并设置 Poki 的模型）；
 - 入口域名的部署。
 
 以上都不能说成真机验收。
