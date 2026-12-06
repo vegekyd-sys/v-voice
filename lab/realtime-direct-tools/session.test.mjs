@@ -4132,3 +4132,31 @@ test('a creation started while the caller is still being recognised counts for t
   say('r2','好，我来做这张合影。');
   assert(await until(()=>nudged()===1,4000));
 });
+
+// The private record of creations (creation-archive.mjs) and #352's not-made results: one outcome row per creation,
+// carrying the same category tool.delivered carries, whether it ran, failed, threw or never started.
+test('each creation has one outcome row in the private record, with the category its delivery carries',async t=>{
+  let mode='made';const catalog=['exec','process'];
+  const f=await fixture(async()=>{throw Error('must not call Gateway tool');},'grok',{catalog,mediaCli:{forCall:async()=>({execute:async()=>{
+    if(mode==='throws')throw Object.assign(Error('generator down'),{submission:'not-submitted'});
+    if(mode==='error')return {isError:true,why:'refused by generator',content:[{type:'text',text:'failed'}],details:{status:'failed'}};
+    return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const run=async(callId,next)=>{mode=next;f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare '纸船'"},callId);
+    await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId));await delay(10);
+    return {made:f.audit.filter(e=>e.type==='creation.made'&&e.callId===callId),delivered:f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId)};};
+  let {made,delivered}=await run('ok','made');
+  assert.equal(made.length,1);assert.equal(made[0].ok,true);assert.equal(made[0].url,'https://cdn.test/made.png');assert.equal(made[0].errorKind,undefined);
+  ({made,delivered}=await run('error','error'));
+  assert.equal(made.length,1);assert.equal(made[0].ok,false);assert.equal(made[0].errorKind,'execution-failed');assert.equal(made[0].why,'refused by generator');
+  ({made,delivered}=await run('throws','throws'));
+  assert.equal(made.length,1,'a thrown execution is recorded once, at delivery');assert.equal(made[0].ok,false);assert.equal(made[0].errorKind,delivered.errorKind);
+  catalog.splice(0);
+  ({made,delivered}=await run('revoked','made'));
+  assert.equal(delivered.errorKind,'authorization-revoked');
+  assert.equal(made.length,1,'never started, still one row');
+  assert.deepEqual([made[0].ok,made[0].errorKind,made[0].notMade],[false,'authorization-revoked','not-made']);
+  // Every creation asked for has its outcome, and nothing else is recorded as one.
+  assert.deepEqual(f.audit.filter(e=>e.type==='creation.asked').map(e=>e.callId),['ok','error','throws','revoked']);
+  assert.deepEqual(f.audit.filter(e=>e.type==='creation.made').map(e=>e.callId),['ok','error','throws','revoked']);
+});

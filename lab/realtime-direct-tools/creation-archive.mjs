@@ -37,7 +37,8 @@ function row(event){
   if(event.type==='creation.submitted')return {...base,command:text(event.command,16000),references:json(event.references,8000),
     ...(event.asset?{asset:text(event.asset,12),from:event.from?text(event.from,12):null,refs:json(event.refs,400)}:{}),...(event.frame?{frame:json(event.frame,400)}:{})};
   return {...base,ok:event.ok===true,...(event.asset?{asset:text(event.asset,12)}:{}),...(event.url?{kind:event.kind==='video'?'video':'image',url:text(event.url,4000)}:{}),
-    ...(event.taskId?{taskId:text(event.taskId,200)}:{}),...(event.why?{why:text(event.why,400)}:{})};
+    ...(event.taskId?{taskId:text(event.taskId,200)}:{}),...(event.why?{why:text(event.why,400)}:{}),
+    ...(event.errorKind?{errorKind:text(event.errorKind,40)}:{}),...(event.notMade?{notMade:text(event.notMade,40)}:{})};
 }
 async function privateDirectory(directory){
   await mkdir(directory,{recursive:true,mode:0o700});

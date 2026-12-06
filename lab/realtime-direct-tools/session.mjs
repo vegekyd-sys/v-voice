@@ -160,6 +160,13 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 // Every picture a creation command works from (--image / --ref), as written in it: links once they are lent.
 const creationReferences=command=>{try{const argv=mediaArgv(command);const out=[];for(let i=0;i<argv.length-1;i++)if(['--image','--ref'].includes(argv[i]))out.push({flag:argv[i].slice(2),value:argv[i+1]});return out.slice(0,8);}catch{return [];}};
 
+// A creation's one outcome row in the private record (creation-archive.mjs): from the execution when it ran, otherwise
+// from the tool result it ended with, with #352's category (tool-errors.mjs) and the not-made status V was given.
+function creationOutcome(s,audit,event){
+  if((s.creationOutcomes??=new Set()).has(event.callId))return;
+  s.creationOutcomes.add(event.callId);
+  audit({type:'creation.made',voiceSessionId:s.id,...event});
+}
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
 export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits,mediaAuthorization={}}) {
@@ -949,7 +956,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
-          audit({type:'creation.made',voiceSessionId:s.id,callId,...(shelved.id?{asset:shelved.id}:{}),ok:!output.isError&&Boolean(output.media?.url),...(output.media?.url?{kind:output.media.kind,url:output.media.url,...(output.media.taskId?{taskId:output.media.taskId}:{})}:{}),...(output.isError?{why:String(output.why??output.content?.[0]?.text??'').slice(0,400)}:{})});
+          creationOutcome(s,audit,{callId,...(shelved.id?{asset:shelved.id}:{}),ok:!output.isError&&Boolean(output.media?.url),...(output.isError?{errorKind:'execution-failed'}:{}),...(output.media?.url?{kind:output.media.kind,url:output.media.url,...(output.media.taskId?{taskId:output.media.taskId}:{})}:{}),...(output.isError?{why:String(output.why??output.content?.[0]?.text??'').slice(0,400)}:{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw cancelledError();}
           if(executionSignal.aborted||!current(s))throw cancelledError();
@@ -1067,8 +1074,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(auditToolArguments)audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
       // Every picture or video asked for, as the model asked for it, for the private record of creations (creation-archive.mjs:
       // on V only, never the call log or the page). With what the caller had last said when it came.
-      if(call.name===CREATE_VISUAL_TOOL.name||call.name==='exec'&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??''))
-        audit({type:'creation.asked',voiceSessionId:s.id,callId:call.callId,tool:call.name,model:s.model,args:call.args??null,request:s.latestUserTurn?.text??''});
+      const recorded=call.name===CREATE_VISUAL_TOOL.name||call.name==='exec'&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??'');
+      if(recorded)audit({type:'creation.asked',voiceSessionId:s.id,callId:call.callId,tool:call.name,model:s.model,args:call.args??null,request:s.latestUserTurn?.text??''});
       // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
       // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
       const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
@@ -1080,6 +1087,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(used()){
         audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
         try{s.bridge.submitToolResult(call.callId,creationNotMade('requested'));}catch{}
+        if(recorded)creationOutcome(s,audit,{callId:call.callId,ok:false,notMade:creationNotMade('requested').status});
         return;
       }
       const priorCreationTurn=s.creationTurn,creationTurn=s.callerTurns??0;
@@ -1338,6 +1346,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(failed)failure??=result?.cancelled?'cancelled':result?.isError?'execution-failed':'other';
       // A creation that made nothing leaves the caller's request unused, once: the model may try it again.
       if(creates&&failed&&failure!=='cancelled'&&s.creationTurn===creationTurn&&s.creationRetried!==creationTurn){s.creationRetried=creationTurn;s.creationTurn=priorCreationTurn;}
+      if(recorded&&failed)creationOutcome(s,audit,{callId:call.callId,ok:false,errorKind:failure,...(typeof result?.status==='string'?{notMade:result.status}:{})});
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result}),...(failed?{errorKind:failure}:{})});
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);

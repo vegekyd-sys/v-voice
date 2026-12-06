@@ -51,8 +51,12 @@ test('only an image or a video over HTTPS within its size is copied; anything el
   for(const [callId,url] of [['c1','http://cdn.test/plain.png'],['c2','https://cdn.test/page.png'],['c3','https://cdn.test/huge.png'],['c4','https://cdn.test/missing.png']])
     archive.record({type:'creation.made',voiceSessionId:CALL,callId,ok:true,kind:'image',url});
   // Not made: nothing to fetch.
-  archive.record({type:'creation.made',voiceSessionId:CALL,callId:'c5',ok:false,why:'generator refused'});
+  archive.record({type:'creation.made',voiceSessionId:CALL,callId:'c5',ok:false,why:'generator refused',errorKind:'execution-failed'});
+  // Never started (session.mjs: #352's not-made result): its category and the status V was given are kept.
+  archive.record({type:'creation.made',voiceSessionId:CALL,callId:'c6',ok:false,errorKind:'authorization-revoked',notMade:'not-made'});
   await archive.settled();
+  const outcomes=Object.fromEntries((await rows(directory)).filter(row=>row.type==='creation.made'&&!row.ok).map(row=>[row.callId,[row.errorKind,row.notMade]]));
+  assert.deepEqual([outcomes.c5,outcomes.c6],[['execution-failed',undefined],['authorization-revoked','not-made']]);
   const failed=(await rows(directory)).filter(row=>row.type==='creation.archive-failed');
   assert.deepEqual(failed.map(row=>[row.callId,row.why]),[['c1','not-https'],['c2','not-image'],['c3','too-large'],['c4','http-404']]);
   const day=(await readdir(path.join(directory,'files')).catch(()=>[]))[0];
