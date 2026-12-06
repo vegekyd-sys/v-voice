@@ -19,9 +19,11 @@ to be read as written (`script: true`, as a lesson is).
    decides all three; the service has no keyword lists.
 2. **Where.** `here` asks the phone for its position once, for this call only (`s.location`, the App's native
    location or the browser's). A named place is looked up instead, and the phone is not asked.
-3. **Lookup.** Brave local results (`createPlaceSearch`): name, coordinates, rating and its source, price range,
-   today's hours read in the place's own time zone, phone, address, thumbnail. Distances are measured from the caller
-   or the named place; far-off branches are dropped.
+3. **Lookup.** `createPlaceLookup` (`lab/realtime-direct-tools/amap.mjs`): in mainland China Amap (高德 Web service
+   v5, `VOICE_AMAP_KEY`): Chinese names, rating, average spend, today's hours, phone, photos, in GCJ-02 (the phone's
+   WGS84 position is converted first). Abroad, or for a place Amap does not know, or when Amap fails: Brave local
+   results (`createPlaceSearch`). A place named again without its city is looked for in the city the call was last
+   about. Distances are measured from the caller or the named place; far-off branches are dropped.
 4. **Writer.** `createPlaceRecommender` (`lab/gpt-live-h5/board-places.mjs`), on the lesson writer's model. It gets
    the numbered facts (no coordinates), the wish, what is already on screen and the last script, and returns a title,
    a 3–7 sentence script and its picks (number, a short reason, and a cue copied from the script). It may pick none
@@ -46,14 +48,33 @@ Booking, queueing or detailed reviews go to `delegate_to_v` with the place's nam
   their own map.
 - Writer records for unidentified, public or actor-scoped callers are redacted, as lessons are.
 
+## Amap from the Shanghai machine
+
+V is in Singapore. In the evening the way into China loses a fifth or more of its packets (12-06 23:37: 16–34% of
+pings, a quarter of a tunnel's bytes sent twice) and each loss costs a 0.3 s wait, so an Amap lookup from V took
+2.4–6.5 s and sometimes timed out. The Shanghai machine reaches Amap in 25 ms, so the whole lookup runs there
+(`amap-relay.mjs`) and V asks for it once:
+
+- Shanghai machine: `v-voice-amap-relay.service` runs `amap-relay-server.mjs` on its loopback (26497) as its own
+  no-login user, from `/opt/v-voice-amap-relay/<commit>` (only `amap.mjs`, `places.mjs` and the relay). It keeps no
+  key (V sends it with each request, inside the tunnel) and logs no request or answer.
+- V: `voice-amap-tunnel@26496` and `@26498`, two kept-open SSH tunnels as their own no-login user, with a key the
+  Shanghai machine accepts only for forwarding to that one port (no shell, no other forward).
+- The service: `VOICE_AMAP_RELAY=http://127.0.0.1:26496,http://127.0.0.1:26498` asks both tunnels at once and
+  takes the first answer (the machine looks each request up once); with no answer in 4 s Amap is asked from V.
+- Measured from V (12-06 23:50, eight places in a row, twice): through the machine 0.27–0.74 s per lookup, every
+  one answered; from V directly 2.4–6.5 s with three timeouts in sixteen.
+- A personal Amap key allows a few requests a second; one refused for that is asked again 0.4 s later.
+- Answers are a few KB compressed: nothing that competes with the speakers' voice on the machine's uplink.
+
 ## Buttons
 
-`place-links.mjs`: 导航 opens Amap in mainland China (WGS84 links), Apple Maps on an iPhone elsewhere, Google Maps
+`place-links.mjs`: 导航 opens Amap in mainland China (in the lookup's datum: GCJ-02 from Amap, WGS84 from Brave), Apple Maps on an iPhone elsewhere, Google Maps
 otherwise; walking when within 1.5 km, else public transport. 电话 is a `tel:` link on the web only — the App's web view
 opens only http(s) links until a native release adds `tel:`.
 
 ## Later phases
 
-- Amap POI search for China (needs a key; GCJ-02 → WGS84), Google Places where enabled.
+- Routes and travel time (Amap direction API), hotels' own card fields, Google Places where enabled.
 - 电话 and 存到飞书 in the App (native release), travel time and weather on the cards.
 - Preference memory (server-side, private), trip cards, and handing a chosen place to the backend V to book.
