@@ -53,14 +53,14 @@
  *                 plays, so V's own voice leaks back and cancels it about a second in (12/02, 2 of 3 App calls).
  */
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true}),
+  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts, redial)
   // and seedrealtime-provider.mjs are no longer used.
   seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
-  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any'}),
+  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */

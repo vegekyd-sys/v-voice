@@ -692,11 +692,11 @@ for(const model of ['grok','seeduplex']) test(`${model} delegates the actual fin
 });
 
 // call-handoff.mjs: a model with the callHandoff trait hands the backend the call's own words and is told what happens to
-// the task after the call; SeedDuplex as it runs (no such trait) is unchanged, word for word.
+// the task after the call; a model without the trait (Grok) is unchanged, word for word.
 for(const handoff of [true,false])test(`a delegated task ${handoff?'carries the call\'s own words and the after-call facts':'is unchanged for a model without callHandoff'}`,async t=>{
  const replyTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_handoff',accountId:'lab',to:'oc_handoff'};
  const f=await fixture(async(args,method)=>method==='send'?{messageId:'om_fixture'}:{ok:true},'seeduplex',{replyTarget,sessionKey:replyTarget.sessionKey,sessionBound:true,
-   traitsFor:model=>model==='seeduplex'&&handoff?{...currentTraits(model),callHandoff:true}:currentTraits(model)});
+   traitsFor:model=>({...currentTraits(model),callHandoff:handoff})});
  t.after(()=>f.service.dispose());
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'编号丁：预算不超过三千块，只要靠窗的座位。'});
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'好，帮我订下周二去成都的票。'});

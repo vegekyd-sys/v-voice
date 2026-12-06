@@ -76,6 +76,16 @@ test('a long task is acknowledged at once and its result is spoken when it comes
   assert(sent.every(e=>Buffer.byteLength(e.content[0].text)<=480));
   f.bridge.completeBackgroundTool(idOf(2),{result:'再来一次'});assert.equal(appends(f).length,sent.length);
 });
+test('a long task\'s ack carries what happens after the call, as a fact for the model (call-handoff.mjs)',async()=>{
+  const {handoffFacts}=await import('./call-handoff.mjs');
+  const facts=handoffFacts({sessionKey:'agent:makaron:feishu:group:oc_fixture',delivers:true});
+  const f=await fixture();await ready(f);say(f,idOf(3),'帮我调研三款扫地机器人写成报告');await new Promise(r=>setTimeout(r,5));
+  f.bridge.beginBackgroundTool(idOf(3),'调研',{facts});
+  const said=appends(f).filter(e=>e.channel==='commentary').map(e=>e.content[0].text).join('');
+  assert.match(said,/^已受理，正在办/u);assert.match(said,/挂断电话也不会停[\s\S]*这个飞书群/u);
+  assert(appends(f).every(e=>Buffer.byteLength(e.content[0].text)<=480));
+  assert(appends(f).every(e=>e.channel==='commentary'),'a fact, never a line to say');
+});
 test('an explanation is prepared in the background and its script is given to be read as written',async()=>{
   const f=await fixture({tools:[{type:'function',name:'explain_on_board',parameters:{type:'object',properties:{topic:{type:'string'}},required:['topic']}},{type:'function',name:'delegate_to_v',parameters:{type:'object',properties:{question:{type:'string'}},required:['question']}}]});
   await ready(f);say(f,idOf(3),'给我讲解一下为什么天空是蓝色的');await new Promise(r=>setTimeout(r,5));

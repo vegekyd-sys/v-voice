@@ -7,7 +7,7 @@
 //    made to say: the task runs on after the call ends, and its progress shows in this conversation's
 //    Feishu task card. When and how to tell the caller is the model's own judgement.
 //
-// Which models take part is a trait (capabilities.mjs `callHandoff`); the stable models are unchanged.
+// Which models take part is a trait (capabilities.mjs `callHandoff`): SeedRealtime, Gemini 4 Live, SeedDuplex, GPT Live 1.1.
 
 const ROLE_NAME = Object.freeze({user:'来电者', assistant:'V'});
 
