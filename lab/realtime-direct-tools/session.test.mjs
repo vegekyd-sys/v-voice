@@ -3823,7 +3823,7 @@ function stallingGateway(){
       return new Promise((resolve,reject)=>questions.push({resolve,reject}));
     }};
 }
-const stallModels=[['seeduplex',{}],['seedrealtime',{apiKeys:{seedrealtime:'sr-key'},traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex'])}]];
+const stallModels=[['seeduplex',{}],['seedrealtime',{apiKeys:{seedrealtime:'sr-key'},traitsFor:currentTraits}]];
 
 for(const [model,extra] of stallModels)test(`${model}: with the Gateway not answering, a creation goes ahead on the call's recent confirmation instead of waiting 20 s`,async t=>{
   const gateway=stallingGateway(),commands=[];
@@ -3892,7 +3892,7 @@ test('a Gateway that does not answer and has not confirmed lately: the creation 
 // model's create_visual for the addition came 0.3 s before the addition's words were recognised.
 test('with 主动说话 on, a creation for words the caller is still saying is not refused as "no new request"',async t=>{
   const commands=[];
-  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex']),
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:currentTraits,
     mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
   t.after(()=>f.service.dispose());
   const id=f.reservation.voiceSessionId;
@@ -3934,7 +3934,7 @@ test('with 主动说话 on, a creation for words the caller is still saying is n
 
 test('with 主动说话 on, a creation that made nothing leaves the caller\'s request for one more try',async t=>{
   const commands=[];let fail=true;
-  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex']),
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:currentTraits,
     mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);if(fail){fail=false;throw Object.assign(Error('generator down'),{submission:'not-submitted'});}return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
   t.after(()=>f.service.dispose());
   const id=f.reservation.voiceSessionId;
@@ -3982,7 +3982,7 @@ for(const [name,beforeReply,expectEcho] of [
 // those words opened, then spoke its fixed nudge for a creation that had been asked for and answered.
 test('a creation started while the caller is still being recognised counts for that turn: no unkept-promise nudge',async t=>{
   const commands=[];
-  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:traitsWithTrials(['seedrealtime-on-seeduplex']),
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'sr-key'},ownerMedia:true,traitsFor:currentTraits,
     mediaPromise:async()=>({promised:true,probability:0.9,ms:1}),
     mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:true,content:[{type:'text',text:'generator down'}],details:{status:'failed',submission:'not-submitted',code:'executor_unavailable',exitCode:1}};}})}});
   t.after(()=>f.service.dispose());
