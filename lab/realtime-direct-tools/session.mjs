@@ -140,7 +140,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,pendingClaims=null,resultRepeats=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,pendingClaims=null,resultRepeats=null,judgeCapMs=2500,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -210,16 +210,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       s.bridge.handleBargeIn({confirmed:true});
       return true;
     }
+    // (Every judge here fails open: `askJudge` gives no verdict for an error, nothing, or no answer within `judgeCapMs`, and
+    // nothing waits for it: the reply plays meanwhile. A verdict that comes once V has gone on to another reply stops nothing.)
     // A result V has just told (a backend task's, a lesson): the caller's "好的" or "是" is not a cue to say it again.
     // For `taskClaims: 'judged'`, in the caller's next two turns, each reply is read once against it (pending-claims.mjs
     // createRepeatJudge) and stopped if it repeats it unasked. A question about it, or "再说一遍", is answered.
     if(traitsOf(s).taskClaims==='judged'&&resultRepeats&&s.announced&&s.repeatAsked!==responseId){
       const since=(s.callerTurns??0)-s.announced.turns;
       if(since>=1&&since<=2&&Date.now()-s.announced.at<120000&&(final||Array.from(head.replace(/\s/gu,'')).length>=PENDING_CLAIM_MIN_CHARS)){
-        s.repeatAsked=responseId;const epoch=s.epoch,announced=s.announced;
-        void resultRepeats({result:announced.text,caller:s.latestUserTurn?.text??'',said:head.slice(0,300)}).catch(()=>null).then(verdict=>{
-          audit({type:'speech.repeat-judged',voiceSessionId:s.id,repeats:verdict?.repeats===true,probability:verdict?.probability??null,ms:verdict?.ms??null});
-          if(verdict?.repeats!==true||!current(s)||s.epoch!==epoch)return;
+        s.repeatAsked=responseId;const epoch=s.epoch,announced=s.announced,askedAt=performance.now();
+        void askJudge(resultRepeats,{result:announced.text,caller:s.latestUserTurn?.text??'',said:head.slice(0,300)}).then(verdict=>{
+          audit({type:'speech.repeat-judged',voiceSessionId:s.id,repeats:verdict?.repeats===true,probability:verdict?.probability??null,ms:verdict?.ms??Math.round(performance.now()-askedAt)});
+          if(verdict?.repeats!==true||!current(s)||s.epoch!==epoch||s.replyId!==responseId)return;
           if(s.replyId===responseId&&s.replyHead)s.droppedReply=responseId??null;
           s.bridge.handleBargeIn({confirmed:true});
           if(responseId){s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);emit(s,{type:'audio.clear',reason:'repeat',retiredResponseId:responseId});}
@@ -236,10 +238,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // the task has not. No answer, or no judge: nothing is retired. The words below stay only for a model without the trait.
     if(traitsOf(s).taskClaims==='judged'){
       if(!pendingClaims||s.claimAsked===responseId||!final&&Array.from(head.replace(/\s/gu,'')).length<PENDING_CLAIM_MIN_CHARS)return false;
-      s.claimAsked=responseId;const callId=unconfirmed?null:s.backgroundCallId,epoch=s.epoch;
-      void pendingClaims({task:unconfirmed?made.task:s.backgroundTask,said:head.slice(0,300)}).catch(()=>null).then(verdict=>{
-        audit({type:'speech.pending-claim-judged',voiceSessionId:s.id,...(callId?{callId}:{}),claims:verdict?.claims===true,probability:verdict?.probability??null,ms:verdict?.ms??null});
-        if(verdict?.claims!==true||!current(s)||s.epoch!==epoch||s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs)return;
+      s.claimAsked=responseId;const callId=unconfirmed?null:s.backgroundCallId,epoch=s.epoch,askedAt=performance.now();
+      void askJudge(pendingClaims,{task:unconfirmed?made.task:s.backgroundTask,said:head.slice(0,300)}).then(verdict=>{
+        audit({type:'speech.pending-claim-judged',voiceSessionId:s.id,...(callId?{callId}:{}),claims:verdict?.claims===true,probability:verdict?.probability??null,ms:verdict?.ms??Math.round(performance.now()-askedAt)});
+        if(verdict?.claims!==true||!current(s)||s.epoch!==epoch||s.replyId!==responseId||s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs)return;
         if(unconfirmed?s.unconfirmedCreation!==made:s.backgroundCallId!==callId||!s.pending.has(callId))return;
         // (Its words may all be in already, and its audio on the phone: stopped there too.)
         if(s.replyId===responseId&&s.replyHead)s.droppedReply=responseId??null;
@@ -504,6 +506,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   const openFloor=s=>{const floor=s.floor;if(!floor)return;s.floor=null;clearTimeout(floor.timer);for(const item of floor.held)item.deliver();};
   // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
+  // A decision model's verdict, or null: an error (thrown or rejected), nothing, or no answer within `judgeCapMs` is no verdict.
+  const askJudge=(judge,input)=>new Promise(resolve=>{
+    const timer=setTimeout(()=>resolve(null),judgeCapMs);timer.unref?.();
+    Promise.resolve().then(()=>judge(input)).then(verdict=>verdict&&typeof verdict==='object'?verdict:null,()=>null).then(verdict=>{clearTimeout(timer);resolve(verdict);});
+  });
   // A media command that makes something (not one asking how it is going).
   const createsMedia=command=>/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(command??'');
   const dropReply=(s,responseId)=>{(s.droppedReplies??=new Set()).add(responseId);if(s.droppedReplies.size>8)s.droppedReplies.delete(s.droppedReplies.values().next().value);};
@@ -1041,7 +1048,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     }
     if(s.mediaCliAvailable)s.mediaRecovery=createMediaTurnRecovery({
       // (No judge for a judged model: never nudged, rather than by the words.)
-      judge:traitsOf(s).mediaPromise==='judged'?mediaPromise??(async()=>null):null,
+      judge:traitsOf(s).mediaPromise==='judged'?(input=>mediaPromise?askJudge(mediaPromise,input):Promise.resolve(null)):null,
       // (A promised explanation is a slip only where explaining is the lesson tool; a model that explains in its own words has none.)
       lessons:()=>traitsOf(s).explains==='lesson',
       // (A bridge that repairs its own unkept promises, GPT Live's, is sent no nudge: there a typed message is the caller's words.)
@@ -1308,7 +1315,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
           // (What is to be told: once V has said it, a reply that only repeats it is weighed against it; see `deliver`.)
-          if(!result?.cancelled)s.resultToTell={text:String(options.spokenText??presentation?.text??'').slice(0,600),replyId:s.replyId};
+          if(!result?.cancelled)s.resultToTell={text:String(options.spokenText??presentation?.text??'').slice(0,600),replyId:s.replyId,at:Date.now()};
           if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
           target.completeBackgroundTool(call.callId,payload,options);
         }
@@ -1392,6 +1399,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // given the result to tell in its own words (GPT Live) has told it when its next reply after the hand-over ends.)
         if(role==='assistant'&&final&&text.trim()){
           if(source==='V-backend'||source==='V-backend-summary'){s.announced={text:text.slice(0,600),at:Date.now(),turns:s.callerTurns??0};s.resultToTell=null;}
+          // (Not told within a minute: no longer what a reply would repeat.)
+          else if(!source&&s.resultToTell&&Date.now()-s.resultToTell.at>60000)s.resultToTell=null;
           else if(!source&&s.resultToTell?.text&&metadata.responseId!=null&&metadata.responseId!==s.resultToTell.replyId){s.announced={text:s.resultToTell.text,at:Date.now(),turns:s.callerTurns??0};s.resultToTell=null;}
         }
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}

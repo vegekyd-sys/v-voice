@@ -36,10 +36,11 @@ export function createMediaTurnRecovery({state,resume,judge=null,lessons=()=>tru
       if(s.making){promise=null;return;}
       if(judged){
         if(promise.verdict===undefined){
-          const asked=promise;asked.verdict=null;asked.pending=true;
+          // (No verdict, from an error, nothing or the judge's time cap, is no promise: `pending` always ends.)
+          const asked=promise,askedAt=now();asked.verdict=null;asked.pending=true;
           Promise.resolve().then(()=>judge({request,said:asked.text})).catch(()=>null).then(verdict=>{
             asked.pending=false;asked.kind=verdict?.promised===true?'media':verdict?.explains===true&&lessons()?'lesson':null;asked.verdict=asked.kind!==null;
-            audit({type:'media.promise-judged',promised:verdict?.promised===true,explains:verdict?.explains===true,probability:verdict?.probability??null,ms:verdict?.ms??null});
+            audit({type:'media.promise-judged',promised:verdict?.promised===true,explains:verdict?.explains===true,probability:verdict?.probability??null,ms:verdict?.ms??Math.round(now()-askedAt)});
             if(!asked.verdict&&promise===asked)promise=null;
           });
           return;

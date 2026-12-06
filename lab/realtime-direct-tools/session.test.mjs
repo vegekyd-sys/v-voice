@@ -9,6 +9,8 @@ import {createDirectVoiceService,directInstructions} from './session.mjs';
 import {traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
+import {createPendingClaimJudge,createRepeatJudge} from './pending-claims.mjs';
+import {createMediaPromiseJudge} from './media-turn-recovery.mjs';
 import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES,SEED_REALTIME_UPSTREAM} from '../seeduplex-realtime-provider.mjs';
 import {speakerProfile} from '../speaker-native/stream-service.mjs';
 import {VOICE_CAPABILITY_POLICY} from '../gpt-live-h5/capability-policy.mjs';
@@ -4010,4 +4012,75 @@ test('judged promises (gpt-live-11, scripted lessons): a promise to explain is l
   await delay(300);
   assert(!gptWire.heard(f).some(x=>x.includes('系统执行检查')));
   assert(!gptRoute.asked.some(x=>x.includes('系统执行检查')));
+});
+
+// Every judge fails open (12/06: one integration build dropped the caller's words when it could not judge, another stuck
+// 9 s after a timeout). A decision model that never answers or answers late, errors, or answers nothing, or no key at all:
+// V's reply plays uncut, the caller's next words are heard and answered, and the audit says what the judge gave (nothing).
+// The judges are the production ones (pending-claims.mjs, media-turn-recovery.mjs) with short caps; the promise judge in
+// `timeout` and `error` is a bare function, so the service's own cap (`judgeCapMs`) and catch are what hold.
+const never=()=>new Promise(()=>{});
+const FAILURES={
+  timeout:()=>({pendingClaims:createPendingClaimJudge({timeoutMs:40,evaluate:never}),
+    resultRepeats:createRepeatJudge({timeoutMs:40,evaluate:async()=>{await delay(150);return {answers:{repeats:{type:'noul',noul:0.99}}};}}),
+    mediaPromise:never,judgeCapMs:60}),
+  error:()=>({pendingClaims:createPendingClaimJudge({evaluate:()=>{throw Error('decisions HTTP 500');}}),
+    resultRepeats:createRepeatJudge({evaluate:async()=>{throw Error('decisions HTTP 429');}}),
+    mediaPromise:()=>{throw Error('no route to decisions');}}),
+  empty:()=>({pendingClaims:createPendingClaimJudge({evaluate:async()=>null}),
+    resultRepeats:createRepeatJudge({evaluate:async()=>({})}),
+    mediaPromise:createMediaPromiseJudge({evaluate:async()=>({answers:{}})})}),
+  'no key':()=>({pendingClaims:null,resultRepeats:null,mediaPromise:null}),
+};
+for(const w of JUDGED_WIRES)for(const [failure,judges] of Object.entries(FAILURES))test(`judges fail open (${w.model}, ${failure}): V's replies play uncut and the next turn is answered`,async t=>{
+  const j=judges(),hasJudge=Boolean(j.pendingClaims);
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{...j,mediaCli:{forCall:async()=>({execute:async()=>({})})},narration:{...FAST_NARRATION,firstMs:60000}});
+  const shown=text=>f.client.sent.some(e=>e.type==='transcript'&&e.role==='assistant'&&e.text?.includes(text));
+  const judged=type=>f.audit.filter(e=>e.type===type);
+  const nothingCut=()=>{
+    assert(!f.audit.some(e=>['speech.premature-completion-cut','speech.repeat-cut'].includes(e.type)),'nothing retired');
+    assert(!f.client.sent.some(e=>e.type==='audio.clear'&&['premature-claim','repeat'].includes(e.reason)),'nothing stopped on the phone');
+    assert(!f.upstream.sent.some(e=>e.type==='response.cancel'),'nothing cancelled upstream');
+  };
+  const noVerdict=row=>{assert.equal(row.probability,null);assert.equal(typeof row.ms,'number');};
+  // A claim while a task runs.
+  await delegatedOn(w,f,'查一下我这周有几个会');
+  w.caller(f,'qa','对，是这样');w.says(f,'a','对，是4个，刚才那个数已经对上了。');
+  if(hasJudge){assert(await until(()=>judged('speech.pending-claim-judged').length===1),'judged');noVerdict(judged('speech.pending-claim-judged')[0]);}
+  await delay(200);nothingCut();assert(shown('是4个'),'the reply is shown');
+  w.done(f,'a');
+  // A repeat of a result just told.
+  const result='这周一共三场会，周一、周三、周五。';
+  f.completeBackend(result);assert(await until(()=>w.heard(f).some(x=>x.includes('一共三场会'))));
+  w.told(f,result);await delay(20);
+  w.caller(f,'q1','好的');w.says(f,'q1','那三场分别在周一、周三和周五。');
+  if(hasJudge){assert(await until(()=>judged('speech.repeat-judged').length===1),'judged');noVerdict(judged('speech.repeat-judged')[0]);}
+  await delay(200);nothingCut();assert(shown('那三场分别在'));
+  w.done(f,'q1');
+  // A promise of a picture with no creation call.
+  w.caller(f,'q2','给我画一张Q版的。');w.says(f,'q2','好，我这就给你画一张Q版的。');w.done(f,'q2');
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>judged('media.promise-judged').length>0,5000),'the promise is judged (no verdict) within its cap');
+  for(const row of judged('media.promise-judged'))noVerdict(row);
+  await delay(100);
+  assert(!f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'),'no verdict: no follow-up');
+  // The caller's next words are heard, and answered at once.
+  w.caller(f,'q3','那明天呢？');
+  assert(await until(()=>f.client.sent.some(e=>e.type==='transcript'&&e.role==='user'&&e.text==='那明天呢？')),'the caller\'s words are kept');
+  w.says(f,'q3','明天没有会，可以好好休息。');
+  assert(await until(()=>shown('明天没有会'),500),'and answered without waiting on any judge');
+  w.done(f,'q3');nothingCut();
+});
+// A verdict that comes once V has gone on to another reply stops nothing: it would cut the answer to the caller's next words.
+for(const w of JUDGED_WIRES)test(`judges fail open (${w.model}): a late "yes" does not cut the reply V has gone on to`,async t=>{
+  const pendingClaims=async({said})=>{await delay(120);const claims=/4个/u.test(said);return {claims,probability:claims?0.95:0.02,ms:120};};
+  const f=await openJudged(t,w,async()=>({ok:true,output:{}}),{pendingClaims,narration:{...FAST_NARRATION,firstMs:60000}});
+  await delegatedOn(w,f,'查一下我这周有几个会');
+  w.caller(f,'qa','对，是这样');w.says(f,'a','对，是4个，刚才那个数已经对上了。');w.done(f,'a');
+  w.caller(f,'qb','那明天呢？');w.says(f,'b','明天的我还在查，查完告诉你。');
+  assert(await until(()=>f.audit.filter(e=>e.type==='speech.pending-claim-judged').length===2));
+  await delay(50);
+  assert(!f.audit.some(e=>e.type==='speech.premature-completion-cut'));
+  assert(!f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='premature-claim'));
+  assert(f.client.sent.some(e=>e.type==='transcript'&&e.text?.includes('明天的我还在查')));
 });
