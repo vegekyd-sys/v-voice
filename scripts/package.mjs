@@ -34,8 +34,9 @@ names.push('lib/call-summary.mjs','lib/ios-bindings.mjs','lib/relay-usage.mjs','
 names.push('lab/gpt-live-h5/caller-context.mjs','lib/feishu-caller-identity.mjs','lab/gpt-live-h5/feishu-client-login.mjs','lab/gpt-live-h5/feishu-desktop.mjs','lib/feishu-actor-gateway.mjs','lib/feishu-conversation-directory.mjs');
 names.push('lab/gpt-live-h5/feishu-confirmation-client.mjs','lib/access-context.mjs','lib/public-voice-gateway.mjs','lab/gpt-live-h5/public-instructions.mjs');
 names.push('lib/backend-device-bundle.mjs','scripts/install-backend-device-bundle.mjs');
-// A synthetic-test Candidate's one choke point (VOICE_SYNTHETIC=1), and the guard its scripts call before dialing.
-names.push('lib/synthetic-gateway.mjs','scripts/candidate/synthetic-guard.mjs');
+// A synthetic-test Candidate's one choke point (VOICE_SYNTHETIC=1). The dialing guard (scripts/candidate/synthetic-guard.mjs)
+// runs from a checkout with the dialing scripts, so it is not shipped.
+names.push('lib/synthetic-gateway.mjs');
 names.push('lib/voice-agent-control.mjs','lib/voice-cli-contract.mjs','bin/v-voice.mjs','lib/voice-calls.mjs','lib/voice-calls-render.mjs');
 names.push(...run('ls-files','skills').split('\n').filter(Boolean));
 names.push('lab/gpt-live-h5/model-options.mjs');
