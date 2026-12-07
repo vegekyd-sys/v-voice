@@ -144,6 +144,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // A synthetic-test service's refusals (lib/synthetic-gateway.mjs): what was refused and why, never its target or arguments.
+    if(['synthetic.tool-refused','synthetic.target-refused','synthetic.rpc-refused'].includes(event.type))
+      return enqueue({...owner,type:event.type,...Object.fromEntries(['method','name','field','reason'].filter(k=>typeof event[k]==='string'&&/^[\w.:-]{1,60}$/u.test(event[k])).map(k=>[k,event[k]]))});
+    if(event.type==='backend.dry-run')return enqueue({...owner,type:event.type,...(typeof event.taskId==='string'?{taskId:event.taskId.slice(0,80)}:{}),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),question:String(event.question??'').slice(0,200)});
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.

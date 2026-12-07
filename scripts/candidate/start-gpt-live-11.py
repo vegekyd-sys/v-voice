@@ -11,6 +11,9 @@ user). The Candidate only reads it and never refreshes it.
 
   sudo python3 start-gpt-live-11.py            # expects <root>/voice from `npm run package`
   sudo python3 start-gpt-live-11.py --stop     # stop this Candidate's two units (their unit files are saved first)
+  --synthetic [--synthetic-media]: a synthetic-test Candidate for scripted calls, bound to production's 接电话
+  group only (see start-relay-candidate.py and docs/UPDATE-GUIDE.md "合成测试 Candidate"). Without it, a
+  Candidate is for the owner's own acceptance calls only: scripts never dial it.
 """
 import hashlib, json, os, pathlib, pwd, re, secrets, socket, subprocess, sys, time
 
@@ -19,6 +22,36 @@ root = pathlib.Path('/var/lib/v-voice-candidates') / NAME
 unit, tunnel, port, source_unit = 'voice-' + NAME, 'voice-' + NAME + '-tunnel', 29641, 'openclaw-rtc-h5.service'
 run = lambda *args: subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
 active = lambda name: subprocess.run(['systemctl', 'is-active', name], capture_output=True, text=True).stdout.strip() == 'active'
+SYNTHETIC, SYNTHETIC_MEDIA = '--synthetic' in sys.argv, '--synthetic-media' in sys.argv
+# Synthetic-test mode (--synthetic): the one 接电话 group and nothing else (lib/synthetic-gateway.mjs checks it again at start).
+SYNTHETIC_DROP = ['VOICE_ENTRIES_FILE', 'VOICE_DEVICES_FILE', 'VOICE_DEVICE_VOLUME_FILE', 'VOICE_FEISHU_LOGIN_FILE', 'VOICE_PERSONAL_REPLY_ACCOUNT_ID',
+                  'VOICE_IOS_PUBLIC_ENTRY', 'VOICE_XIAOZHI_PATH', 'VOICE_XIAOZHI_OTA_PATH', 'VOICE_XIAOZHI_PUBLIC_URL',
+                  'VOICE_BACKEND_DEVICE_BUNDLE_ROOT', 'VOICE_BACKEND_DEVICE_MANIFEST_SHA256', 'VOICE_BACKEND_DEVICE_NODE', 'VOICE_BACKEND_DEVICE_ENDPOINT']
+def synthetic_setup(env, manifest, synthetic, media):
+    for key in ['VOICE_SYNTHETIC', 'VOICE_SYNTHETIC_MEDIA', 'VOICE_SYNTHETIC_BACKEND']:
+        env.pop(key, None)
+    if not synthetic:
+        assert not media, '--synthetic-media needs --synthetic'
+        return None
+    assert any(item['path'] == 'lib/synthetic-gateway.mjs' for item in manifest['files']), 'This artifact predates synthetic mode'
+    group = env.get('VOICE_PERSONAL_GROUP_CHAT_ID', '')
+    assert re.fullmatch(r'oc_[a-f0-9]{32}', group), "Synthetic mode needs production's 接电话 group (VOICE_PERSONAL_GROUP_CHAT_ID)"
+    for key in SYNTHETIC_DROP:
+        env.pop(key, None)
+    env['VOICE_SYNTHETIC'] = '1'
+    if media:
+        env['VOICE_SYNTHETIC_MEDIA'] = '1'
+    return {'synthetic': True, 'syntheticSession': hashlib.sha256(('agent:makaron:feishu:group:' + group).encode()).hexdigest(), 'media': media}
+def synthetic_marker(root, marker, account):
+    # Non-private: what kind of Candidate this is, for scripts on V. Removed when started without --synthetic.
+    path = root / 'synthetic.json'
+    if not marker:
+        path.unlink(missing_ok=True)
+        return
+    path.write_text(json.dumps({'version': root.name, **marker}))
+    os.chmod(path, 0o644)
+    os.chown(path, account.pw_uid, account.pw_gid)
+SYNTHETIC_LABEL, SYNTHETIC_SUMMARY = '合成测试 Candidate', '合成测试 · 只连接电话群：后台只在本群回复，写日历、发消息、写文档被拒绝或只说明不执行。'
 
 if '--stop' in sys.argv:
     for name in [unit, tunnel]:
@@ -47,6 +80,7 @@ env = dict(item.split('=', 1) for item in pathlib.Path(f'/proc/{pid}/environ').r
 entry = next(arg for arg in pathlib.Path(f'/proc/{pid}/cmdline').read_text().split('\0') if arg.endswith('/lab/gpt-live-h5/server.mjs'))
 node = os.readlink(f'/proc/{pid}/exe')
 account = pwd.getpwnam(run('systemctl', 'show', source_unit, '-p', 'User', '--value') or 'openclaw')
+marker = synthetic_setup(env, manifest, SYNTHETIC, SYNTHETIC_MEDIA)  # before anything is started
 auth = root / 'state/gpt-live-auth.private.json'
 assert auth.is_file() and (auth.stat().st_mode & 0o077) == 0, 'Private ChatGPT login file missing or readable by others: ' + str(auth)
 
@@ -89,6 +123,9 @@ env.update({'GPT_LIVE_H5_PORT': str(port), 'RTC_H5_PORT': str(port), 'GPT_LIVE_H
             'VOICE_IOS_BINDINGS_FILE': str(root / 'state/ios-grants.private.json'), 'VOICE_CANDIDATE_RELEASE_FILE': str(root / 'release.json'), 'TMPDIR': str(root / 'tmp')})
 launcher = "const fs=require('node:fs'),cp=require('node:child_process');const env=JSON.parse(fs.readFileSync(process.argv[2]));const p=cp.spawn(process.argv[3],process.argv.slice(4),{env,stdio:'inherit'});p.on('error',()=>{process.exitCode=1;});p.on('exit',code=>{process.exitCode=code??1;});"
 release = {'version': NAME, 'label': 'GPT Live 1.1 Candidate', 'summary': 'GPT Live 1.1：短任务当场办完，讲解带画面。只在这个候选入口生效，未上线。', 'sourceCommit': manifest['commit']}
+if marker:
+    release.update({'label': SYNTHETIC_LABEL, 'summary': SYNTHETIC_SUMMARY + release['summary'], 'synthetic': True, 'syntheticSession': marker['syntheticSession']})
+synthetic_marker(root, marker, account)
 for name, value, mode in [('environment.private.json', json.dumps(env), 0o600), ('release.json', json.dumps(release, ensure_ascii=False), 0o600),
                           ('launch.private.cjs', launcher, 0o700), ('entry-link.private', f'{origin}/voice/#access={access}\n', 0o600)]:
     (root / name).write_text(value)
@@ -122,4 +159,4 @@ for _ in range(30):
         break
     time.sleep(3)
 print(json.dumps({'candidate': unit, 'tunnel': tunnel, 'sourceCommit': manifest['commit'], 'port': port, 'listening': ready, 'reachable': reachable, 'origin': origin,
-                  'entryLinkFile': str(root / 'entry-link.private'), 'sourceVoicePid': pid, 'usesExistingGateway': True, 'callStarted': False}))
+                  'entryLinkFile': str(root / 'entry-link.private'), 'synthetic': bool(marker), 'sourceVoicePid': pid, 'usesExistingGateway': True, 'callStarted': False}))

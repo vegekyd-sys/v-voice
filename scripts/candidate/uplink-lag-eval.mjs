@@ -21,6 +21,8 @@ if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !entryFile || !dir || !out) thr
 const [variant = 'new', kbps = '0', minutes = '6', model = ''] = process.argv.slice(2);
 if (!['new', 'pcm', 'old'].includes(variant)) throw Error('variant: new | pcm | old');
 const entry = (await readFile(entryFile, 'utf8')).trim();
+// Scripted calls dial synthetic-test Candidates only (synthetic-guard.mjs).
+await (await import('./synthetic-guard.mjs')).assertSyntheticCandidate(entry);
 const questions = await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: (await readFile(`${dir}/q${i}.pcm`)).toString('base64')})));
 
 const browser = await chromium.launch({headless: true, ...(process.env.VOICE_TEST_CHROMIUM ? {executablePath: process.env.VOICE_TEST_CHROMIUM} : {}),

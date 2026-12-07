@@ -1,5 +1,8 @@
 // One real call on the Candidate, driven by synthesized speech injected as the microphone.
 import fs from 'node:fs';
+import {assertSyntheticCandidate} from '../synthetic-guard.mjs';
+// Scripted calls dial synthetic-test Candidates only (synthetic-guard.mjs).
+await assertSyntheticCandidate(process.env.ENTRY_LINK??'');
 // ENGINE=webkit runs the call in WebKit, the engine of the iOS app's page (and of Feishu on iPhone).
 const playwright=await import(process.env.PLAYWRIGHT_MODULE),engine=process.env.ENGINE??'chromium',chromium=playwright[engine];
 const out=process.env.OUT, questions=process.argv.slice(2);

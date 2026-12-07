@@ -13,6 +13,8 @@ here="$(cd "$(dirname "$0")" && pwd)"; cd "$here/../../.."
 label="$1"; shift
 groups=("$@"); [ ${#groups[@]} -gt 0 ] || groups=(lesson talk follow legacy)
 candidate="${CANDIDATE:-board-20261112}"
+# Scripted calls dial synthetic-test Candidates only: refuse an acceptance Candidate or production before anything runs.
+node "$here/../synthetic-guard.mjs" --entry-env ENTRY_LINK >/dev/null
 for group in "${groups[@]}"; do
   out="artifacts/board-bench/$label/$group"; mkdir -p "$out"
   ids=$(python3 -c "import json,sys;print(' '.join(json.load(open('$here/questions.json'))['groups']['$group']))")

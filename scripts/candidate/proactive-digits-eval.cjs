@@ -17,6 +17,9 @@ const HOLD = Number(process.env.HOLD || 7) * 1000, GAP = Number(process.env.GAP 
 const PROACTIVE = process.env.PROACTIVE !== '0';
 const NUMERALS = '零一二三四五六七八九';
 (async () => {
+  // Scripted calls dial synthetic-test Candidates only, never an acceptance Candidate or production
+  // (synthetic-guard.mjs, next to this script in the checkout).
+  await (await import(require('node:url').pathToFileURL(path.join(__dirname, 'synthetic-guard.mjs')).href)).assertSyntheticCandidate(fs.readFileSync(process.env.ENTRY, 'utf8').trim());
   const browser = await chromium.launch({executablePath: '/usr/bin/google-chrome', args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--no-sandbox']});
   const ctx = await browser.newContext({permissions: ['microphone', 'camera'], viewport: {width: 390, height: 844}, isMobile: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'});

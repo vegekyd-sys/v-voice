@@ -7,6 +7,7 @@
 #   scripts/candidate/deploy-board.sh           # package, upload, start, print the entry link
 #   scripts/candidate/deploy-board.sh --update  # new code into the running Candidate; same link, same private environment
 #   scripts/candidate/deploy-board.sh --stop    # stop the Candidate
+#   SYNTHETIC=1 [SYNTHETIC_MEDIA=1] scripts/candidate/deploy-board.sh   # a synthetic-test Candidate (start-relay-candidate.py --synthetic)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # VOICE_BOARD_CANDIDATE=<name> VOICE_BOARD_CANDIDATE_PORT=<port>: a second board Candidate (its own directory, unit, tunnel and link).
@@ -56,7 +57,7 @@ PY
 fi
 ssh v sudo -n $pass python3 - --stop < scripts/candidate/start-board.py >/dev/null
 upload
-ssh v sudo -n $pass ${VOICE_BOARD_MODEL:+VOICE_BOARD_MODEL="$VOICE_BOARD_MODEL"} python3 - < scripts/candidate/start-board.py
+ssh v sudo -n $pass ${VOICE_BOARD_MODEL:+VOICE_BOARD_MODEL="$VOICE_BOARD_MODEL"} python3 - ${SYNTHETIC:+--synthetic} ${SYNTHETIC_MEDIA:+--synthetic-media} < scripts/candidate/start-board.py
 echo
 echo "Entry link (keep private):"
 ssh v sudo -n cat "$root/entry-link.private"

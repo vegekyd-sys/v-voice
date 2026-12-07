@@ -217,6 +217,15 @@ GitHub 本文是完整流程的维护入口，`AGENTS.md` 和 README 指向它�
 - 换候选代码：从已提交的源码 `npm run package`，用 vrelay 传到 V，用发布工具的 `verify_artifact` 校验，再整目录替换；旧目录留作回滚。
 - 候选链接只发给用户本人，不写进提交、PR 或文档。
 
+### 合成测试 Candidate
+
+脚本拨的电话（合成语音、假摄像头、批量 A/B）只能拨**合成测试 Candidate**；验收 Candidate 只给 Tianyi 本人拨，脚本永远不拨，生产入口也不拨。
+
+- 启动：`start-relay-candidate.py --synthetic`（`start-gpt-live-11.py` / `start-board.py` 同样有 `--synthetic`，`deploy-*.sh` 用 `SYNTHETIC=1`）。服务以 `VOICE_SYNTHETIC=1` 运行，只绑定生产的「接电话」群（`VOICE_PERSONAL_GROUP_CHAT_ID`，即 `GPT_LIVE_PERSONAL_SESSION_KEY` 那个群）；入口文件、设备、飞书登录、Public 入口一律去掉，配了就拒绝启动。首页顶部显示「合成测试 · 只连接电话群」，`release.json` 带 `synthetic: true` 和 `syntheticSession`（会话 key 的 sha256，不含原始 ID），候选目录有 `synthetic.json` 标记。`start-location-https.py` 的冻结源码早于此模式，不能做合成测试。
+- 服务端唯一关口是 `lib/synthetic-gateway.mjs`：每个 Gateway RPC 的 sessionKey、发送目标（send、message 卡片、task.*、chat.history 等）都必须是这个群，否则拒绝并记 `synthetic.target-refused`；`tools.invoke` 只放行只读工具（搜索、抓取、记忆、日历读、飞书只读 argv）和发到本群的卡片，日历写、发给别人或别的群、文档写、exec、process 拒绝并记 `synthetic.tool-refused`；其他 Gateway 方法默认拒绝（`synthetic.rpc-refused`），包括 GPT Live One 的原生 talk 通道。付费的 makaron 媒体 CLI 只有 `--synthetic-media` 才开。
+- 后台 V 是真的，在这个群里执行，但它在平台侧拥有 Tianyi 的全部工具，语音仓库管不住：委派的问题末尾会附上「合成测试：只在本群回复；不要写日历…只说明会做什么，不执行」。这是提示层面的**软约束**，不是强制；要完全不碰后台，用 `--env VOICE_SYNTHETIC_BACKEND=dry-run`（模拟结果）。
+- 拨号前必须过 `scripts/candidate/synthetic-guard.mjs`（`--entry-file` / `--entry-env`）：它读候选页面里的 release，只有 `synthetic: true` 且 `syntheticSession` 等于接电话群时才放行，生产域名和非 `*.trycloudflare.com/voice/` 一律拒绝。现有拨号脚本（`app-media-eval.mjs`、`uplink-lag-eval.mjs`、`proactive-digits-eval.cjs`、`frame-detail-eval.cjs`、`board-bench`）已接入；新脚本同样先调用它。
+
 ### 提交、PR 和公开仓库
 
 - 每件事一个分支、一个 PR；PR 说明写清动机、改了什么、怎么验的（单测 / 候选合成通话 / 真机）和还没验的。

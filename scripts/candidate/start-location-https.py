@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Run on V. Copy this lane's frozen candidate and start an authenticated HTTPS instance."""
 import hashlib, json, os, pathlib, pwd, re, secrets, socket, subprocess, sys, time
+# Its source is frozen at a commit that predates synthetic mode (lib/synthetic-gateway.mjs): it can only be an
+# acceptance Candidate for the owner's own calls, never a synthetic one, and scripts never dial it.
+assert '--synthetic' not in sys.argv and '--synthetic-media' not in sys.argv, 'This frozen Candidate predates synthetic mode; use start-relay-candidate.py --synthetic'
 
 source = pathlib.Path('/var/lib/v-voice-candidates/location-20261025')
 root = pathlib.Path('/var/lib/v-voice-candidates/location-https-20261025')
