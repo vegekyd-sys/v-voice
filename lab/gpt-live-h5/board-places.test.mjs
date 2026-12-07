@@ -51,7 +51,7 @@ test('a recommendation goes up as a new lesson page, its pictures known, and the
   assert.equal(drawn.block.t, 'map'); assert.equal(put.block.t, 'places');
   assert.deepEqual(put.block.items.map(item => [item.h, item.img ?? null]), [['Near One', 'place:k1'], ['Near Three', null]]);
   // The writer was given numbered facts, not coordinates.
-  assert.deepEqual(Object.keys(told[0].found[0]).sort(), ['metres', 'n', 'name', 'price', 'rating', 'walk']);
+  assert.deepEqual(Object.keys(told[0].found[0]).sort(), ['distance', 'n', 'name', 'price', 'rating']);
   assert.equal(told[0].shown, undefined);
   await recommender.recommend({owner: 'call', want: '第二个怎么样', ask: '第二个怎么样', found: FOUND});
   assert.deepEqual(told[1].shown, [{n: 1, name: 'Near One'}, {n: 2, name: 'Near Three'}], '"the second one" refers to what was on the screen');

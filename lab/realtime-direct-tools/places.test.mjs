@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPlaceSearch, distanceM, distinctPlaces, placeFromBrave, placesDigest, walkMinutes} from './places.mjs';
+import {createPlaceSearch, distanceM, distanceWords, distinctPlaces, placeFromBrave, placesDigest, walkMinutes} from './places.mjs';
 
 // Made-up places (test material only): names, numbers and addresses are invented.
 const raw = (title, lat, lng, extra = {}) => ({id: `loc-${title}`, title, coordinates: [lat, lng], timezone: 'Asia/Shanghai', ...extra});
@@ -34,6 +34,10 @@ test('distances: metres between two points and minutes on foot', () => {
   assert(d > 400 && d < 480, String(d));
   assert.equal(walkMinutes(450), 8);
   assert.equal(walkMinutes(10), 1);
+  assert.equal(distanceWords(450), '450 米（步行约 8 分钟）');
+  assert.equal(distanceWords(1600), '1.6 公里（步行约 28 分钟）');
+  assert.equal(distanceWords(5200), '5.2 公里', 'too far to walk: only how far (12-08: "走九十五分钟" for a place 5 km off)');
+  assert.equal(distanceWords(23400), '23 公里');
 });
 
 test('the same place listed twice is kept once', () => {

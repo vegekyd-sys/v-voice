@@ -23,6 +23,12 @@ export function distanceM(a, b) {
 }
 /** About how long it takes to walk a straight-line distance: streets are about a third longer, at 75 m a minute. */
 export const walkMinutes = metres => Math.max(1, Math.round(metres * 1.3 / 75));
+/** How far a place is, as said to the caller: metres or kilometres, with the walk only when it is a walk (half an hour
+ * at most, as on the cards). Beyond that nobody walks, and "走九十五分钟" (12-08, a place 5 km off) misled. */
+export const distanceWords = metres => {
+  const far = metres >= 1000 ? `${(metres / 1000).toFixed(metres >= 10000 ? 0 : 1)} 公里` : `${Math.max(10, Math.round(metres / 10) * 10)} 米`, walk = walkMinutes(metres);
+  return walk <= 30 ? `${far}（步行约 ${walk} 分钟）` : far;
+};
 
 const text = (value, limit) => typeof value === 'string' ? Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, limit).join('') : '';
 const point = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite) && Math.abs(value[0]) <= 90 && Math.abs(value[1]) <= 180 ? {lat: value[0], lng: value[1]} : null;
@@ -119,7 +125,7 @@ export function createPlaceSearch({braveKey = '', fetchImpl = fetch, now = Date.
 
 /** What the voice model is told about the cards on the screen, numbered as the caller sees them. */
 export function placesDigest(cards) {
-  return cards.map((card, index) => [`${index + 1}. ${card.name}`, card.metres !== undefined ? `${card.metres} 米（步行约 ${walkMinutes(card.metres)} 分钟）` : '',
+  return cards.map((card, index) => [`${index + 1}. ${card.name}`, card.metres !== undefined ? distanceWords(card.metres) : '',
     card.rating ? `评分 ${card.rating.value}${card.rating.count ? `（${card.rating.count} 条）` : ''}` : '', card.price ? `价位 ${card.price}` : '',
     card.hours ? `今天 ${card.hours.span}${card.hours.open === false ? '，现在没开' : card.hours.open ? '，现在开着' : ''}` : '', card.phone ? `电话 ${card.phone}` : '',
     card.address ? `地址 ${card.address}` : ''].filter(Boolean).join('；')).join('\n');

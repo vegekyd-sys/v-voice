@@ -3,7 +3,7 @@
 // the script word for word, and each card comes up when V names it, as a lesson's pieces do. The facts on a card
 // (name, distance, rating, price, hours, phone) are copied from the lookup by number: the writer cannot change
 // them, and is told to say none that the lookup does not have.
-import {walkMinutes} from '../realtime-direct-tools/places.mjs';
+import {distanceWords} from '../realtime-direct-tools/places.mjs';
 import {spokenScript} from './board-lesson.mjs';
 import {normalizeOp} from './board-scene.mjs';
 
@@ -12,7 +12,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 输入是一个 JSON：
 - want：用户要找什么、有什么要求（口味、预算、人数、安静、离得近、不要哪几家）。
 - ask：用户的原话（语音识别，可能夹着旁人的话）。
-- found：查到的地方，每个有编号 n、名字、距离（米和步行分钟，有的话）、评分、价位、今天的营业时间、是否开着、种类、地址。
+- found：查到的地方，每个有编号 n、名字、距离（distance：多远，走得到的附上步行分钟；有的话）、评分、价位、今天的营业时间、是否开着、种类、地址。
 - missing："location" 表示用户要找他附近的，但这次拿不到他的位置（没给定位权限或定位失败）。这时不要说没查到，直接请他说一个地名或者附近的地标。
 - from：距离是从哪里量的："here" 是用户现在的位置，"named" 是用户说的那个地方（anchor 是它的名字），"none" 表示没有位置，不知道远近。
 - shown：屏幕上上一次推荐的卡片（编号、名字），用户说“第二个”“刚才那家”“那几家以外的”时，按这里的编号对应。
@@ -25,7 +25,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 # 怎么挑
 - 按 want 和 ask 挑，一般 3 家；用户只问一家（“第二个怎么样”）就只讲那一家，picks 里只放它；用户要“再来几家”“换一批”就挑 shown 里没有的。
 - 只从 found 里挑，picks 的顺序就是讲的顺序。不合要求的不要硬凑：一家都不合适（或 found 是空的）就 picks 为空，say 里直说这次没查到合适的，并问一个能帮你缩小范围的问题。没查到的原因你不知道，不要猜（比如“太晚了都关门了”“这种店本来就少”）。
-- 用户要近的，就挑距离近的，并说出大概走几分钟；from 是 "none" 时不要说远近。
+- 用户要近的，就挑距离近的，distance 里有步行分钟的说大概走几分钟，没有的只说多远，不要自己算步行时间；from 是 "none" 时不要说远近。
 - 最近的一家也在 3 公里以外时，直说都不算近、大概多远，不要说“就在附近”“离你最近”；why 里也不要写“最近”。
 - found 里只有别的类别（用户要汉堡，查到的是川菜）时，直说没查到用户要的，不要拿别的顶上。
 - 现在没开的店，除非用户问的是以后去，否则不要推荐；推荐了也要说清楚几点开。
@@ -42,7 +42,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 - q：从 say 里一字不差地抄 4 到 8 个连续的字，取第一次叫到这家名字的地方，名字本身最好包含在里面。`;
 
 const numbered = (cards, from) => cards.map((card, index) => ({n: index + 1, name: card.name,
-  ...(from !== 'none' && card.metres !== undefined ? {metres: card.metres, walk: `步行约 ${walkMinutes(card.metres)} 分钟`} : {}),
+  ...(from !== 'none' && card.metres !== undefined ? {distance: distanceWords(card.metres)} : {}),
   ...(card.rating ? {rating: `${card.rating.value}/${card.rating.of ?? 5}${card.rating.count ? `（${card.rating.count} 条）` : ''}`} : {}),
   ...(card.price ? {price: card.price} : {}), ...(card.hours ? {today: card.hours.span, ...(card.hours.open !== undefined ? {openNow: card.hours.open} : {})} : {}),
   ...(card.kinds ? {kinds: card.kinds} : {}), ...(card.address ? {address: card.address} : {})}));
