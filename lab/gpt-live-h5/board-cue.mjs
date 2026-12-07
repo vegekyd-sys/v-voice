@@ -146,7 +146,7 @@ export function refineCueOp(op, {said = '', trigger = '', raw = null, unscripted
     return words ? {...rest, q: words} : rest;
   };
   const block = hang(source, null);
-  for (const key of ['items', 'nodes', 'cols']) if (Array.isArray(source[key])) block[key] = source[key].map(item => hang(item));
+  for (const key of ['items', 'nodes', 'cols', 'spots']) if (Array.isArray(source[key])) block[key] = source[key].map(item => hang(item));
   for (const key of ['a', 'b', 'both']) if (source[key] && typeof source[key] === 'object') block[key] = hang(source[key]);
   if (Array.isArray(source.edges)) block.edges = source.edges.map(edge => Array.isArray(edge) ? [edge[0], edge[1], edge[2] ?? '', ...(Number.isInteger(edge[3]) && quote(edge[3]) ? [quote(edge[3])] : [])] : edge);
   return normalizeOp({op: 'put', block});

@@ -28,12 +28,11 @@ to be read as written (`script: true`, as a lesson is).
    the numbered facts (no coordinates), the wish, what is already on screen and the last script, and returns a title,
    a 3–7 sentence script and its picks (number, a short reason, and a cue copied from the script). It may pick none
    and say so. Facts on the cards come from the lookup only; the writer adds the reason.
-5. **Page.** A new lesson page (`director.page`) with one `places` block: a map, and under it every card at once
-   (one under another on a phone, side by side where there is room; a sideways strip hid the cards before the one V
-   was on). Cards stay in pencil until V says their cue, then ink in; the map's pin for the card being spoken is
-   enlarged with the place's name over it and a dashed line from the caller. Amap's places are drawn on Amap's own
-   map (JS API 2.0, `AmapPlaces` in `ui/board.jsx`), which the caller can drag and zoom; elsewhere, or when that map
-   does not load in 8 s, a sketch drawn from the coordinates.
+5. **Page.** A new lesson page (`director.page`) with two blocks: a `map` and the `places` cards under it (see "Map
+   and cards"). Cards stay in pencil until V says their cue, then ink in, and the card V names slides to the middle
+   of the strip. The map's pin for the card that is on is enlarged with the place's name over it and the real way
+   there drawn. Amap's places are drawn on Amap's own map (JS API 2.0, `AmapPlaces` in `ui/board.jsx`), which the
+   caller can drag and zoom; elsewhere, or when that map does not load in 8 s, a sketch drawn from the coordinates.
 6. **Voice.** V says the script (`completeBackgroundTool` with `spokenText`). The model also gets the cards' facts
    numbered as on screen, so it can answer "when does the second one close" directly and does not invent.
 7. **Nothing found / failure.** The writer says so, or the call is cancelled and the model is told to say nothing was
@@ -41,6 +40,28 @@ to be read as written (`script: true`, as a lesson is).
 
 Booking, queueing or detailed reviews go to `delegate_to_v` with the place's name and address (routing text in
 `places-call.mjs`).
+
+## Map and cards
+
+The map and the cards are two blocks (Tianyi 12-07: a standard set of pieces V puts together, not one fixed
+picture). Either may be on a page alone or beside other blocks (a comparison, a note).
+
+- `places`: a card for each place, in a strip swiped sideways; the next card's edge shows, dots under it say where
+  you are. The card V names slides to the middle, unless the caller has touched the strip in the last moment.
+- `map`: a pin for each spot and the dot for the caller (or the place they named). A spot with the same id as a card on
+  the page is that card's: it is lit when the card is on. A spot without a card follows V's words itself.
+- **On** is the card or pin the caller last tapped or swiped to, for 8 s, else the one V is talking about. A card the
+  caller picks is in ink even before V names it.
+- **The way there:** when a place is on and the caller's position (or the named place) is known, the phone asks
+  Amap's JS API for the route itself (on foot up to 3 km, else by car; nothing through V or the Shanghai machine,
+  about 0.1–0.3 s in Shanghai) and draws it, running out from the dot over half a second. Under the map: how long,
+  how far, and 导航 to Amap's App. A dashed straight line until the route comes, or if it cannot.
+- **V's own pages:** every place looked up in a call is kept for the call with a short id (L1, L2…;
+  `createPlaceShelf` in `board-places.mjs`). The illustrator's request lists the newest twelve (`places`: id, name,
+  distance), and `PLACE_NOTES` tells it how to put them up: `{"t":"map","of":["L1","L3"]}`,
+  `{"t":"places","of":[{"id":"L1","d":"…"}]}`. The director makes the blocks from the lookup by id
+  (`placeShelf.expand`) before anything is drawn; a map or cards a model wrote with its own coordinates or facts
+  are dropped. The recommendation's own cards and pins use the same ids.
 
 ## Bandwidth and privacy
 
@@ -82,6 +103,7 @@ opens only http(s) links until a native release adds `tel:`.
 
 ## Later phases
 
-- Routes and travel time (Amap direction API), hotels' own card fields, Google Places where enabled.
+- Routes V speaks ("从我这里去东方明珠"), through the shared map tool (see the hand-over to the platform), hotels' own card
+  fields, Google Places where enabled.
 - 电话 and 存到飞书 in the App (native release), travel time and weather on the cards.
 - Preference memory (server-side, private), trip cards, and handing a chosen place to the backend V to book.

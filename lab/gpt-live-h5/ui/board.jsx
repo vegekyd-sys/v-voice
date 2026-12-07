@@ -4,7 +4,7 @@
 // stay in pencil. Renders a scene from board-scene.mjs. Every string is plain
 // text; nothing written by the director model is interpreted as markup.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {scenePictures, edgeId, flowLayout, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
+import {placeCards, scenePictures, edgeId, flowLayout, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
 import {Work} from './board-work.jsx';
@@ -834,124 +834,222 @@ function loadAmap({key, code}) {
 }
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/gu, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[char]);
 
-// The real map: a numbered pin for each place and a dot for the caller (or the place they named), all in view;
-// the pin V is on is enlarged with its name over it, a dashed line from the dot, and kept in view. Pins of places
-// V has not named yet are in pencil. The caller can drag and zoom it.
+// Which spot or card is "on" for the map and the cards of a page: the one the caller last tapped or swiped to,
+// for a while after (view.place), else the one V is talking about.
+const HOLD_MS = 8000;
+const placeOn = view => view.place?.id || view.focus;
+// The id a spot is lit by: its card on the page (a card with the same id), else its own.
+const spotKey = (block, spot, view) => view.cards?.get(spot.id) ?? `${block.id}/${spot.id}`;
+// Not yet named by V: in pencil (a spot follows its card when it has one), unless the caller has picked it.
+const spotInked = (view, block, spot) => !view.ahead.has(spotKey(block, spot, view)) || view.place?.id === spotKey(block, spot, view);
+
+// The way to a place, asked of Amap by the phone itself (the JS API's own route service; nothing through V):
+// on foot up to 3 km, else by car. One answer per spot is kept for the page's life.
+const routes = new Map();
+function findRoute(AMap, from, to, metres) {
+  const key = `${from.lng},${from.lat}>${to.lng},${to.lat}`;
+  if (routes.has(key)) return routes.get(key);
+  const walking = !(metres > 3000);
+  const asked = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('route timed out')), 6000);
+    AMap.plugin([walking ? 'AMap.Walking' : 'AMap.Driving'], () => {
+      const service = walking ? new AMap.Walking({hideMarkers: true}) : new AMap.Driving({hideMarkers: true});
+      service.search(new AMap.LngLat(from.lng, from.lat), new AMap.LngLat(to.lng, to.lat), (status, result) => {
+        clearTimeout(timer);
+        const route = status === 'complete' ? result?.routes?.[0] : null;
+        const path = (route?.steps ?? []).flatMap(step => (step.path ?? []).map(point => [point.lng ?? point[0], point.lat ?? point[1]]));
+        path.length >= 2 ? resolve({walking, metres: route.distance, seconds: route.time, path}) : reject(Error(`route ${status}`));
+      });
+    });
+  }).catch(error => { routes.delete(key); throw error; });
+  routes.set(key, asked);
+  while (routes.size > 40) routes.delete(routes.keys().next().value);
+  return asked;
+}
+const minutes = seconds => `${Math.max(1, Math.round(seconds / 60))} 分钟`;
+const routeLabel = route => `${route.walking ? '步行' : '开车'} ${minutes(route.seconds)} · ${distanceLabel(route.metres).split(' · ')[0]}`;
+
+// The real map: a numbered pin for each spot and a dot for the caller (or the place they named), all in view.
+// The spot that is on is enlarged with its name over it, its real way from the dot drawn (a dashed straight line
+// until it comes, or if it cannot), and kept in view. Spots V has not named yet are in pencil. The caller can
+// drag and zoom it, and tap a pin.
 function AmapPlaces({block, view, onFail}) {
   const box = useRef(null), drawn = useRef(null), updater = useRef(null);
-  const items = block.items, here = block.here ?? null;
-  const shape = items.map(item => `${item.id}:${item.lat},${item.lng}`).join('|') + (here ? `|${here.lat},${here.lng}` : '');
+  const spots = block.spots, here = block.here ?? null;
+  const [way, setWay] = useState(null);
+  const shape = spots.map(spot => `${spot.id}:${spot.lat},${spot.lng}`).join('|') + (here ? `|${here.lat},${here.lng}` : '');
   const pinHtml = (index, state) => `<span class="board-amap-pin" data-ink="${state.ink}"${state.at ? ' data-at="true"' : ''}>${index + 1}</span>`;
   useEffect(() => {
     let live = true, map = null;
     loadAmap(block.map).then(AMap => {
       if (!live || !box.current) return;
-      map = new AMap.Map(box.current, {zoom: 15, center: here ? [here.lng, here.lat] : [items[0].lng, items[0].lat], resizeEnable: true, jogEnable: false, pitchEnable: false, rotateEnable: false, showIndoorMap: false});
-      const pins = items.map((item, index) => new AMap.Marker({position: [item.lng, item.lat], content: pinHtml(index, {ink: 'false'}), anchor: 'center', zIndex: 120 + items.length - index, title: item.h}));
+      map = new AMap.Map(box.current, {zoom: 15, center: here ? [here.lng, here.lat] : [spots[0].lng, spots[0].lat], resizeEnable: true, jogEnable: false, pitchEnable: false, rotateEnable: false, showIndoorMap: false});
+      const pins = spots.map((spot, index) => {
+        const pin = new AMap.Marker({position: [spot.lng, spot.lat], content: pinHtml(index, {ink: 'false'}), anchor: 'center', zIndex: 120 + spots.length - index, title: spot.h});
+        pin.on('click', () => view.place?.choose(spotKey(block, spot, view)));
+        return pin;
+      });
       const me = here ? new AMap.Marker({position: [here.lng, here.lat], content: `<span class="board-amap-me"><i></i><b>${here.from === 'here' ? '你' : '这里'}</b></span>`, anchor: 'center', zIndex: 110}) : null;
-      const way = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 3, strokeStyle: 'dashed', strokeDasharray: [8, 6], strokeOpacity: .9, zIndex: 100}) : null;
-      map.add([...pins, ...(me ? [me] : []), ...(way ? [way] : [])]);
+      const line = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 3, strokeStyle: 'dashed', strokeDasharray: [8, 6], strokeOpacity: .9, zIndex: 100}) : null;
+      const road = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 6, strokeOpacity: .95, lineJoin: 'round', lineCap: 'round', showDir: true, zIndex: 101}) : null;
+      map.add([...pins, ...(me ? [me] : []), ...(line ? [line, road] : [])]);
       map.setFitView([...pins, ...(me ? [me] : [])], true, [52, 40, 40, 40], 18);
-      drawn.current = {map, pins, way, AMap, focus: null};
+      drawn.current = {map, pins, line, road, AMap, focus: -1, frame: 0};
       updater.current?.();
     }, () => { if (live) onFail(); });
-    return () => { live = false; drawn.current = null; try { map?.destroy(); } catch {} };
+    return () => { live = false; if (drawn.current?.frame) cancelAnimationFrame(drawn.current.frame); drawn.current = null; try { map?.destroy(); } catch {} };
   }, [shape, block.map?.key]);
-  // What V is on now, and which places it has named.
-  const focused = items.findIndex(item => view.focus === `${block.id}/${item.id}`);
-  const inked = items.map(item => !view.ahead.has(`${block.id}/${item.id}`)).join('');
+  const on = placeOn(view), focused = spots.findIndex(spot => spotKey(block, spot, view) === on);
+  const inked = spots.map(spot => spotInked(view, block, spot)).join('');
   useEffect(() => {
     const update = () => {
       const state = drawn.current;
       if (!state) return;
       state.pins.forEach((pin, index) => {
         const at = index === focused;
-        pin.setContent(pinHtml(index, {ink: String(!view.ahead.has(`${block.id}/${items[index].id}`)), at}));
-        pin.setzIndex(at ? 200 : 120 + items.length - index);
-        pin.setLabel({content: at ? `<span class="board-amap-name">${escapeHtml(items[index].h)}</span>` : '', direction: 'top', offset: new state.AMap.Pixel(0, -4)});
+        pin.setContent(pinHtml(index, {ink: String(spotInked(view, block, spots[index])), at}));
+        pin.setzIndex(at ? 200 : 120 + spots.length - index);
+        pin.setLabel({content: at ? `<span class="board-amap-name">${escapeHtml(spots[index].h)}</span>` : '', direction: 'top', offset: new state.AMap.Pixel(0, -4)});
       });
-      if (state.way) {
-        const target = focused >= 0 ? items[focused] : null;
-        state.way.setPath(target ? [[here.lng, here.lat], [target.lng, target.lat]] : [[here.lng, here.lat], [here.lng, here.lat]]);
-      }
-      // (The pin V is on is brought into view only when it is off the map: the caller may have moved it.)
-      if (focused >= 0 && state.focus !== focused) {
+      if (focused !== state.focus) {
         state.focus = focused;
-        const bounds = state.map.getBounds?.(), item = items[focused];
-        if (bounds && !bounds.contains?.([item.lng, item.lat])) state.map.panTo([item.lng, item.lat]);
+        const spot = spots[focused];
+        // (The pin that is on is brought into view only when it is off the map: the caller may have moved it.)
+        const bounds = spot && state.map.getBounds?.();
+        if (bounds && !bounds.contains?.([spot.lng, spot.lat])) state.map.panTo([spot.lng, spot.lat]);
+        if (state.frame) cancelAnimationFrame(state.frame);
+        setWay(null);
+        if (!here || !state.line) return;
+        const rest = [[here.lng, here.lat], [here.lng, here.lat]];
+        state.road.setPath(rest);
+        state.line.setPath(spot ? [[here.lng, here.lat], [spot.lng, spot.lat]] : rest);
+        if (!spot) return;
+        const straight = state.AMap.GeometryUtil?.distance?.([here.lng, here.lat], [spot.lng, spot.lat]);
+        findRoute(state.AMap, here, spot, straight).then(route => {
+          if (drawn.current !== state || state.focus !== focused) return;
+          // The way runs out from the dot to the pin over half a second.
+          const started = performance.now(), path = route.path, grow = time => {
+            const part = Math.min(1, (time - started) / 600), end = Math.max(2, Math.ceil(path.length * part));
+            state.road.setPath(path.slice(0, end));
+            if (part < 1) state.frame = requestAnimationFrame(grow); else state.frame = 0;
+          };
+          state.line.setPath(rest);
+          state.frame = requestAnimationFrame(grow);
+          setWay({spot: spot.id, label: routeLabel(route), metres: route.metres});
+        }, () => {});
       }
     };
     updater.current = update;
     update();
   }, [focused, inked]);
-  return <div className="board-place-amap" ref={box} role="img" aria-label={`地图：${items.map(item => item.h).join('、')}`} />;
+  const spot = focused >= 0 ? spots[focused] : null;
+  return (
+    <div className="board-place-amap-frame">
+      <div className="board-place-amap" ref={box} role="img" aria-label={`地图：${spots.map(item => item.h).join('、')}`} />
+      {/* (Under the map, not over it: over it, it hid the place's name or the caller's dot.) */}
+      {here && <div className="board-place-way-row">{spot && way?.spot === spot.id && <>
+        <span>{way.label}</span>
+        <a href={routeLink(spot, {datum: block.datum, metres: way.metres})} target="_blank" rel="noopener noreferrer">导航</a>
+      </>}</div>}
+    </div>
+  );
 }
 
-// Places V recommends (board-places.mjs): a map, with a numbered pin for each and the caller (or the place they
-// named); under it a card for each place, the one V is talking about marked. Amap's places are
-// drawn on Amap's own map (AmapPlaces); elsewhere, or when that map cannot be loaded, a sketch drawn from the
-// places' coordinates, with nothing downloaded.
-// The buttons open the map app on the way there, and the phone (not yet in the App, which opens https links only).
-function Places({block, view}) {
-  const here = block.here ?? null, items = block.items;
+// A map of places found in the call (board-places.mjs): Amap's places on Amap's own map (AmapPlaces); elsewhere,
+// or when that map cannot be loaded, a sketch drawn from the places' coordinates, with nothing downloaded.
+function PlaceMap({block, view}) {
+  const here = block.here ?? null, spots = block.spots;
   const [mapFailed, setMapFailed] = useState(false);
-  const [noPicture, setNoPicture] = useState(() => new Set());
-  const real = Boolean(block.map && block.datum === 'gcj02') && !mapFailed;
-  const {spots, scale} = real ? {spots: [], scale: null} : sketchMap([...(here ? [here] : []), ...items]);
-  const pins = here ? spots.slice(1) : spots, me = here ? spots[0] : null;
-  const app = typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.voice);
-  const iphone = app || typeof navigator !== 'undefined' && /iPhone|iPad/u.test(navigator.userAgent ?? '');
-  const focused = items.findIndex(item => view.focus === `${block.id}/${item.id}`);
-  // (The card V is on is brought into view by the board itself: it is the page's first [data-now].)
+  if (block.map && block.datum === 'gcj02' && !mapFailed) return <><Heading block={block} /><AmapPlaces block={block} view={view} onFail={() => setMapFailed(true)} /></>;
+  const {spots: marks, scale} = sketchMap([...(here ? [here] : []), ...spots]);
+  const pins = here ? marks.slice(1) : marks, me = here ? marks[0] : null;
+  const on = placeOn(view), focused = spots.findIndex(spot => spotKey(block, spot, view) === on);
   return (
     <>
       <Heading block={block} />
-      <div className="board-places">
-        {real ? <AmapPlaces block={block} view={view} onFail={() => setMapFailed(true)} /> : (
-        <svg className="board-place-map" viewBox="0 0 100 56" role="img" aria-label={`地图：${items.map(item => item.h).join('、')}`}>
-          <defs><pattern id="board-place-dots" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".35" /></pattern></defs>
-          <rect className="board-place-ground" width="100" height="56" rx="3" />
-          <rect width="100" height="56" rx="3" fill="url(#board-place-dots)" />
-          {me && focused >= 0 && Number.isFinite(items[focused].metres) && <line className="board-place-way" x1={me.x} y1={me.y} x2={pins[focused].x} y2={pins[focused].y} />}
-          {me && <g className="board-place-me"><circle cx={me.x} cy={me.y} r="2.2" /><text x={me.x} y={me.y + 6.4}>{here.from === 'here' ? '你' : '这里'}</text></g>}
-          {pins.map((spot, index) => {
-            const item = items[index], id = `${block.id}/${item.id}`;
-            return (
-              // (data-at, not data-now: the board brings the first [data-now] into view, and that is the card.)
-              <g key={item.id} className="board-place-pin" data-ink={String(!view.ahead.has(id))} data-at={view.focus === id || undefined}>
-                <circle cx={spot.x} cy={spot.y} r={view.focus === id ? 4.4 : 3.4} />
-                <text x={spot.x} y={spot.y + .2}>{index + 1}</text>
-              </g>
-            );
-          })}
-          {scale && <g className="board-place-scale"><line x1={96 - scale.length} y1="52" x2="96" y2="52" /><text x={96 - scale.length / 2} y="50">{scale.label}</text></g>}
-        </svg>)}
-        <ol className="board-place-cards">
-          {items.map((item, index) => {
-            const state = itemState(view, block, item), tel = callLink(item, {app});
-            const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
-            // (A card whose picture is not found keeps its blank square: the words stay in their own column, 12-07.)
-            const picture = item.img && !noPicture.has(item.img);
-            return (
-              <li key={item.id} className="board-piece board-place" {...state.props}>
-                <span className="board-place-n" aria-hidden="true">{index + 1}</span>
-                {picture ? <Thumb query={item.img} name={item.h} view={view} seed={state.id} onGone={() => setNoPicture(old => new Set(old).add(item.img))} /> : <span className="board-thumb board-place-blank" aria-hidden="true" />}
-                <div className="board-place-text">
-                  <Label item={item} state={state} />
-                  {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
-                  {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{item.hours.open === false ? '现在没开 · ' : ''}今天 {item.hours.span}</span>}
-                  {item.d && <span className="board-place-why">{em(item.d)}</span>}
-                  <span className="board-place-acts">
-                    <a href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer">导航</a>
-                    {tel && <a href={tel}>电话</a>}
-                  </span>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-        {(items.some(item => item.rating?.source)) && <small className="board-place-source">评分来自 {[...new Set(items.map(item => item.rating?.source).filter(Boolean))].join('、')}</small>}
-      </div>
+      <svg className="board-place-map" viewBox="0 0 100 56" role="img" aria-label={`地图：${spots.map(spot => spot.h).join('、')}`}>
+        <defs><pattern id="board-place-dots" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".35" /></pattern></defs>
+        <rect className="board-place-ground" width="100" height="56" rx="3" />
+        <rect width="100" height="56" rx="3" fill="url(#board-place-dots)" />
+        {me && focused >= 0 && <line className="board-place-way" x1={me.x} y1={me.y} x2={pins[focused].x} y2={pins[focused].y} />}
+        {me && <g className="board-place-me"><circle cx={me.x} cy={me.y} r="2.2" /><text x={me.x} y={me.y + 6.4}>{here.from === 'here' ? '你' : '这里'}</text></g>}
+        {pins.map((mark, index) => {
+          const spot = spots[index], at = index === focused;
+          return (
+            // (data-at, not data-now: the board brings the first [data-now] into view, and that is a card.)
+            <g key={spot.id} className="board-place-pin" data-ink={String(spotInked(view, block, spot))} data-at={at || undefined} onClick={() => view.place?.choose(spotKey(block, spot, view))}>
+              <circle cx={mark.x} cy={mark.y} r={at ? 4.4 : 3.4} />
+              <text x={mark.x} y={mark.y + .2}>{index + 1}</text>
+            </g>
+          );
+        })}
+        {scale && <g className="board-place-scale"><line x1={96 - scale.length} y1="52" x2="96" y2="52" /><text x={96 - scale.length / 2} y="50">{scale.label}</text></g>}
+      </svg>
+    </>
+  );
+}
+
+// The cards of places found in the call (board-places.mjs): a strip the caller swipes through, a card for each.
+// The card V names slides into view (unless the caller has just swiped); the card swiped to, or tapped, is the one
+// the map lights and draws the way to. The buttons open the map app on the way there, and the phone (not yet in
+// the App, which opens https links only).
+function Places({block, view}) {
+  const items = block.items, strip = useRef(null), touched = useRef(0), settle = useRef(0);
+  const [noPicture, setNoPicture] = useState(() => new Set());
+  const app = typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.voice);
+  const iphone = app || typeof navigator !== 'undefined' && /iPhone|iPad/u.test(navigator.userAgent ?? '');
+  const on = placeOn(view), index = items.findIndex(item => `${block.id}/${item.id}` === on);
+  // The card that is on is slid to the middle of the strip; never while the caller's finger is on it.
+  useEffect(() => {
+    const host = strip.current, card = index >= 0 ? host?.children[index] : null;
+    if (!host || !card || Date.now() - touched.current < 1200) return;
+    const left = card.offsetLeft - (host.clientWidth - card.offsetWidth) / 2;
+    if (Math.abs(host.scrollLeft - left) > 4) host.scrollTo?.({left, behavior: 'smooth'});
+  }, [index, items.length]);
+  // Where the caller's swipe comes to rest, that card is on.
+  const rested = () => {
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => {
+      const host = strip.current;
+      if (!host || Date.now() - touched.current > 1500) return;
+      const middle = host.scrollLeft + host.clientWidth / 2;
+      let best = -1, gap = Infinity;
+      Array.from(host.children).forEach((card, at) => { const d = Math.abs(card.offsetLeft + card.offsetWidth / 2 - middle); if (d < gap) { gap = d; best = at; } });
+      if (best >= 0 && best !== index) view.place?.choose(`${block.id}/${items[best].id}`);
+    }, 160);
+  };
+  const touch = () => { touched.current = Date.now(); };
+  return (
+    <>
+      <Heading block={block} />
+      <ol className="board-place-cards" ref={strip} onScroll={rested} onPointerDown={touch} onTouchStart={touch} onTouchMove={touch} onWheel={touch}>
+        {items.map((item, at) => {
+          const state = itemState(view, block, item), tel = callLink(item, {app});
+          const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
+          // (A card whose picture is not found keeps its blank square: the words stay in their own column, 12-07.)
+          const picture = item.img && !noPicture.has(item.img);
+          return (
+            // (A card the caller picks is shown in ink even before V names it.)
+            <li key={item.id} className="board-piece board-place" {...state.props} {...(view.place?.id === state.id ? {'data-ink': 'true'} : {})} data-on={at === index || undefined}
+              onClick={event => { if (!event.target.closest?.('a,button')) { touch(); view.place?.choose(state.id); } }}>
+              <span className="board-place-n" aria-hidden="true">{at + 1}</span>
+              {picture ? <Thumb query={item.img} name={item.h} view={view} seed={state.id} onGone={() => setNoPicture(old => new Set(old).add(item.img))} /> : <span className="board-thumb board-place-blank" aria-hidden="true" />}
+              <div className="board-place-text">
+                <Label item={item} state={state} />
+                {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
+                {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{item.hours.open === false ? '现在没开 · ' : ''}今天 {item.hours.span}</span>}
+                {item.d && <span className="board-place-why">{em(item.d)}</span>}
+                <span className="board-place-acts">
+                  <a href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer">导航</a>
+                  {tel && <a href={tel}>电话</a>}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {items.length > 1 && <div className="board-place-dots" aria-hidden="true">{items.map((item, at) => <i key={item.id} data-on={at === index || undefined} />)}</div>}
+      {(items.some(item => item.rating?.source)) && <small className="board-place-source">评分来自 {[...new Set(items.map(item => item.rating?.source).filter(Boolean))].join('、')}</small>}
     </>
   );
 }
@@ -1024,7 +1122,7 @@ function Stage({block, view}) {
 
 const RENDER = {note: Sticky, sticky: Sticky, list: props => <List {...props} />, steps: props => <List {...props} ordered />, compare: Compare, stats: Stats, bars: Bars, table: Table, flow: Flow,
   draw: Draw, tiles: Tiles, formula: Formula, timeline: Timeline, versus: Versus, overlap: Overlap, stack: Stack, scale: Scale, stage: Stage,
-  places: Places,
+  places: Places, map: PlaceMap,
   // A thing V made in this call (board-work.jsx).
   work: Work};
 const SMALL = new Set(['note', 'sticky', 'photo']);
@@ -1107,7 +1205,11 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   // While V speaks the mark follows the voice; otherwise it stays where the director put it.
   // (`works`: the call's shelf of made things: what each id is, the one the caller has picked, and how to pick, report and act.)
   // (`pin`: the place on a picture V is on, when it is on one; the mark is then on what the picture belongs to.)
-  const view = {focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge,
+  // The place the caller last tapped or swiped to (a map's pin, a place card), held for a while (see placeOn).
+  const [chosen, setChosen] = useState({id: '', at: 0, serial: scene.serial});
+  const choice = chosen.serial === scene.serial && Date.now() - chosen.at < HOLD_MS ? chosen.id : '';
+  useEffect(() => { if (!choice) return; const timer = setTimeout(() => setChosen(old => ({...old})), HOLD_MS - (Date.now() - chosen.at) + 20); return () => clearTimeout(timer); }, [choice, chosen.at]);
+  const view = {focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
   // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.

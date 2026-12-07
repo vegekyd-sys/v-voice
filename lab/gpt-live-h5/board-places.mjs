@@ -7,7 +7,7 @@ import {walkMinutes} from '../realtime-direct-tools/places.mjs';
 import {spokenScript} from './board-lesson.mjs';
 import {normalizeOp} from './board-scene.mjs';
 
-export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地方（吃饭、住宿、咖啡、去玩），系统已经在地图上查到了一批真实的地方。你要从里面挑几家推荐，并写出你要说的话。你写的话会由你的声音一字不差地念出来；屏幕上有一张小地图和一排地点卡，念到哪家的名字，哪家的卡片就翻到眼前。
+export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地方（吃饭、住宿、咖啡、去玩），系统已经在地图上查到了一批真实的地方。你要从里面挑几家推荐，并写出你要说的话。你写的话会由你的声音一字不差地念出来；屏幕上有一张地图和一排地点卡，念到哪家的名字，哪家的卡片就滑到眼前。
 
 输入是一个 JSON：
 - want：用户要找什么、有什么要求（口味、预算、人数、安静、离得近、不要哪几家）。
@@ -67,20 +67,101 @@ export function parsePicks(text, count) {
   return {title: Array.from(String(value?.title ?? '').replace(/\s+/gu, ' ').trim()).slice(0, 16).join(''), say, picks};
 }
 
-/** The board block for the picks: the lookup's facts, the writer's line of why and its cue. */
+/**
+ * The board blocks for the picks: a card for each (the lookup's facts, the writer's line of why and its cue), and
+ * a map with a pin for each card and where the distances are measured from. Two blocks, so either may be put on a
+ * page alone or beside others (docs/places.md, "Map and cards").
+ */
 // `map`: Amap's browser key and its security code (VOICE_AMAP_JS_KEY / VOICE_AMAP_JS_CODE), for the page to draw a
 // real map with Amap's JS API when the places are Amap's (GCJ-02). A browser key, made to be in the page (Tianyi,
 // 12-07); never the Web service key the lookup uses.
-export function placesBlock({cards, picks, center, from, datum = '', title = '', map = null}) {
+export function placeBlocks({cards, picks, center, from, datum = '', map = null, ids = null}) {
   const items = picks.map((pick, index) => {
     const card = cards[pick.n - 1];
-    return {id: `p${index + 1}`, h: card.name, lat: card.lat, lng: card.lng, ...(pick.why ? {d: pick.why} : {}), ...(from !== 'none' && card.metres !== undefined ? {metres: card.metres} : {}),
+    return {id: ids?.[index] ?? `p${index + 1}`, h: card.name, lat: card.lat, lng: card.lng, ...(pick.why ? {d: pick.why} : {}), ...(from !== 'none' && card.metres !== undefined ? {metres: card.metres} : {}),
       ...(card.rating ? {rating: card.rating} : {}), ...(card.price ? {price: card.price} : {}), ...(card.hours ? {hours: card.hours} : {}),
       ...(card.phone ? {phone: card.phone} : {}), ...(card.address ? {address: card.address} : {}), ...(card.site ? {site: card.site} : {}),
       ...(card.picture ? {img: `place:${card.key}`} : {}), ...(pick.q ? {q: pick.q} : {})};
   });
   // (No heading of its own: the page's title is the recommendation's.)
-  return {id: 'places', t: 'places', ...(datum ? {datum} : {}), ...(datum === 'gcj02' && map?.key && map?.code ? {map: {key: map.key, code: map.code}} : {}), ...(center ? {here: {...center, from}} : {}), items};
+  const places = {id: 'places', t: 'places', ...(datum ? {datum} : {}), items};
+  const spots = items.map(item => ({id: item.id, h: item.h, lat: item.lat, lng: item.lng}));
+  return {places, map: {id: 'map', t: 'map', ...(datum ? {datum} : {}), ...(datum === 'gcj02' && map?.key && map?.code ? {map: {key: map.key, code: map.code}} : {}), ...(center ? {here: {...center, from}} : {}), spots}};
+}
+
+// What V's illustrator may put on a page of its own (docs/places.md, "Map and cards"): the places looked up in this
+// call, each with a short id. It writes {"t":"map","of":["L1","L3"]} or {"t":"places","of":[...]}, and the
+// blocks are made here from the lookup: a model never writes a place's coordinates or facts.
+export const PLACE_NOTES = `
+# 地图和地点卡（map、places）
+- request 里有 places 时，是本通话查到过的真实地点（编号 L1、L2…、名字、离哪多远）。讲到其中几家（比较、选哪家、怎么走）时，可以把它们放上画面：
+  - 地图：{"id":"m1","t":"map","of":["L1","L3"]}
+  - 地点卡：{"id":"c1","t":"places","of":[{"id":"L1","d":"一句理由，不超过 12 个字"},…]}
+  of 里的每一项像列表的条目一样，挂到讲到它的那句话上（和其他条目同样的写法）；地图上的点也可以这样挂。
+- 只能写 places 里有的编号，坐标、距离、评分、营业时间由系统按编号填，不要自己写。地图和地点卡可以单独放，也可以和对比、便签放在同一页。地点卡一次最多 6 张。`;
+
+const SHELF_PLACES = 24;
+/**
+ * The places of each call: remembered from every lookup, given ids (L1, L2… in the order found), listed for the
+ * illustrator (`digest`), and made into blocks from the lookup's facts when it names them (`expand`).
+ */
+export function createPlaceShelf({map = null, pin = () => false} = {}) {
+  const calls = new Map();
+  const callOf = owner => {
+    if (!calls.has(owner)) { calls.set(owner, {byKey: new Map(), byId: new Map(), next: 1, center: null, from: 'none', datum: ''}); while (calls.size > 200) calls.delete(calls.keys().next().value); }
+    return calls.get(owner);
+  };
+  return {
+    /** A lookup's places (places.mjs / amap.mjs): the ids they are known by from now on, in order. */
+    remember(owner, found) {
+      const call = callOf(owner);
+      if (found?.center) Object.assign(call, {center: found.center, from: found.from, datum: found.datum ?? ''});
+      return (found?.places ?? []).map(place => {
+        const key = place.key ?? `${place.name}@${place.lat},${place.lng}`;
+        let entry = call.byKey.get(key);
+        if (!entry) { entry = {id: `L${call.next++}`}; call.byKey.set(key, entry); call.byId.set(entry.id, entry); }
+        // (A distance holds for the point it was measured from: the newest lookup's.)
+        Object.assign(entry, {place, center: found.center ?? null, datum: found.datum ?? '', at: call.next});
+        while (call.byId.size > SHELF_PLACES) { const [oldest] = call.byId.keys(); call.byKey.delete([...call.byKey].find(([, value]) => value.id === oldest)?.[0]); call.byId.delete(oldest); }
+        return entry.id;
+      });
+    },
+    /** For the illustrator's request: the newest places first, twelve at most. */
+    digest(owner) {
+      const call = calls.get(owner);
+      if (!call) return [];
+      return [...call.byId.values()].reverse().slice(0, 12).map(({id, place, center}) => ({id, name: place.name,
+        ...(place.metres !== undefined && center && call.center && center.lat === call.center.lat && center.lng === call.center.lng ? {metres: place.metres} : {}),
+        ...(place.kinds?.[0] ? {kind: place.kinds[0]} : {})}));
+    },
+    /** An illustrator's {"t":"map"|"places","of":[…]} as the block it names, made from the lookup; null if it names nothing known. */
+    expand(owner, raw) {
+      const call = calls.get(owner), block = raw?.block;
+      if (!call || !block || !['map', 'places'].includes(block.t)) return null;
+      const named = (Array.isArray(block.of) ? block.of : []).slice(0, block.t === 'map' ? 8 : 6).map(entry => typeof entry === 'string' ? {id: entry} : entry && typeof entry === 'object' ? entry : null)
+        .map(entry => entry && call.byId.has(String(entry.id)) ? {entry, known: call.byId.get(String(entry.id))} : null).filter(Boolean)
+        .filter((value, index, all) => all.findIndex(other => other.known === value.known) === index);
+      if (!named.length) return null;
+      const datum = named.every(({known}) => known.datum === 'gcj02') ? 'gcj02' : '';
+      const here = call.center && call.from !== 'none' ? {...call.center, from: call.from} : null;
+      const same = center => center && call.center && center.lat === call.center.lat && center.lng === call.center.lng;
+      // (How an item hangs on V's words is the illustrator's own: a quote `q`, or a line number `cue`; kept as written.)
+      const hung = source => ({...(typeof source.q === 'string' ? {q: source.q} : {}), ...(Number.isInteger(source.cue) ? {cue: source.cue} : {})});
+      const base = {id: block.id, t: block.t, ...(datum ? {datum} : {}), ...(typeof block.h === 'string' ? {h: block.h} : {}), ...hung(block)};
+      if (block.t === 'map') return {op: 'put', block: {...base, ...(datum === 'gcj02' && map?.key && map?.code ? {map: {key: map.key, code: map.code}} : {}), ...(here ? {here} : {}),
+        spots: named.map(({entry, known}) => ({id: known.id, h: known.place.name, lat: known.place.lat, lng: known.place.lng, ...hung(entry)}))}};
+      return {op: 'put', block: {...base, items: named.map(({entry, known}) => {
+        const place = known.place;
+        if (place.picture) pin(`place:${place.key}`, place.picture);
+        return {id: known.id, h: place.name, lat: place.lat, lng: place.lng, ...(typeof entry.d === 'string' ? {d: Array.from(entry.d).slice(0, 16).join('')} : {}),
+          ...(place.metres !== undefined && same(known.center) && call.from !== 'none' ? {metres: place.metres} : {}),
+          ...(place.rating ? {rating: place.rating} : {}), ...(place.price ? {price: place.price} : {}), ...(place.hours ? {hours: place.hours} : {}),
+          ...(place.phone ? {phone: place.phone} : {}), ...(place.address ? {address: place.address} : {}), ...(place.site ? {site: place.site} : {}),
+          ...(place.picture ? {img: `place:${place.key}`} : {}), ...hung(entry)};
+      })}};
+    },
+    forget(owner) { calls.delete(owner); },
+  };
 }
 
 /**
@@ -90,11 +171,13 @@ export function placesBlock({cards, picks, center, from, datum = '', title = '',
  */
 export function createPlaceRecommender({complete, director, pin = () => false, now = Date.now, record = () => {}, totalMs = 12000, map = null} = {}) {
   // What each call was last shown and told, so "the second one" and "something else" have something to refer to.
-  const last = new Map();
+  const last = new Map(), shelf = createPlaceShelf({map, pin});
   return {
     available: Boolean(complete && director),
+    /** Every place looked up in each call, for the illustrator to put on its own pages (createPlaceShelf). */
+    shelf,
     async recommend({owner, want = '', ask = '', found, quiet = false, signal} = {}) {
-      const started = now(), cards = found.places, before = last.get(owner);
+      const started = now(), cards = found.places, before = last.get(owner), ids = shelf.remember(owner, found);
       director.hold?.(owner, totalMs + 2000);
       const messages = [{role: 'system', content: PLACES_INSTRUCTIONS}, {role: 'user', content: JSON.stringify({want: Array.from(String(want)).slice(0, 300).join(''),
         ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), from: found.from, ...(found.anchor ? {anchor: found.anchor} : {}), ...(found.missing ? {missing: found.missing} : {}), found: numbered(cards, found.from),
@@ -110,10 +193,10 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
       const say = spokenScript(made.say), picked = made.picks.map(pick => cards[pick.n - 1]);
       if (picked.length) {
         for (const card of picked) if (card.picture) pin(`place:${card.key}`, card.picture);
-        const block = placesBlock({cards, picks: made.picks, center: found.center, from: found.from, datum: found.datum, title: made.title, map});
+        const blocks = placeBlocks({cards, picks: made.picks, center: found.center, from: found.from, datum: found.datum, map, ids: made.picks.map(pick => ids[pick.n - 1])});
         // Held while the script is said (about five characters a second) and a little after.
         // (`lesson`: the page keeps each card back until V names it, as with a lesson's pieces.)
-        director.page(owner, [normalizeOp({op: 'scene', title: made.title, lesson: true}), normalizeOp({op: 'put', block})].filter(Boolean), Math.round(Array.from(say).length / 5 * 1000) + 8000);
+        director.page(owner, [normalizeOp({op: 'scene', title: made.title, lesson: true}), normalizeOp({op: 'put', block: blocks.map}), normalizeOp({op: 'put', block: blocks.places})].filter(Boolean), Math.round(Array.from(say).length / 5 * 1000) + 8000);
         last.delete(owner); last.set(owner, {cards: picked, say});
         while (last.size > 200) last.delete(last.keys().next().value);
       } else director.release?.(owner);
@@ -121,6 +204,6 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
     },
     /** The places are being looked up for this call: the director draws nothing from the request meanwhile. */
     hold(owner) { director.hold?.(owner, totalMs + 8000); },
-    forget(owner) { last.delete(owner); },
+    forget(owner) { last.delete(owner); shelf.forget(owner); },
   };
 }

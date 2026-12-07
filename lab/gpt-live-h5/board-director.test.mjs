@@ -589,3 +589,15 @@ test('the caller says a photograph on the page is wrong: the director swaps it, 
   await new Promise(resolve => setTimeout(resolve, 5));
   assert.deepEqual([bye.ops, again.length], [0, 1], 'not swapped again on a goodbye');
 });
+
+test('a map and place cards go up only as the call\'s own places, made from its lookups', async () => {
+  // (Made-up places.)
+  const known = {L1: {id: 'L1', h: '示例面馆', lat: 31.22, lng: 121.45}};
+  const places = {expand: (owner, raw) => owner === 'call-1' ? (({of, ...block}) => ({op: 'put', block: {...block, spots: of.filter(id => known[id]).map(id => known[id])}}))(raw.block) : null};
+  const {complete} = scripted(lines({op: 'scene', title: '去哪吃'}, {op: 'put', block: {id: 'm1', t: 'map', of: ['L1']}}, {op: 'put', block: {id: 'm2', t: 'map', spots: [{h: '编的', lat: 30, lng: 120}]}}));
+  const director = createBoardDirector({complete});
+  director.places = places;
+  await director.run({owner: 'call-1', trigger: 'user', turns});
+  assert.deepEqual(director.scene('call-1').blocks.map(block => [block.id, block.spots.map(spot => spot.h)]), [['m1', ['示例面馆']]], 'coordinates a model wrote are never drawn');
+  assert.equal(JSON.parse(boardRequest({trigger: 'user', scene: {blocks: []}, turns, evidence: [], places: [{id: 'L1', name: '示例面馆'}]})).places[0].id, 'L1');
+});

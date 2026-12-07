@@ -119,11 +119,12 @@ export async function nameLanguage({complete, words, signal}) {
   return name && Array.from(name).length <= 30 ? name : '';
 }
 
-export function boardRequest({trigger, scene, turns, evidence, notes = null, recent = [], canvas = [], page = null, assets = [], photos = [], make = false, unscripted = false, language = ''}) {
+export function boardRequest({trigger, scene, turns, evidence, notes = null, recent = [], canvas = [], page = null, assets = [], photos = [], places = [], make = false, unscripted = false, language = ''}) {
   return JSON.stringify({
     trigger,
     ...(unscripted ? {unscripted: true} : {}),
     ...(assets.length ? {assets} : {}),
+    ...(places.length ? {places} : {}),
     ...(photos.length ? {photos} : {}),
     ...(make ? {make: true} : {}),
     ...(page ? {page} : {}),
@@ -280,6 +281,8 @@ export async function* hedged(complete, {messages, signal}, afterMs = 2500, setT
 export function createBoardDirector({complete, now = Date.now, audit = () => {}, record = () => {}, maxOwners = 64, defers = () => false, illustrate = null, stream = null, prefetch = null, hedgeMs = 2500, eye = null, hear = null} = {}) {
   // The call's shelf of made things (board-assets.mjs), set by the service once both exist.
   let shelf = null;
+  // The places looked up in each call (board-places.mjs createPlaceShelf): the illustrator may put them on a page.
+  let placeShelf = null;
   // Pictures a page will need are asked for the moment the page knows of them, not when the page gets round to showing them.
   const wanted = new Set();
   const fetchAhead = scene => { if (!prefetch) return; for (const query of scenePictures(scene)) if (!wanted.has(query)) { wanted.add(query); if (wanted.size > 400) wanted.delete(wanted.values().next().value); Promise.resolve().then(() => prefetch(query)).catch(() => {}); } };
@@ -309,6 +312,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
     log: record,
     /** The call's shelf of made things: the illustrator may hang them, and may ask for one to be made. */
     set shelf(value) { shelf = value ?? null; },
+    /** The places looked up in each call: the illustrator may put a map of them, or their cards, on a page. */
+    set places(value) { placeShelf = value ?? null; },
     /**
      * Hang a made thing (board-assets.mjs) on the call's canvas, whoever asked for it and whatever
      * the illustrator is doing. A new version of a thing already up (a picture changed, or made to
@@ -663,6 +668,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       };
       const parser = createLineParser(raw => {
         if (controller.signal.aborted || ops >= MAX_OPS) return;
+        // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
+        if (raw?.op === 'put' && ['map', 'places'].includes(raw.block?.t)) { raw = placeShelf?.expand?.(id, raw) ?? null; if (!raw) return; }
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
         if (!op || retired) return;
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
@@ -840,6 +847,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && row.language ? {language: row.language} : {}),
             // The author's notes go with the script they were written for, and with nothing else.
             ...(scripted ? {notes: {title: row.notes.title, lines: row.notes.lines}} : {}),
+            ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, 4 - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
         for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
