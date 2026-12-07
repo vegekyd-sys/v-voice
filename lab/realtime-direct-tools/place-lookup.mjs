@@ -24,6 +24,26 @@ export function placeFromMap(raw) {
     ...(metres !== null ? {metres: Math.round(metres)} : {})};
 }
 
+/** Google's encoded polyline (precision 5, lat then lng), as the map tool sends a route's line: [[lng, lat], …]. */
+export function decodeLine(encoded) {
+  const points = [], line = typeof encoded === 'string' ? encoded.slice(0, 8000) : '';
+  let i = 0, lat = 0, lng = 0;
+  const take = () => { let result = 0, shift = 0, b; do { b = line.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && i < line.length); return result & 1 ? ~(result >> 1) : result >> 1; };
+  while (i < line.length && points.length < 400) { lat += take(); lng += take(); points.push([lng / 1e5, lat / 1e5]); }
+  return points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)) ? points : [];
+}
+const MODES = new Set(['walking', 'bicycling', 'driving', 'transit']);
+const end = raw => { const lat = number(raw?.lat), lng = number(raw?.lng), name = text(raw?.name, 60); return lat !== null && lng !== null ? {name, lat, lng} : null; };
+
+/** The map tool's route, checked: {mode, asked?, metres, seconds, from, to, steps, line, open}; null when there is none. */
+export function routeFromMap(raw) {
+  const from = end(raw?.from), to = end(raw?.to), metres = number(raw?.metres), seconds = number(raw?.seconds);
+  if (!from || !to || metres === null || seconds === null || !MODES.has(raw.mode)) return null;
+  const open = typeof raw.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?/u.test(raw.open) && raw.open.length < 600 ? raw.open : '';
+  return {mode: raw.mode, ...(MODES.has(raw.asked) ? {asked: raw.asked} : {}), metres: Math.round(metres), seconds: Math.round(seconds), from, to,
+    steps: (Array.isArray(raw.steps) ? raw.steps : []).map(step => text(step?.text, 80)).filter(Boolean).slice(0, 8), line: decodeLine(raw.line), ...(open ? {open} : {})};
+}
+
 /**
  * The map tool as a lookup. Each search carries `invoke(name, args)`: the call's own Gateway tools.invoke (the
  * call's agent and session). The caller's position goes in `at` (WGS84) and only from here: the Gateway refuses
@@ -47,6 +67,26 @@ export function createMapToolSearch({name = 'v_map', timeoutMs = 9000} = {}) {
         ...(text(found.anchor, 80) ? {anchor: text(found.anchor, 80)} : {}), ...(text(found.city, 20) ? {city: text(found.city, 20)} : {}),
         ...(found.missing === 'location' ? {missing: 'location'} : {}), source: 'amap', ...(found.via === 'relay' || found.via === 'direct' ? {via: found.via} : {})};
     },
+    /**
+     * The way from `from` (a place's name or id; missing: the caller, at `here`) to `to` (a name or a place id from a
+     * lookup). Answers {route} or {route: null, missing: 'location' | unknown: true}.
+     */
+    async route({from = '', to, mode = '', here = null, region = '', invoke} = {}) {
+      if (typeof invoke !== 'function') throw Error('map tool: no Gateway');
+      const args = {action: 'route', to: text(to, 60), details: true, ...(text(from, 60) ? {from: text(from, 60)} : here ? {at: {lat: here.lat, lng: here.lng}} : {}),
+        ...(MODES.has(mode) ? {mode} : {}), ...(text(region, 20) ? {region: text(region, 20)} : {})};
+      const answer = await invoke(name, args, {timeoutMs});
+      const found = answer?.output?.details?.structuredContent;
+      if (answer?.ok === false || answer?.output?.isError || !found || typeof found !== 'object') throw Error(`map tool: ${text(String(answer?.error?.message ?? 'no answer'), 60)}`);
+      if (found.ok !== true) {
+        // A place it could not find at either end is the caller's to say again, not a failure.
+        if (['unknown-id', 'not-found', 'no-route'].includes(found.error)) return {route: null, unknown: true};
+        throw Error(`map tool: ${text(String(found.error ?? 'failed'), 40)}`);
+      }
+      if (found.missing === 'location') return {route: null, missing: 'location'};
+      const route = routeFromMap(found.route);
+      return route ? {route, ...(found.via === 'relay' || found.via === 'direct' ? {via: found.via} : {})} : {route: null, unknown: true};
+    },
   };
 }
 
@@ -69,5 +109,7 @@ export function createPlaceLookup({map = null, brave = null, inChina = () => fal
       if (!has(brave)) return {places: [], center: null, from: 'none'};
       return {...await brave.search(request), source: 'brave'};
     },
+    /** A route, from the map tool (in China; elsewhere it does not know the places and says so). */
+    route: map?.route ? request => map.route(request) : null,
   };
 }

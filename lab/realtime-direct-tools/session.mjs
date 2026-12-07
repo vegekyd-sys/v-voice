@@ -28,7 +28,7 @@ import {V_FRONTEND_PERSONA} from '../gpt-live-h5/persona.mjs';
 import {V_ONE_VOICE_POLICY} from '../gpt-live-h5/one-voice-policy.mjs';
 import {TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_DELEGATE_TOOL,LOCATION_CONTROL_TOOL,createToolExecutor,validateTool,processExited,withExecutionLines,withCameraFrame} from './tools.mjs';
 import {LESSON_ROUTING,LESSON_TOOL,PARALLEL_ROUTING,asksForLesson,lessonResearch} from './tools.mjs';
-import {PLACES_ROUTING,PLACES_TOOL,recommendPlaces} from './places-call.mjs';
+import {PLACES_ROUTING,PLACES_TOOL,ROUTE_TOOL,recommendPlaces,showRoute} from './places-call.mjs';
 import {GrokVoiceBridge,GROK_VOICE_MODEL,GROK_VOICES,grokVoice,grokVoiceModel,grokVoiceLabel,grokVoiceSpeed} from './grok-provider.mjs';
 import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_LABEL,GPT_LIVE_VOICE,GPT_LIVE_VOICE_CHOICES,GPT_LIVE_IDENTITY,gptLiveVoice} from './gpt-live-provider.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
@@ -593,7 +593,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const screenPolicy=()=>ASSET_POLICY+(assets.standingNote?.()?'\n'+assets.standingNote():'');
   // Places recommended on the board (places-call.mjs): for models with the `places` trait, where there is a screen, to
   // the callers a lesson is for. Not tied to the lesson tool: GPT Live, which explains in its own words, has none.
-  const placeTools=s=>places?.recommender?.available&&places.search?.available&&traitsOf(s).places&&s.display&&(lesson?.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[PLACES_TOOL]:[];
+  const placeTools=s=>places?.recommender?.available&&places.search?.available&&traitsOf(s).places&&s.display&&(lesson?.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[PLACES_TOOL,...(places.search.route?[ROUTE_TOOL]:[])]:[];
   const sessionTools=s=>[...(s.improv?[IMPROV_TOOL]:[]),...lessonTools(s),...placeTools(s),...localTools.filter(t=>(s.display||t.name!=='show_content')&&(!['feishu_calendar','lark_read'].includes(t.name)||Boolean(s.actorReader)||!s.sessionBound&&Boolean(t.name==='feishu_calendar'?calendar:larkRead))).map(t=>s.actorReader&&t.name==='feishu_calendar'?{...t,description:t.description.replace('天懿本人','当前已验证来电账号本人')}:s.actorReader&&t.name==='lark_read'?{...t,description:t.description.replace('本人的飞书资料','当前已验证来电账号本人的飞书资料')}:s.sessionBound&&t.name==='memory_search'?{...t,description:'查询当前会话可用的记忆，权限沿用会话已有边界。'}:s.sessionBound&&t.name==='delegate_to_v'?{...t,description:t.description.replace('个人 V','当前会话的 V')}:s.sessionBound&&t.name==='openclaw_tool'?{...t,description:'执行当前会话可用的 OpenClaw 原生工具，遵守会话既有权限；arguments 传工具参数的 JSON。复杂任务或需要后台模型时使用 delegate_to_v。外部操作遵守当前用户授权。'}:t),...(s.speaker?.setVolume?[SPEAKER_VOLUME_TOOL]:[]),...(s.speaker?.look?[LOOK_TOOL]:[]),...(s.location?[LOCATION_TOOL]:[])].map(t=>s.location?({delegate_to_v:LOCATION_DELEGATE_TOOL,openclaw_agent_control:LOCATION_CONTROL_TOOL}[t.name]??t):t);
   // A successful native end_call can return no further speech at all. It is
   // already the model's semantic decision; never infer ending from keywords.
@@ -1166,6 +1166,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           lessonHandled=true;
           result=resumeCut(s,call,ownerBridge,call.args.query)??await recommendPlaces({call,owner:s.id,bridge:ownerBridge,location:s.location??null,places,invoke:(name,args,{timeoutMs=9000}={})=>s.gateway.request('tools.invoke',{agentId:s.agentId,sessionKey:s.sessionKey,name,args},{timeoutMs}),ask:s.latestUserTurn?.text??'',quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),signal:controller.signal,audit,settle:()=>quiet(s,8000),live:()=>current(s)&&s.epoch===epoch});
         }
+        // The way somewhere, on the screen's map; the facts come back for the model to say itself (places-call.mjs).
+        if(call.name===ROUTE_TOOL.name){
+          if(!placeTools(s).some(tool=>tool.name===ROUTE_TOOL.name))throw Error('路线尚未就绪');
+          result=await showRoute({call,owner:s.id,location:s.location??null,places,invoke:(name,args,{timeoutMs=9000}={})=>s.gateway.request('tools.invoke',{agentId:s.agentId,sessionKey:s.sessionKey,name,args},{timeoutMs}),signal:controller.signal,record:places.recommender.record??(()=>{})});
+        }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
         if(call.name==='explain_on_board'){
@@ -1227,7 +1232,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
           }
         }
-        if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board',PLACES_TOOL.name].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
+        if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board',PLACES_TOOL.name,ROUTE_TOOL.name].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
         // Looked up on the web this turn: the subject is researched, not a missing private picture.
         if (['web_search','web_fetch'].includes(call.name) && requestTurn && requestTurn===s.latestUserTurn &&
             result && !result.error && !result.isError && !controller.signal.aborted) s.webPageTurn=requestTurn;

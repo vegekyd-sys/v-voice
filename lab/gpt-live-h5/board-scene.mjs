@@ -318,7 +318,16 @@ const BLOCKS = {
     }).filter(Boolean), 's');
     if (!spots.length) return null;
     const here = coordinate(raw.here);
-    const block = optional(optional(optional({spots}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : '') : null);
+    const block = optional(optional(optional({spots}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : ''), 'h', text(raw.here.h, 30)) : null);
+    // `route`: the way from `here` to one spot, as V's map tool found it (places-call.mjs showRoute): its mode, how far
+    // and how long, its line ([lng, lat] points) and the map tool's navigation link.
+    const way = raw.route;
+    if (here && way && typeof way === 'object' && spots.some(spot => spot.id === way.spot) && ['walking', 'transit', 'driving', 'bicycling'].includes(way.mode)
+      && Number.isFinite(way.metres) && Number.isFinite(way.seconds)) {
+      const line = (Array.isArray(way.line) ? way.line : []).slice(0, 400).filter(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+      block.route = {spot: way.spot, mode: way.mode, metres: Math.max(0, Math.round(way.metres)), seconds: Math.max(0, Math.round(way.seconds)), line: line.length >= 2 ? line : [],
+        ...(typeof way.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?[^\s"'<>]{4,580}$/u.test(way.open) ? {open: way.open} : {})};
+    }
     // `map`: Amap's browser key and security code, for a real map of Amap's places (board-places.mjs).
     const hex = value => typeof value === 'string' && /^[0-9a-f]{32}$/u.test(value);
     if (block.datum === 'gcj02' && hex(raw.map?.key) && hex(raw.map?.code)) block.map = {key: raw.map.key, code: raw.map.code};

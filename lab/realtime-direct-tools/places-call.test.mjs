@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recommendPlaces, PLACES_ROUTING, PLACES_FOLLOW_UP} from './places-call.mjs';
+import {recommendPlaces, showRoute, routeFacts, PLACES_ROUTING, PLACES_FOLLOW_UP} from './places-call.mjs';
 
 // Made-up places (test material only).
 const bridgeFor = log => ({beginBackgroundTool: (id, q) => log.push(['begin', id, q]), completeBackgroundTool: (id, result, options) => log.push(['complete', id, result, options]), sendUserMessage: text => log.push(['user', text]), updateTerminalContext: (text, previous, options) => log.push(['note', text, options.notice])});
@@ -60,4 +60,35 @@ test('no script: the hand-over is cancelled and the model told to say it found n
     places: {search: {search: async () => ({places: [CARD], center: null, from: 'none'})}, recommender: {hold() {}, recommend: async () => ({say: 'x', cards: [CARD]})}}, live: () => false});
   assert.equal(stale.stale, true);
   assert(!late.some(entry => entry[0] === 'complete'));
+});
+
+const WAY = {mode: 'transit', asked: 'walking', metres: 5200, seconds: 1980, from: {name: '我的位置', lat: 31.22, lng: 121.47}, to: {name: '示例公园', lat: 31.25, lng: 121.50},
+  steps: ['步行 300 米', '乘示例线，甲站上车，乙站下车（4 站）'], line: [[121.47, 31.22], [121.5, 31.25]], open: 'https://uri.amap.com/navigation?to=x'};
+
+test('show_route from where the caller is: the phone asked once, a place on the screen by its id, the way drawn, the facts for the model to say', async () => {
+  const asked = [], shown = [], records = [];
+  const places = {search: {route: async request => { asked.push(request); return {route: WAY, via: 'relay'}; }},
+    recommender: {shelf: {idOf: (owner, name) => name === '示例公园' ? 'a1b2c3d4e5f6' : ''}, showRoute: value => shown.push(value)}};
+  const location = {request: async () => ({ok: true, location: {latitude: 31.2, longitude: 121.4}})};
+  const result = await showRoute({call: {args: {to: '示例公园'}}, owner: 'call', location, places, invoke: async () => ({}), record: event => records.push(event)});
+  assert.equal(asked[0].to, 'a1b2c3d4e5f6'); assert.deepEqual(asked[0].here, {lat: 31.2, lng: 121.4}); assert.equal(asked[0].from, '');
+  assert.equal(shown[0].fromCaller, true); assert.equal(shown[0].route, WAY);
+  assert.match(result.route, /公交地铁 5\.2 公里，约 33 分钟/u); assert.match(result.route, /没有步行的路线/u); assert.match(result.route, /乘示例线/u);
+  assert.deepEqual(records[0], {type: 'board.route', voiceSessionId: 'call', located: 'ok', ok: true, mode: 'transit', metres: 5200, seconds: 1980, via: 'relay', ms: records[0].ms}, 'no coordinates in the record');
+});
+
+test('show_route from a named start: the phone is not asked; no position, an unknown place or a failure is said as such, nothing drawn', async () => {
+  let located = 0; const shown = [];
+  const location = {request: async () => { located++; return {ok: true, location: {latitude: 1, longitude: 1}}; }};
+  const run = (answer, args = {to: '示例机场', from: '示例广场'}) => showRoute({call: {args}, owner: 'call', location, invoke: async () => ({}),
+    places: {search: {route: async () => typeof answer === 'function' ? answer() : answer}, recommender: {shelf: {idOf: () => ''}, showRoute: value => shown.push(value)}}});
+  assert.ok((await run({route: WAY})).route); assert.equal(located, 0); assert.equal(shown[0].fromCaller, false);
+  assert.match((await run({route: null, missing: 'location'}, {to: '示例机场'})).error, /出发/u);
+  assert.match((await run({route: null, unknown: true})).error, /没找到/u);
+  assert.match((await run(() => { throw Error('map tool: timeout'); })).error, /没查到/u);
+  assert.equal(shown.length, 1);
+});
+
+test('routeFacts: an hour and more is said in hours', () => {
+  assert.match(routeFacts({...WAY, asked: undefined, mode: 'driving', metres: 45200, seconds: 4500}), /开车 45 公里，约 1 小时 15 分钟。/u);
 });

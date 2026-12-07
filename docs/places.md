@@ -50,6 +50,17 @@ plus "你继续说呀" was judged said to V, the places script stopped, and the 
 7. **Nothing found / failure.** The writer says so, or the call is cancelled and the model is told to say nothing was
    found and not to invent names.
 
+8. **The way there** (`show_route`, 12-08). "怎么去、多远、要多久、导航" is the model's `show_route` (`to`; `from` only
+   when the caller names a start; `mode` only when they say how). The service asks V's map tool for the route
+   (`action: route`; from the caller it sends the phone's position as `at`; a place on the screen goes by its id,
+   `createPlaceShelf().idOf`). The way goes on a page of its own: a `map` block from the start to the end with the
+   route's line drawn (`route`: mode, metres, seconds, `[lng, lat]` points, the map tool's Amap navigation link), and
+   how long and how far under it. The model gets the facts (mode, distance, time, the first steps) as an ordinary
+   tool result and says them in its own words: not a script, which SeedRealtime stops on echo (12-07). No position,
+   an unknown place or a failure comes back as an error the model says. Same tool and path for every model; GPT Live
+   1.1's router is offered it from the call's own tools. Measured 12-08 from V: 0.18–0.97 s through the Shanghai
+   machine.
+
 Booking, queueing or detailed reviews go to `delegate_to_v` with the place's name and address (routing text in
 `places-call.mjs`).
 
@@ -108,7 +119,6 @@ opens only http(s) links until a native release adds `tel:`.
 
 ## Later phases
 
-- Routes V speaks ("从我这里去东方明珠"), through the shared map tool (see the hand-over to the platform), hotels' own card
-  fields, Google Places where enabled.
+- Hotels' own card fields, Google Places where enabled.
 - 电话 and 存到飞书 in the App (native release), travel time and weather on the cards.
 - Preference memory (server-side, private), trip cards, and handing a chosen place to the backend V to book.

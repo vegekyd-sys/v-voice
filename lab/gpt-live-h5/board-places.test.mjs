@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPlaceRecommender, createPlaceShelf, parsePicks, placeBlocks} from './board-places.mjs';
+import {createPlaceRecommender, createPlaceShelf, parsePicks, placeBlocks, routeBlock} from './board-places.mjs';
 import {callLink, distanceLabel, inChina, routeLink, sketchMap} from './place-links.mjs';
 import {normalizeOp} from './board-scene.mjs';
 
@@ -156,4 +156,26 @@ test('a recommendation\'s cards and pins carry the call\'s place ids', async () 
   const [, drawn, put] = pages[0];
   assert.deepEqual(put.block.items.map(item => item.id), ['L3']); assert.deepEqual(drawn.block.spots.map(spot => spot.id), ['L3']);
   assert.equal(recommender.shelf.digest('call').length, 3);
+});
+
+test('a route\'s page: a map from its start to its end, the way and its navigation kept through the page\'s checks; a made-up link is dropped', () => {
+  const route = {mode: 'driving', metres: 45200, seconds: 2900, from: {name: '示例广场', lat: 31.22, lng: 121.47}, to: {name: '示例机场', lat: 31.15, lng: 121.8},
+    steps: [], line: [[121.47, 31.22], [121.6, 31.2], [121.8, 31.15]], open: 'https://uri.amap.com/navigation?to=121.8,31.15,x&mode=car'};
+  const block = normalizeOp({op: 'put', block: routeBlock(route, {map: {key: 'a'.repeat(32), code: 'b'.repeat(32)}})}).block;
+  assert.deepEqual(block.here, {lat: 31.22, lng: 121.47, from: 'named', h: '示例广场'});
+  assert.deepEqual(block.spots.map(spot => spot.h), ['示例机场']);
+  assert.deepEqual(block.route, {spot: 'to', mode: 'driving', metres: 45200, seconds: 2900, line: route.line, open: route.open});
+  assert.equal(normalizeOp({op: 'put', block: routeBlock({...route, open: 'https://evil.example/x'})}).block.route.open, undefined);
+  assert.equal(normalizeOp({op: 'put', block: routeBlock(route, {fromCaller: true})}).block.here.from, 'here');
+  assert.equal(normalizeOp({op: 'put', block: {...routeBlock(route), route: {...routeBlock(route).route, spot: 'elsewhere'}}}).block.route, undefined, 'a way only to a spot on the map');
+});
+
+test('the shelf: a place on the screen by its exact name is the map tool\'s id; a name it does not have, or a Brave place, is not', () => {
+  const shelf = createPlaceShelf();
+  shelf.remember('c', {places: [{key: 'a1b2c3d4e5f6', name: '示例咖啡', lat: 31.2, lng: 121.4}], center: {lat: 31.2, lng: 121.4}, from: 'here', datum: 'gcj02'});
+  shelf.remember('c', {places: [{key: 'brave-key', name: 'Abroad Cafe', lat: 1, lng: 1}], center: {lat: 1, lng: 1}, from: 'here'});
+  assert.equal(shelf.idOf('c', '示例咖啡'), 'a1b2c3d4e5f6');
+  assert.equal(shelf.idOf('c', '示例'), '');
+  assert.equal(shelf.idOf('c', 'Abroad Cafe'), '');
+  assert.equal(shelf.idOf('other', '示例咖啡'), '');
 });

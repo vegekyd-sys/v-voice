@@ -160,8 +160,26 @@ export function createPlaceShelf({map = null, pin = () => false} = {}) {
           ...(place.picture ? {img: `place:${place.key}`} : {}), ...hung(entry)};
       })}};
     },
+    /** The map tool's id of a place looked up in this call that goes by exactly this name (newest first), else ''. */
+    idOf(owner, name) {
+      const call = calls.get(owner), named = String(name ?? '').trim();
+      if (!call || !named) return '';
+      const hit = [...call.byId.values()].reverse().find(({place, datum}) => datum === 'gcj02' && place.name === named && /^[0-9a-f]{12}$/u.test(place.key ?? ''));
+      return hit?.place.key ?? '';
+    },
     forget(owner) { calls.delete(owner); },
   };
+}
+
+/**
+ * A route on a page of its own (places-call.mjs showRoute): a map with the way drawn from its start to its end, how
+ * long and how far under it, and the map tool's navigation link. Only the route's own facts are on it.
+ */
+export function routeBlock(route, {map = null, fromCaller = false} = {}) {
+  return {id: 'route', t: 'map', datum: 'gcj02', ...(map?.key && map?.code ? {map: {key: map.key, code: map.code}} : {}),
+    here: {lat: route.from.lat, lng: route.from.lng, from: fromCaller ? 'here' : 'named', ...(fromCaller || !route.from.name ? {} : {h: route.from.name})},
+    spots: [{id: 'to', h: route.to.name || '目的地', lat: route.to.lat, lng: route.to.lng}],
+    route: {spot: 'to', mode: route.mode, metres: route.metres, seconds: route.seconds, line: route.line, ...(route.open ? {open: route.open} : {})}};
 }
 
 /**
@@ -176,6 +194,8 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
     available: Boolean(complete && director),
     /** Every place looked up in each call, for the illustrator to put on its own pages (createPlaceShelf). */
     shelf,
+    /** The board's record (a route's lookup is written there too, places-call.mjs showRoute). */
+    record,
     async recommend({owner, want = '', ask = '', found, quiet = false, signal} = {}) {
       const started = now(), cards = found.places, before = last.get(owner), ids = shelf.remember(owner, found);
       director.hold?.(owner, totalMs + 2000);
@@ -201,6 +221,10 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
         while (last.size > 200) last.delete(last.keys().next().value);
       } else director.release?.(owner);
       return {say, cards: picked};
+    },
+    /** A route on a page of its own; `title` is the page's. Held a while so the director does not draw over it at once. */
+    showRoute({owner, route, fromCaller = false, title = ''}) {
+      director.page(owner, [normalizeOp({op: 'scene', title: Array.from(String(title || route.to.name)).slice(0, 24).join('')}), normalizeOp({op: 'put', block: routeBlock(route, {map, fromCaller})})].filter(Boolean), 8000);
     },
     /** The places are being looked up for this call: the director draws nothing from the request meanwhile. */
     hold(owner) { director.hold?.(owner, totalMs + 8000); },

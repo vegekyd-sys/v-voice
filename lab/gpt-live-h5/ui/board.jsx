@@ -866,8 +866,15 @@ function findRoute(AMap, from, to, metres) {
   while (routes.size > 40) routes.delete(routes.keys().next().value);
   return asked;
 }
-const minutes = seconds => `${Math.max(1, Math.round(seconds / 60))} 分钟`;
-const routeLabel = route => `${route.walking ? '步行' : '开车'} ${minutes(route.seconds)} · ${distanceLabel(route.metres).split(' · ')[0]}`;
+const minutes = seconds => seconds >= 3600 ? `${Math.floor(seconds / 3600)} 小时${Math.round(seconds % 3600 / 60) ? ` ${Math.round(seconds % 3600 / 60)} 分钟` : ''}` : `${Math.max(1, Math.round(seconds / 60))} 分钟`;
+const MODE_WORDS = {walking: '步行', transit: '公交地铁', driving: '开车', bicycling: '骑车'};
+const routeLabel = route => `${MODE_WORDS[route.mode] ?? (route.walking ? '步行' : '开车')} ${minutes(route.seconds)} · ${distanceLabel(route.metres).split(' · ')[0]}`;
+// The way V's map tool found (block.route, places-call.mjs showRoute), for the spot it goes to: drawn as it is, not asked again.
+const givenRoute = (block, spot) => block.route && spot?.id === block.route.spot && block.route.line.length >= 2
+  ? Promise.resolve({mode: block.route.mode, metres: block.route.metres, seconds: block.route.seconds, path: block.route.line}) : null;
+// The spot that is on: the one tapped or spoken of, else the one a route goes to.
+const focusedSpot = (block, view) => { const on = placeOn(view), at = block.spots.findIndex(spot => spotKey(block, spot, view) === on); return at >= 0 ? at : block.route ? block.spots.findIndex(spot => spot.id === block.route.spot) : -1; };
+const meLabel = here => here.h || (here.from === 'here' ? '你' : '这里');
 
 // The real map: a numbered pin for each spot and a dot for the caller (or the place they named), all in view.
 // The spot that is on is enlarged with its name over it, its real way from the dot drawn (a dashed straight line
@@ -889,7 +896,7 @@ function AmapPlaces({block, view, onFail}) {
         pin.on('click', () => view.place?.choose(spotKey(block, spot, view)));
         return pin;
       });
-      const me = here ? new AMap.Marker({position: [here.lng, here.lat], content: `<span class="board-amap-me"><i></i><b>${here.from === 'here' ? '你' : '这里'}</b></span>`, anchor: 'center', zIndex: 110}) : null;
+      const me = here ? new AMap.Marker({position: [here.lng, here.lat], content: `<span class="board-amap-me"><i></i><b>${escapeHtml(meLabel(here))}</b></span>`, anchor: 'center', zIndex: 110}) : null;
       const line = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 3, strokeStyle: 'dashed', strokeDasharray: [8, 6], strokeOpacity: .9, zIndex: 100}) : null;
       const road = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 6, strokeOpacity: .95, lineJoin: 'round', lineCap: 'round', showDir: true, zIndex: 101}) : null;
       map.add([...pins, ...(me ? [me] : []), ...(line ? [line, road] : [])]);
@@ -912,7 +919,7 @@ function AmapPlaces({block, view, onFail}) {
     }, () => { if (live) onFail(); });
     return () => { live = false; if (drawn.current?.frame) cancelAnimationFrame(drawn.current.frame); drawn.current?.watch?.disconnect(); drawn.current = null; try { map?.destroy(); } catch {} };
   }, [shape, block.map?.key]);
-  const on = placeOn(view), focused = spots.findIndex(spot => spotKey(block, spot, view) === on);
+  const focused = focusedSpot(block, view);
   const inked = spots.map(spot => spotInked(view, block, spot)).join('');
   useEffect(() => {
     const update = () => {
@@ -938,7 +945,7 @@ function AmapPlaces({block, view, onFail}) {
         state.line.setPath(spot ? [[here.lng, here.lat], [spot.lng, spot.lat]] : rest);
         if (!spot) return;
         const straight = state.AMap.GeometryUtil?.distance?.([here.lng, here.lat], [spot.lng, spot.lat]);
-        findRoute(state.AMap, here, spot, straight).then(route => {
+        (givenRoute(block, spot) ?? findRoute(state.AMap, here, spot, straight)).then(route => {
           if (drawn.current !== state || state.focus !== focused) return;
           // The way runs out from the dot to the pin over half a second.
           const started = performance.now(), path = route.path, grow = time => {
@@ -962,7 +969,7 @@ function AmapPlaces({block, view, onFail}) {
       {/* (Under the map, not over it: over it, it hid the place's name or the caller's dot.) */}
       {here && <div className="board-place-way-row">{spot && way?.spot === spot.id && <>
         <span>{way.label}</span>
-        <a href={routeLink(spot, {datum: block.datum, metres: way.metres})} target="_blank" rel="noopener noreferrer">导航</a>
+        <a href={block.route?.spot === spot.id && block.route.open || routeLink(spot, {datum: block.datum, metres: way.metres})} target="_blank" rel="noopener noreferrer">导航</a>
       </>}</div>}
     </div>
   );
@@ -976,7 +983,7 @@ function PlaceMap({block, view}) {
   if (block.map && block.datum === 'gcj02' && !mapFailed) return <><Heading block={block} /><AmapPlaces block={block} view={view} onFail={() => setMapFailed(true)} /></>;
   const {spots: marks, scale} = sketchMap([...(here ? [here] : []), ...spots]);
   const pins = here ? marks.slice(1) : marks, me = here ? marks[0] : null;
-  const on = placeOn(view), focused = spots.findIndex(spot => spotKey(block, spot, view) === on);
+  const focused = focusedSpot(block, view);
   return (
     <>
       <Heading block={block} />
@@ -985,7 +992,7 @@ function PlaceMap({block, view}) {
         <rect className="board-place-ground" width="100" height="56" rx="3" />
         <rect width="100" height="56" rx="3" fill="url(#board-place-dots)" />
         {me && focused >= 0 && <line className="board-place-way" x1={me.x} y1={me.y} x2={pins[focused].x} y2={pins[focused].y} />}
-        {me && <g className="board-place-me"><circle cx={me.x} cy={me.y} r="2.2" /><text x={me.x} y={me.y + 6.4}>{here.from === 'here' ? '你' : '这里'}</text></g>}
+        {me && <g className="board-place-me"><circle cx={me.x} cy={me.y} r="2.2" /><text x={me.x} y={me.y + 6.4}>{meLabel(here)}</text></g>}
         {pins.map((mark, index) => {
           const spot = spots[index], at = index === focused;
           return (
@@ -998,6 +1005,11 @@ function PlaceMap({block, view}) {
         })}
         {scale && <g className="board-place-scale"><line x1={96 - scale.length} y1="52" x2="96" y2="52" /><text x={96 - scale.length / 2} y="50">{scale.label}</text></g>}
       </svg>
+      {/* A route V's map tool found: how long and how far, and its navigation, under the sketch as under the real map. */}
+      {block.route && <div className="board-place-way-row">
+        <span>{routeLabel(block.route)}</span>
+        {block.route.open && <a href={block.route.open} target="_blank" rel="noopener noreferrer">导航</a>}
+      </div>}
     </>
   );
 }

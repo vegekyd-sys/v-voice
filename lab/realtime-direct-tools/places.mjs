@@ -15,6 +15,16 @@ export const PLACES_TOOL = Object.freeze({type: 'function', name: 'recommend_pla
     near: {type: 'string', description: '用户说附近、这里、我家附近时写 here（工具自己取位置）；否则写那个地方的当地叫法，带上城市，例如 上海新天地、Shibuya Station。'},
   }}});
 
+// The way somewhere, drawn on the screen's map (places-call.mjs showRoute): looked up by V's map tool, answered to
+// the voice model as facts it says in its own words (not a script: SeedRealtime stops a script on echo, 12-07).
+export const ROUTE_TOOL = Object.freeze({type: 'function', name: 'show_route',
+  description: '查怎么去一个地方，并在屏幕地图上画出路线和导航按钮：用户问怎么去、多远、要多久、帮我导航时调用。结果回来后按结果用自己的话说，不要编路线。',
+  parameters: {type: 'object', additionalProperties: false, required: ['to'], properties: {
+    to: {type: 'string', description: '去哪：地名带城市（例如 上海浦东国际机场），或屏幕上地点卡里那一家的名字。'},
+    from: {type: 'string', description: '从哪出发：用户说了起点才写（地名带城市）；从用户现在的位置出发就不写。'},
+    mode: {type: 'string', enum: ['walking', 'transit', 'driving', 'bicycling'], description: '用户指定了怎么去才写；不写就按距离选。'},
+  }}});
+
 /** How far apart two points are, in metres (haversine, on WGS84 coordinates). */
 export function distanceM(a, b) {
   const rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;

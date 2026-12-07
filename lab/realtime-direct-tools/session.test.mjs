@@ -3876,6 +3876,28 @@ test('recommend_places: offered with the places trait where lessons are, told to
  assert(!without.instructions.includes('recommend_places'));
 });
 
+test('show_route: offered beside recommend_places when the lookup can route, and its facts come back as an ordinary result for the model to say',async t=>{
+ // Made-up route (test material only).
+ const asked=[],shown=[];
+ const way={mode:'driving',metres:45200,seconds:2900,from:{name:'Fixture Square',lat:31.22,lng:121.47},to:{name:'Fixture Airport',lat:31.15,lng:121.8},steps:['Fixture Road east'],line:[[121.47,31.22],[121.8,31.15]]};
+ const places={search:{available:true,search:async()=>({places:[],center:null,from:'none'}),route:async args=>{asked.push(args);return {route:way};}},
+  recommender:{available:true,hold(){},recommend:async()=>null,shelf:{idOf:()=>''},showRoute:value=>shown.push(value)}};
+ const lesson={available:true,prepare:async()=>({say:'x'})};
+ const f=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson,places,traitsFor:model=>({...currentTraits(model),places:true})});t.after(()=>f.service.dispose());
+ const session=f.upstream.sent.find(e=>e.type==='session.update').session;
+ assert(session.tools.some(tool=>tool.name==='show_route'));
+ assert.match(session.instructions,/show_route/u);
+ f.call('show_route',{to:'Fixture Airport',from:'Fixture Square'},'route');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='route')));
+ assert.equal(asked[0].to,'Fixture Airport');assert.equal(asked[0].from,'Fixture Square');assert.equal(asked[0].here,null);
+ assert.equal(shown[0].route,way);
+ assert.match(f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='route').result.route,/开车 45 公里/u);
+ // A lookup that cannot route (no map tool): only recommend_places.
+ const noRoute=await fixture(async()=>({ok:true,output:{}}),'grok',{lesson,places:{...places,search:{...places.search,route:null}},traitsFor:model=>({...currentTraits(model),places:true})});t.after(()=>noRoute.service.dispose());
+ const tools=noRoute.upstream.sent.find(e=>e.type==='session.update').session.tools;
+ assert(tools.some(tool=>tool.name==='recommend_places')&&!tools.some(tool=>tool.name==='show_route'));
+});
+
 test('recommend_places: Grok, the one model not kept up to date, sends its provider the same first request, byte for byte, with places on or off',async t=>{
  const places={search:{available:true,search:async()=>({places:[],center:null,from:'none'})},recommender:{available:true,hold(){},recommend:async()=>null}};
  const lesson={available:true,prepare:async()=>({say:'x'})};

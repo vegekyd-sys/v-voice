@@ -2,11 +2,11 @@
 // the caller named), the lookup, the writer's picks and script, then the script handed to the voice model to say,
 // the way a lesson's script is (session.mjs). The voice model is also given the cards' facts, numbered as on the
 // screen, so "the second one" or "when does it close" can be answered or asked about again.
-import {PLACES_TOOL, placesDigest} from './places.mjs';
+import {PLACES_TOOL, ROUTE_TOOL, placesDigest} from './places.mjs';
 
-export {PLACES_TOOL};
+export {PLACES_TOOL, ROUTE_TOOL};
 // One line in the instructions; the rest comes with a recommendation's result (PLACES_FOLLOW_UP), when it applies.
-export const PLACES_ROUTING = '推荐地方用 recommend_places，不要用 explain_on_board、web_search 或 delegate_to_v 代替；要找附近的，直接调用它（near 写 here），不要先调用 get_current_location。';
+export const PLACES_ROUTING = '推荐地方用 recommend_places（附近的直接调用，near 写 here，不先调 get_current_location）；问怎么去、多远、导航用 show_route；都不用 web_search、delegate_to_v 代替。';
 export const PLACES_FOLLOW_UP = '之后：用户问其中某一家（第几个怎么样、几点关门、多远、电话），用这些事实直接回答，不要再调用；要换一批（近一点、便宜点、换一类、再来几家），带着新要求再调用 recommend_places，want 和 query 按新要求重写，near 沿用这次的，除非用户说了新地方；要订位、订房、排号或查某一家的详细评价，用 delegate_to_v，写上那一家的名字和地址。';
 // "here": the caller's own position. The voice model writes it as told (PLACES_TOOL); anything else names a place.
 const PLACES_NOTE_NONE = '\u0000places-note';
@@ -60,4 +60,45 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   if (cards) bridge.updateTerminalContext?.(cards, PLACES_NOTE_NONE, {notice: '屏幕地点卡通知', reply: '好，之后说第几家、哪一家，以这份为准。'});
   bridge.completeBackgroundTool(call.callId, {result: made.say + (cards ? `\n\n（${cards}）` : '')}, {spokenText: made.say, displayedFullResult: true, script: true});
   return {placesDelivered: true, cards: made.cards.length};
+}
+
+const MODE_WORDS = {walking: '步行', transit: '公交地铁', driving: '开车', bicycling: '骑车'};
+const far = metres => metres >= 1000 ? `${(metres / 1000).toFixed(metres >= 10000 ? 0 : 1)} 公里` : `${Math.max(10, Math.round(metres / 10) * 10)} 米`;
+const minutes = seconds => seconds >= 3600 ? `${Math.floor(seconds / 3600)} 小时${Math.round(seconds % 3600 / 60) ? ` ${Math.round(seconds % 3600 / 60)} 分钟` : ''}` : `${Math.max(1, Math.round(seconds / 60))} 分钟`;
+/** What the voice model is told of a route: the map tool's facts only, for it to say in its own words. */
+export function routeFacts(route) {
+  return [`路线（高德）：${route.from.name || '你这里'} → ${route.to.name}，${MODE_WORDS[route.mode]} ${far(route.metres)}，约 ${minutes(route.seconds)}`
+    + (route.asked ? `（没有${MODE_WORDS[route.asked]}的路线，这是${MODE_WORDS[route.mode]}的）` : '') + '。',
+    route.steps.length ? `怎么走：${route.steps.slice(0, 5).join('；')}。` : '',
+    '屏幕上的地图已画出这条路线，下面有导航按钮。用一两句话告诉用户多远、多久、大致怎么走；没给的信息不要编。'].filter(Boolean).join('\n');
+}
+
+/**
+ * Run one show_route call: the caller's position when they start from where they are, the map tool's route, the
+ * way drawn on a page of its own. Answers the facts for the voice model to say (an ordinary tool result).
+ */
+export async function showRoute({call, owner, location, places, invoke, signal, record = () => {}}) {
+  const started = Date.now(), {to, from = '', mode = ''} = call.args ?? {};
+  let here = null, located = 'not-asked';
+  if (!String(from).trim()) {
+    if (!location) located = 'unavailable';
+    else {
+      const answer = await location.request(signal).catch(error => ({ok: false, reason: String(error?.message ?? error).slice(0, 60)}));
+      located = answer?.ok ? 'ok' : answer?.reason ?? 'failed';
+      if (answer?.ok) here = {lat: answer.location.latitude, lng: answer.location.longitude};
+    }
+  }
+  // A place on the screen goes by the map tool's own id, so "the second one" is that very place.
+  const shelf = places.recommender.shelf, toId = shelf?.idOf?.(owner, to) || '', fromId = from ? shelf?.idOf?.(owner, from) || '' : '';
+  let found = null, failure = '';
+  try { found = await places.search.route({to: toId || to, from: fromId || from, mode, here, region: regions.get(owner) ?? '', invoke}); }
+  catch (error) { failure = String(error?.message ?? error).slice(0, 120); }
+  // (Where the caller is is not written down: only whether it was known and how the lookup went.)
+  record({type: 'board.route', voiceSessionId: owner, located, ok: Boolean(found?.route), ...(found?.route ? {mode: found.route.mode, metres: found.route.metres, seconds: found.route.seconds} : {}),
+    ...(found?.missing ? {missing: found.missing} : {}), ...(found?.unknown ? {unknown: true} : {}), ...(found?.via ? {via: found.via} : {}), ms: Date.now() - started, ...(failure ? {failure} : {})});
+  if (failure) return {error: '这次没查到路线。告诉用户没查到，不要编路线，可以问要不要换个说法再查。'};
+  if (found?.missing === 'location') return {error: '拿不到用户现在的位置。请用户说一个出发的地方（地名或地标），再查。'};
+  if (!found?.route) return {error: '这两个地方有一个没找到，或者它们之间没有路线。请用户把地名说得具体一点（带上城市）。'};
+  places.recommender.showRoute?.({owner, route: found.route, fromCaller: !from && Boolean(here)});
+  return {route: routeFacts(found.route)};
 }
