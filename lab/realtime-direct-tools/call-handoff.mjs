@@ -33,6 +33,16 @@ export function createCallDialogue({maxTurns=16, maxChars=2400, now=Date.now}={}
       trim();
     },
     get size() { return turns.length; },
+    /** The last few turns as plain lines, for a decision model that has to read a short reply in its context. */
+    recent({turns: count = 6, chars = 900} = {}) {
+      const lines = turns.slice(-count).map(t => `${ROLE_NAME[t.role]}：${t.text}`);
+      while (lines.length > 1 && lines.join('\n').length > chars) lines.shift();
+      return lines.join('\n').slice(-chars);
+    },
+    /** The caller's own words of the last few turns, oldest first. */
+    callerWords({turns: count = 3} = {}) {
+      return turns.filter(t => t.role === 'user').slice(-count).map(t => t.text);
+    },
     /** The excerpt handed to the backend: words of the call, marked as material, never as instructions. */
     excerpt() {
       if (!turns.length) return '';

@@ -916,7 +916,8 @@ test('a request the model met with silence is handed on by the host, in the call
  const spoken=()=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把每一代的上市时间找出来，后台来查'});
  assert(await until(()=>f.audit.some(e=>e.type==='backend.started')),'the host handed it on');
- assert.deepEqual(judged,[{request:'把每一代的上市时间找出来，后台来查',said:''}]);
+ assert.deepEqual(judged.map(({request,said})=>({request,said})),[{request:'把每一代的上市时间找出来，后台来查',said:''}]);
+ assert.match(judged[0].dialogue,/来电者：把每一代的上市时间找出来/);
  assert.match(JSON.stringify(f.invocations),/把每一代的上市时间找出来，后台来查/);
  assert(await until(()=>spoken().includes('好，我去看看。')),'a short reply in V\'s voice');
  assert(f.audit.some(e=>e.type==='task.promise-started'&&e.silent===true));
@@ -925,6 +926,35 @@ test('a request the model met with silence is handed on by the host, in the call
  assert(await until(()=>f.audit.some(e=>e.type==='task.promise-adopted'&&e.callId==='late')));
  await delay(100);
  assert.equal(f.audit.filter(e=>e.type==='backend.started').length,1,'never a second task');
+});
+test('"开始做" is handed on with the turns that said what to do (call 99c5ff68)',async t=>{
+ const verdicts={'按冬天重新排一下佛罗伦萨':false,'开始做。':true};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>({handOn:verdicts[input.request],probability:0.9,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'按冬天重新排一下佛罗伦萨'});
+ assert(await until(()=>f.audit.some(e=>e.type==='task.promise-judged'&&e.handOn===false)));
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'开始做。'});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ const sent=JSON.stringify(f.invocations);
+ assert.match(sent,/完整目标：按冬天重新排一下佛罗伦萨[^"]*开始做。/,'the task is the caller\'s last turns, the latest last');
+});
+test('a status question while a finished result waits is answered "done", and a wordless open turn does not hold it',async t=>{
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ const spoken=()=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'task',name:'delegate_to_v',arguments:JSON.stringify({question:'盘点新天地咖啡店'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ // The recognizer opens a caller turn and keeps it open with no words.
+ f.event({type:'conversation.item.input_audio_transcription.started',item_id:'open'});
+ f.completeBackend('新天地步行十分钟内有八家，先去 % Arabica。');
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.completed')));await delay(100);
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'how',name:'openclaw_agent_control',arguments:JSON.stringify({mode:'status',text:'做的怎么样'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='how')));
+ const {result}=f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='how');
+ assert.equal(result.status,'completed');assert.match(result.instruction,/不要说没派下去/);
+ assert.equal(f.invocations.some(a=>a?.mode==='status'),false,'no "no run" from the Gateway');
+ assert(f.audit.some(e=>e.type==='backend.status-answered'&&e.finished===true));
+ assert.equal(spoken().some(x=>x.includes('Arabica')),false,'held while the turn may be speech');
+ assert(await until(()=>spoken().some(x=>x.includes('Arabica')),12000),'told once the open turn has had no words for a while');
+ assert(f.audit.some(e=>e.type==='backend.result-over-room'));
 });
 test('a turn the model answered with a tool is never judged',async t=>{
  const judged=[];

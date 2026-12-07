@@ -42,3 +42,12 @@ test('after-call facts are given only where a result is actually delivered, and 
   assert.match(facts,/挂断电话也不会停/u);assert.match(facts,/这个飞书群/u);assert.match(facts,/用你自己的话/u);
   assert.match(BACKEND_CALLER_STATE,/也可能已经挂断/u);
 });
+
+test('recent turns and the caller\'s last words, for a judge and a host hand-on', () => {
+  const d=createCallDialogue();
+  d.add('user','按冬天重新做佛罗伦萨');d.add('assistant','好，我按冬天重新做。');d.add('user','做吧。');
+  assert.equal(d.recent(),'来电者：按冬天重新做佛罗伦萨\nV：好，我按冬天重新做。\n来电者：做吧。');
+  assert.equal(d.recent({turns:1}),'来电者：做吧。');
+  assert.deepEqual(d.callerWords(),['按冬天重新做佛罗伦萨','做吧。']);
+  assert.ok(d.recent({chars:10}).length<=10);
+});

@@ -255,8 +255,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // Someone has been "speaking" for a long while without a word recognised: a room with people in it, not a
     // turn. A thing V was asked to make and has made is still told (call of 11/21: every picture was announced
     // only after the caller's next words, up to a minute late, while the family talked). Nothing else speaks over it.
-    const room=s.userSpeaking&&Date.now()-s.lastUserAt>ROOM_SPEECH_MS&&shelfFor(s)&&!s.speakerRouting;
+    // A finished backend task is told then too (call 99c5ff68: the recognizer held one caller turn open 41 s with the
+    // result in hand, and the caller, waiting, asked "做的怎么样"). Recognised words keep the turn a turn (lastUserAt).
+    const wordless=s.userSpeaking&&Date.now()-s.lastUserAt>ROOM_SPEECH_MS&&!s.speakerRouting;
+    const room=wordless&&(shelfFor(s)||Boolean(s.backendResult));
     if(!current(s)||s.ending||s.responseActive||s.playing||s.userSpeaking&&!room||Date.now()-s.lastUserAt<1200||Date.now()<s.narrationBusyUntil||speakerRouting?.awaitingResponse?.(s.id))return;
+    if(room&&s.backendResult){audit({type:'backend.result-over-room',voiceSessionId:s.id});const {resolve}=s.backendResult;s.backendResult=null;s.progress=null;resolve();return;}
     if(room){tellFinishedExecution(s);return;}
     if(s.backendResult){const {resolve}=s.backendResult;s.backendResult=null;s.progress=null;resolve();return;}
     if(tellFinishedExecution(s))return;
@@ -1021,7 +1025,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.mediaCliAvailable)s.mediaRecovery=createMediaTurnRecovery({
       // (No judge for a judged model: never nudged, rather than by the words.)
       judge:traitsOf(s).mediaPromise==='judged'?mediaPromise??(async()=>null):null,
-      state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking}),
+      state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking,taskHolds:Boolean(s.taskRecovery?.holds())}),
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
       resume:text=>!traitsOf(s).typedTurns?s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true}):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
@@ -1036,15 +1040,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit:event=>audit({...event,voiceSessionId:s.id})});
     // A turn that asked for work the voice model never handed on (task-promise.mjs): judged by a decision model, then
     // a model that takes typed turns is told to hand it on, and the host hands it on for one that does not.
-    if(traitsOf(s).taskPromise==='judged'&&taskPromise&&!s.unidentified&&!s.publicVoice)s.taskRecovery=createTaskTurnRecovery({...taskPromiseTiming,judge:taskPromise,
+    if(traitsOf(s).taskPromise==='judged'&&taskPromise&&!s.unidentified&&!s.publicVoice)s.taskRecovery=createTaskTurnRecovery({...taskPromiseTiming,judge:taskPromise,dialogue:()=>s.dialogue?.recent()??'',
       state:()=>({current:current(s),ending:Boolean(s.ending),routed:Boolean(s.speakerRouting),background:Boolean(s.backend?.snapshot()||s.backgroundCallId),
         pending:s.pending.size,playing:s.playing,userSpeaking:s.userSpeaking}),
       start:({request,silent})=>{
         if(!current(s)||!s.bridge||!s.toolNames?.has('delegate_to_v'))return;
+        // (This turn is handled: the picture check does not also tell the caller to say "开始做".)
+        s.mediaRecovery?.started();
         if(traitsOf(s).typedTurns){audit({type:'task.promise-nudged',voiceSessionId:s.id,silent});s.bridge.sendUserMessage?.(HAND_ON_NUDGE);return;}
         const callId=`host-task-${randomUUID()}`;s.hostTask={callId,turn:s.latestUserTurn};
         audit({type:'task.promise-started',voiceSessionId:s.id,callId,silent});
-        void onToolCall({callId,name:'delegate_to_v',args:{question:request.slice(0,2000),context:HOST_HANDOFF_CONTEXT},hostStarted:true});
+        // ("开始做" alone is no task: the caller's last few turns are, the latest last. The backend also gets the excerpt.)
+        const words=s.dialogue?.callerWords()??[];const question=(words.at(-1)?.endsWith(request.replace(/\s+/gu,' ').trim())?words.join('\n'):request).slice(-2000);
+        void onToolCall({callId,name:'delegate_to_v',args:{question,context:HOST_HANDOFF_CONTEXT},hostStarted:true});
       },
       audit:event=>audit({...event,voiceSessionId:s.id})});
     const onToolCall=async call=>{
@@ -1163,6 +1171,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             s.progress=null;s.lastProgressAt=Date.now();
             audit({type:'backend.status-answered',voiceSessionId:s.id,callId:call.callId,lines:result.recent.length,step:Boolean(result.currentStep)});
           }
+          // The backend is done and its result waits to be told (the floor, the script): it is finished, not "not sent".
+          // Call 99c5ff68: asked "做的怎么样" in those seconds, the Gateway said no run and V said "刚才那轮其实没真正派下去".
+          else if(call.args.mode==='status'&&s.resultPending){
+            result={ok:true,active:false,status:'completed',instruction:'这件事后台已经做完了，结果正在整理，马上就讲给来电者。只用一句很短的话说做好了、马上讲；不要重新查，不要重新交后台，不要说没派下去或还没开始。'};
+            audit({type:'backend.status-answered',voiceSessionId:s.id,callId:call.callId,lines:0,step:false,finished:true});
+          }
           else {
             if(call.args.use_current_location&&!s.location)throw Error('当前终端不支持定位');
             frameReady(s,call.args);
@@ -1255,6 +1269,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           } while (result?.status==='running' && current(s) && epoch===s.epoch);
         }
         if(call.name==='delegate_to_v'&&current(s)&&s.epoch===epoch){
+          s.resultPending=call.callId;
           s.progress=null;await new Promise(resolve=>{s.backendResult={resolve};deferred(s);});
         }
         if(call.name==='cancel_task')result=await cancel(s);
@@ -1308,6 +1323,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       }else if(lessonHandled){/* already answered through the background hand-over */}
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
       catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
+      finally{if(s.resultPending===call.callId)s.resultPending=null;}
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
@@ -1351,8 +1367,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
-      onInputCaption: s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting
-        ? text => emit(s, {type:'input.caption', text:request.isPlaybackEcho(text) ? '' : text}) : undefined,
+      // (Every recognised word, shown or not, is evidence the caller is speaking: a turn with words is not a room.)
+      onInputCaption: text => {
+        const echo = request.isPlaybackEcho(text);
+        if (text && !echo && text !== s.lastCaption) { s.lastCaption = text; if (s.userSpeaking) s.lastUserAt = Date.now(); }
+        if (s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting) emit(s, {type:'input.caption', text:echo ? '' : text});
+      },
       onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
       onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
