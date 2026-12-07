@@ -92,17 +92,22 @@ function Avatar({onTap, tone, label, hidden}) {
 function StatusLine({status, onTask, actions}) {
   if (!status) return <div className="status" aria-hidden="true" />;
   const who = status.who;
-  const content = (
+  // A task is a small card: a pulse while it works, what it is doing and for how long, and under it, when the task
+  // goes on after the call, that it does (Tianyi 12/07: the one long line of words read as loose text).
+  const task = status.key === 'task';
+  const line = (
     <>
       {status.spinner && <span className="status-spinner" aria-hidden="true" />}
+      {task && <span className="status-pulse" aria-hidden="true" />}
       <span className="status-text">{status.text}{who && <> <b className="status-who" data-tone={who.tone}>{who.label}</b></>}</span>
       {status.time && <span className="status-time">{status.time}</span>}
-      {status.hint && <span className="status-hint">{status.hint}</span>}
+      {!task && status.hint && <span className="status-hint">{status.hint}</span>}
       {status.tappable && <span className="status-chevron" aria-hidden="true">›</span>}
     </>
   );
+  const content = task ? <span className="status-card"><span className="status-line">{line}</span>{status.hint && <span className="status-note">{status.hint}</span>}</span> : line;
   return (
-    <div id="status" className="status" data-tone={status.tone} data-key={status.key} role="status" title={status.full} aria-label={status.full}>
+    <div id="status" className="status" data-tone={status.tone} data-key={status.key} data-note={task && status.hint ? 'true' : undefined} role="status" title={status.full} aria-label={status.full}>
       {status.tappable
         ? <button type="button" className="status-open" onClick={onTask} aria-haspopup="dialog">{content}</button>
         : content}

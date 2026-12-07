@@ -910,6 +910,30 @@ test('"做到哪了" on a running task is answered at once from its own lines, n
  assert.equal(f.invocations.some(a=>a?.mode==='status'),false,'no Gateway control round trip');
  assert(f.audit.some(e=>e.type==='backend.status-answered'&&e.lines===1&&e.step===true));
 });
+test('a request the model met with silence is handed on by the host, in the caller\'s words, and only once',async t=>{
+ const judged=[];
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>{judged.push(input);return {handOn:true,probability:0.9,ms:5};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ const spoken=()=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把每一代的上市时间找出来，后台来查'});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')),'the host handed it on');
+ assert.deepEqual(judged,[{request:'把每一代的上市时间找出来，后台来查',said:''}]);
+ assert.match(JSON.stringify(f.invocations),/把每一代的上市时间找出来，后台来查/);
+ assert(await until(()=>spoken().includes('好，我去看看。')),'a short reply in V\'s voice');
+ assert(f.audit.some(e=>e.type==='task.promise-started'&&e.silent===true));
+ // The model calls the same thing a moment later: it is the task already running.
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'late',name:'delegate_to_v',arguments:JSON.stringify({question:'查上市时间'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='task.promise-adopted'&&e.callId==='late')));
+ await delay(100);
+ assert.equal(f.audit.filter(e=>e.type==='backend.started').length,1,'never a second task');
+});
+test('a turn the model answered with a tool is never judged',async t=>{
+ const judged=[];
+ const f=await fixture(async()=>({ok:true,output:{answer:'晴'}}),'seeduplex',{taskPromise:async input=>{judged.push(input);return {handOn:true};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'查一下明天天气'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'w',name:'web_search',arguments:JSON.stringify({query:'明天天气'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='w')));await delay(300);
+ assert.deepEqual(judged,[]);assert.equal(f.audit.some(e=>e.type==='backend.started'),false);
+});
 test('narration never cuts in between an admitted question and V answering it (joint candidate 2026-10-20)',async t=>{
  const hosted=[];let awaiting=false;
  const routing={reserve:()=>({policy:'streaming'}),has:()=>true,bind:async()=>{},close(){},audio(){},pending:()=>false,awaitingResponse:()=>awaiting,hostSpeech:async(_id,text)=>{hosted.push(text);return true;}};

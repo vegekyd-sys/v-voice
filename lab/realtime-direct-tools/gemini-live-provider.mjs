@@ -260,8 +260,10 @@ export class GeminiLiveBridge {
     this.send({realtimeInput:{text:'这是 V 的通话播报。请' + wording + '，不要调用工具：' + notice.text}});
   }
 
-  beginBackgroundTool(id, _question, {facts} = {}) {
+  beginBackgroundTool(id, _question, {facts, host = false} = {}) {
     this.adoptBackgroundTool(id);
+    // (A task the host handed on for the model has no call of the model's to answer.)
+    if (host) return;
     this.submitToolResult(id,{accepted:true,status:'working',instruction:'如果本轮还没说过垫话，用当前对话语言简短确认正在处理。等真实结果回来再说结果。',...(facts?{afterCall:facts}:{})});
   }
 
