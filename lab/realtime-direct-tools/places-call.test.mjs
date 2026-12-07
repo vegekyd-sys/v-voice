@@ -11,9 +11,10 @@ test('"here": the phone is asked once, the position goes to the lookup, and V sa
   const location = {request: async () => ({ok: true, location: {latitude: 31.2235, longitude: 121.4453}})};
   const places = {search: {search: async args => { searched.push(args); return {places: [CARD], center: args.here, from: 'here'}; }},
     recommender: {hold() {}, recommend: async ({found}) => ({say: 'Near One 走八分钟。', cards: found.places})}};
-  const result = await recommendPlaces({call: {callId: 'c1', args: {want: '附近好吃的', query: 'noodles', near: 'here'}}, owner: 'call', bridge: bridgeFor(log), location, places, audit: event => audited.push(event)});
+  const invoke = async () => ({});
+  const result = await recommendPlaces({call: {callId: 'c1', args: {want: '附近好吃的', query: 'noodles', near: 'here'}}, owner: 'call', bridge: bridgeFor(log), location, places, invoke, audit: event => audited.push(event)});
   assert.deepEqual(result, {placesDelivered: true, cards: 1});
-  assert.deepEqual(searched[0], {query: 'noodles', near: '', here: {lat: 31.2235, lng: 121.4453}, region: '', signal: undefined});
+  assert.deepEqual(searched[0], {query: 'noodles', near: '', here: {lat: 31.2235, lng: 121.4453}, region: '', invoke, signal: undefined}, 'the call\'s own Gateway goes with the lookup (the map tool is called through it)');
   const [, id, delivered, options] = log.find(entry => entry[0] === 'complete');
   assert.equal(id, 'c1');
   assert.equal(options.spokenText, 'Near One 走八分钟。', 'V says only the script');

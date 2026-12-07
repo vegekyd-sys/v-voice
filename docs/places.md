@@ -28,11 +28,14 @@ plus "你继续说呀" was judged said to V, the places script stopped, and the 
    decides all three; the service has no keyword lists.
 2. **Where.** `here` asks the phone for its position once, for this call only (`s.location`, the App's native
    location or the browser's). A named place is looked up instead, and the phone is not asked.
-3. **Lookup.** `createPlaceLookup` (`lab/realtime-direct-tools/amap.mjs`): in mainland China Amap (高德 Web service
-   v5, `VOICE_AMAP_KEY`): Chinese names, rating, average spend, today's hours, phone, photos, in GCJ-02 (the phone's
-   WGS84 position is converted first). Abroad, or for a place Amap does not know, or when Amap fails: Brave local
-   results (`createPlaceSearch`). A place named again without its city is looked for in the city the call was last
-   about. Distances are measured from the caller or the named place; far-off branches are dropped.
+3. **Lookup.** `createPlaceLookup` (`lab/realtime-direct-tools/place-lookup.mjs`): in mainland China V's own map
+   tool `v_map` (Amap, v-openclaw-platform `apps/v-map`, the same tool text V uses), called by this service through
+   the call's Gateway (`tools.invoke`, the call's agent and session, `details: true`; the answer is
+   `output.details.structuredContent`), never by the voice model: Chinese names, rating, average spend, today's
+   hours, phone, photos, in GCJ-02. The phone's WGS84 position goes as `at`, which the Gateway takes only from a
+   direct call like this one, never from a model. Abroad, or for a place the map tool does not know, or when it
+   fails: Brave local results (`createPlaceSearch`). A place named again without its city is looked for in the city
+   the call was last about (`region`). Distances are measured from the caller or the named place.
 4. **Writer.** `createPlaceRecommender` (`lab/gpt-live-h5/board-places.mjs`), on the lesson writer's model. It gets
    the numbered facts (no coordinates), the wish, what is already on screen and the last script, and returns a title,
    a 3–7 sentence script and its picks (number, a short reason, and a cue copied from the script). It may pick none
@@ -91,22 +94,11 @@ picture). Either may be on a page alone or beside other blocks (a comparison, a 
 
 ## Amap from the Shanghai machine
 
-V is in Singapore. In the evening the way into China loses a fifth or more of its packets (12-06 23:37: 16–34% of
-pings, a quarter of a tunnel's bytes sent twice) and each loss costs a 0.3 s wait, so an Amap lookup from V took
-2.4–6.5 s and sometimes timed out. The Shanghai machine reaches Amap in 25 ms, so the whole lookup runs there
-(`amap-relay.mjs`) and V asks for it once:
-
-- Shanghai machine: `v-voice-amap-relay.service` runs `amap-relay-server.mjs` on its loopback (26497) as its own
-  no-login user, from `/opt/v-voice-amap-relay/<commit>` (only `amap.mjs`, `places.mjs` and the relay). It keeps no
-  key (V sends it with each request, inside the tunnel) and logs no request or answer.
-- V: `voice-amap-tunnel@26496` and `@26498`, two kept-open SSH tunnels as their own no-login user, with a key the
-  Shanghai machine accepts only for forwarding to that one port (no shell, no other forward).
-- The service: `VOICE_AMAP_RELAY=http://127.0.0.1:26496,http://127.0.0.1:26498` asks both tunnels at once and
-  takes the first answer (the machine looks each request up once); with no answer in 4 s Amap is asked from V.
-- Measured from V (12-06 23:50, eight places in a row, twice): through the machine 0.27–0.74 s per lookup, every
-  one answered; from V directly 2.4–6.5 s with three timeouts in sixteen.
-- A personal Amap key allows a few requests a second; one refused for that is asked again 0.4 s later.
-- Answers are a few KB compressed: nothing that competes with the speakers' voice on the machine's uplink.
+V is in Singapore and the way into China loses packets in the evening, so an Amap lookup from V took 2.4–6.5 s
+(12-06). The map tool asks Amap from the Shanghai machine through two kept-open tunnels and from V only when neither
+answers in 4 s (`apps/v-map/README.md` in v-openclaw-platform: the relay, its key handling and its rules). Since
+12-08 the voice service has no Amap code or key of its own: it asks `v_map`, which answered in 0.33–0.64 s through
+the Shanghai machine (12-08, three lookups from V). The call's record keeps `via` (`relay` or `direct`).
 
 ## Buttons
 

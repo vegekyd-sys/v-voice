@@ -58,8 +58,7 @@ import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
 import {PLACE_NOTES,createPlaceRecommender} from './board-places.mjs';
 import {createPlaceSearch} from '../realtime-direct-tools/places.mjs';
-import {createAmapSearch, createPlaceLookup} from '../realtime-direct-tools/amap.mjs';
-import {createAmapRelaySearch} from '../realtime-direct-tools/amap-relay.mjs';
+import {createMapToolSearch, createPlaceLookup} from '../realtime-direct-tools/place-lookup.mjs';
 import {inChina} from './place-links.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
 import {createBoardEye} from './board-eye.mjs';
@@ -1673,12 +1672,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
     const placesWriter=process.env.VOICE_PLACES_MODEL?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:process.env.VOICE_PLACES_MODEL,VOICE_BOARD_REASONING:process.env.VOICE_PLACES_REASONING??'',VOICE_BOARD_MAX_TOKENS:'2000'})
       :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):directorWriter;
-    // In China the places come from Amap (VOICE_AMAP_KEY, its Web service key); elsewhere, or when Amap does not
-    // know the place, from Brave's local results. VOICE_AMAP_RELAY (comma-separated): the tunnels to the Shanghai
-    // machine's Amap relay (amap-relay.mjs), asked first; Amap asked from V when they do not answer.
-    const amapKey=process.env.VOICE_AMAP_KEY??'',amapDirect=amapKey?createAmapSearch({key:amapKey}):null;
-    const amap=amapKey&&process.env.VOICE_AMAP_RELAY?createAmapRelaySearch({urls:process.env.VOICE_AMAP_RELAY.split(','),key:amapKey,fallback:amapDirect}):amapDirect;
-    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({amap,brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
+    // In China the places come from V's own map tool v_map (Amap; v-openclaw-platform apps/v-map), called through
+    // the call's Gateway like memory_search; elsewhere, or when it does not know the place, from Brave's local results.
+    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({map:createMapToolSearch(),brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
       recommender:createPlaceRecommender({complete:placesWriter,director:board,pin:(query,url)=>photos?.pin?.(query,url)??false,record:board.log,
         map:process.env.VOICE_AMAP_JS_KEY&&process.env.VOICE_AMAP_JS_CODE?{key:process.env.VOICE_AMAP_JS_KEY,code:process.env.VOICE_AMAP_JS_CODE}:null})}:null;
     // The illustrator may put the places looked up in a call on its own pages (a map, cards; board-places.mjs PLACE_NOTES).

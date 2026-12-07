@@ -112,7 +112,7 @@ export function createPlaceShelf({map = null, pin = () => false} = {}) {
     return calls.get(owner);
   };
   return {
-    /** A lookup's places (places.mjs / amap.mjs): the ids they are known by from now on, in order. */
+    /** A lookup's places (places.mjs / place-lookup.mjs): the ids they are known by from now on, in order. */
     remember(owner, found) {
       const call = callOf(owner);
       if (found?.center) Object.assign(call, {center: found.center, from: found.from, datum: found.datum ?? ''});

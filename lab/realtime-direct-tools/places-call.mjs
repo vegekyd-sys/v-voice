@@ -16,10 +16,11 @@ const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
 
 /**
  * Run one recommend_places call. `bridge` is the call's voice bridge, `location` the call's device location (or
- * null), `places` = {search, recommender}. `settle()` waits for V to finish the line it is on; `live()` says
+ * null), `places` = {search, recommender}, `invoke(name, args, options)` the call's own Gateway tools.invoke (the
+ * map tool is called through it). `settle()` waits for V to finish the line it is on; `live()` says
  * whether the call and its turn are still the same. Answers the tool's own result.
  */
-export async function recommendPlaces({call, owner, bridge, location, places, ask = '', quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
+export async function recommendPlaces({call, owner, bridge, location, places, invoke, ask = '', quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
   const {want, query, near} = call.args, started = Date.now();
   bridge.beginBackgroundTool(call.callId, want);
   places.recommender.hold?.(owner);
@@ -35,14 +36,14 @@ export async function recommendPlaces({call, owner, bridge, location, places, as
   }
   let found = {places: [], center: here, from: here ? 'here' : 'none'}, failure = '';
   try {
-    found = await places.search.search({query, near: nearCaller(near) ? '' : near, here, region: regions.get(owner) ?? '', signal});
+    found = await places.search.search({query, near: nearCaller(near) ? '' : near, here, region: regions.get(owner) ?? '', invoke, signal});
     if (found.city) { regions.delete(owner); regions.set(owner, found.city); while (regions.size > 200) regions.delete(regions.keys().next().value); }
   }
   catch (error) { failure = String(error?.message ?? error).slice(0, 120); }
   // "Near me" without the phone's position: the writer asks for a place instead of saying nothing was found.
   if (nearCaller(near) && !here) found = {...found, missing: 'location'};
   // (Where the caller is is not written down: only whether it was known, and how far the lookup got.)
-  audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(failure ? {failure} : {})});
+  audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(found.via ? {via: found.via} : {}), ...(failure ? {failure} : {})});
   // Nothing found is the writer's to say too: it knows what was asked and asks back.
   const made = await places.recommender.recommend({owner, want, ask, found, quiet, signal}).catch(() => null);
   if (made) await settle();
