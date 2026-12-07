@@ -325,3 +325,10 @@ test('Feishu delivery times and after-call creations are kept for a closed call,
  assert.equal(rows.find(r=>r.type==='task.delivery-native-owned').runId,'run-1');
  const after=rows.filter(r=>r.phase==='after-call');assert.deepEqual(after.map(r=>[r.ok,r.reason]),[[true,undefined],[false,undefined]]);
 });
+
+test('a status answer is logged as a line count and whether a step was known, never the words',async t=>{
+  const f=await fixture(t);f.created();
+  f.log.audit({type:'backend.status-answered',voiceSessionId:'v1',callId:'where',lines:2,step:true,recent:['SECRET'],text:'SECRET'});
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual(rows.slice(1).map(row=>[row.type,row.callId,row.lines,row.step]),[['backend.status-answered','where',2,true]]);
+});

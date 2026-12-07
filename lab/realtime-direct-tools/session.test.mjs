@@ -882,6 +882,34 @@ test("the backend's own preamble is said before its first tool returns, and only
  assert.equal(spoken().some(x=>x.includes('别人')||x.includes('https')),false);
  assert(f.audit.some(e=>e.type==='backend.progress-spoken'&&e.kind==='fact'));
 });
+test("while the backend speaks in its own lines, no fixed step phrase cuts in between them",async t=>{
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,idleMs:60000}});t.after(()=>f.service.dispose());
+ const spoken=()=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'task',name:'delegate_to_v',arguments:JSON.stringify({question:'规划杭州两天行程'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ f.progressBackend('我先看看下周杭州两天的天气。');
+ assert(await until(()=>spoken().includes('我先看看下周杭州两天的天气。')));
+ toolEvent(f,'sdk-fixture-run','start','web_search','s1',{query:'杭州 下周 天气'});await delay(300);
+ assert.equal(spoken().some(x=>x.startsWith('我在查')),false,'the step phrase stays quiet while the backend talks');
+ f.progressBackend('周六晴、周日有小雨，我接着看西湖边的酒店。');
+ assert(await until(()=>spoken().includes('周六晴、周日有小雨，我接着看西湖边的酒店。')),'its next line is said');
+});
+test('"做到哪了" on a running task is answered at once from its own lines, not by the Gateway',async t=>{
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000}});t.after(()=>f.service.dispose());
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'task',name:'delegate_to_v',arguments:JSON.stringify({question:'规划杭州两天行程'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ f.progressBackend('周六晴、周日有小雨，我接着看西湖边的酒店。');
+ toolEvent(f,'sdk-fixture-run','start','web_search','s1',{query:'西湖 酒店 对比'});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.stage')));await delay(50);
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'where',name:'openclaw_agent_control',arguments:JSON.stringify({mode:'status',text:'做到哪了'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='where')));
+ const {result}=f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='where');
+ assert.deepEqual(result.recent,['周六晴、周日有小雨，我接着看西湖边的酒店。']);
+ assert.equal(result.currentStep,'我在查西湖 酒店 对比');assert.equal(result.status,'running');
+ assert.match(result.instruction,/用你自己的话/);assert.doesNotMatch(JSON.stringify(result),/runningFor|stepsDone/);
+ assert.equal(f.invocations.some(a=>a?.mode==='status'),false,'no Gateway control round trip');
+ assert(f.audit.some(e=>e.type==='backend.status-answered'&&e.lines===1&&e.step===true));
+});
 test('narration never cuts in between an admitted question and V answering it (joint candidate 2026-10-20)',async t=>{
  const hosted=[];let awaiting=false;
  const routing={reserve:()=>({policy:'streaming'}),has:()=>true,bind:async()=>{},close(){},audio(){},pending:()=>false,awaitingResponse:()=>awaiting,hostSpeech:async(_id,text)=>{hosted.push(text);return true;}};

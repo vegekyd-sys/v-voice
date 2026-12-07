@@ -172,6 +172,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         safe.streams=Object.fromEntries(Object.entries(event.streams).filter(([k,v])=>/^[a-z_]{1,24}(?:\/[a-z_]{1,24}){0,2}$/.test(k)&&Number.isSafeInteger(v)).slice(0,24));
       return enqueue({...owner,type:event.type,...safe});
     }
+    // "做到哪了" answered from this call's own task lines: how many, and whether a step was known. No words.
+    if(event.type==='backend.status-answered')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,160)}:{}),lines:Number.isSafeInteger(event.lines)&&event.lines>=0?Math.min(event.lines,8):0,step:event.step===true});
     if(event.type==='call.ending'){
       if(!['farewell-requested','farewell-unavailable'].includes(event.stage))return false;
       return enqueue({...owner,type:event.type,stage:event.stage});

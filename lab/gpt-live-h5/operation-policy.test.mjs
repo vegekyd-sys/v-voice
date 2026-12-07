@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {GPT_LIVE_CALL_INSTRUCTIONS} from './instructions.mjs';
 import {directInstructions} from '../realtime-direct-tools/session.mjs';
-import {backendQuestion,createBackendDelegation} from '../realtime-direct-tools/backend.mjs';
+import {backendQuestion,createBackendDelegation,BACKEND_PROGRESS_VOICE} from '../realtime-direct-tools/backend.mjs';
 import {VOICE_OPERATION_CONSENT_POLICY,VOICE_CALENDAR_SERVICE_POLICY} from '../../lib/voice-operation-policy.mjs';
 
 test('all voice providers share explicit-request consent and calendar service boundaries',()=>{
@@ -43,4 +43,12 @@ test('delegation carries the original authorized request and exact service, with
   assert.deepEqual(Object.keys(start).sort(),['callId','publicQuestion','question','sessionKey','voiceSessionId'].sort());
   assert.equal(result.result,'飞书账号授权已过期，日程未创建。');
   assert.equal(calls.filter(x=>x.method==='voice.product.task.start').length,1);
+});
+
+test("the backend writes a progress line before every tool call, in V's phone voice, carrying what the last step found",()=>{
+  for(const options of [{},{handoff:true},{sessionBound:true},{publicVoice:true}]){
+    const question=backendQuestion('规划杭州两天行程','',undefined,options);
+    assert(question.includes(BACKEND_PROGRESS_VOICE));assert.doesNotMatch(question,/不超过25字/);
+  }
+  assert.match(BACKEND_PROGRESS_VOICE,/每次调用工具之前/);assert.match(BACKEND_PROGRESS_VOICE,/接着刚才的话/);assert.match(BACKEND_PROGRESS_VOICE,/没做完之前不能说好了/);
 });

@@ -36,7 +36,7 @@ import {createTaskDelivery} from './task-delivery.mjs';
 import {createConversationReplyDelivery} from '../../lib/conversation-replies.mjs';
 import {createBackendDelegation} from './backend.mjs';
 import {loadToolStartClips,loadToolProgressClips,toolStartClip} from './tool-start-audio.mjs';
-import {stageLine,stageKey,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE} from './task-progress.mjs';
+import {stageLine,stageKey,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE,taskStatusResult} from './task-progress.mjs';
 import {presentBackendResult,LONG_RESULT_NOTICE,claimsCompletion,speakableProgress} from '../gpt-live-h5/result-presentation.mjs';
 import {voiceCapabilityInstructions} from '../gpt-live-h5/capability-policy.mjs';
 import {VOICE_TASK_CONTROL_POLICY} from '../../lib/voice-task-control.mjs';
@@ -136,7 +136,7 @@ export function directInstructions(catalog,context='',model='',options={}) {
 /** One real provider connection per dial; tool authorization stays in OpenClaw. */
 // Pacing of task narration (ms). A stage must hold for settleMs before it is
 // announced, so a burst of quick tool calls becomes one line.
-export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageGapMs:15000,factGapMs:6000,idleMs:45000,idleMax:2,quietAfterUserMs:4000,startMs:2500,max:12,correctionDelayMs:400,abandonedResponseMs:8000});
+export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageGapMs:15000,factGapMs:6000,idleMs:45000,idleMax:2,quietAfterUserMs:4000,startMs:2500,max:24,correctionDelayMs:400,abandonedResponseMs:8000});
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
@@ -275,7 +275,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const p=s.progress;
     if(p&&since>=NARRATION.factGapMs){s.progress=null;const line=p.text.length<=220?speakableProgress(p.text):null;if(line){narrate(s,line,'fact',stage);return;}}
     const changed=Boolean(stage.latest)&&stageKey(stage)!==stage.lastSpoken;
-    if(changed&&since>=NARRATION.stageGapMs&&now-stage.changedAt>=NARRATION.settleMs)narrate(s,stageLine(stage),'stage',stage);
+    // While the backend speaks for itself, its own lines are the progress: a fixed step phrase between them
+    // would be a second voice (Tianyi 12-07). Step phrases fill in only when it has been quiet a while.
+    const backendTalking=now-(s.lastFactAt??0)<NARRATION.idleMs;
+    if(changed&&!backendTalking&&since>=NARRATION.stageGapMs&&now-stage.changedAt>=NARRATION.settleMs)narrate(s,stageLine(stage),'stage',stage);
     else if(since>=NARRATION.idleMs&&(s.narrationIdles??0)<NARRATION.idleMax){s.narrationIdles=(s.narrationIdles??0)+1;narrate(s,IDLE_LINES[s.narrationIdles-1],'idle',stage);}
   };
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
@@ -693,7 +696,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.playback=createPlaybackPosition();
     s.replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:s.id,audit,callReport:callReportFactory?.(s.id),onStatus:value=>emit(s,{type:'reply.sync',...value})});
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
-    s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
+    s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;s.lastFactAt=Date.now();emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
     sessions.set(s.id,s);
@@ -1132,6 +1135,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             if(!s.backend.snapshot())result={ok:false,active:false,reason:'no_active_run',message:'当前没有可取消的后台任务。'};
             else {const proof=await cancel(s);result={...proof,ok:proof.cancelled===true};}
           }
+          // "做到哪了" on a running task is answered from the lines this call has already seen, at once.
+          else if(call.args.mode==='status'&&s.backend.status()){
+            const status=s.backend.status();result=taskStatusResult(status);
+            s.progress=null;s.lastProgressAt=Date.now();
+            audit({type:'backend.status-answered',voiceSessionId:s.id,callId:call.callId,lines:result.recent.length,step:Boolean(result.currentStep)});
+          }
           else {
             if(call.args.use_current_location&&!s.location)throw Error('当前终端不支持定位');
             frameReady(s,call.args);
@@ -1148,7 +1157,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(s.backend.snapshot())throw Error('新任务未启动：这通电话已有一个 V 后台任务。未加入队列，不要说正在做。修改或补充原任务请调用 openclaw_agent_control 的 steer/followup；用户明确取消时先调用 cancel_task，再委派新任务。');
           admittedUserTurns.set(call.callId,s.latestUserTurn);if(traitsOf(s).callHandoff)callExcerpts.set(call.callId,s.dialogue.excerpt());
           if(s.heldResult){audit({type:'backend.result-superseded',voiceSessionId:s.id,callId:s.heldResult.callId});s.heldResult=null;}
-          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,traitsOf(s).callHandoff?{facts:handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)})}:undefined);backgroundAck=true;
+          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;s.lastFactAt=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,traitsOf(s).callHandoff?{facts:handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)})}:undefined);backgroundAck=true;
         }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
