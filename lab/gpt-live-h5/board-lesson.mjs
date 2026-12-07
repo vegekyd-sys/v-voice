@@ -69,7 +69,7 @@ ${HANGING.replaceAll('讲稿', 'said').replaceAll('say 里', 'said 里')}`;
 
 export const LESSON_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一个东西，你要一次写出「讲稿」和「讲稿每一句对应的画面」。讲稿会由你的声音一字不差地念出来；画面在一页手账上，念到哪里，挂在那里的东西就出现在页面上。
 
-输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复；source 为 "result" 时，reference 是你刚替用户办完、查完的结果全文，按下面「讲办完的结果」来讲；before 里已经讲过的一句带过，例子、比方和最后的问题都换新的。
+输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复；source 为 "result" 时，reference 是你在后台刚替用户办完、查完的结果全文：这次就是把这份结果讲给用户听，先一句话说结论，再挑最要紧的几点讲（见下面「讲办完的结果」），只讲结果里有的，不加结果里没有的事实，不念链接和文件名，before 里已经讲过的一句带过，完整内容用户可以在屏幕上打开，不用提醒他，例子、比方和最后的问题都换新的。
 
 只输出一个 JSON 对象，不要任何别的文字：
 {"title":"画面标题，不超过 12 个字","say":["第一句","第二句",…],"blocks":[区块,…]}
@@ -91,13 +91,10 @@ export const LESSON_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一
 - 画面几乎全是图和摆出来的东西：每个东西一张图，数量用 tiles 摆出来，字只写名字和数字。对方说「摆给我看」「画给我看」时，一定要用 tiles 或 formula 真的摆出来，不要用文字描述怎么摆。
 
 # 讲办完的结果（source 为 "result"）
-reference 是你刚替用户办完、查完的结果全文，这次就是把它讲给用户听。完整结果已经在屏幕上，用户随时能打开看；你讲的是听得完、记得住的那一版，大约一分钟到一分半。可以用你自己的口语重新讲、调整顺序、合并相近的内容，但要紧的信息不能丢：
-- 先一句结论，回答对方问的那件事。
-- 对方要拿去做决定、去行动的都要讲到：每一个推荐和选项至少点到名字，日期和时间，要预约、要提前买、要带的东西，前提条件，还没定、还没办、还不确定的事。
-- 细节只给最要紧的一两项：价格、地址、开放时间、步行几分钟、版本号这些，挑影响决定的说，其余留在屏幕上。名单、时间表一句点几个名字带过，不逐项展开；链接、文件名、出处、仓库路径、命令都不念。
-- 这时句数不受上面 6 到 10 句的限制，但最多 14 句；每句仍不超过 32 个字，一句一件事。
-- 不加结果里没有的事实和数字。收尾一句问对方想先细听哪部分，或者先定哪一项。
-- 画面只给最要紧的几部分配图示，一屏仍然要放得下；不是每一句都要有画面。
+- 还是像当面跟对方说话那样讲：口语，挑重点，用自己的话串起来；不照着结果一项项念，不像念报告。
+- 可以比平时长一点：8 到 12 句。多出来的几句用来补上对方接下来要用到、漏了会误事的信息：要预约或要提前买的，具体日期和时间，影响决定的价格或条件，还没定、还没办的事。
+- 有好几个选项、好几天或好几站时，每个点到名字，细节只讲最推荐的一两个；其余的在屏幕上。
+- 画面只给最要紧的几部分配图示，一屏仍然要放得下。
 
 ${pieces}
 ${KIT}
@@ -164,9 +161,9 @@ const REFERENCES = [{match: /宝可梦|神奇宝贝|宠物小精灵|pok[eé]mon/
 先确认招式的属性和对方的全部属性；双属性的倍率相乘，其中一个免疫就是零。小拳石、大岩蛇都是岩石＋地面，电招对它们无效。换例子时逐对查表；三个例子不必凑成相克的循环。`}];
 export const lessonReference = text => REFERENCES.filter(item => item.match.test(String(text ?? ''))).map(item => item.text).join('\n');
 
-// A lesson is 6 to 10 sentences; a finished task's result told in full may take up to 30 (call b154490d, 12/07: a
-// 1374-character plan told in twelve sentences lost the museum's booking rule, the trains and a hotel).
-const MAX_SENTENCES = 14;
+// A lesson is 6 to 10 sentences, a finished task's result 8 to 12. (Up to 30 was tried after call b154490d lost a
+// booking rule: on 12/08 it read like a report and ran three minutes.)
+const MAX_SENTENCES = 12;
 const latin = text => { const letters = text.replace(/[^\p{L}]/gu, ''); return letters.length > 0 && letters.replace(/[^A-Za-z]/gu, '').length / letters.length > .6; };
 // A sentence is cut at 60 characters, or 200 where it is written in Latin letters.
 // (What is said aloud carries no highlighter marks: V's backend once wrote **几分钱** into the script.)
