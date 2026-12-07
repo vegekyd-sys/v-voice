@@ -98,7 +98,7 @@ V is in Singapore and the way into China loses packets in the evening, so an Ama
 (12-06). The map tool asks Amap from the Shanghai machine through two kept-open tunnels and from V only when neither
 answers in 4 s (`apps/v-map/README.md` in v-openclaw-platform: the relay, its key handling and its rules). Since
 12-08 the voice service has no Amap code or key of its own: it asks `v_map`, which answered in 0.33–0.64 s through
-the Shanghai machine (12-08, three lookups from V). The call's record keeps `via` (`relay` or `direct`).
+the Shanghai machine (12-08, three lookups from V).
 
 ## Buttons
 
