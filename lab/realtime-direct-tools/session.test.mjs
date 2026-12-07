@@ -4138,10 +4138,11 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
 });
 test('the owner iPhone task is offered only on the owner personal call, handed over at once, its stages given to the writer as facts, and told when the phone answers',async t=>{
  const runs=[];let answer,stageNow;const answered=new Promise(r=>{answer=r;});
- const iphone={run:async(kind,args,{signal,onStage}={})=>{runs.push({kind,args,signal});stageNow=onStage;onStage('手机：已交给手机上的 Poki');await answered;return {status:'done',result:'示例音乐在放示例歌',ms:9000};}};
+ const iphone={run:async(args,{invoke,signal,onStage}={})=>{runs.push({args,signal,handOff:await invoke({task:args.task})});stageNow=onStage;onStage('手机：已交给手机上的 Poki');await answered;return {status:'done',result:'示例音乐在放示例歌',ms:9000};}};
  const declared=f=>f.upstream.sent.find(e=>e.type==='session.update').session.tools.map(t=>t.name);
  const kit=waitKit({say:()=>''});
- const owner=await fixture(undefined,'grok',{iphone,ownerMedia:true,...kit,lookupRecovery:{...QUIET_WAIT,waitStageGapMs:0}});t.after(()=>owner.service.dispose());
+ const phoneTool=async()=>({ok:true,output:{details:{structuredContent:{status:'working',taskId:'t-fixture',state:'working',approvalWaiting:false,approvalId:null,steps:0,ms:5,text:''}}}});
+ const owner=await fixture(phoneTool,'grok',{iphone,ownerMedia:true,...kit,lookupRecovery:{...QUIET_WAIT,waitStageGapMs:0}});t.after(()=>owner.service.dispose());
  assert.deepEqual(declared(owner).filter(name=>name.startsWith('iphone_')),['iphone_task']);
  const other=await fixture(undefined,'grok',{iphone});t.after(()=>other.service.dispose());
  assert(!declared(other).some(name=>name.startsWith('iphone_')),'a call that is not the owner personal call gets no phone tools');
@@ -4149,7 +4150,7 @@ test('the owner iPhone task is offered only on the owner personal call, handed o
  for(let i=0;i<100&&!owner.upstream.sent.some(x=>x.item?.call_id==='phone-1');i++)await delay(2);
  const ack=owner.upstream.sent.find(x=>x.item?.type==='function_call_output'&&x.item.call_id==='phone-1');
  assert.match(ack.item.output,/working/u,'the voice model is answered at once: handed over, not done');
- assert(owner.client.sent.some(e=>e.type==='tool.progress'&&e.callId==='phone-1'&&e.stage==='手机：已交给手机上的 Poki'));
+ assert(await until(()=>owner.client.sent.some(e=>e.type==='tool.progress'&&e.callId==='phone-1'&&e.stage==='手机：已交给手机上的 Poki')));
  // Handing over is a new stage: the writer is asked once.
  assert(await until(()=>kit.writes.length===1));assert.equal(kit.writes[0].facts.asked,'the work reported a new stage');
  // A step within the stage is shown and kept as a fact, but asks nobody: no talking at every step.
@@ -4157,9 +4158,11 @@ test('the owner iPhone task is offered only on the owner personal call, handed o
  stageNow('手机：已交给手机上的 Poki',{detail:'已做 2 步'});
  assert(owner.client.sent.some(e=>e.type==='tool.progress'&&e.stage==='手机：已交给手机上的 Poki（已做 2 步）'));
  await delay(300);assert.equal(kit.writes.length,asked,'a step is not a new stage');
- assert.deepEqual(runs.map(r=>[r.kind,r.args]),[['task',{task:'在示例音乐里放示例歌'}]]);
+ assert.deepEqual(runs.map(r=>r.args),[{task:'在示例音乐里放示例歌'}]);
  assert(runs[0].signal instanceof AbortSignal);
- assert.equal(owner.invocations.length,0,'no Gateway call and no backend model in between');
+ // The task goes to V's iphone_ask_poki through this call's own Gateway, agent and session, as Voice (holder voice); no backend model in between.
+ assert.deepEqual(owner.invocations.map(a=>[a.name,a.sessionKey,a.agentId,a.args]),[['iphone_ask_poki','agent:makaron:explicit:personal-fixture','makaron',{task:'在示例音乐里放示例歌',holder:'voice',details:true}]]);
+ assert.equal(runs[0].handOff.taskId,'t-fixture');
  // Poki waits for the owner's approval on the phone: a new stage, which the writer gets as a fact (what it says, if
  // anything, is its own); no fixed line is said.
  const approval='手机：有一步在等你在手机上确认，确认前 Poki 不会继续';

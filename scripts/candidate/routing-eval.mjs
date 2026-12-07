@@ -121,7 +121,7 @@ async function run(item, round) {
     prepare: async ({topic}) => { effect('lesson', topic); return {title: String(topic).slice(0, 12), say: '（评测替身讲稿）好，这件事简单说是这样的。', show: []}; }}, {get: (target, name) => name in target ? target[name] : () => null});
   const calendar = async args => { effect('lookup', 'feishu_calendar ' + JSON.stringify(args)); if (fail('feishu_calendar')) throw Error(fail('feishu_calendar')); return AGENDA; };
   const larkRead = async args => { effect('lookup', 'lark_read ' + JSON.stringify(args)); if (fail('lark_read')) throw Error(fail('lark_read')); return {items: []}; };
-  const iphone = PHONE ? {configured: () => true, connected: () => true, run: async (kind, args) => { effect('phone', `${kind} ${JSON.stringify(args)}`);
+  const iphone = PHONE ? {configured: () => true, connected: () => true, run: async args => { effect('phone', `task ${JSON.stringify(args)}`);
     return {status: 'done', result: '（评测替身）手机上办好了。'}; }} : null;
   let service, timer;
   const client = new Client();

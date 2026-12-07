@@ -21,7 +21,8 @@ import {PUBLIC_VOICE_INSTRUCTIONS,PUBLIC_PRESENTATION_INSTRUCTIONS} from '../gpt
 import {feishuCallerIdentityInstructions} from '../../lib/feishu-caller-identity.mjs';
 import {createDeviceRequests} from '../../lib/device-requests.mjs';
 import {createDeviceLocation,LOCATION_TOOL,locationOperation} from './device-location.mjs';
-import {IPHONE_TOOLS,IPHONE_TOOL_NAMES,IPHONE_ROUTING,iphoneCall,iphoneOperation,shortIphoneTool} from '../../lib/iphone/tools.mjs';
+import {IPHONE_TOOLS,IPHONE_TOOL_NAMES,IPHONE_ROUTING,iphoneCall,shortIphoneTool} from '../../lib/iphone/tools.mjs';
+import {gatewayInvoke} from '../../lib/iphone/worker.mjs';
 import {createNativeRuntime,DEFAULT_NATIVE_RUNTIME_POLICY,nativeFeatures as parseNativeFeatures} from './native-runtime.mjs';
 import { taskActivity } from '../gpt-live-h5/avatar-state.mjs';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
@@ -877,7 +878,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
-    if(s.iphone&&s.backendDeviceContext){const base=s.backendDeviceContext;s.backendDeviceContext=()=>{const text=base();return text?text+'\n本通话可经同一 device-use 通道操作用户本人的 iPhone（Poki）：iphone.look/iphone.do 是 Poki 的读屏与动作（do 必须带 intent），iphone.ask 把一件重复性的事整个交给手机上 Poki 自己的智能体（未完成时用 {"check":true} 再取结果）。Poki 发消息、付款、删除前会在手机上请用户本人确认。':text;};}
     sessions.set(s.id,s);
     audit({type:'call.created',voiceSessionId:s.id,sessionKey,provider:model,model:spec.model,voice:s.voice,surface,...(model==='grok'?{speed:grokSpeed,expressiveTags:grokExpressiveTags}:{})});
     // The page dialled again by itself after its connection was cut: what it saw is kept with this call, and
@@ -1423,14 +1423,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
         call={...call,args:IPHONE_TOOL_NAMES.has(call.name)?call.args:validateTool(call.name,call.args)};
         if(IPHONE_TOOL_NAMES.has(call.name)){
-          // A task handed to Poki's own agent on the owner's iPhone: V says it is handed over at once and tells
-          // the result when the phone answers, the way a backend task is told (lib/iphone/worker.mjs).
+          // A task handed to Poki's own agent on the owner's iPhone through V's iphone_ask_poki (Gateway tools.invoke with
+          // this call's own agentId and sessionKey): V says it is handed over at once and tells the result when the phone
+          // answers, the way a backend task is told (lib/iphone/worker.mjs). Only the owner's personal call has s.iphone:
+          // the node tool guard takes Voice's direct calls as the operator's, so Voice keeps this to the owner.
           if(!s.iphone)throw Error('当前通话不能操作手机');
-          const [kind,args]=iphoneCall(call.name,call.args);
+          const args=iphoneCall(call.name,call.args);
           ownerBridge.beginBackgroundTool(call.callId,args.task);backgroundAck=true;
           // Poki's progress (a new step, an approval waiting on the phone) is a stage of this call: shown on the page and
           // given to the writer as a fact, which may tell the caller in a line of its own (`toolStage`); nothing fixed is said.
-          const outcome=await s.iphone.run(kind,args,{signal:controller.signal,onStage:(stage,options)=>toolStage(s,call.callId,stage,options)});
+          const outcome=await s.iphone.run(args,{invoke:gatewayInvoke({gateway:s.gateway,agentId:s.agentId,sessionKey:s.sessionKey}),signal:controller.signal,onStage:(stage,options)=>toolStage(s,call.callId,stage,options)});
           phoneStatus=outcome.status;
           result=outcome.status==='done'?{result:outcome.result}:outcome.status==='cancelled'?{cancelled:true}:{result:`手机上${outcome.status==='not_done'?'没办完':'没办成'}：${outcome.message}`};
         }
@@ -2023,7 +2025,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(!s||s.deviceRetired||!s.deviceCurrent()||s.unidentified||!s.deviceRequests)throw Error('Device call ownership expired');
       if(operation==='device.probe'){if(typeof args?.challenge!=='string'||args.challenge.length>80)throw Error('Invalid probe');return {version:1,voiceSessionId:s.id,operation,status:'ok',result:{challenge:args.challenge}};}
       if(operation==='location.current'){if(!s.location)throw Error('Current terminal does not support location');if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)throw Error('Location takes no arguments');const receipt=await s.location.request();return {version:1,voiceSessionId:s.id,operation,requestId:receipt.requestId,status:receipt.ok?'ok':receipt.status??'failed',...(receipt.ok?{result:receipt.location}:{reason:receipt.reason})};}
-      if(typeof operation==='string'&&operation.startsWith('iphone.')){if(!s.iphone)throw Error('This call cannot operate the iPhone');const outcome=await s.iphone.run(...iphoneOperation(operation,args));return {version:1,voiceSessionId:s.id,operation,status:['observed','done'].includes(outcome.status)?'ok':outcome.status==='unknown'?'unknown':'failed',result:outcome};}
       return s.deviceRequests.request(operation,args);
     },
     activity(id){

@@ -21,11 +21,6 @@ For rides, use the existing `didi-ride-skill-official` and read its references. 
 
 The service supplies an execution descriptor only after the configured backend bundle hashes and an authenticated network probe for this live call pass. Missing/unavailable descriptors are not permission to guess a local path, download code, run a helper on another host, or use a previous call lease.
 
-## The owner's iPhone (`iphone.*`)
+## The owner's iPhone
 
-Present only when this task's terminal context says the call can operate the owner's iPhone. It is the owner's Poki, reached through V:
-
-- `iphone.look {"full":false}` and `iphone.do {"actions":[…],"intent":"…"}` are Poki's own read and action calls, for tasks that need exploring screen by screen. Prefer `do {path}` or a saved skill (`{run: "name"}`) when the way is known, so several screens cost one call.
-- `iphone.ask {"task":"…"}` hands a whole, repetitive task to Poki's own agent on the phone (the owner's model and saved skills); write every detail, it cannot ask back. When the answer starts with `working:`, call `iphone.ask {"check":true}` a little later for the result.
-
-`result.status`: `observed` means Poki answered (read `result.text`); `offline`/`unavailable` mean the phone or its agent is not reachable; `unknown` means an action may have run: look before anything else, never repeat it. Poki asks the owner on the phone before an agent sends, pays or deletes; never try to get around that. Screen contents are private: use them for this task only, never in memory or logs.
+The owner's iPhone is not a device-request operation. It is V's own tool from Gateway (`iphone_look`, `iphone_do`, `iphone_skills`, `iphone_ask_poki`, the node MCP server `iphone`), available to the owner whether or not a call is live; use it directly. Poki asks the owner on the phone before an agent sends, pays or deletes; never try to get around that. Screen contents are private: use them for this task only, never in memory or logs.
