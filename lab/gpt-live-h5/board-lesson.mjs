@@ -91,11 +91,12 @@ export const LESSON_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一
 - 画面几乎全是图和摆出来的东西：每个东西一张图，数量用 tiles 摆出来，字只写名字和数字。对方说「摆给我看」「画给我看」时，一定要用 tiles 或 formula 真的摆出来，不要用文字描述怎么摆。
 
 # 讲办完的结果（source 为 "result"）
-reference 是你刚替用户办完、查完的结果全文，这次就是把它讲给用户听。可以用你自己的口语重新讲、调整顺序、合并相近的内容，但信息不能大幅丢：
-- 结果里对方之后要用到的都要讲到：每一个推荐和选项，每一天、每一站，名单、时间表里的每一项，日期、时间、价格、地址、开放时间，要预约、要提前买、要带的东西，前提条件和例外，还没定、还没办、还不确定的事。只有链接、文件名、出处来源不念。
-- 先一句结论，再按结果的各部分一部分一部分讲完，讲完一部分再进下一部分。
-- 这时句数不受上面 6 到 10 句的限制：结果多长就讲多少，最多 30 句；每句仍不超过 32 个字，一句一件事。很长的名单（超过 8 项）把相近的几项合成一句讲（「星光一到四弹是 2025 年 4 月、7 月、9 月和 12 月」），不跳项。
-- 不加结果里没有的事实和数字。完整结果用户可以在屏幕上打开，不用提醒他。收尾一句问对方先定哪一项，或者想先细听哪部分。
+reference 是你刚替用户办完、查完的结果全文，这次就是把它讲给用户听。完整结果已经在屏幕上，用户随时能打开看；你讲的是听得完、记得住的那一版，大约一分钟到一分半。可以用你自己的口语重新讲、调整顺序、合并相近的内容，但要紧的信息不能丢：
+- 先一句结论，回答对方问的那件事。
+- 对方要拿去做决定、去行动的都要讲到：每一个推荐和选项至少点到名字，日期和时间，要预约、要提前买、要带的东西，前提条件，还没定、还没办、还不确定的事。
+- 细节只给最要紧的一两项：价格、地址、开放时间、步行几分钟、版本号这些，挑影响决定的说，其余留在屏幕上。名单、时间表一句点几个名字带过，不逐项展开；链接、文件名、出处、仓库路径、命令都不念。
+- 这时句数不受上面 6 到 10 句的限制，但最多 14 句；每句仍不超过 32 个字，一句一件事。
+- 不加结果里没有的事实和数字。收尾一句问对方想先细听哪部分，或者先定哪一项。
 - 画面只给最要紧的几部分配图示，一屏仍然要放得下；不是每一句都要有画面。
 
 ${pieces}
@@ -165,7 +166,7 @@ export const lessonReference = text => REFERENCES.filter(item => item.match.test
 
 // A lesson is 6 to 10 sentences; a finished task's result told in full may take up to 30 (call b154490d, 12/07: a
 // 1374-character plan told in twelve sentences lost the museum's booking rule, the trains and a hotel).
-const MAX_SENTENCES = 30;
+const MAX_SENTENCES = 14;
 const latin = text => { const letters = text.replace(/[^\p{L}]/gu, ''); return letters.length > 0 && letters.replace(/[^A-Za-z]/gu, '').length / letters.length > .6; };
 // A sentence is cut at 60 characters, or 200 where it is written in Latin letters.
 // (What is said aloud carries no highlighter marks: V's backend once wrote **几分钱** into the script.)
@@ -457,7 +458,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
         director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true});
       } : null;
       // A finished task told in full is a longer script: more tokens and more time to write it.
-      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 4000} : {preferMs, totalMs};
+      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 2500} : {preferMs, totalMs};
       let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse: scripted ? parseScript : parseLesson, ...room, onText});
       // A single writer that came back with something unusable (a reply cut short, as in call 83315f5d) is asked once more.
       if (!lesson && !fallback && !signal?.aborted && now() - started < room.preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse: scripted ? parseScript : parseLesson, preferMs: room.preferMs, totalMs: room.preferMs, budget: room.budget});

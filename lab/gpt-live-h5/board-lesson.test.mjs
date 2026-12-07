@@ -262,16 +262,17 @@ test('with the caller\'s camera picture the writer is shown it, and told "this" 
   assert.equal(typeof asked[1][1].content, 'string');assert.equal(JSON.parse(asked[1][1].content).camera, undefined);
 });
 
-test('a finished task is told in full: its own rule, more room, and more than twelve sentences kept', async () => {
+test('a finished task is told as a listenable version: its own rule, more room, at most fourteen sentences', async () => {
   const director = createBoardDirector({complete: async function* () { yield '{"op":"none"}\n'; }});
   const lines = Array.from({length: 20}, (_, i) => `第${i + 1}项讲到了。`);
   let asked = null;
   const writer = createLessonWriter({director, complete: async function* ({messages, budget}) { asked = {system: messages[0].content, user: JSON.parse(messages[1].content), budget};
     yield JSON.stringify({title: '结果', say: lines, blocks: [{id: 'n', t: 'sticky', text: '第一项', q: '第1项讲到'}]}); }});
   const told = await writer.prepare({owner: 'call-r', topic: '规划两天行程', reference: '（编的结果全文）', result: true});
-  assert.equal(told.sentences.length, 20, 'no cut at twelve');
-  assert.equal(asked.user.source, 'result');assert.equal(asked.budget, 4000);
-  assert.match(asked.system, /# 讲办完的结果/u);assert.match(asked.system, /要预约/u);assert.match(asked.system, /最多 30 句/u);
+  // (12/08: 30 sentences, 1,108 characters, was "好长的后台回复".)
+  assert.equal(told.sentences.length, 14);
+  assert.equal(asked.user.source, 'result');assert.equal(asked.budget, 2500);
+  assert.match(asked.system, /# 讲办完的结果/u);assert.match(asked.system, /要预约/u);assert.match(asked.system, /最多 14 句/u);assert.match(asked.system, /一分钟到一分半/u);
   await writer.prepare({owner: 'call-q', topic: '讲讲属性相克'});
   assert.equal(asked.budget, undefined, 'an ordinary lesson keeps its budget');
 });
