@@ -60,6 +60,11 @@ const MIC_LATE_MS = 400;
 const GREETING_QUIET_MS = 8000;
 // The caller asking V to go on with what was cut off.
 const CONTINUE_ASK = /继续|接着|断了|没说完|没讲完|往下(说|讲)|刚才(说|讲)到/u;
+// Said over V's scripted speech, "go on" asks for nothing but what V is doing (call 5812e45d: "你继续说呀"
+// was judged said to V, the places script stopped, and the model summed it up in its own words instead).
+// Anything else asked in the same breath still goes to the judge.
+const OTHER_ASK = /停|别|不要|不用|换|简单|慢|快|再说一遍|重来|重新|为什么|怎么|什么|哪|几|吗|呢|[？?]/u;
+const asksOnlyToGoOn = text => CONTINUE_ASK.test(text) && !OTHER_ASK.test(text);
 // The App's uplink while V plays (call 6462905b, App diagnostics): mostly below -54 dBFS, with a few
 // frames above; the caller's own voice is ten times louder. 24 kHz PCM16 RMS.
 const PLAYBACK_GATE_RMS = 500;
@@ -475,6 +480,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // caller's latest turn would be the last such line, standing in for the request; one asking again
     // after being passed over is likely asking V).
     const asked=s.floorAsked?.responseId===floor.responseId?s.floorAsked:(s.floorAsked={responseId:floor.responseId,request:s.latestUserTurn?.text??'',passed:[]});
+    if(asksOnlyToGoOn(heard)){audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,toV:false,probability:null,ms:0,outcome:'dropped',reason:'go-on',held:floor.held.length});asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);return;}
     const recent=[asked.request,...asked.passed].filter(Boolean).slice(-4).map(text=>({role:'user',text}));
     // A judge that does not answer in time is no judgement: the model's answer goes through.
     let timer;const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
@@ -487,10 +493,31 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(outcome==='stale')return;
       // (A model whose answer does not replace the speech on the phone, SeedRealtime, has the speech stopped
       // for an answer the judge could not weigh, rather than read on to its end first.)
-      if(outcome==='cut'||outcome==='fallback'&&traitsOf(s).providerTurnEvents===true){stopSpeech(s,floor.responseId);openFloor(s);s.bridge?.floorVerdict?.('cut');return;}
+      if(outcome==='cut'||outcome==='fallback'&&traitsOf(s).providerTurnEvents===true){keepCutRest(s,floor.position);stopSpeech(s,floor.responseId);openFloor(s);s.bridge?.floorVerdict?.('cut');return;}
       if(outcome==='fallback'){openFloor(s);if(s.yieldWait)armYield(s,speechYield?.addressedMs);return;}
       asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);
     });
+  };
+  // "接着说"/"断了" after V's scripted speech was cut (a lesson, or places said like one): the rest of that
+  // script, not a new one written from the topic alone (call 6462905b: a second, different story after 11 s).
+  // What was left of V's speech when the judge stopped it, from the sentence it was in: kept here, for every model
+  // (SeedRealtime on SeedDuplex's adapter since 12-06 keeps none itself, so "接着讲" wrote a new lesson; call 5812e45d).
+  const keepCutRest=(s,position)=>{
+    const chars=Array.from(s.playbackText?.text??'');
+    if(!chars.length||!(position?.totalMs>0)){s.cutRest=null;return;}
+    let at=Math.max(0,Math.min(chars.length,Math.round(chars.length*position.playedMs/position.totalMs)));
+    while(at>0&&!/[。！？!?；;\n]/u.test(chars[at-1]))at--;
+    const text=chars.slice(at).join('').trim();
+    s.cutRest=text?{text,at:Date.now()}:null;
+  };
+  const resumeCut=(s,call,bridge,topic)=>{
+    if(!CONTINUE_ASK.test(s.latestUserTurn?.text??''))return null;
+    const own=bridge.takeCutLine?.(),kept=s.cutRest&&Date.now()-s.cutRest.at<=90000?s.cutRest.text:null;s.cutRest=null;
+    const rest=own||kept;
+    if(!rest)return null;
+    bridge.beginBackgroundTool(call.callId,topic);bridge.completeBackgroundTool(call.callId,{result:rest},{spokenText:rest,displayedFullResult:true,...(call.name===PLACES_TOOL.name?{script:true}:{})});
+    audit({type:'lesson.resumed',voiceSessionId:s.id,callId:call.callId,tool:call.name,chars:Array.from(rest).length});
+    return {lessonDelivered:true,resumed:true};
   };
   // Not said to V (judged so, or V's own voice heard back): dropped, and the phone plays on.
   const dropFloor=s=>{
@@ -1137,7 +1164,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(call.name===PLACES_TOOL.name){
           if(!placeTools(s).length)throw Error('推荐地点尚未就绪');
           lessonHandled=true;
-          result=await recommendPlaces({call,owner:s.id,bridge:ownerBridge,location:s.location??null,places,ask:s.latestUserTurn?.text??'',quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),signal:controller.signal,audit,settle:()=>quiet(s,8000),live:()=>current(s)&&s.epoch===epoch});
+          result=resumeCut(s,call,ownerBridge,call.args.query)??await recommendPlaces({call,owner:s.id,bridge:ownerBridge,location:s.location??null,places,ask:s.latestUserTurn?.text??'',quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),signal:controller.signal,audit,settle:()=>quiet(s,8000),live:()=>current(s)&&s.epoch===epoch});
         }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
@@ -1145,8 +1172,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(!lesson?.available)throw Error('讲解画面尚未就绪');
           // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
           // topic alone (call 6462905b: a second, different story with invented lore, after 11 s of silence).
-          const rest=CONTINUE_ASK.test(s.latestUserTurn?.text??'')?ownerBridge.takeCutLine?.():null;
-          if(rest){ownerBridge.beginBackgroundTool(call.callId,call.args.topic);lessonHandled=true;ownerBridge.completeBackgroundTool(call.callId,{result:rest},{spokenText:rest,displayedFullResult:true});audit({type:'lesson.resumed',voiceSessionId:s.id,callId:call.callId,chars:Array.from(rest).length});result={lessonDelivered:true,resumed:true};}
+          const resumed=resumeCut(s,call,ownerBridge,call.args.topic);
+          if(resumed){lessonHandled=true;result=resumed;}
           else{
           // The voice model sometimes asks twice for one request (call c2c47e58:
           // the second lesson replaced the first while V was reading it).

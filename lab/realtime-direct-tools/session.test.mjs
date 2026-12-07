@@ -2246,7 +2246,7 @@ test('a send this call cannot forward points to delegate_to_v instead of a bare 
 // well ahead of playback and believes V has finished). With a floor judge, its answer waits for the
 // judgement: not said to V and it is dropped and the speech plays on; said to V, or no judgement in
 // time, and it replaces the speech as before.
-async function speechOverPlayback(t,floorJudge,{judgeMs=2000,tool=false,playing=true}={}){
+async function speechOverPlayback(t,floorJudge,{judgeMs=2000,tool=false,playing=true,heard='我也要我也要'}={}){
  const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼，声音碰到鱼会弹回来。'})};
  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,floorJudge,speechYield:{decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs}});t.after(()=>f.service.dispose());
  const seconds=n=>Buffer.alloc(48000*n).toString('base64');
@@ -2258,7 +2258,7 @@ async function speechOverPlayback(t,floorJudge,{judgeMs=2000,tool=false,playing=
  f.event({type:'response.done',response:{id:'lesson',status:'completed'}});
  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:playing})),false);
  f.event({type:'conversation.item.input_audio_transcription.started'});
- f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'我也要我也要'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:heard});
  f.event({type:'response.created',response:{id:'reply'}});
  if(tool){f.event({type:'response.function_call_arguments.done',items:[{call_id:'side-call',name:'web_search',arguments:JSON.stringify({query:'我也要'})}]});}
  else{
@@ -2268,6 +2268,30 @@ async function speechOverPlayback(t,floorJudge,{judgeMs=2000,tool=false,playing=
  const audio=()=>f.client.sent.filter(e=>e.type==='audio');
  return {f,audio,cleared:()=>f.client.sent.some(e=>e.type==='audio.clear'),released:()=>f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.preservedResponseId==='lesson')};
 }
+test('"go on" said over V\'s script (with V\'s own words heard back) lets it play on, unjudged',async t=>{
+ const asked=[];
+ const {f,audio,cleared,released}=await speechOverPlayback(t,async input=>{asked.push(input);return {toV:true,ms:3};},{heard:'好，海豚用回声找鱼。你继续说呀。'});
+ await delay(20);
+ assert.equal(asked.length,0,'nothing for the judge to weigh');
+ assert.equal(cleared(),false,'the script is not cut');assert.equal(released(),true,'the phone plays on');
+ assert.deepEqual(audio().map(e=>e.responseId),['lesson']);
+ assert(f.audit.some(e=>e.type==='floor.judged'&&e.outcome==='dropped'&&e.reason==='go-on'));
+});
+test('a script the judge stopped is kept by the service: "接着讲" says the rest on any model (SeedDuplex here)',async t=>{
+ const {f,cleared}=await speechOverPlayback(t,async()=>({toV:true,ms:3}),{heard:'等一下，先别讲了'});
+ await delay(20);
+ assert.equal(cleared(),true);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'好了，你接着讲吧'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-again',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='lesson.resumed'&&e.callId==='lesson-again')));
+ assert.equal(f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text)).length,2,'the same script said again, none written');
+});
+test('"go on" with something else asked goes to the judge',async t=>{
+ const asked=[];
+ const {cleared}=await speechOverPlayback(t,async input=>{asked.push(input);return {toV:true,ms:3};},{heard:'你接着讲，讲慢一点'});
+ await delay(20);
+ assert.equal(asked.length,1);assert.equal(cleared(),true);
+});
 test('speech over V judged not said to V: the answer is dropped and the speech plays on',async t=>{
  const asked=[];
  const {f,audio,cleared,released}=await speechOverPlayback(t,async input=>{asked.push(input);return {toV:false,ms:3};});
@@ -3052,6 +3076,27 @@ test('a SeedRealtime lesson the caller speaks into stops, and "go on" resumes it
   assert(await until(()=>commits().length===2));
   assert.equal(prepared,1,'the rest of the same script, no second one');
   assert(f.audit.some(e=>e.type==='lesson.resumed'));
+});
+
+test('places said like a lesson and cut resume the same way: "go on" says the rest, nothing looked up again',async t=>{
+  // Made-up places (test material only).
+  let looked=0,written=0;const say='Fixture Noodle Bar 离车站最近。它的汤是骨头熬的。'+'第二家 Fixture Dumpling House 人均便宜一些，晚上开到很晚。'.repeat(5);
+  const places={search:{available:true,search:async()=>{looked++;return {places:[{key:'k1',name:'Fixture Noodle Bar',lat:31.2,lng:121.4}],center:null,from:'named',anchor:'Fixture Station'};}},
+    recommender:{available:true,hold(){},recommend:async args=>{written++;return {say,cards:args.found.places};}}};
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson:{available:true,prepare:async()=>null},places,traitsFor:model=>({...traitsWithTrials(['seedrealtime-own-adapter'])(model),places:true})});
+  t.after(()=>f.service.dispose());
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('骨头熬的'));
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'车站附近有什么好吃的面馆'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'places-1',name:'recommend_places',arguments:JSON.stringify({want:'车站附近的面馆',query:'noodles',near:'Fixture Station'})}]});
+  assert(await until(()=>commits().length===1));
+  f.event({type:'response.created',question_id:'narration'});
+  f.event({type:'response.output_audio.delta',question_id:'narration',response_id:'v',delta:pcmOfChars(4)});
+  f.event({type:'response.canceled',question_id:'narration'});
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'stop'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'stop',transcript:'你接着说，刚才断了'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'places-2',name:'recommend_places',arguments:JSON.stringify({want:'车站附近的面馆',query:'noodles',near:'Fixture Station'})}]});
+  assert(await until(()=>f.audit.some(e=>e.type==='lesson.resumed'&&e.tool==='recommend_places')));
+  assert.equal(looked,1,'not looked up again');assert.equal(written,1,'the rest of the same script');
 });
 
 test('V\'s own words heard back while it plays are not the caller; an answer in V\'s words after it stopped is',async t=>{

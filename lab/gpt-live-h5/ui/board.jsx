@@ -893,11 +893,24 @@ function AmapPlaces({block, view, onFail}) {
       const line = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 3, strokeStyle: 'dashed', strokeDasharray: [8, 6], strokeOpacity: .9, zIndex: 100}) : null;
       const road = here ? new AMap.Polyline({path: [[here.lng, here.lat], [here.lng, here.lat]], strokeColor: '#c0506f', strokeWeight: 6, strokeOpacity: .95, lineJoin: 'round', lineCap: 'round', showDir: true, zIndex: 101}) : null;
       map.add([...pins, ...(me ? [me] : []), ...(line ? [line, road] : [])]);
-      map.setFitView([...pins, ...(me ? [me] : [])], true, [52, 40, 40, 40], 18);
-      drawn.current = {map, pins, line, road, AMap, focus: -1, frame: 0};
+      // Everything in view, and again whenever the map's size changes until the caller moves it themselves: a map
+      // made before the board had its size was fitted to nothing, and the pins and the dot were off it (12-07).
+      const host = box.current, fit = () => map.setFitView([...pins, ...(me ? [me] : [])], true, [52, 40, 40, 40], 18);
+      let size = '', moved = false;
+      const refit = () => {
+        const now = `${host.clientWidth}x${host.clientHeight}`;
+        if (now === size || host.clientWidth < 40 || host.clientHeight < 40) return;
+        size = now; map.resize?.();
+        if (!moved) fit();
+      };
+      host.addEventListener('pointerdown', () => { moved = true; }, {once: true});
+      const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(refit) : null;
+      watch?.observe(host);
+      refit();
+      drawn.current = {map, pins, line, road, AMap, focus: -1, frame: 0, watch};
       updater.current?.();
     }, () => { if (live) onFail(); });
-    return () => { live = false; if (drawn.current?.frame) cancelAnimationFrame(drawn.current.frame); drawn.current = null; try { map?.destroy(); } catch {} };
+    return () => { live = false; if (drawn.current?.frame) cancelAnimationFrame(drawn.current.frame); drawn.current?.watch?.disconnect(); drawn.current = null; try { map?.destroy(); } catch {} };
   }, [shape, block.map?.key]);
   const on = placeOn(view), focused = spots.findIndex(spot => spotKey(block, spot, view) === on);
   const inked = spots.map(spot => spotInked(view, block, spot)).join('');
@@ -1019,6 +1032,7 @@ function Places({block, view}) {
     }, 160);
   };
   const touch = () => { touched.current = Date.now(); };
+  const sources = [...new Set(items.map(item => item.rating?.source).filter(Boolean))];
   return (
     <>
       <Heading block={block} />
@@ -1026,14 +1040,14 @@ function Places({block, view}) {
         {items.map((item, at) => {
           const state = itemState(view, block, item), tel = callLink(item, {app});
           const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
-          // (A card whose picture is not found keeps its blank square: the words stay in their own column, 12-07.)
-          const picture = item.img && !noPicture.has(item.img);
+          // (A card without a picture has none: its number stands by the name. A blank square took room, 12-07.)
+          const picture = Boolean(item.img && !noPicture.has(item.img));
           return (
             // (A card the caller picks is shown in ink even before V names it.)
-            <li key={item.id} className="board-piece board-place" {...state.props} {...(view.place?.id === state.id ? {'data-ink': 'true'} : {})} data-on={at === index || undefined}
+            <li key={item.id} className="board-piece board-place" {...state.props} {...(view.place?.id === state.id ? {'data-ink': 'true'} : {})} data-on={at === index || undefined} data-pic={String(picture)}
               onClick={event => { if (!event.target.closest?.('a,button')) { touch(); view.place?.choose(state.id); } }}>
               <span className="board-place-n" aria-hidden="true">{at + 1}</span>
-              {picture ? <Thumb query={item.img} name={item.h} view={view} seed={state.id} onGone={() => setNoPicture(old => new Set(old).add(item.img))} /> : <span className="board-thumb board-place-blank" aria-hidden="true" />}
+              {picture && <Thumb query={item.img} name={item.h} view={view} seed={state.id} onGone={() => setNoPicture(old => new Set(old).add(item.img))} />}
               <div className="board-place-text">
                 <Label item={item} state={state} />
                 {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
@@ -1048,8 +1062,11 @@ function Places({block, view}) {
           );
         })}
       </ol>
-      {items.length > 1 && <div className="board-place-dots" aria-hidden="true">{items.map((item, at) => <i key={item.id} data-on={at === index || undefined} />)}</div>}
-      {(items.some(item => item.rating?.source)) && <small className="board-place-source">评分来自 {[...new Set(items.map(item => item.rating?.source).filter(Boolean))].join('、')}</small>}
+      {/* The dots and where the ratings are from share one line. */}
+      {(items.length > 1 || sources.length > 0) && <div className="board-place-foot">
+        {items.length > 1 && <span className="board-place-dots" aria-hidden="true">{items.map((item, at) => <i key={item.id} data-on={at === index || undefined} />)}</span>}
+        {sources.length > 0 && <small className="board-place-source">评分：{sources.join('、')}</small>}
+      </div>}
     </>
   );
 }

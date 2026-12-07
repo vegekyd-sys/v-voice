@@ -12,6 +12,15 @@ routing in their instructions. GPT Live 1.1 has no function tools: the tool is d
 can hand over, its router is offered `recommend_places` with the same routing in its notes, and the script comes back
 to be read as written (`script: true`, as a lesson is).
 
+**Said like a lesson, with the lesson's guards** (Tianyi 12-07: no second path). The script goes through the same
+hand-over as a lesson (`completeBackgroundTool`, V finishing its line first) and the same floor judge while it plays.
+Cut off, "接着说"/"断了" with the tool asked again says the rest of the same script (`resumeCut` in `session.mjs`,
+for `explain_on_board` and `recommend_places` alike), nothing looked up or written again. Where the judge stopped
+it, the service keeps the rest itself (`keepCutRest`): SeedRealtime on SeedDuplex's adapter (since 12-06) and the
+other models kept none, so a lesson cut there was written anew. "继续说" said over a script
+that is still playing, with nothing else asked, lets it play on without asking the judge (call 5812e45d: V's echo
+plus "你继续说呀" was judged said to V, the places script stopped, and the model summed it up in its own words).
+
 ## Flow
 
 1. **Tool.** `recommend_places` (`lab/realtime-direct-tools/places.mjs`): `want` (the caller's wish in their words),
@@ -47,7 +56,11 @@ The map and the cards are two blocks (Tianyi 12-07: a standard set of pieces V p
 picture). Either may be on a page alone or beside other blocks (a comparison, a note).
 
 - `places`: a card for each place, in a strip swiped sideways; the next card's edge shows, dots under it say where
-  you are. The card V names slides to the middle, unless the caller has touched the strip in the last moment.
+  you are. The card V names slides to the middle, unless the caller has touched the strip in the last moment. The
+  card that is on is the one in the middle, the others faded (no frame round it); a card whose picture is not found
+  has none, its number by the name (12-07 on a phone: a blank square and a thick frame crowded the card).
+- The map is fitted again whenever its size changes, until the caller moves it: made before the board had its size,
+  it was fitted to nothing and the pins and the dot were off it (12-07, on a phone).
 - `map`: a pin for each spot and the dot for the caller (or the place they named). A spot with the same id as a card on
   the page is that card's: it is lit when the card is on. A spot without a card follows V's words itself.
 - **On** is the card or pin the caller last tapped or swiped to, for 8 s, else the one V is talking about. A card the
