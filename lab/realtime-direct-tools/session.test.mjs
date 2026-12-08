@@ -919,7 +919,7 @@ test('a request the model met with silence is handed on by the host, in the call
  assert.deepEqual(judged.map(({request,said})=>({request,said})),[{request:'把每一代的上市时间找出来，后台来查',said:''}]);
  assert.match(judged[0].dialogue,/来电者：把每一代的上市时间找出来/);
  assert.match(JSON.stringify(f.invocations),/把每一代的上市时间找出来，后台来查/);
- assert(await until(()=>spoken().includes('好，我去看看。')),'a short reply in V\'s voice');
+ await delay(200);assert.deepEqual(spoken(),[],'no fixed line: without a reply writer nothing is said, the page shows the task');
  assert(f.audit.some(e=>e.type==='task.promise-started'&&e.silent===true));
  // The model calls the same thing a moment later: it is the task already running.
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'late',name:'delegate_to_v',arguments:JSON.stringify({question:'查上市时间'})}]});
@@ -966,14 +966,35 @@ test('a turn the model answered with a tool other than a quick lookup is never j
 });
 test('an answer from quick lookups judged not enough is handed on, going on from what V said (call b7846d39)',async t=>{
  const judged=[];
- const f=await fixture(async()=>({ok:true,output:{results:[{snippet:'旧记录'}]}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>{judged.push(input);return {handOn:true,probability:0.9,ms:5};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ const written=[];const f=await fixture(async()=>({ok:true,output:{results:[{snippet:'旧记录'}]}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>{judged.push(input);return {handOn:true,probability:0.9,ms:5};},taskPromiseTiming:{silentMs:50,settleMs:50},taskReply:async input=>{written.push(input);return '（写出的一句）';}});t.after(()=>f.service.dispose());
  const spoken=()=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'这几周那个项目出了多少条'});
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'m',name:'memory_search',arguments:JSON.stringify({query:'项目 出片'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='backend.started')),'handed on after the lookup');
  assert.deepEqual(judged[0].looked,['memory_search']);
  assert.match(JSON.stringify(f.invocations),/哪些要更正/,'the backend goes on from V\'s own answer');
- assert(await until(()=>spoken().includes('我再去仔细查一下。')),'said in V\'s voice, not "好，我去看看"');
+ assert(await until(()=>spoken().includes('（写出的一句）')),'the line written from the call is said in V\'s voice');
+ assert.equal(written[0].request,'这几周那个项目出了多少条');
+ assert(f.audit.some(e=>e.type==='task.promise-started'&&e.followOn===true));
+});
+test('after a result, a follow-up V answered past what the result says is handed on from V\'s words (eval 12-08 15:40)',async t=>{
+ const judged=[];
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>{judged.push(input);return {handOn:input.request.includes('上线'),probability:0.9,ms:5};},taskPromiseTiming:{silentMs:50,settleMs:50},taskReply:async({said})=>said?'（接着写出的一句）':''});t.after(()=>f.service.dispose());
+ const spoken=()=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'task',name:'delegate_to_v',arguments:JSON.stringify({question:'这周合进去了什么'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ f.completeBackend('这周合进去三个改动：首页改版、导出修复、报表提速。还开着一个重试改动，测试没过。');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='delegate_to_v')),'the result came back');
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'首页改版上线了没有'});
+ f.event({type:'response.created',response_id:'r-up'});
+ f.event({type:'response.output_text.done',response_id:'r-up',text:'已经上线了。'});
+ assert(await until(()=>f.audit.filter(e=>e.type==='backend.started').length===2),'handed on at once');
+ await delay(200);
+ assert.equal(spoken().includes('（接着写出的一句）'),false,'V\'s short reply is not said into its reply still open');
+ f.event({type:'response.done',response_id:'r-up'});
+ assert.match(judged.at(-1).known,/首页改版/,'the judge knew what the result said');
+ assert.match(JSON.stringify(f.invocations),/V 刚才说的是：「已经上线了。」/,'the backend goes on from what V said');
+ assert(await until(()=>spoken().includes('（接着写出的一句）')));
  assert(f.audit.some(e=>e.type==='task.promise-started'&&e.followOn===true));
 });
 test('narration never cuts in between an admitted question and V answering it (joint candidate 2026-10-20)',async t=>{

@@ -774,17 +774,25 @@ export class SeeduplexRealtimeVoiceBridge {
 
   setMediaTimestamp(_timestamp) {}
 
-  beginBackgroundTool(callId, question, {facts, host = false, ack = BACKGROUND_ACK} = {}) {
+  beginBackgroundTool(callId, question, {facts, host = false} = {}) {
     // Finish the native function immediately; the host owns the async job.
     // Keeping a native continuation open suppresses later conversational turns.
     this.backgroundTools.set(callId, question);
     // `host`: the host handed the caller's task on for the model, which made no call (task-promise.mjs). A result for a
-    // call it never made is not spoken (raw API 12/07), so the short reply is said in V's voice by the host.
-    // (`ack`: after V's own answer was judged not enough, "好，我去看看" would sound like nothing was said yet.)
-    if (host) return void this.speakProgress(ack, { caption: true, source: "task-progress" });
+    // call it never made is not spoken (raw API 12/07), so the host says the short reply in V's voice itself, once
+    // replyOpen() has cleared: said into a reply still open, it cancels that reply.
+    if (host) return;
     // `facts`: what happens to the task after the call (call-handoff.mjs), only for models with that trait.
     this.submitToolResult(callId, {accepted:true,status:"working",message:BACKGROUND_ACK,instruction:"只用一句极短的话自然回应（比如“好，我去看看”），不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。",...(facts?{afterCall:facts}:{})}, {backgroundAck:true});
   }
+
+  /**
+   * Whether the service still holds V's reply open: the turn-end signal every adapter gives in the same shape
+   * (`replyOpen()`, then `request.onReplyClosed` once it closes). Not `responseActive`, which ends with V's audio:
+   * this service closes the reply itself seconds later, and a line said before then cancels it; the service then
+   * left the caller's next turns open and unanswered (eval 12-08 15:48, 3 of 4 host hand-ons).
+   */
+  replyOpen() { return Boolean(this.upstreamReplyOpen); }
 
   /** Take over a background task whose native session was replaced for the same audience. */
   adoptBackgroundTool(callId, question) {
@@ -1079,6 +1087,9 @@ export class SeeduplexRealtimeVoiceBridge {
   #handleEvent(event, replay=false) {
     const type = event?.type;
     const responseId = optionalString(event.response_id) ?? optionalString(event.response?.id);
+    // Whether the service still holds a reply open, whoever's it is (before any reply is filtered out below).
+    if (!replay && type === "response.created") this.upstreamReplyOpen = true;
+    if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.
     if (this.typedFlush && !replay) {
       if (type === "input_audio_buffer.committed") this.typedFlush.committed = true;

@@ -405,7 +405,7 @@ export class GptLiveBridge {
         // that tail has passed: audio after "finished" would be taken for a new reply that never ends,
         // and everything that waits for V to stop speaking (a lesson script, a hang-up) would wait with it.
         this.finishReply();
-        const finish=this.finishing=()=>{clearTimeout(this.finishTimer);if(this.finishing!==finish)return;this.finishing=null;if(id===this.turnId)this.turnDoneAt=0;if(!this.closed)this.request.onResponseDone?.({responseId:id,status:'completed'});};
+        const finish=this.finishing=()=>{clearTimeout(this.finishTimer);if(this.finishing!==finish)return;this.finishing=null;if(id===this.turnId)this.turnDoneAt=0;if(!this.closed){this.request.onResponseDone?.({responseId:id,status:'completed'});this.request.onReplyClosed?.();}};
         this.finishTimer=setTimeout(finish,TAIL_MS);this.finishTimer.unref?.();
       }
     }
@@ -452,6 +452,8 @@ export class GptLiveBridge {
     this.append(`下面是写好的讲稿，屏幕上的画面是按它准备的：从第一句开始一句一句讲完，字句和顺序照稿，不跳句，不换说法，不先做总结。讲稿要一口气完整讲完：“说一两句就停下来”的规则不适用于讲稿，中途不要停下来等对方，也不要加“有结果了”“我来讲”这类开场。讲的时候要像你自己在讲给朋友听——有轻重、有停顿、有情绪，不要念稿腔。${verbatim(script)}`,{...target,channel:'speakable'});
   }
   finishReply(){this.finishing?.();}
+  /** V's reply is open from its turn until its voice's tail has passed (the turn-end signal every adapter gives, see SeedDuplex's). */
+  replyOpen(){return this.turnOpen||Boolean(this.finishing);}
   // V's voice. Between turns the stream is digital silence, which is not V speaking.
   audio(pcm){
     if(this.closed)return;

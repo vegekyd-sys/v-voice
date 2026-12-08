@@ -18,7 +18,7 @@ test('a request met with silence is judged after a pause, and handed on once', a
   const h=harness();
   h.recovery.user('帮我把每一代上市时间都找出来，后台来查');
   await h.at(3000);assert.equal(h.asked.length,0);
-  await h.at(4100);assert.deepEqual(h.asked,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',dialogue:'',looked:[]}]);
+  await h.at(4100);assert.deepEqual(h.asked,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',dialogue:'',looked:[],known:''}]);
   await h.at(4300);assert.deepEqual(h.started,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',silent:true}]);
   await h.at(9000);assert.equal(h.started.length,1);
   assert.deepEqual(h.events.map(e=>e.type),['task.promise-judged']);
@@ -139,4 +139,16 @@ test('what V says before a lookup is not taken for its answer', async () => {
   await h.at(2500);await h.at(4000);assert.equal(h.asked.length,0);
   h.recovery.assistant('今天多云转晴，五到十二度。');await h.at(5600);
   assert.equal(h.asked[0].said,'今天多云转晴，五到十二度。');
+});
+
+test('a follow-up answered from the result the backend already brought back is judged knowing that result', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async state=>{seen=state;return {answers:{handOn:{type:'noul',noul:0.1}}};}});
+  await judge({request:'那个为什么没过',said:'是测试环境的证书过期了。',known:'还开着一个改动，卡在测试，原因是测试环境的证书过期了。'});
+  assert.match(seen.known,/证书过期/u);assert.match(seen.facts,/已经交回过一份结果/u);
+  await judge({request:'查一下',said:''});assert.equal(seen.known,undefined);assert.doesNotMatch(seen.facts,/交回过/u);
+  let t=0;const asked=[],live={current:true,pending:0};
+  const recovery=createTaskTurnRecovery({now:()=>t,state:()=>live,judge:async input=>{asked.push(input);return {handOn:false};},start:()=>{},known:()=>'三周合计三百三十一。'});
+  recovery.user('一共多少');recovery.assistant('三周合计三百三十一。');t=2000;recovery.tick();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(asked[0].known,'三周合计三百三十一。');
 });

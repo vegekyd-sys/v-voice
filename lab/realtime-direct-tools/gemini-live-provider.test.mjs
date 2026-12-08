@@ -238,3 +238,15 @@ test('Gemini background reasoning declares NON_BLOCKING functions; an unknown le
     assert.equal(setup.tools[0].functionDeclarations[0].behavior,behavior,String(level));
   }
 });
+
+test('V\'s reply is open until the service completes the turn, then closed is said once (the turn-end signal every adapter gives)',async () => {
+  let closed = 0;
+  const {bridge,ws} = await fixture({instructions:'合成通话',onReplyClosed:()=>closed++});
+  assert.equal(bridge.replyOpen(),false);
+  ws.receive({serverContent:{outputTranscription:{text:'好的。'}}});
+  assert.equal(bridge.replyOpen(),true);
+  ws.receive({serverContent:{turnComplete:true}});
+  assert.equal(bridge.replyOpen(),false);assert.equal(closed,1);
+  ws.receive({serverContent:{turnComplete:true}});assert.equal(closed,1,'no reply, nothing to close');
+  bridge.close();
+});

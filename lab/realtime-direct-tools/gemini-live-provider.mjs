@@ -310,6 +310,8 @@ export class GeminiLiveBridge {
     return true;
   }
 
+  /** V's reply is open until the service's turnComplete (the turn-end signal every adapter gives, see SeedDuplex's). */
+  replyOpen() { return Boolean(this.response); }
   beginResponse() {
     if (this.response) return this.response;
     // A turn can finish generating while its PCM is still playing. If Google
@@ -435,6 +437,7 @@ export class GeminiLiveBridge {
       this.interrupted = false;
       this.nextNotice = null;
       if (!this.input?.ended) this.flushNotice();
+      if (response) this.request.onReplyClosed?.();
     }
   }
 
