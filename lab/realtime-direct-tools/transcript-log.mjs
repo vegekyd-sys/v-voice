@@ -231,9 +231,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.turnId==='string'?{turnId:event.turnId.slice(0,160)}:{}),
         ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{})});
     }
-    // A picture or video finished after the call was hung up and sent on to the conversation (session.mjs deliverAfterCall).
-    if(event.type==='tool.media-cli'&&event.phase==='after-call'&&typeof event.callId==='string')
-      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,ok:event.ok===true,...(['no-media','no-target','send-failed'].includes(event.reason)?{reason:event.reason}:{})});
+    // A picture or video V made, sent on to the call's conversation in Feishu (session.mjs sendMediaToChat):
+    // `to-chat` while the call is on, `after-call` once it was hung up. Whether it went and why not; never the address.
+    if(event.type==='tool.media-cli'&&['to-chat','after-call'].includes(event.phase)&&typeof event.callId==='string')
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,ok:event.ok===true,...(['no-media','no-target','send-failed','already-sent'].includes(event.reason)?{reason:event.reason}:{})});
     // When a call's reply or task result reached Feishu (or the platform's own task card took it): times and ids only,
     // so the time from a task's start to what the caller sees in Feishu can be counted.
     if(['reply.delivery-confirmed','reply.delivery-failed'].includes(event.type)){
