@@ -66,6 +66,10 @@ const STUCK_TURN_MS = 12_000;
 // (Synthetic call ff9ca87b, 12-08 23:2x: a 12-s request was cut by the reconnect as it ended and never heard at all.)
 const STUCK_QUIET_MS = 3_000;
 const STUCK_TURN_HARD_MS = 45_000;
+// A turn not opened over a reply of V's is taken for stuck too once the caller has been quiet this long with it still open
+// (synthetic call 5abfd240: "做到哪了" opened a turn while a progress line stood still upstream; the turn stayed open 60 s,
+// the question was never heard, and nothing marked it as opened over a reply).
+const STUCK_IDLE_MS = 6_000;
 // A fifth of a second of audio waiting to be sent is a backlog.
 const INPUT_BACKLOG_BYTES = 16_000 * 2 / 5;
 const MAX_TOOL_CALLS = 100;
@@ -728,12 +732,21 @@ export class SeeduplexRealtimeVoiceBridge {
     const turn = this.turnOpen;
     const stuckMs = this.options.stuckTurnMs ?? STUCK_TURN_MS;
     // (Its own length is no sign: people speak for more than 12 s. The caller has stopped and the turn is still open.)
-    const quiet = now - Math.max(this.lastVoicedAt ?? 0, turn?.at ?? 0) > (this.options.stuckQuietMs ?? Math.min(STUCK_QUIET_MS, stuckMs));
-    if (this.ready && !this.reconnecting && turn?.overReply && now - turn.at > stuckMs && (quiet || now - turn.at > (this.options.stuckHardMs ?? STUCK_TURN_HARD_MS)) &&
+    const quietMs = now - Math.max(this.lastVoicedAt ?? 0, turn?.at ?? 0);
+    const quiet = quietMs > (this.options.stuckQuietMs ?? Math.min(STUCK_QUIET_MS, stuckMs));
+    const idle = quietMs > (this.options.stuckIdleMs ?? Math.max(STUCK_IDLE_MS, Math.min(STUCK_QUIET_MS, stuckMs)));
+    const due = turn && now - turn.at > stuckMs && (turn.overReply ? quiet || now - turn.at > (this.options.stuckHardMs ?? STUCK_TURN_HARD_MS) : idle);
+    // Why a turn that looks stuck is left alone, once per turn (for reading a call afterwards).
+    if (due && !turn.held && (this.phonePlaying || this.pendingToolCalls.size || this.toolBatches.length || now - this.lastInputAt >= 2_000)) {
+      turn.held = true;
+      this.#diagnostic({stage: "turn-stuck-held", openMs: now - turn.at, overReply: Boolean(turn.overReply), phonePlaying: Boolean(this.phonePlaying),
+        pendingTools: this.pendingToolCalls.size, toolBatches: this.toolBatches.length, inputIdleMs: now - this.lastInputAt});
+    }
+    if (this.ready && !this.reconnecting && due &&
       !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && now - this.lastInputAt < 2_000) {
       // Never the reconnect that ends the call: a stuck turn with no attempt left is left as it is.
       if (this.reconnectAttempts.filter(at => now - at < 60_000).length >= (this.options.maxReconnectAttempts ?? 3)) return void (turn.overReply = false);
-      this.#diagnostic({stage: "turn-stuck", openMs: now - turn.at});
+      this.#diagnostic({stage: "turn-stuck", openMs: now - turn.at, overReply: Boolean(turn.overReply)});
       return this.#recover({category: "turn-stuck", recoverable: true});
     }
     if (this.ready && !this.reconnecting && this.modelSpeechOpen && !this.phonePlaying && !this.cancelledOutputPending && !this.pendingToolCalls.size && !this.toolBatches.length &&

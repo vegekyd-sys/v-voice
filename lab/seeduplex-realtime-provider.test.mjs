@@ -1532,3 +1532,35 @@ test("a call dialled again after its link was cut starts knowing the call so far
   assert.equal(fresh.socket.sent.filter((event) => event.type === "speech_text_buffer.commit").length, 1);
   second.bridge.close(); fresh.bridge.close();
 });
+
+test("a turn not opened over a reply is reconnected once the caller has been quiet long with it still open; a held one says why (synthetic call 5abfd240)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async ({ playing = false } = {}) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 150, stuckIdleMs: 250, speechStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    try {
+      if (playing) bridge.playbackState(true);
+      // Nothing of V's open: the caller asks, and the service never ends the turn.
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      for (let i = 0; i < 80 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  const idle = await run();
+  assert.ok(idle.reconnected);
+  assert.equal(idle.stages.find((event) => event.stage === "turn-stuck")?.overReply, false);
+  // V still heard on the phone: left alone, and the hold is written down once.
+  const held = await run({ playing: true });
+  assert.equal(held.reconnected, false);
+  assert.equal(held.stages.filter((event) => event.stage === "turn-stuck-held").length, 1);
+  assert.equal(held.stages.find((event) => event.stage === "turn-stuck-held").phonePlaying, true);
+});
