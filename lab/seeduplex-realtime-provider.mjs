@@ -764,11 +764,12 @@ export class SeeduplexRealtimeVoiceBridge {
       this.modelSpeechOpen = false;
       return this.#recover({category: "upstream-stall", recoverable: true});
     }
-    // A reply we retired ourselves (the answer to V's own voice heard again, an own turn while a tool is out) is not waited for:
-    // the service often leaves one open and silent until the next turn (12-08 candidates: 13–16 s, then answered normally).
-    if (this.replyWait?.responseId && this.retiredResponses.has(this.replyWait.responseId)) this.replyWait = null;
+    // Still open, or ended without a word and the caller has spoken again since: a reply the service closed empty once is
+    // its own choice (a typed turn's empty answer); every turn after it unanswered too is the service no longer answering
+    // (candidate d0a8a370, 12-09: after the hand-off line, a caller turn every second for 30 s, each reply opened and
+    // retired by the next, none said a word).
     const wait = this.replyWait;
-    if (this.ready && !this.reconnecting && wait && now - wait.at > (this.options.replyStallMs ?? REPLY_STALL_MS) &&
+    if (this.ready && !this.reconnecting && wait && (!wait.closed || wait.turns > 0) && now - wait.at > (this.options.replyStallMs ?? REPLY_STALL_MS) &&
       now - (this.lastVoicedAt ?? 0) > (this.options.stuckQuietMs ?? STUCK_QUIET_MS) &&
       !this.phonePlaying && !this.cancelledOutputPending && !this.pendingToolCalls.size && !this.toolBatches.length && now - this.lastInputAt < 2_000) {
       this.replyWait = null;
@@ -1254,13 +1255,17 @@ export class SeeduplexRealtimeVoiceBridge {
     // transcription.started every 0.4 s for 15 s after the answer stopped at 0.8 s; V silent 25 s).
     // A reply opened is not progress: one opened for each caller turn while the answer before stood still kept the
     // clock at zero all the same (ff23aaa5, 12-09). What does count also answers a reply that was waiting for its first output.
+    // The wait runs from the first reply since V last said anything, through every reply opened, cancelled or closed
+    // empty after it: only output ends it.
     if (!replay && typeof type === "string" && type.startsWith("response.")) {
-      if (type === "response.created") this.replyWait ??= {at: Date.now(), responseId};
+      if (type === "response.created") { if (this.replyWait) this.replyWait.closed = false; else this.replyWait = {at: Date.now(), turns: 0, closed: false}; }
       else {
         this.lastUpstreamAt = Date.now();
-        if (!this.replyWait?.responseId || !responseId || responseId === this.replyWait.responseId) this.replyWait = null;
+        if (type === "response.done" || type === "response.canceled") { if (this.replyWait) this.replyWait.closed = true; }
+        else this.replyWait = null;
       }
     }
+    if (!replay && type === "conversation.item.input_audio_transcription.completed" && this.replyWait) this.replyWait.turns += 1;
     // The model's own answer, from its first audio until *its* done (the stall watch, #watchInput()): its id, or true
     // when it came without one. The done of an answer it replaced, arriving late, leaves it open (call fa27bd3b, 12-08:
     // the answer before a tool call finished 0.3 s into the next, which then stopped after 2.3 s; with the watch closed,
@@ -1310,6 +1315,8 @@ export class SeeduplexRealtimeVoiceBridge {
       const echoReply=Date.now()-this.playbackEchoAt<=PLAYBACK_ECHO_REPLY_MS;
       this.playbackEchoAt=null;
       if(echoReply){
+        // V's own voice heard again: its reply is not one the caller waits for (12-08 candidates: left open 13–16 s).
+        this.replyWait = null;
         this.retiredResponses.add(responseId);if(this.retiredResponses.size>256)this.retiredResponses.delete(this.retiredResponses.values().next().value);
         this.request.onEvent?.({direction:'server',type:'native.playback-echo-reply',responseId});return;
       }

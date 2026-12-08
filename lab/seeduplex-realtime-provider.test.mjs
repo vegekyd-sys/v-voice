@@ -1328,6 +1328,39 @@ test("a reply the service opens and never says a word of, on a quiet line, is re
   } finally { clearInterval(frames); bridge.close(); }
 });
 
+test("caller turns that keep coming, each reply opened and cancelled without a word, are reconnected; one empty reply is not (candidate d0a8a370)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sockets = [], stages = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({
+    providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+    onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+    onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+  }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, replyStallMs: 300, stuckQuietMs: 50, speechStallMs: 60_000, stuckTurnMs: 60_000 });
+  const connecting = bridge.connect();
+  await tick();
+  sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+  await connecting;
+  const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+  try {
+    // One reply the service closes without a word (a typed turn's empty answer): left alone.
+    sockets[0].message({ type: "response.created", response_id: "e" });
+    sockets[0].message({ type: "response.done", response_id: "e" });
+    await tick(600);
+    assert.equal(sockets.length, 1, "one empty reply is the service's own choice");
+    sockets[0].message({ type: "response.output_text.delta", response_id: "x", delta: "好" });
+    // Then a caller turn every 100 ms, each reply cancelled by the next, none saying a word.
+    for (let i = 0; i < 20 && sockets.length === 1; i++) {
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: `u${i}`, transcript: "我爸血压高" });
+      sockets[0].message({ type: "response.created", response_id: `r${i}` });
+      await tick(50);
+      sockets[0].message({ type: "response.canceled", response_id: `r${i}` });
+      await tick(50);
+    }
+    assert.equal(sockets.length, 2, "reconnected while the turns kept coming");
+    assert.ok(stages.includes("reply-stall"));
+  } finally { clearInterval(frames); bridge.close(); }
+});
+
 test("a caller turn opened over a reply the service still holds open, and never finished, is reconnected to the same conversation (calls e1f64384, 15376af1)", async () => {
   const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
   const sockets = [], stages = [], speech = [], closed = [], events = [];
