@@ -134,6 +134,8 @@ const runningExecution=result=>{
 const CJK='\\u3400-\\u9fff\\u3000-\\u303f\\uff00-\\uffef';
 const TIGHT=new RegExp(`(?<=[${CJK}])[ \\t]+(?=[${CJK}])`,'gu');
 // Sounds the model marks in its own transcript ("[laugh]", "[lip smack]") are not words.
+// A service marker that stood in for the caller's words ("stream_start"): an identifier, words joined by underscores.
+export const SERVICE_MARKER=/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/iu;
 export const gptLiveText=text=>String(text??'').replace(/\[[a-z][a-z ]{1,24}\]|\[[a-z][a-z ]{0,24}$|\uFFFD/giu,'').replace(TIGHT,'').trim();
 // The wording OpenAI documents for text that must be read as written.
 // The ChatGPT login answers with its own built-in prompt and ignores `session.instructions`
@@ -378,7 +380,9 @@ export class GptLiveBridge {
       if(role==='user'){
         this.userSpeaking=false;this.userDoneAt=this.now();this.userTurn?.done();this.userTurn=null;
         // A cough or a noise, transcribed as a marker and nothing else, is not something the caller said.
-        if(!transcript.replace(/[\s\p{P}\p{S}]/gu,'')){this.request.onInputSpeech?.(false,{recognized:false});return;}
+        // So is a lone machine identifier (call d39ea957, 12-09: "stream_start" as the caller's line while V spoke):
+        // recognised speech never comes out as words joined by underscores.
+        if(!transcript.replace(/[\s\p{P}\p{S}]/gu,'')||SERVICE_MARKER.test(transcript)){this.request.onInputSpeech?.(false,{recognized:false});return;}
         this.userText=transcript;this.remember('user',transcript);this.speculate(transcript);
         clearTimeout(this.netTimer);this.nudged=false;
         this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id});

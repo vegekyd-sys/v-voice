@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';
-import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice} from './gpt-live-provider.mjs';
+import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice,SERVICE_MARKER} from './gpt-live-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
 const signal=()=>({listeners:[],subscribe(fn){this.listeners.push(fn);},emit(v){for(const fn of this.listeners)fn(v);}});
@@ -518,6 +518,17 @@ test('a cough transcribed as a marker is not a turn of the caller\'s',async()=>{
   assert.equal(gptLiveText('[cough'),'');assert.equal(gptLiveText('嗯 [cough]'),'嗯');
   userSays(f,'u1','[cough');
   assert.deepEqual(f.text,[]);assert.deepEqual(f.events.filter(e=>e.speech===false).at(-1),{speech:false,recognized:false});
+  f.bridge.close();
+});
+
+test('a service marker standing in for the caller\'s words is not a turn of the caller\'s (call d39ea957: "stream_start")',async()=>{
+  const f=await fixture();await ready(f);
+  userSays(f,'u1','stream_start');
+  assert.deepEqual(f.text,[]);assert.deepEqual(f.events.filter(e=>e.speech===false).at(-1),{speech:false,recognized:false});
+  // Words, even English ones, are still the caller's.
+  assert.equal(SERVICE_MARKER.test('stream start'),false);assert.equal(SERVICE_MARKER.test('U701'),false);assert.equal(SERVICE_MARKER.test('新天地附近'),false);
+  userSays(f,'u2','新天地附近');
+  assert.equal(f.text.length,1);
   f.bridge.close();
 });
 

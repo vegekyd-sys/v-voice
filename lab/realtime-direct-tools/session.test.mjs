@@ -993,6 +993,34 @@ test('an answer from quick lookups judged not enough is handed on, going on from
  assert.equal(written[0].request,'这几周那个项目出了多少条');
  assert(f.audit.some(e=>e.type==='task.promise-started'&&e.followOn===true));
 });
+test('a redial in the same conversation knows the backend\'s result from the call before; another conversation does not (candidate 0404993a)',async t=>{
+ const judged=[];
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>{judged.push(input);return {handOn:false,probability:0.1,ms:5};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'task',name:'delegate_to_v',arguments:JSON.stringify({question:'哪几款血压计靠谱'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ f.completeBackend('五星的四款：甲、乙、丙、丁。最大的坑是袖带尺寸。');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='delegate_to_v')),'the result came back');
+ await f.service.close(f.reservation.voiceSessionId);
+ const dial=async sessionKey=>{
+  const reservation=await f.service.reserve({model:'seeduplex',sessionKey,surface:'phone'});
+  const client=new EventEmitter();client.readyState=1;client.sent=[];client.send=raw=>client.sent.push(JSON.parse(raw));client.close=()=>{client.readyState=3;client.emit('close');};
+  const before=f.peers.length;
+  f.service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
+  assert(await until(()=>client.sent.some(e=>e.type==='ready')&&f.peers.length>before),'the next call is up');
+  const upstream=f.peers.at(-1);
+  upstream.emit('message',Buffer.from(JSON.stringify({type:'conversation.item.input_audio_transcription.completed',transcript:'刚才血压计那个，查得怎么样了'})),false);
+  return reservation;
+ };
+ const again=await dial('agent:makaron:explicit:personal-fixture');
+ assert(await until(()=>judged.length>0),'judged');
+ assert.equal(judged.at(-1).earlier,true);assert.match(judged.at(-1).known,/袖带尺寸/u,'the judge knows the result from the call before');
+ await f.service.close(again.voiceSessionId);
+ judged.length=0;
+ const elsewhere=await dial('agent:makaron:explicit:someone-else');
+ assert(await until(()=>judged.length>0),'judged');
+ assert.equal(judged.at(-1).earlier,false);assert.equal(judged.at(-1).known,'','another conversation knows nothing of it');
+ await f.service.close(elsewhere.voiceSessionId);
+});
 test('after a result, a follow-up V answered past what the result says is handed on from V\'s words (eval 12-08 15:40)',async t=>{
  const judged=[];
  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>{judged.push(input);return {handOn:input.request.includes('上线'),probability:0.9,ms:5};},taskPromiseTiming:{silentMs:50,settleMs:50},taskReply:async({said})=>said?'（接着写出的一句）':''});t.after(()=>f.service.dispose());

@@ -18,7 +18,7 @@ test('a request met with silence is judged after a pause, and handed on once', a
   const h=harness();
   h.recovery.user('帮我把每一代上市时间都找出来，后台来查');
   await h.at(3000);assert.equal(h.asked.length,0);
-  await h.at(4100);assert.deepEqual(h.asked,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',dialogue:'',looked:[],known:''}]);
+  await h.at(4100);assert.deepEqual(h.asked,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',dialogue:'',looked:[],known:'',earlier:false}]);
   await h.at(4300);assert.deepEqual(h.started,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',silent:true}]);
   await h.at(9000);assert.equal(h.started.length,1);
   assert.deepEqual(h.events.map(e=>e.type),['task.promise-judged']);
@@ -151,6 +151,19 @@ test('a follow-up answered from the result the backend already brought back is j
   const recovery=createTaskTurnRecovery({now:()=>t,state:()=>live,judge:async input=>{asked.push(input);return {handOn:false};},start:()=>{},known:()=>'三周合计三百三十一。'});
   recovery.user('一共多少');recovery.assistant('三周合计三百三十一。');t=2000;recovery.tick();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(asked[0].known,'三周合计三百三十一。');
+});
+
+test('a result from the caller\'s previous call is judged as that: asked about on a redial, it is not work still to hand on (candidate 0404993a)', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async state=>{seen=state;return {answers:{handOn:{type:'noul',noul:0.1}}};}});
+  await judge({request:'刚才血压计那个，查得怎么样了',said:'',known:'五星的四款是 A、B、C、D。',earlier:true});
+  assert.match(seen.facts,/上一通电话里，后台已经交回过一份结果/u);assert.doesNotMatch(seen.facts,/这通电话里后台已经交回过/u);
+  await judge({request:'那个为什么没过',said:'',known:'证书过期了。'});
+  assert.match(seen.facts,/这通电话里后台已经交回过/u);
+  let t=0;const asked=[],live={current:true,pending:0};
+  const recovery=createTaskTurnRecovery({now:()=>t,state:()=>live,judge:async input=>{asked.push(input);return {handOn:false};},start:()=>{},known:()=>'四款。',knownEarlier:()=>true});
+  recovery.user('刚才那个查得怎么样了');t=5000;recovery.tick();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(asked[0].earlier,true);
 });
 
 test('asking how the backend is doing is a lookup: finding nothing running and promising to redo it is judged (call b293cddc)', async () => {
