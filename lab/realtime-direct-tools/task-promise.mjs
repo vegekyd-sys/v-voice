@@ -15,19 +15,35 @@
 // what the host knows for certain (nothing was handed on this turn, nothing runs), and the picture check waits for this
 // one while it decides (`holds`).
 //
+// In the routing evaluation (12/08, SeedRealtime) the model once said "查到了，他昨天按计划完成了两项核心任务" with no tool at all;
+// such a made-up answer about work is judged as not handed on.
+//
+// Call b7846d39 (12/08, same candidate): asked how the night shift went these weeks, the model searched its memory
+// twice, gave the old numbers, said "我去拉两张实时清单核对一遍", and handed nothing on: a turn that used a tool was never
+// judged, so the caller had to say "你去做吧" 23 s later. Tianyi (12/08): V should answer first with what it has, notice
+// when that answer is not enough, and hand the rest on itself, knowing what it already said. So a turn whose tools were
+// only quick lookups (memory, web, calendar: `LOOKUPS`) is judged too, with a second question: was V's own answer
+// enough, or does the caller's request need the backend to find out the real state (`FOLLOW_ON_QUESTION`)? Explaining
+// a thing, a guide, the news or the weather that V answered itself is enough; how work, a project or a person is going
+// now, answered from an old memory or "记录里没有", is not.
+//
 // One attempt per caller turn. Nothing happens while a task already runs (one task per call), while a tool is
-// pending, while the caller is speaking, or when the turn's answer used any tool at all.
+// pending, while the caller is speaking, or when the turn used any tool other than a quick lookup.
+
+/** The tools that only look something up quickly: a turn answered with these alone may still need the backend. */
+export const LOOKUPS=new Set(['memory_search','web_search','web_fetch','read','feishu_calendar','lark_read','current_time']);
 
 export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=()=>'',now=Date.now,settleMs=1500,silentMs=4000}) {
   if(typeof judge!=='function')throw Error('a task judge is required');
-  let turn=0,request='',userAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict;
+  let turn=0,request='',userAt=0,busyAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict,looked=[];
   return {
     user(text=''){
       const value=String(text??'').trim();if(!value)return;
-      turn++;request=value;userAt=now();said=null;invoked=false;attempted=false;verdict=undefined;
+      turn++;request=value;userAt=now();busyAt=0;said=null;invoked=false;attempted=false;verdict=undefined;looked=[];
     },
-    /** Any tool call in this turn: the model acted on it. */
-    started(){invoked=true;},
+    /** A tool call in this turn: the model acted on it, unless it only looked something up (then V's answer is judged). */
+    // (What V said before a lookup, "我查一下", is not its answer: the answer is what it says once the lookup is back.)
+    started(name){if(LOOKUPS.has(name)){if(!looked.includes(name))looked.push(name);busyAt=now();said=null;saidAt=0;verdict=undefined;}else invoked=true;},
     assistant(text=''){
       if(invoked||attempted||!request)return;
       const value=String(text??'').trim();if(!value)return;
@@ -37,21 +53,23 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
       if(!request||invoked||attempted)return;
       const t=now(),s=state();
       if(!s.current||s.ending||s.routed||s.background){request='';return;}
-      if(s.pending||s.userSpeaking)return;
+      // (Silence counts from when the last lookup came back: a model reads a search result for a few seconds before it speaks.)
+      if(s.pending){busyAt=t;return;}
+      if(s.userSpeaking)return;
       // V answered and stopped, or the caller's words were met with silence.
-      if(said?t-saidAt<settleMs||s.playing:t-userAt<silentMs||s.playing)return;
+      if(said?t-saidAt<settleMs||s.playing:t-Math.max(userAt,busyAt)<silentMs||s.playing)return;
       if(verdict===undefined){
         const asked={turn};verdict=null;
-        Promise.resolve().then(()=>judge({request,said:said??'',dialogue:String(dialogue()??'')})).catch(()=>null).then(answer=>{
+        Promise.resolve().then(()=>judge({request,said:said??'',dialogue:String(dialogue()??''),looked:[...looked]})).catch(()=>null).then(answer=>{
           if(asked.turn!==turn)return;
           verdict=answer?.handOn===true;
-          audit({type:'task.promise-judged',handOn:verdict,silent:!said,probability:answer?.probability??null,ms:answer?.ms??null});
+          audit({type:'task.promise-judged',handOn:verdict,silent:!said,...(looked.length?{looked:[...looked]}:{}),probability:answer?.probability??null,ms:answer?.ms??null});
         });
         return;
       }
       if(verdict!==true)return;
       attempted=true;
-      start({request,said:said??'',silent:!said});
+      start({request,said:said??'',silent:!said,...(looked.length?{looked:[...looked]}:{})});
     },
     /** This turn may still be handed on: a check of V's line for a promised picture waits for the verdict. */
     holds(){return Boolean(request)&&!invoked&&!attempted&&verdict!==false;},
@@ -60,20 +78,30 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
 
 const HAND_ON_QUESTION=Object.freeze({
   predicate:'来电者刚才这句话是不是要 V 去做一件要花时间、要查或要办的事（查资料、规划、调研、比较、整理、找东西、写或发东西），而 V 到现在还没有开始做？',
-  instructions:'V 是通话里的语音助手，要花时间的事由它交给后台去做。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 之后说的话，为空表示 V 一句话都没说。dialogue 是最近几轮对话，最后是这句话和 V 的回答；来电者的话要连着前面看：“做吧”“开始做”“有做吗”“再重新做一下”“按冬天来”接在一件要做的事后面，就是要做那件事。facts 是系统确知的事实：这一轮 V 没有把任何事交出去，后台现在也没有在做的事，所以 V 说“已经在做了”“正在查”“我重新做”都不是真的开始了。来电者要查、要规划、要找、要整理、要重做或改一件具体的事，或说了“交给后台”“后台来查”，而 V 没说话、只答应了、说在做却没有真的开始，都是是。来电者只是打招呼、问 V 听不听得见、闲聊、提问而 V 已经直接答完、说谢谢或再见、要做图片或视频，都是否。V 说了做不了、在问清楚条件，也是否。',
+  instructions:'V 是通话里的语音助手，要花时间的事由它交给后台去做。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 之后说的话，为空表示 V 一句话都没说。dialogue 是最近几轮对话，最后是这句话和 V 的回答；来电者的话要连着前面看：“做吧”“开始做”“有做吗”“再重新做一下”“按冬天来”接在一件要做的事后面，就是要做那件事。facts 是系统确知的事实：这一轮 V 没有把任何事交出去，后台现在也没有在做的事，所以 V 说“已经在做了”“正在查”“我重新做”都不是真的开始了。来电者要查、要规划、要找、要整理、要重做或改一件具体的事，或说了“交给后台”“后台来查”，而 V 没说话、只答应了、说在做却没有真的开始，都是是。来电者问工作、项目、代码、某个人做得怎么样这类只有查了才知道的事，V 这一轮没调用任何工具，却说查到了、给出了具体情况或数字，那是凭空说的，也是是。来电者只是打招呼、问 V 听不听得见、闲聊、问常识或知识而 V 已经直接答完、说谢谢或再见、要做图片或视频，都是否。V 说了做不了、在问清楚条件，也是否。',
 });
 
 const FACTS='这一轮 V 没有调用任何工具，没有把任何事交出去；后台现在没有在做的事。';
 
+// A turn V answered itself after quick lookups: was that answer enough?
+const FOLLOW_ON_QUESTION=Object.freeze({
+  predicate:'来电者要的东西，V 这一轮凭自己快速查到的回答够不够？不够、需要接着交后台去查实或去办，答是。',
+  instructions:'V 是通话里的语音助手，手上只有几样快速查询：记忆（以前记下的摘要，常常是旧的、不全的）、联网搜索、日历。后台是同一个 V 在电脑前做事：能翻群消息、表格、文档、代码和任务记录，能多处核对，能发消息、写和改东西，要一两分钟以上。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 查完后说的话，looked 是 V 这一轮用过的快速查询，dialogue 是最近几轮，最后是这句话和 V 的回答。答是：来电者问的是工作、项目、代码、产品、某个人或团队做得怎么样、进展、数量、状态这类此刻的真实情况，或要准确核对的数字，而 V 只凭记忆或一两条搜索给了旧的、笼统的、没核实的答案；V 自己说了记录里没有、查不到、不确定、要再核对、我去拉一下、我去查实，却没有真的交出去；来电者要发、写、改、安排一件事，V 只说了没做。答否：常识、百科、知识讲解、怎么玩、攻略、怎么做、新闻、天气、比分、时间、日程这类，V 已经直接答清楚了；来电者只是闲聊、问候、道谢；V 在问一个只有来电者自己能回答的问题。拿不准时，看来电者听完 V 的回答会不会还得再追问一句才能拿到他要的：会就答是。',
+});
+
+const followOnFacts=looked=>`这一轮 V 只用了快速查询（${looked.join('、')}），然后自己回答了；没有把任何事交给后台，后台现在也没有在做的事。`;
+
 /** `evaluate(state, {handOn: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */
 export function createTaskPromiseJudge({evaluate,threshold=0.6,timeoutMs=2500,now=()=>performance.now()}={}) {
   if(typeof evaluate!=='function')throw Error('a decision evaluator is required');
-  return async function judge({request='',said='',dialogue=''}={}) {
-    const started=now(),controller=new AbortController();
+  return async function judge({request='',said='',dialogue='',looked=[]}={}) {
+    const started=now(),controller=new AbortController(),followOn=looked.length>0;
     let timer;
     try {
       const raw=await Promise.race([
-        evaluate({purpose:'判断来电者要 V 做的一件事是不是还没有交出去。只做判断，不生成回复，不执行任何操作。',request:String(request??'').slice(0,400),said:String(said??'').slice(0,300),dialogue:String(dialogue??'').slice(-900),facts:FACTS},{handOn:{type:'noul',...HAND_ON_QUESTION}},controller.signal),
+        evaluate({purpose:followOn?'判断 V 自己快速查完后的回答够不够，要不要接着交后台。只做判断，不生成回复，不执行任何操作。':'判断来电者要 V 做的一件事是不是还没有交出去。只做判断，不生成回复，不执行任何操作。',
+          request:String(request??'').slice(0,400),said:String(said??'').slice(0,followOn?900:300),dialogue:String(dialogue??'').slice(-900),...(followOn?{looked:looked.join('、')}:{}),facts:followOn?followOnFacts(looked):FACTS},
+          {handOn:{type:'noul',...(followOn?FOLLOW_ON_QUESTION:HAND_ON_QUESTION)}},controller.signal),
         new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);}),
       ]);
       const answer=raw?.answers?.handOn,value=answer?.type==='noul'?answer.noul:null;
@@ -85,5 +113,11 @@ export function createTaskPromiseJudge({evaluate,threshold=0.6,timeoutMs=2500,no
 
 /** What a model that takes typed turns is told: not the caller speaking, and no new authority. */
 export const HAND_ON_NUDGE='系统执行检查（不是新的用户请求，也不增加授权）：来电者刚才要你做的事，你还没有交出去。按来电者原话现在调用 delegate_to_v 交后台去做；只是缺必要条件就直接问清楚。不要只口头答应。';
+/** The same, after V answered from its own quick lookups and the judge found that answer not enough. */
+export const FOLLOW_ON_NUDGE='系统执行检查（不是新的用户请求，也不增加授权）：你刚才只凭自己快速查到的回答了来电者，来电者要的是真实、完整的情况，这样还不够。现在调用 delegate_to_v 接着去查实：question 写来电者要的，context 写你刚才已经说了什么、哪里不够或没核实。对来电者只说一句你再去仔细查一下，不重复刚才的话。';
+/** What V says in its own voice when the host hands a not-enough answer on (models that take no typed turn). */
+export const FOLLOW_ON_ACK='我再去仔细查一下。';
+/** The task's context when the host hands on what V answered itself and the judge found not enough. */
+export const followOnContext=said=>`电话里的 V 先凭自己手上的快速查询（记忆、联网等）回答了来电者，那一版可能是旧的、笼统的或没核实的，来电者要的是真实情况。请去查实、补全，结果接着那一版说：哪些对得上，哪些要更正，新查到了什么。问题里是来电者最近几句原话，最后一句是刚说的。V 刚才说的是：「${String(said??'').slice(0,800)}」`;
 /** The task's context when the host hands it on for the voice model. */
 export const HOST_HANDOFF_CONTEXT='电话里的语音模型没有接住来电者的话，由主机按来电者原话交给你：问题里是来电者最近几句原话，最后一句是刚说的，像“开始做”“再重新做一下”这种话指的是前面谈的那件事。要做什么以来电者原话和下面的通话摘录为准。';

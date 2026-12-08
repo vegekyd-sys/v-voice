@@ -956,13 +956,25 @@ test('a status question while a finished result waits is answered "done", and a 
  assert(await until(()=>spoken().some(x=>x.includes('Arabica')),12000),'told once the open turn has had no words for a while');
  assert(f.audit.some(e=>e.type==='backend.result-over-room'));
 });
-test('a turn the model answered with a tool is never judged',async t=>{
+test('a turn the model answered with a tool other than a quick lookup is never judged',async t=>{
  const judged=[];
- const f=await fixture(async()=>({ok:true,output:{answer:'晴'}}),'seeduplex',{taskPromise:async input=>{judged.push(input);return {handOn:true};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
- f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'查一下明天天气'});
- f.event({type:'response.function_call_arguments.done',items:[{call_id:'w',name:'web_search',arguments:JSON.stringify({query:'明天天气'})}]});
+ const f=await fixture(async()=>({ok:true,output:{answer:'好了'}}),'seeduplex',{taskPromise:async input=>{judged.push(input);return {handOn:true};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把客厅灯打开'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'w',name:'openclaw_tool',arguments:JSON.stringify({tool:'light',arguments:'{}'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='w')));await delay(300);
  assert.deepEqual(judged,[]);assert.equal(f.audit.some(e=>e.type==='backend.started'),false);
+});
+test('an answer from quick lookups judged not enough is handed on, going on from what V said (call b7846d39)',async t=>{
+ const judged=[];
+ const f=await fixture(async()=>({ok:true,output:{results:[{snippet:'旧记录'}]}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>{judged.push(input);return {handOn:true,probability:0.9,ms:5};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ const spoken=()=>f.upstream.sent.filter(x=>x.type==='speech_text_buffer.commit').map(x=>x.text);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'这几周那个项目出了多少条'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'m',name:'memory_search',arguments:JSON.stringify({query:'项目 出片'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')),'handed on after the lookup');
+ assert.deepEqual(judged[0].looked,['memory_search']);
+ assert.match(JSON.stringify(f.invocations),/哪些要更正/,'the backend goes on from V\'s own answer');
+ assert(await until(()=>spoken().includes('我再去仔细查一下。')),'said in V\'s voice, not "好，我去看看"');
+ assert(f.audit.some(e=>e.type==='task.promise-started'&&e.followOn===true));
 });
 test('narration never cuts in between an admitted question and V answering it (joint candidate 2026-10-20)',async t=>{
  const hosted=[];let awaiting=false;

@@ -28,10 +28,21 @@ const {createVoiceMediaCli} = await from('lab/realtime-direct-tools/media-cli.mj
 const {createBoardDirector, boardCompletionFromEnv} = await from('lab/gpt-live-h5/board-director.mjs');
 const shelfModule = await from('lab/gpt-live-h5/board-assets.mjs');
 const {TOOLS} = await from('lab/realtime-direct-tools/tools.mjs');
+// ROUTING_MODEL: the voice model (seeduplex, or seedrealtime on SeedDuplex's adapter as in production).
+const voiceModel = process.env.ROUTING_MODEL || 'seeduplex';
+// ROUTING_JUDGE=1: the real Decisions judge of the code under test watches each turn (task-promise.mjs), so a request
+// the voice model only answered or only promised can still be handed on by the host, as on a real call.
+const judgeKey = process.env.ROUTING_JUDGE === '1' ? (process.env.VOICE_GPT_LIVE_DECISIONS_API_KEY || process.env.OPENAI_API_KEY) : null;
+const taskPromise = judgeKey ? await (async () => {
+  const {createOpenAIDecisionEvaluator} = await from('lab/realtime-direct-tools/floor-judge.mjs');
+  const {createTaskPromiseJudge} = await from('lab/realtime-direct-tools/task-promise.mjs');
+  return createTaskPromiseJudge({evaluate: createOpenAIDecisionEvaluator({apiKey: judgeKey, model: process.env.VOICE_FLOOR_JUDGE_MODEL || process.env.VOICE_GPT_LIVE_DECISIONS_MODEL || 'gpt-6-luna'})});
+})() : null;
+if (process.env.ROUTING_JUDGE === '1' && !taskPromise) throw Error('ROUTING_JUDGE=1 but no Decisions credential in this environment');
 // (Code from before the check existed has no such module.)
 const materialModule = await from('lab/realtime-direct-tools/material-check.mjs').catch(() => null);
 const {WebSocket} = createRequire(join(root, 'package.json'))('ws');
-const key = process.env.VOLCENGINE_REALTIME_API_KEY ?? process.env.DOUBAO_SPEECH_API_KEY;
+const key = (voiceModel === 'seedrealtime' ? process.env.VOICE_SEED_REALTIME_API_KEY : null) ?? process.env.VOLCENGINE_REALTIME_API_KEY ?? process.env.DOUBAO_SPEECH_API_KEY;
 if (!key) throw Error('The voice model credential is not in this environment');
 const cases = JSON.parse(await readFile(casesFile, 'utf8')).filter(item => !process.env.ROUTING_ONLY || new RegExp(process.env.ROUTING_ONLY, 'u').test(item.id));
 await mkdir(out, {recursive: true});
@@ -49,7 +60,7 @@ const FOUND = {
 const AGENDA = {events: [{summary: '（替身日程）产品周会', start: '14:00', end: '15:00'}, {summary: '（替身日程）接孩子', start: '17:30', end: '18:00'}]};
 
 async function run(item, round) {
-  const record = {id: item.id, round, calls: [], effects: [], said: '', errors: []};
+  const record = {id: item.id, round, calls: [], effects: [], said: '', errors: [], judged: []};
   const seen = {model: {}, sent: {}, client: {}}, count = (bag, name) => { bag[name] = (bag[name] ?? 0) + 1; };
   const began = Date.now(), stamp = () => Date.now() - began;
   let turnAt = 0, instructionChars = 0, toolCount = 0, lastDone = 0, lastActivity = 0, busyAt = 0;
@@ -71,7 +82,8 @@ async function run(item, round) {
       if (fail(args.name)) return {ok: false, error: {code: 'tool_error', message: fail(args.name)}};
       // (A search answers what was asked: results beside the point read as "nothing found" and send the request on.)
       const query = String(args.args?.query ?? '').slice(0, 60);
-      const details = args.name === 'web_search' && query ? {results: [{title: `${query}（替身结果一）`, url: 'https://example.com/a', snippet: `关于「${query}」：这是评测用的替身搜索结果，查到三条要点——第一条是最新进展，第二条是关键数字 31 和 112 比 105，第三条是按位置排列的完整名单。`}, {title: `${query}（替身结果二）`, url: 'https://example.com/b', snippet: `「${query}」的补充说明：以上内容来自今天的公开报道。`}]} : FOUND[args.name] ?? {ok: true};
+      // (A case may say what a lookup finds: an old, thin memory, say.)
+      const details = item.setup?.found?.[args.name] ?? (args.name === 'web_search' && query ? {results: [{title: `${query}（替身结果一）`, url: 'https://example.com/a', snippet: `关于「${query}」：这是评测用的替身搜索结果，查到三条要点——第一条是最新进展，第二条是关键数字 31 和 112 比 105，第三条是按位置排列的完整名单。`}, {title: `${query}（替身结果二）`, url: 'https://example.com/b', snippet: `「${query}」的补充说明：以上内容来自今天的公开报道。`}]} : FOUND[args.name] ?? {ok: true});
       return {ok: true, output: {content: [{type: 'text', text: JSON.stringify(details)}], details}};
     }
     throw Error('Routing evaluation: no such Gateway method ' + method);
@@ -112,10 +124,10 @@ async function run(item, round) {
   let service, timer;
   const client = new Client();
   try {
-    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seeduplex: key}, mediaCli, assets, lesson, calendar, larkRead,
+    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seeduplex: key, seedrealtime: key}, ...(taskPromise ? {taskPromise} : {}), mediaCli, assets, lesson, calendar, larkRead,
       ...(materialModule && boardModel ? {materialCheck: materialModule.createMaterialCheck({complete: boardModel})} : {}), loadContext: async () => '', searchAcknowledgment: 'off',
-      audit: event => { board.observe?.(event); assets.observe?.(event); if (event.type === 'tool.delivered' && event.status && event.status !== 'ok') record.errors.push(`${event.name}: ${event.status}`); }});
-    const reservation = await service.reserve({model: 'seeduplex', sessionKey: 'agent:makaron:feishu:group:routing_eval', inputSampleRate: 16000, ...(item.setup?.entry === 'bound' ? {sessionBound: true} : {})});
+      audit: event => { if (/^task\.promise-/u.test(event.type)) record.judged.push({at: stamp(), type: event.type.slice(13), ...(event.handOn !== undefined ? {handOn: event.handOn, probability: event.probability} : {}), ...(event.looked ? {looked: event.looked} : {}), ...(event.followOn ? {followOn: true} : {})}); board.observe?.(event); assets.observe?.(event); if (event.type === 'tool.delivered' && event.status && event.status !== 'ok') record.errors.push(`${event.name}: ${event.status}`); }});
+    const reservation = await service.reserve({model: voiceModel, sessionKey: 'agent:makaron:feishu:group:routing_eval', inputSampleRate: 16000, ...(item.setup?.entry === 'bound' ? {sessionBound: true} : {})});
     const id = reservation.voiceSessionId;
     service.upgrade({}, client, Buffer.alloc(0), id, reservation.relayTicket);
     for (const deadline = Date.now() + 15000; !client.ready && Date.now() < deadline && client.readyState === 1;) await delay(20);
@@ -165,7 +177,7 @@ for (let round = 1; round <= Number(repeats); round++) for (const item of cases)
   for (let tries = 0; tries < 3 && record.errors.some(error => /未完成|did not become ready/u.test(error)); tries++) { await delay(25000); record = await paced(() => run(item, round)); }
   const judged = verdict(item, record);
   results.push({...record, route: routeOf(record), ...judged});
-  console.log(JSON.stringify({id: item.id, round, ok: judged.ok, why: judged.why, calls: record.calls.filter(call => call.turn).map(call => call.name), said: record.said.replace(/\s+/gu, '').slice(0, 60), chars: record.instructionChars, ms: record.ms, ...(record.errors.length ? {errors: record.errors.slice(0, 2)} : {})}));
+  console.log(JSON.stringify({id: item.id, round, ok: judged.ok, why: judged.why, calls: record.calls.filter(call => call.turn).map(call => call.name), said: record.said.replace(/\s+/gu, '').slice(0, Number(process.env.ROUTING_SAID_CHARS || 60)), ...(record.judged.length ? {judged: record.judged.map(row => row.type + (row.probability != null ? ':' + row.probability : ''))} : {}), chars: record.instructionChars, ms: record.ms, ...(record.errors.length ? {errors: record.errors.slice(0, 2)} : {})}));
   await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 1));
 });
 await Promise.all(Array.from({length: Number(process.env.ROUTING_LANES ?? 2)}, async () => { while (queue.length) await queue.shift()(); }));

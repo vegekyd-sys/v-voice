@@ -774,13 +774,14 @@ export class SeeduplexRealtimeVoiceBridge {
 
   setMediaTimestamp(_timestamp) {}
 
-  beginBackgroundTool(callId, question, {facts, host = false} = {}) {
+  beginBackgroundTool(callId, question, {facts, host = false, ack = BACKGROUND_ACK} = {}) {
     // Finish the native function immediately; the host owns the async job.
     // Keeping a native continuation open suppresses later conversational turns.
     this.backgroundTools.set(callId, question);
     // `host`: the host handed the caller's task on for the model, which made no call (task-promise.mjs). A result for a
     // call it never made is not spoken (raw API 12/07), so the short reply is said in V's voice by the host.
-    if (host) return void this.speakProgress(BACKGROUND_ACK, { caption: true, source: "task-progress" });
+    // (`ack`: after V's own answer was judged not enough, "好，我去看看" would sound like nothing was said yet.)
+    if (host) return void this.speakProgress(ack, { caption: true, source: "task-progress" });
     // `facts`: what happens to the task after the call (call-handoff.mjs), only for models with that trait.
     this.submitToolResult(callId, {accepted:true,status:"working",message:BACKGROUND_ACK,instruction:"只用一句极短的话自然回应（比如“好，我去看看”），不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。",...(facts?{afterCall:facts}:{})}, {backgroundAck:true});
   }
