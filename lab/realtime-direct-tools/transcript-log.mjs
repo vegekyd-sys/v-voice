@@ -94,13 +94,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
       if(event.stage==='upstream-closed')for(const [key,value] of Object.entries(event).filter(([key])=>/^[a-z][a-z0-9_.]{0,39}$/iu.test(key)&&!['type','stage','voiceSessionId','sessionAgeMs','attempt'].includes(key)).slice(0,6))
         if(['string','number','boolean'].includes(typeof value))safe['closed.'+key]=String(value).replace(/[\u0000-\u001f\u007f]/gu,' ').slice(0,120);
-      if(['configuration','input-timeout','upstream-transient','upstream-rejected','network','setup-timeout'].includes(event.category))safe.category=event.category;
+      if(['configuration','input-timeout','upstream-transient','upstream-rejected','network','setup-timeout','upstream-stall','turn-stuck'].includes(event.category))safe.category=event.category;
       if(typeof event.upstreamCode==='string'&&/^\d{3,8}$/.test(event.upstreamCode))safe.upstreamCode=event.upstreamCode;
       // An upstream event type the adapter does not handle, or the tool whose arguments did not parse (names only).
       if(typeof event.eventType==='string'&&/^[a-z_.]{1,60}$/u.test(event.eventType))safe.eventType=event.eventType;
@@ -117,7 +117,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         for(const key of ['added','images'])if(Array.isArray(event[key]))safe[key]=event[key].filter(kind=>['camera','v','other'].includes(kind)).slice(0,4);
         if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;
       }
-      for(const key of ['sessionAgeMs','attempt','stalledMs','arrivedMs','droppedMs','elapsedMs','rtpIn','rtpOut','pcmOut','peak','sources','lost','skippedMs','backlogMs','gapMs','filledMs','earlyMs','lateMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      for(const key of ['sessionAgeMs','attempt','openMs','stalledMs','arrivedMs','droppedMs','elapsedMs','rtpIn','rtpOut','pcmOut','peak','sources','lost','skippedMs','backlogMs','gapMs','filledMs','earlyMs','lateMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
     // Which tool a GPT Live delegation became and how it was decided; never the words.
@@ -132,7 +132,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // Causal metadata only: never persist tool arguments, results, PCM or raw
     // provider frames. A received utterance without a reply must be diagnosable.
     if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-over-room','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){
-      if(event.type==='provider.event'&&!['conversation.item.input_audio_transcription.started','response.created','response.output_audio.started','response.canceled','input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','client.response.cancel','client.response.cancel.rejected','native.listening-aside','conversation.item.input_audio_transcription.completed'].includes(event.providerEventType))return false;
+      if(event.type==='provider.event'&&!['conversation.item.input_audio_transcription.started','response.created','response.output_audio.started','response.canceled','conversation.item.input_audio_transcription.failed','input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','client.response.cancel','client.response.cancel.rejected','native.listening-aside','conversation.item.input_audio_transcription.completed'].includes(event.providerEventType))return false;
       if(event.type==='tool.call'&&(typeof event.name!=='string'||typeof event.callId!=='string'))return false;
       const safe={};
       for(const key of ['callId','runId','taskId','responseId','retiredResponseId','reason','providerEventType','name','mode','status','childRunId'])if(typeof event[key]==='string')safe[key]=event[key].slice(0,160);

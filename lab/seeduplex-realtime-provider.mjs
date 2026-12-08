@@ -52,6 +52,15 @@ const SENTENCE_END = /[。！？!?；;\n]/u;
 // (Call 15376af1, 12-08: 0.8 s of an answer, then 72 s of nothing until the caller hung up; production had four such
 // calls end that way in 12-01..12-08. A healthy answer sends audio every few hundred ms until its done.)
 const SPEECH_STALL_MS = 15_000;
+// A caller turn the service opened over a reply of V's it still held open (its own answer, or speech read out for us),
+// and that has not finished this long after: the service has stopped making both, and goes on hearing nothing (12-07..08
+// Candidate: such turns finished 4 times in 42, production 4 in 8, never one still open at 15 s; calls e1f64384 and
+// 15376af1 of 12-08: 54 s and 72 s of the caller unanswered, in a room with family and a TV). Raw API probes
+// (scripts/candidate/seed-halt-probe.mjs) never reach this state: the service cancels the reply at once and the turn
+// finishes when the talk stops, so it is not something the caller's room does to the service by itself. The call is
+// reconnected to the same conversation, as for a stalled answer. A turn opened while V was quiet is never cut short:
+// people talking on for a minute are waited for (f07c7da7: 44 s, answered when they stopped).
+const STUCK_TURN_MS = 12_000;
 // A fifth of a second of audio waiting to be sent is a backlog.
 const INPUT_BACKLOG_BYTES = 16_000 * 2 / 5;
 const MAX_TOOL_CALLS = 100;
@@ -418,6 +427,8 @@ export class SeeduplexRealtimeVoiceBridge {
     this.still = null;
     this.voicedFrames = 0;
     this.ownAnswerDrop = null;
+    this.turnOpen = null;
+    this.upstreamReplyOpen = false;
     this.reopenWaiters = [];
     this.callLog = [];
     if (this.profile?.vision) {
@@ -693,6 +704,14 @@ export class SeeduplexRealtimeVoiceBridge {
   #watchInput() {
     this.#videoTick();
     const now = Date.now();
+    const turn = this.turnOpen;
+    if (this.ready && !this.reconnecting && turn?.overReply && now - turn.at > (this.options.stuckTurnMs ?? STUCK_TURN_MS) &&
+      !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && now - this.lastInputAt < 2_000) {
+      // Never the reconnect that ends the call: a stuck turn with no attempt left is left as it is.
+      if (this.reconnectAttempts.filter(at => now - at < 60_000).length >= (this.options.maxReconnectAttempts ?? 3)) return void (turn.overReply = false);
+      this.#diagnostic({stage: "turn-stuck", openMs: now - turn.at});
+      return this.#recover({category: "turn-stuck", recoverable: true});
+    }
     if (this.ready && !this.reconnecting && this.modelSpeechOpen && !this.phonePlaying && !this.cancelledOutputPending && !this.pendingToolCalls.size && !this.toolBatches.length &&
       now - (this.lastUpstreamAt ?? now) > (this.options.speechStallMs ?? SPEECH_STALL_MS) && now - this.lastInputAt < 2_000) {
       this.modelSpeechOpen = false;
@@ -763,6 +782,14 @@ export class SeeduplexRealtimeVoiceBridge {
     this.request.onClearAudio?.("reconnecting");
     this.responseActive = false;
     this.modelSpeechOpen = false;
+    // What the old connection held open is gone with it: the caller's turn (nothing of it will be recognised now) and
+    // V's reply (what waits for it to close, afterReply in session.mjs, need not wait any longer).
+    if (this.turnOpen) {
+      this.turnOpen = null;
+      if (this.request.nativeDuplex) this.request.onInputSpeech?.(false, {recognized: false});
+      this.request.onEvent?.({direction: "server", type: "input_audio_buffer.speech_stopped"});
+    }
+    if (this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     this.pendingGreeting = null;
     this.pendingSpeechCaption = null;
     this.nativeAsideCandidates.clear();
@@ -1160,7 +1187,14 @@ export class SeeduplexRealtimeVoiceBridge {
     if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default";
     if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type)) this.modelSpeechOpen = false;
     // Whether the service still holds a reply open, whoever's it is (before any reply is filtered out below).
-    if (!replay && type === "response.created") this.upstreamReplyOpen = true;
+    if (!replay && type === "response.created") {
+      this.upstreamReplyOpen = true;
+      // A reply begun in the first second of a caller turn was open as that turn began, all the same (15376af1).
+      if (this.turnOpen && Date.now() - this.turnOpen.at < 1_000) this.turnOpen.overReply = true;
+    }
+    // The caller's turn as the service has it: when it opened, and whether a reply of V's was still open then.
+    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen = {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen)};
+    if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) this.turnOpen = null;
     if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.
     if (this.typedFlush && !replay) {

@@ -90,6 +90,18 @@ test('provider diagnostics persist only fixed classifications and numeric codes,
   assert.equal(rows[1].upstreamCode,'55000000');assert.equal(rows[1].sessionAgeMs,72000);assert.equal(rows[2].category,undefined);assert.equal(rows[2].attempt,undefined);
 });
 
+test('a stuck caller turn and the reconnects it and a stalled answer lead to are kept, with how long the turn was open',async t=>{
+  const f=await fixture(t);f.created();
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'turn-stuck',openMs:12250,sessionAgeMs:50000,text:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'upstream-error',category:'turn-stuck',recoverable:true}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'upstream-error',category:'upstream-stall'}));
+  assert(f.log.audit({type:'provider.event',voiceSessionId:'v1',providerEventType:'conversation.item.input_audio_transcription.failed',text:'SECRET'}));
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.equal(rows[1].stage,'turn-stuck');assert.equal(rows[1].openMs,12250);
+  assert.deepEqual(rows.slice(2,4).map(row=>row.category),['turn-stuck','upstream-stall']);
+  assert.equal(rows[4].providerEventType,'conversation.item.input_audio_transcription.failed');
+});
+
 test('connection profiling persists only known stages for the reserved call owner',async t=>{
   const f=await fixture(t);f.created();
   assert.equal(f.log.audit({type:'call.connection-stage',voiceSessionId:'foreign',stage:'provider-ready'}),false);
