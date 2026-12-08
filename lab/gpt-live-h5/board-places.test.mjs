@@ -76,7 +76,7 @@ test('the buttons open the map app that knows the place, on foot when it is near
   assert.equal(routeLink(tokyo), 'https://www.google.com/maps/dir/?api=1&destination=35.6575,139.708&travelmode=walking');
   assert(!inChina({lat: 25.03, lng: 121.56}), 'Taipei');
   assert.equal(callLink({phone: '+86 21 5555 0101'}), 'tel:+862155550101');
-  assert.equal(callLink({phone: '+86 21 5555 0101'}, {app: true}), '', 'the App does not open tel: links yet');
+  assert.equal(callLink({phone: '021-55550101;13800000000'}), 'tel:02155550101', 'the first of several numbers');
   assert.equal(callLink({}), '');
 });
 

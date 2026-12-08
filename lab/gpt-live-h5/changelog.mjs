@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-place-actions.20261208.1',date:'2026-12-08',
+    title:'地点卡片可以直接打电话',
+    items:[
+      '地点卡片底部加了一条虚线底栏：有电话的店右边是粉色电话按钮，点一下手机直接弹出拨号；左边是小字「导航」。没有电话的店只显示导航。卡片高度跟着内容走，底下不再空一大块。',
+      'App 需要更新到 build 61 才能拨号；新版 App 也能打开网页里的其他应用链接，不再只限网页和邮件。',
+    ],
+  },
+  {
     version:'voice-places.20261208.2',date:'2026-12-08',
     title:'App 里的地点推荐显示真正的高德地图',
     items:[

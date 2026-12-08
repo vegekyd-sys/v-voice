@@ -133,6 +133,13 @@ struct H5WebSurface: UIViewRepresentable {
         scheme.select(delivery?.preferred() ?? (try? H5Release.bundled()))
         reload(); return web
     }
+    /// A link the page opens outside the App: any app or system link iOS can open (tel:, sms:, maps, other apps'
+    /// links, the web). Not a list of allowed kinds (Tianyi 12-08: the App must not narrow what the page can open);
+    /// only what is never a link to leave for: script, local and in-page addresses, the App's own pages, credentials.
+    nonisolated static func outside(_ url: URL?) -> Bool {
+        guard let url, let scheme = url.scheme?.lowercased(), url.user == nil, url.password == nil else { return false }
+        return !["javascript", "file", "data", "blob", "about", "vvoice-h5"].contains(scheme)
+    }
     static func trusted(_ url: URL?, mainFrame: Bool) -> Bool { mainFrame && url?.user == nil && url?.password == nil && url?.port == nil && url?.scheme == "vvoice-h5" && url?.host == "app" && ["/index.html","/","/compare","/comparison.html"].contains(url?.path ?? "") }
     func update(_ value: [String: Any], foreground: Bool) {
         latest = value; self.foreground = foreground
@@ -365,7 +372,7 @@ struct H5WebSurface: UIViewRepresentable {
         let url = navigationAction.request.url
         if Self.trusted(url, mainFrame: true) { decisionHandler(.allow); return }
         decisionHandler(.cancel)
-        if navigationAction.navigationType == .linkActivated, let url, ["https","http","mailto"].contains(url.scheme ?? ""), url.user == nil, url.password == nil { UIApplication.shared.open(url) }
+        if navigationAction.navigationType == .linkActivated, Self.outside(url), let url { UIApplication.shared.open(url) }
     }
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
 }

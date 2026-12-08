@@ -2482,7 +2482,6 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-pin { cursor: pointer; }
 /* The way to the place that is on: how long and how far, and Amap's App to go there. */
 .board-place-way-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 4px 2px 0; font-size: 14px; font-weight: 700; color: var(--ink); }
-.board-place-way-row a { flex: none; display: inline-flex; align-items: center; min-height: 28px; padding: 0 14px; border-radius: 999px; background: var(--lav-strong); color: #fff; font-size: 13px; text-decoration: none; }
 .board-place-way { stroke: var(--pen); stroke-width: .5; stroke-dasharray: 1.4 1.1; stroke-linecap: round; }
 .board-place-me circle { fill: #4a7bd8; stroke: #fff; stroke-width: .9; }
 .board-place-me text, .board-place-scale text { font-size: 3.6px; font-weight: 700; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #e6eef9; stroke-width: .8px; }
@@ -2518,10 +2517,27 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-facts, .board-place-hours { font-size: 12.5px; line-height: 1.35; color: var(--ink-soft); }
 .board-place-hours[data-open="false"] { color: #a2475f; }
 .board-place-why { font-family: var(--hand); font-size: 14px; line-height: 1.35; color: var(--ink); }
-.board-place-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.board-place-acts a { display: inline-flex; align-items: center; min-height: 28px; padding: 0 12px; border-radius: 999px; border: 1.5px solid var(--lav-strong); color: var(--lav-strong); font-size: 13px; font-weight: 700; text-decoration: none; }
-.board-place-acts a:first-child { background: var(--lav-strong); color: #fff; }
-[data-ink="false"] .board-place-acts a { opacity: .45; }
+/* The card's foot (design D, Tianyi 12-08): a dashed line across the card, the way there a quiet link on the left,
+   the call a blush pill with its icon on the right. Each card is as tall as its own words: stretched to the tallest
+   card, a short one had a band of white above its foot (Tianyi 12-08). */
+.board-place-cards { align-items: flex-start; }
+.board-place, .board-place[data-pic="false"] { grid-template-rows: auto 1fr auto; row-gap: 0; padding-bottom: 6px; }
+.board-place .board-thumb, .board-place-text, .board-place[data-pic="false"] .board-place-n { grid-row: 1 / 3; }
+.board-place .board-thumb { align-self: start; }
+.board-place-acts { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 30px; margin-top: 7px; padding-top: 4px; border-top: 1px dashed var(--line); }
+.board-place-call { flex: none; width: 48px; height: 28px; display: grid; place-items: center; border-radius: 999px; background: var(--blush); color: var(--pen);
+  -webkit-tap-highlight-color: transparent; transition: transform .15s; }
+.board-place-call svg { width: 15px; height: 15px; }
+.board-place-call svg path, .board-place-go svg path, .board-place-way-go svg path { fill: currentColor; stroke: none; }
+.board-place-call:active { transform: scale(.94); }
+/* The way there: a quiet link under the words. */
+.board-place-go { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; font-size: 12.5px; font-weight: 600; color: var(--muted); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.board-place-go svg { width: 11px; height: 11px; }
+.board-place-go:active { color: var(--lav-strong); }
+.board-place-way-go { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 12px; border-radius: 999px; background: var(--lav); color: var(--lav-strong); font-size: 13px; font-weight: 600; text-decoration: none; }
+.board-place-way-go svg { width: 12px; height: 12px; }
+[data-ink="false"] .board-place-call, [data-ink="false"] .board-place-go { opacity: .45; }
 .board-place-source { grid-column: 3; justify-self: end; font-size: 11px; color: var(--faint); white-space: nowrap; }
 /* A short phone: the map gives way, so the card being spoken fits under it above the call's own captions. */
 @media (max-height: 760px) { .board-place-map { max-height: 22vh; } .board-place-amap { max-height: 30vh; min-height: 170px; } }

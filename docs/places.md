@@ -125,11 +125,15 @@ the Shanghai machine (12-08, three lookups from V).
 ## Buttons
 
 `place-links.mjs`: 导航 opens Amap in mainland China (in the lookup's datum: GCJ-02 from Amap, WGS84 from Brave), Apple Maps on an iPhone elsewhere, Google Maps
-otherwise; walking when within 1.5 km, else public transport. 电话 is a `tel:` link on the web only — the App's web view
-opens only http(s) links until a native release adds `tel:`.
+otherwise; walking when within 1.5 km, else public transport. 电话 is a `tel:` link to the place's (first) number,
+shown only when there is one. The call leads (Tianyi 12-08: the card's action is the call, not the way; design D of
+five): the card ends in a foot under a dashed line, the call a blush pill with only its icon on the right, 导航 a small
+grey link on the left. Each card is as tall as its own words (stretched to the tallest, short cards had a band of
+white). The App opens `tel:` and any other
+outside link since build 61 (`H5WebHost.outside`); build 60 and earlier drop it.
 
 ## Later phases
 
 - Hotels' own card fields, Google Places where enabled.
-- 电话 and 存到飞书 in the App (native release), travel time and weather on the cards.
+- 存到飞书 from a card, travel time and weather on the cards.
 - Preference memory (server-side, private), trip cards, and handing a chosen place to the backend V to book.

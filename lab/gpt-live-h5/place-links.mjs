@@ -1,6 +1,5 @@
 // Where a place card's buttons go (board places, docs/places.md): the map app that knows the place best, opened
-// on the way there, and the phone. Pure: the page passes in whether it is on an iPhone and whether it runs in the
-// App (whose web view opens https links in their own apps, and nothing else yet).
+// on the way there, and the phone. Pure: the page passes in whether it is on an iPhone.
 
 // Mainland China and its neighbours' maps are best on Amap; its links take the lookup's coordinates as they are:
 // GCJ-02 from Amap (`coordinate=gaode`), WGS84 from Brave (`coordinate=wgs84`). A rough box: the cards only choose which map app to open, never where anything is.
@@ -15,10 +14,10 @@ export function routeLink(place, {iphone = false, metres = place.metres, datum =
   return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=${near ? 'walking' : 'transit'}`;
 }
 
-/** A tel: link for the place's number, where the page can open one (not yet in the App). */
-export function callLink(place, {app = false} = {}) {
-  const digits = String(place.phone ?? '').replace(/[^\d+]/gu, '');
-  return !app && digits.replace(/\D/gu, '').length >= 5 ? `tel:${digits}` : '';
+/** A tel: link for the place's number (the App opens it too since build 61). */
+export function callLink(place) {
+  const digits = String(place.phone ?? '').split(/[;,，、/]/u)[0].replace(/[^\d+]/gu, '');
+  return digits.replace(/\D/gu, '').length >= 5 ? `tel:${digits}` : '';
 }
 
 /** "450 m" or "1.2 km", and about how many minutes on foot when that is a sensible way to go. */

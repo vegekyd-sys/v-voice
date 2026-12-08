@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Place cards call the place; the App opens any outside link (`voice-place-actions.20261208.1`, App build 61)
+
+- Place cards end in a foot under a dashed line: a blush call pill with only its icon on the right, a `tel:` link wherever the place has a number, in the App too (`place-links.mjs` `callLink`, first of several numbers), and 导航 as a quiet grey link on the left. Each card is as tall as its own words. The route row under the map keeps a light 导航 pill.
+- App build 61: links the page opens outside the App go to iOS whatever their kind (`H5WebHost.outside`: tel:, sms:, other apps, the web); only script, local and in-page addresses, the App's own pages and URLs with credentials are refused. The native document view follows the same rule. Tianyi 12/08: the App must not narrow what the page can open.
+
 ## 2026-12-08 — Amap's map in the App (`voice-places.20261208.2`)
 
 - The App's page policy (`ios/scripts/sync-h5-shell.mjs`) lets Amap's JS map load: scripts from `https://*.amap.com` with `'unsafe-eval'`, workers from blobs, data from `*.amap.com`/`*.autonavi.com`. Inline scripts and frames stay closed. Before, the App drew only the sketch (first production call, 12/08). Server-delivered shell; no App build.

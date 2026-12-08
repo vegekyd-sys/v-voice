@@ -970,7 +970,7 @@ function AmapPlaces({block, view, onFail}) {
       {/* (Under the map, not over it: over it, it hid the place's name or the caller's dot.) */}
       {here && <div className="board-place-way-row">{spot && way?.spot === spot.id && <>
         <span>{way.label}</span>
-        <a href={block.route?.spot === spot.id && block.route.open || routeLink(spot, {datum: block.datum, metres: way.metres})} target="_blank" rel="noopener noreferrer">导航</a>
+        <a className="board-place-way-go" href={block.route?.spot === spot.id && block.route.open || routeLink(spot, {datum: block.datum, metres: way.metres})} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>
       </>}</div>}
     </div>
   );
@@ -1009,7 +1009,7 @@ function PlaceMap({block, view}) {
       {/* A route V's map tool found: how long and how far, and its navigation, under the sketch as under the real map. */}
       {block.route && <div className="board-place-way-row">
         <span>{routeLabel(block.route)}</span>
-        {block.route.open && <a href={block.route.open} target="_blank" rel="noopener noreferrer">导航</a>}
+        {block.route.open && <a className="board-place-way-go" href={block.route.open} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>}
       </div>}
     </>
   );
@@ -1017,8 +1017,10 @@ function PlaceMap({block, view}) {
 
 // The cards of places found in the call (board-places.mjs): a strip the caller swipes through, a card for each.
 // The card V names slides into view (unless the caller has just swiped); the card swiped to, or tapped, is the one
-// the map lights and draws the way to. The buttons open the map app on the way there, and the phone (not yet in
-// the App, which opens https links only).
+// the map lights and draws the way to. Its action is a call to the place (a round icon, when its number is known);
+// the way there in the map app is a quiet link under the words.
+const GoIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5 3.8 10.4c-.8.3-.7 1.4.1 1.6l6.6 1.5 1.5 6.6c.2.8 1.3.9 1.6.1z" /></svg>;
+const CallIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.2 8.9 3c.5 0 .9.3 1 .7l1 3.6c.1.4 0 .8-.3 1.1L9 9.8a12.5 12.5 0 0 0 5.2 5.2l1.4-1.6c.3-.3.7-.4 1.1-.3l3.6 1c.4.1.7.5.7 1l-.2 2.3c-.1 1.4-1.3 2.5-2.7 2.4C10.4 19.3 4.7 13.6 4.2 5.9c-.1-1.4 1-2.6 2.4-2.7z" /></svg>;
 function Places({block, view}) {
   const items = block.items, strip = useRef(null), touched = useRef(0), settle = useRef(0);
   const [noPicture, setNoPicture] = useState(() => new Set());
@@ -1051,7 +1053,7 @@ function Places({block, view}) {
       <Heading block={block} />
       <ol className="board-place-cards" ref={strip} onScroll={rested} onPointerDown={touch} onTouchStart={touch} onTouchMove={touch} onWheel={touch}>
         {items.map((item, at) => {
-          const state = itemState(view, block, item), tel = callLink(item, {app});
+          const state = itemState(view, block, item), tel = callLink(item);
           const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
           // (A card without a picture has none: its number stands by the name. A blank square took room, 12-07.)
           const picture = Boolean(item.img && !noPicture.has(item.img));
@@ -1066,11 +1068,13 @@ function Places({block, view}) {
                 {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
                 {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{item.hours.open === false ? '现在没开 · ' : ''}今天 {item.hours.span}</span>}
                 {item.d && <span className="board-place-why">{em(item.d)}</span>}
-                <span className="board-place-acts">
-                  <a href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer">导航</a>
-                  {tel && <a href={tel}>电话</a>}
-                </span>
               </div>
+              {/* The card's foot, under a dashed line: the way there a quiet link, the call an icon on the right
+                  (Tianyi 12-08: the call leads, the way there steps back; design D). */}
+              <span className="board-place-acts">
+                <a className="board-place-go" href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>
+                {tel && <a className="board-place-call" href={tel} aria-label={`打电话给${item.h}`} title="打电话"><CallIcon /></a>}
+              </span>
             </li>
           );
         })}
