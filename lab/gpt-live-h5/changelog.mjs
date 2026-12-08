@@ -229,6 +229,16 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-places.20261208.1',date:'2026-12-08',
+    title:'问吃什么、去哪儿，V 查真实的店，在地图上指给你看',
+    items:[
+      '问附近吃什么、喝咖啡、住哪儿，V 用高德查真实的店：屏幕上出一张地图和一排可以左右滑的卡片（评分、人均、营业时间），说到哪家就滑到哪家。也可以说「浦东的呢」「便宜点的」再找一批，问「第二家几点关门」直接回答。',
+      '问怎么去、多远、要多久，屏幕上单独出一页路线地图，画出实际路线，下面有导航按钮，点一下打开高德；远的地方公交和开车的时间都会说。',
+      'V 讲解或推荐时被打断，说「继续说」会接着讲剩下的，不再重新写一份。',
+      'SeedRealtime、Gemini 4 Live、SeedDuplex 和 GPT Live 1.1 都能用；只在有屏幕的网页和 App 上，机器人和音箱暂不提供。',
+    ],
+  },
+  {
     version:'voice-seedrealtime-duplex.20261206.1',date:'2026-12-06',
     title:'SeedRealtime 改用 SeedDuplex 的通话方式：讲解更完整，少抢话',
     items:[
