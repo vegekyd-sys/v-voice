@@ -371,22 +371,40 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const failures=results.filter(r=>r.status==='rejected').length;
     s.cancelCleanupFailed=failures>0;
     return {cancelled:failures===0,cancelRequested:true,processCleanupFailures:failures};};
-  // A picture or video asked for on a call that has since been hung up goes to the call's conversation in Feishu
+  // A picture or video V makes goes to the call's conversation in Feishu, the way the backend's results do
+  // (Tianyi 12/08: 「做的图片、视频都可以默认传到群里面去。哪怕是语音V做的也传到对应的群或者私聊。」).
+  // `to-chat`: made while the call is on (the caller also sees it on the screen); `after-call`: made after a hang-up
   // (two weeks to 12/06: 3 of 80 creations were cut off by the call ending and never arrived anywhere).
-  async function deliverAfterCall(s,output,callId) {
+  // Only to the entry's own conversation (`s.replyTarget`, mapped by the server; none for a public or unconfirmed caller),
+  // and only for a model that takes part in the call's link to the backend (MODEL_TRAITS `callHandoff`).
+  // Once per thing and conversation: by its address, across these two, a redialed call's carry and a progress question
+  // that shows the same thing again; the Gateway's idempotency key is the same one. A failed send never touches the call.
+  const chatMedia=new Map();
+  async function sendMediaToChat(s,output,callId,phase) {
     const media=!output?.isError&&output?.media?.url&&/^https:\/\//u.test(output.media.url)?output.media:null;
-    if(!media||!s.replyTarget){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'after-call',ok:false,reason:!media?'no-media':'no-target'});return;}
-    try{
-      const receipt=await s.gateway.request('send',{...s.replyTarget,message:media.kind==='video'?'电话里说的视频做好了。':'电话里说的图做好了。',mediaUrl:media.url,idempotencyKey:`voice-after-call:${s.id}:${callId}`},{timeoutMs:30000});
-      const sent=Boolean(receipt&&receipt.ok!==false&&(receipt.messageId||receipt.messageIds?.length||receipt.results?.some(r=>r.messageId)));
-      audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'after-call',ok:sent});
-    }catch(error){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'after-call',ok:false,reason:'send-failed'});}
+    const target=traitsOf(s).callHandoff?s.replyTarget:null;
+    if(!media||!target){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase,ok:false,reason:!media?'no-media':'no-target'});return {sent:false};}
+    const key=[target.channel,target.accountId,target.to,media.url].join('\n');
+    if(chatMedia.has(key)){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase,ok:true,reason:'already-sent'});return chatMedia.get(key);}
+    const sending=(async()=>{
+      try{
+        const receipt=await s.gateway.request('send',{...target,message:phase==='after-call'?(media.kind==='video'?'电话里说的视频做好了。':'电话里说的图做好了。'):(media.kind==='video'?'电话里做的视频。':'电话里做的图。'),mediaUrl:media.url,idempotencyKey:`voice-media:${createHash('sha256').update(key).digest('hex').slice(0,32)}`},{timeoutMs:30000});
+        const sent=Boolean(receipt&&receipt.ok!==false&&(receipt.messageId||receipt.messageIds?.length||receipt.results?.some(r=>r.messageId)));
+        audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase,ok:sent,...(sent?{}:{reason:'send-failed'})});
+        return {sent};
+      }catch{audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase,ok:false,reason:'send-failed'});return {sent:false};}
+    })();
+    chatMedia.set(key,sending);while(chatMedia.size>256)chatMedia.delete(chatMedia.keys().next().value);
+    // (Not sent: a later sight of the same thing may try again.)
+    const result=await sending;if(!result.sent&&chatMedia.get(key)===sending)chatMedia.delete(key);
+    return result;
   }
   async function landOnHeir(s,assetId,output,callId,metadata) {
     const fact=await assets.finish(s.id,assetId,output),next=sessions.get(assets.heir?.(s.id)??s.id);
-    if(fact&&(!next||next===s||!current(next))&&s.hungUp)return deliverAfterCall(s,output,callId);
+    if(fact&&(!next||next===s||!current(next))&&s.hungUp)return sendMediaToChat(s,output,callId,'after-call');
     if(!fact||!next||next===s||!current(next))return;
     audit({type:'tool.media-cli',voiceSessionId:next.id,callId,phase:'carried',ok:true});
+    void sendMediaToChat(next,output,callId,'to-chat').catch(()=>{});
     void publishContent(next,callId,fact.kind==='image'?`![生成图片](${output.media.url})`:`[生成视频](${output.media.url})`).catch(()=>{});
     next.localExecutions??=createLocalExecutions({unfollowedSettleMs:400});
     next.localExecutions.finished({...output,media:{...output.media,id:fact.id},instruction:'作品已经在用户屏幕的画面上（编号 '+fact.id+'），是断线前开始做的。用一句话告诉用户做好了。'},
@@ -972,10 +990,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
-          if(!executionSignal.aborted&&!current(s)&&s.hungUp&&afterCall){await deliverAfterCall(s,output,callId);throw Error('本次任务已取消');}
+          if(!executionSignal.aborted&&!current(s)&&s.hungUp&&afterCall){await sendMediaToChat(s,output,callId,'after-call');throw Error('本次任务已取消');}
           if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
           if(output.media&&!output.isError){
             const {kind,url}=output.media;
+            // Also to the call's conversation in Feishu, beside the screen; it never holds up what V says.
+            void sendMediaToChat(s,output,callId,'to-chat').catch(()=>{});
             s.mediaDeliveries??=new Map();
             const publishedAt=Date.now();
             if(!s.mediaDeliveries.has(url))s.mediaDeliveries.set(url,publishContent(s,callId,kind==='image'?`![生成图片](${url})`:`[生成视频](${url})`));

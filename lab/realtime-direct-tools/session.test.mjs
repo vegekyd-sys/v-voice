@@ -2178,6 +2178,8 @@ test('what a call was making when its connection was lost is finished where the 
    finish({media:{kind:'image',url:'https://cdn.example/cat.png'},content:[{type:'text',text:'ok'}]});
    for(let i=0;i<200&&!sends.some(x=>x.mediaUrl);i++)await delay(5);
    const media=sends.filter(x=>x.mediaUrl);assert.equal(media.length,1);assert.equal(media[0].mediaUrl,'https://cdn.example/cat.png');assert.equal(media[0].to,'oc_fixture');
+   assert.equal(media[0].message,'电话里说的图做好了。');assert.match(media[0].idempotencyKey,/^voice-media:[0-9a-f]{32}$/u);
+   assert(!f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='to-chat'),'sent once, after the call');
    assert(f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='after-call'&&e.ok===true));
    for(let i=0;i<200&&f.service.backgroundTaskCount();i++)await delay(5);
    assert.equal(f.service.backgroundTaskCount(),0);
@@ -2198,6 +2200,84 @@ test('what a call was making when its connection was lost is finished where the 
   const told=f.audit.find(e=>e.type==='execution.finished-told'&&e.voiceSessionId===second);
   assert.equal(told?.status,'completed');assert.equal(told.ownWords,true);
  }
+});
+
+// Tianyi 12/08: 「做的图片、视频都可以默认传到群里面去。哪怕是语音V做的也传到对应的群或者私聊。」
+// What V makes on the call goes to the entry's conversation as well as the screen, once, and only where the server mapped one.
+function mediaToChatFixture({model='seedrealtime',replyTarget,traitsFor=currentTraits,send=async args=>({messageId:'om_media'}),sessionKey}={}){
+ const sends=[];let made=0;
+ const url=n=>`https://cdn.example/made-${n}.png`;
+ return fixture(async(args,method)=>{if(method==='send'){sends.push(args);return send(args);}throw Error('must not use Gateway');},model,{
+   apiKeys:{grok:'fixture-key',seeduplex:'fixture-key',seedrealtime:'fixture-key'},traitsFor,...(replyTarget?{replyTarget}:{}),sessionBound:true,sessionKey:sessionKey??replyTarget?.sessionKey,
+   mediaCli:{sessionAccounts:true,forCall:async()=>({execute:async command=>({isError:false,media:{kind:/\bvideo\s/u.test(command)?'video':'image',url:/再看一眼/u.test(command)?url(made):url(++made)},content:[{type:'text',text:'ok'}],details:{status:'completed',exitCode:0}})})}})
+  .then(f=>Object.assign(f,{sends,make:(id,command)=>model==='grok'?f.call('exec',{command},id):f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name:'exec',arguments:JSON.stringify({command})}]})}));
+}
+const groupTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_media',accountId:'lab',to:'oc_media'};
+const toChat=(f,id)=>f.audit.filter(e=>e.type==='tool.media-cli'&&e.phase==='to-chat'&&(!id||e.callId===id));
+const chatUntil=async(check,n=400)=>{for(let i=0;i<n&&!check();i++)await delay(5);};
+
+test('a picture or video SeedRealtime makes on the call also goes to the call\'s Feishu conversation, once each',async t=>{
+ const f=await mediaToChatFixture({replyTarget:groupTarget});t.after(()=>f.service.dispose());
+ f.make('make-cat',"makaron edit --image-model gpt-image-2.6-flare '一只猫'");
+ await chatUntil(()=>toChat(f,'make-cat').length);
+ assert.equal(f.sends.length,1);
+ const [sent]=f.sends;
+ assert.equal(sent.to,'oc_media');assert.equal(sent.sessionKey,groupTarget.sessionKey);assert.equal(sent.accountId,'lab');
+ assert.equal(sent.mediaUrl,'https://cdn.example/made-1.png');assert.equal(sent.message,'电话里做的图。');
+ assert.match(sent.idempotencyKey,/^voice-media:[0-9a-f]{32}$/u);
+ assert.deepEqual(toChat(f,'make-cat').map(e=>[e.ok,e.reason]),[[true,undefined]]);
+ // The screen still has it, as before.
+ assert(f.client.sent.some(e=>e.type==='backend.result'&&e.text.includes('made-1.png')));
+ // The same thing seen again (a progress question returns it) is not sent again; a new one is.
+ f.make('look-again',"makaron edit --image-model gpt-image-2.6-flare '再看一眼'");
+ await chatUntil(()=>toChat(f,'look-again').length);
+ assert.equal(f.sends.length,1);assert.equal(toChat(f,'look-again')[0].reason,'already-sent');
+ f.make('make-video',"makaron video create --image https://cdn.example/made-1.png '猫动起来'");
+ await chatUntil(()=>toChat(f,'make-video').length);
+ assert.equal(f.sends.length,2);assert.equal(f.sends[1].message,'电话里做的视频。');assert.notEqual(f.sends[1].idempotencyKey,sent.idempotencyKey);
+});
+
+test('a call with no mapped conversation sends nothing, and a model outside the call\'s backend link sends nothing',async t=>{
+ // An entry the server maps no conversation for (no replySync; a public or unconfirmed caller has none either,
+ // and reserve clears one): the screen only.
+ const unbound=await mediaToChatFixture({sessionKey:'agent:makaron:feishu:group:oc_no_reply_sync'});t.after(()=>unbound.service.dispose());
+ unbound.make('make-cat',"makaron edit --image-model gpt-image-2.6-flare '一只猫'");
+ await chatUntil(()=>toChat(unbound,'make-cat').length);
+ assert.equal(unbound.sends.length,0);assert.deepEqual(toChat(unbound).map(e=>[e.ok,e.reason]),[[false,'no-target']]);
+ assert(unbound.client.sent.some(e=>e.type==='backend.result'&&e.text.includes('made-1.png')));
+ // (Grok, retired, has no callHandoff.)
+ const grok=await mediaToChatFixture({model:'grok',replyTarget:groupTarget});t.after(()=>grok.service.dispose());
+ grok.make('make-cat',"makaron edit --image-model gpt-image-2.6-flare '一只猫'");
+ await chatUntil(()=>toChat(grok,'make-cat').length);
+ assert.equal(grok.sends.length,0);assert.equal(toChat(grok)[0].reason,'no-target');
+ // An unidentified caller, even on an entry that would have one: reserve clears it, and nothing is made or sent.
+ const guest=await fixture(async(args,method)=>{if(method==='send')assert.fail('a guest call sends nothing');return {ok:true};},'seedrealtime',{apiKeys:{seedrealtime:'fixture-key'},traitsFor:currentTraits,unidentified:true,replyTarget:groupTarget,sessionKey:groupTarget.sessionKey,
+   mediaCli:{sessionAccounts:true,forCall:async()=>assert.fail('no media for a guest')}});t.after(()=>guest.service.dispose());
+ guest.event({type:'response.function_call_arguments.done',items:[{call_id:'make-cat',name:'exec',arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare '一只猫'"})}]});
+ await delay(50);
+ assert(!toChat(guest).length);
+});
+
+test('a failed or slow send to Feishu never holds up or breaks the call',async t=>{
+ let release;const slow=new Promise(resolve=>{release=resolve;});
+ const f=await mediaToChatFixture({replyTarget:groupTarget,send:async()=>{await slow;throw Error('feishu down');}});t.after(()=>{release();return f.service.dispose();});
+ f.make('make-cat',"makaron edit --image-model gpt-image-2.6-flare '一只猫'");
+ // V is given the result while the send is still out.
+ await chatUntil(()=>f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='published'&&e.callId==='make-cat'));
+ assert(f.audit.some(e=>e.type==='tool.media-cli'&&e.phase==='published'&&e.callId==='make-cat'));
+ assert.equal(toChat(f,'make-cat').length,0);
+ release();
+ await chatUntil(()=>toChat(f,'make-cat').length);
+ assert.deepEqual(toChat(f,'make-cat').map(e=>[e.ok,e.reason]),[[false,'send-failed']]);
+ assert.equal(f.service.lostCall?.(f.reservation.voiceSessionId)??false,false);
+ // Not sent: the same thing seen again tries once more.
+ f.make('look-again',"makaron edit --image-model gpt-image-2.6-flare '再看一眼'");
+ await chatUntil(()=>toChat(f,'look-again').length);
+ assert.equal(f.sends.length,2);assert.equal(f.sends[1].mediaUrl,f.sends[0].mediaUrl);
+});
+
+test('all four models in the call\'s backend link send what V makes to the conversation',()=>{
+ for(const model of ['seedrealtime','gemini-4-live','seeduplex','gpt-live-11'])assert.equal(currentTraits(model).callHandoff,true,model);
 });
 
 function fakeDirector(calls=[]){
