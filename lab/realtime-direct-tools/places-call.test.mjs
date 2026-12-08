@@ -62,6 +62,26 @@ test('no script: the hand-over is cancelled and the model told to say it found n
   assert(!late.some(entry => entry[0] === 'complete'));
 });
 
+test('the map looked and found nothing for the word: no writer, the hand-over cancelled, the model chooses again (search, a kind, or a question)', async () => {
+  const log = [], audited = [];
+  let wrote = 0, released = 0;
+  const places = {search: {search: async () => ({places: [], center: {lat: 31.2, lng: 121.4}, from: 'named', anchor: '示例广场'})},
+    recommender: {hold() {}, release() { released++; }, recommend: async () => { wrote++; return {say: '没查到', cards: []}; }}};
+  const result = await recommendPlaces({call: {callId: 'c6', args: {want: '明天轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(log), location: null, places, ask: '明天去哪玩', audit: event => audited.push(event)});
+  assert.deepEqual(result, {placesDelivered: false, empty: true});
+  assert.equal(wrote, 0, 'the writer does not answer a wish with "nothing found"'); assert.equal(released, 1);
+  assert.deepEqual(log.find(entry => entry[0] === 'complete')[2], {cancelled: true});
+  const note = log.find(entry => entry[0] === 'user')[1];
+  assert.match(note, /示例广场按「适合逛的去处」一家也没找到/u); assert.match(note, /web_search/u); assert.match(note, /不要编店名/u); assert.match(note, /明天去哪玩/u);
+  assert(audited.some(event => event.type === 'places.empty' && event.from === 'named'));
+  // Where the map could not look (no position, a place it does not know), the writer still asks back.
+  await recommendPlaces({call: {callId: 'c7', args: {want: 'x', query: '咖啡', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: null,
+    places: {...places, search: {search: async () => ({places: [], center: null, from: 'here'})}}});
+  await recommendPlaces({call: {callId: 'c8', args: {want: 'x', query: '咖啡', near: '某地'}}, owner: 'call', bridge: bridgeFor([]), location: null,
+    places: {...places, search: {search: async () => ({places: [], center: null, from: 'none'})}}});
+  assert.equal(wrote, 2);
+});
+
 const WAY = {mode: 'transit', asked: 'walking', metres: 5200, seconds: 1980, from: {name: '我的位置', lat: 31.22, lng: 121.47}, to: {name: '示例公园', lat: 31.25, lng: 121.50},
   steps: ['步行 300 米', '乘示例线，甲站上车，乙站下车（4 站）'], line: [[121.47, 31.22], [121.5, 31.25]], open: 'https://uri.amap.com/navigation?to=x'};
 

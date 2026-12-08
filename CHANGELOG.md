@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-08 — Places: search first, the map when it helps (`voice-places-search.20261208.1`)
+
+- `recommend_places`, its `query` and the routing line now say what the map tool knows (places of a kind around a point: names, distance, rating, hours, phone; nothing of what is on there), and `web_search` says it finds what is on and what people say. The model chooses: what is on, what is worth it or what people think is searched first and talked through, with no map when that answers it; a kind of place, or a settled place the caller wants to see, goes on the map. Wishes such as 好玩、人少、适合逛 go in `want`, not the map's search word. Production call d1b04a4d (12-08 22:09): 「明天去哪里玩」 went straight to the map twice and found nothing (a wish as the search word: 「逛逛」「人少的地方」 find no place around 新天地, 「景点」「美术馆」 find twelve). When the map still finds nothing for the word, no 「没查到」 script is written: the voice model is told the map found nothing and knows kinds of places only, and chooses again (search, a kind, or a question). No keyword lists; every model gets the same text (the GPT Live router through its notes and tool list).
+
 ## 2026-12-08 — Place cards call the place; the App opens any outside link (`voice-place-actions.20261208.1`, App build 61)
 
 - Place cards end in a foot under a dashed line: a blush call pill with only its icon on the right, a `tel:` link wherever the place has a number, in the App too (`place-links.mjs` `callLink`, first of several numbers), and 导航 as a quiet grey link on the left. Each card is as tall as its own words. The route row under the map keeps a light 导航 pill.

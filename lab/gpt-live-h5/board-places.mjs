@@ -229,6 +229,8 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
     },
     /** The places are being looked up for this call: the director draws nothing from the request meanwhile. */
     hold(owner) { director.hold?.(owner, totalMs + 8000); },
+    /** Nothing to show after all (the lookup came back empty): the director may draw again. */
+    release(owner) { director.release?.(owner); },
     forget(owner) { last.delete(owner); shelf.forget(owner); },
   };
 }

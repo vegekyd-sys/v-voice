@@ -6,7 +6,7 @@ import {PLACES_TOOL, ROUTE_TOOL, placesDigest} from './places.mjs';
 
 export {PLACES_TOOL, ROUTE_TOOL};
 // One line in the instructions; the rest comes with a recommendation's result (PLACES_FOLLOW_UP), when it applies.
-export const PLACES_ROUTING = '推荐地方用 recommend_places（附近的直接调用，near 写 here，不先调 get_current_location）；问怎么去、多远、导航用 show_route；都不用 web_search、delegate_to_v 代替。';
+export const PLACES_ROUTING = '找去处：没说要哪类地方（只说去哪玩、逛逛）或要看当下活动、口碑的，先 web_search 查了讲，不调 recommend_places；说了某类店、或想看某处在哪多远，才用 recommend_places（附近 near 写 here）；怎么去用 show_route。';
 export const PLACES_FOLLOW_UP = '之后：用户问其中某一家（第几个怎么样、几点关门、多远、电话），用这些事实直接回答，不要再调用；要换一批（近一点、便宜点、换一类、再来几家），带着新要求再调用 recommend_places，want 和 query 按新要求重写，near 沿用这次的，除非用户说了新地方；要订位、订房、排号或查某一家的详细评价，用 delegate_to_v，写上那一家的名字和地址。';
 // "here": the caller's own position. The voice model writes it as told (PLACES_TOOL); anything else names a place.
 const PLACES_NOTE_NONE = '\u0000places-note';
@@ -44,7 +44,19 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   if (nearCaller(near) && !here) found = {...found, missing: 'location'};
   // (Where the caller is is not written down: only whether it was known, and how far the lookup got.)
   audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(found.via ? {via: found.via} : {}), ...(failure ? {failure} : {})});
-  // Nothing found is the writer's to say too: it knows what was asked and asks back.
+  // The map looked and found nothing for this word (12-08, call d1b04a4d: 「明天去哪玩」 written as the search word,
+  // twice). The map finds kinds of places, not wishes, so the voice model is told so and chooses again itself: a
+  // search, the map with a kind, or a question. (Not the writer's "没查到": that answered a wish with nothing.)
+  if (!failure && !found.missing && !found.places.length && ['here', 'named'].includes(found.from)) {
+    audit({type: 'places.empty', voiceSessionId: owner, callId: call.callId, from: found.from});
+    places.recommender.release?.(owner);
+    if (!live()) return {placesDelivered: false, stale: true};
+    bridge.completeBackgroundTool(call.callId, {cancelled: true});
+    const where = found.from === 'named' ? found.anchor || near : '我附近';
+    bridge.sendUserMessage?.(`（地图在${where}按「${Array.from(String(query)).slice(0, 40).join('')}」一家也没找到。地图只按一类地方或店名找（火锅、咖啡、公园、美术馆），找不了“好玩、适合逛”这类要求。你自己判断：我要的是去处、正在办的活动或口碑，就用 web_search 查了再讲；要的是某一类店，换成那一类再调用 recommend_places；拿不准就问我想要哪一类。不要编店名。我刚才说的是：${Array.from(String(ask || want)).slice(-200).join('')}）`);
+    return {placesDelivered: false, empty: true};
+  }
+  // Nothing found where the map could not look (no position, an unknown place): the writer says so and asks back.
   const made = await places.recommender.recommend({owner, want, ask, found, quiet, signal}).catch(() => null);
   if (made) await settle();
   if (!live()) return {placesDelivered: false, stale: true};

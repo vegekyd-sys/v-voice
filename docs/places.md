@@ -22,10 +22,28 @@ other models kept none, so a lesson cut there was written anew. "继续说" said
 that is still playing, with nothing else asked, lets it play on without asking the judge (call 5812e45d: V's echo
 plus "你继续说呀" was judged said to V, the places script stopped, and the model summed it up in its own words).
 
+**Search first, map when it helps** (Tianyi 12-08, production call d1b04a4d). The map tool finds places by a kind
+of place around a point (Amap's keyword search) and knows names, distance, rating, hours and phone, nothing of what
+is on there now. "明天去哪玩" sent straight to it came back empty twice: the model wrote the wish as the search word
+("逛逛", "人少的地方" and "明天去哪玩" find no place around 新天地; "轻松逛" finds three unrelated shops 7–13 km off;
+"景点", "公园", "美术馆" find twelve). The tools now say what each knows, and the model chooses: a question that wants
+what is on, what is worth it or what people say goes to `web_search` first and is talked through, without a map
+when that answers it; a kind of place, or a place already settled that the caller wants to see on a map, goes to
+`recommend_places`; the way there to `show_route`. No keyword lists in the service: the routing line
+(`PLACES_ROUTING`), the tool's description and `query`'s description are all the models get (the GPT Live router
+gets the same through its notes and the tool list). Wishes such as "好玩、人少、适合逛" go in `want`, not `query`.
+When the map still comes back empty for the word (the lookup worked, at the caller or a named place), no script is
+written: the hand-over is cancelled and the voice model is told, in a note, that the map found nothing for that word
+and finds kinds of places only, and it chooses again itself: `web_search`, the map with a kind, or a question
+(`places.empty` in the record). The writer still answers where the map could not look (no position, an unknown
+place). SeedRealtime routing eval (`scripts/candidate/places-routing-cases.json`, `ROUTING_MODEL=seedrealtime`,
+every tool a stand-in): main sent 「去哪玩」 and 「周末带孩子去哪玩」 to the map in 4 of 4 runs.
+
 ## Flow
 
-1. **Tool.** `recommend_places` (`lab/realtime-direct-tools/places.mjs`): `want` (the caller's wish in their words),
-   `query` (an English map search word the model chooses), `near` (`here`, or a place the caller named). The model
+1. **Tool.** `recommend_places` (`lab/realtime-direct-tools/places.mjs`): `want` (the caller's wish in their words,
+   with what a search found when there was one), `query` (a kind of place, or one place's name, that the model
+   chooses), `near` (`here`, or a place the caller named). The model
    decides all three; the service has no keyword lists. Distances from a place the caller named are said as from
    it ("离浦东新区 710 米"), never as from the caller (12-08: a walk from the middle of 浦东 was heard as from home).
 2. **Where.** `here` asks the phone for its position once, for this call only (`s.location`, the App's native
