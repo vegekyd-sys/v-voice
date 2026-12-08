@@ -193,6 +193,18 @@ test('search timing keeps bounded scalar metadata without results or arbitrary d
 });
 
 
+test('places lookups and the web search beside them keep counts and timing, never where or what',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'places.lookup',voiceSessionId:'v1',callId:'p1',located:'ok',from:'named',found:4,ms:812,via:'relay',near:'SECRET',query:'SECRET'}));
+ assert(f.log.audit({type:'places.research',voiceSessionId:'v1',callId:'p1',ok:true,chars:2400,ms:640,words:'SECRET',reference:'SECRET'}));
+ assert(f.log.audit({type:'places.empty',voiceSessionId:'v1',callId:'p1',from:'here',retell:false,reference:true}));
+ f.log.audit({type:'places.lookup',voiceSessionId:'v1',callId:'p2',located:'SECRET denied at 31.2,121.4',from:'SECRET',found:-1,ms:'SECRET'});
+ await f.log.close();const rows=(await f.rows()).filter(r=>r.type?.startsWith('places.'));
+ assert.deepEqual(rows.map(r=>[r.type,r.ms??null]),[['places.lookup',812],['places.research',640],['places.empty',null],['places.lookup',null]]);
+ assert.equal(rows[1].chars,2400);assert.equal(rows[2].reference,true);assert.equal(rows[3].located,undefined);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
 test('post-call summary failure diagnostics survive call closure without persisting provider secrets',async t=>{
  const f=await fixture(t);f.created();f.log.audit({type:'call.closed',voiceSessionId:'v1'});
  assert.equal(f.log.audit({type:'call.report-error',voiceSessionId:'v1',reportId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',stage:'summary',error:'summary-timeout',providerResponse:'SECRET'}),true);

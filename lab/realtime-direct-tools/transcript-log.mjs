@@ -129,6 +129,16 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.compacted==='boolean')safe.compacted=event.compacted;
       return enqueue({...owner,type:event.type,...safe});
     }
+    // A places lookup and the web search beside it (places-call.mjs): how far each got and how long; never where, the
+    // search words or what was found.
+    if(['places.lookup','places.empty','places.research'].includes(event.type)&&typeof event.callId==='string'){
+      const safe={callId:event.callId.slice(0,160)};
+      for(const key of ['found','ms','chars'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      for(const key of ['ok','retell','reference'])if(typeof event[key]==='boolean')safe[key]=event[key];
+      if(['here','named','none','unknown'].includes(event.from))safe.from=event.from;
+      if(typeof event.located==='string'&&/^[a-z-]{1,24}$/u.test(event.located))safe.located=event.located;
+      return enqueue({...owner,type:event.type,...safe});
+    }
     // Causal metadata only: never persist tool arguments, results, PCM or raw
     // provider frames. A received utterance without a reply must be diagnosable.
     if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-over-room','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){

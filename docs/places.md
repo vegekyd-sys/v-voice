@@ -34,10 +34,12 @@ when that answers it; a kind of place, or a place already settled that the calle
 gets the same through its notes and the tool list). Wishes such as "好玩、人少、适合逛" go in `want`, not `query`.
 **The web beside the map** (12-09). Wording alone did not keep SeedRealtime off the map for 「去哪玩，就在新天地附近」
 (every eval run: a place named reads as "a place to look at", and the wish went in as 「休闲去处」「附近好去处」). So the
-service asks the web too, with the call's own `web_search` (only when the call has it), as a lesson does: for a
-named place at once, beside the map, by the place and the caller's wish (`want`); near the caller, once the map has
-said which city, and only when it found fewer than three places within 3 km. At most 3 s, cut to 3,000 characters
-(`places.research` in the record). The writer gets it as `reference`: when `found` has what was asked, it picks from
+service asks the web too, with the call's own `web_search` (only when the call has it), as a lesson does. The search
+goes out with the map lookup, not after it: for a named place by the place and the caller's wish (`want`); near the
+caller by the city the call was last about (with no city yet, after the map has named it, and only when it found
+little). When the map found three or more places within 3 km, the writer waits for the web 0.8 s at most after the
+map's answer; when it found fewer, up to the search's own limit of 3 s (production `web_search`: p50 1.3 s, p90 2.2 s).
+The text is cut to 3,000 characters (`places.research` in the record, with `places.lookup` and `places.empty`: counts and times only). The writer gets it as `reference`: when `found` has what was asked, it picks from
 there as before; when it has nothing that fits (empty, or only what the search word happened to match), it
 recommends two or three places or what is on from the reference, with no cards, and offers the map or a route next.
 An empty lookup with a reference goes to the writer on every model; the note to choose again is only for an empty
