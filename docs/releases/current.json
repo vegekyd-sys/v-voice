@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-places-20261208",
-  "version": "voice-places.20261208.1",
-  "entryCommit": "269e8f6e26cb1194ff9ae584b21380dd9c834954",
-  "deviceEntryCommit": "269e8f6e26cb1194ff9ae584b21380dd9c834954",
-  "filesSha256": "f6ceb9513c3c44d79813ba01552511ca58d5fac9693271df0501fd805c47a930",
-  "registration": "voice-places-20261208/release.json",
-  "previousEntryCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
+  "release": "voice-places-20261208-2",
+  "version": "voice-places.20261208.2",
+  "entryCommit": "682822e97d9c226e7b406b18381b76f124a628ca",
+  "deviceEntryCommit": "682822e97d9c226e7b406b18381b76f124a628ca",
+  "filesSha256": "e6836fef893a4d535dc2abaaa69a495639798bb28f4c84a08f1438227e0db52c",
+  "registration": "voice-places-20261208-2/release.json",
+  "previousEntryCommit": "269e8f6e26cb1194ff9ae584b21380dd9c834954",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-08T16:45:00+08:00",
-  "runtimeDifference": "问吃喝住处时 V 经平台 v_map 查真实地点，屏幕出地图和卡片；问怎么去出路线地图（远的公交和开车都说）；讲解被打断后「继续说」接着讲。"
+  "validatedAt": "2026-12-08T17:39:00+08:00",
+  "runtimeDifference": "App 页面放开高德地图所需的脚本、eval、blob worker 和数据来源，App 里地点页显示高德地图而不是示意图。"
 }
