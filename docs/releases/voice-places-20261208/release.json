@@ -1,0 +1,45 @@
+{
+  "version": "voice-places.20261208.1",
+  "verifiedAt": "2026-12-08T16:45:00+08:00",
+  "sourceCommit": "269e8f6e26cb1194ff9ae584b21380dd9c834954",
+  "mergePRs": [
+    356
+  ],
+  "previousRunningCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
+  "filesSha256": "f6ceb9513c3c44d79813ba01552511ca58d5fac9693271df0501fd805c47a930",
+  "mainCI": "https://github.com/vegekyd-sys/v-voice/actions/runs/48021649256",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "ba2b8d3f0138c078db257ecd219f847a0d5404c6a15eec527b51baf08840ed3c",
+  "publishedAt": "2026-12-08T16:43:59+08:00",
+  "configuration": [
+    "web 节点新增 root-only 环境文件 /etc/openclaw-voice-places.env（VOICE_PLACES=1、VOICE_AMAP_JS_KEY、VOICE_AMAP_JS_CODE，值从已验收候选 places6 拷贝，不进仓库）和 drop-in 97-voice-places.conf，发布前加好、随发布重启加载。devices 节点不改（地点只给有屏幕的通话）。Voice 自己不再有高德 Web 服务 key：查询走平台 Gateway 的 v_map（tools.invoke）。Gateway 未动。回滚：删掉该 drop-in 并 daemon-reload 后重启语音服务即关闭地点；或整体回到 ac74defe。"
+  ],
+  "changes": [
+    "recommend_places：吃喝住处经平台 v_map（高德，经上海机器）查真实地点，位置只由语音服务以 at 传入；国外或查不到时用 Brave。讲解撰稿模型写推荐稿，页面出 map 区块（高德 JS 地图，载不出时为示意图）和左右滑动的 places 卡片，跟着 V 的话滑动。",
+    "show_route：问怎么去、多远、导航时画出 v_map 的实际路线，下面有时间、距离和高德导航按钮；事实作为普通工具结果交给模型自己说。没说交通方式且超出步行时同时查开车，两种时间都给；从说过的地方量的距离标明起点。",
+    "讲解或推荐被打断：「接着说/继续说」接着讲同一份稿（keepCutRest，所有模型）；稿子还在念时说「继续说」不再打断它。",
+    "四个持续维护的模型（SeedRealtime、Gemini 4 Live、SeedDuplex、GPT Live 1.1 经路由器）都提供，只限有屏幕、已识别的来电。",
+    "首页更新日志、CHANGELOG.md、docs/places.md 同批更新。"
+  ],
+  "acceptance": [
+    "Tianyi 12/08 在候选 places6-20261208（bc54f484，与本次代码相同，仅多发布说明）用手机真机验收通过并说「可以合入上线」。",
+    "候选上 SeedRealtime 合成电话（1005 群、无回声）：路线开车 45 km/约 40 min、步行 1.4 km/19 min；没说方式时虹桥火车站公交 41 min、开车 47 min 都说了；v_map 查询 0.7–1.2 s。GPT Live 1.1 上的路线和完整四模型回归未跑，按 Tianyi 验收直接上线。",
+    "合入前 npm test 1865/1865；PR #356 CI 与 main CI 通过；发布脚本内 check:ios-shell、test:speaker-native、release_fleet_test 通过。",
+    "发布后：两节点 269e8f6e、filesSha256 一致、ready、未 hold；web 服务进程环境含 VOICE_PLACES=1 和 JS key；重启后日志无错误；Gateway 自 02:01 未重启。"
+  ],
+  "notVerified": [
+    "生产上还没有真实地点/路线通话（发布后未拨号）。",
+    "GPT Live 1.1 的路线、Gemini/SeedDuplex 的地点与路线未在本次跑合成回归。",
+    "机器人和音箱不提供地点，未受影响。"
+  ]
+}
