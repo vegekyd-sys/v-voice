@@ -37,14 +37,16 @@ gets the same through its notes and the tool list). Wishes such as "好玩、人
 service asks the web too, with the call's own `web_search` (only when the call has it), as a lesson does. The search
 goes out with the map lookup, not after it: for a named place by the place and the caller's wish (`want`); near the
 caller by the city the call was last about (with no city yet, after the map has named it, and only when it found
-little). When the map found three or more places within 3 km, the writer waits for the web 0.8 s at most after the
-map's answer; when it found fewer, up to the search's own limit of 3 s (production `web_search`: p50 1.3 s, p90 2.2 s).
-The text is cut to 3,000 characters (`places.research` in the record, with `places.lookup` and `places.empty`: counts and times only). The writer gets it as `reference`: when `found` has what was asked, it picks from
+little). Only a thin lookup (fewer than three places within 3 km) gives the writer the web: it waits for the search
+up to 3 s (production `web_search`: p50 1.3 s, p90 2.2 s; in the 12-09 calls 0.5–0.7 s, beside a 0.4–0.9 s map). When
+the map found plenty, it answers alone and nothing waits: with both, the writer added the web's shops beside the
+map's picks (no card, open or not unknown) in 2 of 5 runs even when told not to. The text is cut to 3,000 characters (`places.research` in the record, with `places.lookup` and `places.empty`: counts and times only). The writer gets it as `reference`: when `found` has what was asked, it picks from
 there as before; when it has nothing that fits (empty, or only what the search word happened to match), it
 recommends two or three places or what is on from the reference, with no cards, and offers the map or a route next.
 An empty lookup with a reference goes to the writer on every model; the note to choose again is only for an empty
-lookup with nothing from the web. Real writer on V (made-up search text, 12-09): empty and odd lookups 4 of 4
-recommended from the web without mentioning the map; hotpot 2 of 2 picked the map's cards.
+lookup with nothing from the web. Synthetic SeedRealtime calls on Candidates (12-09, 1005 group, the release base 724cef1e beside this change):
+「去哪玩 → 新天地附近」 got places and what is on from the web in 3 of 3 (the base said 「没查到，要不我上网查」
+once and recommended a 傣家菜 restaurant and 豫园 once); 火锅, 咖啡 and the route kept the map, cards and route.
 
 When the map still comes back empty for the word (the lookup worked, at the caller or a named place), it is said
 by whoever can act on it (`places.empty` in the record, with `retell`). A model that acts on a note from the service

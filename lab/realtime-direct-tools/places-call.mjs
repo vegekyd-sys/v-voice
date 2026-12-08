@@ -13,8 +13,8 @@ const PLACES_NOTE_NONE = '\u0000places-note';
 // The city each call was last about (Amap's lookup gives it): a place named again without its city is looked for there.
 const regions = new Map();
 // The web search waits this long at most (production web_search p50 1.3 s, p90 2.2 s, 12-06…12-09); its text is cut
-// to this length. After a lookup that found plenty close by, the web is waited for RESEARCH_GRACE_MS at most.
-const RESEARCH_MS = 3_000, RESEARCH_GRACE_MS = 800, REFERENCE_CHARS = 3_000;
+// to this length.
+const RESEARCH_MS = 3_000, REFERENCE_CHARS = 3_000;
 // "Close by": within the map tool's own first ring (3 km); fewer than three places there is a thin lookup.
 const CLOSE_METRES = 3_000;
 const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
@@ -25,17 +25,16 @@ const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
  * map tool is called through it). `settle()` waits for V to finish the line it is on; `live()` says
  * whether the call and its turn are still the same. Answers the tool's own result.
  */
-export async function recommendPlaces({call, owner, bridge, location, places, invoke, research = null, researchMs = RESEARCH_MS, researchGraceMs = RESEARCH_GRACE_MS, ask = '', retell = false, quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
+export async function recommendPlaces({call, owner, bridge, location, places, invoke, research = null, researchMs = RESEARCH_MS, ask = '', retell = false, quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
   const {want, query, near} = call.args, started = Date.now();
   bridge.beginBackgroundTool(call.callId, want);
   places.recommender.hold?.(owner);
   // The web, asked beside the map (`research(words, signal)` answers a few lines of text, or null): the map finds
   // kinds of places and says nothing of what is worth doing, so "去哪玩，就在新天地附近" found only whatever its
-  // search word matched (12-09). The writer reads both and decides which answers the caller. The search goes out
-  // with the map lookup (a named place; near the caller, the city this call was last about), so it is not added after
-  // it: when the map found plenty close by, the writer waits for the web a moment at most (`researchGraceMs`); when
-  // it found little, up to the search's own limit. Near the caller with no city known yet, the web is asked once the
-  // map has said which city, and only when it found little.
+  // search word matched (12-09). The search goes out with the map lookup (a named place; near the caller, the city
+  // this call was last about), so it is not added after it. When the map found little close by, the writer gets both
+  // and decides which answers the caller; when it found plenty, the map answers alone. Near the caller with no city
+  // known yet, the web is asked once the map has said which city, and only when it found little.
   const lookAround = place => {
     if (typeof research !== 'function') return null;
     const at = Date.now(), limit = AbortSignal.any([AbortSignal.timeout(researchMs), ...(signal ? [signal] : [])]);
@@ -71,9 +70,9 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   const close = found.places.filter(place => place.metres === undefined || place.metres <= CLOSE_METRES).length;
   const thin = close < 3;
   if (!searching && !failure && found.from === 'here' && thin && found.city) searching = lookAround(found.city);
-  let grace;
-  const reference = !searching ? '' : thin ? await searching
-    : await Promise.race([searching, new Promise(done => { grace = setTimeout(done, researchGraceMs, ''); })]).finally(() => clearTimeout(grace));
+  // Only a thin lookup is given the web: beside a map that found what was asked, the writer added the web's shops
+  // (no card, open or not unknown: 2 of 5 runs, 12-09), so there the map answers alone and nothing waits for the web.
+  const reference = searching && thin ? await searching : '';
   // The map looked and found nothing for this word (12-08, call d1b04a4d: 「明天去哪玩」 written as the search word,
   // twice). The map finds kinds of places, not wishes. A model that acts on a note from the service (`retell`: Gemini,
   // GPT Live) is told so and chooses again itself: a search, the map with a kind, or a question. SeedRealtime and

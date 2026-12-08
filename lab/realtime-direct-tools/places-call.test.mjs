@@ -118,16 +118,16 @@ test('the web is asked beside the map: a named place at once, near the caller on
   searchedWeb.length = 0;
   await recommendPlaces({call: {callId: 'r5', args: {want: '附近好玩的', query: '景点', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: here, research, recommender,
     places: {search: {search: async () => { assert.equal(searchedWeb.length, 1, 'asked before the map answered'); return {places: [CARD], center: {lat: 31.2, lng: 121.4}, from: 'here', city: '示例市'}; }}, recommender}});
-  // The map found plenty: a slow search is waited for a moment only, and the writer goes on without it.
+  // The map found plenty: it answers alone, and nothing waits for the web.
   wrote.length = 0;
   const slow = async (words, signal) => new Promise(done => { const timer = setTimeout(done, 400, 'late'); signal.addEventListener('abort', () => clearTimeout(timer)); });
   const before = Date.now();
-  await recommendPlaces({call: {callId: 'r6', args: {want: '火锅', query: '火锅', near: '示例广场'}}, owner: 'other', bridge: bridgeFor([]), location: null, research: slow, researchGraceMs: 20,
+  await recommendPlaces({call: {callId: 'r6', args: {want: '火锅', query: '火锅', near: '示例广场'}}, owner: 'other', bridge: bridgeFor([]), location: null, research: slow,
     places: {search: {search: async () => ({places: [CARD, {...CARD, key: 'k2'}, {...CARD, key: 'k3'}], center: null, from: 'named', anchor: '示例广场'})}, recommender}});
   assert.equal(wrote[0].reference, ''); assert(Date.now() - before < 300, 'the map\'s answer is not held for the web');
   // The map found little: the same search is waited for.
   wrote.length = 0;
-  await recommendPlaces({call: {callId: 'r7', args: {want: '逛逛', query: '去处', near: '示例广场'}}, owner: 'other', bridge: bridgeFor([]), location: null, research: slow, researchGraceMs: 20,
+  await recommendPlaces({call: {callId: 'r7', args: {want: '逛逛', query: '去处', near: '示例广场'}}, owner: 'other', bridge: bridgeFor([]), location: null, research: slow,
     places: {search: {search: async () => ({places: [], center: null, from: 'named', anchor: '示例广场'})}, recommender}});
   assert.equal(wrote[0].reference, 'late');
   // No web search in this call, or a search that fails: the map and the writer as before, with no reference.
