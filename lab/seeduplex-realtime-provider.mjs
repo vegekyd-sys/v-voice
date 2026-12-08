@@ -61,6 +61,11 @@ const SPEECH_STALL_MS = 15_000;
 // reconnected to the same conversation, as for a stalled answer. A turn opened while V was quiet is never cut short:
 // people talking on for a minute are waited for (f07c7da7: 44 s, answered when they stopped).
 const STUCK_TURN_MS = 12_000;
+// A turn is only taken for stuck once the caller has stopped speaking this long and the service still has not ended it
+// (it ends a finished sentence in about 1–1.6 s). One that stays open longer than STUCK_TURN_HARD_MS goes regardless.
+// (Synthetic call ff9ca87b, 12-08 23:2x: a 12-s request was cut by the reconnect as it ended and never heard at all.)
+const STUCK_QUIET_MS = 3_000;
+const STUCK_TURN_HARD_MS = 45_000;
 // A fifth of a second of audio waiting to be sent is a backlog.
 const INPUT_BACKLOG_BYTES = 16_000 * 2 / 5;
 const MAX_TOOL_CALLS = 100;
@@ -657,6 +662,10 @@ export class SeeduplexRealtimeVoiceBridge {
     const converted = this.resampler.push(audio);
     if (!converted.length) return;
     if (this.inputStall) this.inputStall.bytes += converted.length;
+    // When the caller last spoke, for the stuck-turn watch: a caller still speaking is never cut off.
+    let energy = 0;
+    for (let i = 0; i + 1 < converted.length; i += 2) energy += converted.readInt16LE(i) ** 2;
+    if (Math.sqrt(energy / Math.max(1, converted.length / 2)) > VOICE_RMS) this.lastVoicedAt = now;
     this.pendingInput = Buffer.concat([this.pendingInput, converted]);
     if (this.pendingInput.length > MAX_PENDING_INPUT_BYTES) {
       const keep = MAX_PENDING_INPUT_BYTES - MAX_PENDING_INPUT_BYTES % INPUT_FRAME_BYTES;
@@ -717,7 +726,10 @@ export class SeeduplexRealtimeVoiceBridge {
     this.#videoTick();
     const now = Date.now();
     const turn = this.turnOpen;
-    if (this.ready && !this.reconnecting && turn?.overReply && now - turn.at > (this.options.stuckTurnMs ?? STUCK_TURN_MS) &&
+    const stuckMs = this.options.stuckTurnMs ?? STUCK_TURN_MS;
+    // (Its own length is no sign: people speak for more than 12 s. The caller has stopped and the turn is still open.)
+    const quiet = now - Math.max(this.lastVoicedAt ?? 0, turn?.at ?? 0) > (this.options.stuckQuietMs ?? Math.min(STUCK_QUIET_MS, stuckMs));
+    if (this.ready && !this.reconnecting && turn?.overReply && now - turn.at > stuckMs && (quiet || now - turn.at > (this.options.stuckHardMs ?? STUCK_TURN_HARD_MS)) &&
       !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && now - this.lastInputAt < 2_000) {
       // Never the reconnect that ends the call: a stuck turn with no attempt left is left as it is.
       if (this.reconnectAttempts.filter(at => now - at < 60_000).length >= (this.options.maxReconnectAttempts ?? 3)) return void (turn.overReply = false);

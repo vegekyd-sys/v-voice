@@ -1462,6 +1462,41 @@ test("a caller turn opened while V's line still plays on the phone, finished ups
   assert.equal(quiet.reconnected, false);
 });
 
+test("a caller still speaking is never cut as a stuck turn; once they stop and the turn stays open, it is (synthetic call ff9ca87b)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  // A voiced frame (a tone well above the speech floor) and a silent one, 20 ms each.
+  const voiced = Buffer.alloc(640); for (let i = 0; i < 320; i++) voiced.writeInt16LE(i % 20 < 10 ? 4000 : -4000, i * 2);
+  const run = async ({ speakMs, completeAfterMs }) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 150, stuckQuietMs: 150, speechStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const begun = Date.now();
+    const frames = setInterval(() => bridge.sendAudio(Date.now() - begun < speakMs ? voiced : Buffer.alloc(640)), 20);
+    try {
+      // The service opens a reply in the first second of the caller's turn, as SeedRealtime does: the turn counts as over a reply.
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      sockets[0].message({ type: "response.created", response_id: "r" });
+      await tick(completeAfterMs ?? 0);
+      if (completeAfterMs != null) sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u", transcript: "一段很长的话" });
+      for (let i = 0; i < 100 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  // Talking well past the stuck time, then the service ends the turn soon after they stop: left alone.
+  const long = await run({ speakMs: 600, completeAfterMs: 650 });
+  assert.equal(long.reconnected, false, "a long sentence is not cut");
+  // They stop, and the turn stays open: reconnected.
+  const stuck = await run({ speakMs: 300 });
+  assert.ok(stuck.reconnected && stuck.stages.includes("turn-stuck"));
+});
+
 test("a call dialled again after its link was cut starts knowing the call so far and says no greeting (call 87de3f98)", async () => {
   const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
   const open = async (options) => {
