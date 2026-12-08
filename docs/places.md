@@ -126,7 +126,8 @@ the Shanghai machine (12-08, three lookups from V).
 
 `place-links.mjs`: 导航 opens Amap in mainland China (in the lookup's datum: GCJ-02 from Amap, WGS84 from Brave), Apple Maps on an iPhone elsewhere, Google Maps
 otherwise; walking when within 1.5 km, else public transport. 电话 is a `tel:` link to the place's (first) number,
-shown only when there is one. Both are icon buttons (导航 filled, 电话 tinted). The App opens `tel:` and any other
+shown only when there is one. The call leads (Tianyi 12-08: the card's action is the call, not the way): a round icon
+button in the card's bottom-right corner, no word; 导航 is a small grey link under the reason. The App opens `tel:` and any other
 outside link since build 61 (`H5WebHost.outside`); build 60 and earlier drop it.
 
 ## Later phases
