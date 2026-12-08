@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-places-20261208-2",
-  "version": "voice-places.20261208.2",
-  "entryCommit": "682822e97d9c226e7b406b18381b76f124a628ca",
-  "deviceEntryCommit": "682822e97d9c226e7b406b18381b76f124a628ca",
-  "filesSha256": "e6836fef893a4d535dc2abaaa69a495639798bb28f4c84a08f1438227e0db52c",
-  "registration": "voice-places-20261208-2/release.json",
-  "previousEntryCommit": "269e8f6e26cb1194ff9ae584b21380dd9c834954",
+  "release": "voice-place-actions-20261208",
+  "version": "voice-place-actions.20261208.1",
+  "entryCommit": "3e7b27f54636fe9236abf0c4373c235765e4854f",
+  "deviceEntryCommit": "3e7b27f54636fe9236abf0c4373c235765e4854f",
+  "filesSha256": "9755fece7f216eb6db458a243de24500d52ab8c9fb4deefb3a9f1d31fecfc8d7",
+  "registration": "voice-place-actions-20261208/release.json",
+  "previousEntryCommit": "682822e97d9c226e7b406b18381b76f124a628ca",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-08T17:39:00+08:00",
-  "runtimeDifference": "App 页面放开高德地图所需的脚本、eval、blob worker 和数据来源，App 里地点页显示高德地图而不是示意图。"
+  "validatedAt": "2026-12-08T19:40:00+08:00",
+  "runtimeDifference": "地点卡片底部加虚线底栏：左边小字导航，右边粉色电话按钮（tel: 链接）；卡片按内容定高。App 需 build 61 才能拨号。"
 }
