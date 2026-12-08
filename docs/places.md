@@ -94,6 +94,13 @@ picture). Either may be on a page alone or beside other blocks (a comparison, a 
   (`placeShelf.expand`) before anything is drawn; a map or cards a model wrote with its own coordinates or facts
   are dropped. The recommendation's own cards and pins use the same ids.
 
+## In the App
+
+The App's page runs under a content security policy (`ios/scripts/sync-h5-shell.mjs`). Amap's JS map needs scripts
+from `*.amap.com` that evaluate code (`'unsafe-eval'`) and start workers from blobs, and data from `*.amap.com` and
+`*.autonavi.com`; with the old policy the App drew only the sketch (12-08, the first production call). Inline scripts
+and frames stay closed (`tests/ios-web-release.test.mjs`). The shell comes from the server, so this needs no App build.
+
 ## Bandwidth and privacy
 
 - Amap's map is loaded by the phone straight from Amap (in China, near the caller): its script and tiles never pass

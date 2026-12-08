@@ -229,6 +229,13 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-places.20261208.2',date:'2026-12-08',
+    title:'App 里的地点推荐显示真正的高德地图',
+    items:[
+      '修复：在 App 里问附近的店，地图只画出示意图，没有街道。现在和网页一样显示高德地图，可以拖动和缩放。不需要更新 App。',
+    ],
+  },
+  {
     version:'voice-places.20261208.1',date:'2026-12-08',
     title:'问吃什么、去哪儿，V 查真实的店，在地图上指给你看',
     items:[
