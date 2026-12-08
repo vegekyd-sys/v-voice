@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Where a request goes: done by the voice model itself, or handed to V's backend. Each case is
-// spoken (synthesized speech, 16 kHz PCM beside the cases: audio/<sha1 of the words>.pcm) to the real voice model (SeedDuplex) with the real instructions and tool declarations of
+// spoken (synthesized speech, 16 kHz PCM beside the cases: audio/<sha1 of the words>.pcm) to the real voice model (SeedDuplex, or
+// ROUTING_MODEL=seedrealtime) with the real instructions and tool declarations of
 // the code under test (VOICE_EVAL_ROOT, default this checkout); everything a tool would do is a
 // stand-in here: no Gateway, no backend task, no message sent, nothing generated or paid for but
 // the voice model's own turn. What is recorded is what was set going: a creation command, a
-// backend task, a lookup, a lesson, or nothing.
+// backend task, a lookup, a lesson, places on the map (map), a route (route), or nothing.
 //
 //   node routing-eval.mjs cases.json out-dir [repeats]
 //
@@ -129,10 +130,14 @@ async function run(item, round) {
     prepare: async ({topic, result}) => { effect('lesson', topic); if (result && backend?.script) return {title: String(topic).slice(0, 12), say: backend.script, show: []}; return {title: String(topic).slice(0, 12), say: '（评测替身讲稿）好，这件事简单说是这样的。', show: []}; }}, {get: (target, name) => name in target ? target[name] : () => null});
   const calendar = async args => { effect('lookup', 'feishu_calendar ' + JSON.stringify(args)); if (fail('feishu_calendar')) throw Error(fail('feishu_calendar')); return AGENDA; };
   const larkRead = async args => { effect('lookup', 'lark_read ' + JSON.stringify(args)); if (fail('lark_read')) throw Error(fail('lark_read')); return {items: []}; };
+  // Places (code that has them): the lookup and the route are stand-ins that find nothing; what was asked is the record.
+  const places = {search: {available: true, search: async ({query, near, here}) => { effect('map', JSON.stringify({query, near: here ? 'here' : near})); return {places: [], center: null, from: here ? 'here' : 'named'}; },
+      route: async ({to, from}) => { effect('route', JSON.stringify({to, from})); return {route: null, unknown: true}; }},
+    recommender: {available: true, hold() {}, recommend: async () => ({say: '（评测替身推荐稿）我按你说的挑了两家，第一家走过去十分钟。', cards: []})}};
   let service, timer;
   const client = new Client();
   try {
-    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seeduplex: key, seedrealtime: key}, ...(taskPromise ? {taskPromise} : {}), ...(taskReply ? {taskReply} : {}), mediaCli, assets, lesson, calendar, larkRead,
+    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seeduplex: key, seedrealtime: key}, ...(taskPromise ? {taskPromise} : {}), ...(taskReply ? {taskReply} : {}), mediaCli, assets, lesson, calendar, larkRead, places,
       ...(materialModule && boardModel ? {materialCheck: materialModule.createMaterialCheck({complete: boardModel})} : {}), loadContext: async () => '', searchAcknowledgment: 'off',
       audit: event => { if (/^task\.reply-/u.test(event.type)) record.judged.push({at: stamp(), type: event.type.slice(5)}); if (/^task\.promise-/u.test(event.type)) record.judged.push({at: stamp(), type: event.type.slice(13), ...(event.handOn !== undefined ? {handOn: event.handOn, probability: event.probability} : {}), ...(event.looked ? {looked: event.looked} : {}), ...(event.followOn ? {followOn: true} : {})}); if (event.type === 'tool.delivered' && event.name === 'delegate_to_v') deliveredAt = Date.now(); if (backend && /^(backend\.|lesson\.|tool\.delivered)/u.test(event.type)) record.audits = [...(record.audits ?? []), {at: stamp(), type: event.type, ...(event.name ? {name: event.name} : {})}]; board.observe?.(event); assets.observe?.(event); if (event.type === 'tool.delivered' && event.status && event.status !== 'ok') record.errors.push(`${event.name}: ${event.status}`); }});
     const reservation = await service.reserve({model: voiceModel, sessionKey: 'agent:makaron:feishu:group:routing_eval', inputSampleRate: 16000, ...(item.setup?.entry === 'bound' ? {sessionBound: true} : {})});
@@ -192,7 +197,7 @@ async function run(item, round) {
 const results = [], queue = [];
 // Sessions are started at least a few seconds apart.
 let gate = Promise.resolve();
-const paced = work => { const turn = gate.then(() => delay(Number(process.env.ROUTING_GAP_MS ?? 4000))); gate = turn.catch(() => {}); return turn.then(work); };
+const paced = work => { const turn = gate.then(() => delay((Number(process.env.ROUTING_GAP_MS) || 4000))); gate = turn.catch(() => {}); return turn.then(work); };
 for (let round = 1; round <= Number(repeats); round++) for (const item of cases) queue.push(async () => {
   // (The voice service refuses new sessions for a while after too many: wait and try the case again.)
   let record = await paced(() => run(item, round));

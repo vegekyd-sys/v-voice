@@ -1297,7 +1297,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         if(call.name===PLACES_TOOL.name){
           if(!placeTools(s).length)throw Error('推荐地点尚未就绪');
           lessonHandled=true;
-          result=resumeCut(s,call,ownerBridge,call.args.query)??await recommendPlaces({call,owner:s.id,bridge:ownerBridge,location:s.location??null,places,invoke:(name,args,{timeoutMs=9000}={})=>s.gateway.request('tools.invoke',{agentId:s.agentId,sessionKey:s.sessionKey,name,args},{timeoutMs}),ask:s.latestUserTurn?.text??'',quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),signal:controller.signal,audit,settle:()=>quiet(s,8000),live:()=>current(s)&&s.epoch===epoch});
+          result=resumeCut(s,call,ownerBridge,call.args.query)??await recommendPlaces({call,owner:s.id,bridge:ownerBridge,location:s.location??null,places,invoke:(name,args,{timeoutMs=9000}={})=>s.gateway.request('tools.invoke',{agentId:s.agentId,sessionKey:s.sessionKey,name,args},{timeoutMs}),ask:s.latestUserTurn?.text??'',retell:traitsOf(s).typedTurns===true,quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),signal:controller.signal,audit,settle:()=>quiet(s,8000),live:()=>current(s)&&s.epoch===epoch});
         }
         // The way somewhere, on the screen's map; the facts come back for the model to say itself (places-call.mjs).
         if(call.name===ROUTE_TOOL.name){

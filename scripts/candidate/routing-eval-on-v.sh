@@ -29,7 +29,7 @@ for item in json.load(open(sys.argv[1])):
 PY
 ssh v "mkdir $work/audio"; tar cf - -C artifacts/routing-audio . | ssh v "tar xf - -C $work/audio"
 ssh v "cat > $work/cases.json" < "$cases"
-ssh v "sudo -n -u openclaw /opt/node-v22.23.1/bin/node $root/launch.private.cjs $root/environment.private.json /usr/bin/env ROUTING_DEBUG='${ROUTING_DEBUG:-}' ROUTING_ONLY='${ROUTING_ONLY:-}' ROUTING_LANES='${ROUTING_LANES:-2}' ROUTING_MODEL='${ROUTING_MODEL:-}' ROUTING_JUDGE='${ROUTING_JUDGE:-}' ROUTING_SAID_CHARS='${ROUTING_SAID_CHARS:-}' ROUTING_TASK_REPLY='${ROUTING_TASK_REPLY:-}' /opt/node-v22.23.1/bin/node $work/code/scripts/candidate/routing-eval.mjs $work/cases.json $work/out $repeats"
+ssh v "sudo -n -u openclaw /opt/node-v22.23.1/bin/node $root/launch.private.cjs $root/environment.private.json /usr/bin/env ROUTING_DEBUG='${ROUTING_DEBUG:-}' ROUTING_ONLY='${ROUTING_ONLY:-}' ROUTING_LANES='${ROUTING_LANES:-2}' ROUTING_MODEL='${ROUTING_MODEL:-}' ROUTING_GAP_MS='${ROUTING_GAP_MS:-}' ROUTING_JUDGE='${ROUTING_JUDGE:-}' ROUTING_SAID_CHARS='${ROUTING_SAID_CHARS:-}' ROUTING_TASK_REPLY='${ROUTING_TASK_REPLY:-}' /opt/node-v22.23.1/bin/node $work/code/scripts/candidate/routing-eval.mjs $work/cases.json $work/out $repeats"
 out="artifacts/routing-eval-$stamp${ref:+-${ref:0:8}}"; mkdir -p "$out"
 ssh v "sudo -n cat $work/out/results.json" > "$out/results.json"
 ssh v "rm -rf $work/code $work/cases.json $work/audio; sudo -n rm -rf $work" || true

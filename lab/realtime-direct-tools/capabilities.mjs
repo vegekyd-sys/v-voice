@@ -103,7 +103,7 @@ export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
  * missing here is simply not mentioned to such a model; `UNBRIEFED` says which tools are left out on purpose.
  */
 export const TOOL_BRIEFS=Object.freeze([
-  {tools:['web_search'],line:'搜索：上网查新闻、比分、股价、天气、价格、公开资料，几秒内回来'},
+  {tools:['web_search'],line:'搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来'},
   {tools:['web_fetch'],line:'网页：打开一个网址读原文'},
   {tools:['current_time'],line:'时间：现在的上海时间、日期、星期'},
   {tools:['memory_search'],line:'记忆：用户的个人记忆、家人、偏好、项目历史、以前聊过的事'},
@@ -111,7 +111,7 @@ export const TOOL_BRIEFS=Object.freeze([
   {tools:['exec'],line:'创作：直接生成或修改一张图片、一个短视频'},
   {tools:['show_content'],line:'上屏：把已有的真实内容放到屏幕上',display:true},
   {tools:['explain_on_board'],line:'讲解：准备一段带画面和真实图片的讲解稿或故事，由你念出来'},
-  {tools:['recommend_places'],line:'推荐地方：查真实的饭店、酒店、咖啡馆，在屏幕上放地图和卡片，并写好推荐稿由你念出来',display:true},
+  {tools:['recommend_places'],line:'地图找店：按类别查一片地方附近真实的饭店、咖啡馆、酒店、公园、展馆，在屏幕上放地图和卡片，并写好推荐稿由你念出来（不知道正在办什么活动）',display:true},
   {tools:['show_route'],line:'路线：查怎么去一个地方（多远、多久、怎么走），在屏幕地图上画出路线和导航按钮',display:true},
   {tools:['delegate_to_v'],line:'办事：多步调研、写文档、发消息、改日程等长任务或写操作，由后台持续完成'},
   {tools:['cancel_task'],line:'取消：取消正在执行的后台任务'},

@@ -8,10 +8,10 @@ import {createHash} from 'node:crypto';
 // Kept short: every call of a model with the trait carries it, and a longer setup made Gemini's first voice slower
 // (12-06 A/B). What to do after a recommendation comes with its result (places-call.mjs PLACES_FOLLOW_UP).
 export const PLACES_TOOL = Object.freeze({type: 'function', name: 'recommend_places',
-  description: '推荐真实的地方：用户想找吃饭、住宿、喝咖啡、玩的地方，或要换一批（近一点、便宜点、换一类）时调用。它查真实的店，在屏幕上放地图和卡片，写好讲稿给你念。调用后只说一句短话等讲稿，不要自己推荐或编店名。',
+  description: '在屏幕上放地图和地点卡，并写好讲稿给你念：按类别查一片地方附近真实的店和场所（名字、距离、评分、营业时间、电话），不知道那里正在办什么活动、展览或演出。用户说了要哪类地方（吃饭、咖啡、住宿、公园、美术馆），或已经说定的场所想看在哪、多远，或要换一批时调用；只说去哪玩、想逛逛，没说哪类，不要调用，先搜索或问一句。调用后只说一句短话等讲稿，不要自己推荐或编店名。',
   parameters: {type: 'object', additionalProperties: false, required: ['want', 'query', 'near'], properties: {
-    want: {type: 'string', description: '用户要什么，用用户的话写全（口味、预算、人数、不要哪几家）。'},
-    query: {type: 'string', description: '地图搜索词，只写类别：国内用中文（川菜、火锅、酒店、咖啡），国外用英文（hotpot、hotel）。'},
+    want: {type: 'string', description: '用户要什么，用用户的话写全（口味、预算、人数、不要哪几家）；先搜索过的，写上搜到的要点。'},
+    query: {type: 'string', description: '地图搜索词：一类地方（川菜、火锅、咖啡、酒店、公园、美术馆）或一个具体场所的名字；国外用英文（hotpot、hotel）。“好玩、人少、适合逛”这类要求写进 want，不写这里（地图按词找店，搜不到）。'},
     near: {type: 'string', description: '用户说附近、这里、我家附近时写 here（工具自己取位置）；否则写那个地方的当地叫法，带上城市，例如 上海新天地、Shibuya Station。'},
   }}});
 

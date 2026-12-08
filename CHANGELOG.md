@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-08 — Places: search first, the map when it helps (`voice-places-search.20261208.1`)
+
+- `recommend_places`, its `query` and the routing line now say what the map tool knows (places of a kind around a point: names, distance, rating, hours, phone; nothing of what is on there), and `web_search` says it finds what is on and what people say. The model chooses: what is on, what is worth it or what people think is searched first and talked through, with no map when that answers it; a kind of place, or a settled place the caller wants to see, goes on the map. Wishes such as 好玩、人少、适合逛 go in `want`, not the map's search word. Production call d1b04a4d (12-08 22:09): 「明天去哪里玩」 went straight to the map twice and found nothing (a wish as the search word: 「逛逛」「人少的地方」 find no place around 新天地, 「景点」「美术馆」 find twelve). When the map still finds nothing for the word: Gemini and GPT Live are told so and choose again (search, a kind, or a question); on SeedRealtime and SeedDuplex, which never answer a text note, the writer is given the search word and offers a search or asks for a kind. No keyword lists; every model gets the same text (the GPT Live router through its notes and tool list).
+
 ## 2026-12-08 — The card V names slides into view (`voice-place-follow.20261208.1`)
 
 - The place strip slides to the card V is talking about with its own frame-by-frame animation (snapping off while it slides) instead of `scrollTo({behavior: 'smooth'})`. WebKit dropped the smooth sideways scroll whenever the board scrolled up or down at the same moment — in the App, with Amap's map making the page taller than the panel — so the named card lit up off the screen (Tianyi's call 12-08). A swipe still stops the slide and snaps.
