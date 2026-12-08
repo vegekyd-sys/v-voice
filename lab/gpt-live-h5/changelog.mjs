@@ -229,6 +229,13 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-place-follow.20261208.1',date:'2026-12-08',
+    title:'讲到哪家，卡片就滑到哪家',
+    items:[
+      'V 讲到某家店时，下面的卡片会滑到屏幕中间。之前在 App 里画面同时上下滚动时，卡片只在屏幕外亮起来，没有滑过来。',
+    ],
+  },
+  {
     version:'voice-place-actions.20261208.1',date:'2026-12-08',
     title:'地点卡片可以直接打电话',
     items:[

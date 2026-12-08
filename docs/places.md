@@ -75,6 +75,8 @@ picture). Either may be on a page alone or beside other blocks (a comparison, a 
 
 - `places`: a card for each place, in a strip swiped sideways; the next card's edge shows, dots under it say where
   you are. The card V names slides to the middle, unless the caller has touched the strip in the last moment. The
+  slide is animated by the page itself, not by `scrollTo`'s smooth scroll, which WebKit drops when the board scrolls
+  up or down at the same moment (12-08: in the App the named card lit up off the screen). The
   card that is on is the one in the middle, the others faded (no frame round it); a card whose picture is not found
   has none, its number by the name (12-07 on a phone: a blank square and a thick frame crowded the card).
 - The map is fitted again whenever its size changes, until the caller moves it: made before the board had its size,

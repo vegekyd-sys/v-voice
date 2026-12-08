@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-08 — The card V names slides into view (`voice-place-follow.20261208.1`)
+
+- The place strip slides to the card V is talking about with its own frame-by-frame animation (snapping off while it slides) instead of `scrollTo({behavior: 'smooth'})`. WebKit dropped the smooth sideways scroll whenever the board scrolled up or down at the same moment — in the App, with Amap's map making the page taller than the panel — so the named card lit up off the screen (Tianyi's call 12-08). A swipe still stops the slide and snaps.
+
 ## 2026-12-08 — Place cards call the place; the App opens any outside link (`voice-place-actions.20261208.1`, App build 61)
 
 - Place cards end in a foot under a dashed line: a blush call pill with only its icon on the right, a `tel:` link wherever the place has a number, in the App too (`place-links.mjs` `callLink`, first of several numbers), and 导航 as a quiet grey link on the left. Each card is as tall as its own words. The route row under the map keeps a light 导航 pill.

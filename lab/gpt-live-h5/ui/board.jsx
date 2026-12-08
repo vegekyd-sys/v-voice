@@ -1027,12 +1027,27 @@ function Places({block, view}) {
   const app = typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.voice);
   const iphone = app || typeof navigator !== 'undefined' && /iPhone|iPad/u.test(navigator.userAgent ?? '');
   const on = placeOn(view), index = items.findIndex(item => `${block.id}/${item.id}` === on);
-  // The card that is on is slid to the middle of the strip; never while the caller's finger is on it.
+  // The card that is on is slid to the middle of the strip; never while the caller's finger is on it. The slide is
+  // drawn frame by frame, not scrollTo's smooth: WebKit drops a smooth sideways scroll when the board scrolls up or
+  // down at the same moment, which it does when V's words reach a card (12-08, a call in the App: the card V named
+  // lit up off the screen). The strip's snapping is off while it slides, or each step would snap back.
   useEffect(() => {
     const host = strip.current, card = index >= 0 ? host?.children[index] : null;
     if (!host || !card || Date.now() - touched.current < 1200) return;
-    const left = card.offsetLeft - (host.clientWidth - card.offsetWidth) / 2;
-    if (Math.abs(host.scrollLeft - left) > 4) host.scrollTo?.({left, behavior: 'smooth'});
+    const from = host.scrollLeft, to = Math.max(0, Math.min(host.scrollWidth - host.clientWidth, card.offsetLeft - (host.clientWidth - card.offsetWidth) / 2));
+    if (Math.abs(from - to) <= 4 || typeof requestAnimationFrame !== 'function') return;
+    let frame = 0, start = 0;
+    const done = () => { host.style.scrollSnapType = ''; };
+    const step = time => {
+      if (Date.now() - touched.current < 1200) return done();
+      start ||= time;
+      const t = Math.min(1, (time - start) / 380);
+      host.scrollLeft = from + (to - from) * (1 - (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(step); else done();
+    };
+    host.style.scrollSnapType = 'none';
+    frame = requestAnimationFrame(step);
+    return () => { cancelAnimationFrame(frame); done(); };
   }, [index, items.length]);
   // Where the caller's swipe comes to rest, that card is on.
   const rested = () => {
