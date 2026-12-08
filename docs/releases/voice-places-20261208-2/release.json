@@ -31,9 +31,8 @@
     "生产首通 App 电话（Tianyi 17:17 截图）地点页只有示意图：旧 CSP 拦下 webapi.amap.com。",
     "Playwright WebKit：旧 CSP 复现失败；新 CSP 下地图 complete 并画出街道。",
     "发布后从生产按 App 的路径取 ios-shell-release.json，index.html 的 CSP 为新策略；用该策略在 WebKit 渲染高德地图成功。",
-    "PR #366 CI、main CI 通过；npm test 1866/1866；两节点 682822e9、filesSha256 一致；Gateway 未重启。"
+    "PR #366 CI、main CI 通过；npm test 1866/1866；两节点 682822e9、filesSha256 一致；Gateway 未重启。",
+    "Tianyi 12/08 真机 App 确认：地点页显示高德地图。"
   ],
-  "notVerified": [
-    "真机 App 里还没看到高德地图（App 空闲回前台后才换新页面）。"
-  ]
+  "notVerified": []
 }
