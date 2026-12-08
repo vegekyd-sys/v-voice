@@ -45,6 +45,10 @@ test('after-call facts are given only where a result is actually delivered, and 
   // Facts, not wording: no ready-made sentence for V to say back (12-08 505f3ea4).
   assert.match(facts,/不是台词/u);assert.doesNotMatch(facts,/可以先挂电话/u);
   assert.match(BACKEND_CALLER_STATE,/也可能已经挂断/u);
+  // With a screen, where the result goes is written under the task: V tells that it takes a while, the place only if asked.
+  const shown=handoffFacts({sessionKey:'agent:makaron:feishu:group:oc_x',delivers:true,screen:true});
+  assert.match(shown,/一两分钟以上/u);assert.match(shown,/屏幕上已经写着/u);assert.match(shown,/不用特意说/u);assert.match(shown,/不是台词/u);
+  assert.doesNotMatch(facts,/屏幕上/u);
 });
 
 test('recent turns and the caller\'s last words, for a judge and a host hand-on', () => {

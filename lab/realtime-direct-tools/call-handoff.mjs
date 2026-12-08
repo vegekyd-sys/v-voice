@@ -65,9 +65,12 @@ export function taskCardPlace(sessionKey) {
  * Facts for the voice model when a task is accepted. Facts and a permission, never a line to say:
  * the model decides whether this caller needs to hear it, and in its own words.
  */
-export function handoffFacts({sessionKey, delivers=false}={}) {
+export function handoffFacts({sessionKey, delivers=false, screen=false}={}) {
   const place = delivers ? taskCardPlace(sessionKey) : null;
   if (!place) return '';
+  // On a phone with a screen, where the result goes is written under the task there (call-view.mjs, Tianyi 12/08: "进入
+  // 后台，主要提示的也不是可以去群里，本质上是告诉用户时间比较长"): V says it takes a while; the place only if asked.
+  if (screen) return `交接后的情况（是事实，不是台词）：这类事一般要一两分钟以上才有结果；它会一直做到完成，来电者挂断电话也不会停；做好以后结果会发到${place}，来电者的屏幕上已经写着。来电者多半不知道要花这么久。接下这件事时，把这一点揉进你接下它的那句话里，让来电者明白这要一会儿、不用在电话上干等；结果会去哪里不用特意说，对方问起再说。按这通电话的语气和这件事本身来说，每次说法都不一样，不要套用上面的原话。这一句没来得及说，就在你下一次开口时说。不提后台、系统，不报具体分钟数；只说一次，对方还想聊就接着聊。`;
   // (Tianyi, call 70fdf5bb 12-08: V said "不用在这儿等" but not that it takes a while, nor where the result goes.
   // Every handed-on task takes a while — 75 s and 90 s on that call — so it is said when the task is taken, not "if".)
   // (Facts only, never wording to repeat: given as sentences, V said them back word for word on every task, 12-08 505f3ea4.)

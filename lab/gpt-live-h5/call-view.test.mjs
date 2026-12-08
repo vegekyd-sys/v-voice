@@ -155,3 +155,17 @@ test('a backend task tells the caller on the status line that hanging up does no
  const status=resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000);
  assert.equal(status.key,'task');assert.equal(status.hint,'挂断也会继续');assert.match(status.full,/挂断电话也会继续/u);
 });
+
+test('a backend task whose result goes to the call\'s Feishu chat says it takes a while and where to look (Tianyi 12/08)',()=>{
+ for(const [resultsIn,place] of [['group','飞书群里'],['direct','飞书私聊里']]){
+  const tasks=createAvatarTasks();
+  tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true,resultsIn},1000);
+  const status=resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000);
+  assert.equal(status.hint,`需要些时间 · 稍后在${place}看结果`);
+  assert.match(status.full,new RegExp(`挂断电话也会继续，完成后结果发到${place}`,'u'));
+ }
+ // A place the page does not know is not shown.
+ const tasks=createAvatarTasks();
+ tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true,resultsIn:'elsewhere'},1000);
+ assert.equal(resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000).hint,'挂断也会继续');
+});

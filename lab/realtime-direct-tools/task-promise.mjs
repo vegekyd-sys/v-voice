@@ -27,11 +27,16 @@
 // a thing, a guide, the news or the weather that V answered itself is enough; how work, a project or a person is going
 // now, answered from an old memory or "记录里没有", is not.
 //
+// Asking how the backend's task is going (`openclaw_agent_control`, mode `status`) is a lookup too: it starts nothing.
+// Call b293cddc (12/08, after a redial): asked what to do about the call that dropped, V checked the status, found no task
+// running, said "我重新连一次小顾" and handed nothing on; the host handed it on only two caller turns (31 s) later.
+//
 // One attempt per caller turn. Nothing happens while a task already runs (one task per call), while a tool is
 // pending, while the caller is speaking, or when the turn used any tool other than a quick lookup.
 
 /** The tools that only look something up quickly: a turn answered with these alone may still need the backend. */
 export const LOOKUPS=new Set(['memory_search','web_search','web_fetch','read','feishu_calendar','lark_read','current_time']);
+const lookup=(name,args)=>LOOKUPS.has(name)||name==='openclaw_agent_control'&&args?.mode==='status';
 
 export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=()=>'',known=()=>'',now=Date.now,settleMs=1500,silentMs=4000}) {
   if(typeof judge!=='function')throw Error('a task judge is required');
@@ -43,7 +48,7 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
     },
     /** A tool call in this turn: the model acted on it, unless it only looked something up (then V's answer is judged). */
     // (What V said before a lookup, "我查一下", is not its answer: the answer is what it says once the lookup is back.)
-    started(name){if(LOOKUPS.has(name)){if(!looked.includes(name))looked.push(name);busyAt=now();said=null;saidAt=0;verdict=undefined;}else invoked=true;},
+    started(name,args){if(lookup(name,args)){if(!looked.includes(name))looked.push(name);busyAt=now();said=null;saidAt=0;verdict=undefined;}else invoked=true;},
     assistant(text=''){
       if(invoked||attempted||!request)return;
       const value=String(text??'').trim();if(!value)return;

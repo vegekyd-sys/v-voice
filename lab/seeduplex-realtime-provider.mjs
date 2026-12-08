@@ -431,8 +431,20 @@ export class SeeduplexRealtimeVoiceBridge {
     this.upstreamReplyOpen = false;
     this.reopenWaiters = [];
     this.callLog = [];
-    if (this.profile?.vision) {
-      // What was said, kept short, for a new dialog when 主动说话 is switched on (setProactive).
+    // A call the page dialled again after its link was cut (`resume`, from the lost call's lastWords(); trait `redial`):
+    // the new dialog starts knowing what was said, the way switching 主动说话 on does, and says no greeting: the caller
+    // takes it up where it was (12-08: 8 of 44 web calls on the Candidates' tunnels were cut, 87de3f98 among them, and
+    // were dialled again by hand, the caller repeating what was going on).
+    const resume = Array.isArray(options.resume?.callLog) ? options.resume : null;
+    this.resumedCall = Boolean(resume);
+    if (resume) {
+      this.callLog = resume.callLog.slice(-CALL_LOG_LINES);
+      this.proactive = Boolean(this.profile?.vision && resume.proactive);
+      if (this.callLog.length) this.carried = "这通电话刚才断线，又接通了。断线前说过的话（按顺序）：\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") +
+        "\n接着这些往下说：不重新打招呼，不重复已经说过的话；来电者问起刚才没说完的事，从断开的地方接上。";
+    }
+    {
+      // What was said, kept short, for a new dialog when 主动说话 is switched on (setProactive) or the call is dialled again.
       const said = request.onTranscript;
       request.onTranscript = (role, text, final, ...rest) => {
         if (final !== false && typeof text === "string" && text.trim() && !rest[1]?.own) {
@@ -996,7 +1008,12 @@ export class SeeduplexRealtimeVoiceBridge {
     return true;
   }
 
+  /** What a call dialled again after this one's link was cut takes up (see `resume` in the constructor). */
+  lastWords() { return {callLog: this.callLog.slice(), proactive: this.proactive}; }
+
   triggerGreeting(instructions) {
+    // A call taken up again after a cut link says no greeting: the caller goes on where it was.
+    if (this.resumedCall) return;
     if (this.reconnecting && !this.terminal && !this.greetingRequested) return void (this.greetAfterReconnect = true);
     if (!this.ready || this.terminal || this.greetingRequested) return;
     // Seeduplex conversation.item.create injects paired history; it does not
@@ -1182,7 +1199,10 @@ export class SeeduplexRealtimeVoiceBridge {
   #handleEvent(event, replay=false) {
     const type = event?.type;
     const responseId = optionalString(event.response_id) ?? optionalString(event.response?.id);
-    if (!replay) this.lastUpstreamAt = Date.now();
+    // The stall clock runs from the last thing the service sent of a reply (`response.*`), not from any event: a caller
+    // turn it opened again and again kept it at zero while V's answer stood still (b293cddc, 12-08 21:59: a fresh
+    // transcription.started every 0.4 s for 15 s after the answer stopped at 0.8 s; V silent 25 s).
+    if (!replay && typeof type === "string" && type.startsWith("response.")) this.lastUpstreamAt = Date.now();
     // The model's own answer, from its first audio until *its* done (the stall watch, #watchInput()): its id, or true
     // when it came without one. The done of an answer it replaced, arriving late, leaves it open (call fa27bd3b, 12-08:
     // the answer before a tool call finished 0.3 s into the next, which then stopped after 2.3 s; with the watch closed,
@@ -1198,7 +1218,8 @@ export class SeeduplexRealtimeVoiceBridge {
     }
     // The caller's turn as the service has it: when it opened, and whether a reply of V's was still open then.
     // (V's answer still coming counts as a reply open, whatever late done of another reply closed upstreamReplyOpen: fa27bd3b.)
-    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen = {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen)};
+    // A turn the service opens again before the last one finished is the same turn: it keeps its first opening (b293cddc).
+    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen)};
     if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) this.turnOpen = null;
     if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.

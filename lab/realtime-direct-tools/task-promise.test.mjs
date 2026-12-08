@@ -152,3 +152,16 @@ test('a follow-up answered from the result the backend already brought back is j
   recovery.user('一共多少');recovery.assistant('三周合计三百三十一。');t=2000;recovery.tick();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(asked[0].known,'三周合计三百三十一。');
 });
+
+test('asking how the backend is doing is a lookup: finding nothing running and promising to redo it is judged (call b293cddc)', async () => {
+  const h=harness();
+  h.recovery.user('刚才电话断了，那个检查怎么样了');
+  h.recovery.started('openclaw_agent_control',{mode:'status'});
+  h.recovery.assistant('刚才那轮其实没在跑，我重新去查一遍。');
+  await h.at(1600);assert.deepEqual(h.asked[0].looked,['openclaw_agent_control']);
+  await h.at(1700);assert.equal(h.started.length,1);
+  // Cancelling the backend's task is an action, not a lookup: that turn is left alone.
+  const c=harness();c.recovery.user('别做了');c.recovery.started('openclaw_agent_control',{mode:'cancel'});
+  c.recovery.assistant('好，停了。');await c.at(5000);await c.at(6000);
+  assert.equal(c.asked.length,0);
+});

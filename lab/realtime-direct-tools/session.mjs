@@ -613,6 +613,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // and words, and the page draws along with what it says: a script written by another model and read out
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
   const traitsOf=s=>s.model==='gpt-live-11'&&gptLive?.scriptedLessons===true?{...traitsFor(s.model),explains:'lesson'}:traitsFor(s.model);
+  // Where a handed-on task's result is sent, for the page to say under the task ('group' | 'direct'); none without a target.
+  const resultsIn=s=>s.replyTarget&&!s.unidentified&&!s.publicVoice&&traitsOf(s).callHandoff?(/^agent:[^:]+:feishu:group:/u.test(s.sessionKey??'')?'group':/^agent:[^:]+:feishu:(?:direct|dm):/u.test(s.sessionKey??'')?'direct':null):null;
   // Lends the call's current picture to one tool call. Only the address leaves the service; it is revoked when the call ends.
   const lendLiveFrame=async(s,use)=>{
     const frame=s.frameUse&&frames.latest(s.id);if(!frame)return null;
@@ -1141,13 +1143,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const words=s.dialogue?.callerWords()??[];const question=(words.at(-1)?.endsWith(request.replace(/\s+/gu,' ').trim())?words.join('\n'):request).slice(-2000);
         // What V says meanwhile is written from the call by `taskReply` (task-reply.mjs); without one, nothing is said.
         // (A first hand-on also tells the caller it takes a while, they may hang up, and where the result goes: handoffFacts.)
-        const after=!followOn&&traitsOf(s).callHandoff?handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)}):'';
+        const after=!followOn&&traitsOf(s).callHandoff?handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget),screen:Boolean(s.display)}):'';
         const reply=taskReply?Promise.resolve(taskReply({request,said,dialogue:s.dialogue?.recent()??'',...(after?{after}:{})})).catch(()=>''):null;
         void onToolCall({callId,name:'delegate_to_v',args:{question,context:followOn?followOnContext(said):HOST_HANDOFF_CONTEXT},hostStarted:followOn?'follow-on':true,...(reply?{hostReply:reply}:{})});
     }
     const onToolCall=async call=>{
       if(!current(s))return;
-      if(!call.hostStarted)s.taskRecovery?.started(call.name);
+      if(!call.hostStarted)s.taskRecovery?.started(call.name,call.args);
       // The host handed this turn's task on a moment ago and the model now asks for the same: it is the one running.
       if(call.name==='delegate_to_v'&&!call.hostStarted&&s.hostTask&&s.hostTask.turn===s.latestUserTurn&&s.backend.snapshot()){
         audit({type:'task.promise-adopted',voiceSessionId:s.id,callId:call.callId});
@@ -1226,7 +1228,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
-      audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{}),...(call.name==='delegate_to_v'?{afterCall:true}:{})});
+      audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{}),...(call.name==='delegate_to_v'?{afterCall:true,...(resultsIn(s)?{resultsIn:resultsIn(s)}:{})}:{})});
       s.lookup.started(call);
       let result,backgroundAck=false,lessonHandled=false;
       try {
@@ -1283,7 +1285,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(s.backend.snapshot())throw Error('新任务未启动：这通电话已有一个 V 后台任务。未加入队列，不要说正在做。修改或补充原任务请调用 openclaw_agent_control 的 steer/followup；用户明确取消时先调用 cancel_task，再委派新任务。');
           admittedUserTurns.set(call.callId,s.latestUserTurn);if(traitsOf(s).callHandoff)callExcerpts.set(call.callId,s.dialogue.excerpt());
           if(s.heldResult){audit({type:'backend.result-superseded',voiceSessionId:s.id,callId:s.heldResult.callId});s.heldResult=null;}
-          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;s.lastFactAt=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,traitsOf(s).callHandoff||call.hostStarted?{...(traitsOf(s).callHandoff?{facts:handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)})}:{}),...(call.hostStarted?{host:true}:{})}:undefined);backgroundAck=true;
+          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;s.lastFactAt=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,traitsOf(s).callHandoff||call.hostStarted?{...(traitsOf(s).callHandoff?{facts:handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget),screen:Boolean(s.display)})}:{}),...(call.hostStarted?{host:true}:{})}:undefined);backgroundAck=true;
           // The task starts at once; V's short reply waits for its own reply to close (afterReply).
           // The task starts at once. A line written for it is said once V's own reply has closed, while the task
           // still runs and the caller is not talking; with none, the page's task status is all the caller gets.
@@ -1552,14 +1554,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
-      if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice}});
+      if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
         screen:shelfFor(s)?()=>assets.context(s.id):null,
         route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})})});
-      return s.model==='seeduplex'?new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket})
+      return s.model==='seeduplex'?new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,resume:s.resume})
         :new GrokVoiceBridge(owned,{createWebSocket,apiKey:apiKeys.grok,model:grokModel,voice:s.voice,speed:grokSpeed,expressiveTags:grokExpressiveTags});
     };
     s.bridge=makeBridge();

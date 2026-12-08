@@ -1395,3 +1395,68 @@ test("the late done of an answer that was replaced leaves the new answer watched
   assert.ok(turn.reconnected, "the turn over it is reconnected");
   assert.ok(turn.stages.includes("turn-stuck"));
 });
+
+test("a caller turn the service opens again every few hundred ms, while V's answer stands still, no longer keeps either watch from firing (call b293cddc)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async (watch) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, ...watch });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    // The same unfinished turn, opened again and again (b293cddc: every 0.4 s for 15 s).
+    const reopen = setInterval(() => sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" }), 30);
+    try {
+      sockets[0].message({ type: "response.created", response_id: "a" });
+      sockets[0].message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+      for (let i = 0; i < 150 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(reopen); clearInterval(frames); bridge.close(); }
+  };
+  const stall = await run({ speechStallMs: 200, stuckTurnMs: 60_000 });
+  assert.ok(stall.reconnected && stall.stages.includes("upstream-stall"), "the answer that stopped is reconnected");
+  const turn = await run({ speechStallMs: 60_000, stuckTurnMs: 200 });
+  assert.ok(turn.reconnected && turn.stages.includes("turn-stuck"), "the turn that never finishes is reconnected");
+});
+
+test("a call dialled again after its link was cut starts knowing the call so far and says no greeting (call 87de3f98)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const open = async (options) => {
+    const sockets = [], transcripts = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onTranscript: (...args) => transcripts.push(args),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, ...options });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s" + Math.random() } });
+    await connecting;
+    return { bridge, socket: sockets[0], transcripts };
+  };
+  // The first call: a few made-up lines, then the link is cut.
+  const first = await open({ profile: { ...SEED_REALTIME_PROFILE } });
+  first.socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u1", transcript: "帮我看看那台机器跑得怎么样" });
+  first.socket.message({ type: "response.output_audio_transcript.done", response_id: "r1", transcript: "好，我去看一下那台机器。" });
+  first.bridge.close();
+  const words = first.bridge.lastWords();
+  assert.ok(words.callLog.some((line) => line.text === "帮我看看那台机器跑得怎么样"));
+  // The redial: its dialog is told the lines before the cut, and it does not greet.
+  const second = await open({ profile: { ...SEED_REALTIME_PROFILE }, resume: words });
+  const created = second.socket.sent.find((event) => event.type === "session.create");
+  assert.match(JSON.stringify(created), /断线前说过的话/);
+  assert.match(JSON.stringify(created), /帮我看看那台机器跑得怎么样/);
+  second.bridge.triggerGreeting();
+  assert.equal(second.socket.sent.filter((event) => event.type === "speech_text_buffer.commit").length, 0);
+  // An ordinary call still greets.
+  const fresh = await open({ profile: { ...SEED_REALTIME_PROFILE } });
+  fresh.bridge.triggerGreeting();
+  assert.equal(fresh.socket.sent.filter((event) => event.type === "speech_text_buffer.commit").length, 1);
+  second.bridge.close(); fresh.bridge.close();
+});
