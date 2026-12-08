@@ -1350,3 +1350,48 @@ test("a stuck caller turn never uses the last reconnect: the call is not ended f
     assert.deepEqual(errors, []);
   } finally { clearInterval(frames); bridge.close(); }
 });
+
+test("the late done of an answer that was replaced leaves the new answer watched: stopped, it is reconnected (call fa27bd3b)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async (watch) => {
+    const sockets = [], stages = [];
+    let bridge;
+    bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      tools: [{ name: "process", description: "p", parameters: { type: "object", properties: {} } }],
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      // A tool refused at once: its result is back before the answer to it has begun.
+      onToolCall: (call) => bridge.submitToolResult(call.callId, { error: "只能管理本次电话发起的执行会话" }),
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, ...watch });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    try {
+      const s = sockets[0];
+      s.message({ type: "response.created", response_id: "a" });
+      s.message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+      s.message({ type: "conversation.item.input_audio_transcription.started", item_id: "u-1" });
+      s.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u-1", transcript: "你看一下这个" });
+      s.message({ type: "response.created", response_id: "t" });
+      s.message({ type: "response.function_call_arguments.done", response_id: "t", items: [{ call_id: "p1", name: "process", arguments: "{}" }] });
+      s.message({ type: "response.output_audio.started", response_id: "ans", tts_type: "default" });
+      // The answer it replaced finishes now, after the new one began.
+      s.message({ type: "response.output_audio.done", response_id: "a" });
+      s.message({ type: "response.done", response_id: "a" });
+      // The caller talks over the new answer, and the service sends nothing more.
+      s.message({ type: "conversation.item.input_audio_transcription.started", item_id: "u-2" });
+      for (let i = 0; i < 150 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  // Each watch on its own catches it: the answer that stopped, and the caller turn opened over it.
+  const stall = await run({ speechStallMs: 150, stuckTurnMs: 60_000 });
+  assert.ok(stall.reconnected, "the stalled answer is reconnected");
+  assert.ok(stall.stages.includes("upstream-stall"));
+  const turn = await run({ speechStallMs: 60_000, stuckTurnMs: 150 });
+  assert.ok(turn.reconnected, "the turn over it is reconnected");
+  assert.ok(turn.stages.includes("turn-stuck"));
+});

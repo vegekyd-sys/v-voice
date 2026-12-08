@@ -1183,9 +1183,13 @@ export class SeeduplexRealtimeVoiceBridge {
     const type = event?.type;
     const responseId = optionalString(event.response_id) ?? optionalString(event.response?.id);
     if (!replay) this.lastUpstreamAt = Date.now();
-    // The model's own answer, from its first audio until it is done (the stall watch, #watchInput()).
-    if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default";
-    if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type)) this.modelSpeechOpen = false;
+    // The model's own answer, from its first audio until *its* done (the stall watch, #watchInput()): its id, or true
+    // when it came without one. The done of an answer it replaced, arriving late, leaves it open (call fa27bd3b, 12-08:
+    // the answer before a tool call finished 0.3 s into the next, which then stopped after 2.3 s; with the watch closed,
+    // the caller talked to a silent V for 113 s).
+    if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default" && (responseId ?? true);
+    if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type) &&
+      (!responseId || this.modelSpeechOpen === true || this.modelSpeechOpen === responseId)) this.modelSpeechOpen = false;
     // Whether the service still holds a reply open, whoever's it is (before any reply is filtered out below).
     if (!replay && type === "response.created") {
       this.upstreamReplyOpen = true;
@@ -1193,7 +1197,8 @@ export class SeeduplexRealtimeVoiceBridge {
       if (this.turnOpen && Date.now() - this.turnOpen.at < 1_000) this.turnOpen.overReply = true;
     }
     // The caller's turn as the service has it: when it opened, and whether a reply of V's was still open then.
-    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen = {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen)};
+    // (V's answer still coming counts as a reply open, whatever late done of another reply closed upstreamReplyOpen: fa27bd3b.)
+    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen = {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen)};
     if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) this.turnOpen = null;
     if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.
