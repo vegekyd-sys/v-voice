@@ -20,7 +20,7 @@ const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
  * map tool is called through it). `settle()` waits for V to finish the line it is on; `live()` says
  * whether the call and its turn are still the same. Answers the tool's own result.
  */
-export async function recommendPlaces({call, owner, bridge, location, places, invoke, ask = '', quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
+export async function recommendPlaces({call, owner, bridge, location, places, invoke, ask = '', retell = false, quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
   const {want, query, near} = call.args, started = Date.now();
   bridge.beginBackgroundTool(call.callId, want);
   places.recommender.hold?.(owner);
@@ -45,10 +45,13 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   // (Where the caller is is not written down: only whether it was known, and how far the lookup got.)
   audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(found.via ? {via: found.via} : {}), ...(failure ? {failure} : {})});
   // The map looked and found nothing for this word (12-08, call d1b04a4d: 「明天去哪玩」 written as the search word,
-  // twice). The map finds kinds of places, not wishes, so the voice model is told so and chooses again itself: a
-  // search, the map with a kind, or a question. (Not the writer's "没查到": that answered a wish with nothing.)
-  if (!failure && !found.missing && !found.places.length && ['here', 'named'].includes(found.from)) {
-    audit({type: 'places.empty', voiceSessionId: owner, callId: call.callId, from: found.from});
+  // twice). The map finds kinds of places, not wishes. A model that acts on a note from the service (`retell`: Gemini,
+  // GPT Live) is told so and chooses again itself: a search, the map with a kind, or a question. SeedRealtime and
+  // SeedDuplex answer speech only (a text item is history, never answered), so for them the writer says it, told the
+  // search word, and offers a search or asks for a kind; the caller's answer is the next turn.
+  const empty = !failure && !found.missing && !found.places.length && ['here', 'named'].includes(found.from);
+  if (empty) audit({type: 'places.empty', voiceSessionId: owner, callId: call.callId, from: found.from, retell: Boolean(retell)});
+  if (empty && retell) {
     places.recommender.release?.(owner);
     if (!live()) return {placesDelivered: false, stale: true};
     bridge.completeBackgroundTool(call.callId, {cancelled: true});
@@ -57,7 +60,7 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
     return {placesDelivered: false, empty: true};
   }
   // Nothing found where the map could not look (no position, an unknown place): the writer says so and asks back.
-  const made = await places.recommender.recommend({owner, want, ask, found, quiet, signal}).catch(() => null);
+  const made = await places.recommender.recommend({owner, want, ask, query, found, quiet, signal}).catch(() => null);
   if (made) await settle();
   if (!live()) return {placesDelivered: false, stale: true};
   if (!made) {

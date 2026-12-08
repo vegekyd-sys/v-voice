@@ -62,18 +62,25 @@ test('no script: the hand-over is cancelled and the model told to say it found n
   assert(!late.some(entry => entry[0] === 'complete'));
 });
 
-test('the map looked and found nothing for the word: no writer, the hand-over cancelled, the model chooses again (search, a kind, or a question)', async () => {
+test('the map looked and found nothing for the word: a model that acts on a note chooses again (search, a kind, or a question); a speech-only model hears the writer, told the word', async () => {
   const log = [], audited = [];
   let wrote = 0, released = 0;
   const places = {search: {search: async () => ({places: [], center: {lat: 31.2, lng: 121.4}, from: 'named', anchor: '示例广场'})},
     recommender: {hold() {}, release() { released++; }, recommend: async () => { wrote++; return {say: '没查到', cards: []}; }}};
-  const result = await recommendPlaces({call: {callId: 'c6', args: {want: '明天轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(log), location: null, places, ask: '明天去哪玩', audit: event => audited.push(event)});
+  const result = await recommendPlaces({call: {callId: 'c6', args: {want: '明天轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(log), location: null, places, ask: '明天去哪玩', retell: true, audit: event => audited.push(event)});
   assert.deepEqual(result, {placesDelivered: false, empty: true});
   assert.equal(wrote, 0, 'the writer does not answer a wish with "nothing found"'); assert.equal(released, 1);
   assert.deepEqual(log.find(entry => entry[0] === 'complete')[2], {cancelled: true});
   const note = log.find(entry => entry[0] === 'user')[1];
   assert.match(note, /示例广场按「适合逛的去处」一家也没找到/u); assert.match(note, /web_search/u); assert.match(note, /不要编店名/u); assert.match(note, /明天去哪玩/u);
   assert(audited.some(event => event.type === 'places.empty' && event.from === 'named'));
+  // SeedRealtime and SeedDuplex never answer a text note: the writer says it, with the search word it was looked for by.
+  const asked = [], spoken = [];
+  const speechOnly = await recommendPlaces({call: {callId: 'c9', args: {want: '明天轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(spoken), location: null,
+    places: {...places, recommender: {...places.recommender, recommend: async args => { asked.push(args); return {say: '地图上按这个找不到具体的店，要不我上网查查？', cards: []}; }}}, audit: event => audited.push(event)});
+  assert.equal(speechOnly.placesDelivered, true); assert.equal(asked[0].query, '适合逛的去处');
+  assert(!spoken.some(entry => entry[0] === 'user'), 'no note a speech-only model would never answer');
+  assert(audited.some(event => event.type === 'places.empty' && event.retell === false));
   // Where the map could not look (no position, a place it does not know), the writer still asks back.
   await recommendPlaces({call: {callId: 'c7', args: {want: 'x', query: '咖啡', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: null,
     places: {...places, search: {search: async () => ({places: [], center: null, from: 'here'})}}});

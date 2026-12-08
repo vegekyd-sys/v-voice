@@ -32,11 +32,14 @@ when that answers it; a kind of place, or a place already settled that the calle
 `recommend_places`; the way there to `show_route`. No keyword lists in the service: the routing line
 (`PLACES_ROUTING`), the tool's description and `query`'s description are all the models get (the GPT Live router
 gets the same through its notes and the tool list). Wishes such as "好玩、人少、适合逛" go in `want`, not `query`.
-When the map still comes back empty for the word (the lookup worked, at the caller or a named place), no script is
-written: the hand-over is cancelled and the voice model is told, in a note, that the map found nothing for that word
-and finds kinds of places only, and it chooses again itself: `web_search`, the map with a kind, or a question
-(`places.empty` in the record). The writer still answers where the map could not look (no position, an unknown
-place). SeedRealtime routing eval (`scripts/candidate/places-routing-cases.json`, `ROUTING_MODEL=seedrealtime`,
+When the map still comes back empty for the word (the lookup worked, at the caller or a named place), it is said
+by whoever can act on it (`places.empty` in the record, with `retell`). A model that acts on a note from the service
+(`typedTurns`: Gemini 4 Live, GPT Live 1.1) gets no script: the hand-over is cancelled and it is told the map found
+nothing for that word and finds kinds of places only, and chooses again itself (`web_search`, the map with a kind,
+or a question). SeedRealtime and SeedDuplex answer speech only (a text item is history, never answered: the eval
+showed V silent after 「好，我去看看」), so the writer says it, given the search word (`query`): it says the map has no
+such place and offers to search what is on, or asks for a kind; the caller's answer is the next turn. The writer
+also still answers where the map could not look (no position, an unknown place). SeedRealtime routing eval (`scripts/candidate/places-routing-cases.json`, `ROUTING_MODEL=seedrealtime`,
 every tool a stand-in): main sent 「去哪玩」 and 「周末带孩子去哪玩」 to the map in 4 of 4 runs.
 
 ## Flow

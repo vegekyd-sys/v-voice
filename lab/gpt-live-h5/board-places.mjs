@@ -12,6 +12,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 输入是一个 JSON：
 - want：用户要找什么、有什么要求（口味、预算、人数、安静、离得近、不要哪几家）。
 - ask：用户的原话（语音识别，可能夹着旁人的话）。
+- query：地图这次用的搜索词。地图只按一类地方或店名找（火锅、咖啡、公园、美术馆），不懂“好玩、适合逛、人少”这类要求。
 - found：查到的地方，每个有编号 n、名字、距离（distance：多远，走得到的附上步行分钟；有的话）、评分、价位、今天的营业时间、是否开着、种类、地址。
 - missing："location" 表示用户要找他附近的，但这次拿不到他的位置（没给定位权限或定位失败）。这时不要说没查到，直接请他说一个地名或者附近的地标。
 - from：距离是从哪里量的："here" 是用户现在的位置，"named" 是用户说的那个地方（anchor 是它的名字），"none" 表示没有位置，不知道远近。
@@ -24,7 +25,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 
 # 怎么挑
 - 按 want 和 ask 挑，一般 3 家；用户只问一家（“第二个怎么样”）就只讲那一家，picks 里只放它；用户要“再来几家”“换一批”就挑 shown 里没有的。
-- 只从 found 里挑，picks 的顺序就是讲的顺序。不合要求的不要硬凑：一家都不合适（或 found 是空的）就 picks 为空，say 里直说这次没查到合适的，并问一个能帮你缩小范围的问题。没查到的原因你不知道，不要猜（比如“太晚了都关门了”“这种店本来就少”）。
+- 只从 found 里挑，picks 的顺序就是讲的顺序。不合要求的不要硬凑：一家都不合适（或 found 是空的）就 picks 为空，say 里直说这次没查到合适的，并问一个能帮你缩小范围的问题。没查到的原因你不知道，不要猜（比如“太晚了都关门了”“这种店本来就少”）。found 是空的、query 又不是一类地方或店名时，直说地图上按这个找不到具体的店，问用户要不要你上网查查现在有什么值得去的（活动、展览、口碑好的地方），或者请他说一类地方。
 - 用户要近的，就挑距离近的，distance 里有步行分钟的说大概走几分钟，没有的只说多远，不要自己算步行时间；from 是 "none" 时不要说远近。
 - from 是 "named" 时，距离是离 anchor 的，不是离用户的：要说就说「离 anchor 走几分钟」，不要说成用户走过去几分钟。
 - 最近的一家也在 3 公里以外时，直说都不算近、大概多远，不要说“就在附近”“离你最近”；why 里也不要写“最近”。
@@ -197,11 +198,11 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
     shelf,
     /** The board's record (a route's lookup is written there too, places-call.mjs showRoute). */
     record,
-    async recommend({owner, want = '', ask = '', found, quiet = false, signal} = {}) {
+    async recommend({owner, want = '', ask = '', query = '', found, quiet = false, signal} = {}) {
       const started = now(), cards = found.places, before = last.get(owner), ids = shelf.remember(owner, found);
       director.hold?.(owner, totalMs + 2000);
       const messages = [{role: 'system', content: PLACES_INSTRUCTIONS}, {role: 'user', content: JSON.stringify({want: Array.from(String(want)).slice(0, 300).join(''),
-        ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), from: found.from, ...(found.anchor ? {anchor: found.anchor} : {}), ...(found.missing ? {missing: found.missing} : {}), found: numbered(cards, found.from, found.anchor),
+        ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(query ? {query: Array.from(String(query)).slice(0, 40).join('')} : {}), from: found.from, ...(found.anchor ? {anchor: found.anchor} : {}), ...(found.missing ? {missing: found.missing} : {}), found: numbered(cards, found.from, found.anchor),
         ...(before ? {shown: before.cards.map((card, index) => ({n: index + 1, name: card.name})), before: before.say} : {}),
         now: new Date(now()).toLocaleString('sv-SE', {timeZone: 'Asia/Shanghai'}).slice(0, 16) + '（上海时间）'})}];
       const limit = AbortSignal.any([AbortSignal.timeout(totalMs), ...(signal ? [signal] : [])]);
