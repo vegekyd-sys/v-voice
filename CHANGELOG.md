@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-08 — Amap's map in the App (`voice-places.20261208.2`)
+
+- The App's page policy (`ios/scripts/sync-h5-shell.mjs`) lets Amap's JS map load: scripts from `https://*.amap.com` with `'unsafe-eval'`, workers from blobs, data from `*.amap.com`/`*.autonavi.com`. Inline scripts and frames stay closed. Before, the App drew only the sketch (first production call, 12/08). Server-delivered shell; no App build.
+
 ## 2026-12-08 — Places: real places on a map, and the way there (`voice-places.20261208.1`)
 
 - `recommend_places` (PR #356, `docs/places.md`): a caller asking where to eat, drink or stay gets real places looked up through V's own map tool `v_map` (Amap, called by the voice service through the call's Gateway `tools.invoke`, the phone's position sent as `at` only by the service; Brave local results abroad or as a fallback), a recommendation written for them by the lesson writer, and a page with a `map` block (Amap's JS map, a sketch when it does not load) and swipeable `places` cards that follow V's words. The voice service has no Amap code or key of its own; production adds `VOICE_PLACES=1` and the Amap browser key and code (`/etc/openclaw-voice-places.env`).
