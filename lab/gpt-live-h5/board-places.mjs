@@ -19,13 +19,15 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 - shown：屏幕上上一次推荐的卡片（编号、名字），用户说“第二个”“刚才那家”“那几家以外的”时，按这里的编号对应。
 - before：你上一次推荐时说的话（有的话），这次不要原样重复。
 - now：现在的当地时间。
+- reference：刚才在网上按用户的要求搜到的资料（有的话），可能有正在办的活动、展览、口碑和值得去的地方。
 
 只输出一个 JSON 对象，不要任何别的文字：
 {"title":"画面标题，不超过 12 个字","say":["第一句","第二句",…],"picks":[{"n":编号,"why":"一句推荐理由","q":"讲稿里第一次叫到这家的那几个字"}]}
 
 # 怎么挑
 - 按 want 和 ask 挑，一般 3 家；用户只问一家（“第二个怎么样”）就只讲那一家，picks 里只放它；用户要“再来几家”“换一批”就挑 shown 里没有的。
-- 只从 found 里挑，picks 的顺序就是讲的顺序。不合要求的不要硬凑：一家都不合适（或 found 是空的）就 picks 为空，say 里直说这次没查到合适的，并问一个能帮你缩小范围的问题。没查到的原因你不知道，不要猜（比如“太晚了都关门了”“这种店本来就少”）。found 是空的、query 又不是一类地方或店名时，直说地图上按这个找不到具体的店，问用户要不要你上网查查现在有什么值得去的（活动、展览、口碑好的地方），或者请他说一类地方。
+- 只从 found 里挑，picks 的顺序就是讲的顺序。不合要求的不要硬凑：一家都不合适（或 found 是空的）就 picks 为空；也没有可用的 reference 时，say 里直说这次没查到合适的，并问一个能帮你缩小范围的问题。没查到的原因你不知道，不要猜（比如“太晚了都关门了”“这种店本来就少”）。found 是空的、query 又不是一类地方或店名、又没有 reference 时，直说地图上按这个找不到具体的店，问用户要不要你上网查查现在有什么值得去的（活动、展览、口碑好的地方），或者请他说一类地方。
+- found 里有合要求的，就照常从 found 挑；reference 只能给它补一句口碑或正在办的活动。found 里没有合要求的（空的，或只是搜索词碰巧对上的），而 reference 里有，就从 reference 推荐 2 到 3 个地方或活动：picks 为空，say 里说出名字、为什么值得去、在办什么，最后问用户想去哪个，可以帮他在地图上看位置或路线。这时第一句就讲推荐，不要提地图查了什么、没查到什么，也不要说出 query。
 - 用户要近的，就挑距离近的，distance 里有步行分钟的说大概走几分钟，没有的只说多远，不要自己算步行时间；from 是 "none" 时不要说远近。
 - from 是 "named" 时，距离是离 anchor 的，不是离用户的：要说就说「离 anchor 走几分钟」，不要说成用户走过去几分钟。
 - 最近的一家也在 3 公里以外时，直说都不算近、大概多远，不要说“就在附近”“离你最近”；why 里也不要写“最近”。
@@ -35,7 +37,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 # 讲稿 say
 - 口语，像朋友在电话里给建议。3 到 7 句，每句不超过 32 个字。第一句直接进入，不要“好的”“我来推荐”。
 - 每一家都要叫出它的名字（照 found 里的名字说，外文名可以照念或说出通用的中文叫法），说一个具体的理由和一个对用户有用的事实（走几分钟、评分、价位、几点关门）。
-- 说出来的事实只能来自 found：距离、评分、价位、营业时间一个字都不能编；found 里没有评分或价格就不提。地址、电话、网址不要念，卡片上有。
+- 说出来的事实只能来自 found 和 reference：距离、评分、价位、营业时间、活动日期一个字都不能编；没有的就不提。从 reference 推荐的地方不说距离。地址、电话、网址不要念，卡片上有。
 - 最后一句可以问用户想去哪家、或要不要我帮他看路线，问完就停。
 - 用户用什么语言问就用什么语言写。
 
@@ -198,19 +200,19 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
     shelf,
     /** The board's record (a route's lookup is written there too, places-call.mjs showRoute). */
     record,
-    async recommend({owner, want = '', ask = '', query = '', found, quiet = false, signal} = {}) {
+    async recommend({owner, want = '', ask = '', query = '', found, reference = '', quiet = false, signal} = {}) {
       const started = now(), cards = found.places, before = last.get(owner), ids = shelf.remember(owner, found);
       director.hold?.(owner, totalMs + 2000);
       const messages = [{role: 'system', content: PLACES_INSTRUCTIONS}, {role: 'user', content: JSON.stringify({want: Array.from(String(want)).slice(0, 300).join(''),
         ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(query ? {query: Array.from(String(query)).slice(0, 40).join('')} : {}), from: found.from, ...(found.anchor ? {anchor: found.anchor} : {}), ...(found.missing ? {missing: found.missing} : {}), found: numbered(cards, found.from, found.anchor),
         ...(before ? {shown: before.cards.map((card, index) => ({n: index + 1, name: card.name})), before: before.say} : {}),
-        now: new Date(now()).toLocaleString('sv-SE', {timeZone: 'Asia/Shanghai'}).slice(0, 16) + '（上海时间）'})}];
+        now: new Date(now()).toLocaleString('sv-SE', {timeZone: 'Asia/Shanghai'}).slice(0, 16) + '（上海时间）', ...(reference ? {reference: String(reference).slice(0, 3000)} : {})})}];
       const limit = AbortSignal.any([AbortSignal.timeout(totalMs), ...(signal ? [signal] : [])]);
       let text = '', failure = '';
       try { for await (const chunk of complete({messages, signal: limit})) text += chunk; } catch (error) { failure = String(error?.message ?? error).slice(0, 200); }
       const made = parsePicks(text, cards.length);
       const keepQuiet = event => quiet ? Object.fromEntries(Object.entries(event).filter(([key]) => ['type', 'voiceSessionId', 'ok', 'durationMs', 'found', 'picked', 'from', 'failure'].includes(key))) : event;
-      record(keepQuiet({type: 'board.places', voiceSessionId: owner, ok: Boolean(made), durationMs: now() - started, found: cards.length, picked: made?.picks.length ?? 0, from: found.from, want, ask, say: made?.say ?? null, picks: made?.picks ?? null, ...(failure ? {failure} : {})}));
+      record(keepQuiet({type: 'board.places', voiceSessionId: owner, ok: Boolean(made), durationMs: now() - started, found: cards.length, picked: made?.picks.length ?? 0, from: found.from, ...(reference ? {reference: true} : {}), want, ask, say: made?.say ?? null, picks: made?.picks ?? null, ...(failure ? {failure} : {})}));
       if (!made) { director.release?.(owner); return null; }
       const say = spokenScript(made.say), picked = made.picks.map(pick => cards[pick.n - 1]);
       if (picked.length) {

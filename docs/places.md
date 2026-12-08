@@ -32,6 +32,18 @@ when that answers it; a kind of place, or a place already settled that the calle
 `recommend_places`; the way there to `show_route`. No keyword lists in the service: the routing line
 (`PLACES_ROUTING`), the tool's description and `query`'s description are all the models get (the GPT Live router
 gets the same through its notes and the tool list). Wishes such as "好玩、人少、适合逛" go in `want`, not `query`.
+**The web beside the map** (12-09). Wording alone did not keep SeedRealtime off the map for 「去哪玩，就在新天地附近」
+(every eval run: a place named reads as "a place to look at", and the wish went in as 「休闲去处」「附近好去处」). So the
+service asks the web too, with the call's own `web_search` (only when the call has it), as a lesson does: for a
+named place at once, beside the map, by the place and the caller's wish (`want`); near the caller, once the map has
+said which city, and only when it found fewer than three places within 3 km. At most 3 s, cut to 3,000 characters
+(`places.research` in the record). The writer gets it as `reference`: when `found` has what was asked, it picks from
+there as before; when it has nothing that fits (empty, or only what the search word happened to match), it
+recommends two or three places or what is on from the reference, with no cards, and offers the map or a route next.
+An empty lookup with a reference goes to the writer on every model; the note to choose again is only for an empty
+lookup with nothing from the web. Real writer on V (made-up search text, 12-09): empty and odd lookups 4 of 4
+recommended from the web without mentioning the map; hotpot 2 of 2 picked the map's cards.
+
 When the map still comes back empty for the word (the lookup worked, at the caller or a named place), it is said
 by whoever can act on it (`places.empty` in the record, with `retell`). A model that acts on a note from the service
 (`typedTurns`: Gemini 4 Live, GPT Live 1.1) gets no script: the hand-over is cancelled and it is told the map found

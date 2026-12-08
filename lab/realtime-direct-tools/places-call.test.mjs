@@ -89,6 +89,38 @@ test('the map looked and found nothing for the word: a model that acts on a note
   assert.equal(wrote, 2);
 });
 
+test('the web is asked beside the map: a named place at once, near the caller only when the map found few close by; the writer gets what it found', async () => {
+  const searchedWeb = [], audited = [], wrote = [];
+  const research = async (words, signal) => { searchedWeb.push({words, signal}); return '示例展览 正在办，12 月 20 日截止'; };
+  const recommender = {hold() {}, release() {}, recommend: async args => { wrote.push(args); return {say: '新天地这边，示例展览在办。想去哪个？', cards: []}; }};
+  // A named place: the search goes out with the map lookup, by the place and the caller's wish.
+  let lookups = 0;
+  const named = await recommendPlaces({call: {callId: 'r1', args: {want: '轻松逛逛', query: '休闲去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor([]), location: null, research,
+    places: {search: {search: async () => { lookups++; assert.equal(searchedWeb.length, 1, 'asked before the map answered'); return {places: [{...CARD, metres: 9000}], center: {lat: 31.2, lng: 121.4}, from: 'named', anchor: '示例广场'}; }}, recommender}, audit: event => audited.push(event)});
+  assert.equal(lookups, 1); assert.equal(searchedWeb[0].words, '示例广场 轻松逛逛'); assert(searchedWeb[0].signal, 'the search has a time limit');
+  assert.equal(wrote[0].reference, '示例展览 正在办，12 月 20 日截止'); assert.equal(named.placesDelivered, true);
+  assert(audited.some(event => event.type === 'places.research' && event.ok && event.chars > 0));
+  // An empty lookup with a reference: even a model that acts on notes hears the writer, who recommends from the web.
+  const log = [];
+  const empty = await recommendPlaces({call: {callId: 'r2', args: {want: '轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(log), location: null, research, retell: true,
+    places: {search: {search: async () => ({places: [], center: {lat: 31.2, lng: 121.4}, from: 'named', anchor: '示例广场'})}, recommender}, audit: event => audited.push(event)});
+  assert.equal(empty.placesDelivered, true); assert(!log.some(entry => entry[0] === 'user'));
+  assert(audited.some(event => event.type === 'places.empty' && event.reference === true));
+  // Near the caller: plenty close by, no search; few close by, the city the map named is searched.
+  const here = {request: async () => ({ok: true, location: {latitude: 31.2, longitude: 121.4}})};
+  const near = places => recommendPlaces({call: {callId: 'r3', args: {want: '附近好玩的', query: '景点', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: here, research, places: {search: {search: async () => places}, recommender}});
+  searchedWeb.length = 0;
+  await near({places: [CARD, {...CARD, key: 'k2'}, {...CARD, key: 'k3'}], center: {lat: 31.2, lng: 121.4}, from: 'here', city: '示例市'});
+  assert.equal(searchedWeb.length, 0, 'three places within 3 km: the map answers alone');
+  await near({places: [CARD, {...CARD, key: 'k2', metres: 8000}], center: {lat: 31.2, lng: 121.4}, from: 'here', city: '示例市'});
+  assert.equal(searchedWeb[0].words, '示例市 附近好玩的');
+  // No web search in this call, or a search that fails: the map and the writer as before, with no reference.
+  wrote.length = 0;
+  await recommendPlaces({call: {callId: 'r4', args: {want: 'x', query: '咖啡', near: '示例广场'}}, owner: 'call', bridge: bridgeFor([]), location: null, research: async () => { throw Error('down'); },
+    places: {search: {search: async () => ({places: [CARD], center: null, from: 'named', anchor: '示例广场'})}, recommender}});
+  assert.equal(wrote[0].reference, '');
+});
+
 const WAY = {mode: 'transit', asked: 'walking', metres: 5200, seconds: 1980, from: {name: '我的位置', lat: 31.22, lng: 121.47}, to: {name: '示例公园', lat: 31.25, lng: 121.50},
   steps: ['步行 300 米', '乘示例线，甲站上车，乙站下车（4 站）'], line: [[121.47, 31.22], [121.5, 31.25]], open: 'https://uri.amap.com/navigation?to=x'};
 

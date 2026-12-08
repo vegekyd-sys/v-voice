@@ -190,4 +190,9 @@ test('an empty lookup: the writer is told the word the map looked for, and what 
   assert.deepEqual(made.cards, []);
   assert.equal(JSON.parse(told[0][1].content).query, '适合逛的去处');
   assert.match(told[0][0].content, /query：地图这次用的搜索词/u); assert.match(told[0][0].content, /上网查查/u);
+  assert(!('reference' in JSON.parse(told[0][1].content)), 'no web search, no reference');
+  // What the web search found goes with it; the writer may recommend from it alone (no cards).
+  await recommender.recommend({owner: 'call', want: '轻松逛逛', query: '休闲去处', reference: '示例展览 正在办', found: {places: [], center: null, from: 'named', anchor: '示例广场'}});
+  assert.equal(JSON.parse(told[1][1].content).reference, '示例展览 正在办');
+  assert.match(told[1][0].content, /从 reference 推荐/u);
 });
