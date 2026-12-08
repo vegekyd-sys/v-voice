@@ -3474,6 +3474,44 @@ test('a caller turn begun over V\'s speech that brings no words stops holding wh
   assert(f.audit.some(e=>e.type==='floor.released-wordless'&&e.held>0));
   assert.equal(asked,0,'no words, nothing judged');
 });
+// Made-up script: five sentences of twenty characters.
+const HALTED_SCRIPT=['第一句讲的是海豚用回声找鱼的办法。','第二句讲声音碰到鱼以后会弹回来的。','第三句讲海豚听回声判断鱼有多远呢。','第四句讲鱼群很大时回声会变得很乱。','第五句讲海豚会一起围住鱼群再捕食。'].join('');
+const haltedFixture=async(t,toV=false)=>{
+  const lesson={available:true,prepare:async()=>({say:HALTED_SCRIPT})};
+  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,floorJudge:async()=>({toV})});t.after(()=>f.service.dispose());
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+  assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===HALTED_SCRIPT)));
+  // Two sentences' worth of speech is made (6 s at 150 ms a character), then a caller turn opens and making stops.
+  f.event({type:'response.output_audio.started',response_id:'lesson',tts_type:'chat_tts_text'});for(let i=0;i<2;i++)f.event({type:'response.output_audio.delta',response_id:'lesson',delta:Buffer.alloc(48000*6).toString('base64')});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  f.event({type:'conversation.item.input_audio_transcription.started'});
+  return f;
+};
+test('speech the voice service stopped making by itself is made again from that sentence once the phone has played it (call 505f3ea4)',async t=>{
+  const f=await haltedFixture(t);
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  // The turn is side talk, judged not for V (its answer is never played), and the phone plays out what it had.
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'妈妈你看这个'});
+  f.event({type:'response.created',response:{id:'aside'}});f.event({type:'response.output_audio.started',response_id:'aside',tts_type:'default'});
+  f.event({type:'response.output_audio.delta',response_id:'aside',delta:Buffer.alloc(9600).toString('base64')});
+  assert(await until(()=>f.audit.some(e=>e.type==='floor.judged'&&e.outcome==='dropped')));
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>commits().length===2,4000),'the rest is made again');
+  const rest=commits()[1];
+  assert(HALTED_SCRIPT.endsWith(rest),'the rest of the same script');assert.match(rest,/^第[二三]句/u,'from the start of the sentence where making stopped, a little early');
+  assert(f.audit.some(e=>e.type==='speech.resumed'&&e.chars===Array.from(rest).length));
+});
+test('speech stopped by the service is not resumed once V has answered the caller; the model is told where it ended',async t=>{
+  const f=await haltedFixture(t,true);
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'等一下我问个别的'});
+  f.event({type:'response.created',response:{id:'answer'}});f.event({type:'response.output_audio.started',response_id:'answer',tts_type:'default'});
+  f.event({type:'response.output_audio.delta',response_id:'answer',delta:Buffer.alloc(9600).toString('base64')});
+  assert(await until(()=>f.audit.some(e=>e.type==='speech.halted-dropped'),4000));
+  await delay(300);
+  assert.equal(f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').length,1,'not made again');
+  assert(f.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('没有讲完')));
+});
 test('App media: every relay model gets Opus and uplink shedding unless the service leaves it out; older Apps keep PCM',async t=>{
  // Older App: no media declaration, nothing changes.
  const old=await fixture(undefined,'grok',{nativeRuntimeVersion:1});t.after(()=>old.service.dispose());

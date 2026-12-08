@@ -217,6 +217,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(['task.promise-started','task.promise-nudged','task.promise-adopted'].includes(event.type))return enqueue({...owner,type:event.type,
       ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.silent==='boolean'?{silent:event.silent}:{})});
+    // A wordless turn stopped holding V's output; speech the voice service stopped making was resumed or given up.
+    if(['floor.released-wordless','speech.resumed','speech.halted-dropped'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{}),
+      ...(Number.isSafeInteger(event.held)&&event.held>=0?{held:event.held}:{}),...(Number.isSafeInteger(event.chars)&&event.chars>=0?{chars:event.chars}:{})});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;
