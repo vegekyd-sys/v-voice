@@ -2241,6 +2241,8 @@ button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offse
   .board-body[data-side] { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); grid-auto-flow: row dense; }
   .board-body[data-side] .board-block[data-size="wide"] { grid-column: 1; }
   .board-body[data-side] .board-block[data-size="small"] { grid-column: 2; width: 100%; max-width: 250px; justify-self: center; align-self: start; }
+  /* (Places take the whole width: a note beside them left the map and the cards a narrow column, 12-07.) */
+  .board-body[data-side] .board-block[data-type="places"], .board-body[data-side] .board-block[data-type="map"] { grid-column: 1 / -1; }
   .board-body:not([data-side]) .board-block { max-width: 720px; }
   .board-body:not([data-side]) .board-block[data-size="small"] { max-width: 300px; justify-self: start; }
   /* a gallery takes the page's whole width; the notes beside it go under it, side by side */
@@ -2459,3 +2461,73 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-camera="true"][data-history="true"] .camera-slot { flex:0 1 30%; min-height:96px; }
   .call-page[data-camera="true"][data-history="true"] .conversation { flex:1 1 0; max-height:none; }
 }
+
+/* Places found in a call (board-places.mjs): a map (Amap's own, or a sketch drawn from the places' coordinates)
+   and a strip of cards, two blocks that may each stand alone. */
+.board-block[data-type="map"], .board-block[data-type="places"] { min-width: 0; }
+.board-place-map { flex-shrink: 0; display: block; width: 100%; height: auto; max-height: 34vh; aspect-ratio: 100 / 56; border-radius: 12px; font-family: var(--hand); }
+.board-place-ground { fill: #e6eef9; }
+/* The real map (Amap's JS API, board.jsx AmapPlaces): its own tiles; our pins and the caller's dot drawn over them. */
+.board-place-amap-frame { position: relative; }
+.board-place-amap { flex-shrink: 0; width: 100%; aspect-ratio: 16 / 9; max-height: 32vh; min-height: 170px; border-radius: 12px; overflow: hidden; background: #e6eef9; }
+.board-place-amap .amap-marker-label { padding: 0; border: 0; background: transparent; }
+.board-amap-pin { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--pen); color: #fff; font: 700 13px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 2px 6px #4d356066; transition: transform .3s; }
+.board-amap-pin[data-ink="false"] { background: var(--pencil); }
+.board-amap-pin[data-at] { transform: scale(1.3); border-color: #fff4c7; }
+.board-amap-name { display: block; max-width: 180px; padding: 3px 8px; border-radius: 8px; background: #fffdfb; color: var(--ink); font: 700 13px/1.3 system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px #4d356040; }
+.board-amap-me { position: relative; display: block; width: 16px; height: 16px; }
+.board-amap-me i { position: absolute; inset: 0; border-radius: 50%; background: #4a7bd8; border: 3px solid #fff; box-shadow: 0 0 0 6px #4a7bd833; }
+.board-amap-me b { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 700 12px/1 system-ui, sans-serif; color: #2f4f8f; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.board-place-map pattern circle { fill: #c3d2e8; }
+.board-place-pin { cursor: pointer; }
+/* The way to the place that is on: how long and how far, and Amap's App to go there. */
+.board-place-way-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 4px 2px 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+.board-place-way-row .board-place-act { flex: none; min-width: 84px; }
+.board-place-way { stroke: var(--pen); stroke-width: .5; stroke-dasharray: 1.4 1.1; stroke-linecap: round; }
+.board-place-me circle { fill: #4a7bd8; stroke: #fff; stroke-width: .9; }
+.board-place-me text, .board-place-scale text { font-size: 3.6px; font-weight: 700; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #e6eef9; stroke-width: .8px; }
+.board-place-pin circle { fill: var(--pen); stroke: #fff; stroke-width: .6; transition: r .3s, fill .5s; }
+.board-place-pin text { font-size: 3.8px; font-weight: 700; fill: #fff; text-anchor: middle; dominant-baseline: middle; }
+.board-place-pin[data-ink="false"] circle { fill: var(--pencil); }
+.board-place-pin[data-at] circle { stroke: #fff4c7; stroke-width: .9; }
+.board-place-scale line { stroke: var(--ink-soft); stroke-width: .5; }
+/* The cards: a strip swiped sideways, the next card's edge showing; the one that is on slides to the middle
+   (Tianyi 12-07: one under another took the whole screen). */
+.board-place-cards { display: flex; gap: 10px; margin: 0 -2px; padding: 4px 2px 8px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.board-place-cards::-webkit-scrollbar { display: none; }
+.board-place-cards > .board-place { flex: 0 0 min(calc(100% - 44px), 360px); scroll-snap-align: center; }
+/* The card that is on is the one in the middle: the others step back (no frame round it, 12-07). */
+.board-place-cards:has(> [data-on]) > .board-place:not([data-on]) { opacity: .5; }
+.board-place-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; min-height: 14px; }
+.board-place-dots { grid-column: 2; display: flex; justify-content: center; gap: 6px; }
+.board-place-dots i { width: 6px; height: 6px; border-radius: 50%; background: #d9cfe2; transition: background .3s, width .3s; }
+.board-place-dots i[data-on] { width: 16px; border-radius: 3px; background: var(--pen); }
+.board-place { position: relative; min-width: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border-radius: 12px; background: #fffdfb; box-shadow: 0 8px 18px -14px #4d356099; transition: box-shadow .4s, opacity .5s; }
+.board-place { cursor: pointer; }
+.board-place[data-pic="false"] { grid-template-columns: 22px minmax(0, 1fr); gap: 8px; }
+.board-place[data-pic="false"] .board-place-n { position: static; grid-column: 1; grid-row: 1; margin-top: 1px; }
+.board-place .board-thumb { grid-column: 1; grid-row: 1; width: 56px; height: 56px; padding: 3px; }
+/* (The words keep their own column whatever happens to the picture: a card without one squeezed them into the
+   picture's 72 px, 12-07.) */
+.board-place-text { grid-column: 2; grid-row: 1; }
+.board-place .board-thumb img { object-fit: cover; }
+.board-place-n { position: absolute; left: 4px; top: 4px; z-index: 1; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--pen); color: #fff; font-size: 12px; font-weight: 700; }
+.board-place[data-ink="false"] .board-place-n { background: var(--pencil); }
+.board-place-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.board-place-text .board-key { font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; }
+.board-place-facts, .board-place-hours { font-size: 12.5px; line-height: 1.35; color: var(--ink-soft); }
+.board-place-hours[data-open="false"] { color: #a2475f; }
+.board-place-why { font-family: var(--hand); font-size: 14px; line-height: 1.35; color: var(--ink); }
+.board-place-acts { display: flex; gap: 8px; margin-top: 6px; }
+/* An action: an icon and a word, a full-height target for a thumb. 导航 is the filled one; 电话 the tinted one. */
+.board-place-act { flex: 1 1 0; min-width: 0; max-width: 132px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 11px; font-size: 14px; font-weight: 700; letter-spacing: .02em; text-decoration: none; -webkit-tap-highlight-color: transparent; transition: transform .12s, filter .12s; }
+.board-place-act svg { flex: none; width: 17px; height: 17px; }
+.board-place-act svg path { fill: currentColor; stroke: none; }
+.board-place-act[data-kind="go"] { background: var(--lav-strong); color: #fff; box-shadow: 0 6px 12px -8px #4d3560aa; }
+.board-place-act[data-kind="call"] { background: var(--lav); color: var(--lav-strong); box-shadow: inset 0 0 0 1px #9274a42e; }
+.board-place-act:active { transform: scale(.96); filter: brightness(.95); }
+.board-place-acts a:first-child { background: var(--lav-strong); color: #fff; }
+[data-ink="false"] .board-place-acts a { opacity: .45; }
+.board-place-source { grid-column: 3; justify-self: end; font-size: 11px; color: var(--faint); white-space: nowrap; }
+/* A short phone: the map gives way, so the card being spoken fits under it above the call's own captions. */
+@media (max-height: 760px) { .board-place-map { max-height: 22vh; } .board-place-amap { max-height: 30vh; min-height: 170px; } }
