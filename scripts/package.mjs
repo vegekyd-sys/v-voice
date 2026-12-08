@@ -20,7 +20,7 @@ names.push('lab/realtime-direct-tools/device-endpoint.mjs','lab/realtime-direct-
 // Generated progress clips ship once scripts/generate-notice-clips.mjs has made them.
 if(existsSync(join(root,'lab/realtime-direct-tools/assets/tool-progress-provenance.json')))names.push(...['tool-progress-provenance.json','tool-progress-1.pcm','tool-progress-2.pcm','tool-progress-3.pcm'].map(n=>'lab/realtime-direct-tools/assets/'+n));
 names.push('lab/realtime-direct-tools/device-location.mjs','lab/realtime-direct-tools/lookup-recovery.mjs','lab/realtime-direct-tools/native-runtime.mjs','lab/realtime-direct-tools/task-progress.mjs','lab/realtime-direct-tools/search-result.mjs');
-names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/local-executions.mjs');
+names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/task-promise.mjs','lab/realtime-direct-tools/task-reply.mjs','lab/realtime-direct-tools/local-executions.mjs');
 names.push('lab/realtime-direct-tools/native-interrupt.mjs','lab/realtime-direct-tools/native-duplex-policy.mjs');
 names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/model-choices.mjs');
 names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player.mjs','lab/realtime-direct-tools/improv-live.mjs');
@@ -48,6 +48,8 @@ names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-too
 names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');
 names.push('lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
+// The hand-over between V on the phone and V in the backend.
+names.push('lab/realtime-direct-tools/call-handoff.mjs');
 // The call's current camera picture, for its tools (docs/capabilities/live-frame.md).
 names.push('lab/realtime-direct-tools/live-frame.mjs');
 // Which kind of camera frame a JPEG is (live, sharp, still the same), read by the server.

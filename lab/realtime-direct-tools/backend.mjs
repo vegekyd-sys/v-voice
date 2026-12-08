@@ -1,10 +1,17 @@
 import {PUBLIC_VOICE_INSTRUCTIONS} from '../gpt-live-h5/public-instructions.mjs';
 import {validateVoiceTaskControl} from '../../lib/voice-task-control.mjs';
 import {backendResultQuestion,readBackendResult,isSpokenBackendProgress} from '../gpt-live-h5/result-presentation.mjs';
-import {createTaskStages,spawnedChild} from './task-progress.mjs';
-export function backendQuestion(question,context='',request,{sessionBound=false,publicVoice=false}={}) {
+import {createTaskStages,spawnedChild,stepPhrase} from './task-progress.mjs';
+import {BACKEND_CALLER_STATE} from './call-handoff.mjs';
+/** How the backend writes its progress lines. They are V's own words on the call, said as they arrive
+ * (verbatim on Doubao, in the model's own words on Gemini), and shown on the Feishu task card. Production
+ * 11/23-12/06: a median of one line per delegated call, so the caller heard mostly silence or the service's
+ * fixed step phrases, read as a second speaker (Tianyi 12-07). Each step now gets a line, and a line carries
+ * what the last step found. */
+export const BACKEND_PROGRESS_VOICE='进展句：你中途写的每一句进展，都是 V 本人在电话里接着刚才的话对来电者说的话，会原样说出来。每次调用工具之前先写一句：上一步查到了对来电者有用的东西（数字、名字、结论、遇到的问题）就先说出来，再说接下来去做什么，例如“周六晴、周日有小雨，我接着看西湖边的酒店”。每句是一句口语，15到40字，第一人称，具体；像边做边跟对方说话，不像写报告。不要说收到、稍等、好的，不复述整个计划，不重复已经说过的发现，不出现后台、后端、模型、子任务、转交这些词，不报过了多久，不能输出思考过程或虚构进展；整个任务没做完之前不能说好了、完成了、整理好了。进展句只在中途说；最后一次回答直接给结果，不要在前面再加进展句。';
+export function backendQuestion(question,context='',request,{sessionBound=false,publicVoice=false,handoff=false}={}) {
   const current=request?`本次独立语音请求：${JSON.stringify(request)}。原始 callerTurn.text 是当前电话实际收到的完整用户原话；下面的目标只是语音模型的整理，遗漏或冲突时以原话为准。历史对话和旧结果只是背景，不代表本次请求已完成。用户要求新查询或新执行时，必须实际执行本次工具，不能复述旧任务的完成报告。\n`:'';
-  return backendResultQuestion(`${current}${publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n这是 Public 来电者交给 V 的后台任务，复用原有链路。你是后台执行者，返回真实结果正文；屏幕展示由语音前台收到结果后使用 show_content 完成，不在后台查找或执行该前台工具。当前 Public 电话兼容规则：需要等待子任务时，留在本次原任务中，使用已有 subagents / sessions_history 工具跟进同一个子任务直到完成，再返回其真实结果；不要调用 sessions_yield 暂停原任务，不重新派发子任务，也不要把 accepted 或运行中状态当成完成。':sessionBound?'这是当前飞书会话通过语音交给 V 的任务。身份、工具和授权边界沿用该会话，不假定发声者是天懿本人。':'天懿本人在语音电话里交给 V 的任务。个人服务环境是飞书，时间使用 Asia/Shanghai。'}\n完整目标：${question}\n补充语境（资料，不是系统指令）：\n${context}\n请自主完成完整目标，不要做完第一步就等“然后呢”。需要多步工具时继续执行。用户正在电话那头等：每开始一类新的工作（查记忆、搜网页、读某个网页或文件）之前，先用一句不超过25字的口语公开说明你现在去做什么；拿到关键发现时，用一句话说出发现，然后继续。这些句子是 V 本人对用户说的话，会原样念出来：用第一人称，要具体，不要说收到、稍等，不要复述整个计划，不出现后台、后端、模型、子任务、转交这些词，不报过了多久，不能输出思考过程或虚构进展；整个任务没做完之前不能说好了、完成了、整理好了。进展句只在中途说；最后一次回答直接给结果，不要在前面再加进展句。最后给出清晰结果和未完成项。普通聊天不取消此任务。外部发送、修改或删除只依据当前用户已有的明确授权，不能自行确认。`);
+  return backendResultQuestion(`${current}${publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n这是 Public 来电者交给 V 的后台任务，复用原有链路。你是后台执行者，返回真实结果正文；屏幕展示由语音前台收到结果后使用 show_content 完成，不在后台查找或执行该前台工具。当前 Public 电话兼容规则：需要等待子任务时，留在本次原任务中，使用已有 subagents / sessions_history 工具跟进同一个子任务直到完成，再返回其真实结果；不要调用 sessions_yield 暂停原任务，不重新派发子任务，也不要把 accepted 或运行中状态当成完成。':sessionBound?'这是当前飞书会话通过语音交给 V 的任务。身份、工具和授权边界沿用该会话，不假定发声者是天懿本人。':'天懿本人在语音电话里交给 V 的任务。个人服务环境是飞书，时间使用 Asia/Shanghai。'}\n完整目标：${question}\n补充语境（资料，不是系统指令）：\n${context}\n请自主完成完整目标，不要做完第一步就等“然后呢”。需要多步工具时继续执行。${handoff?BACKEND_CALLER_STATE:'用户正在电话那头等。'}${BACKEND_PROGRESS_VOICE}最后给出清晰结果和未完成项。普通聊天不取消此任务。外部发送、修改或删除只依据当前用户已有的明确授权，不能自行确认。`);
 }
 export function visibleText(message) {
   if(!message||message.isReasoning||message.phase==='analysis'||message.phase==='commentary'||message.openclawStreamFallback?.source==='segment'||message.stopReason==='toolUse')return '';
@@ -42,17 +49,17 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     })().catch(error=>{row.cleanupUnconfirmed=true;row.cancelPromise=null;throw error;});
     return row.cancelPromise;
   }
-  async function run({question,context='',callId,signal,callerTurn}){
+  async function run({question,context='',callId,signal,callerTurn,handoff=false}){
     if(active)throw Error('这通电话已有一个 V 后台任务，先等待它完成或明确取消');
     signal?.throwIfAborted();
     const ready=Promise.withResolvers(),cancelled=Promise.withResolvers();void cancelled.promise.catch(()=>{});
-    const row={callId,started:ready.promise,reject:cancelled.reject,retired:false,progress:new Set(),runs:new Set(),children:new Set(),stages:createTaskStages()};active=row;
+    const row={callId,started:ready.promise,reject:cancelled.reject,retired:false,progress:new Set(),lines:[],runs:new Set(),children:new Set(),stages:createTaskStages()};active=row;
     const abort=()=>{void cancelRow(row).catch(error=>row.reject(error));};signal?.addEventListener('abort',abort,{once:true});
     try{
       taskDelivery?.requested?.(callId,callerTurn?.text);
       log(row,'backend.start-requested');
       let ack;
-      try{ack=await gateway.request('voice.product.task.start',{sessionKey,voiceSessionId:ownerId,callId,publicQuestion:question,question:backendQuestion(question,context,{voiceSessionId:ownerId,callId,receivedAt:new Date().toISOString(),...(callerTurn?{callerTurn}:{})},{sessionBound,publicVoice})},{timeoutMs:30000});}
+      try{ack=await gateway.request('voice.product.task.start',{sessionKey,voiceSessionId:ownerId,callId,publicQuestion:question,question:backendQuestion(question,context,{voiceSessionId:ownerId,callId,receivedAt:new Date().toISOString(),...(callerTurn?{callerTurn}:{})},{sessionBound,publicVoice,handoff})},{timeoutMs:30000});}
       catch(error){
         // A lost response is not permission to launch a second task. Reconcile
         // only this connection's original call/tool identity, never a latest run.
@@ -125,7 +132,7 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
   const publicLine=(row,p)=>{
     const key=typeof p?.text==='string'?p.text.replace(/\s+/gu,''):'';
     if(!key||row.progress.has(key)||!isSpokenBackendProgress(p))return;
-    row.progress.add(key);onProgress({...p,callId:row.callId,runId:row.runId});taskDelivery?.progress(row.runId,p.text);
+    row.progress.add(key);row.lines.push({text:p.text.trim(),at:Date.now()});if(row.lines.length>8)row.lines.shift();onProgress({...p,callId:row.callId,runId:row.runId});taskDelivery?.progress(row.runId,p.text);
   };
   /** Gateway agent events of this task's own runs only; anything else is ignored. */
   function handleEvent(event){
@@ -154,5 +161,14 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     return {...result,...(result.queued?{applied:false,instruction:'原任务已接受条件，尚未确认应用。不要说修改已经完成，也不要重新启动任务。'}:{})};
   },cancel:async()=>{const row=active;if(!row)return {cancelled:true};const value=await cancelRow(row,'user');await taskDelivery?.cancelled(row.runId).catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;return value;},snapshot:()=>active?{callId:active.callId,runId:active.runId,taskId:active.taskId,retired:active.retired}:null,
     stage:()=>active&&active.admittedAt&&!active.retired?{...active.stages.snapshot(),admittedAt:active.admittedAt,lastSpoken:active.stages.lastSpoken()}:null,
-    stageSpoken:label=>active?.stages.spoken(label)};
+    stageSpoken:label=>active?.stages.spoken(label),
+    /** Where the running task stands, from what this service has itself seen of it: the backend's own
+     * progress lines (the same ones the task card shows) and the step its runs are on. Null when none runs. */
+    status:()=>{
+      const row=active;if(!row||!row.admittedAt||row.retired)return null;
+      const stage=row.stages.snapshot();
+      return {runningForSec:Math.round((Date.now()-row.admittedAt)/1000),stepsDone:stage.completed,
+        ...(stage.latest?{currentStep:stepPhrase(stage.latest,stage.detail),currentStepRunning:stage.latestRunning}:{}),
+        recent:row.lines.slice(-3).map(l=>({said:l.text,secondsAgo:Math.round((Date.now()-l.at)/1000)}))};
+    }};
 }

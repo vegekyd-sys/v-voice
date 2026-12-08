@@ -1364,10 +1364,14 @@ test('a GPT Live 1.1 call whose connection is cut is dialled again by itself wit
  f.setNow(45000);relays[1].onClosed({code:1006,clean:false,quietMs:0});await settle();assert.equal(dials.length,3);
  f.setNow(50000);relays[2].onClosed({code:1006,clean:false,quietMs:0});await settle();assert.equal(dials.length,3);
  assert.equal(f.view.get().failureCode,'RELAY_CLOSED');
- // A call the service is ending is not dialled again; nor is another model's.
+ // A call the service is ending is not dialled again; nor is a model that has no redial (Doubao's two models redial on a lost link since 12/08).
  f.context.actions?.dial?.();
- provider='seeduplex';await f.context.startCall();await settle();const before=dials.length;
+ provider='grok';await f.context.startCall();await settle();const before=dials.length;
  f.setNow(120000);relays.at(-1).onClosed({code:1006,clean:false,quietMs:0});await settle();assert.equal(dials.length,before);assert.equal(f.view.get().failureCode,'RELAY_CLOSED');
+ // SeedRealtime's lost link (call 87de3f98) is dialled again, and the service is told it is the same call.
+ f.context.actions?.dial?.();
+ provider='seedrealtime';await f.context.startCall();await settle();const sr=dials.length;
+ f.setNow(200000);relays.at(-1).onClosed({code:1006,clean:false,quietMs:0});await settle();assert.equal(dials.length,sr+1);assert.equal(dials.at(-1).resumed.code,1006);
 });
 
 test('Doubao dials in the voice chosen in Settings and remembers it; a service that lists no voices is sent none', async t => {

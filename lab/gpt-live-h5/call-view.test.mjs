@@ -16,7 +16,7 @@ test('direct media work keeps its actual stage and never presents itself as a ba
  tasks.consume(call,1000);
  tasks.clear();tasks.consume(call,3000);
  const view=connected({tasks:tasks.list(5000)}),status=resolveStatus(view.get(),5000);
- assert.equal(status.text,'生成图片中');assert.equal(status.time,'0:04');assert(!status.full.includes('后台'));
+ assert.equal(status.text,'生成图片中');assert.equal(status.time,'0:04');assert(!status.full.includes('后台'));assert.equal(status.hint,undefined,'a foreground job ends with the call');
  assert.equal(view.get().tasks[0].execution,'foreground');
  tasks.consume({type:'tool.result',callId:'media'});assert.equal(tasks.size,0);
 });
@@ -145,4 +145,27 @@ test('the voice shown and chosen is the selected model\'s own; a model without a
   for (const model of ['gpt-live', 'grok', null]) { view.set({model}); assert.deepEqual(voiceChoice(view.get()), {model, voices: [], current: null}); }
   assert.deepEqual(voiceChoice(createCallView().get()), {model: 'seeduplex', voices: [], current: null});
   assert.deepEqual(Object.values(VOICE_SLOTS).map(slot => slot.storage), ['v.geminiLive.voice', 'v.seedRealtime.voice', 'v.doubao.voice', 'v.gptLive11.voice']);
+});
+
+test('a backend task tells the caller on the status line that hanging up does not stop it',()=>{
+ const tasks=createAvatarTasks();
+ tasks.consume({type:'tool.call',callId:'look',name:'web_search',activity:'web'},500);
+ assert.equal(resolveStatus(connected({tasks:tasks.list(900)}).get(),900).hint,undefined,'a search ends with the call');
+ tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true},1000);
+ const status=resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000);
+ assert.equal(status.key,'task');assert.equal(status.hint,'挂断也会继续');assert.match(status.full,/挂断电话也会继续/u);
+});
+
+test('a backend task whose result goes to the call\'s Feishu chat says it takes a while and where to look (Tianyi 12/08)',()=>{
+ for(const [resultsIn,place] of [['group','飞书群里'],['direct','飞书私聊里']]){
+  const tasks=createAvatarTasks();
+  tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true,resultsIn},1000);
+  const status=resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000);
+  assert.equal(status.hint,`需要些时间 · 稍后在${place}看结果`);
+  assert.match(status.full,new RegExp(`挂断电话也会继续，完成后结果发到${place}`,'u'));
+ }
+ // A place the page does not know is not shown.
+ const tasks=createAvatarTasks();
+ tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true,resultsIn:'elsewhere'},1000);
+ assert.equal(resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000).hint,'挂断也会继续');
 });

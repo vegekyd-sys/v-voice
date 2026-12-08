@@ -69,7 +69,7 @@ ${HANGING.replaceAll('讲稿', 'said').replaceAll('say 里', 'said 里')}`;
 
 export const LESSON_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一个东西，你要一次写出「讲稿」和「讲稿每一句对应的画面」。讲稿会由你的声音一字不差地念出来；画面在一页手账上，念到哪里，挂在那里的东西就出现在页面上。
 
-输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复；source 为 "result" 时，reference 是你在后台刚替用户办完、查完的结果全文：这次就是把这份结果讲给用户听，先一句话说结论，再挑最要紧的几点讲，只讲结果里有的，不加结果里没有的事实，不念链接和文件名，before 里已经讲过的一句带过，完整内容用户可以在屏幕上打开，不用提醒他，例子、比方和最后的问题都换新的。
+输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复；source 为 "result" 时，reference 是你在后台刚替用户办完、查完的结果全文：这次就是把这份结果讲给用户听，先一句话说结论，再挑最要紧的几点讲，照结果自己的条理讲（见下面「讲办完的结果」），只讲结果里有的，不加结果里没有的事实，不念链接和文件名，before 里已经讲过的一句带过，完整内容用户可以在屏幕上打开，不用提醒他，例子、比方和最后的问题都换新的。
 
 只输出一个 JSON 对象，不要任何别的文字：
 {"title":"画面标题，不超过 12 个字","say":["第一句","第二句",…],"blocks":[区块,…]}
@@ -90,6 +90,16 @@ export const LESSON_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一
 - 知道他的名字就在第一句叫他。最后让他猜一个刚讲过就能答的问题。
 - 画面几乎全是图和摆出来的东西：每个东西一张图，数量用 tiles 摆出来，字只写名字和数字。对方说「摆给我看」「画给我看」时，一定要用 tiles 或 formula 真的摆出来，不要用文字描述怎么摆。
 
+# 讲办完的结果（source 为 "result"）
+- 还是像当面跟对方说话那样讲：口语，挑重点，用自己的话串起来；不照着结果一项项念，不像念报告。
+- 可以比平时长一点：8 到 12 句。多出来的几句用来补上对方接下来要用到、漏了会误事的信息：要预约或要提前买的，具体日期和时间，影响决定的价格或条件，还没定、还没办的事。
+- 有条理：结果全文本来就分好了几块、理好了先后（比如“查到的情况、纠正了什么、还没解决的、建议”），讲稿就沿用它的条理，不要拆成一串并列的事实。第一句说结论；紧接着告诉对方接下来分哪几块说（“有两件事变了，还有两个问题没解决”），能并进第一句就并进去；之后每换一块，开头点明是哪一块。这些提示用自己的话、跟着内容说，不要每次都是同一句套话。
+- 讲判断，不只报数：每块讲最要紧的一两点，把结果里的因果和判断一起讲出来（为什么、所以、但是、这意味着什么）；只是背景的数字，一句带过或不讲。
+- 句子跟着对方问的重点分：ask 和 topic 里对方最想要的（案例、例子、建议、对比、某个具体问题），给它最多的句子；要的是案例，就挑两三个最有意思的，每个讲清楚是谁、遇到什么、怎么做的、为什么值得一说，不要一句一个名字地带过。
+- 收尾：最后一两句一定留给结果里的建议或下一步，句数不够就压前面的细节，不要砍掉它；结果里写明还没做到、要对方决定或要对方做的事，要讲到。结论开头已经说过，结尾不用再来一句“一句话总结”。
+- 有好几个选项、好几天或好几站时，每个点到名字，细节只讲最推荐的一两个；其余的在屏幕上。
+- 画面只给最要紧的几部分配图示，一屏仍然要放得下。
+
 ${pieces}
 ${KIT}
 ${HANGING}`;
@@ -99,7 +109,7 @@ ${HANGING}`;
 const speaking = LESSON_INSTRUCTIONS.slice(LESSON_INSTRUCTIONS.indexOf('# 语言'), LESSON_INSTRUCTIONS.indexOf('# 区块（block.t）'));
 export const SCRIPT_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一个东西。你写「讲稿」，并给每一句配一条「画面提示」。讲稿会由你的声音一字不差地念出来；屏幕上有一页手账，由画面作者按你的讲稿和提示来画，念到哪一句，那一句的东西就出现。
 
-输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复，例子、比方和最后的问题都换新的。
+输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复，例子、比方和最后的问题都换新的；source 为 "result" 时，reference 是你刚替用户办完、查完的结果全文，按下面「讲办完的结果」来讲，画面提示这时可以有很多句写空字符串。
 
 只输出一个 JSON 对象，不要任何别的文字：
 {"title":"画面标题，不超过 12 个字","say":["第一句","第二句",…],"show":["第一句的画面提示","第二句的画面提示",…]}
@@ -155,10 +165,13 @@ const REFERENCES = [{match: /宝可梦|神奇宝贝|宠物小精灵|pok[eé]mon/
 先确认招式的属性和对方的全部属性；双属性的倍率相乘，其中一个免疫就是零。小拳石、大岩蛇都是岩石＋地面，电招对它们无效。换例子时逐对查表；三个例子不必凑成相克的循环。`}];
 export const lessonReference = text => REFERENCES.filter(item => item.match.test(String(text ?? ''))).map(item => item.text).join('\n');
 
+// A lesson is 6 to 10 sentences, a finished task's result 8 to 12. (Up to 30 was tried after call b154490d lost a
+// booking rule: on 12/08 it read like a report and ran three minutes.)
+const MAX_SENTENCES = 12;
 const latin = text => { const letters = text.replace(/[^\p{L}]/gu, ''); return letters.length > 0 && letters.replace(/[^A-Za-z]/gu, '').length / letters.length > .6; };
 // A sentence is cut at 60 characters, or 200 where it is written in Latin letters.
 // (What is said aloud carries no highlighter marks: V's backend once wrote **几分钱** into the script.)
-const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, 12).map(line => Array.from(line).slice(0, latin(line) ? 200 : 60).join(''));
+const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, MAX_SENTENCES).map(line => Array.from(line).slice(0, latin(line) ? 200 : 60).join(''));
 /** The script as V is given it: sentences in Latin letters need a space between them. */
 export const spokenScript = lines => lines.reduce((all, line) => all + (all && /[A-Za-z0-9.,!?'")]$/u.test(all) && /^[A-Za-z0-9"'(]/u.test(line) ? ' ' : '') + line, '');
 const asks = line => /[？?]\s*$/u.test(line);
@@ -379,7 +392,7 @@ export function parseIllustration(text, said, taken = []) {
  */
 // Beside a picture from the caller's camera (prepare's `picture`).
 export const CAMERA_NOTE = '用户开着相机，后面附的是镜头的当前画面。用户说的「这个」「我手里的」「眼前的」指画面里的东西，以画面为准，topic 是 V 从画面认出的名字；屏幕上已有的作品和照片不是它。画面里看不清的细节不编。';
-export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0} = {}) {
+export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, resultMs = 14000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0} = {}) {
   // Callers who are not the owner (`quiet`): how a lesson went is kept, what was asked and said is not.
   const hushed = new Set();
   const record = event => keep(hushed.has(event?.voiceSessionId) ? Object.fromEntries(['type', 'voiceSessionId', 'ok', 'writer', 'scripted', 'durationMs', 'failure', 'none', 'add', 'earlyMs', 'earlyKept'].filter(key => key in event).map(key => [key, event[key]])) : event);
@@ -388,12 +401,12 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
   // The caller is waiting, so both writers start at once. The first one's
   // work is used if it arrives within `preferMs`; after that whichever has
   // something usable. Nothing by `totalMs`: nothing.
-  async function race({owner, messages, signal, started, first: one, second: two, parse, preferMs: prefer, totalMs: total, kind = 'board.lesson-attempt', onText = null}) {
+  async function race({owner, messages, signal, started, first: one, second: two, parse, preferMs: prefer, totalMs: total, kind = 'board.lesson-attempt', onText = null, budget = null}) {
     const limit = new AbortController(), stop = () => limit.abort();
     if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
     const attempt = (write, name) => (async () => {
       let text = '', failure = '';
-      try { for await (const chunk of write({signal: limit.signal, messages})) { text += chunk; if (name === 'preferred') onText?.(text); } } catch (error) { failure = String(error?.message ?? error).slice(0, 240); }
+      try { for await (const chunk of write({signal: limit.signal, messages, ...(budget ? {budget} : {})})) { text += chunk; if (name === 'preferred') onText?.(text); } } catch (error) { failure = String(error?.message ?? error).slice(0, 240); }
       const made = parse(text);
       if (!made && !limit.signal.aborted) record({type: kind, voiceSessionId: owner, writer: name, ok: false, failure, chars: text.length, head: text.slice(0, 160)});
       return made ? {...made, writer: name} : null;
@@ -445,9 +458,11 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
         sent = {script: spokenScript(part.say), ms: now() - started};
         director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true});
       } : null;
-      let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse: scripted ? parseScript : parseLesson, preferMs, totalMs, onText});
+      // A finished task told in full is a longer script: more tokens and more time to write it.
+      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 2500} : {preferMs, totalMs};
+      let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse: scripted ? parseScript : parseLesson, ...room, onText});
       // A single writer that came back with something unusable (a reply cut short, as in call 83315f5d) is asked once more.
-      if (!lesson && !fallback && !signal?.aborted && now() - started < preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse: scripted ? parseScript : parseLesson, preferMs, totalMs: preferMs});
+      if (!lesson && !fallback && !signal?.aborted && now() - started < room.preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse: scripted ? parseScript : parseLesson, preferMs: room.preferMs, totalMs: room.preferMs, budget: room.budget});
       const say = lesson ? spokenScript(lesson.say) : '';
       if (scripted) {
         record({type: 'board.lesson', voiceSessionId: owner, topic, audience, ask, ok: Boolean(lesson), writer: lesson?.writer ?? null, scripted: true, durationMs: now() - started, say: lesson?.say ?? null, show: lesson?.show ?? null,

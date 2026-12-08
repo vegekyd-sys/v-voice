@@ -31,7 +31,7 @@ test('a tool a call can be offered is either told to delegation models or left o
 
 test('a delegation model is told exactly the briefs of the tools its call has',()=>{
   const names=new Set(['web_search','lark_read','show_content','end_call','process']);
-  assert.deepEqual(toolBriefs(names),['搜索：上网查新闻、比分、股价、天气、价格、公开资料，几秒内回来','飞书：飞书日程和飞书资料（只读）','上屏：把已有的真实内容放到屏幕上','挂断：结束这通电话']);
+  assert.deepEqual(toolBriefs(names),['搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来','飞书：飞书日程和飞书资料（只读）','上屏：把已有的真实内容放到屏幕上','挂断：结束这通电话']);
   assert(!toolBriefs(names,{display:false}).some(line=>line.startsWith('上屏')));
   const policy=gptLiveDelegationPolicy(names);
   for(const line of toolBriefs(names))assert(policy.includes(`- ${line}\n`),line);
@@ -90,5 +90,5 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live']);
   // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
-  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:null,'gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
+  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
 });

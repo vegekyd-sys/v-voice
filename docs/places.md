@@ -22,10 +22,47 @@ other models kept none, so a lesson cut there was written anew. "继续说" said
 that is still playing, with nothing else asked, lets it play on without asking the judge (call 5812e45d: V's echo
 plus "你继续说呀" was judged said to V, the places script stopped, and the model summed it up in its own words).
 
+**Search first, map when it helps** (Tianyi 12-08, production call d1b04a4d). The map tool finds places by a kind
+of place around a point (Amap's keyword search) and knows names, distance, rating, hours and phone, nothing of what
+is on there now. "明天去哪玩" sent straight to it came back empty twice: the model wrote the wish as the search word
+("逛逛", "人少的地方" and "明天去哪玩" find no place around 新天地; "轻松逛" finds three unrelated shops 7–13 km off;
+"景点", "公园", "美术馆" find twelve). The tools now say what each knows, and the model chooses: a question that wants
+what is on, what is worth it or what people say goes to `web_search` first and is talked through, without a map
+when that answers it; a kind of place, or a place already settled that the caller wants to see on a map, goes to
+`recommend_places`; the way there to `show_route`. No keyword lists in the service: the routing line
+(`PLACES_ROUTING`), the tool's description and `query`'s description are all the models get (the GPT Live router
+gets the same through its notes and the tool list). Wishes such as "好玩、人少、适合逛" go in `want`, not `query`.
+**The web beside the map** (12-09). Wording alone did not keep SeedRealtime off the map for 「去哪玩，就在新天地附近」
+(every eval run: a place named reads as "a place to look at", and the wish went in as 「休闲去处」「附近好去处」). So the
+service asks the web too, with the call's own `web_search` (only when the call has it), as a lesson does. The search
+goes out with the map lookup, not after it: for a named place by the place and the caller's wish (`want`); near the
+caller by the city the call was last about (with no city yet, after the map has named it, and only when it found
+little). Only a thin lookup (fewer than three places within 3 km) gives the writer the web: it waits for the search
+up to 3 s (production `web_search`: p50 1.3 s, p90 2.2 s; in the 12-09 calls 0.5–0.7 s, beside a 0.4–0.9 s map). When
+the map found plenty, it answers alone and nothing waits: with both, the writer added the web's shops beside the
+map's picks (no card, open or not unknown) in 2 of 5 runs even when told not to. The text is cut to 3,000 characters (`places.research` in the record, with `places.lookup` and `places.empty`: counts and times only). The writer gets it as `reference`: when `found` has what was asked, it picks from
+there as before; when it has nothing that fits (empty, or only what the search word happened to match), it
+recommends two or three places or what is on from the reference, with no cards, and offers the map or a route next.
+An empty lookup with a reference goes to the writer on every model; the note to choose again is only for an empty
+lookup with nothing from the web. Synthetic SeedRealtime calls on Candidates (12-09, 1005 group, the release base 724cef1e beside this change):
+「去哪玩 → 新天地附近」 got places and what is on from the web in 3 of 3 (the base said 「没查到，要不我上网查」
+once and recommended a 傣家菜 restaurant and 豫园 once); 火锅, 咖啡 and the route kept the map, cards and route.
+
+When the map still comes back empty for the word (the lookup worked, at the caller or a named place), it is said
+by whoever can act on it (`places.empty` in the record, with `retell`). A model that acts on a note from the service
+(`typedTurns`: Gemini 4 Live, GPT Live 1.1) gets no script: the hand-over is cancelled and it is told the map found
+nothing for that word and finds kinds of places only, and chooses again itself (`web_search`, the map with a kind,
+or a question). SeedRealtime and SeedDuplex answer speech only (a text item is history, never answered: the eval
+showed V silent after 「好，我去看看」), so the writer says it, given the search word (`query`): it says the map has no
+such place and offers to search what is on, or asks for a kind; the caller's answer is the next turn. The writer
+also still answers where the map could not look (no position, an unknown place). SeedRealtime routing eval (`scripts/candidate/places-routing-cases.json`, `ROUTING_MODEL=seedrealtime`,
+every tool a stand-in): main sent 「去哪玩」 and 「周末带孩子去哪玩」 to the map in 4 of 4 runs.
+
 ## Flow
 
-1. **Tool.** `recommend_places` (`lab/realtime-direct-tools/places.mjs`): `want` (the caller's wish in their words),
-   `query` (an English map search word the model chooses), `near` (`here`, or a place the caller named). The model
+1. **Tool.** `recommend_places` (`lab/realtime-direct-tools/places.mjs`): `want` (the caller's wish in their words,
+   with what a search found when there was one), `query` (a kind of place, or one place's name, that the model
+   chooses), `near` (`here`, or a place the caller named). The model
    decides all three; the service has no keyword lists. Distances from a place the caller named are said as from
    it ("离浦东新区 710 米"), never as from the caller (12-08: a walk from the middle of 浦东 was heard as from home).
 2. **Where.** `here` asks the phone for its position once, for this call only (`s.location`, the App's native
@@ -75,6 +112,8 @@ picture). Either may be on a page alone or beside other blocks (a comparison, a 
 
 - `places`: a card for each place, in a strip swiped sideways; the next card's edge shows, dots under it say where
   you are. The card V names slides to the middle, unless the caller has touched the strip in the last moment. The
+  slide is animated by the page itself, not by `scrollTo`'s smooth scroll, which WebKit drops when the board scrolls
+  up or down at the same moment (12-08: in the App the named card lit up off the screen). The
   card that is on is the one in the middle, the others faded (no frame round it); a card whose picture is not found
   has none, its number by the name (12-07 on a phone: a blank square and a thick frame crowded the card).
 - The map is fitted again whenever its size changes, until the caller moves it: made before the board had its size,

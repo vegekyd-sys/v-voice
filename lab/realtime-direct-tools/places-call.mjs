@@ -6,12 +6,17 @@ import {PLACES_TOOL, ROUTE_TOOL, placesDigest} from './places.mjs';
 
 export {PLACES_TOOL, ROUTE_TOOL};
 // One line in the instructions; the rest comes with a recommendation's result (PLACES_FOLLOW_UP), when it applies.
-export const PLACES_ROUTING = '推荐地方用 recommend_places（附近的直接调用，near 写 here，不先调 get_current_location）；问怎么去、多远、导航用 show_route；都不用 web_search、delegate_to_v 代替。';
+export const PLACES_ROUTING = '找去处：没说要哪类店或场所（只问去哪玩，说了在哪一带也算没说）或要看当下活动、口碑的，先 web_search 查了讲，不调 recommend_places；说了哪类，或要看某处在哪多远，才上地图（附近 near 写 here）；怎么去用 show_route。';
 export const PLACES_FOLLOW_UP = '之后：用户问其中某一家（第几个怎么样、几点关门、多远、电话），用这些事实直接回答，不要再调用；要换一批（近一点、便宜点、换一类、再来几家），带着新要求再调用 recommend_places，want 和 query 按新要求重写，near 沿用这次的，除非用户说了新地方；要订位、订房、排号或查某一家的详细评价，用 delegate_to_v，写上那一家的名字和地址。';
 // "here": the caller's own position. The voice model writes it as told (PLACES_TOOL); anything else names a place.
 const PLACES_NOTE_NONE = '\u0000places-note';
 // The city each call was last about (Amap's lookup gives it): a place named again without its city is looked for there.
 const regions = new Map();
+// The web search waits this long at most (production web_search p50 1.3 s, p90 2.2 s, 12-06…12-09); its text is cut
+// to this length.
+const RESEARCH_MS = 3_000, REFERENCE_CHARS = 3_000;
+// "Close by": within the map tool's own first ring (3 km); fewer than three places there is a thin lookup.
+const CLOSE_METRES = 3_000;
 const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
 
 /**
@@ -20,10 +25,28 @@ const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
  * map tool is called through it). `settle()` waits for V to finish the line it is on; `live()` says
  * whether the call and its turn are still the same. Answers the tool's own result.
  */
-export async function recommendPlaces({call, owner, bridge, location, places, invoke, ask = '', quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
+export async function recommendPlaces({call, owner, bridge, location, places, invoke, research = null, researchMs = RESEARCH_MS, ask = '', retell = false, quiet = false, signal, audit = () => {}, settle = async () => {}, live = () => true}) {
   const {want, query, near} = call.args, started = Date.now();
   bridge.beginBackgroundTool(call.callId, want);
   places.recommender.hold?.(owner);
+  // The web, asked beside the map (`research(words, signal)` answers a few lines of text, or null): the map finds
+  // kinds of places and says nothing of what is worth doing, so "去哪玩，就在新天地附近" found only whatever its
+  // search word matched (12-09). The search goes out with the map lookup (a named place; near the caller, the city
+  // this call was last about), so it is not added after it. When the map found little close by, the writer gets both
+  // and decides which answers the caller; when it found plenty, the map answers alone. Near the caller with no city
+  // known yet, the web is asked once the map has said which city, and only when it found little.
+  const lookAround = place => {
+    if (typeof research !== 'function') return null;
+    const at = Date.now(), limit = AbortSignal.any([AbortSignal.timeout(researchMs), ...(signal ? [signal] : [])]);
+    return research(`${place} ${want}`.trim(), limit).catch(() => null).then(text => {
+      const reference = typeof text === 'string' ? text.trim().slice(0, REFERENCE_CHARS) : '';
+      audit({type: 'places.research', voiceSessionId: owner, callId: call.callId, ok: Boolean(reference), chars: reference.length, ms: Date.now() - at});
+      return reference;
+    });
+  };
+  const named = nearCaller(near) ? '' : String(near ?? '').trim();
+  const known = nearCaller(near) ? regions.get(owner) ?? '' : '';
+  let searching = named ? lookAround(named) : known ? lookAround(known) : null;
   // The phone's position, asked for only when the caller wants somewhere near them, and only for this call.
   let here = null, located = 'not-asked';
   if (nearCaller(near)) {
@@ -44,8 +67,30 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   if (nearCaller(near) && !here) found = {...found, missing: 'location'};
   // (Where the caller is is not written down: only whether it was known, and how far the lookup got.)
   audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(found.via ? {via: found.via} : {}), ...(failure ? {failure} : {})});
-  // Nothing found is the writer's to say too: it knows what was asked and asks back.
-  const made = await places.recommender.recommend({owner, want, ask, found, quiet, signal}).catch(() => null);
+  const close = found.places.filter(place => place.metres === undefined || place.metres <= CLOSE_METRES).length;
+  const thin = close < 3;
+  if (!searching && !failure && found.from === 'here' && thin && found.city) searching = lookAround(found.city);
+  // Only a thin lookup is given the web: beside a map that found what was asked, the writer added the web's shops
+  // (no card, open or not unknown: 2 of 5 runs, 12-09), so there the map answers alone and nothing waits for the web.
+  const reference = searching && thin ? await searching : '';
+  // The map looked and found nothing for this word (12-08, call d1b04a4d: 「明天去哪玩」 written as the search word,
+  // twice). The map finds kinds of places, not wishes. A model that acts on a note from the service (`retell`: Gemini,
+  // GPT Live) is told so and chooses again itself: a search, the map with a kind, or a question. SeedRealtime and
+  // SeedDuplex answer speech only (a text item is history, never answered), so for them the writer says it, told the
+  // search word, and offers a search or asks for a kind; the caller's answer is the next turn.
+  const empty = !failure && !found.missing && !found.places.length && ['here', 'named'].includes(found.from);
+  if (empty) audit({type: 'places.empty', voiceSessionId: owner, callId: call.callId, from: found.from, retell: Boolean(retell), reference: Boolean(reference)});
+  if (empty && retell && !reference) {
+    places.recommender.release?.(owner);
+    if (!live()) return {placesDelivered: false, stale: true};
+    bridge.completeBackgroundTool(call.callId, {cancelled: true});
+    const where = found.from === 'named' ? found.anchor || near : '我附近';
+    bridge.sendUserMessage?.(`（地图在${where}按「${Array.from(String(query)).slice(0, 40).join('')}」一家也没找到。地图只按一类地方或店名找（火锅、咖啡、公园、美术馆），找不了“好玩、适合逛”这类要求。你自己判断：我要的是去处、正在办的活动或口碑，就用 web_search 查了再讲；要的是某一类店，换成那一类再调用 recommend_places；拿不准就问我想要哪一类。不要编店名。我刚才说的是：${Array.from(String(ask || want)).slice(-200).join('')}）`);
+    return {placesDelivered: false, empty: true};
+  }
+  // Nothing found where the map could not look (no position, an unknown place): the writer says so and asks back.
+  // (With a reference the writer may recommend from the web alone: places with no card, the map offered next.)
+  const made = await places.recommender.recommend({owner, want, ask, query, found, reference, quiet, signal}).catch(() => null);
   if (made) await settle();
   if (!live()) return {placesDelivered: false, stale: true};
   if (!made) {

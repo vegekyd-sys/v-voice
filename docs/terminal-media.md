@@ -11,7 +11,7 @@ This page covers the audio part, version 1. Fictional values only.
 The service decides per call which media a terminal uses, and says so in the reservation. A terminal declares
 what it can do; it never turns a feature on by itself.
 
-- The web page sends `input.codec` / `output.codec` after `ready` (as today).
+- The web page sends `input.codec` / `output.codec` after `ready`. Every page asks for both once its libopus loads (output was TV-only until 12-08: a slow link carried a third of the 384 kbit/s PCM and V broke up every second, call eb6f1e4b); a page whose libopus fails keeps PCM.
 - The App (native runtime) sends `nativeMediaVersion: 1` with the dial. A service that knows it answers with
   `nativeMedia` in the reservation; an older service sends nothing and the App keeps PCM.
 

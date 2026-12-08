@@ -62,6 +62,81 @@ test('no script: the hand-over is cancelled and the model told to say it found n
   assert(!late.some(entry => entry[0] === 'complete'));
 });
 
+test('the map looked and found nothing for the word: a model that acts on a note chooses again (search, a kind, or a question); a speech-only model hears the writer, told the word', async () => {
+  const log = [], audited = [];
+  let wrote = 0, released = 0;
+  const places = {search: {search: async () => ({places: [], center: {lat: 31.2, lng: 121.4}, from: 'named', anchor: '示例广场'})},
+    recommender: {hold() {}, release() { released++; }, recommend: async () => { wrote++; return {say: '没查到', cards: []}; }}};
+  const result = await recommendPlaces({call: {callId: 'c6', args: {want: '明天轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(log), location: null, places, ask: '明天去哪玩', retell: true, audit: event => audited.push(event)});
+  assert.deepEqual(result, {placesDelivered: false, empty: true});
+  assert.equal(wrote, 0, 'the writer does not answer a wish with "nothing found"'); assert.equal(released, 1);
+  assert.deepEqual(log.find(entry => entry[0] === 'complete')[2], {cancelled: true});
+  const note = log.find(entry => entry[0] === 'user')[1];
+  assert.match(note, /示例广场按「适合逛的去处」一家也没找到/u); assert.match(note, /web_search/u); assert.match(note, /不要编店名/u); assert.match(note, /明天去哪玩/u);
+  assert(audited.some(event => event.type === 'places.empty' && event.from === 'named'));
+  // SeedRealtime and SeedDuplex never answer a text note: the writer says it, with the search word it was looked for by.
+  const asked = [], spoken = [];
+  const speechOnly = await recommendPlaces({call: {callId: 'c9', args: {want: '明天轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(spoken), location: null,
+    places: {...places, recommender: {...places.recommender, recommend: async args => { asked.push(args); return {say: '地图上按这个找不到具体的店，要不我上网查查？', cards: []}; }}}, audit: event => audited.push(event)});
+  assert.equal(speechOnly.placesDelivered, true); assert.equal(asked[0].query, '适合逛的去处');
+  assert(!spoken.some(entry => entry[0] === 'user'), 'no note a speech-only model would never answer');
+  assert(audited.some(event => event.type === 'places.empty' && event.retell === false));
+  // Where the map could not look (no position, a place it does not know), the writer still asks back.
+  await recommendPlaces({call: {callId: 'c7', args: {want: 'x', query: '咖啡', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: null,
+    places: {...places, search: {search: async () => ({places: [], center: null, from: 'here'})}}});
+  await recommendPlaces({call: {callId: 'c8', args: {want: 'x', query: '咖啡', near: '某地'}}, owner: 'call', bridge: bridgeFor([]), location: null,
+    places: {...places, search: {search: async () => ({places: [], center: null, from: 'none'})}}});
+  assert.equal(wrote, 2);
+});
+
+test('the web is asked beside the map: a named place at once, near the caller only when the map found few close by; the writer gets what it found', async () => {
+  const searchedWeb = [], audited = [], wrote = [];
+  const research = async (words, signal) => { searchedWeb.push({words, signal}); return '示例展览 正在办，12 月 20 日截止'; };
+  const recommender = {hold() {}, release() {}, recommend: async args => { wrote.push(args); return {say: '新天地这边，示例展览在办。想去哪个？', cards: []}; }};
+  // A named place: the search goes out with the map lookup, by the place and the caller's wish.
+  let lookups = 0;
+  const named = await recommendPlaces({call: {callId: 'r1', args: {want: '轻松逛逛', query: '休闲去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor([]), location: null, research,
+    places: {search: {search: async () => { lookups++; assert.equal(searchedWeb.length, 1, 'asked before the map answered'); return {places: [{...CARD, metres: 9000}], center: {lat: 31.2, lng: 121.4}, from: 'named', anchor: '示例广场'}; }}, recommender}, audit: event => audited.push(event)});
+  assert.equal(lookups, 1); assert.equal(searchedWeb[0].words, '示例广场 轻松逛逛'); assert(searchedWeb[0].signal, 'the search has a time limit');
+  assert.equal(wrote[0].reference, '示例展览 正在办，12 月 20 日截止'); assert.equal(named.placesDelivered, true);
+  assert(audited.some(event => event.type === 'places.research' && event.ok && event.chars > 0));
+  // An empty lookup with a reference: even a model that acts on notes hears the writer, who recommends from the web.
+  const log = [];
+  const empty = await recommendPlaces({call: {callId: 'r2', args: {want: '轻松逛逛', query: '适合逛的去处', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(log), location: null, research, retell: true,
+    places: {search: {search: async () => ({places: [], center: {lat: 31.2, lng: 121.4}, from: 'named', anchor: '示例广场'})}, recommender}, audit: event => audited.push(event)});
+  assert.equal(empty.placesDelivered, true); assert(!log.some(entry => entry[0] === 'user'));
+  assert(audited.some(event => event.type === 'places.empty' && event.reference === true));
+  // Near the caller: plenty close by, no search; few close by, the city the map named is searched.
+  const here = {request: async () => ({ok: true, location: {latitude: 31.2, longitude: 121.4}})};
+  const near = places => recommendPlaces({call: {callId: 'r3', args: {want: '附近好玩的', query: '景点', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: here, research, places: {search: {search: async () => places}, recommender}});
+  searchedWeb.length = 0;
+  await near({places: [CARD, {...CARD, key: 'k2'}, {...CARD, key: 'k3'}], center: {lat: 31.2, lng: 121.4}, from: 'here', city: '示例市'});
+  assert.equal(searchedWeb.length, 0, 'three places within 3 km: the map answers alone');
+  await near({places: [CARD, {...CARD, key: 'k2', metres: 8000}], center: {lat: 31.2, lng: 121.4}, from: 'here', city: '示例市'});
+  assert.equal(searchedWeb[0].words, '示例市 附近好玩的');
+  // Once the call's city is known, the search near the caller goes out with the lookup, not after it.
+  searchedWeb.length = 0;
+  await recommendPlaces({call: {callId: 'r5', args: {want: '附近好玩的', query: '景点', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: here, research, recommender,
+    places: {search: {search: async () => { assert.equal(searchedWeb.length, 1, 'asked before the map answered'); return {places: [CARD], center: {lat: 31.2, lng: 121.4}, from: 'here', city: '示例市'}; }}, recommender}});
+  // The map found plenty: it answers alone, and nothing waits for the web.
+  wrote.length = 0;
+  const slow = async (words, signal) => new Promise(done => { const timer = setTimeout(done, 400, 'late'); signal.addEventListener('abort', () => clearTimeout(timer)); });
+  const before = Date.now();
+  await recommendPlaces({call: {callId: 'r6', args: {want: '火锅', query: '火锅', near: '示例广场'}}, owner: 'other', bridge: bridgeFor([]), location: null, research: slow,
+    places: {search: {search: async () => ({places: [CARD, {...CARD, key: 'k2'}, {...CARD, key: 'k3'}], center: null, from: 'named', anchor: '示例广场'})}, recommender}});
+  assert.equal(wrote[0].reference, ''); assert(Date.now() - before < 300, 'the map\'s answer is not held for the web');
+  // The map found little: the same search is waited for.
+  wrote.length = 0;
+  await recommendPlaces({call: {callId: 'r7', args: {want: '逛逛', query: '去处', near: '示例广场'}}, owner: 'other', bridge: bridgeFor([]), location: null, research: slow,
+    places: {search: {search: async () => ({places: [], center: null, from: 'named', anchor: '示例广场'})}, recommender}});
+  assert.equal(wrote[0].reference, 'late');
+  // No web search in this call, or a search that fails: the map and the writer as before, with no reference.
+  wrote.length = 0;
+  await recommendPlaces({call: {callId: 'r4', args: {want: 'x', query: '咖啡', near: '示例广场'}}, owner: 'call', bridge: bridgeFor([]), location: null, research: async () => { throw Error('down'); },
+    places: {search: {search: async () => ({places: [CARD], center: null, from: 'named', anchor: '示例广场'})}, recommender}});
+  assert.equal(wrote[0].reference, '');
+});
+
 const WAY = {mode: 'transit', asked: 'walking', metres: 5200, seconds: 1980, from: {name: '我的位置', lat: 31.22, lng: 121.47}, to: {name: '示例公园', lat: 31.25, lng: 121.50},
   steps: ['步行 300 米', '乘示例线，甲站上车，乙站下车（4 站）'], line: [[121.47, 31.22], [121.5, 31.25]], open: 'https://uri.amap.com/navigation?to=x'};
 

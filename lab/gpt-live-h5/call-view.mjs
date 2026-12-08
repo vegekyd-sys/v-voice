@@ -80,11 +80,20 @@ export function resolveStatus(state, now = Date.now()) {
     const label = latest.stage ?? TASK_LABELS[latest.activity] ?? TASK_LABELS.background;
     const time = clock(now - Math.min(...tasks.map(task => task.startedAt)));
     const text = tasks.length > 1 ? `${tasks.length} 个任务` : `${label}中`;
-    return {key: 'task', tone: 'task', text, time, tappable: true,
-      full: `${tasks.every(task=>task.execution==='foreground')?'当前任务':'后台任务'}进行中：${tasks.length > 1 ? `${tasks.length} 个任务，最新` : ''}${label}，已进行 ${time}`};
+    // A backend task runs on after the call ends: said where the caller looks, not only inside the task sheet.
+    // Only a task handed to V in the backend (tool.call afterCall) goes on; a search or a lesson ends with the call.
+    const afterCall = tasks.some(task => task.afterCall);
+    // Where its result will be (the service says, from the call's entry): the caller learns here that it takes a while and
+    // where to look later, so V need not say it (Tianyi 12/08). Without a place, only that hanging up is fine.
+    const place = PLACE_LABELS[tasks.findLast(task => task.afterCall && PLACE_LABELS[task.resultsIn])?.resultsIn];
+    const hint = !afterCall ? null : place ? `需要些时间 · 稍后在${place}看结果` : '挂断也会继续';
+    return {key: 'task', tone: 'task', text, time, tappable: true, ...(hint ? {hint} : {}),
+      full: `${tasks.every(task=>task.execution==='foreground')?'当前任务':'后台任务'}进行中：${tasks.length > 1 ? `${tasks.length} 个任务，最新` : ''}${label}，已进行 ${time}${afterCall?'；需要些时间，挂断电话也会继续'+(place?`，完成后结果发到${place}`:''):''}`};
   }
   return voiceStatus(state, now);
 }
+
+const PLACE_LABELS = {group: '飞书群里', direct: '飞书私聊里'};
 
 function voiceStatus(state, now) {
   if (state.call === 'dialing') return {key: 'voice', tone: 'voice', text: '正在连接', spinner: true, full: '正在连接 V'};

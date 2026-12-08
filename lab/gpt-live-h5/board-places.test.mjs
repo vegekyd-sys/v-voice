@@ -181,3 +181,18 @@ test('the shelf: a place on the screen by its exact name is the map tool\'s id; 
   assert.equal(shelf.idOf('c', 'Abroad Cafe'), '');
   assert.equal(shelf.idOf('other', '示例咖啡'), '');
 });
+
+test('an empty lookup: the writer is told the word the map looked for, and what the map can find', async () => {
+  const told = [];
+  const complete = async function* ({messages}) { told.push(messages); yield '{"title":"没找到","say":["地图上按这个找不到具体的店，要不我上网查查？"],"picks":[]}'; };
+  const recommender = createPlaceRecommender({complete, director: {hold() {}, release() {}, page() {}}, pin() {}});
+  const made = await recommender.recommend({owner: 'call', want: '明天轻松逛逛', ask: '明天去哪玩', query: '适合逛的去处', found: {places: [], center: null, from: 'named', anchor: '示例广场'}});
+  assert.deepEqual(made.cards, []);
+  assert.equal(JSON.parse(told[0][1].content).query, '适合逛的去处');
+  assert.match(told[0][0].content, /query：地图这次用的搜索词/u); assert.match(told[0][0].content, /上网查查/u);
+  assert(!('reference' in JSON.parse(told[0][1].content)), 'no web search, no reference');
+  // What the web search found goes with it; the writer may recommend from it alone (no cards).
+  await recommender.recommend({owner: 'call', want: '轻松逛逛', query: '休闲去处', reference: '示例展览 正在办', found: {places: [], center: null, from: 'named', anchor: '示例广场'}});
+  assert.equal(JSON.parse(told[1][1].content).reference, '示例展览 正在办');
+  assert.match(told[1][0].content, /从 reference 推荐/u);
+});

@@ -1233,3 +1233,334 @@ test("SeedRealtime on SeedDuplex's adapter with 主动说话 on: a steady two fr
   assert.deepEqual(captions.filter(Boolean), ["这是几"]);
   assert.equal(transcripts.at(-1)[4].own, undefined);
 });
+
+test("an answer the service begins and then abandons, sending nothing more, is reconnected to the same conversation (call 15376af1)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sockets = [], stages = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({
+    providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+    onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+    onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+  }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, speechStallMs: 150 });
+  const connecting = bridge.connect();
+  await tick();
+  sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+  await connecting;
+  const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+  try {
+    // A healthy answer that ends is never touched, however long the quiet after it.
+    sockets[0].message({ type: "response.created", response_id: "a" });
+    sockets[0].message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+    sockets[0].message({ type: "response.output_audio.done", response_id: "a" });
+    await tick(400);
+    assert.equal(sockets.length, 1);
+    // The phone still plays V: no reconnect would clear it.
+    bridge.playbackState(true);
+    sockets[0].message({ type: "response.created", response_id: "b" });
+    sockets[0].message({ type: "response.output_audio.started", response_id: "b", tts_type: "default" });
+    await tick(400);
+    assert.equal(sockets.length, 1);
+    // Played out, and the service still sends nothing: reconnected, resuming the same session.
+    bridge.playbackState(false);
+    assert.ok(await (async () => { for (let i = 0; i < 100 && sockets.length < 2; i++) await tick(10); return sockets.length === 2; })(), "reconnected");
+    assert.ok(stages.includes("upstream-stall"));
+    sockets[1].open();
+    assert.equal(sockets[1].sent.find((event) => event.type === "session.create").session.id, "s1", "the same conversation");
+  } finally { clearInterval(frames); bridge.close(); }
+});
+
+test("a caller turn opened over a reply the service still holds open, and never finished, is reconnected to the same conversation (calls e1f64384, 15376af1)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sockets = [], stages = [], speech = [], closed = [], events = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({
+    providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+    onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+    onInputSpeech: (active, detail) => speech.push([active, detail?.recognized]),
+    onReplyClosed: () => closed.push(Date.now()),
+    onEvent: (event) => events.push(event.type),
+    onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+  }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 150, speechStallMs: 60_000 });
+  const connecting = bridge.connect();
+  await tick();
+  sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+  await connecting;
+  const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+  const started = (id) => sockets.at(-1).message({ type: "conversation.item.input_audio_transcription.started", item_id: id });
+  try {
+    // People talking on while V is quiet are waited for, however long (f07c7da7: 44 s, answered when they stopped).
+    started("u-1");
+    await tick(400);
+    sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u-1", transcript: "我来讲" });
+    assert.equal(sockets.length, 1);
+    // A turn over V's reply that the service cancels at once (what it does on the raw API) is a healthy one.
+    sockets[0].message({ type: "response.created", response_id: "a" });
+    sockets[0].message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+    sockets[0].message({ type: "response.canceled", response_id: "a" });
+    started("u-2");
+    await tick(400);
+    sockets[0].message({ type: "conversation.item.input_audio_transcription.failed", item_id: "u-2" });
+    assert.equal(sockets.length, 1);
+    // A turn over a reply still open, while the phone still plays V: nothing that would clear it.
+    bridge.playbackState(true);
+    sockets[0].message({ type: "response.created", response_id: "b" });
+    sockets[0].message({ type: "response.output_audio.started", response_id: "b", tts_type: "chat_tts_text" });
+    started("u-3");
+    await tick(400);
+    assert.equal(sockets.length, 1);
+    // Played out, the turn still open and the reply never closed: reconnected to the same conversation.
+    bridge.playbackState(false);
+    assert.ok(await (async () => { for (let i = 0; i < 100 && sockets.length < 2; i++) await tick(10); return sockets.length === 2; })(), "reconnected");
+    assert.ok(stages.includes("turn-stuck"));
+    // The turn and the reply went with the old connection: the call no longer counts the caller as speaking.
+    assert.deepEqual(speech.at(-1), [false, false]);
+    assert.ok(events.includes("input_audio_buffer.speech_stopped"));
+    assert.equal(bridge.replyOpen(), false);
+    assert.ok(closed.length >= 1);
+    sockets[1].open();
+    assert.equal(sockets[1].sent.find((event) => event.type === "session.create").session.id, "s1", "the same conversation");
+    sockets[1].message({ type: "session.created", session: { id: "s1" } });
+    // A reply begun within the first second of a turn counts as open when it began (15376af1: 0.1 s apart).
+    started("u-4");
+    sockets[1].message({ type: "response.created", response_id: "c" });
+    assert.ok(await (async () => { for (let i = 0; i < 100 && sockets.length < 3; i++) await tick(10); return sockets.length === 3; })(), "reconnected again");
+  } finally { clearInterval(frames); bridge.close(); }
+});
+
+test("a stuck caller turn never uses the last reconnect: the call is not ended for it", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sockets = [], errors = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({
+    providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+    onAudio() {}, onClearAudio() {}, onClose() {}, onError: (error) => errors.push(error),
+  }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 100, speechStallMs: 60_000, maxReconnectAttempts: 1 });
+  const connecting = bridge.connect();
+  await tick();
+  sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+  await connecting;
+  const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+  try {
+    sockets[0].message({ type: "response.created", response_id: "a" });
+    sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u-1" });
+    assert.ok(await (async () => { for (let i = 0; i < 100 && sockets.length < 2; i++) await tick(10); return sockets.length === 2; })(), "reconnected once");
+    sockets[1].open();sockets[1].message({ type: "session.created", session: { id: "s1" } });
+    sockets[1].message({ type: "response.created", response_id: "b" });
+    sockets[1].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u-2" });
+    await tick(500);
+    assert.equal(sockets.length, 2);
+    assert.deepEqual(errors, []);
+  } finally { clearInterval(frames); bridge.close(); }
+});
+
+test("the late done of an answer that was replaced leaves the new answer watched: stopped, it is reconnected (call fa27bd3b)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async (watch) => {
+    const sockets = [], stages = [];
+    let bridge;
+    bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      tools: [{ name: "process", description: "p", parameters: { type: "object", properties: {} } }],
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      // A tool refused at once: its result is back before the answer to it has begun.
+      onToolCall: (call) => bridge.submitToolResult(call.callId, { error: "只能管理本次电话发起的执行会话" }),
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, ...watch });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    try {
+      const s = sockets[0];
+      s.message({ type: "response.created", response_id: "a" });
+      s.message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+      s.message({ type: "conversation.item.input_audio_transcription.started", item_id: "u-1" });
+      s.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u-1", transcript: "你看一下这个" });
+      s.message({ type: "response.created", response_id: "t" });
+      s.message({ type: "response.function_call_arguments.done", response_id: "t", items: [{ call_id: "p1", name: "process", arguments: "{}" }] });
+      s.message({ type: "response.output_audio.started", response_id: "ans", tts_type: "default" });
+      // The answer it replaced finishes now, after the new one began.
+      s.message({ type: "response.output_audio.done", response_id: "a" });
+      s.message({ type: "response.done", response_id: "a" });
+      // The caller talks over the new answer, and the service sends nothing more.
+      s.message({ type: "conversation.item.input_audio_transcription.started", item_id: "u-2" });
+      for (let i = 0; i < 150 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  // Each watch on its own catches it: the answer that stopped, and the caller turn opened over it.
+  const stall = await run({ speechStallMs: 150, stuckTurnMs: 60_000 });
+  assert.ok(stall.reconnected, "the stalled answer is reconnected");
+  assert.ok(stall.stages.includes("upstream-stall"));
+  const turn = await run({ speechStallMs: 60_000, stuckTurnMs: 150 });
+  assert.ok(turn.reconnected, "the turn over it is reconnected");
+  assert.ok(turn.stages.includes("turn-stuck"));
+});
+
+test("a caller turn the service opens again every few hundred ms, while V's answer stands still, no longer keeps either watch from firing (call b293cddc)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async (watch) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, ...watch });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    // The same unfinished turn, opened again and again (b293cddc: every 0.4 s for 15 s).
+    const reopen = setInterval(() => sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" }), 30);
+    try {
+      sockets[0].message({ type: "response.created", response_id: "a" });
+      sockets[0].message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+      for (let i = 0; i < 150 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(reopen); clearInterval(frames); bridge.close(); }
+  };
+  const stall = await run({ speechStallMs: 200, stuckTurnMs: 60_000 });
+  assert.ok(stall.reconnected && stall.stages.includes("upstream-stall"), "the answer that stopped is reconnected");
+  const turn = await run({ speechStallMs: 60_000, stuckTurnMs: 200 });
+  assert.ok(turn.reconnected && turn.stages.includes("turn-stuck"), "the turn that never finishes is reconnected");
+});
+
+test("a caller turn opened while V's line still plays on the phone, finished upstream, is reconnected once it never ends (call eb6f1e4b)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async (playing) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 150, speechStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    try {
+      // A progress line: made upstream in a moment and closed there, still playing on a slow link.
+      bridge.speakProgress("我再看下当时的上下文。");
+      const s = sockets[0];
+      s.message({ type: "response.created", response_id: "p" });
+      s.message({ type: "response.output_audio.started", response_id: "p", tts_type: "chat_tts_text" });
+      s.message({ type: "response.output_audio.done", response_id: "p" });
+      s.message({ type: "response.done", response_id: "p" });
+      bridge.playbackState(playing);
+      s.message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      // The page stops playing for a moment, as it did between chunks.
+      await tick(200); bridge.playbackState(false);
+      for (let i = 0; i < 60 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  const heard = await run(true);
+  assert.ok(heard.reconnected && heard.stages.includes("turn-stuck"), "the turn opened over V's voice on the phone is reconnected");
+  // With nothing playing it is an ordinary long turn (someone talking at length): left alone.
+  const quiet = await run(false);
+  assert.equal(quiet.reconnected, false);
+});
+
+test("a caller still speaking is never cut as a stuck turn; once they stop and the turn stays open, it is (synthetic call ff9ca87b)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  // A voiced frame (a tone well above the speech floor) and a silent one, 20 ms each.
+  const voiced = Buffer.alloc(640); for (let i = 0; i < 320; i++) voiced.writeInt16LE(i % 20 < 10 ? 4000 : -4000, i * 2);
+  const run = async ({ speakMs, completeAfterMs }) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 150, stuckQuietMs: 150, speechStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const begun = Date.now();
+    const frames = setInterval(() => bridge.sendAudio(Date.now() - begun < speakMs ? voiced : Buffer.alloc(640)), 20);
+    try {
+      // The service opens a reply in the first second of the caller's turn, as SeedRealtime does: the turn counts as over a reply.
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      sockets[0].message({ type: "response.created", response_id: "r" });
+      await tick(completeAfterMs ?? 0);
+      if (completeAfterMs != null) sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u", transcript: "一段很长的话" });
+      for (let i = 0; i < 100 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  // Talking well past the stuck time, then the service ends the turn soon after they stop: left alone.
+  const long = await run({ speakMs: 600, completeAfterMs: 650 });
+  assert.equal(long.reconnected, false, "a long sentence is not cut");
+  // They stop, and the turn stays open: reconnected.
+  const stuck = await run({ speakMs: 300 });
+  assert.ok(stuck.reconnected && stuck.stages.includes("turn-stuck"));
+});
+
+test("a call dialled again after its link was cut starts knowing the call so far and says no greeting (call 87de3f98)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const open = async (options) => {
+    const sockets = [], transcripts = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onTranscript: (...args) => transcripts.push(args),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, ...options });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s" + Math.random() } });
+    await connecting;
+    return { bridge, socket: sockets[0], transcripts };
+  };
+  // The first call: a few made-up lines, then the link is cut.
+  const first = await open({ profile: { ...SEED_REALTIME_PROFILE } });
+  first.socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u1", transcript: "帮我看看那台机器跑得怎么样" });
+  first.socket.message({ type: "response.output_audio_transcript.done", response_id: "r1", transcript: "好，我去看一下那台机器。" });
+  first.bridge.close();
+  const words = first.bridge.lastWords();
+  assert.ok(words.callLog.some((line) => line.text === "帮我看看那台机器跑得怎么样"));
+  // The redial: its dialog is told the lines before the cut, and it does not greet.
+  const second = await open({ profile: { ...SEED_REALTIME_PROFILE }, resume: words });
+  const created = second.socket.sent.find((event) => event.type === "session.create");
+  assert.match(JSON.stringify(created), /断线前说过的话/);
+  assert.match(JSON.stringify(created), /帮我看看那台机器跑得怎么样/);
+  second.bridge.triggerGreeting();
+  assert.equal(second.socket.sent.filter((event) => event.type === "speech_text_buffer.commit").length, 0);
+  // An ordinary call still greets.
+  const fresh = await open({ profile: { ...SEED_REALTIME_PROFILE } });
+  fresh.bridge.triggerGreeting();
+  assert.equal(fresh.socket.sent.filter((event) => event.type === "speech_text_buffer.commit").length, 1);
+  second.bridge.close(); fresh.bridge.close();
+});
+
+test("a turn not opened over a reply is reconnected once the caller has been quiet long with it still open; a held one says why (synthetic call 5abfd240)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async ({ playing = false } = {}) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 150, stuckIdleMs: 250, speechStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    try {
+      if (playing) bridge.playbackState(true);
+      // Nothing of V's open: the caller asks, and the service never ends the turn.
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      for (let i = 0; i < 80 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  const idle = await run();
+  assert.ok(idle.reconnected);
+  assert.equal(idle.stages.find((event) => event.stage === "turn-stuck")?.overReply, false);
+  // V still heard on the phone: left alone, and the hold is written down once.
+  const held = await run({ playing: true });
+  assert.equal(held.reconnected, false);
+  assert.equal(held.stages.filter((event) => event.stage === "turn-stuck-held").length, 1);
+  assert.equal(held.stages.find((event) => event.stage === "turn-stuck-held").phonePlaying, true);
+});

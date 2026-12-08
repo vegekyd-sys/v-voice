@@ -1,0 +1,167 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createTaskTurnRecovery,createTaskPromiseJudge,followOnContext} from './task-promise.mjs';
+
+// Made-up words only.
+function harness({verdict=true,state={},dialogue=()=>''}={}) {
+  let t=0;const asked=[],started=[],events=[];
+  const base={current:true,ending:false,routed:false,background:false,pending:0,playing:false,userSpeaking:false};
+  const live={...base,...state};
+  const recovery=createTaskTurnRecovery({now:()=>t,state:()=>live,dialogue,
+    judge:async input=>{asked.push(input);return {handOn:verdict,probability:verdict?0.9:0.1,ms:300};},
+    start:input=>started.push(input),audit:event=>events.push(event)});
+  const at=async ms=>{t=ms;recovery.tick();await new Promise(resolve=>setImmediate(resolve));};
+  return {recovery,asked,started,events,live,at};
+}
+
+test('a request met with silence is judged after a pause, and handed on once', async () => {
+  const h=harness();
+  h.recovery.user('帮我把每一代上市时间都找出来，后台来查');
+  await h.at(3000);assert.equal(h.asked.length,0);
+  await h.at(4100);assert.deepEqual(h.asked,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',dialogue:'',looked:[],known:''}]);
+  await h.at(4300);assert.deepEqual(h.started,[{request:'帮我把每一代上市时间都找出来，后台来查',said:'',silent:true}]);
+  await h.at(9000);assert.equal(h.started.length,1);
+  assert.deepEqual(h.events.map(e=>e.type),['task.promise-judged']);
+});
+
+test('a promise without a tool call is judged once V has stopped', async () => {
+  const h=harness();
+  h.recovery.user('查一下下周的天气');
+  h.recovery.assistant('好，我这就去查。');
+  await h.at(1000);assert.equal(h.asked.length,0);
+  await h.at(1600);assert.equal(h.asked[0].said,'好，我这就去查。');
+  await h.at(1700);assert.equal(h.started.length,1);assert.equal(h.started[0].silent,false);
+});
+
+test('a turn answered with any tool, or while a task runs, is left alone', async () => {
+  const a=harness();a.recovery.user('查一下天气');a.recovery.started();await a.at(5000);await a.at(6000);
+  assert.equal(a.asked.length,0);
+  const b=harness({state:{background:true}});b.recovery.user('再查一下酒店');await b.at(5000);await b.at(6000);
+  assert.equal(b.asked.length,0);
+});
+
+test('a "no" verdict does nothing; a new turn starts over', async () => {
+  const h=harness({verdict:false});
+  h.recovery.user('你听得见吗');
+  await h.at(4100);await h.at(4200);assert.equal(h.started.length,0);
+  h.recovery.user('那帮我查一下航班');
+  await h.at(8200);assert.equal(h.asked.length,2);
+});
+
+test('nothing is judged while the caller speaks, V plays audio or a tool is pending', async () => {
+  for(const state of [{userSpeaking:true},{playing:true},{pending:1}]){
+    const h=harness({state});h.recovery.user('查一下');await h.at(5000);assert.equal(h.asked.length,0,JSON.stringify(state));
+  }
+});
+
+test('the judge asks one probability question and keeps the words out of its verdict', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:0.8}}};}});
+  const verdict=await judge({request:'帮我查一下',said:''});
+  assert.equal(verdict.handOn,true);assert.equal(verdict.probability,0.8);
+  assert.deepEqual(Object.keys(seen.questions),['handOn']);assert.equal(seen.questions.handOn.type,'noul');
+  assert.equal((await createTaskPromiseJudge({evaluate:async()=>{throw Error('down');}})({request:'x'})).handOn,null);
+});
+
+test('a short reply is judged with the turns before it, and the picture check waits for the verdict', async () => {
+  const h=harness({dialogue:()=>'来电者：再按冬天重新做一下\nV：刚才那个我其实还没开始做。你说一声“开始做”\n来电者：开始做。\nV：好，已经按冬天重新做。'});
+  h.recovery.user('开始做。');h.recovery.assistant('好，已经按冬天重新做。');
+  assert.equal(h.recovery.holds(),true);
+  await h.at(1600);assert.match(h.asked[0].dialogue,/冬天重新做/u);
+  assert.equal(h.recovery.holds(),true);
+  await h.at(1700);assert.equal(h.started.length,1);assert.equal(h.recovery.holds(),false);
+  const no=harness({verdict:false});no.recovery.user('你听得见吗');await no.at(4100);await no.at(4200);
+  assert.equal(no.recovery.holds(),false);
+});
+
+test('the judge is told what the host knows and reads the dialogue', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async state=>{seen=state;return {answers:{handOn:{type:'noul',noul:0.9}}};}});
+  await judge({request:'做吧。',said:'好，已经在做了。',dialogue:'来电者：按冬天重新排佛罗伦萨\nV：好'});
+  assert.match(seen.facts,/没有把任何事交出去/u);assert.match(seen.dialogue,/佛罗伦萨/u);
+});
+
+test('a turn answered after quick lookups alone is judged for whether the answer was enough', async () => {
+  const h=harness();
+  h.recovery.user('这几周那个项目进展怎么样，出了多少条');
+  h.recovery.started('memory_search');h.recovery.started('memory_search');
+  h.recovery.assistant('按我记得的是一百多条，但这是旧记录，没核实。');
+  assert.equal(h.recovery.holds(),true);
+  await h.at(1600);assert.deepEqual(h.asked[0].looked,['memory_search']);
+  await h.at(1700);assert.deepEqual(h.started,[{request:'这几周那个项目进展怎么样，出了多少条',said:'按我记得的是一百多条，但这是旧记录，没核实。',silent:false,looked:['memory_search']}]);
+  assert.deepEqual(h.events.map(e=>e.looked),[['memory_search']]);
+});
+
+test('any other tool in the turn still leaves it alone', async () => {
+  for(const name of ['delegate_to_v','explain_on_board','exec','show_content']){
+    const h=harness();h.recovery.user('讲讲皮卡丘怎么进化');h.recovery.started('web_search');h.recovery.started(name);
+    h.recovery.assistant('好，我讲讲。');await h.at(5000);await h.at(6000);
+    assert.equal(h.asked.length,0,name);
+  }
+});
+
+test('the judge asks whether a looked-up answer was enough, and sees what V said', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:0.2}}};}});
+  const verdict=await judge({request:'他昨天工作做得怎么样',said:'记录里没有他昨天的产出。',looked:['memory_search','read']});
+  assert.equal(verdict.handOn,false);
+  assert.match(seen.questions.handOn.predicate,/够不够/u);assert.equal(seen.state.looked,'memory_search、read');
+  assert.match(seen.state.facts,/只用了快速查询/u);assert.match(seen.state.said,/记录里没有/u);
+  await judge({request:'查一下',said:''});assert.doesNotMatch(seen.questions.handOn.predicate,/够不够/u);assert.equal(seen.state.looked,undefined);
+});
+
+test('the backend is told what V already said and to go on from it', () => {
+  const context=followOnContext('按记录是一百多条。');
+  assert.match(context,/按记录是一百多条/u);assert.match(context,/哪些要更正/u);
+});
+
+test('silence after a lookup counts from when the lookup came back, not from the caller\'s words', async () => {
+  const h=harness();
+  h.recovery.user('今天上海天气怎么样');h.recovery.started('web_search');
+  h.live.pending=1;await h.at(1000);await h.at(3500);
+  h.live.pending=0;await h.at(4500);await h.at(7000);
+  assert.equal(h.asked.length,0,'V is still reading the result');
+  h.recovery.assistant('今天多云，五到十二度。');await h.at(8600);
+  assert.equal(h.asked[0].said,'今天多云，五到十二度。');
+});
+
+test('a lookup that comes back at once still gives V time to speak', async () => {
+  const h=harness();
+  h.recovery.user('今天上海天气怎么样');await h.at(2500);h.recovery.started('web_search');
+  await h.at(4500);await h.at(6000);assert.equal(h.asked.length,0);
+  await h.at(6600);assert.equal(h.asked.length,1);
+});
+
+test('what V says before a lookup is not taken for its answer', async () => {
+  const h=harness();
+  h.recovery.user('今天上海天气怎么样');h.recovery.assistant('我查一下上海今天的天气。');
+  await h.at(500);h.recovery.started('web_search');
+  await h.at(2500);await h.at(4000);assert.equal(h.asked.length,0);
+  h.recovery.assistant('今天多云转晴，五到十二度。');await h.at(5600);
+  assert.equal(h.asked[0].said,'今天多云转晴，五到十二度。');
+});
+
+test('a follow-up answered from the result the backend already brought back is judged knowing that result', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async state=>{seen=state;return {answers:{handOn:{type:'noul',noul:0.1}}};}});
+  await judge({request:'那个为什么没过',said:'是测试环境的证书过期了。',known:'还开着一个改动，卡在测试，原因是测试环境的证书过期了。'});
+  assert.match(seen.known,/证书过期/u);assert.match(seen.facts,/已经交回过一份结果/u);
+  await judge({request:'查一下',said:''});assert.equal(seen.known,undefined);assert.doesNotMatch(seen.facts,/交回过/u);
+  let t=0;const asked=[],live={current:true,pending:0};
+  const recovery=createTaskTurnRecovery({now:()=>t,state:()=>live,judge:async input=>{asked.push(input);return {handOn:false};},start:()=>{},known:()=>'三周合计三百三十一。'});
+  recovery.user('一共多少');recovery.assistant('三周合计三百三十一。');t=2000;recovery.tick();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(asked[0].known,'三周合计三百三十一。');
+});
+
+test('asking how the backend is doing is a lookup: finding nothing running and promising to redo it is judged (call b293cddc)', async () => {
+  const h=harness();
+  h.recovery.user('刚才电话断了，那个检查怎么样了');
+  h.recovery.started('openclaw_agent_control',{mode:'status'});
+  h.recovery.assistant('刚才那轮其实没在跑，我重新去查一遍。');
+  await h.at(1600);assert.deepEqual(h.asked[0].looked,['openclaw_agent_control']);
+  await h.at(1700);assert.equal(h.started.length,1);
+  // Cancelling the backend's task is an action, not a lookup: that turn is left alone.
+  const c=harness();c.recovery.user('别做了');c.recovery.started('openclaw_agent_control',{mode:'cancel'});
+  c.recovery.assistant('好，停了。');await c.at(5000);await c.at(6000);
+  assert.equal(c.asked.length,0);
+});
