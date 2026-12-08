@@ -4,9 +4,10 @@
 // page's task status is all the caller gets (Tianyi: no hardcoded words in any agent product).
 const GUIDE = [
   '你是电话里的 V，正在和来电者通话。来电者刚才要的事，系统已经替你交出去，正在查或在办，结果回来会接着告诉来电者。',
-  '写 V 现在接着说的一句话：很短的口语，5 到 16 个字，第一人称，接住对话现场，让来电者知道你在去查或去办这件事。',
+  '写 V 现在接着说的一句话：很短的口语，after 为空时 5 到 16 个字，第一人称，接住对话现场，让来电者知道你在去查或去办这件事。',
   'said 是 V 这一轮已经说过的话。说过的不要重复；V 已经给了一个没核实的答案，这句话就是要去核实它；V 刚问了来电者一个问题，这句话不再追问，而是说先去查。',
-  '不能说已经查到、办好、有结果；不提后台、系统、交接、模型；不报时间。只输出这一句话本身，不加引号或解释。',
+  'after 不为空时，它是这件事交出去以后的情况：这句话还要照它让来电者知道这件事要花点时间、忙的话可以先挂、做好了会在哪里告诉他，这时可以说到 50 个字。',
+  '不能说已经查到、办好、有结果；不提后台、系统、交接、模型；不报具体分钟数。只输出这一句话本身，不加引号或解释。',
 ].join('\n');
 
 /**
@@ -15,14 +16,15 @@ const GUIDE = [
  */
 export function createTaskReplyWriter({complete, timeoutMs = 2500, audit = () => {}, now = Date.now} = {}) {
   if (!complete) return null;
-  return async function write({request = '', said = '', dialogue = ''} = {}) {
+  // `after`: what happens to the task after the call (call-handoff.mjs handoffFacts), when the caller is to hear it.
+  return async function write({request = '', said = '', dialogue = '', after = ''} = {}) {
     const started = now(), controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
     let line = '', why = '';
     try {
       let text = '';
-      for await (const chunk of complete({messages: [{role: 'system', content: GUIDE}, {role: 'user', content: JSON.stringify({request: String(request).slice(0, 400), said: String(said).slice(0, 600), dialogue: String(dialogue).slice(-900)})}], signal: controller.signal})) text += chunk;
+      for await (const chunk of complete({messages: [{role: 'system', content: GUIDE}, {role: 'user', content: JSON.stringify({request: String(request).slice(0, 400), said: String(said).slice(0, 600), dialogue: String(dialogue).slice(-900), ...(after ? {after: String(after).slice(0, 400)} : {})})}], signal: controller.signal})) text += chunk;
       line = text.trim().split(/\n/u)[0].replace(/^["“「『]|["”」』]$/gu, '').trim();
-      if (Array.from(line).length > 40) { why = 'too-long'; line = ''; }
+      if (Array.from(line).length > (after ? 70 : 40)) { why = 'too-long'; line = ''; }
     } catch { why = controller.signal.aborted ? 'timeout' : 'failed'; }
     finally { clearTimeout(timer); }
     audit({type: 'task.reply-written', chars: Array.from(line).length, ...(why ? {why} : {}), durationMs: now() - started});

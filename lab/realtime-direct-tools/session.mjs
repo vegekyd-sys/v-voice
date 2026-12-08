@@ -270,6 +270,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // result in hand, and the caller, waiting, asked "做的怎么样"). Recognised words keep the turn a turn (lastUserAt).
     const wordless=s.userSpeaking&&Date.now()-s.lastUserAt>ROOM_SPEECH_MS&&!s.speakerRouting;
     const room=wordless&&(shelfFor(s)||Boolean(s.backendResult));
+    // The same wordless turn, begun over V's speech, holds nothing V says next (floorGate): with no words there is
+    // nothing for the floor judge to weigh, and the speech it began over is long over (call 70fdf5bb: opened under a
+    // progress line, it held the backend's result 16 s unheard, then the caller's question threw it away; also on
+    // production 12-01..12-07, 7 of 18 floor judgements came 16–42 s after the speech had ended).
+    if(wordless&&s.floor?.state==='heard'){audit({type:'floor.released-wordless',voiceSessionId:s.id,responseId:s.floor.responseId,held:s.floor.held.length});openFloor(s);}
     if(!current(s)||s.ending||s.responseActive||s.playing||s.userSpeaking&&!room||Date.now()-s.lastUserAt<1200||Date.now()<s.narrationBusyUntil||speakerRouting?.awaitingResponse?.(s.id))return;
     if(room&&s.backendResult){audit({type:'backend.result-over-room',voiceSessionId:s.id});const {resolve}=s.backendResult;s.backendResult=null;s.progress=null;resolve();return;}
     if(room){tellFinishedExecution(s);return;}
@@ -1071,7 +1076,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // ("开始做" alone is no task: the caller's last few turns are, the latest last. The backend also gets the excerpt.)
         const words=s.dialogue?.callerWords()??[];const question=(words.at(-1)?.endsWith(request.replace(/\s+/gu,' ').trim())?words.join('\n'):request).slice(-2000);
         // What V says meanwhile is written from the call by `taskReply` (task-reply.mjs); without one, nothing is said.
-        const reply=taskReply?Promise.resolve(taskReply({request,said,dialogue:s.dialogue?.recent()??''})).catch(()=>''):null;
+        // (A first hand-on also tells the caller it takes a while, they may hang up, and where the result goes: handoffFacts.)
+        const after=!followOn&&traitsOf(s).callHandoff?handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)}):'';
+        const reply=taskReply?Promise.resolve(taskReply({request,said,dialogue:s.dialogue?.recent()??'',...(after?{after}:{})})).catch(()=>''):null;
         void onToolCall({callId,name:'delegate_to_v',args:{question,context:followOn?followOnContext(said):HOST_HANDOFF_CONTEXT},hostStarted:followOn?'follow-on':true,...(reply?{hostReply:reply}:{})});
     }
     const onToolCall=async call=>{

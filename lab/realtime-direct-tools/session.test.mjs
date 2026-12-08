@@ -927,6 +927,13 @@ test('a request the model met with silence is handed on by the host, in the call
  await delay(100);
  assert.equal(f.audit.filter(e=>e.type==='backend.started').length,1,'never a second task');
 });
+test('a first host hand-on whose result goes to the group has its line told what happens after the call (call 70fdf5bb)',async t=>{
+ const written=[];const replyTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_after',accountId:'lab',to:'oc_after'};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},replyTarget,sessionKey:replyTarget.sessionKey,sessionBound:true,narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async()=>({handOn:true,probability:0.9,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50},taskReply:async input=>{written.push(input);return '';}});t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'帮我查一下那个项目现在做到哪了'});
+ assert(await until(()=>written.length===1),'the line is written');
+ assert.match(written[0].after,/可以先挂电话/u);assert.match(written[0].after,/这个飞书群/u);
+});
 test('"开始做" is handed on with the turns that said what to do (call 99c5ff68)',async t=>{
  const verdicts={'按冬天重新排一下佛罗伦萨':false,'开始做。':true};
  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>({handOn:verdicts[input.request],probability:0.9,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
@@ -3445,6 +3452,28 @@ for(const client of ['web','app']){
     });
   }
 }
+test('a caller turn begun over V\'s speech that brings no words stops holding what V says next (call 70fdf5bb)',async t=>{
+  let asked=0;
+  const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼，声音碰到鱼会弹回来。'})};
+  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,floorJudge:async()=>{asked++;return {toV:true};}});t.after(()=>f.service.dispose());
+  const heard=id=>f.client.sent.some(e=>e.type==='audio'&&e.responseId===id);
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+  assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text))));
+  f.event({type:'response.output_audio.started',response_id:'lesson',tts_type:'chat_tts_text'});f.event({type:'response.output_audio.delta',response_id:'lesson',delta:Buffer.alloc(48000*6).toString('base64')});
+  f.event({type:'response.done',response:{id:'lesson',status:'completed'}});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  // The recognizer opens a turn over the speech and never brings words; the speech then ends on the phone.
+  f.event({type:'conversation.item.input_audio_transcription.started'});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  // What V says next (the backend's result, on that call) is held only while the turn may still be speech.
+  f.event({type:'response.created',response:{id:'next'}});f.event({type:'response.output_audio.started',response_id:'next',tts_type:'chat_tts_text'});
+  f.event({type:'response.output_audio.delta',response_id:'next',delta:Buffer.alloc(960).toString('base64')});
+  await delay(300);assert.equal(heard('next'),false,'held while the turn may be speech');
+  assert(await until(()=>heard('next'),12000),'released once the turn has had no words for a while');
+  assert(f.audit.some(e=>e.type==='floor.released-wordless'&&e.held>0));
+  assert.equal(asked,0,'no words, nothing judged');
+});
 test('App media: every relay model gets Opus and uplink shedding unless the service leaves it out; older Apps keep PCM',async t=>{
  // Older App: no media declaration, nothing changes.
  const old=await fixture(undefined,'grok',{nativeRuntimeVersion:1});t.after(()=>old.service.dispose());

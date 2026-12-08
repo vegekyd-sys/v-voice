@@ -16,3 +16,10 @@ test('a slow, failed or rambling model says nothing', async () => {
   assert.equal(await createTaskReplyWriter({complete:async function*(){throw Error('down');}})({request:'x'}),'');
   assert.equal(await createTaskReplyWriter({complete:async function*(){yield '很'.repeat(41);}})({request:'x'}),'');
 });
+test('a first hand-on is given what happens after the call, and may run longer to say it (12-08)', async () => {
+  let seen=null;
+  const write=createTaskReplyWriter({complete:async function*({messages}){seen=messages;yield '很'.repeat(60);}});
+  assert.equal(await write({request:'查一下进展',after:'（交接后的情况）'}),'很'.repeat(60));
+  assert.match(seen[0].content,/忙的话可以先挂/u);assert.equal(JSON.parse(seen[1].content).after,'（交接后的情况）');
+  assert.equal(await createTaskReplyWriter({complete:async function*(){yield '很'.repeat(71);}})({request:'x',after:'y'}),'');
+});
