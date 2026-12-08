@@ -2482,7 +2482,7 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-pin { cursor: pointer; }
 /* The way to the place that is on: how long and how far, and Amap's App to go there. */
 .board-place-way-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 4px 2px 0; font-size: 14px; font-weight: 700; color: var(--ink); }
-.board-place-way-row a { flex: none; display: inline-flex; align-items: center; min-height: 28px; padding: 0 14px; border-radius: 999px; background: var(--lav-strong); color: #fff; font-size: 13px; text-decoration: none; }
+.board-place-way-row .board-place-act { flex: none; min-width: 84px; }
 .board-place-way { stroke: var(--pen); stroke-width: .5; stroke-dasharray: 1.4 1.1; stroke-linecap: round; }
 .board-place-me circle { fill: #4a7bd8; stroke: #fff; stroke-width: .9; }
 .board-place-me text, .board-place-scale text { font-size: 3.6px; font-weight: 700; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #e6eef9; stroke-width: .8px; }
@@ -2518,8 +2518,14 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-facts, .board-place-hours { font-size: 12.5px; line-height: 1.35; color: var(--ink-soft); }
 .board-place-hours[data-open="false"] { color: #a2475f; }
 .board-place-why { font-family: var(--hand); font-size: 14px; line-height: 1.35; color: var(--ink); }
-.board-place-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.board-place-acts a { display: inline-flex; align-items: center; min-height: 28px; padding: 0 12px; border-radius: 999px; border: 1.5px solid var(--lav-strong); color: var(--lav-strong); font-size: 13px; font-weight: 700; text-decoration: none; }
+.board-place-acts { display: flex; gap: 8px; margin-top: 6px; }
+/* An action: an icon and a word, a full-height target for a thumb. 导航 is the filled one; 电话 the tinted one. */
+.board-place-act { flex: 1 1 0; min-width: 0; max-width: 132px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 11px; font-size: 14px; font-weight: 700; letter-spacing: .02em; text-decoration: none; -webkit-tap-highlight-color: transparent; transition: transform .12s, filter .12s; }
+.board-place-act svg { flex: none; width: 17px; height: 17px; }
+.board-place-act svg path { fill: currentColor; stroke: none; }
+.board-place-act[data-kind="go"] { background: var(--lav-strong); color: #fff; box-shadow: 0 6px 12px -8px #4d3560aa; }
+.board-place-act[data-kind="call"] { background: var(--lav); color: var(--lav-strong); box-shadow: inset 0 0 0 1px #9274a42e; }
+.board-place-act:active { transform: scale(.96); filter: brightness(.95); }
 .board-place-acts a:first-child { background: var(--lav-strong); color: #fff; }
 [data-ink="false"] .board-place-acts a { opacity: .45; }
 .board-place-source { grid-column: 3; justify-self: end; font-size: 11px; color: var(--faint); white-space: nowrap; }
