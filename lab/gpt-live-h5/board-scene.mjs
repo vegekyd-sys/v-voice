@@ -11,6 +11,9 @@ export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list
   'tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw',
   // A thing V made in this call (board-assets.mjs): a picture or a video, by its id on the call's shelf.
   'work',
+  // Places found in the call (board-places.mjs): a card for each, facts from the lookup; and a map of them (or of
+  // any places found), either one on a page alone or the two together.
+  'places', 'map',
 
   // A pitch with names placed on it (VOICE_BOARD_CANVAS): a line-up by position.
   'stage']);
@@ -62,6 +65,8 @@ const unique = (items, prefix) => {
     return id === item.id ? item : {...item, id};
   });
 };
+// A point on the earth, to a tenth of a metre or so; null when it is not one.
+const coordinate = value => value && Number.isFinite(value.lat) && Number.isFinite(value.lng) && Math.abs(value.lat) <= 90 && Math.abs(value.lng) <= 180 ? {lat: Math.round(value.lat * 1e6) / 1e6, lng: Math.round(value.lng * 1e6) / 1e6} : null;
 const entries = (raw, prefix) => unique(list(raw, BOARD_LIMITS.items).map((item, index) => {
   const entry = typeof item === 'string' ? {h: item} : item && typeof item === 'object' ? item : {};
   const h = text(entry.h ?? entry.label ?? entry.title, 60);
@@ -278,6 +283,59 @@ const BLOCKS = {
     }).filter(Boolean);
     return optional({base: 'pitch', items: chips, edges}, 'h', text(raw.h, 40));
   },
+  // Places found in a call (board-places.mjs): a card for each. The facts on a card come from the place lookup
+  // (places.mjs), never from a model; `d` is the one line of why, `q` where V names it.
+  places(raw) {
+    const items = unique(list(raw.items, 6).map((item, index) => {
+      if (!item || typeof item !== 'object') return null;
+      const h = text(item.h ?? item.name, 40), at = coordinate(item);
+      if (!h || !at) return null;
+      const card = optional({id: ident(item.id, `p${index + 1}`), h, ...at}, 'd', text(item.d, 40));
+      if (Number.isFinite(item.metres) && item.metres >= 0) card.metres = Math.round(item.metres);
+      const rating = Number(item.rating?.value);
+      if (rating > 0 && rating <= 10) card.rating = optional(optional({value: Math.round(rating * 10) / 10}, 'count', Number.isSafeInteger(item.rating.count) && item.rating.count > 0 ? item.rating.count : 0), 'source', text(item.rating.source, 16));
+      optional(card, 'price', text(item.price, 16));
+      if (item.hours && typeof item.hours === 'object' && text(item.hours.span, 40)) { card.hours = {span: text(item.hours.span, 40)}; if (typeof item.hours.open === 'boolean') card.hours.open = item.hours.open; }
+      optional(card, 'phone', text(item.phone, 24).replace(/[^\d+()\- ]/gu, ''));
+      optional(card, 'address', text(item.address, 120));
+      if (typeof item.site === 'string' && /^https:\/\/[^\s"'<>]{4,400}$/u.test(item.site)) card.site = item.site;
+      return quoted(optional(card, 'img', text(item.img, 40)), item);
+    }).filter(Boolean), 'p');
+    if (!items.length) return null;
+    // `datum`: gcj02 when the places came from Amap (its coordinates and links are in GCJ-02); else WGS84.
+    return optional(optional({items}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40));
+  },
+  // A map of places found in a call: a numbered pin for each spot, and where distances are measured from (`here`:
+  // the caller, or a place they named). A spot that is also a card on the page (the same id) is lit, and its way
+  // drawn, when V or the caller is on that card; a spot without a card follows V's words itself (`q`).
+  // Coordinates only from the lookup, as on the cards.
+  map(raw) {
+    const spots = unique(list(raw.spots, 8).map((spot, index) => {
+      if (!spot || typeof spot !== 'object') return null;
+      const h = text(spot.h ?? spot.name, 40), at = coordinate(spot);
+      if (!h || !at) return null;
+      return quoted({id: ident(spot.id, `s${index + 1}`), h, ...at}, spot);
+    }).filter(Boolean), 's');
+    if (!spots.length) return null;
+    const here = coordinate(raw.here);
+    const block = optional(optional(optional({spots}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : ''), 'h', text(raw.here.h, 30)) : null);
+    // `route`: the way from `here` to one spot, as V's map tool found it (places-call.mjs showRoute): its mode, how far
+    // and how long, its line ([lng, lat] points) and the map tool's navigation link.
+    const way = raw.route;
+    if (here && way && typeof way === 'object' && spots.some(spot => spot.id === way.spot) && ['walking', 'transit', 'driving', 'bicycling'].includes(way.mode)
+      && Number.isFinite(way.metres) && Number.isFinite(way.seconds)) {
+      const line = (Array.isArray(way.line) ? way.line : []).slice(0, 400).filter(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+      // `also`: how long another way takes (driving beside public transport), told under the map, not drawn.
+      const also = (Array.isArray(way.also) ? way.also : []).filter(other => ['walking', 'transit', 'driving', 'bicycling'].includes(other?.mode) && other.mode !== way.mode
+        && Number.isFinite(other.metres) && Number.isFinite(other.seconds)).slice(0, 2).map(other => ({mode: other.mode, metres: Math.max(0, Math.round(other.metres)), seconds: Math.max(0, Math.round(other.seconds))}));
+      block.route = {spot: way.spot, mode: way.mode, metres: Math.max(0, Math.round(way.metres)), seconds: Math.max(0, Math.round(way.seconds)), line: line.length >= 2 ? line : [],
+        ...(also.length ? {also} : {}), ...(typeof way.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?[^\s"'<>]{4,580}$/u.test(way.open) ? {open: way.open} : {})};
+    }
+    // `map`: Amap's browser key and security code, for a real map of Amap's places (board-places.mjs).
+    const hex = value => typeof value === 'string' && /^[0-9a-f]{32}$/u.test(value);
+    if (block.datum === 'gcj02' && hex(raw.map?.key) && hex(raw.map?.code)) block.map = {key: raw.map.key, code: raw.map.code};
+    return block;
+  },
 };
 // Numbers from 0 to 1000 (a place on a picture or a pitch), or null.
 const point = (value, size) => Array.isArray(value) && value.length === size && value.every(number => Number.isFinite(Number(number)))
@@ -447,7 +505,15 @@ export function normalizeOp(raw) {
   }
 }
 
-const focusTargets = block => block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? [];
+/** The place cards on a page, by id: "the block/the card" for each (a map's spot with the same id is that card's). */
+export const placeCards = scene => {
+  const cards = new Map();
+  for (const block of scene?.blocks ?? []) if (block.t === 'places') for (const item of block.items) if (!cards.has(item.id)) cards.set(item.id, `${block.id}/${item.id}`);
+  return cards;
+};
+// (A map's spots that are cards on the page are lit by their cards; the others follow V's words themselves.)
+const focusTargets = (block, scene = null) => block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes
+  : block.t === 'map' ? (scene ? block.spots.filter(spot => !placeCards(scene).has(spot.id)) : block.spots) : block.items ?? [];
 /**
  * The things named on a page, in the order they are laid out (the items of its lists, steps and
  * comparisons that have a name; six at most). For a voice that explains in its own words: told what
@@ -455,7 +521,7 @@ const focusTargets = block => block.t === 'compare' ? block.cols : block.t === '
  */
 export function namedThings(scene, limit = 6) {
   const names = [];
-  for (const block of scene?.blocks ?? []) for (const item of focusTargets(block)) {
+  for (const block of scene?.blocks ?? []) for (const item of focusTargets(block, scene)) {
     const name = String(item?.h ?? item?.label ?? '').trim();
     if (name && Array.from(name).length <= 24 && !names.includes(name)) names.push(name);
   }
@@ -464,7 +530,7 @@ export function namedThings(scene, limit = 6) {
 /** Whether a focus id ("block" or "block/item") points at something on screen. */
 export function focusExists(scene, id) {
   const [blockId, itemId] = id.split('/'), block = scene.blocks.find(b => b.id === blockId);
-  return Boolean(block) && (itemId === undefined || focusTargets(block).some(item => item.id === itemId));
+  return Boolean(block) && (itemId === undefined || focusTargets(block, scene).some(item => item.id === itemId));
 }
 
 export const loose = value => value.replace(/[\s，。！？、；：,.!?;:"'“”‘’（）()\-—*]/gu, '').toLowerCase();
@@ -501,7 +567,7 @@ export function spokenProgress(scene, spoken, index) {
     const quote = block.q ? loose(block.q) : '';
     if (quote && all.includes(quote) && heard.indexOf(quoteHead(quote)) < 0) ahead.push(block.id);
   }
-  for (const block of scene.blocks) for (const item of focusTargets(block)) {
+  for (const block of scene.blocks) for (const item of focusTargets(block, scene)) {
     const quote = anchorOf(item, all);
     // No words of V's to tie the item to (or a miscopied quote): it is never held back.
     if (!quote) continue;
@@ -542,7 +608,7 @@ export function spokenProgress(scene, spoken, index) {
   // (A page without pinned places answers as it always has.)
   return scene.pins?.length ? {focus, ahead, pin: place} : {focus, ahead};
 }
-const quotesOf = scene => scene.blocks.flatMap(block => [block.q, ...focusTargets(block).map(item => item.q), ...(block.t === 'flow' || block.t === 'stage' ? block.edges.map(edge => edge[3]) : [])]).filter(Boolean);
+const quotesOf = scene => scene.blocks.flatMap(block => [block.q, ...focusTargets(block, scene).map(item => item.q), ...(block.t === 'flow' || block.t === 'stage' ? block.edges.map(edge => edge[3]) : [])]).filter(Boolean);
 /** Whether `text` is (part of) the script this scene's pieces hang on. */
 export const speaksOf = (scene, text) => { const all = loose(String(text ?? '')); return quotesOf(scene).some(quote => all.includes(loose(quote))); };
 /**

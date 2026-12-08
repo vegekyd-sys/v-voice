@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {recommendPlaces, showRoute, routeFacts, PLACES_ROUTING, PLACES_FOLLOW_UP} from './places-call.mjs';
+
+// Made-up places (test material only).
+const bridgeFor = log => ({beginBackgroundTool: (id, q) => log.push(['begin', id, q]), completeBackgroundTool: (id, result, options) => log.push(['complete', id, result, options]), sendUserMessage: text => log.push(['user', text]), updateTerminalContext: (text, previous, options) => log.push(['note', text, options.notice])});
+const CARD = {key: 'k1', name: 'Near One', lat: 31.2262, lng: 121.4418, metres: 450, price: '$$'};
+
+test('"here": the phone is asked once, the position goes to the lookup, and V says the script with the cards behind it', async () => {
+  const log = [], searched = [], audited = [];
+  const location = {request: async () => ({ok: true, location: {latitude: 31.2235, longitude: 121.4453}})};
+  const places = {search: {search: async args => { searched.push(args); return {places: [CARD], center: args.here, from: 'here'}; }},
+    recommender: {hold() {}, recommend: async ({found}) => ({say: 'Near One 走八分钟。', cards: found.places})}};
+  const invoke = async () => ({});
+  const result = await recommendPlaces({call: {callId: 'c1', args: {want: '附近好吃的', query: 'noodles', near: 'here'}}, owner: 'call', bridge: bridgeFor(log), location, places, invoke, audit: event => audited.push(event)});
+  assert.deepEqual(result, {placesDelivered: true, cards: 1});
+  assert.deepEqual(searched[0], {query: 'noodles', near: '', here: {lat: 31.2235, lng: 121.4453}, region: '', invoke, signal: undefined}, 'the call\'s own Gateway goes with the lookup (the map tool is called through it)');
+  const [, id, delivered, options] = log.find(entry => entry[0] === 'complete');
+  assert.equal(id, 'c1');
+  assert.equal(options.spokenText, 'Near One 走八分钟。', 'V says only the script');
+  assert.equal(options.script, true, 'read as written, as a lesson is: the cards light up with its sentences (GPT Live and Gemini otherwise retell it)');
+  assert.match(delivered.result, /1\. Near One；450 米/u, 'the model has the cards as numbered on the screen');
+  // ...and as a standing note, which a cut-in does not trim away, sent before V starts reading.
+  const note = log.findIndex(entry => entry[0] === 'note');
+  assert.match(log[note][1], /1\. Near One；450 米/u); assert.equal(log[note][2], '屏幕地点卡通知');
+  assert(note < log.findIndex(entry => entry[0] === 'complete'));
+  // What to do next (a card's question answered, another batch asked for, a booking handed over) comes with the cards,
+  // in the result and the standing note, not in every call's instructions.
+  assert(delivered.result.includes(PLACES_FOLLOW_UP) && log[note][1].includes(PLACES_FOLLOW_UP));
+  assert(PLACES_ROUTING.length < 140, 'the instructions keep one short line (a longer setup made Gemini slower, 12-06)');
+  // Where the caller is is not in the call's record.
+  assert.equal(audited[0].located, 'ok');
+  assert(!JSON.stringify(audited).includes('31.22'));
+});
+
+test('a named place: the phone is not asked; no phone location: looked up without one, and said so', async () => {
+  let asked = 0;
+  const searched = [];
+  const places = {search: {search: async args => { searched.push(args); return {places: [], center: null, from: 'none'}; }},
+    recommender: {hold() {}, recommend: async () => ({say: '附近没查到，你想换个地方吗？', cards: []})}};
+  await recommendPlaces({call: {callId: 'c2', args: {want: 'x', query: 'hotel', near: 'Fixture Station'}}, owner: 'call', bridge: bridgeFor([]), location: {request: async () => { asked++; return {ok: false}; }}, places});
+  assert.equal(asked, 0);
+  assert.deepEqual(searched[0].near, 'Fixture Station');
+  const audited = [];
+  await recommendPlaces({call: {callId: 'c3', args: {want: 'x', query: 'hotel', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: null, places, audit: event => audited.push(event)});
+  assert.equal(audited[0].located, 'unavailable');
+  assert.equal(searched[1].here, null);
+});
+
+test('no script: the hand-over is cancelled and the model told to say it found nothing, not to invent', async () => {
+  const log = [];
+  const places = {search: {search: async () => { throw Error('place search HTTP 429'); }}, recommender: {hold() {}, recommend: async () => null}};
+  const result = await recommendPlaces({call: {callId: 'c4', args: {want: '附近咖啡', query: 'coffee', near: 'here'}}, owner: 'call', bridge: bridgeFor(log), location: null, places, ask: '附近有咖啡吗'});
+  assert.deepEqual(result, {placesDelivered: false});
+  assert.deepEqual(log.find(entry => entry[0] === 'complete')[2], {cancelled: true});
+  assert.match(log.find(entry => entry[0] === 'user')[1], /不要编店名/u);
+  // A turn that moved on gets nothing.
+  const late = [];
+  const stale = await recommendPlaces({call: {callId: 'c5', args: {want: 'x', query: 'coffee', near: 'here'}}, owner: 'call', bridge: bridgeFor(late), location: null,
+    places: {search: {search: async () => ({places: [CARD], center: null, from: 'none'})}, recommender: {hold() {}, recommend: async () => ({say: 'x', cards: [CARD]})}}, live: () => false});
+  assert.equal(stale.stale, true);
+  assert(!late.some(entry => entry[0] === 'complete'));
+});
+
+const WAY = {mode: 'transit', asked: 'walking', metres: 5200, seconds: 1980, from: {name: '我的位置', lat: 31.22, lng: 121.47}, to: {name: '示例公园', lat: 31.25, lng: 121.50},
+  steps: ['步行 300 米', '乘示例线，甲站上车，乙站下车（4 站）'], line: [[121.47, 31.22], [121.5, 31.25]], open: 'https://uri.amap.com/navigation?to=x'};
+
+test('show_route from where the caller is: the phone asked once, a place on the screen by its id, the way drawn, the facts for the model to say', async () => {
+  const asked = [], shown = [], records = [];
+  const places = {search: {route: async request => { asked.push(request); return {route: WAY, via: 'relay'}; }},
+    recommender: {shelf: {idOf: (owner, name) => name === '示例公园' ? 'a1b2c3d4e5f6' : ''}, showRoute: value => shown.push(value)}};
+  const location = {request: async () => ({ok: true, location: {latitude: 31.2, longitude: 121.4}})};
+  const result = await showRoute({call: {args: {to: '示例公园'}}, owner: 'call', location, places, invoke: async () => ({}), record: event => records.push(event)});
+  assert.equal(asked[0].to, 'a1b2c3d4e5f6'); assert.deepEqual(asked[0].here, {lat: 31.2, lng: 121.4}); assert.equal(asked[0].from, '');
+  assert.equal(shown[0].fromCaller, true); assert.equal(shown[0].route, WAY);
+  assert.match(result.route, /公交地铁 5\.2 公里，约 33 分钟/u); assert.match(result.route, /没有步行的路线/u); assert.match(result.route, /乘示例线/u);
+  assert.deepEqual(records[0], {type: 'board.route', voiceSessionId: 'call', located: 'ok', ok: true, mode: 'transit', metres: 5200, seconds: 1980, via: 'relay', ms: records[0].ms}, 'no coordinates in the record');
+});
+
+test('show_route from a named start: the phone is not asked; no position, an unknown place or a failure is said as such, nothing drawn', async () => {
+  let located = 0; const shown = [];
+  const location = {request: async () => { located++; return {ok: true, location: {latitude: 1, longitude: 1}}; }};
+  const run = (answer, args = {to: '示例机场', from: '示例广场'}) => showRoute({call: {args}, owner: 'call', location, invoke: async () => ({}),
+    places: {search: {route: async () => typeof answer === 'function' ? answer() : answer}, recommender: {shelf: {idOf: () => ''}, showRoute: value => shown.push(value)}}});
+  assert.ok((await run({route: WAY})).route); assert.equal(located, 0); assert.equal(shown[0].fromCaller, false);
+  assert.match((await run({route: null, missing: 'location'}, {to: '示例机场'})).error, /出发/u);
+  assert.match((await run({route: null, unknown: true})).error, /没找到/u);
+  assert.match((await run(() => { throw Error('map tool: timeout'); })).error, /没查到/u);
+  assert.equal(shown.length, 1);
+});
+
+test('show_route with no way said: beyond a walk the drive is asked at the same time and told beside it; a walk, a way the caller said or a failed drive is alone', async () => {
+  const DRIVE = {...WAY, asked: undefined, mode: 'driving', metres: 6100, seconds: 1140, steps: ['沿示例路行驶']};
+  const run = async ({args = {to: '示例公园', from: '示例广场'}, first = WAY, drive = async () => ({route: DRIVE})} = {}) => {
+    const asked = [], shown = [], records = [];
+    const result = await showRoute({call: {args}, owner: 'call', location: null, invoke: async () => ({}), record: event => records.push(event),
+      places: {search: {route: async request => { asked.push(request.mode); return request.mode === 'driving' && !args.mode ? drive() : {route: first}; }},
+        recommender: {shelf: {idOf: () => ''}, showRoute: value => shown.push(value)}}});
+    return {result, asked, shown, records};
+  };
+  const both = await run();
+  assert.deepEqual(both.asked.sort(), ['', 'driving']);
+  assert.deepEqual(both.shown[0].route.also, [{mode: 'driving', metres: 6100, seconds: 1140}]);
+  assert.match(both.result.route, /公交地铁 5\.2 公里，约 33 分钟/u); assert.match(both.result.route, /另外：开车 6\.1 公里，约 19 分钟。/u);
+  assert.match(both.result.route, /几种走法的时间都说/u); assert.doesNotMatch(both.result.route, /沿示例路/u, 'the steps are the drawn way\'s');
+  assert.deepEqual(both.records[0].also, [{mode: 'driving', metres: 6100, seconds: 1140}]);
+  const walk = await run({first: {...WAY, asked: undefined, mode: 'walking', metres: 900, seconds: 700}});
+  assert.equal(walk.shown[0].route.also, undefined); assert.doesNotMatch(walk.result.route, /另外/u);
+  const said = await run({args: {to: '示例公园', mode: 'transit'}});
+  assert.deepEqual(said.asked, ['transit']); assert.equal(said.shown[0].route.also, undefined);
+  const failed = await run({drive: async () => { throw Error('map tool: timeout'); }});
+  assert.ok(failed.result.route); assert.equal(failed.shown[0].route.also, undefined);
+});
+
+test('routeFacts: an hour and more is said in hours', () => {
+  assert.match(routeFacts({...WAY, asked: undefined, mode: 'driving', metres: 45200, seconds: 4500}), /开车 45 公里，约 1 小时 15 分钟。/u);
+});

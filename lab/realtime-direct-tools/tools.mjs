@@ -1,5 +1,6 @@
 import {IMPROV_TOOL} from './improv-live.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
+import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
 import {buildLarkReadArgv,calendarReadArgs} from './lark-readonly.mjs';
 import {VOICE_TASK_CONTROL_TOOL,validateVoiceTaskControl} from '../../lib/voice-task-control.mjs';
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
@@ -56,7 +57,7 @@ export function withExecutionLines(tool) {
   }}};
 }
 export function validateTool(name,args){
- let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
+ let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL,PLACES_TOOL,ROUTE_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
  if(Object.hasOwn(args??{},'use_camera_frame'))tool=withCameraFrame(tool);
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数必须是对象');
  // Realtime models sometimes serialize a whole number as text ("120"). Accept the

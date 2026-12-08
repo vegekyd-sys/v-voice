@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — Places: real places on a map, and the way there (`voice-places.20261208.1`)
+
+- `recommend_places` (PR #356, `docs/places.md`): a caller asking where to eat, drink or stay gets real places looked up through V's own map tool `v_map` (Amap, called by the voice service through the call's Gateway `tools.invoke`, the phone's position sent as `at` only by the service; Brave local results abroad or as a fallback), a recommendation written for them by the lesson writer, and a page with a `map` block (Amap's JS map, a sketch when it does not load) and swipeable `places` cards that follow V's words. The voice service has no Amap code or key of its own; production adds `VOICE_PLACES=1` and the Amap browser key and code (`/etc/openclaw-voice-places.env`).
+- `show_route`: "怎么去、多远、导航" draws the map tool's route on a page of its own with time, distance and Amap's navigation link; the facts go back as an ordinary tool result for the model to say in its own words. With no way said and beyond a walk, the drive is told beside public transport. Distances from a place the caller named say where they are from.
+- A lesson or recommendation cut off: "接着说/继续说" says the rest of the same script for every model (`keepCutRest`), and "继续说" said over a script still playing lets it play on.
+- Offered to every model kept up to date (SeedRealtime, Gemini 4 Live, SeedDuplex, GPT Live 1.1 through its router), on calls with a screen, for identified callers. Accepted by Tianyi on Candidate `places6-20261208` (bc54f484) on a real phone, 12/08.
+
 ## 2026-12-06 — SeedRealtime runs on SeedDuplex's adapter (`voice-seedrealtime-duplex.20261206.1`)
 
 - SeedRealtime 1.3.0.0 is spoken to through SeedDuplex's adapter (`lab/seeduplex-realtime-provider.mjs`, `SEED_REALTIME_PROFILE`) with SeedDuplex's traits plus the camera: `MODEL_TRAITS.seedrealtime` is now `nativeDuplex:true`, `transport:'seeduplex'`, with `directVision`, `sharpFrames`, `proactiveSpeech`, `visualSubjects`/`mediaPromise:'judged'`, `shortToolCalls`; `providerTurnEvents`, `selfInterrupts` and `redial` are off. Lessons, interruptions, echo and the floor judge behave as on SeedDuplex (PR #350; raw protocol probe and regression in `docs/candidates/seedrealtime-on-seeduplex-20261206.md`).
