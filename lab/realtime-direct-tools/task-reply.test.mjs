@@ -20,6 +20,6 @@ test('a first hand-on is given what happens after the call, and may run longer t
   let seen=null;
   const write=createTaskReplyWriter({complete:async function*({messages}){seen=messages;yield '很'.repeat(60);}});
   assert.equal(await write({request:'查一下进展',after:'（交接后的情况）'}),'很'.repeat(60));
-  assert.match(seen[0].content,/忙的话可以先挂/u);assert.equal(JSON.parse(seen[1].content).after,'（交接后的情况）');
+  assert.match(seen[0].content,/不用在电话上干等/u);assert.equal(JSON.parse(seen[1].content).after,'（交接后的情况）');
   assert.equal(await createTaskReplyWriter({complete:async function*(){yield '很'.repeat(71);}})({request:'x',after:'y'}),'');
 });

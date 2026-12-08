@@ -70,7 +70,8 @@ export function handoffFacts({sessionKey, delivers=false}={}) {
   if (!place) return '';
   // (Tianyi, call 70fdf5bb 12-08: V said "不用在这儿等" but not that it takes a while, nor where the result goes.
   // Every handed-on task takes a while — 75 s and 90 s on that call — so it is said when the task is taken, not "if".)
-  return `这件事要花上一阵子（常常一两分钟以上），会一直做到完成：挂断电话也不会停，做好以后结果会发到${place}。来电者多半不知道这一点。接下这件事时就用你自己的话告诉对方三点：这件事要花点时间；要是忙，可以先挂电话；做好了你会在${place}里告诉他。这一句回应里没来得及说，就在你下一次开口时说。不提后台、系统，不报具体分钟数；只说一次，对方还想聊就接着聊。`;
+  // (Facts only, never wording to repeat: given as sentences, V said them back word for word on every task, 12-08 505f3ea4.)
+  return `交接后的情况（是事实，不是台词）：这类事一般要一两分钟以上才有结果；它会一直做到完成，来电者挂断电话也不会停；做好以后结果会发到${place}。来电者多半不知道这些。接下这件事时，把这些情况揉进你接下它的那句话里，让来电者明白不用在电话上干等，结果会去哪里。按这通电话的语气和这件事本身来说，每次说法都不一样，不要套用上面的原话。这一句没来得及说，就在你下一次开口时说。不提后台、系统，不报具体分钟数；只说一次，对方还想聊就接着聊。`;
 }
 
 /** The backend's own view of the caller: on the phone or already gone, its progress lines reach both. */

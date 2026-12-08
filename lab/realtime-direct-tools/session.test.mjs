@@ -932,7 +932,7 @@ test('a first host hand-on whose result goes to the group has its line told what
  const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},replyTarget,sessionKey:replyTarget.sessionKey,sessionBound:true,narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async()=>({handOn:true,probability:0.9,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50},taskReply:async input=>{written.push(input);return '';}});t.after(()=>f.service.dispose());
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'帮我查一下那个项目现在做到哪了'});
  assert(await until(()=>written.length===1),'the line is written');
- assert.match(written[0].after,/可以先挂电话/u);assert.match(written[0].after,/这个飞书群/u);
+ assert.match(written[0].after,/挂断电话也不会停/u);assert.match(written[0].after,/这个飞书群/u);
 });
 test('"开始做" is handed on with the turns that said what to do (call 99c5ff68)',async t=>{
  const verdicts={'按冬天重新排一下佛罗伦萨':false,'开始做。':true};

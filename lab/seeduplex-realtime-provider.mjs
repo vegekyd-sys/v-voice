@@ -47,6 +47,11 @@ const PLAYBACK_ECHO_REPLY_MS = 4_000;
 // stopped after this long with no audio once a caller turn has opened, resumed only with this much left, at most so often.
 const SCRIPT_MIN_CHARS = 40, SCRIPT_HALT_MS = 1_500, SCRIPT_MIN_REST = 12, SCRIPT_MAX_RESUMES = 3;
 const SENTENCE_END = /[。！？!?；;\n]/u;
+// The model's own answer begun and then nothing at all from the service for this long, no tool of ours outstanding,
+// the caller's audio still arriving: the service has stalled, and the call is reconnected to the same conversation.
+// (Call 15376af1, 12-08: 0.8 s of an answer, then 72 s of nothing until the caller hung up; production had four such
+// calls end that way in 12-01..12-08. A healthy answer sends audio every few hundred ms until its done.)
+const SPEECH_STALL_MS = 15_000;
 // A fifth of a second of audio waiting to be sent is a backlog.
 const INPUT_BACKLOG_BYTES = 16_000 * 2 / 5;
 const MAX_TOOL_CALLS = 100;
@@ -687,6 +692,12 @@ export class SeeduplexRealtimeVoiceBridge {
 
   #watchInput() {
     this.#videoTick();
+    const now = Date.now();
+    if (this.ready && !this.reconnecting && this.modelSpeechOpen && !this.phonePlaying && !this.cancelledOutputPending && !this.pendingToolCalls.size && !this.toolBatches.length &&
+      now - (this.lastUpstreamAt ?? now) > (this.options.speechStallMs ?? SPEECH_STALL_MS) && now - this.lastInputAt < 2_000) {
+      this.modelSpeechOpen = false;
+      return this.#recover({category: "upstream-stall", recoverable: true});
+    }
     if (!this.ready || this.terminal || this.inputMuted || Date.now() - this.lastInputAt < (this.options.inputIdleMs ?? 2_000)) return;
     // A burst after a stall is still being fed at frame pace. Muting now and unmuting on the
     // next frame, four times a second, cut the caller's utterance into pieces that were never
@@ -751,6 +762,7 @@ export class SeeduplexRealtimeVoiceBridge {
     old?.terminate?.();if (!old?.terminate) old?.close();
     this.request.onClearAudio?.("reconnecting");
     this.responseActive = false;
+    this.modelSpeechOpen = false;
     this.pendingGreeting = null;
     this.pendingSpeechCaption = null;
     this.nativeAsideCandidates.clear();
@@ -868,6 +880,9 @@ export class SeeduplexRealtimeVoiceBridge {
     this.speakProgress(halted.remaining, { source: "V-backend-resume", resumes });
     return Array.from(halted.remaining).length;
   }
+
+  /** Whether the phone is playing V's speech (session.mjs): what it still plays is never cleared by a stall reconnect. */
+  playbackState(speaking) { this.phonePlaying = speaking === true; }
 
   /** V has gone on to something else: halted speech is not resumed, and the model is told where it ended. */
   dropHaltedSpeech() {
@@ -1140,6 +1155,10 @@ export class SeeduplexRealtimeVoiceBridge {
   #handleEvent(event, replay=false) {
     const type = event?.type;
     const responseId = optionalString(event.response_id) ?? optionalString(event.response?.id);
+    if (!replay) this.lastUpstreamAt = Date.now();
+    // The model's own answer, from its first audio until it is done (the stall watch, #watchInput()).
+    if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default";
+    if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type)) this.modelSpeechOpen = false;
     // Whether the service still holds a reply open, whoever's it is (before any reply is filtered out below).
     if (!replay && type === "response.created") this.upstreamReplyOpen = true;
     if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
