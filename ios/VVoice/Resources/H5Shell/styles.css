@@ -2482,7 +2482,7 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-pin { cursor: pointer; }
 /* The way to the place that is on: how long and how far, and Amap's App to go there. */
 .board-place-way-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 4px 2px 0; font-size: 14px; font-weight: 700; color: var(--ink); }
-.board-place-way-row a { display: inline-flex; align-items: center; min-height: 28px; padding: 0 14px; border-radius: 999px; background: var(--lav-strong); color: #fff; font-size: 13px; text-decoration: none; }
+.board-place-way-row a { flex: none; display: inline-flex; align-items: center; min-height: 28px; padding: 0 14px; border-radius: 999px; background: var(--lav-strong); color: #fff; font-size: 13px; text-decoration: none; }
 .board-place-way { stroke: var(--pen); stroke-width: .5; stroke-dasharray: 1.4 1.1; stroke-linecap: round; }
 .board-place-me circle { fill: #4a7bd8; stroke: #fff; stroke-width: .9; }
 .board-place-me text, .board-place-scale text { font-size: 3.6px; font-weight: 700; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #e6eef9; stroke-width: .8px; }

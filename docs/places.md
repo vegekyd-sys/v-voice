@@ -25,7 +25,8 @@ plus "你继续说呀" was judged said to V, the places script stopped, and the 
 
 1. **Tool.** `recommend_places` (`lab/realtime-direct-tools/places.mjs`): `want` (the caller's wish in their words),
    `query` (an English map search word the model chooses), `near` (`here`, or a place the caller named). The model
-   decides all three; the service has no keyword lists.
+   decides all three; the service has no keyword lists. Distances from a place the caller named are said as from
+   it ("离浦东新区 710 米"), never as from the caller (12-08: a walk from the middle of 浦东 was heard as from home).
 2. **Where.** `here` asks the phone for its position once, for this call only (`s.location`, the App's native
    location or the browser's). A named place is looked up instead, and the phone is not asked.
 3. **Lookup.** `createPlaceLookup` (`lab/realtime-direct-tools/place-lookup.mjs`): in mainland China V's own map
@@ -55,7 +56,9 @@ plus "你继续说呀" was judged said to V, the places script stopped, and the 
    (`action: route`; from the caller it sends the phone's position as `at`; a place on the screen goes by its id,
    `createPlaceShelf().idOf`). The way goes on a page of its own: a `map` block from the start to the end with the
    route's line drawn (`route`: mode, metres, seconds, `[lng, lat]` points, the map tool's Amap navigation link), and
-   how long and how far under it. The model gets the facts (mode, distance, time, the first steps) as an ordinary
+   how long and how far under it. When the caller did not say how they go and the map tool's way is public transport
+   (beyond a walk), the drive is asked at the same time and its time and distance go under the map and to the model
+   beside it, not drawn (Tianyi 12-08: 远的只有公共交通). The model gets the facts (mode, distance, time, the first steps) as an ordinary
    tool result and says them in its own words: not a script, which SeedRealtime stops on echo (12-07). No position,
    an unknown place or a failure comes back as an error the model says. Same tool and path for every model; GPT Live
    1.1's router is offered it from the call's own tools. Measured 12-08 from V: 0.18–0.97 s through the Shanghai

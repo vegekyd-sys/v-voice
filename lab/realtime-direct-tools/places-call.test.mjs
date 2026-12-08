@@ -89,6 +89,29 @@ test('show_route from a named start: the phone is not asked; no position, an unk
   assert.equal(shown.length, 1);
 });
 
+test('show_route with no way said: beyond a walk the drive is asked at the same time and told beside it; a walk, a way the caller said or a failed drive is alone', async () => {
+  const DRIVE = {...WAY, asked: undefined, mode: 'driving', metres: 6100, seconds: 1140, steps: ['沿示例路行驶']};
+  const run = async ({args = {to: '示例公园', from: '示例广场'}, first = WAY, drive = async () => ({route: DRIVE})} = {}) => {
+    const asked = [], shown = [], records = [];
+    const result = await showRoute({call: {args}, owner: 'call', location: null, invoke: async () => ({}), record: event => records.push(event),
+      places: {search: {route: async request => { asked.push(request.mode); return request.mode === 'driving' && !args.mode ? drive() : {route: first}; }},
+        recommender: {shelf: {idOf: () => ''}, showRoute: value => shown.push(value)}}});
+    return {result, asked, shown, records};
+  };
+  const both = await run();
+  assert.deepEqual(both.asked.sort(), ['', 'driving']);
+  assert.deepEqual(both.shown[0].route.also, [{mode: 'driving', metres: 6100, seconds: 1140}]);
+  assert.match(both.result.route, /公交地铁 5\.2 公里，约 33 分钟/u); assert.match(both.result.route, /另外：开车 6\.1 公里，约 19 分钟。/u);
+  assert.match(both.result.route, /几种走法的时间都说/u); assert.doesNotMatch(both.result.route, /沿示例路/u, 'the steps are the drawn way\'s');
+  assert.deepEqual(both.records[0].also, [{mode: 'driving', metres: 6100, seconds: 1140}]);
+  const walk = await run({first: {...WAY, asked: undefined, mode: 'walking', metres: 900, seconds: 700}});
+  assert.equal(walk.shown[0].route.also, undefined); assert.doesNotMatch(walk.result.route, /另外/u);
+  const said = await run({args: {to: '示例公园', mode: 'transit'}});
+  assert.deepEqual(said.asked, ['transit']); assert.equal(said.shown[0].route.also, undefined);
+  const failed = await run({drive: async () => { throw Error('map tool: timeout'); }});
+  assert.ok(failed.result.route); assert.equal(failed.shown[0].route.also, undefined);
+});
+
 test('routeFacts: an hour and more is said in hours', () => {
   assert.match(routeFacts({...WAY, asked: undefined, mode: 'driving', metres: 45200, seconds: 4500}), /开车 45 公里，约 1 小时 15 分钟。/u);
 });

@@ -53,7 +53,7 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
     bridge.sendUserMessage?.(`（找地方的工具这次没有准备好。请你直接告诉我没查到，不要编店名，问我要不要换个说法或者换个地方再找：${Array.from(String(ask || want)).slice(-200).join('')}）`);
     return {placesDelivered: false};
   }
-  const cards = made.cards.length ? `屏幕上的地点卡，按顺序编号；用户说“第几个”指这里。卡片上的事实只能用这里的，没有的不要编：\n${placesDigest(made.cards)}\n${PLACES_FOLLOW_UP}` : '';
+  const cards = made.cards.length ? `屏幕上的地点卡，按顺序编号；用户说“第几个”指这里。卡片上的事实只能用这里的，没有的不要编：\n${placesDigest(made.cards, {anchor: found.from === 'named' ? found.anchor ?? '' : ''})}\n${PLACES_FOLLOW_UP}` : '';
   // The cards also go to the model as a standing note of what is on the screen, beside V's own turn: when the
   // caller cuts in while V is reading, that turn is kept only as far as it was heard, and "the second one" would
   // have nothing to point at. (No instructions line is replaced: PLACES_NOTE_NONE is never in them.)
@@ -67,11 +67,16 @@ const far = metres => metres >= 1000 ? `${(metres / 1000).toFixed(metres >= 1000
 const minutes = seconds => seconds >= 3600 ? `${Math.floor(seconds / 3600)} 小时${Math.round(seconds % 3600 / 60) ? ` ${Math.round(seconds % 3600 / 60)} 分钟` : ''}` : `${Math.max(1, Math.round(seconds / 60))} 分钟`;
 /** What the voice model is told of a route: the map tool's facts only, for it to say in its own words. */
 export function routeFacts(route) {
+  const also = (route.also ?? []).map(way => `${MODE_WORDS[way.mode]} ${far(way.metres)}，约 ${minutes(way.seconds)}`);
   return [`路线（高德）：${route.from.name || '你这里'} → ${route.to.name}，${MODE_WORDS[route.mode]} ${far(route.metres)}，约 ${minutes(route.seconds)}`
     + (route.asked ? `（没有${MODE_WORDS[route.asked]}的路线，这是${MODE_WORDS[route.mode]}的）` : '') + '。',
-    route.steps.length ? `怎么走：${route.steps.slice(0, 5).join('；')}。` : '',
-    '屏幕上的地图已画出这条路线，下面有导航按钮。用一两句话告诉用户多远、多久、大致怎么走；没给的信息不要编。'].filter(Boolean).join('\n');
+    also.length ? `另外：${also.join('；')}。` : '',
+    route.steps.length ? `${MODE_WORDS[route.mode]}怎么走：${route.steps.slice(0, 5).join('；')}。` : '',
+    `屏幕上的地图已画出${also.length ? `${MODE_WORDS[route.mode]}的` : '这条'}路线，下面有导航按钮（用户自己点）。用一两句话告诉用户多远、多久${also.length ? '（几种走法的时间都说）' : ''}、大致怎么走；没给的信息不要编。`].filter(Boolean).join('\n');
 }
+// Beyond a walk the map tool picks public transport; the caller may as well drive, so the drive is asked alongside
+// (12-08, Tianyi: 远的只有公共交通). Only when the caller did not say how they go.
+const ALSO = {transit: 'driving', bicycling: 'driving'};
 
 /**
  * Run one show_route call: the caller's position when they start from where they are, the map tool's route, the
@@ -91,10 +96,15 @@ export async function showRoute({call, owner, location, places, invoke, signal, 
   // A place on the screen goes by the map tool's own id, so "the second one" is that very place.
   const shelf = places.recommender.shelf, toId = shelf?.idOf?.(owner, to) || '', fromId = from ? shelf?.idOf?.(owner, from) || '' : '';
   let found = null, failure = '';
-  try { found = await places.search.route({to: toId || to, from: fromId || from, mode, here, region: regions.get(owner) ?? '', invoke}); }
+  const request = {to: toId || to, from: fromId || from, here, region: regions.get(owner) ?? '', invoke};
+  // The drive is asked at the same time, not after, and its failure is only a fact less.
+  const drive = mode ? null : places.search.route({...request, mode: 'driving'}).catch(() => null);
+  try { found = await places.search.route({...request, mode}); }
   catch (error) { failure = String(error?.message ?? error).slice(0, 120); }
+  const other = drive && found?.route && ALSO[found.route.mode] ? (await drive)?.route : null;
+  if (other && other.mode === ALSO[found.route.mode]) found = {...found, route: {...found.route, also: [{mode: other.mode, metres: other.metres, seconds: other.seconds}]}};
   // (Where the caller is is not written down: only whether it was known and how the lookup went.)
-  record({type: 'board.route', voiceSessionId: owner, located, ok: Boolean(found?.route), ...(found?.route ? {mode: found.route.mode, metres: found.route.metres, seconds: found.route.seconds} : {}),
+  record({type: 'board.route', voiceSessionId: owner, located, ok: Boolean(found?.route), ...(found?.route ? {mode: found.route.mode, metres: found.route.metres, seconds: found.route.seconds, ...(found.route.also ? {also: found.route.also} : {})} : {}),
     ...(found?.missing ? {missing: found.missing} : {}), ...(found?.unknown ? {unknown: true} : {}), ...(found?.via ? {via: found.via} : {}), ms: Date.now() - started, ...(failure ? {failure} : {})});
   if (failure) return {error: '这次没查到路线。告诉用户没查到，不要编路线，可以问要不要换个说法再查。'};
   if (found?.missing === 'location') return {error: '拿不到用户现在的位置。请用户说一个出发的地方（地名或地标），再查。'};

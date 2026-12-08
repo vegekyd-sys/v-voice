@@ -26,6 +26,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 - 按 want 和 ask 挑，一般 3 家；用户只问一家（“第二个怎么样”）就只讲那一家，picks 里只放它；用户要“再来几家”“换一批”就挑 shown 里没有的。
 - 只从 found 里挑，picks 的顺序就是讲的顺序。不合要求的不要硬凑：一家都不合适（或 found 是空的）就 picks 为空，say 里直说这次没查到合适的，并问一个能帮你缩小范围的问题。没查到的原因你不知道，不要猜（比如“太晚了都关门了”“这种店本来就少”）。
 - 用户要近的，就挑距离近的，distance 里有步行分钟的说大概走几分钟，没有的只说多远，不要自己算步行时间；from 是 "none" 时不要说远近。
+- from 是 "named" 时，距离是离 anchor 的，不是离用户的：要说就说「离 anchor 走几分钟」，不要说成用户走过去几分钟。
 - 最近的一家也在 3 公里以外时，直说都不算近、大概多远，不要说“就在附近”“离你最近”；why 里也不要写“最近”。
 - found 里只有别的类别（用户要汉堡，查到的是川菜）时，直说没查到用户要的，不要拿别的顶上。
 - 现在没开的店，除非用户问的是以后去，否则不要推荐；推荐了也要说清楚几点开。
@@ -41,8 +42,8 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 - why：这家值得去的一个理由，8 到 16 个字，写给眼睛看，例如「红烧肉甜而不腻」「离你最近，不用排队」。不要写评分和距离（卡片上已经有）。
 - q：从 say 里一字不差地抄 4 到 8 个连续的字，取第一次叫到这家名字的地方，名字本身最好包含在里面。`;
 
-const numbered = (cards, from) => cards.map((card, index) => ({n: index + 1, name: card.name,
-  ...(from !== 'none' && card.metres !== undefined ? {distance: distanceWords(card.metres)} : {}),
+const numbered = (cards, from, anchor = '') => cards.map((card, index) => ({n: index + 1, name: card.name,
+  ...(from !== 'none' && card.metres !== undefined ? {distance: `${from === 'named' && anchor ? `离${anchor} ` : ''}${distanceWords(card.metres)}`} : {}),
   ...(card.rating ? {rating: `${card.rating.value}/${card.rating.of ?? 5}${card.rating.count ? `（${card.rating.count} 条）` : ''}`} : {}),
   ...(card.price ? {price: card.price} : {}), ...(card.hours ? {today: card.hours.span, ...(card.hours.open !== undefined ? {openNow: card.hours.open} : {})} : {}),
   ...(card.kinds ? {kinds: card.kinds} : {}), ...(card.address ? {address: card.address} : {})}));
@@ -179,7 +180,7 @@ export function routeBlock(route, {map = null, fromCaller = false} = {}) {
   return {id: 'route', t: 'map', datum: 'gcj02', ...(map?.key && map?.code ? {map: {key: map.key, code: map.code}} : {}),
     here: {lat: route.from.lat, lng: route.from.lng, from: fromCaller ? 'here' : 'named', ...(fromCaller || !route.from.name ? {} : {h: route.from.name})},
     spots: [{id: 'to', h: route.to.name || '目的地', lat: route.to.lat, lng: route.to.lng}],
-    route: {spot: 'to', mode: route.mode, metres: route.metres, seconds: route.seconds, line: route.line, ...(route.open ? {open: route.open} : {})}};
+    route: {spot: 'to', mode: route.mode, metres: route.metres, seconds: route.seconds, line: route.line, ...(route.also?.length ? {also: route.also} : {}), ...(route.open ? {open: route.open} : {})}};
 }
 
 /**
@@ -200,7 +201,7 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
       const started = now(), cards = found.places, before = last.get(owner), ids = shelf.remember(owner, found);
       director.hold?.(owner, totalMs + 2000);
       const messages = [{role: 'system', content: PLACES_INSTRUCTIONS}, {role: 'user', content: JSON.stringify({want: Array.from(String(want)).slice(0, 300).join(''),
-        ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), from: found.from, ...(found.anchor ? {anchor: found.anchor} : {}), ...(found.missing ? {missing: found.missing} : {}), found: numbered(cards, found.from),
+        ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), from: found.from, ...(found.anchor ? {anchor: found.anchor} : {}), ...(found.missing ? {missing: found.missing} : {}), found: numbered(cards, found.from, found.anchor),
         ...(before ? {shown: before.cards.map((card, index) => ({n: index + 1, name: card.name})), before: before.say} : {}),
         now: new Date(now()).toLocaleString('sv-SE', {timeZone: 'Asia/Shanghai'}).slice(0, 16) + '（上海时间）'})}];
       const limit = AbortSignal.any([AbortSignal.timeout(totalMs), ...(signal ? [signal] : [])]);

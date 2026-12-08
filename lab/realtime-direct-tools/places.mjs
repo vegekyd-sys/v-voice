@@ -134,8 +134,9 @@ export function createPlaceSearch({braveKey = '', fetchImpl = fetch, now = Date.
 }
 
 /** What the voice model is told about the cards on the screen, numbered as the caller sees them. */
-export function placesDigest(cards) {
-  return cards.map((card, index) => [`${index + 1}. ${card.name}`, card.metres !== undefined ? distanceWords(card.metres) : '',
+export function placesDigest(cards, {anchor = ''} = {}) {
+  // Measured from a place the caller named, the distance says so: "走 12 分钟" from 浦东's middle was heard as from home (12-08).
+  return cards.map((card, index) => [`${index + 1}. ${card.name}`, card.metres !== undefined ? `${anchor ? `离${anchor} ` : ''}${distanceWords(card.metres)}` : '',
     card.rating ? `评分 ${card.rating.value}${card.rating.count ? `（${card.rating.count} 条）` : ''}` : '', card.price ? `价位 ${card.price}` : '',
     card.hours ? `今天 ${card.hours.span}${card.hours.open === false ? '，现在没开' : card.hours.open ? '，现在开着' : ''}` : '', card.phone ? `电话 ${card.phone}` : '',
     card.address ? `地址 ${card.address}` : ''].filter(Boolean).join('；')).join('\n');

@@ -325,8 +325,11 @@ const BLOCKS = {
     if (here && way && typeof way === 'object' && spots.some(spot => spot.id === way.spot) && ['walking', 'transit', 'driving', 'bicycling'].includes(way.mode)
       && Number.isFinite(way.metres) && Number.isFinite(way.seconds)) {
       const line = (Array.isArray(way.line) ? way.line : []).slice(0, 400).filter(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+      // `also`: how long another way takes (driving beside public transport), told under the map, not drawn.
+      const also = (Array.isArray(way.also) ? way.also : []).filter(other => ['walking', 'transit', 'driving', 'bicycling'].includes(other?.mode) && other.mode !== way.mode
+        && Number.isFinite(other.metres) && Number.isFinite(other.seconds)).slice(0, 2).map(other => ({mode: other.mode, metres: Math.max(0, Math.round(other.metres)), seconds: Math.max(0, Math.round(other.seconds))}));
       block.route = {spot: way.spot, mode: way.mode, metres: Math.max(0, Math.round(way.metres)), seconds: Math.max(0, Math.round(way.seconds)), line: line.length >= 2 ? line : [],
-        ...(typeof way.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?[^\s"'<>]{4,580}$/u.test(way.open) ? {open: way.open} : {})};
+        ...(also.length ? {also} : {}), ...(typeof way.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?[^\s"'<>]{4,580}$/u.test(way.open) ? {open: way.open} : {})};
     }
     // `map`: Amap's browser key and security code, for a real map of Amap's places (board-places.mjs).
     const hex = value => typeof value === 'string' && /^[0-9a-f]{32}$/u.test(value);

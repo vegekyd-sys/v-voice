@@ -79,4 +79,5 @@ test('the lookup: near the caller it sends the position, near a named place it l
 test('the voice model is told the cards as numbered on the screen, with only the facts the lookup had', () => {
   const digest = placesDigest([{name: 'Near One', metres: 450, rating: {value: 4.6, count: 12}, price: '$$', hours: {span: '11:00–21:30', open: false}, phone: '+86 21 5555 0101'}, {name: 'Near Two'}]);
   assert.equal(digest, '1. Near One；450 米（步行约 8 分钟）；评分 4.6（12 条）；价位 $$；今天 11:00–21:30，现在没开；电话 +86 21 5555 0101\n2. Near Two');
+  assert.equal(placesDigest([{name: '示例烤肉', metres: 710}], {anchor: '浦东新区'}), '1. 示例烤肉；离浦东新区 710 米（步行约 12 分钟）', 'measured from a named place, it says so');
 });

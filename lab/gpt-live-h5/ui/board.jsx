@@ -868,10 +868,11 @@ function findRoute(AMap, from, to, metres) {
 }
 const minutes = seconds => seconds >= 3600 ? `${Math.floor(seconds / 3600)} 小时${Math.round(seconds % 3600 / 60) ? ` ${Math.round(seconds % 3600 / 60)} 分钟` : ''}` : `${Math.max(1, Math.round(seconds / 60))} 分钟`;
 const MODE_WORDS = {walking: '步行', transit: '公交地铁', driving: '开车', bicycling: '骑车'};
-const routeLabel = route => `${MODE_WORDS[route.mode] ?? (route.walking ? '步行' : '开车')} ${minutes(route.seconds)} · ${distanceLabel(route.metres).split(' · ')[0]}`;
+const routeLabel = route => `${MODE_WORDS[route.mode] ?? (route.walking ? '步行' : '开车')} ${minutes(route.seconds)} · ${distanceLabel(route.metres).split(' · ')[0]}`
+  + (route.also ?? []).map(other => ` · ${MODE_WORDS[other.mode]} ${minutes(other.seconds)}`).join('');
 // The way V's map tool found (block.route, places-call.mjs showRoute), for the spot it goes to: drawn as it is, not asked again.
 const givenRoute = (block, spot) => block.route && spot?.id === block.route.spot && block.route.line.length >= 2
-  ? Promise.resolve({mode: block.route.mode, metres: block.route.metres, seconds: block.route.seconds, path: block.route.line}) : null;
+  ? Promise.resolve({mode: block.route.mode, metres: block.route.metres, seconds: block.route.seconds, also: block.route.also, path: block.route.line}) : null;
 // The spot that is on: the one tapped or spoken of, else the one a route goes to.
 const focusedSpot = (block, view) => { const on = placeOn(view), at = block.spots.findIndex(spot => spotKey(block, spot, view) === on); return at >= 0 ? at : block.route ? block.spots.findIndex(spot => spot.id === block.route.spot) : -1; };
 const meLabel = here => here.h || (here.from === 'here' ? '你' : '这里');

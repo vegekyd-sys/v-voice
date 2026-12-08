@@ -165,6 +165,8 @@ test('a route\'s page: a map from its start to its end, the way and its navigati
   assert.deepEqual(block.here, {lat: 31.22, lng: 121.47, from: 'named', h: '示例广场'});
   assert.deepEqual(block.spots.map(spot => spot.h), ['示例机场']);
   assert.deepEqual(block.route, {spot: 'to', mode: 'driving', metres: 45200, seconds: 2900, line: route.line, open: route.open});
+  const also = normalizeOp({op: 'put', block: routeBlock({...route, mode: 'transit', also: [{mode: 'driving', metres: 40100.4, seconds: 2400}, {mode: 'transit', metres: 1, seconds: 1}, {mode: 'boat', metres: 1, seconds: 1}]})}).block;
+  assert.deepEqual(also.route.also, [{mode: 'driving', metres: 40100, seconds: 2400}], 'another way only, and only a known one');
   assert.equal(normalizeOp({op: 'put', block: routeBlock({...route, open: 'https://evil.example/x'})}).block.route.open, undefined);
   assert.equal(normalizeOp({op: 'put', block: routeBlock(route, {fromCaller: true})}).block.here.from, 'here');
   assert.equal(normalizeOp({op: 'put', block: {...routeBlock(route), route: {...routeBlock(route).route, spot: 'elsewhere'}}}).block.route, undefined, 'a way only to a spot on the map');
