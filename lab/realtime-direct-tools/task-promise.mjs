@@ -38,9 +38,9 @@
 export const LOOKUPS=new Set(['memory_search','web_search','web_fetch','read','feishu_calendar','lark_read','current_time']);
 const lookup=(name,args)=>LOOKUPS.has(name)||name==='openclaw_agent_control'&&args?.mode==='status';
 
-export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=()=>'',known=()=>'',knownEarlier=()=>false,now=Date.now,settleMs=1500,silentMs=4000}) {
+export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=()=>'',known=()=>'',now=Date.now,settleMs=1500,silentMs=4000}) {
   if(typeof judge!=='function')throw Error('a task judge is required');
-  let turn=0,request='',userAt=0,busyAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict,looked=[];
+  let turn=0,request='',userAt=0,busyAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict,looked=[],playedAt=-Infinity;
   return {
     user(text=''){
       const value=String(text??'').trim();if(!value)return;
@@ -61,11 +61,17 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
       // (Silence counts from when the last lookup came back: a model reads a search result for a few seconds before it speaks.)
       if(s.pending){busyAt=t;return;}
       if(s.userSpeaking)return;
+      // V still being heard: its playback must have been quiet a while, not between two packets. GPT Live reads a
+      // reply out before its text is passed on, and the page's playback state flickers off for a moment several times
+      // a second; a check in one of those moments took V reading the result for silence and handed it on again
+      // (candidate 0404993a and 31727a38, 12-09: asked on a redial how the earlier task went).
+      if(s.playing)playedAt=t;
+      if(t-playedAt<settleMs)return;
       // V answered and stopped, or the caller's words were met with silence.
-      if(said?t-saidAt<settleMs||s.playing:t-Math.max(userAt,busyAt)<silentMs||s.playing)return;
+      if(said?t-saidAt<settleMs:t-Math.max(userAt,busyAt)<silentMs)return;
       if(verdict===undefined){
         const asked={turn};verdict=null;
-        Promise.resolve().then(()=>judge({request,said:said??'',dialogue:String(dialogue()??''),looked:[...looked],known:String(known()??''),earlier:Boolean(knownEarlier())})).catch(()=>null).then(answer=>{
+        Promise.resolve().then(()=>judge({request,said:said??'',dialogue:String(dialogue()??''),looked:[...looked],known:String(known()??'')})).catch(()=>null).then(answer=>{
           if(asked.turn!==turn)return;
           verdict=answer?.handOn===true;
           audit({type:'task.promise-judged',handOn:verdict,silent:!said,...(looked.length?{looked:[...looked]}:{}),probability:answer?.probability??null,ms:answer?.ms??null});
@@ -83,15 +89,13 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
 
 const HAND_ON_QUESTION=Object.freeze({
   predicate:'来电者刚才这句话是不是要 V 去做一件要花时间、要查或要办的事（查资料、规划、调研、比较、整理、找东西、写或发东西），而 V 到现在还没有开始做？',
-  instructions:'V 是通话里的语音助手，要花时间的事由它交给后台去做。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 之后说的话，为空表示 V 一句话都没说。dialogue 是最近几轮对话，最后是这句话和 V 的回答；来电者的话要连着前面看：“做吧”“开始做”“有做吗”“再重新做一下”“按冬天来”接在一件要做的事后面，就是要做那件事。facts 是系统确知的事实：这一轮 V 没有把任何事交出去，后台现在也没有在做的事，所以 V 说“已经在做了”“正在查”“我重新做”都不是真的开始了。来电者要查、要规划、要找、要整理、要重做或改一件具体的事，或说了“交给后台”“后台来查”，而 V 没说话、只答应了、说在做却没有真的开始，都是是。来电者问工作、项目、代码、某个人做得怎么样这类只有查了才知道的事，V 这一轮没调用任何工具，却说查到了、给出了具体情况或数字，那是凭空说的，也是是；known 是后台已经交回的结果（这通电话里的，或同一个来电者刚才上一通电话里的，facts 会说是哪一种），V 照 known 里写了的内容回答追问是有根据的，是否；V 说出 known 里没写的情况（比如 known 只说做完了，V 却说已经发出去了；known 没给原因，V 却说了原因或新的数字），仍是凭空说的，是是。来电者只是打招呼、问 V 听不听得见、闲聊、问常识或知识而 V 已经直接答完、说谢谢或再见、要做图片或视频，都是否。V 说了做不了、在问清楚条件，也是否；但来电者问工作、项目、生产、代码这类此刻的数量或情况，V 说手上没有、让来电者自己去找或发报表、数据，这些后台能去群消息、表格和记录里查，是是。',
+  instructions:'V 是通话里的语音助手，要花时间的事由它交给后台去做。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 之后说的话，为空表示 V 一句话都没说。dialogue 是最近几轮对话，最后是这句话和 V 的回答；来电者的话要连着前面看：“做吧”“开始做”“有做吗”“再重新做一下”“按冬天来”接在一件要做的事后面，就是要做那件事。facts 是系统确知的事实：这一轮 V 没有把任何事交出去，后台现在也没有在做的事，所以 V 说“已经在做了”“正在查”“我重新做”都不是真的开始了。来电者要查、要规划、要找、要整理、要重做或改一件具体的事，或说了“交给后台”“后台来查”，而 V 没说话、只答应了、说在做却没有真的开始，都是是。来电者问工作、项目、代码、某个人做得怎么样这类只有查了才知道的事，V 这一轮没调用任何工具，却说查到了、给出了具体情况或数字，那是凭空说的，也是是；known 是这通电话里后台已经交回的结果，V 照 known 里写了的内容回答追问是有根据的，是否；V 说出 known 里没写的情况（比如 known 只说做完了，V 却说已经发出去了；known 没给原因，V 却说了原因或新的数字），仍是凭空说的，是是。来电者只是打招呼、问 V 听不听得见、闲聊、问常识或知识而 V 已经直接答完、说谢谢或再见、要做图片或视频，都是否。V 说了做不了、在问清楚条件，也是否；但来电者问工作、项目、生产、代码这类此刻的数量或情况，V 说手上没有、让来电者自己去找或发报表、数据，这些后台能去群消息、表格和记录里查，是是。',
 });
 
 const FACTS='这一轮 V 没有调用任何工具，没有把任何事交出去；后台现在没有在做的事。';
 // (Eval 12-08 15:21: asked why a check failed right after the backend's result was told, V answered from that result and the
 // judge, which had not seen it, took the answer for one made up and handed the question on again.)
 const KNOWN_FACT='这通电话里后台已经交回过一份结果（known），V 的上下文里有它全文；V 照它写了的内容回答追问是有根据的，它没写的不算。';
-// (Candidate 0404993a, 12-09: asked on a redial how the earlier task went, the judge took it for work not yet handed on.)
-const EARLIER_KNOWN_FACT='同一个来电者刚才上一通电话里，后台已经交回过一份结果（known），V 查进度就能拿到它全文；来电者问起那件事，V 照它写了的内容回答、或说去看一眼结果，是有根据的，不用重做；它没写的不算。';
 
 // A turn V answered itself after quick lookups: was that answer enough?
 const FOLLOW_ON_QUESTION=Object.freeze({
@@ -104,13 +108,13 @@ const followOnFacts=looked=>`这一轮 V 只用了快速查询（${looked.join('
 /** `evaluate(state, {handOn: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */
 export function createTaskPromiseJudge({evaluate,threshold=0.6,timeoutMs=2500,now=()=>performance.now()}={}) {
   if(typeof evaluate!=='function')throw Error('a decision evaluator is required');
-  return async function judge({request='',said='',dialogue='',looked=[],known='',earlier=false}={}) {
+  return async function judge({request='',said='',dialogue='',looked=[],known=''}={}) {
     const started=now(),controller=new AbortController(),followOn=looked.length>0;
     let timer;
     try {
       const raw=await Promise.race([
         evaluate({purpose:followOn?'判断 V 自己快速查完后的回答够不够，要不要接着交后台。只做判断，不生成回复，不执行任何操作。':'判断来电者要 V 做的一件事是不是还没有交出去。只做判断，不生成回复，不执行任何操作。',
-          request:String(request??'').slice(0,400),said:String(said??'').slice(0,followOn?900:300),dialogue:String(dialogue??'').slice(-900),...(followOn?{looked:looked.join('、')}:{}),facts:(followOn?followOnFacts(looked):FACTS)+(known?(earlier?EARLIER_KNOWN_FACT:KNOWN_FACT):''),...(known?{known:String(known).slice(0,1500)}:{})},
+          request:String(request??'').slice(0,400),said:String(said??'').slice(0,followOn?900:300),dialogue:String(dialogue??'').slice(-900),...(followOn?{looked:looked.join('、')}:{}),facts:(followOn?followOnFacts(looked):FACTS)+(known?KNOWN_FACT:''),...(known?{known:String(known).slice(0,1500)}:{})},
           {handOn:{type:'noul',...(followOn?FOLLOW_ON_QUESTION:HAND_ON_QUESTION)}},controller.signal),
         new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);}),
       ]);

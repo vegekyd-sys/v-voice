@@ -422,16 +422,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   // What was being said when a call lost its connection, by conversation, for the call that follows it
   // within two minutes (in memory only; read once).
   const LOST_TAIL_MS=120000,lostTails=new Map();
-  // The backend's last result in a conversation, for the next call of the same caller within the hour (in memory only):
-  // asked on a redial how the task went, V answers from it instead of the task being run again (candidate 0404993a, 12-09:
-  // the hand-on judge, knowing nothing of the earlier call, took "刚才那个查得怎么样了" for work not yet handed on).
-  // Never for a guest or Public call; an actor-scoped call keeps its own, by the server's identity of the caller.
-  const RECENT_RESULT_MS=3600_000,recentResults=new Map();
-  const resultKey=s=>{
-    if(s.unidentified||s.publicVoice||!s.sessionKey)return null;
-    if(!s.actorScoped)return `${s.agentId}\n${s.sessionKey}`;
-    return s.toolIdentity?`${s.agentId}\n${s.sessionKey}\n${JSON.stringify(s.toolIdentity)}`:null;
-  };
   const close=async(id,why='requested')=>{
     const s=sessions.get(id);if(!s)return;
     s.closeWhy??=why;
@@ -796,7 +786,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
     sessions.set(s.id,s);
-    {const earlier=recentResults.get(resultKey(s));if(earlier&&Date.now()-earlier.at<RECENT_RESULT_MS)s.lastBackgroundResult={question:earlier.question,result:earlier.result,earlier:true};}
     audit({type:'call.created',voiceSessionId:s.id,sessionKey,provider:model,model:spec.model,voice:s.voice,surface,...(model==='grok'?{speed:grokSpeed,expressiveTags:grokExpressiveTags}:{})});
     // The page dialled again by itself after its connection was cut: what it saw is kept with this call, and
     // the call that was lost in this conversation a moment ago (if there is one) is what V takes up again.
@@ -1133,7 +1122,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit:event=>audit({...event,voiceSessionId:s.id})});
     // A turn that asked for work the voice model never handed on (task-promise.mjs): judged by a decision model, then
     // a model that takes typed turns is told to hand it on, and the host hands it on for one that does not.
-    if(traitsOf(s).taskPromise==='judged'&&taskPromise&&!s.unidentified&&!s.publicVoice)s.taskRecovery=createTaskTurnRecovery({...taskPromiseTiming,judge:taskPromise,dialogue:()=>s.dialogue?.recent()??'',known:()=>s.lastBackgroundResult?.result??'',knownEarlier:()=>Boolean(s.lastBackgroundResult?.earlier),
+    if(traitsOf(s).taskPromise==='judged'&&taskPromise&&!s.unidentified&&!s.publicVoice)s.taskRecovery=createTaskTurnRecovery({...taskPromiseTiming,judge:taskPromise,dialogue:()=>s.dialogue?.recent()??'',known:()=>s.lastBackgroundResult?.result??'',
       state:()=>({current:current(s),ending:Boolean(s.ending),routed:Boolean(s.speakerRouting),background:Boolean(s.backend?.snapshot()||s.backgroundCallId),
         pending:s.pending.size,playing:s.playing,userSpeaking:s.userSpeaking}),
       start:input=>startHandOn(input),
@@ -1146,7 +1135,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         s.mediaRecovery?.started();
         // `looked`: V answered itself after quick lookups and that answer was judged not enough; the backend goes on from it.
         // (Or V answered a follow-up past what the backend's result says: it goes on from what V said, too.)
-        const followOn=Boolean(looked?.length)||Boolean(said&&s.lastBackgroundResult&&!s.lastBackgroundResult.earlier);
+        const followOn=Boolean(looked?.length)||Boolean(said&&s.lastBackgroundResult);
         if(traitsOf(s).typedTurns){audit({type:'task.promise-nudged',voiceSessionId:s.id,silent,...(followOn?{followOn:true}:{})});afterReply(s,()=>s.bridge.sendUserMessage?.(followOn?FOLLOW_ON_NUDGE:HAND_ON_NUDGE));return;}
         const callId=`host-task-${randomUUID()}`;s.hostTask={callId,turn:s.latestUserTurn};
         audit({type:'task.promise-started',voiceSessionId:s.id,callId,silent,...(followOn?{followOn:true}:{})});
@@ -1289,7 +1278,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           }
           // After the task ended a status question gets its actual result, not
           // "nothing running" that V then turned into "I'll look it up now".
-          if(result?.reason==='no_active_run'&&s.lastBackgroundResult&&!call.args.use_current_location){const {earlier,...last}=s.lastBackgroundResult;result={ok:true,active:false,status:'completed',...last,instruction:(earlier?'这是来电者上一通电话里交给后台、已经完成的任务。':'这个后台任务已经完成。')+'直接把结果告诉用户，不要重新查询或重新委派。'};}
+          if(result?.reason==='no_active_run'&&s.lastBackgroundResult&&!call.args.use_current_location)result={ok:true,active:false,status:'completed',...s.lastBackgroundResult,instruction:'这个后台任务已经完成。直接把结果告诉用户，不要重新查询或重新委派。'};
         }
         if(call.name==='delegate_to_v'){
           if(call.args.use_current_location){if(!s.location)throw Error('当前终端不支持定位');s.location.context();}
@@ -1423,11 +1412,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(!current(s)||s.epoch!==epoch)return;
         }
         const payload=displayFullResult?{...result,result:presentation.text}:result;
-        if(!result?.cancelled){
-          s.lastBackgroundResult={question:call.args.question??'',result:String(presentation?.text??result?.error??'').slice(0,2000)};
-          const key=resultKey(s);
-          if(key){recentResults.delete(key);recentResults.set(key,{...s.lastBackgroundResult,at:Date.now()});while(recentResults.size>500)recentResults.delete(recentResults.keys().next().value);}
-        }
+        if(!result?.cancelled)s.lastBackgroundResult={question:call.args.question??'',result:String(presentation?.text??result?.error??'').slice(0,2000)};
         // A task belongs to the person who asked for it. After a switch to someone
         // else its result is shown and held until the person who asked is back.
         if(!target&&s.speakerRouting&&requester.length&&!result?.cancelled){
