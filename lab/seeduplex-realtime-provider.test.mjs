@@ -1233,3 +1233,38 @@ test("SeedRealtime on SeedDuplex's adapter with 主动说话 on: a steady two fr
   assert.deepEqual(captions.filter(Boolean), ["这是几"]);
   assert.equal(transcripts.at(-1)[4].own, undefined);
 });
+
+test("an answer the service begins and then abandons, sending nothing more, is reconnected to the same conversation (call 15376af1)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sockets = [], stages = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({
+    providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+    onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+    onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+  }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, speechStallMs: 150 });
+  const connecting = bridge.connect();
+  await tick();
+  sockets[0].open();sockets[0].message({ type: "session.created", session: { id: "s1" } });
+  await connecting;
+  const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+  try {
+    // A healthy answer that ends is never touched, however long the quiet after it.
+    sockets[0].message({ type: "response.created", response_id: "a" });
+    sockets[0].message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+    sockets[0].message({ type: "response.output_audio.done", response_id: "a" });
+    await tick(400);
+    assert.equal(sockets.length, 1);
+    // The phone still plays V: no reconnect would clear it.
+    bridge.playbackState(true);
+    sockets[0].message({ type: "response.created", response_id: "b" });
+    sockets[0].message({ type: "response.output_audio.started", response_id: "b", tts_type: "default" });
+    await tick(400);
+    assert.equal(sockets.length, 1);
+    // Played out, and the service still sends nothing: reconnected, resuming the same session.
+    bridge.playbackState(false);
+    assert.ok(await (async () => { for (let i = 0; i < 100 && sockets.length < 2; i++) await tick(10); return sockets.length === 2; })(), "reconnected");
+    assert.ok(stages.includes("upstream-stall"));
+    sockets[1].open();
+    assert.equal(sockets[1].sent.find((event) => event.type === "session.create").session.id, "s1", "the same conversation");
+  } finally { clearInterval(frames); bridge.close(); }
+});

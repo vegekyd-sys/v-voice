@@ -8,6 +8,7 @@ import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
 import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
+import {createTaskTurnRecovery,HAND_ON_NUDGE,HOST_HANDOFF_CONTEXT,FOLLOW_ON_NUDGE,followOnContext} from './task-promise.mjs';
 import {createLocalExecutions,LOCAL_EXECUTION_POLICY,executionFinishedLine,executionResultFacts} from './local-executions.mjs';
 import {VOICE_OPERATION_CONSENT_POLICY,VOICE_CALENDAR_SERVICE_POLICY} from '../../lib/voice-operation-policy.mjs';
 import {hasTvControls,writePolicy,tvControlTool} from './tv-control-policy.mjs';
@@ -36,7 +37,7 @@ import {createTaskDelivery} from './task-delivery.mjs';
 import {createConversationReplyDelivery} from '../../lib/conversation-replies.mjs';
 import {createBackendDelegation} from './backend.mjs';
 import {loadToolStartClips,loadToolProgressClips,toolStartClip} from './tool-start-audio.mjs';
-import {stageLine,stageKey,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE} from './task-progress.mjs';
+import {stageLine,stageKey,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE,taskStatusResult} from './task-progress.mjs';
 import {presentBackendResult,LONG_RESULT_NOTICE,claimsCompletion,speakableProgress} from '../gpt-live-h5/result-presentation.mjs';
 import {voiceCapabilityInstructions} from '../gpt-live-h5/capability-policy.mjs';
 import {VOICE_TASK_CONTROL_POLICY} from '../../lib/voice-task-control.mjs';
@@ -65,7 +66,7 @@ const PLAYBACK_GATE_RMS = 500;
 const PLAYBACK_GATE_TAIL_MS = 300;
 const PLAYBACK_GATE_HOLD_MS = 400;
 const pcmRms = pcm => { let sum = 0, n = 0; for (let i = 0; i + 1 < pcm.length; i += 2, n++) sum += pcm.readInt16LE(i) ** 2; return n ? Math.sqrt(sum / n) : 0; };
-export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用户点名要后台做的（“交给后台”“用后台”），直接用 delegate_to_v 交后台，不用再问下面三件。其余任何请求都按同一顺序问三件事，有一件答“否”就用 delegate_to_v 交后台。① 东西都在手上吗：要用的素材和工具你此刻都有——用户这句话、屏幕素材现状和常驻素材里列着的图、你自己的查询工具（记忆、联网、日历、讲解找图）；没有能办这件事的直接工具，也算不在手上。用户点名的照片、文件、以前的作品、品牌资料不在这些里面，就是不在手上。② 一口气能做完吗：一两步、中间不用看结果再做判断、半分钟左右有结果；要规划、要先出方案、反复试、比较取舍的不算（行程规划、调研报告、对比分析）。③ 只影响这通电话吗：结果只是说给用户听、放到屏幕上；要发出去、写进去、改掉别处的东西（消息、日程、提醒、文档、下单）不算。三件都是“是”就自己做，不交后台：查一件事再讲给用户听（新闻、比分、阵容名单、攻略和小提示）、讲一件事、找图、聊天、出图、做一条短视频都属于这种；用户说不用后台、直接告诉我，就自己答。一句话里有两件事就各问各的：能自己做的自己做，要交后台的那一半照样交，不能丢。前台可以快，但不能“差不多”：缺一样东西时不凭文字硬做、不拿别的顶替、不猜；工具回复查不了、没权限、没有这张图时，交后台接着办，不是说一句“查不了”就停。用户没说清要办什么（“帮我安排一下”）先问一句，不派任务。';
+export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用户点名要后台做的（“交给后台”“用后台”），直接用 delegate_to_v 交后台，不用再问下面三件。其余任何请求都按同一顺序问三件事，有一件答“否”就用 delegate_to_v 交后台。① 东西都在手上吗：要用的素材和工具你此刻都有——用户这句话、屏幕素材现状和常驻素材里列着的图、你自己的查询工具（记忆、联网、日历、讲解找图）；没有能办这件事的直接工具，也算不在手上。用户点名的照片、文件、以前的作品、品牌资料不在这些里面，就是不在手上。② 一口气能做完吗：一两步、中间不用看结果再做判断、半分钟左右有结果；要规划、要先出方案、反复试、比较取舍的不算（行程规划、调研报告、对比分析）；问一个地方怎么玩、怎么逛、有什么好看的，是讲攻略，不是行程规划，自己讲；只有来电者给了日期、天数、人数这类条件，要你排一份具体的行程或方案，才算规划。③ 只影响这通电话吗：结果只是说给用户听、放到屏幕上；要发出去、写进去、改掉别处的东西（消息、日程、提醒、文档、下单）不算。三件都是“是”就自己做，不交后台：查一件事再讲给用户听（新闻、比分、阵容名单、攻略和小提示）、讲一件事、找图、聊天、出图、做一条短视频都属于这种；用户说不用后台、直接告诉我，就自己答。一句话里有两件事就各问各的：能自己做的自己做，要交后台的那一半照样交，不能丢。前台可以快，但不能“差不多”：缺一样东西时不凭文字硬做、不拿别的顶替、不猜；工具回复查不了、没权限、没有这张图时，交后台接着办，不是说一句“查不了”就停。用户没说清要办什么（“帮我安排一下”）先问一句，不派任务。自己查完、答完还不够时接着交后台：记忆里是以前记下的摘要，常常是旧的、不全的；来电者问工作、项目、代码、某个人做得怎么样这类此刻的真实情况或要准确的数，而你手上只有旧的、笼统的或没有记录，就先用一两句说你手上有的并说明还没核实，再在同一轮调用 delegate_to_v 去查实，用自己的话告诉来电者你再去查实；question 写来电者要的，context 写你已经说了什么、哪里不够。说了“我去拉一下”“我去核对”就要真的调用，不能只说。来电者给了一个人、一个群或一份文档的名字要发或要查，后台认识这些人和群，带着名字直接交后台，不用先反问是谁。';
 // A lookup the voice model's own tool cannot make (no permission, not set up) is not the end of the
 // request: the backend has its own access. Said with the refusal itself, where the model reads it.
 export const handoffHint=(name,message,tools=[])=>!tools.some(tool=>tool.name==='delegate_to_v')?'':name==='send_task_updates'?(/尚未要求|交付入口|工具参数/u.test(String(message??''))?SEND_ELSEWHERE_HINT:''):['feishu_calendar','lark_read','memory_search','read','web_fetch','openclaw_tool'].includes(name)&&/permission|denied|forbidden|unauthori[sz]ed|scope|权限|未授权|未配置|没有这个|not granted/iu.test(String(message??''))?'（这是你这里查不了，不是这件事办不成：用 delegate_to_v 把用户的原话交给后台去查，并告诉用户交给后台了。）':'';
@@ -77,7 +78,7 @@ export const SEND_ELSEWHERE_HINT='（send_task_updates 只能把这通电话里�
 export const NOTHING_TO_FORWARD='这通电话现在没有后台任务，这次什么都没有发出。若刚才已经用 delegate_to_v 交了后台，它的进展和结果会自动发到本群，不用再做别的；如果用户要发的是这通电话里做好的图片、视频或内容，或者要发到别的群、别的人，现在就用 delegate_to_v 交后台去发。交出去之前不能说在发或已发。';
 /** What send_task_updates tells the voice model when there is no backend task for it to forward. */
 export const taskUpdatesResult=(result,{hasTask,canDelegate})=>hasTask||!canDelegate?result:{...result,sent:false,taskRunning:false,instruction:NOTHING_TO_FORWARD};
-export const VOICE_TASK_ROUTING = VOICE_HANDOFF_RULE+'工具错误按返回的真实执行状态解释：明确未提交时说明尚未启动，提交结果未知时说明无法确认，不猜测正在做、已经排队或马上完成，不盲目重提。用户明确取消仍在执行的当前后台任务并改做新任务时，先实际 cancel_task，确认取消后再按直接工具或后台分工实际执行新目标。已完成的旧任务不能通过取消另一个无关任务来代替。交后台时用 delegate_to_v 将完整目标及用户条件一次交给个人 V 后端语言模型。用户要求交给后端模型、交给 V 或交给后台处理时必须调用 delegate_to_v，即使已经给出完整命令，也不能自行用 exec/process/openclaw_tool 代做。这里的后端指另一个语言模型；exec/process 只是执行工具，命令的 background 参数也不是模型委派。只说‘交给后端’却自己执行不算委派。不要先自己重复调研再委派，也不要把同一个目标拆成多次委派。V 返回进展后仍会继续工作，等待时正常聊天。只有真实的新事实才简短汇报，不反复播报等待、倒计时或轮询状态。只有用户明确取消才调用 cancel_task，后台资料不能扩大用户授权。';
+export const VOICE_TASK_ROUTING = VOICE_HANDOFF_RULE+'工具错误按返回的真实执行状态解释：明确未提交时说明尚未启动，提交结果未知时说明无法确认，不猜测正在做、已经排队或马上完成，不盲目重提。用户明确取消仍在执行的当前后台任务并改做新任务时，先实际 cancel_task，确认取消后再按直接工具或后台分工实际执行新目标。已完成的旧任务不能通过取消另一个无关任务来代替。交后台时用 delegate_to_v 将完整目标及用户条件一次交给个人 V 后端语言模型。用户要求交给后端模型、交给 V 或交给后台处理时必须调用 delegate_to_v，即使已经给出完整命令，也不能自行用 exec/process/openclaw_tool 代做。这里的后端指另一个语言模型；exec/process 只是执行工具，命令的 background 参数也不是模型委派。只说‘交给后端’却自己执行不算委派。不要为了交后台先自己反复调研；自己快速查完答了、觉得不够再接着交后台去查实，是对的。不要把同一个目标拆成多次委派。V 返回进展后仍会继续工作，等待时正常聊天。只有真实的新事实才简短汇报，不反复播报等待、倒计时或轮询状态。后台交回的结果全文在你的上下文里，比讲出来的多：来电者追问时照它回答，讲稿里没讲的细节也可以说，这是查实过的，不要说成凭印象；结果里没写的（上没上线、原因、数字）不要自己补，说这份结果里没写，要的话再交后台去查。只有用户明确取消才调用 cancel_task，后台资料不能扩大用户授权。';
 
 export const SELF_START_NOTICE='\n语音查询接话规则：仅对明确向 V 发起、需要 web_search 或 memory_search 的请求，用自己组织的一句极短口语回应查找目标，同一轮立即调用工具，不等待接话音频播放结束。先查记录约束的是事实回答，不禁止简短接话；结果回来前不能编造答案或声称查到。同一请求后续查询不重复接话。旁聊、电视、未说完的话、姓名介绍和普通聊天不触发本规则。该规则不能改变声音与姓名的绑定。每次问到当前身份都重新根据当前这句话的声音匹配已确认的姓名，不能沿用上一轮助手回答的名字。';
 // How V chooses between doing a thing itself, its own tools and its backend, for every model: a
@@ -112,6 +113,7 @@ export const DIRECT_MODELS = [
 export const SPEAKER_SURFACE = '回答要简短口语化。不能把内容放到屏幕，也不要说“屏幕上”；长结果只说两三句要点，需要完整内容时提出整理成文档发到飞书，用户同意后再实际发送。';
 // How long an overlapped read may wait for its own dial's admission.
 const PREFETCH_VALID_MS=10000;
+const REPLY_CLOSE_WAIT_MS=10000;
 const SPEAKER_LONG_RESULT_NOTICE = '完整内容比较长，需要的话我可以整理成文档发到飞书。';
 const HELD_RESULT_NOTICE='刚才交代的那个任务已经有结果了，等会儿再细说。';
 export function speakerSpokenText(presentation) {
@@ -136,11 +138,11 @@ export function directInstructions(catalog,context='',model='',options={}) {
 /** One real provider connection per dial; tool authorization stays in OpenClaw. */
 // Pacing of task narration (ms). A stage must hold for settleMs before it is
 // announced, so a burst of quick tool calls becomes one line.
-export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageGapMs:15000,factGapMs:6000,idleMs:45000,idleMax:2,quietAfterUserMs:4000,startMs:2500,max:12,correctionDelayMs:400,abandonedResponseMs:8000});
+export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageGapMs:15000,factGapMs:6000,idleMs:45000,idleMax:2,quietAfterUserMs:4000,startMs:2500,max:24,correctionDelayMs:400,abandonedResponseMs:8000});
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,taskPromise=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -180,6 +182,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const plain=t=>String(t??'').replace(/[\s\p{P}\p{S}]/gu,''),source=plain(h.text);
     return (s.answers??[]).filter(a=>a.at>=h.contextAt).some(({text})=>{const t=plain(text);if(t.length<9)return false;let hit=0;for(let i=0;i<t.length-1;i++)if(source.includes(t.slice(i,i+2)))hit++;return hit/(t.length-1)>=0.5;});
   };
+  // What the host does in V's place (hand a task on, say a line, nudge the model) waits for V's own reply to close:
+  // every adapter says whether one is open (`replyOpen()`) and when it closes (`onReplyClosed`), each from its own
+  // service's events. Done into a reply still open, it cut that reply off (SeedRealtime 12-08: the caller's next
+  // questions then went unheard). At most `REPLY_CLOSE_WAIT_MS`, for a close that never comes.
+  const afterReply=(s,run)=>{
+    if(!s.bridge?.replyOpen?.())return run();
+    let done=false;const go=()=>{if(done)return;done=true;clearTimeout(timer);s.replyWaiters=(s.replyWaiters??[]).filter(item=>item!==go);if(current(s))run();};
+    const timer=setTimeout(go,REPLY_CLOSE_WAIT_MS);timer.unref?.();(s.replyWaiters??=[]).push(go);
+  };
+  const replyClosed=s=>{const waiting=s.replyWaiters??[];s.replyWaiters=[];for(const go of waiting)go();};
   const hostSay=(s,text,type,callId)=>void Promise.resolve(speakerRouting?.hostSpeech?.(s.id,text)).then(spoken=>audit({type:spoken?type:'backend.result-unspoken',voiceSessionId:s.id,callId}),()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId}));
   // While a delegated task runs, V says what is really happening: a public fact
   // the backend wrote, or the step its own runs are on (Gateway tool events).
@@ -242,6 +254,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.responseActive&&!s.pending.size&&Date.now()-(s.responseActivityAt??0)>NARRATION.abandonedResponseMs)s.responseActive=false;
     s.lookup?.tick();
     s.mediaRecovery?.tick();
+    s.taskRecovery?.tick();
     if(s.heldResult)contextHeld(s);
     if(s.backendResult&&s.backgroundBridge&&s.backgroundBridge!==s.bridge){
       // A persona being connected may still turn out to be the requester again.
@@ -253,8 +266,30 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // Someone has been "speaking" for a long while without a word recognised: a room with people in it, not a
     // turn. A thing V was asked to make and has made is still told (call of 11/21: every picture was announced
     // only after the caller's next words, up to a minute late, while the family talked). Nothing else speaks over it.
-    const room=s.userSpeaking&&Date.now()-s.lastUserAt>ROOM_SPEECH_MS&&shelfFor(s)&&!s.speakerRouting;
+    // A finished backend task is told then too (call 99c5ff68: the recognizer held one caller turn open 41 s with the
+    // result in hand, and the caller, waiting, asked "做的怎么样"). Recognised words keep the turn a turn (lastUserAt).
+    const wordless=s.userSpeaking&&Date.now()-s.lastUserAt>ROOM_SPEECH_MS&&!s.speakerRouting;
+    const room=wordless&&(shelfFor(s)||Boolean(s.backendResult));
+    // The same wordless turn, begun over V's speech, holds nothing V says next (floorGate): with no words there is
+    // nothing for the floor judge to weigh, and the speech it began over is long over (call 70fdf5bb: opened under a
+    // progress line, it held the backend's result 16 s unheard, then the caller's question threw it away; also on
+    // production 12-01..12-07, 7 of 18 floor judgements came 16–42 s after the speech had ended).
+    if(wordless&&s.floor?.state==='heard'){audit({type:'floor.released-wordless',voiceSessionId:s.id,responseId:s.floor.responseId,held:s.floor.held.length});openFloor(s);}
+    // Speech read out for V (a result, a lesson) that the voice service stopped making by itself once its recognizer
+    // opened a turn (SeedRealtime/SeedDuplex: haltedSpeech()). The phone plays what it has, then the rest is made
+    // again from that sentence, unless V has gone on to answer someone, when the model is told where it ended
+    // (calls 70fdf5bb, 505f3ea4: results stopped near their end, twice on the second; production 0bda9785).
+    const halted=s.bridge?.haltedSpeech?.();
+    if(halted){
+      if(s.phoneResponseId!==halted.responseId){s.bridge.dropHaltedSpeech?.();audit({type:'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId});}
+      else if(current(s)&&!s.ending&&!s.playing&&!(s.floor&&s.floor.state!=='dropped')&&!(s.userSpeaking&&!wordless)&&!s.pending.size){
+        const chars=s.bridge.resumeHaltedSpeech?.();
+        audit({type:chars?'speech.resumed':'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId,...(chars?{chars}:{})});
+        if(chars)return;
+      }
+    }
     if(!current(s)||s.ending||s.responseActive||s.playing||s.userSpeaking&&!room||Date.now()-s.lastUserAt<1200||Date.now()<s.narrationBusyUntil||speakerRouting?.awaitingResponse?.(s.id))return;
+    if(room&&s.backendResult){audit({type:'backend.result-over-room',voiceSessionId:s.id});const {resolve}=s.backendResult;s.backendResult=null;s.progress=null;resolve();return;}
     if(room){tellFinishedExecution(s);return;}
     if(s.backendResult){const {resolve}=s.backendResult;s.backendResult=null;s.progress=null;resolve();return;}
     if(tellFinishedExecution(s))return;
@@ -275,7 +310,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const p=s.progress;
     if(p&&since>=NARRATION.factGapMs){s.progress=null;const line=p.text.length<=220?speakableProgress(p.text):null;if(line){narrate(s,line,'fact',stage);return;}}
     const changed=Boolean(stage.latest)&&stageKey(stage)!==stage.lastSpoken;
-    if(changed&&since>=NARRATION.stageGapMs&&now-stage.changedAt>=NARRATION.settleMs)narrate(s,stageLine(stage),'stage',stage);
+    // While the backend speaks for itself, its own lines are the progress: a fixed step phrase between them
+    // would be a second voice (Tianyi 12-07). Step phrases fill in only when it has been quiet a while.
+    const backendTalking=now-(s.lastFactAt??0)<NARRATION.idleMs;
+    if(changed&&!backendTalking&&since>=NARRATION.stageGapMs&&now-stage.changedAt>=NARRATION.settleMs)narrate(s,stageLine(stage),'stage',stage);
     else if(since>=NARRATION.idleMs&&(s.narrationIdles??0)<NARRATION.idleMax){s.narrationIdles=(s.narrationIdles??0)+1;narrate(s,IDLE_LINES[s.narrationIdles-1],'idle',stage);}
   };
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
@@ -693,7 +731,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.playback=createPlaybackPosition();
     s.replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:s.id,audit,callReport:callReportFactory?.(s.id),onStatus:value=>emit(s,{type:'reply.sync',...value})});
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
-    s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
+    s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;s.lastFactAt=Date.now();emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
     sessions.set(s.id,s);
@@ -843,7 +881,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const noticeClips=traitsOf(s).hostToolSpeech?loadToolStartClips():null,progressClips=traitsOf(s).hostToolSpeech&&[SEEDUPLEX_VOICE,SEED_REALTIME_VOICE].includes(s.voice)?toolProgressClips??loadToolProgressClips():[];
     s.audioDelivery=createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})});
     // SeedRealtime's audio reaches the phone at the pace it plays (paced-downlink.mjs); other models as before.
-    s.downlink=createPacedDownlink({paced:traitsOf(s).providerTurnEvents===true,live:()=>current(s),send:(audio,metadata={})=>{emit(s,{type:'audio',sequence:++s.audioSequence,...(s.outputEncoder?.encode(audio) ?? {audio:audio.toString('base64')}),sampleRate:24000,...metadata});onOutputAudio(s.id,audio);s.audioDelivery.packet(audio.length,metadata.responseId);s.playback.sent(metadata.responseId,audio.length,{scripted:metadata.source==='injected-speech'});audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});}});
+    s.downlink=createPacedDownlink({paced:traitsOf(s).providerTurnEvents===true,live:()=>current(s),send:(audio,metadata={})=>{emit(s,{type:'audio',sequence:++s.audioSequence,...(s.outputEncoder?.encode(audio) ?? {audio:audio.toString('base64')}),sampleRate:24000,...metadata});onOutputAudio(s.id,audio);s.audioDelivery.packet(audio.length,metadata.responseId);s.playback.sent(metadata.responseId,audio.length,{scripted:metadata.source==='injected-speech'});s.phoneResponseId=metadata.responseId;audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});}});
     const deliverAudio=(audio,metadata={})=>{if(!current(s))return;s.downlink.audio(audio,metadata);};
     // A slow native lookup gets a cached "still looking" line, delivered like the
     // start notice: never upstream TTS, which can cost the pending function its turn.
@@ -1016,7 +1054,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.mediaCliAvailable)s.mediaRecovery=createMediaTurnRecovery({
       // (No judge for a judged model: never nudged, rather than by the words.)
       judge:traitsOf(s).mediaPromise==='judged'?mediaPromise??(async()=>null):null,
-      state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking}),
+      state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking,taskHolds:Boolean(s.taskRecovery?.holds())}),
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
       resume:text=>!traitsOf(s).typedTurns?s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true}):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
@@ -1029,8 +1067,42 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       say:text=>{if(!current(s)||!s.bridge||s.ending)return false;
         s.responseActive=true;s.bridge.speakProgress(text);return true;},
       audit:event=>audit({...event,voiceSessionId:s.id})});
+    // A turn that asked for work the voice model never handed on (task-promise.mjs): judged by a decision model, then
+    // a model that takes typed turns is told to hand it on, and the host hands it on for one that does not.
+    if(traitsOf(s).taskPromise==='judged'&&taskPromise&&!s.unidentified&&!s.publicVoice)s.taskRecovery=createTaskTurnRecovery({...taskPromiseTiming,judge:taskPromise,dialogue:()=>s.dialogue?.recent()??'',known:()=>s.lastBackgroundResult?.result??'',
+      state:()=>({current:current(s),ending:Boolean(s.ending),routed:Boolean(s.speakerRouting),background:Boolean(s.backend?.snapshot()||s.backgroundCallId),
+        pending:s.pending.size,playing:s.playing,userSpeaking:s.userSpeaking}),
+      start:input=>startHandOn(input),
+      audit:event=>audit({...event,voiceSessionId:s.id})});
+    function startHandOn({request,said,silent,looked}){
+        if(!current(s)||!s.bridge||!s.toolNames?.has('delegate_to_v'))return;
+        // (The model may have handed it on itself while its reply was closing.)
+        if(s.backend?.snapshot()||s.backgroundCallId)return;
+        // (This turn is handled: the picture check does not also tell the caller to say "开始做".)
+        s.mediaRecovery?.started();
+        // `looked`: V answered itself after quick lookups and that answer was judged not enough; the backend goes on from it.
+        // (Or V answered a follow-up past what the backend's result says: it goes on from what V said, too.)
+        const followOn=Boolean(looked?.length)||Boolean(said&&s.lastBackgroundResult);
+        if(traitsOf(s).typedTurns){audit({type:'task.promise-nudged',voiceSessionId:s.id,silent,...(followOn?{followOn:true}:{})});afterReply(s,()=>s.bridge.sendUserMessage?.(followOn?FOLLOW_ON_NUDGE:HAND_ON_NUDGE));return;}
+        const callId=`host-task-${randomUUID()}`;s.hostTask={callId,turn:s.latestUserTurn};
+        audit({type:'task.promise-started',voiceSessionId:s.id,callId,silent,...(followOn?{followOn:true}:{})});
+        // ("开始做" alone is no task: the caller's last few turns are, the latest last. The backend also gets the excerpt.)
+        const words=s.dialogue?.callerWords()??[];const question=(words.at(-1)?.endsWith(request.replace(/\s+/gu,' ').trim())?words.join('\n'):request).slice(-2000);
+        // What V says meanwhile is written from the call by `taskReply` (task-reply.mjs); without one, nothing is said.
+        // (A first hand-on also tells the caller it takes a while, they may hang up, and where the result goes: handoffFacts.)
+        const after=!followOn&&traitsOf(s).callHandoff?handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)}):'';
+        const reply=taskReply?Promise.resolve(taskReply({request,said,dialogue:s.dialogue?.recent()??'',...(after?{after}:{})})).catch(()=>''):null;
+        void onToolCall({callId,name:'delegate_to_v',args:{question,context:followOn?followOnContext(said):HOST_HANDOFF_CONTEXT},hostStarted:followOn?'follow-on':true,...(reply?{hostReply:reply}:{})});
+    }
     const onToolCall=async call=>{
       if(!current(s))return;
+      if(!call.hostStarted)s.taskRecovery?.started(call.name);
+      // The host handed this turn's task on a moment ago and the model now asks for the same: it is the one running.
+      if(call.name==='delegate_to_v'&&!call.hostStarted&&s.hostTask&&s.hostTask.turn===s.latestUserTurn&&s.backend.snapshot()){
+        audit({type:'task.promise-adopted',voiceSessionId:s.id,callId:call.callId});
+        s.bridge?.submitToolResult(call.callId,{accepted:true,status:'working',instruction:'这件事刚才已经开始做了，就是你要交的这件，不用再交。只用一句很短的话回应，结果回来之前不能说做好了、查到了。'});
+        return;
+      }
       // Asked to explain, the voice model sometimes hands the question to the
       // backend (a minute's wait, no picture). The caller's words decide.
       // The caller's words decide. Sometimes the model searches, asks its memory, hands the
@@ -1132,6 +1204,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             if(!s.backend.snapshot())result={ok:false,active:false,reason:'no_active_run',message:'当前没有可取消的后台任务。'};
             else {const proof=await cancel(s);result={...proof,ok:proof.cancelled===true};}
           }
+          // "做到哪了" on a running task is answered from the lines this call has already seen, at once.
+          else if(call.args.mode==='status'&&s.backend.status()){
+            const status=s.backend.status();result=taskStatusResult(status);
+            s.progress=null;s.lastProgressAt=Date.now();
+            audit({type:'backend.status-answered',voiceSessionId:s.id,callId:call.callId,lines:result.recent.length,step:Boolean(result.currentStep)});
+          }
+          // The backend is done and its result waits to be told (the floor, the script): it is finished, not "not sent".
+          // Call 99c5ff68: asked "做的怎么样" in those seconds, the Gateway said no run and V said "刚才那轮其实没真正派下去".
+          else if(call.args.mode==='status'&&s.resultPending){
+            result={ok:true,active:false,status:'completed',instruction:'这件事后台已经做完了，结果正在整理，马上就讲给来电者。只用一句很短的话说做好了、马上讲；不要重新查，不要重新交后台，不要说没派下去或还没开始。'};
+            audit({type:'backend.status-answered',voiceSessionId:s.id,callId:call.callId,lines:0,step:false,finished:true});
+          }
           else {
             if(call.args.use_current_location&&!s.location)throw Error('当前终端不支持定位');
             frameReady(s,call.args);
@@ -1148,7 +1232,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(s.backend.snapshot())throw Error('新任务未启动：这通电话已有一个 V 后台任务。未加入队列，不要说正在做。修改或补充原任务请调用 openclaw_agent_control 的 steer/followup；用户明确取消时先调用 cancel_task，再委派新任务。');
           admittedUserTurns.set(call.callId,s.latestUserTurn);if(traitsOf(s).callHandoff)callExcerpts.set(call.callId,s.dialogue.excerpt());
           if(s.heldResult){audit({type:'backend.result-superseded',voiceSessionId:s.id,callId:s.heldResult.callId});s.heldResult=null;}
-          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,traitsOf(s).callHandoff?{facts:handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)})}:undefined);backgroundAck=true;
+          s.backgroundCallId=call.callId;s.backgroundBridge=ownerBridge;s.backgroundRequester=audienceOf(audienceKeys.get(ownerBridge));s.narrations=0;s.narrationIdles=0;s.lastFactAt=0;ownerBridge.beginBackgroundTool(call.callId,call.args.question,traitsOf(s).callHandoff||call.hostStarted?{...(traitsOf(s).callHandoff?{facts:handoffFacts({sessionKey:s.sessionKey,delivers:Boolean(s.replyTarget)})}:{}),...(call.hostStarted?{host:true}:{})}:undefined);backgroundAck=true;
+          // The task starts at once; V's short reply waits for its own reply to close (afterReply).
+          // The task starts at once. A line written for it is said once V's own reply has closed, while the task
+          // still runs and the caller is not talking; with none, the page's task status is all the caller gets.
+          if(call.hostReply){const callId=call.callId,live=()=>current(s)&&s.backgroundCallId===callId&&!s.userSpeaking;
+            void call.hostReply.then(line=>{if(!line||!live())return;afterReply(s,()=>{if(!live())return;ownerBridge.speakProgress?.(line,{caption:true,source:'task-progress'});audit({type:'task.reply-spoken',voiceSessionId:s.id,callId});});});}
         }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
@@ -1224,6 +1313,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           } while (result?.status==='running' && current(s) && epoch===s.epoch);
         }
         if(call.name==='delegate_to_v'&&current(s)&&s.epoch===epoch){
+          s.resultPending=call.callId;
           s.progress=null;await new Promise(resolve=>{s.backendResult={resolve};deferred(s);});
         }
         if(call.name==='cancel_task')result=await cancel(s);
@@ -1251,7 +1341,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           // The result is in hand while its script is written: a voice that answers by itself is told so,
           // or it answers "still looking" in those seconds.
           target.backgroundResultReady?.(call.callId);
-          try{const script=await lesson.prepare({result:true,quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.question??'',ask:s.latestUserTurn?.text,reference:String(presentation.text),signal:AbortSignal.timeout(9000)});
+          try{const script=await lesson.prepare({result:true,quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.question??'',ask:s.latestUserTurn?.text,reference:String(presentation.text),signal:AbortSignal.timeout(17000)});
             if(script?.say){spokenText=script.say;told=true;audit({type:'backend.result-lesson',voiceSessionId:s.id,callId:call.callId});}}
           catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
           if(!current(s)||s.epoch!==epoch)return;
@@ -1277,6 +1367,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       }else if(lessonHandled){/* already answered through the background hand-over */}
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
       catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
+      finally{if(s.resultPending===call.callId)s.resultPending=null;}
       audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
@@ -1320,8 +1411,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
-      onInputCaption: s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting
-        ? text => emit(s, {type:'input.caption', text:request.isPlaybackEcho(text) ? '' : text}) : undefined,
+      // (Every recognised word, shown or not, is evidence the caller is speaking: a turn with words is not a room.)
+      onInputCaption: text => {
+        const echo = request.isPlaybackEcho(text);
+        if (text && !echo && text !== s.lastCaption) { s.lastCaption = text; if (s.userSpeaking) s.lastUserAt = Date.now(); }
+        if (s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting) emit(s, {type:'input.caption', text:echo ? '' : text});
+      },
       onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
       onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
@@ -1344,8 +1439,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
         if(final)s.dialogue?.add(role,text);
-        if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
-        if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
+        if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
+        if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user(text);s.taskRecovery?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
         // Speech from the caller while the call is being hung up is a change of mind, unless the voice path
         // can tell that it is only their own goodbye (a judgement it makes, never a list of words).
         if(role==='user'&&final&&s.ending){
@@ -1365,6 +1460,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       },
       onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{s.audioDelivery?.finish('clear');s.playback.cleared(metadata?.retiredResponseId);endYield(s,metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
       onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.audioDelivery?.finish('segment-done');s.responseActive=false;}),
+      onReplyClosed:()=>replyClosed(s),
       onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{s.audioDelivery?.finish('done');if(e.status==='completed')s.playback.generated(e.responseId);void s.replyDelivery?.finish(e);s.responseActive=false;s.narrationBusyUntil=0;if(e.status==='completed'){const ended=()=>emit(s,{type:'audio.done',...(e.responseId?{responseId:e.responseId}:{})});if(s.downlink)s.downlink.after(e.responseId,ended);else ended();}audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
         // (A voice path that hears the caller still speaking is waited for: what they are saying may undo the hang-up.)
         const ending=s.ending,after=()=>{if(!current(s)||s.ending!==ending)return;ending.completed=true;emit(s,{type:'end.after-playback',callId:ending.callId});};

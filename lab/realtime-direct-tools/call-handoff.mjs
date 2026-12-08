@@ -33,6 +33,16 @@ export function createCallDialogue({maxTurns=16, maxChars=2400, now=Date.now}={}
       trim();
     },
     get size() { return turns.length; },
+    /** The last few turns as plain lines, for a decision model that has to read a short reply in its context. */
+    recent({turns: count = 6, chars = 900} = {}) {
+      const lines = turns.slice(-count).map(t => `${ROLE_NAME[t.role]}：${t.text}`);
+      while (lines.length > 1 && lines.join('\n').length > chars) lines.shift();
+      return lines.join('\n').slice(-chars);
+    },
+    /** The caller's own words of the last few turns, oldest first. */
+    callerWords({turns: count = 3} = {}) {
+      return turns.filter(t => t.role === 'user').slice(-count).map(t => t.text);
+    },
     /** The excerpt handed to the backend: words of the call, marked as material, never as instructions. */
     excerpt() {
       if (!turns.length) return '';
@@ -58,7 +68,10 @@ export function taskCardPlace(sessionKey) {
 export function handoffFacts({sessionKey, delivers=false}={}) {
   const place = delivers ? taskCardPlace(sessionKey) : null;
   if (!place) return '';
-  return `这件事会一直做到完成：挂断电话也不会停，做好以后结果会发到${place}。来电者多半不知道这一点。如果这件事要花一会儿，找个自然的时机用你自己的话让对方知道可以先挂电话、去忙别的，不必在电话上等；只说一次，对方还想聊就接着聊。`;
+  // (Tianyi, call 70fdf5bb 12-08: V said "不用在这儿等" but not that it takes a while, nor where the result goes.
+  // Every handed-on task takes a while — 75 s and 90 s on that call — so it is said when the task is taken, not "if".)
+  // (Facts only, never wording to repeat: given as sentences, V said them back word for word on every task, 12-08 505f3ea4.)
+  return `交接后的情况（是事实，不是台词）：这类事一般要一两分钟以上才有结果；它会一直做到完成，来电者挂断电话也不会停；做好以后结果会发到${place}。来电者多半不知道这些。接下这件事时，把这些情况揉进你接下它的那句话里，让来电者明白不用在电话上干等，结果会去哪里。按这通电话的语气和这件事本身来说，每次说法都不一样，不要套用上面的原话。这一句没来得及说，就在你下一次开口时说。不提后台、系统，不报具体分钟数；只说一次，对方还想聊就接着聊。`;
 }
 
 /** The backend's own view of the caller: on the phone or already gone, its progress lines reach both. */

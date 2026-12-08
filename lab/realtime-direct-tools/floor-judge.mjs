@@ -134,7 +134,10 @@ export function createOpenAIDecisionEvaluator({apiKey, model = 'gpt-6-luna', fet
  */
 export function floorJudgeFromEnv(env = process.env, {evaluate = null, fetchImpl = null} = {}) {
   if (env.VOICE_FLOOR_JUDGE === '0') return null;
-  const timeoutMs = Number(env.VOICE_FLOOR_JUDGE_TIMEOUT_MS ?? 1200);
+  // 2.5 s: V's speech plays on while the judge decides, so waiting costs only a real interruption's answer that long.
+  // At 1.2 s, 6 of 19 production judgements (12-01..12-08) ran out; no judgement on SeedRealtime stops the speech,
+  // and long results were cut by side talk (call 15376af1). The session's own cap (speechYield.judgeMs) is 3 s.
+  const timeoutMs = Number(env.VOICE_FLOOR_JUDGE_TIMEOUT_MS ?? 2500);
   const threshold = Number(env.VOICE_FLOOR_JUDGE_THRESHOLD ?? 0.6);
   if (evaluate) return createDecisionJudge({evaluate, threshold, timeoutMs});
   const openaiKey = env.VOICE_GPT_LIVE_DECISIONS_API_KEY || env.OPENAI_API_KEY;

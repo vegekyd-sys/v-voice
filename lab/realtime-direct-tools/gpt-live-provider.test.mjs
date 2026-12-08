@@ -721,3 +721,12 @@ test('the router is told what is on the screen at the moment it routes',async()=
   const plain=await fixture({route:async input=>{seen.push(input);return {name:'answer_directly',args:{}};}});await ready(plain);
   userSays(plain,'u1','你好呀，今天过得怎么样');await pause(10);assert.equal(seen.at(-1).screen,'','a call without a screen has none');
 });
+test('V\'s reply is open from its turn until its voice\'s tail has passed, then closed is said once (the turn-end signal every adapter gives)',async()=>{
+  const f=await fixture();await ready(f);let closed=0;f.request.onReplyClosed=()=>closed++;
+  assert.equal(f.bridge.replyOpen(),false);
+  f.bridge.receive({type:'turn.created',turn:{id:'t1',role:'assistant'}});assert.equal(f.bridge.replyOpen(),true);
+  f.bridge.receive({type:'turn.done',turn:{id:'t1',role:'assistant',transcript:'好的。'}});assert.equal(f.bridge.replyOpen(),true,'its voice is still coming');
+  await new Promise(r=>setTimeout(r,800));
+  assert.equal(f.bridge.replyOpen(),false);assert.equal(closed,1);
+  f.bridge.close?.();
+});

@@ -131,7 +131,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // Causal metadata only: never persist tool arguments, results, PCM or raw
     // provider frames. A received utterance without a reply must be diagnosable.
-    if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){
+    if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-over-room','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){
       if(event.type==='provider.event'&&!['conversation.item.input_audio_transcription.started','response.created','response.output_audio.started','response.canceled','input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','client.response.cancel','client.response.cancel.rejected','native.listening-aside','conversation.item.input_audio_transcription.completed'].includes(event.providerEventType))return false;
       if(event.type==='tool.call'&&(typeof event.name!=='string'||typeof event.callId!=='string'))return false;
       const safe={};
@@ -172,6 +172,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         safe.streams=Object.fromEntries(Object.entries(event.streams).filter(([k,v])=>/^[a-z_]{1,24}(?:\/[a-z_]{1,24}){0,2}$/.test(k)&&Number.isSafeInteger(v)).slice(0,24));
       return enqueue({...owner,type:event.type,...safe});
     }
+    // "做到哪了" answered from this call's own task lines: how many, and whether a step was known. No words.
+    if(event.type==='backend.status-answered')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,160)}:{}),lines:Number.isSafeInteger(event.lines)&&event.lines>=0?Math.min(event.lines,8):0,step:event.step===true,...(event.finished===true?{finished:true}:{})});
     if(event.type==='call.ending'){
       if(!['farewell-requested','farewell-unavailable'].includes(event.stage))return false;
       return enqueue({...owner,type:event.type,stage:event.stage});
@@ -209,6 +211,16 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type});
+    // A caller's turn that asked for work the model did not hand on (task-promise.mjs): the verdict, then what the host did.
+    if(event.type==='task.promise-judged')return enqueue({...owner,type:event.type,handOn:event.handOn===true,silent:event.silent===true,
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    if(['task.promise-started','task.promise-nudged','task.promise-adopted'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.silent==='boolean'?{silent:event.silent}:{})});
+    // A wordless turn stopped holding V's output; speech the voice service stopped making was resumed or given up.
+    if(['floor.released-wordless','speech.resumed','speech.halted-dropped'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{}),
+      ...(Number.isSafeInteger(event.held)&&event.held>=0?{held:event.held}:{}),...(Number.isSafeInteger(event.chars)&&event.chars>=0?{chars:event.chars}:{})});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;
