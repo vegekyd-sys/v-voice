@@ -1425,6 +1425,43 @@ test("a caller turn the service opens again every few hundred ms, while V's answ
   assert.ok(turn.reconnected && turn.stages.includes("turn-stuck"), "the turn that never finishes is reconnected");
 });
 
+test("a caller turn opened while V's line still plays on the phone, finished upstream, is reconnected once it never ends (call eb6f1e4b)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async (playing) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {},
+      onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 150, speechStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    try {
+      // A progress line: made upstream in a moment and closed there, still playing on a slow link.
+      bridge.speakProgress("我再看下当时的上下文。");
+      const s = sockets[0];
+      s.message({ type: "response.created", response_id: "p" });
+      s.message({ type: "response.output_audio.started", response_id: "p", tts_type: "chat_tts_text" });
+      s.message({ type: "response.output_audio.done", response_id: "p" });
+      s.message({ type: "response.done", response_id: "p" });
+      bridge.playbackState(playing);
+      s.message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      // The page stops playing for a moment, as it did between chunks.
+      await tick(200); bridge.playbackState(false);
+      for (let i = 0; i < 60 && sockets.length < 2; i++) await tick(10);
+      return { reconnected: sockets.length === 2, stages };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  const heard = await run(true);
+  assert.ok(heard.reconnected && heard.stages.includes("turn-stuck"), "the turn opened over V's voice on the phone is reconnected");
+  // With nothing playing it is an ordinary long turn (someone talking at length): left alone.
+  const quiet = await run(false);
+  assert.equal(quiet.reconnected, false);
+});
+
 test("a call dialled again after its link was cut starts knowing the call so far and says no greeting (call 87de3f98)", async () => {
   const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
   const open = async (options) => {

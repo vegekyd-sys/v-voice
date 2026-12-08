@@ -1219,7 +1219,10 @@ export class SeeduplexRealtimeVoiceBridge {
     // The caller's turn as the service has it: when it opened, and whether a reply of V's was still open then.
     // (V's answer still coming counts as a reply open, whatever late done of another reply closed upstreamReplyOpen: fa27bd3b.)
     // A turn the service opens again before the last one finished is the same turn: it keeps its first opening (b293cddc).
-    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen)};
+    // V still being heard on the phone counts too: the service had finished the line, a slow link was still playing it (eb6f1e4b,
+    // 12-08 22:38: a progress line done upstream in a second, still playing on the page; the turn opened over it never finished,
+    // V was silent 130 s and the finished result stayed held).
+    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen || this.phonePlaying)};
     if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) this.turnOpen = null;
     if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.

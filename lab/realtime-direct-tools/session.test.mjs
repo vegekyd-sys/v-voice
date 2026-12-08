@@ -934,6 +934,15 @@ test('a first host hand-on whose result goes to the group has its line told what
  assert(await until(()=>written.length===1),'the line is written');
  assert.match(written[0].after,/挂断电话也不会停/u);assert.match(written[0].after,/这个飞书群/u);
 });
+test('a follow-on hand-on (V answered from a lookup, judged not enough) also tells the caller V is on it and that it takes a while (call eb6f1e4b)',async t=>{
+ const written=[];const replyTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_after',accountId:'lab',to:'oc_after'};
+ const f=await fixture(async()=>({ok:true,output:{results:[{snippet:'旧记录'}]}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},replyTarget,sessionKey:replyTarget.sessionKey,sessionBound:true,narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async()=>({handOn:true,probability:0.9,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50},taskReply:async input=>{written.push(input);return '';}});t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'编号丙这个项目是什么'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'m',name:'memory_search',arguments:JSON.stringify({query:'编号丙'})}]});
+ assert(await until(()=>written.length===1),'the line is written');
+ assert(f.audit.some(e=>e.type==='task.promise-started'&&e.followOn===true));
+ assert.match(written[0].after,/这就动手去做/u);assert.match(written[0].after,/一两分钟以上/u);
+});
 test('"开始做" is handed on with the turns that said what to do (call 99c5ff68)',async t=>{
  const verdicts={'按冬天重新排一下佛罗伦萨':false,'开始做。':true};
  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async input=>({handOn:verdicts[input.request],probability:0.9,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
