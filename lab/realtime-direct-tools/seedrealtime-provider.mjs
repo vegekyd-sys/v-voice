@@ -423,6 +423,7 @@ export class SeedRealtimeBridge {
       if (this.outputId) this.retiredOutput.add(this.outputId);
       if (this.retiredOutput.size > 128) this.retiredOutput.delete(this.retiredOutput.values().next().value);
       this.outputId = null;
+      if (this.responseActive) r.onReplyClosed?.();
       this.responseActive = false;
       this.speechCaption = null;
       this.canceledAt = performance.now();
@@ -577,7 +578,7 @@ export class SeedRealtimeBridge {
         break;
       case 'response.done':
         if (this.spoken?.id === this.audioResponseId) this.spoken.generated = true;
-        if (this.responseActive) r.onResponseDone?.({status:'completed',...meta});
+        if (this.responseActive) { r.onResponseDone?.({status:'completed',...meta}); r.onReplyClosed?.(); }
         this.responseActive = false;
         this.hostResponse = null;
         break;
@@ -626,6 +627,8 @@ export class SeedRealtimeBridge {
     this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
+  /** V's reply is open from response.created to its done or cancel (the turn-end signal every adapter gives, see SeedDuplex's). */
+  replyOpen() { return Boolean(this.responseActive); }
   completeBackgroundTool(callId,result,options={}) {
     if (!this.backgroundTools.delete(callId) || result?.cancelled) return;
     const spoken = options.spokenText || result?.result || result?.text || result?.error;

@@ -261,3 +261,18 @@ test('with the caller\'s camera picture the writer is shown it, and told "this" 
   await writer.prepare({owner: 'call-2', topic: '精灵球'});
   assert.equal(typeof asked[1][1].content, 'string');assert.equal(JSON.parse(asked[1][1].content).camera, undefined);
 });
+
+test('a finished task is told the way production tells it, a little longer: its own rule, more room, at most twelve sentences', async () => {
+  const director = createBoardDirector({complete: async function* () { yield '{"op":"none"}\n'; }});
+  const lines = Array.from({length: 20}, (_, i) => `第${i + 1}项讲到了。`);
+  let asked = null;
+  const writer = createLessonWriter({director, complete: async function* ({messages, budget}) { asked = {system: messages[0].content, user: JSON.parse(messages[1].content), budget};
+    yield JSON.stringify({title: '结果', say: lines, blocks: [{id: 'n', t: 'sticky', text: '第一项', q: '第1项讲到'}]}); }});
+  const told = await writer.prepare({owner: 'call-r', topic: '规划两天行程', reference: '（编的结果全文）', result: true});
+  // (12/08: 30 sentences read like a report and ran long; Tianyi: production's way of speaking, a little longer, no key fact lost.)
+  assert.equal(told.sentences.length, 12);
+  assert.equal(asked.user.source, 'result');assert.equal(asked.budget, 2500);
+  assert.match(asked.system, /再挑最要紧的几点讲/u);assert.match(asked.system, /# 讲办完的结果/u);assert.match(asked.system, /要预约/u);assert.match(asked.system, /8 到 12 句/u);
+  await writer.prepare({owner: 'call-q', topic: '讲讲属性相克'});
+  assert.equal(asked.budget, undefined, 'an ordinary lesson keeps its budget');
+});

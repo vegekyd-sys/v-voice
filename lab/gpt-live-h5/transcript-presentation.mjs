@@ -31,7 +31,7 @@ export function createTranscriptPresentation() {
     key: row.key, role: row.role, speaker: row.sourceSpeakerId ? speakerLabel(row.sourceSpeakerId) : row.document ? 'V · 完整方案' : row.role === 'user' ? '你' : 'V',
     ...(row.sourceSpeakerId?{speakerId:row.sourceSpeakerId,speakerTone:[...speakers.keys()].indexOf(row.sourceSpeakerId)%5,listenOnly:row.listenOnly===true}:{}),
     text: row.text, document: row.document === true, ...(row.document?{callId:row.callId}:{}), at: row.at, time: formatTranscriptTime(row.at), complete: row.complete,
-    ...(row.notForV?{notForV:true}:{}),
+    ...(row.notForV?{notForV:true}:{}),...(row.spoken?{spoken:true}:{}),
   });
   const speakerLabel = id => {
     const person=speakers.get(id);if(!person)return '说话人';
@@ -122,6 +122,8 @@ export function createTranscriptPresentation() {
         const row = resolve(turn.role, at, turn.id, false);
         if (typeof turn.transcript === 'string') row.text = turn.transcript;
         row.complete = true;
+        // What V said aloud of a finished task (the lesson told from it): words, not a second copy of the report.
+        if (turn.role === 'assistant' && turn.spoken === true) row.spoken = true;
         if (turn.role === 'user' && typeof turn.sourceTurnId === 'string' && turn.sourceTurnId) {
           row.sourceTurnId = turn.sourceTurnId;
           const waiting = pendingNotForV.indexOf(turn.sourceTurnId);

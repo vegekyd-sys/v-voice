@@ -320,6 +320,8 @@ p, h1, h2, h3 { margin: 0; }
 .status-who[data-tone="3"] { color: #6e88af; }
 .status-who[data-tone="4"] { color: #ab7587; }
 .status-time { color: var(--faint); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.status-hint { color: var(--faint); font-size: 13.5px; white-space: nowrap; }
+@media (max-width: 340px) { .status-hint { display: none; } }
 .status-chevron { color: var(--faint); }
 .status-spinner {
   flex: 0 0 auto;
@@ -347,6 +349,27 @@ p, h1, h2, h3 { margin: 0; }
 .status[data-tone="error"] { color: #8f4e68; background: #f9edf2; }
 .status[data-tone="action"] { background: #fff; box-shadow: 0 0 0 1px #f3d3de; }
 @keyframes status-in { from { opacity: 0; transform: translateY(4px); } }
+/* A task: a small card with a pulse, what it is doing, the time, and a quiet note under it when it goes on after the call. */
+.status[data-key="task"] {
+  height: auto;
+  min-height: 34px;
+  padding: 0;
+  background: #fffffff0;
+  border: 1px solid #ece4f3;
+  border-radius: 17px;
+  box-shadow: 0 6px 18px -10px #5b3f7340, 0 1px 2px #5b3f7314;
+}
+.status[data-key="task"][data-note="true"] { border-radius: 16px; }
+.status[data-key="task"] .status-open { height: auto; padding: 0; }
+.status-card { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 14px 7px 11px; min-width: 0; }
+.status-line { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 14.5px; line-height: 20px; }
+.status-card .status-time { font-size: 13px; }
+.status-card .status-chevron { margin-left: -1px; font-size: 16px; line-height: 1; }
+.status-note { padding-left: 15px; color: var(--faint); font-size: 11.5px; line-height: 15px; letter-spacing: .04em; }
+.status-pulse { position: relative; flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--lav-strong); }
+.status-pulse::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; background: var(--lav-strong); opacity: .28; animation: status-pulse 1.8s ease-out infinite; }
+@keyframes status-pulse { from { transform: scale(.5); opacity: .4; } to { transform: scale(1.5); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .status-pulse::after { animation: none; } }
 
 /* ---------- conversation: earlier turns quiet, current turn readable ---------- */
 .conversation {

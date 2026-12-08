@@ -90,6 +90,18 @@ test('provider diagnostics persist only fixed classifications and numeric codes,
   assert.equal(rows[1].upstreamCode,'55000000');assert.equal(rows[1].sessionAgeMs,72000);assert.equal(rows[2].category,undefined);assert.equal(rows[2].attempt,undefined);
 });
 
+test('a stuck caller turn and the reconnects it and a stalled answer lead to are kept, with how long the turn was open',async t=>{
+  const f=await fixture(t);f.created();
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'turn-stuck',openMs:12250,sessionAgeMs:50000,text:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'upstream-error',category:'turn-stuck',recoverable:true}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'upstream-error',category:'upstream-stall'}));
+  assert(f.log.audit({type:'provider.event',voiceSessionId:'v1',providerEventType:'conversation.item.input_audio_transcription.failed',text:'SECRET'}));
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.equal(rows[1].stage,'turn-stuck');assert.equal(rows[1].openMs,12250);
+  assert.deepEqual(rows.slice(2,4).map(row=>row.category),['turn-stuck','upstream-stall']);
+  assert.equal(rows[4].providerEventType,'conversation.item.input_audio_transcription.failed');
+});
+
 test('connection profiling persists only known stages for the reserved call owner',async t=>{
   const f=await fixture(t);f.created();
   assert.equal(f.log.audit({type:'call.connection-stage',voiceSessionId:'foreign',stage:'provider-ready'}),false);
@@ -308,4 +320,27 @@ test('a camera picture lent to a tool is logged by use and age only, never the p
   f.log.audit({type:'call.live-frame',voiceSessionId:'v1',use:'other',ageMs:1});
   await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
   assert.deepEqual(rows.slice(1).map(row=>[row.type,row.use,row.ageMs,row.still]),[['call.live-frame','create',812,false]]);
+});
+
+test('Feishu delivery times and after-call creations are kept for a closed call, as ids and short words only',async t=>{
+ const f=await fixture(t);f.created();f.log.audit({type:'call.closed',voiceSessionId:'v1'});
+ assert(f.log.audit({type:'reply.delivery-confirmed',voiceSessionId:'v1',kind:'result',id:'run-1:final',receipt:{messageId:'om_1',raw:'SECRET'},text:'SECRET'}));
+ assert(f.log.audit({type:'reply.delivery-failed',voiceSessionId:'v1',kind:'SECRET',id:7,error:'timeout'}));
+ assert(f.log.audit({type:'task.delivery-native-owned',voiceSessionId:'v1',runId:'run-1',kind:'final'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'after-call',ok:true,url:'SECRET'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make2',phase:'after-call',ok:false,reason:'SECRET'}));
+ assert.equal(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'late',phase:'start'}),true,'a late phase row of an owned call is kept');
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ const confirmed=rows.find(r=>r.type==='reply.delivery-confirmed');assert.equal(confirmed.kind,'result');assert.equal(confirmed.id,'run-1:final');assert.equal(confirmed.messageId,'om_1');
+ const failed=rows.find(r=>r.type==='reply.delivery-failed');assert.equal(failed.kind,undefined);assert.equal(failed.id,'7');
+ assert.equal(rows.find(r=>r.type==='task.delivery-native-owned').runId,'run-1');
+ const after=rows.filter(r=>r.phase==='after-call');assert.deepEqual(after.map(r=>[r.ok,r.reason]),[[true,undefined],[false,undefined]]);
+});
+
+test('a status answer is logged as a line count and whether a step was known, never the words',async t=>{
+  const f=await fixture(t);f.created();
+  f.log.audit({type:'backend.status-answered',voiceSessionId:'v1',callId:'where',lines:2,step:true,recent:['SECRET'],text:'SECRET'});
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual(rows.slice(1).map(row=>[row.type,row.callId,row.lines,row.step]),[['backend.status-answered','where',2,true]]);
 });

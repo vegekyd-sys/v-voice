@@ -52,6 +52,20 @@ test('judged: V describing the camera is no promise; a judged promise not follow
  r.user('再画一张');r.assistant('好，我这就给你画一张Q版的。');r.started();await settle();assert.equal(sent.length,1);assert.equal(asked.length,2);
 });
 
+test('judged: a turn the task check still holds waits for it, and one it handed on is never nudged',async()=>{
+ // Call 99c5ff68: "已经在做了，等方案排好" was taken for a picture, and the caller told to say "开始做", three times.
+ let at=0;const sent=[],state={current:true,taskHolds:true};
+ const judge=async()=>({promised:true,probability:1,ms:1});
+ const r=createMediaTurnRecovery({state:()=>state,resume:t=>sent.push(t),judge,now:()=>at,settleMs:10});
+ const settle=async()=>{at+=20;r.tick();await new Promise(resolve=>setImmediate(resolve));r.tick();};
+ r.user('有做吗？');r.assistant('已经在做了，等方案排好');await settle();await settle();
+ assert.equal(sent.length,0);
+ r.started();state.taskHolds=false;await settle();assert.equal(sent.length,0);
+ // The task check said no: a real promise of a picture is still caught.
+ r.user('给我画一张');r.assistant('好，我这就画。');state.taskHolds=true;await settle();assert.equal(sent.length,0);
+ state.taskHolds=false;await settle();assert.equal(sent.length,1);
+});
+
 test('judged with no answer from the judge: never nudged, the words do not stand in',async()=>{
  let at=0;const sent=[];
  const r=createMediaTurnRecovery({state:()=>({current:true}),resume:t=>sent.push(t),judge:async()=>null,now:()=>at,settleMs:10});

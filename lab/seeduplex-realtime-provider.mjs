@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { TOOL_RESULT_MAX_BYTES } from "./realtime-direct-tools/search-result.mjs";
+const BACKGROUND_ACK = "好，我去看看。";
 
 export const SEEDUPLEX_MODEL = "1.2.6.1";
 export const SEEDUPLEX_UPSTREAM =
@@ -42,6 +43,24 @@ const MAX_PENDING_INPUT_BYTES = 16_000 * 2 * 4;
 // After a recognised utterance taken for V's own voice, the model's answer to it starts within
 // a few hundred milliseconds. Only a response that begins inside this window is that answer.
 const PLAYBACK_ECHO_REPLY_MS = 4_000;
+// Speech read out for us that the service may stop making by itself (haltedSpeech()): kept when this long, taken as
+// stopped after this long with no audio once a caller turn has opened, resumed only with this much left, at most so often.
+const SCRIPT_MIN_CHARS = 40, SCRIPT_HALT_MS = 1_500, SCRIPT_MIN_REST = 12, SCRIPT_MAX_RESUMES = 3;
+const SENTENCE_END = /[。！？!?；;\n]/u;
+// The model's own answer begun and then nothing at all from the service for this long, no tool of ours outstanding,
+// the caller's audio still arriving: the service has stalled, and the call is reconnected to the same conversation.
+// (Call 15376af1, 12-08: 0.8 s of an answer, then 72 s of nothing until the caller hung up; production had four such
+// calls end that way in 12-01..12-08. A healthy answer sends audio every few hundred ms until its done.)
+const SPEECH_STALL_MS = 15_000;
+// A caller turn the service opened over a reply of V's it still held open (its own answer, or speech read out for us),
+// and that has not finished this long after: the service has stopped making both, and goes on hearing nothing (12-07..08
+// Candidate: such turns finished 4 times in 42, production 4 in 8, never one still open at 15 s; calls e1f64384 and
+// 15376af1 of 12-08: 54 s and 72 s of the caller unanswered, in a room with family and a TV). Raw API probes
+// (scripts/candidate/seed-halt-probe.mjs) never reach this state: the service cancels the reply at once and the turn
+// finishes when the talk stops, so it is not something the caller's room does to the service by itself. The call is
+// reconnected to the same conversation, as for a stalled answer. A turn opened while V was quiet is never cut short:
+// people talking on for a minute are waited for (f07c7da7: 44 s, answered when they stopped).
+const STUCK_TURN_MS = 12_000;
 // A fifth of a second of audio waiting to be sent is a backlog.
 const INPUT_BACKLOG_BYTES = 16_000 * 2 / 5;
 const MAX_TOOL_CALLS = 100;
@@ -328,6 +347,8 @@ export function stripEnglishLeadIn(text, request) {
 
 export class SeeduplexRealtimeVoiceBridge {
   constructor(request, options = {}) {
+    // This voice reads about 150 ms a character (12-08: 141–152); measured again from each script it finishes.
+    this.scriptMsPerChar = 150;
     this.request = request;
     this.options = options;
     this.socket = null;
@@ -361,6 +382,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.pendingWorkingSpeech = undefined;
     this.responseActive = false;
     this.injectedSpeech = false;
+    this.script = null;
     this.greetingRequested = false;
     this.pendingGreeting = null;
     this.retiredResponses = new Set();
@@ -405,6 +427,8 @@ export class SeeduplexRealtimeVoiceBridge {
     this.still = null;
     this.voicedFrames = 0;
     this.ownAnswerDrop = null;
+    this.turnOpen = null;
+    this.upstreamReplyOpen = false;
     this.reopenWaiters = [];
     this.callLog = [];
     if (this.profile?.vision) {
@@ -679,6 +703,20 @@ export class SeeduplexRealtimeVoiceBridge {
 
   #watchInput() {
     this.#videoTick();
+    const now = Date.now();
+    const turn = this.turnOpen;
+    if (this.ready && !this.reconnecting && turn?.overReply && now - turn.at > (this.options.stuckTurnMs ?? STUCK_TURN_MS) &&
+      !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && now - this.lastInputAt < 2_000) {
+      // Never the reconnect that ends the call: a stuck turn with no attempt left is left as it is.
+      if (this.reconnectAttempts.filter(at => now - at < 60_000).length >= (this.options.maxReconnectAttempts ?? 3)) return void (turn.overReply = false);
+      this.#diagnostic({stage: "turn-stuck", openMs: now - turn.at});
+      return this.#recover({category: "turn-stuck", recoverable: true});
+    }
+    if (this.ready && !this.reconnecting && this.modelSpeechOpen && !this.phonePlaying && !this.cancelledOutputPending && !this.pendingToolCalls.size && !this.toolBatches.length &&
+      now - (this.lastUpstreamAt ?? now) > (this.options.speechStallMs ?? SPEECH_STALL_MS) && now - this.lastInputAt < 2_000) {
+      this.modelSpeechOpen = false;
+      return this.#recover({category: "upstream-stall", recoverable: true});
+    }
     if (!this.ready || this.terminal || this.inputMuted || Date.now() - this.lastInputAt < (this.options.inputIdleMs ?? 2_000)) return;
     // A burst after a stall is still being fed at frame pace. Muting now and unmuting on the
     // next frame, four times a second, cut the caller's utterance into pieces that were never
@@ -743,6 +781,15 @@ export class SeeduplexRealtimeVoiceBridge {
     old?.terminate?.();if (!old?.terminate) old?.close();
     this.request.onClearAudio?.("reconnecting");
     this.responseActive = false;
+    this.modelSpeechOpen = false;
+    // What the old connection held open is gone with it: the caller's turn (nothing of it will be recognised now) and
+    // V's reply (what waits for it to close, afterReply in session.mjs, need not wait any longer).
+    if (this.turnOpen) {
+      this.turnOpen = null;
+      if (this.request.nativeDuplex) this.request.onInputSpeech?.(false, {recognized: false});
+      this.request.onEvent?.({direction: "server", type: "input_audio_buffer.speech_stopped"});
+    }
+    if (this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     this.pendingGreeting = null;
     this.pendingSpeechCaption = null;
     this.nativeAsideCandidates.clear();
@@ -773,12 +820,25 @@ export class SeeduplexRealtimeVoiceBridge {
 
   setMediaTimestamp(_timestamp) {}
 
-  beginBackgroundTool(callId, question) {
+  beginBackgroundTool(callId, question, {facts, host = false} = {}) {
     // Finish the native function immediately; the host owns the async job.
     // Keeping a native continuation open suppresses later conversational turns.
     this.backgroundTools.set(callId, question);
-    this.submitToolResult(callId, {accepted:true,status:"working",message:"好，我去看看。",instruction:"只用一句极短的话自然回应（比如“好，我去看看”），不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。"}, {backgroundAck:true});
+    // `host`: the host handed the caller's task on for the model, which made no call (task-promise.mjs). A result for a
+    // call it never made is not spoken (raw API 12/07), so the host says the short reply in V's voice itself, once
+    // replyOpen() has cleared: said into a reply still open, it cancels that reply.
+    if (host) return;
+    // `facts`: what happens to the task after the call (call-handoff.mjs), only for models with that trait.
+    this.submitToolResult(callId, {accepted:true,status:"working",message:BACKGROUND_ACK,instruction:(facts?"用一两句简短的话自然回应，接下这件事，同时照 afterCall 告诉来电者要告诉的；":"只用一句极短的话自然回应（比如“好，我去看看”），")+"不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。",...(facts?{afterCall:facts}:{})}, {backgroundAck:true});
   }
+
+  /**
+   * Whether the service still holds V's reply open: the turn-end signal every adapter gives in the same shape
+   * (`replyOpen()`, then `request.onReplyClosed` once it closes). Not `responseActive`, which ends with V's audio:
+   * this service closes the reply itself seconds later, and a line said before then cancels it; the service then
+   * left the caller's next turns open and unanswered (eval 12-08 15:48, 3 of 4 host hand-ons).
+   */
+  replyOpen() { return Boolean(this.upstreamReplyOpen); }
 
   /** Take over a background task whose native session was replaced for the same audience. */
   adoptBackgroundTool(callId, question) {
@@ -805,14 +865,61 @@ export class SeeduplexRealtimeVoiceBridge {
     this.speakProgress(spoken, { caption: options.displayedFullResult === true });
   }
 
-  speakProgress(text, { caption = false, source = "V-backend-summary" } = {}) {
+  speakProgress(text, { caption = false, source = "V-backend-summary", resumes = 0 } = {}) {
     if (this.terminal || (!this.ready && !this.reconnecting)) return;
     this.pendingSpeechCaption = caption ? { text, source, started: false, responseId: null } : null;
+    // What is read out, kept until all of it has been made into speech (see haltedSpeech()).
+    this.script = Array.from(String(text ?? "")).length >= SCRIPT_MIN_CHARS ? { text: String(text), responseId: null, bytes: 0, lastAudioAt: 0, turnAt: 0, cancelled: false, resumes } : null;
     this.injectedSpeech = true;
     this.responseActive = true;
     this.outputClosed = false;
     this.responseOwnerAnnounced = false;
     this.#send({ type: "speech_text_buffer.commit", event_id: `event_${randomUUID()}`, text });
+  }
+
+  /**
+   * Speech read out for us (a backend result, a lesson) that the service stopped making by itself. It makes such
+   * speech several times faster than the phone plays it, and stops for good, with no done and no cancel, as soon as
+   * its recognizer opens a caller turn: the phone plays what it already has and then goes quiet, the last third or
+   * so never said (calls 70fdf5bb, 505f3ea4 on 12-08; production 0bda9785 on 12-07). `{responseId, said, remaining}`:
+   * the speech, the end of what was made, and the rest from the sentence where making stopped; or null.
+   */
+  haltedSpeech() {
+    const script = this.script, now = Date.now();
+    if (!script?.responseId || script.cancelled || !script.turnAt || !script.bytes || now - script.lastAudioAt < SCRIPT_HALT_MS) return null;
+    const chars = Array.from(script.text);
+    // How far making got, from the audio made at this voice's pace in this call; a little early, then back to the
+    // start of that sentence: a sentence said twice is better than one never said.
+    const made = Math.floor(script.bytes / 48 / this.scriptMsPerChar * 0.92);
+    let cut = Math.min(made, chars.length);
+    while (cut > 0 && !SENTENCE_END.test(chars[cut - 1])) cut -= 1;
+    const remaining = chars.slice(cut).join("").trim();
+    if (Array.from(remaining).length < SCRIPT_MIN_REST) { this.script = null; return null; }
+    return { responseId: script.responseId, said: chars.slice(Math.max(0, cut - 40), cut).join(""), remaining };
+  }
+
+  /** Has the service make the rest of halted speech (haltedSpeech()), as new speech; the number of characters, or 0. */
+  resumeHaltedSpeech() {
+    const halted = this.haltedSpeech();
+    if (!halted) return 0;
+    const resumes = this.script.resumes + 1;
+    if (resumes > SCRIPT_MAX_RESUMES) { this.dropHaltedSpeech(); return 0; }
+    this.speakProgress(halted.remaining, { source: "V-backend-resume", resumes });
+    return Array.from(halted.remaining).length;
+  }
+
+  /** Whether the phone is playing V's speech (session.mjs): what it still plays is never cleared by a stall reconnect. */
+  playbackState(speaking) { this.phonePlaying = speaking === true; }
+
+  /** V has gone on to something else: halted speech is not resumed, and the model is told where it ended. */
+  dropHaltedSpeech() {
+    const halted = this.haltedSpeech();
+    this.script = null;
+    if (!halted || !this.ready) return;
+    this.#send({type:"conversation.item.create",items:[
+      {role:"user",content:[{type:"input_text",text:`讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿没有讲完，只讲到「${halted.said}」为止，后面的内容来电者没有听到。`}]},
+      {role:"assistant",content:[{type:"input_text",text:"知道了。不说那段已经讲完；来电者要听后面的，就接着讲没讲到的部分。"}]},
+    ]});
   }
 
   updateTerminalContext(text, previous, {notice='设备状态通知', reply='后续设备请求以这份当前状态为准；不自动重试此前被拒绝的操作。'} = {}) {
@@ -932,6 +1039,8 @@ export class SeeduplexRealtimeVoiceBridge {
   #cancelUpstreamResponse(force = false) {
     this.bargeInPending = false;
     this.pendingSpeechCaption = null;
+    // (Speech we stopped ourselves is not speech the service stopped: nothing of it is resumed.)
+    if (this.script) this.script.cancelled = true;
     if (!this.ready || this.cancelledOutputPending || (!this.responseActive && !force)) return;
     this.cancelledOutputPending = true;
     const retiredId = this.audioResponseId ?? this.responseOwnerId;
@@ -1073,6 +1182,25 @@ export class SeeduplexRealtimeVoiceBridge {
   #handleEvent(event, replay=false) {
     const type = event?.type;
     const responseId = optionalString(event.response_id) ?? optionalString(event.response?.id);
+    if (!replay) this.lastUpstreamAt = Date.now();
+    // The model's own answer, from its first audio until *its* done (the stall watch, #watchInput()): its id, or true
+    // when it came without one. The done of an answer it replaced, arriving late, leaves it open (call fa27bd3b, 12-08:
+    // the answer before a tool call finished 0.3 s into the next, which then stopped after 2.3 s; with the watch closed,
+    // the caller talked to a silent V for 113 s).
+    if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default" && (responseId ?? true);
+    if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type) &&
+      (!responseId || this.modelSpeechOpen === true || this.modelSpeechOpen === responseId)) this.modelSpeechOpen = false;
+    // Whether the service still holds a reply open, whoever's it is (before any reply is filtered out below).
+    if (!replay && type === "response.created") {
+      this.upstreamReplyOpen = true;
+      // A reply begun in the first second of a caller turn was open as that turn began, all the same (15376af1).
+      if (this.turnOpen && Date.now() - this.turnOpen.at < 1_000) this.turnOpen.overReply = true;
+    }
+    // The caller's turn as the service has it: when it opened, and whether a reply of V's was still open then.
+    // (V's answer still coming counts as a reply open, whatever late done of another reply closed upstreamReplyOpen: fa27bd3b.)
+    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen = {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen)};
+    if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) this.turnOpen = null;
+    if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.
     if (this.typedFlush && !replay) {
       if (type === "input_audio_buffer.committed") this.typedFlush.committed = true;
@@ -1167,6 +1295,7 @@ export class SeeduplexRealtimeVoiceBridge {
         }
       }
       if (event.tts_type === "default") this.injectedSpeech = false;
+      if (this.script && !this.script.responseId && event.tts_type === "chat_tts_text") this.script.responseId = responseId;
     }
 
     if (type === "error" && this.cancelledOutputPending &&
@@ -1228,6 +1357,7 @@ export class SeeduplexRealtimeVoiceBridge {
     }
     if (type === "conversation.item.input_audio_transcription.started") {
       if (this.profile?.vision) { this.#releasePictures(); this.turnStartedAt = Date.now(); }
+      if (this.script?.responseId && !this.script.turnAt) this.script.turnAt = Date.now();
       this.#clearInputCaption();
       // (A typed message is already shown as typed: what recognition makes of its speech is not a caption.)
       this.captionItem = this.typedTurns > 0 ? null : event.item_id;
@@ -1403,6 +1533,7 @@ export class SeeduplexRealtimeVoiceBridge {
         const deliveredId=responseId??(this.request.nativeDuplex?this.nativeTtsResponseId:this.audioResponseId);
         if(this.request.nativeDuplex&&(!deliveredId||this.retiredResponses.has(deliveredId)))return;
         if(audio.length){this.deliveredAudioResponseId=deliveredId;this.producedAudio=true;}
+        if(audio.length&&this.script&&deliveredId===this.script.responseId){this.script.bytes+=audio.length;this.script.lastAudioAt=Date.now();}
         this.request.onAudio(audio, { ...(this.injectedSpeech ? {source:"injected-speech"} : {}), responseId: deliveredId });
         this.request.onMark?.(`seeduplex-audio-${randomUUID()}`);
       } catch {
@@ -1410,6 +1541,13 @@ export class SeeduplexRealtimeVoiceBridge {
       }
     }
     if (type === "response.output_audio.done") {
+      const script = this.script;
+      if (script?.responseId && (responseId ?? this.nativeTtsResponseId ?? this.audioResponseId) === script.responseId) {
+        // All of it was made: its length gives this voice's pace for the next one.
+        const ms = script.bytes / 48 / Array.from(script.text).length;
+        if (script.bytes && Number.isFinite(ms)) this.scriptMsPerChar = Math.min(220, Math.max(110, ms));
+        this.script = null;
+      }
       this.pendingGreeting = null;
       this.pendingSpeechCaption = null;
       this.request.onAudioSegmentDone?.();

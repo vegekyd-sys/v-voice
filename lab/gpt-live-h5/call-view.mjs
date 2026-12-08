@@ -80,8 +80,11 @@ export function resolveStatus(state, now = Date.now()) {
     const label = latest.stage ?? TASK_LABELS[latest.activity] ?? TASK_LABELS.background;
     const time = clock(now - Math.min(...tasks.map(task => task.startedAt)));
     const text = tasks.length > 1 ? `${tasks.length} 个任务` : `${label}中`;
-    return {key: 'task', tone: 'task', text, time, tappable: true,
-      full: `${tasks.every(task=>task.execution==='foreground')?'当前任务':'后台任务'}进行中：${tasks.length > 1 ? `${tasks.length} 个任务，最新` : ''}${label}，已进行 ${time}`};
+    // A backend task runs on after the call ends: said where the caller looks, not only inside the task sheet.
+    // Only a task handed to V in the backend (tool.call afterCall) goes on; a search or a lesson ends with the call.
+    const afterCall = tasks.some(task => task.afterCall);
+    return {key: 'task', tone: 'task', text, time, tappable: true, ...(afterCall ? {hint: '挂断也会继续'} : {}),
+      full: `${tasks.every(task=>task.execution==='foreground')?'当前任务':'后台任务'}进行中：${tasks.length > 1 ? `${tasks.length} 个任务，最新` : ''}${label}，已进行 ${time}${afterCall?'；挂断电话也会继续':''}`};
   }
   return voiceStatus(state, now);
 }
