@@ -12,7 +12,12 @@
 2. **后台知道来电者可能已挂断。** 任务问题里原来写的是「用户正在电话那头等」，现在改成：来电者可能还在电话上，也可能已经挂断，进展句会同时念给电话和显示在飞书任务卡片上。
 3. **让来电者知道可以挂。** 任务被接受后，给语音模型的回执里附一条事实：这件事挂断也会继续，结果发到这个飞书群或私聊。由模型判断是否需要说、什么时候说，用自己的话说，只说一次。没有固定话术。只有通话入口带飞书回复目标（`replyTarget`）时才附。页面状态行同时显示「挂断也会继续」，只在 `delegate_to_v` 期间显示，搜索类后台工具不显示。
 4. **前台创作挂断不丢。** 通话里开始做的图片或视频（makaron media job），在来电者挂断后继续做完，用 Gateway `send` 带 `mediaUrl` 发到本通电话的飞书会话。发布时的保持计数包含它。询问进度的请求除外。断线重拨走原来的 `landOnHeir` 路径。
-5. **审计补全。** 新增或白名单化以下行：`tool.media-cli`（phase `after-call`，ok/reason）、`reply.delivery-confirmed/failed`、`task.delivery-native-owned`。只记 id 和原因，不记正文。
+5. **审计补全。** 新增或白名单化以下行：`tool.media-cli`（phase `after-call` / `to-chat`，ok/reason）、`reply.delivery-confirmed/failed`、`task.delivery-native-owned`。只记 id 和原因，不记正文。
+6. **通话中做完的作品也发到飞书（12-08，Tianyi：「做的图片、视频都可以默认传到群里面去。哪怕是语音V做的也传到对应的群或者私聊。」）。** 以前通话中做完的图片、视频只显示在网页或 App 的画面上，只有挂断后才做完的那件会发到飞书。现在通话中做完的也同时发到本通电话的飞书会话，和第 4 条共用一个出口（`session.mjs` `sendMediaToChat`，Gateway `send` 带 `mediaUrl`，配文「电话里做的图。」/「电话里做的视频。」；挂断后做完的仍是「电话里说的图做好了。」）。
+   - 只发到服务端为入口映射好的 `replyTarget`（`replySync` 入口和已确认的飞书来电者）。Public、未确认访客没有 `replyTarget`（`reserve` 也会清掉），不发；浏览器传来的参数不参与。只有声明 `callHandoff` 的四个模型发，Grok 不发。
+   - 每件作品按「目标会话 + 作品地址」只发一次：通话中发过的，挂断后、断线重拨接续、问进度再次拿到同一件时都不再发；Gateway 幂等键 `voice-media:<hash>` 同源。发送失败只记审计，不影响通话和 V 说话（发送不等回执，不挡工具结果）；没发成的，下次看到同一件会再试一次。
+   - 课程讲解自己画的插图（`lesson-picture`）不发，那不是来电者要的作品。
+   - 审计 `tool.media-cli` phase `to-chat`：`ok` 和 `reason`（`no-media` / `no-target` / `send-failed` / `already-sent`），不记地址。
 
 ## 任务过程中的说话（12-07，Tianyi：最终结果的画板讲解保留，修的是过程）
 

@@ -326,6 +326,18 @@ test('Feishu delivery times and after-call creations are kept for a closed call,
  const after=rows.filter(r=>r.phase==='after-call');assert.deepEqual(after.map(r=>[r.ok,r.reason]),[[true,undefined],[false,undefined]]);
 });
 
+test('what V made, sent on to the conversation during the call, is logged as whether it went and why not, never the address',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'to-chat',ok:true,url:'https://SECRET.example/a.png'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'again',phase:'to-chat',ok:true,reason:'already-sent'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'none',phase:'to-chat',ok:false,reason:'no-target'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'fail',phase:'to-chat',ok:false,reason:'send-failed',error:'SECRET'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'odd',phase:'to-chat',ok:'yes',reason:'SECRET'}));
+ await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.filter(r=>r.phase==='to-chat').map(r=>[r.callId,r.ok,r.reason]),
+   [['make',true,undefined],['again',true,'already-sent'],['none',false,'no-target'],['fail',false,'send-failed'],['odd',false,undefined]]);
+});
+
 test('a status answer is logged as a line count and whether a step was known, never the words',async t=>{
   const f=await fixture(t);f.created();
   f.log.audit({type:'backend.status-answered',voiceSessionId:'v1',callId:'where',lines:2,step:true,recent:['SECRET'],text:'SECRET'});
