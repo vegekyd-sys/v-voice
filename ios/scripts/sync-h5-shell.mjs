@@ -16,7 +16,10 @@ manifest.sources['ios/H5/default-model.mjs']=createHash('sha256').update(await r
 manifest.build=createHash('sha256').update(JSON.stringify(Object.entries(manifest.sources).sort())).digest('hex').slice(0,12);
 manifest.updated=VOICE_UPDATES[0].date;
 const bundle=await build({entryPoints:[resolve(root,'ios/H5/native-h5.mjs')],bundle:true,format:'iife',target:'safari16',minify:true,write:false,legalComments:'eof'});
-const csp=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' blob:; font-src 'self' data:; frame-src 'none'; base-uri 'self'; form-action 'none'">`;
+// Amap's JS map (docs/places.md) is loaded by the page from Amap itself: its scripts from *.amap.com, which evaluate
+// code and start workers from blobs, and its data from *.amap.com / *.autonavi.com. Without these the App drew only
+// the sketch (12-08, production). No inline scripts are allowed; frames stay closed.
+const csp=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://*.amap.com 'unsafe-eval'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' blob: data: https://*.amap.com https://*.autonavi.com; font-src 'self' data:; frame-src 'none'; base-uri 'self'; form-action 'none'">`;
 let html=(await readFile(resolve(h5,'index.html'),'utf8')).replace(/\s*<link rel="modulepreload"[^>]*>/gu,'').replace(/\s*<script[^>]*src="\.\/entry-startup.mjs"[^>]*><\/script>/gu,'').replace('<script type="module" src="./app.js"></script>','<script src="./native-h5.js"></script>').replace('<meta charset="utf-8" />','<meta charset="utf-8" />'+csp);
 // Safari supplies a browser top inset. The full-screen WK shell needs the reader to respect the notch itself.
 html=html.replace('</head>','<style>.reader-layer{padding-top:max(24px,env(safe-area-inset-top))}@media(max-width:600px){.reader-layer{padding-top:max(8px,env(safe-area-inset-top))}}</style></head>');
