@@ -2,7 +2,7 @@
 
 ## 2026-12-08 — Place cards call the place; the App opens any outside link (`voice-place-actions.20261208.1`, App build 61)
 
-- Place cards lead with a round call button in the card's corner (an icon, no word): a `tel:` link wherever the place has a number, in the App too (`place-links.mjs` `callLink`, first of several numbers). 导航 is a quiet grey link under the reason; the route row under the map keeps a light 导航 pill.
+- Place cards end in a foot under a dashed line: a blush call pill with only its icon on the right, a `tel:` link wherever the place has a number, in the App too (`place-links.mjs` `callLink`, first of several numbers), and 导航 as a quiet grey link on the left. Each card is as tall as its own words. The route row under the map keeps a light 导航 pill.
 - App build 61: links the page opens outside the App go to iOS whatever their kind (`H5WebHost.outside`: tel:, sms:, other apps, the web); only script, local and in-page addresses, the App's own pages and URLs with credentials are refused. The native document view follows the same rule. Tianyi 12/08: the App must not narrow what the page can open.
 
 ## 2026-12-08 — Amap's map in the App (`voice-places.20261208.2`)

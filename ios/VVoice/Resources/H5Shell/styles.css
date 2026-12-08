@@ -2517,18 +2517,22 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-facts, .board-place-hours { font-size: 12.5px; line-height: 1.35; color: var(--ink-soft); }
 .board-place-hours[data-open="false"] { color: #a2475f; }
 .board-place-why { font-family: var(--hand); font-size: 14px; line-height: 1.35; color: var(--ink); }
-/* The way there on the left, quiet; the call in the corner, the one thing to press (Tianyi 12-08). The call rises
-   beside the last line of words, so the card does not grow for it. */
-.board-place-acts { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; }
-.board-place-text:has(.board-place-call) > .board-place-why { padding-right: 46px; }
-.board-place-call { flex: none; margin: -14px -2px -4px 0; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%;
-  background: radial-gradient(120% 120% at 30% 20%, #a184b3 0%, var(--lav-strong) 55%, #7d5f90 100%); color: #fff;
-  box-shadow: 0 8px 16px -9px #4d3560cc, inset 0 1px 0 #ffffff40; -webkit-tap-highlight-color: transparent; transition: transform .15s, box-shadow .15s; }
-.board-place-call svg { width: 18px; height: 18px; }
+/* The card's foot (design D, Tianyi 12-08): a dashed line across the card, the way there a quiet link on the left,
+   the call a blush pill with its icon on the right. Each card is as tall as its own words: stretched to the tallest
+   card, a short one had a band of white above its foot (Tianyi 12-08). */
+.board-place-cards { align-items: flex-start; }
+.board-place, .board-place[data-pic="false"] { grid-template-rows: auto 1fr auto; row-gap: 0; padding-bottom: 6px; }
+.board-place .board-thumb, .board-place-text, .board-place[data-pic="false"] .board-place-n { grid-row: 1 / 3; }
+.board-place .board-thumb { align-self: start; }
+.board-place-acts { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 30px; margin-top: 7px; padding-top: 4px; border-top: 1px dashed var(--line); }
+.board-place-call { flex: none; width: 48px; height: 28px; display: grid; place-items: center; border-radius: 999px; background: var(--blush); color: var(--pen);
+  -webkit-tap-highlight-color: transparent; transition: transform .15s; }
+.board-place-call svg { width: 15px; height: 15px; }
 .board-place-call svg path, .board-place-go svg path, .board-place-way-go svg path { fill: currentColor; stroke: none; }
-.board-place-call:active { transform: scale(.92); box-shadow: 0 4px 10px -8px #4d3560cc; }
+.board-place-call:active { transform: scale(.94); }
 /* The way there: a quiet link under the words. */
-.board-place-go { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; padding: 2px 0; font-size: 12.5px; font-weight: 600; color: var(--muted); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.board-place-go { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; font-size: 12.5px; font-weight: 600; color: var(--muted); text-decoration: none; -webkit-tap-highlight-color: transparent; }
 .board-place-go svg { width: 11px; height: 11px; }
 .board-place-go:active { color: var(--lav-strong); }
 .board-place-way-go { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 12px; border-radius: 999px; background: var(--lav); color: var(--lav-strong); font-size: 13px; font-weight: 600; text-decoration: none; }

@@ -1068,13 +1068,13 @@ function Places({block, view}) {
                 {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
                 {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{item.hours.open === false ? '现在没开 · ' : ''}今天 {item.hours.span}</span>}
                 {item.d && <span className="board-place-why">{em(item.d)}</span>}
-                {/* The card's action is the call, a round icon in its corner; the way there is a quiet link beside it
-                    (Tianyi 12-08: the call leads, the way there steps back). */}
-                <span className="board-place-acts">
-                  <a className="board-place-go" href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>
-                  {tel && <a className="board-place-call" href={tel} aria-label={`打电话给${item.h}`} title="打电话"><CallIcon /></a>}
-                </span>
               </div>
+              {/* The card's foot, under a dashed line: the way there a quiet link, the call an icon on the right
+                  (Tianyi 12-08: the call leads, the way there steps back; design D). */}
+              <span className="board-place-acts">
+                <a className="board-place-go" href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>
+                {tel && <a className="board-place-call" href={tel} aria-label={`打电话给${item.h}`} title="打电话"><CallIcon /></a>}
+              </span>
             </li>
           );
         })}
