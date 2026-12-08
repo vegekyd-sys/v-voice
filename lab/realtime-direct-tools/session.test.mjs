@@ -3610,7 +3610,7 @@ test('a caller turn begun over V\'s speech that brings no words stops holding wh
 });
 // Made-up script: five sentences of twenty characters.
 const HALTED_SCRIPT=['第一句讲的是海豚用回声找鱼的办法。','第二句讲声音碰到鱼以后会弹回来的。','第三句讲海豚听回声判断鱼有多远呢。','第四句讲鱼群很大时回声会变得很乱。','第五句讲海豚会一起围住鱼群再捕食。'].join('');
-const haltedFixture=async(t,toV=false)=>{
+const haltedFixture=async(t,toV=false,{turn=true}={})=>{
   const lesson={available:true,prepare:async()=>({say:HALTED_SCRIPT})};
   const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson,floorJudge:async()=>({toV})});t.after(()=>f.service.dispose());
   f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
@@ -3619,7 +3619,7 @@ const haltedFixture=async(t,toV=false)=>{
   // Two sentences' worth of speech is made (6 s at 150 ms a character), then a caller turn opens and making stops.
   f.event({type:'response.output_audio.started',response_id:'lesson',tts_type:'chat_tts_text'});for(let i=0;i<2;i++)f.event({type:'response.output_audio.delta',response_id:'lesson',delta:Buffer.alloc(48000*6).toString('base64')});
   f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
-  f.event({type:'conversation.item.input_audio_transcription.started'});
+  if(turn)f.event({type:'conversation.item.input_audio_transcription.started'});
   return f;
 };
 test('speech the voice service stopped making by itself is made again from that sentence once the phone has played it (call 505f3ea4)',async t=>{
@@ -3635,6 +3635,27 @@ test('speech the voice service stopped making by itself is made again from that 
   const rest=commits()[1];
   assert(HALTED_SCRIPT.endsWith(rest),'the rest of the same script');assert.match(rest,/^第[二三]句/u,'from the start of the sentence where making stopped, a little early');
   assert(f.audit.some(e=>e.type==='speech.resumed'&&e.chars===Array.from(rest).length));
+});
+test('speech the voice service stops making with no caller turn at all is made again from that sentence after a few quiet seconds (call 6442feca)',async t=>{
+  const f=await haltedFixture(t,false,{turn:false});
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  // Nobody speaks; the phone plays out the 12 s it had, and the service sends nothing more: no audio, no done.
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  await delay(1800);
+  assert.equal(commits().length,1,'a short pause is not a halt without a turn');
+  assert(await until(()=>commits().length===2,4000),'the rest is made again');
+  const rest=commits()[1];
+  assert(HALTED_SCRIPT.endsWith(rest));assert.match(rest,/^第[二三]句/u);
+  assert(f.audit.some(e=>e.type==='speech.resumed'&&e.chars===Array.from(rest).length));
+});
+test('a script the voice service finished making is never made again, however long the phone takes to play it',async t=>{
+  const f=await haltedFixture(t,false,{turn:false});
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  f.event({type:'response.output_audio.delta',response_id:'lesson',delta:Buffer.alloc(48000*3).toString('base64')});
+  f.event({type:'response.output_audio.done',response_id:'lesson'});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  await delay(3800);
+  assert.equal(commits().length,1);assert(!f.audit.some(e=>e.type==='speech.resumed'));
 });
 test('speech stopped by the service is not resumed once V has answered the caller; the model is told where it ended',async t=>{
   const f=await haltedFixture(t,true);

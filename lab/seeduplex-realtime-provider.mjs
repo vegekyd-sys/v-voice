@@ -44,8 +44,10 @@ const MAX_PENDING_INPUT_BYTES = 16_000 * 2 * 4;
 // a few hundred milliseconds. Only a response that begins inside this window is that answer.
 const PLAYBACK_ECHO_REPLY_MS = 4_000;
 // Speech read out for us that the service may stop making by itself (haltedSpeech()): kept when this long, taken as
-// stopped after this long with no audio once a caller turn has opened, resumed only with this much left, at most so often.
-const SCRIPT_MIN_CHARS = 40, SCRIPT_HALT_MS = 1_500, SCRIPT_MIN_REST = 12, SCRIPT_MAX_RESUMES = 3;
+// stopped after this long with no audio once a caller turn has opened (SCRIPT_HALT_MS), or with no turn at all and
+// no end (SCRIPT_STALL_MS: it makes speech several times faster than it is played, without pauses, and ends it with
+// output_audio.done), resumed only with this much left, at most so often.
+const SCRIPT_MIN_CHARS = 40, SCRIPT_HALT_MS = 1_500, SCRIPT_STALL_MS = 3_000, SCRIPT_MIN_REST = 12, SCRIPT_MAX_RESUMES = 3;
 const SENTENCE_END = /[。！？!?；;\n]/u;
 // The model's own answer begun and then nothing at all from the service for this long, no tool of ours outstanding,
 // the caller's audio still arriving: the service has stalled, and the call is reconnected to the same conversation.
@@ -918,12 +920,14 @@ export class SeeduplexRealtimeVoiceBridge {
    * Speech read out for us (a backend result, a lesson) that the service stopped making by itself. It makes such
    * speech several times faster than the phone plays it, and stops for good, with no done and no cancel, as soon as
    * its recognizer opens a caller turn: the phone plays what it already has and then goes quiet, the last third or
-   * so never said (calls 70fdf5bb, 505f3ea4 on 12-08; production 0bda9785 on 12-07). `{responseId, said, remaining}`:
+   * so never said (calls 70fdf5bb, 505f3ea4 on 12-08; production 0bda9785 on 12-07). It also stops with no turn at all:
+   * call 6442feca (12-09, places6), a 194-character places script stopped after 5.9 s of audio, no turn, no done, and
+   * the caller sat through 19 s of quiet until he asked why. `{responseId, said, remaining}`:
    * the speech, the end of what was made, and the rest from the sentence where making stopped; or null.
    */
   haltedSpeech() {
     const script = this.script, now = Date.now();
-    if (!script?.responseId || script.cancelled || !script.turnAt || !script.bytes || now - script.lastAudioAt < SCRIPT_HALT_MS) return null;
+    if (!script?.responseId || script.cancelled || !script.bytes || now - script.lastAudioAt < (script.turnAt ? SCRIPT_HALT_MS : SCRIPT_STALL_MS)) return null;
     const chars = Array.from(script.text);
     // How far making got, from the audio made at this voice's pace in this call; a little early, then back to the
     // start of that sentence: a sentence said twice is better than one never said.
