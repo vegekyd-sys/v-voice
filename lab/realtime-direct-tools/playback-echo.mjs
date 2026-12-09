@@ -16,6 +16,8 @@ function units(text) {
 const EXPLICIT_INTERRUPTION = /停|等等|等一下|等会|别说|不对|不是|暂停|闭嘴|打住|够了|行了|算了|不用了|\bstop\b|\bwait\b|hold on/iu;
 
 export const PLAYBACK_ECHO_MAX_UNITS = 4;
+// How much of V's earlier lines an echo heard after V stopped is compared with (a turn left open can hold two lines).
+const RECENT_CHARS = 600;
 
 /** True when `heard` looks like V's own `playing` reply picked up again by the microphone. */
 export function playbackEchoLike(heard, playing, {maxUnits = PLAYBACK_ECHO_MAX_UNITS, minShare = 0.5} = {}) {
@@ -50,13 +52,15 @@ export function playbackEchoAfterLike(heard, played, {minCover = 0.8} = {}) {
 /** What V is saying now: a reply as it streams, or the whole caption of speech the service
  * speaks for us (a board lesson, a progress line), which comes with a source and no response id. */
 export function createPlaybackText() {
-  let current = {responseId: undefined, text: ''};
+  let current = {responseId: undefined, text: ''}, earlier = '';
   return {
     observe(text, {final = false, source, responseId} = {}) {
       if (typeof text !== 'string' || !final && source) return;
-      if (source || current.responseId !== responseId) current = {responseId, text: ''};
+      if (source || current.responseId !== responseId) { earlier = (earlier + current.text).slice(-RECENT_CHARS); current = {responseId, text: ''}; }
       current.text = final ? text : (current.text + text).slice(-8000);
     },
     get text() { return current.text; },
+    /** V's last lines, the current one last: what a loud speaker can bring back after V has stopped. */
+    get recent() { return (earlier + current.text).slice(-RECENT_CHARS); },
   };
 }

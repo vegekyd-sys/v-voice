@@ -463,6 +463,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.ownAnswerDrop = null;
     this.turnOpen = null;
     this.forcedOverV = false;
+    this.closedTurn = null;
     this.replyWait = null;
     this.upstreamReplyOpen = false;
     this.reopenWaiters = [];
@@ -1318,7 +1319,7 @@ export class SeeduplexRealtimeVoiceBridge {
     // V was silent 130 s and the finished result stayed held).
     if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen || this.phonePlaying),
       nearV: Date.now() - Math.max(this.phoneQuietAt ?? 0, this.lastOutputAudioAt ?? 0) < (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS)};
-    if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) this.turnOpen = null;
+    if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) { this.closedTurn = this.turnOpen; this.turnOpen = null; }
     if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.
     if (this.typedFlush && !replay) {
@@ -1350,6 +1351,8 @@ export class SeeduplexRealtimeVoiceBridge {
         // V's own voice heard again: its reply is not one the caller waits for (12-08 candidates: left open 13–16 s).
         this.replyWait = null;
         this.retiredResponses.add(responseId);if(this.retiredResponses.size>256)this.retiredResponses.delete(this.retiredResponses.values().next().value);
+        // SeedRealtime's audio carries no response id: without this its answer played on as the line before it (12-09).
+        if(this.request.forcedTurnEnd)this.nativeTtsResponseId=responseId;
         this.request.onEvent?.({direction:'server',type:'native.playback-echo-reply',responseId});return;
       }
     }
@@ -1510,9 +1513,11 @@ export class SeeduplexRealtimeVoiceBridge {
       if(this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:Boolean(spoken?.trim()),...(this.typedTranscript?{typed:true}:{})});
       // V's own voice, heard again from a loud phone speaker while its reply still plays: the
       // reply goes on, and the model's answer to the echo is never played.
-      // A turn we ended ourselves that opened over V: V's whole line heard again is echo too, after V has stopped.
-      const forcedOverV = this.forcedOverV; this.forcedOverV = false;
-      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(this.request.isPlaybackEcho?.(spoken)||forcedOverV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
+      // A turn that opened over V or just after it, for a model that does not tell V's voice from the caller's
+      // (forcedTurnEnd; ended by us or by itself): V's whole line heard again is echo too, after V has stopped.
+      const overV = this.forcedOverV || this.request.forcedTurnEnd && Boolean(this.closedTurn?.overReply || this.closedTurn?.nearV);
+      this.forcedOverV = false; this.closedTurn = null;
+      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(this.request.isPlaybackEcho?.(spoken)||overV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
         this.playbackEchoAt=Date.now();
         this.request.onEvent?.({direction:'server',type:'native.playback-echo',preservedResponseId:this.audioResponseId});
       }
@@ -1528,7 +1533,7 @@ export class SeeduplexRealtimeVoiceBridge {
       if (spoken && this.bargeInPending && this.playbackEchoAt === null) this.#cancelUpstreamResponse();
       this.bargeInPending = false;
     }
-    if(type === "conversation.item.input_audio_transcription.failed"){this.injectedCancelPending = false;this.forcedOverV = false;if(this.typedTurns>0)this.typedTurns -= 1;}
+    if(type === "conversation.item.input_audio_transcription.failed"){this.injectedCancelPending = false;this.forcedOverV = false;this.closedTurn = null;if(this.typedTurns>0)this.typedTurns -= 1;}
     if(type === "conversation.item.input_audio_transcription.failed" && this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:false});
     const continuingBatch = this.toolBatches.find((batch) => batch.continuing);
     const internalContinuationResponse =

@@ -1742,3 +1742,46 @@ test("a turn we end that opened over V and brings back V's own line is V's echo:
   // Opened with V quiet: whatever it holds is the caller's, even words like V's.
   assert.equal((await run({ overV: false, heard: "蜜蜂采回来的不是蜜是花蜜主要成分是水和糖" })).echo, false);
 });
+
+test("SeedRealtime: its answer to V's echo is not played even though its audio carries no response id; a turn it closes itself over V is checked too", async () => {
+  const { playbackEchoAfterLike } = await import("./realtime-direct-tools/playback-echo.mjs");
+  const run = async (forcedTurnEnd) => {
+    const socket = new FakeSocket(), audio = [], events = [], texts = [];
+    const line = "海边的灯塔晚上会一闪一闪地亮，船看见它就知道离岸不远了。";
+    const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd,
+      isPlaybackEcho: (text, { after = false } = {}) => after && playbackEchoAfterLike(text, line),
+      onAudio: (b, m) => audio.push(m.responseId ?? "none"), onTranscript: (...t) => texts.push(t), onClearAudio() {}, onEvent: (e) => events.push(e),
+      onError: (e) => assert.fail(e.message), onClose() {} }, { createWebSocket: async () => socket, stuckTurnMs: 60_000, speechStallMs: 60_000, replyStallMs: 60_000 });
+    const connect = bridge.connect(); await new Promise((r) => setImmediate(r)); socket.open(); socket.message({ type: "session.created" }); await connect;
+    const e = (x) => socket.message(x);
+    // V's line, then the phone plays it; a turn opens while it plays and the model closes it itself with V's words.
+    e({ type: "response.output_text.delta", response_id: "story", delta: line });
+    e({ type: "response.output_audio.started", response_id: "story" }); e({ type: "response.output_audio.delta", response_id: "story", delta: floatAudio([0.25]) });
+    e({ type: "response.done", response: { id: "story", status: "completed" } });
+    bridge.playbackState(true);
+    e({ type: "conversation.item.input_audio_transcription.started" });
+    bridge.playbackState(false);
+    e({ type: "conversation.item.input_audio_transcription.completed", transcript: "海边的灯塔晚上会一闪一闪地亮船看见它就知道离岸不远了" });
+    // The model answers it; its audio comes without a response id, as SeedRealtime's does.
+    e({ type: "response.created", response_id: "echo-answer" });
+    e({ type: "response.output_audio.started", response_id: "echo-answer" });
+    e({ type: "response.output_audio.delta", delta: floatAudio([0.5]) });
+    bridge.close();
+    return { audio, echo: texts.find(([role]) => role === "user")?.[4]?.playbackEcho === true, retired: events.some((x) => x.type === "native.playback-echo-reply") };
+  };
+  const sr = await run(true);
+  assert.equal(sr.echo, true);
+  assert.equal(sr.retired, true);
+  assert.deepEqual(sr.audio, ["story"], "the answer to the echo is not played");
+  // SeedDuplex (no forced end): as before, a turn it closes itself after V stopped is the caller's.
+  assert.equal((await run(false)).echo, false);
+});
+
+test("V's recent lines are kept for an echo heard after V stopped", async () => {
+  const { createPlaybackText } = await import("./realtime-direct-tools/playback-echo.mjs");
+  const text = createPlaybackText();
+  text.observe("好，我讲讲。", { final: true, responseId: "a" });
+  text.observe("蜜蜂采回来的不是蜜，", { responseId: "b" }); text.observe("是花蜜。", { responseId: "b" });
+  assert.equal(text.text, "蜜蜂采回来的不是蜜，是花蜜。");
+  assert.equal(text.recent, "好，我讲讲。蜜蜂采回来的不是蜜，是花蜜。");
+});
