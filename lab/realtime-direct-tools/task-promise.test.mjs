@@ -183,3 +183,14 @@ test('asking how the backend is doing is a lookup: finding nothing running and p
   c.recovery.assistant('好，停了。');await c.at(5000);await c.at(6000);
   assert.equal(c.asked.length,0);
 });
+
+// Candidate ask-first calls aca33230 and 7701768f (12/09).
+test('the judge with no lookup: a question only the caller can answer waits; V saying work runs when none does is handed on', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:0.1}}};}});
+  await judge({request:'从我家去古镇要多少时间',said:'你家在哪，告诉我我马上帮你查。'});
+  const rubric=seen.questions.handOn.instructions;
+  assert.match(rubric,/哪怕顺口说了“告诉我我马上帮你查”，也是在等来电者回答，是否/u);
+  assert.match(rubric,/不管来电者这句话识别成了什么（语音识别会错），都是是/u);
+  assert.match(seen.state.facts,/没有调用任何工具/u);
+});
