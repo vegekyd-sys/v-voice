@@ -1,0 +1,43 @@
+{
+  "version": "voice-clear-voice.20261209.1",
+  "verifiedAt": "2026-12-09T17:56:00+08:00",
+  "sourceCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
+  "mergePRs": [
+    382,
+    383,
+    381
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "54b61e2941508840e58cc3b077849e7af33dce54",
+  "filesSha256": "a65b9fe4cb8bec22cf183fdb8de779bd65993bb39247adf41a0cd2c309f7d998",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-09T17:53:59+08:00",
+  "configuration": [
+    "无配置变更。"
+  ],
+  "changes": [
+    "GPT Live 1.1 声音不再沙沙（#382）：opus24-v1 每段用同一回复上一段的结尾预热编码器并按实测延迟对齐；GPT Live 的 Opus 直接解到 24 kHz 单声道。重放真实 GPT Live 通话 PESQ-WB 1.91 → 3.77，线格式与网页、电视、App 解码器不变。",
+    "App build 62 的版本号和 App 内更新列表（#383）随 main 一起；首页更新日志 voice-clear-voice.20261209.1 与 CHANGELOG.md 同批更新。"
+  ],
+  "acceptance": [
+    "候选 gpt-hiss-20261209 = 33e562b0，Tianyi 12-09 真手机验收通过并批准上线。",
+    "#382 CI、main CI（0a9e12e4）通过；npm test 1968/1968；check:ios-shell、test:speaker-native、release_fleet_test、h5-design 检查通过。",
+    "两节点 0a9e12e4、filesSha256 一致且 ready；Gateway 未重启（PID 3517016）；生产运行目录的 changelog.mjs、app-bundle.mjs 含 voice-clear-voice.20261209.1；发布后 3 分钟服务日志无错误。"
+  ],
+  "knownIssues": [
+    "SeedRealtime 通话断线问题另行调查中。"
+  ],
+  "notVerified": [
+    "发布后生产的合成通话未打：生产入口要求本人飞书登录。"
+  ]
+}
