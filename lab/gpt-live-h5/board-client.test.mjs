@@ -271,19 +271,30 @@ test('a photograph said to be wrong changes nothing on the page yet: the page is
   assert.deepEqual(h.events.map(event => event.type), ['requested', 'swap', 'done', 'finished']);
 });
 
-test('a script gone on on a second page: the first page stays up until the voice comes to the second (call 22fea285)', async () => {
-  const {followedPage} = await import('./board-client.mjs');
-  const text = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。还有两件待办。正式服和测试服不一样。';
+test('a script gone on on pages beside its own: the screen turns as the voice comes to each, never ahead of it and never back (call 22fea285, review of PR #378)', async () => {
+  const {createPageFollower} = await import('./board-client.mjs');
+  const text = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。还有两件待办。正式服和测试服不一样。数据都在。备份每天一次。';
   const list = (id, h, q) => ({id, t: 'list', items: [{id: 'a', h, q}]});
-  const first = {rev: 3, serial: 1, title: '项目核对', blocks: [list('s1', '服务在跑', '服务在跑'), list('s2', '十二月八号', '版本是十二月八号的')], focus: '', pending: null, lesson: true, late: true};
-  const second = {rev: 4, serial: 2, title: '项目核对', blocks: [list('s3', '两件待办', '还有两件待办'), list('s4', '正式服和测试服', '正式服和测试服不一样')], focus: '', pending: null, lesson: true, late: true, from: 'z1', more: true};
-  const canvas = {zones: [first, second], active: 'z2'};
+  const page = (serial, blocks, more) => ({rev: serial, serial, title: '项目核对', blocks, focus: '', pending: null, lesson: true, late: true, ...(more ? {from: `z${serial - 1}`, more: true} : {})});
+  const first = page(1, [list('s1', '服务在跑', '服务在跑'), list('s2', '十二月八号', '版本是十二月八号的')]);
+  const second = page(2, [list('s3', '两件待办', '还有两件待办'), list('s4', '正式服和测试服', '正式服和测试服不一样')], true);
+  const third = page(3, [list('s5', '数据都在', '数据都在'), list('s6', '每天备份', '备份每天一次')], true);
+  const canvas = {zones: [first, second, third], active: 'z3'};
   const at = words => Array.from(text.slice(0, text.indexOf(words) + words.length)).length;
-  assert.equal(followedPage({scene: second, canvas, text, index: 2}), second, 'before V has come to either page: the page V is on');
-  assert.equal(followedPage({scene: second, canvas, text, index: at('服务在跑')}), first);
-  assert.equal(followedPage({scene: second, canvas, text, index: at('首字两秒四')}), first);
-  assert.equal(followedPage({scene: second, canvas, text, index: at('还有两件待办')}), second);
+  const pages = createPageFollower(), on = (index, more = {}) => pages.page({scene: third, canvas, text, index, ...more});
+  // (Drawn before V has said a word of it: the script's first page, not the last one drawn.)
+  assert.equal(pages.page({scene: third, canvas, text: '好，我去核对一下。', index: 9, complete: true, over: true}), first, 'before the script is read');
+  assert.equal(on(2), first, 'before V has come to any page');
+  assert.equal(on(at('服务在跑')), first);
+  assert.equal(on(at('首字两秒四')), first, 'three pages: not two ahead of the voice');
+  assert.equal(on(at('还有两件待办')), second);
+  assert.equal(on(2), second, 'a voice that seems to go back does not turn the screen back');
+  assert.equal(on(at('数据都在')), third);
+  // The reply said in full: on its last page, whatever the voice clock says.
+  const again = createPageFollower();
+  assert.equal(again.page({scene: third, canvas, text, index: at('服务在跑')}), first);
+  assert.equal(again.page({scene: third, canvas, text, index: Array.from(text).length, complete: true, over: true}), third);
   // A page opened by the illustrator to go into a thing on an earlier one turns at once, as before.
   const {more, ...opened} = second;
-  assert.equal(followedPage({scene: opened, canvas, text, index: at('服务在跑')}), opened);
+  assert.equal(createPageFollower().page({scene: opened, canvas, text, index: at('服务在跑')}), opened);
 });

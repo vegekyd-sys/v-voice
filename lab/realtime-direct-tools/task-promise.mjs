@@ -112,8 +112,8 @@ const KNOWN_FACT='这通电话里后台已经交回过一份结果（known），
 
 // A turn V answered itself after quick lookups: did V leave undone a follow-up it said it would make?
 const FOLLOW_ON_QUESTION=Object.freeze({
-  predicate:'V 这一轮凭快速查询回答后，是不是说了要接着去查、去核对、去办，或答应交后台，却没有真的交出去？是，答是。',
-  instructions:'V 是通话里的语音助手，手上只有几样快速查询：记忆、联网搜索、日历。后台是同一个 V 在电脑前做事，能翻群消息、表格、文档、代码和任务记录，能发消息、写和改东西，要一两分钟以上。这是实时电话，快是第一位的：V 先凭快速查询答，答得够不够、要不要再交后台深挖，由来电者自己决定，不由你替他决定。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 查完后说的话，looked 是 V 这一轮用过的快速查询，dialogue 是最近几轮，最后是这句话和 V 的回答。V 查之前常说“我去查一下”“我查查”“我先看看”，同一段话里紧接着就讲出了查到的内容，那是这一轮已经查过了，不是答应了没做。答是只有两种：V 在给出回答之后，说了自己还要接着去查实、去核对、去拉一下、多花点时间仔细查、交给后台、再细查，或答应了来电者要深挖，却没有真的交出去；来电者要发、写、改、安排一件事，V 只说了没做。答否：V 已经答了，哪怕答得笼统、没核实、说了记录里没有或拿不准；V 问来电者要不要多花点时间仔细查、查彻底、再深挖（那是在等来电者回答）；V 在问一个只有来电者自己能回答的问题；来电者只是闲聊、问候、道谢。拿不准时答否。',
+  predicate:'V 这一轮凭快速查询回答后，是不是说了要接着去查、去核对、去办，或答应交后台，或来电者这一句已经要 V 多花时间仔细查、深挖、交后台，却没有真的交出去？是，答是。',
+  instructions:'V 是通话里的语音助手，手上只有几样快速查询：记忆、联网搜索、日历。后台是同一个 V 在电脑前做事，能翻群消息、表格、文档、代码和任务记录，能发消息、写和改东西，要一两分钟以上。这是实时电话，快是第一位的：V 先凭快速查询答，答得够不够、要不要再交后台深挖，由来电者自己决定，不由你替他决定。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 查完后说的话，looked 是 V 这一轮用过的快速查询，dialogue 是最近几轮，最后是这句话和 V 的回答。V 查之前常说“我去查一下”“我查查”“我先看看”，同一段话里紧接着就讲出了查到的内容，那是这一轮已经查过了，不是答应了没做。答是只有两种：V 在给出回答之后，说了自己还要接着去查实、去核对、去拉一下、多花点时间仔细查、交给后台、再细查，或答应了来电者要深挖，却没有真的交出去；来电者要发、写、改、安排一件事，V 只说了没做；来电者这一句是在要 V 多花点时间仔细查、查彻底、深挖或交后台（包括 V 刚问过要不要，来电者答“要”“好”“查吧”），V 却只又做了快速查询就答了，没有交出去——这时 V 查之前说的“我查一下”也不算交出去。答否：V 已经答了，哪怕答得笼统、没核实、说了记录里没有或拿不准；V 问来电者要不要多花点时间仔细查、查彻底、再深挖（那是在等来电者回答）；V 在问一个只有来电者自己能回答的问题；来电者只是闲聊、问候、道谢。拿不准时答否。',
 });
 
 const followOnFacts=looked=>`这一轮 V 只用了快速查询（${looked.join('、')}），然后自己回答了；没有把任何事交给后台，后台现在也没有在做的事。`;
@@ -126,7 +126,7 @@ export function createTaskPromiseJudge({evaluate,threshold=0.6,followOnThreshold
     let timer;
     try {
       const raw=await Promise.race([
-        evaluate({purpose:followOn?'判断 V 自己快速查完后的回答够不够，要不要接着交后台。只做判断，不生成回复，不执行任何操作。':'判断来电者要 V 做的一件事是不是还没有交出去。只做判断，不生成回复，不执行任何操作。',
+        evaluate({purpose:followOn?'判断 V 快速查完回答后，是不是说了要接着查、核对、去办或交后台，或来电者已经要 V 深挖，却没有交出去。不评判回答够不够。只做判断，不生成回复，不执行任何操作。':'判断来电者要 V 做的一件事是不是还没有交出去。只做判断，不生成回复，不执行任何操作。',
           request:String(request??'').slice(0,400),said:String(said??'').slice(0,followOn?900:300),dialogue:String(dialogue??'').slice(-900),...(followOn?{looked:looked.join('、')}:{}),facts:(followOn?followOnFacts(looked):FACTS)+(known?KNOWN_FACT:''),...(known?{known:String(known).slice(0,1500)}:{})},
           {handOn:{type:'noul',...(followOn?FOLLOW_ON_QUESTION:HAND_ON_QUESTION)}},controller.signal),
         new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);}),
