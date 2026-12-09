@@ -41,7 +41,9 @@ test('a lookup the voice model cannot make is handed to the backend, where there
 
 // Tianyi (12/09): a call is fast first; V answers with what it has and asks before handing a question on to dig deeper.
 test('V answers a question first and asks before digging deeper; asking where to go is advice, not a plan',()=>{
- assert.match(VOICE_HANDOFF_RULE,/快是第一位的/u);assert.match(VOICE_HANDOFF_RULE,/问一句要不要交后台去细查/u);
+ assert.match(VOICE_HANDOFF_RULE,/快是第一位的/u);assert.match(VOICE_HANDOFF_RULE,/问一句要不要多花点时间仔细查一遍/u);
+ // (Tianyi 12/09: callers do not know what "后台" is; V offers to take longer and look into it thoroughly.)
+ assert.match(VOICE_HANDOFF_RULE,/对他不说“后台”/u);
  assert.match(VOICE_HANDOFF_RULE,/来电者说要、好、查吧，再调用 delegate_to_v/u);
  assert.doesNotMatch(VOICE_HANDOFF_RULE,/再在同一轮调用 delegate_to_v 去查实/u);
  assert.match(VOICE_HANDOFF_RULE,/问去哪好、哪个好、怎么选是问你的建议/u);

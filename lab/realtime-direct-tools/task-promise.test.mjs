@@ -111,7 +111,7 @@ test('after quick lookups the judge asks only whether V left a follow-up it prom
   assert.match(seen.questions.handOn.predicate,/却没有真的交出去/u);assert.doesNotMatch(seen.questions.handOn.predicate,/够不够/u);
   assert.equal(seen.state.looked,'memory_search、read');
   const rubric=seen.questions.handOn.instructions;
-  assert.match(rubric,/由来电者自己决定/u);assert.match(rubric,/拿不准时答否/u);assert.match(rubric,/要不要交后台、要不要再深挖/u);
+  assert.match(rubric,/由来电者自己决定/u);assert.match(rubric,/拿不准时答否/u);assert.match(rubric,/要不要多花点时间仔细查、查彻底、再深挖/u);
   assert.doesNotMatch(rubric,/会就答是/u);
   assert.match(seen.state.facts,/只用了快速查询/u);assert.match(seen.state.said,/记录里没有/u);
   await judge({request:'查一下',said:''});assert.doesNotMatch(seen.questions.handOn.predicate,/却没有真的交出去/u);assert.equal(seen.state.looked,undefined);
