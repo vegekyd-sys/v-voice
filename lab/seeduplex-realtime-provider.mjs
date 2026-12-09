@@ -82,13 +82,8 @@ const STUCK_TURN_MS = 12_000;
 // speaker; ended, the model would take it for the caller's and answer it (synthetic App calls of 12-09 at -20 dB echo:
 // V answered itself sentence after sentence). Its words, once recognised, are checked against V's line
 // (playbackEchoAfterLike): V's own line is echo, as a scrap of it is while it plays, and its answer is never played.
-// Nor is a turn ended while speech read out for us (a lesson, a result) is not all made: ended, the model answers that
-// turn instead of going on with the speech, which is then lost unless something of it was already made (synthetic calls
-// of 12-09 at -20 dB echo: 7 lessons of 10 never heard, against 2 of 10 on production code). Left open, the session
-// resumes the speech the service stopped, as on production; SeedDuplex closes such turns itself and answers none of
-// them (production 11-25..12-09: 41 turns closed during a lesson, no answer after any). The reconnect stays for it.
-// Speech another answer overtook before any of it was made holds nothing back (call 3a2eb9bc of 12-09: otherwise no
-// turn was ended for the rest of the call).
+// Speech read out for us (a lesson, a result) that the service stopped as the turn opened is resumed by the session
+// once the echo's answer is dropped, from the start if none of it was made (haltedSpeech()).
 const TURN_END_QUIET_MS = 2_000;
 // V's audio made this recently still counts as V speaking (the phone may not yet have said it is playing). A commit that
 // does not end the turn is not sent again: the stuck-turn watch takes over.
@@ -770,8 +765,7 @@ export class SeeduplexRealtimeVoiceBridge {
       now - (this.lastVoicedAt ?? 0) >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
       now - (this.lastOutputAudioAt ?? 0) >= (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS) &&
       now - (this.phoneQuietAt ?? 0) >= (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS) &&
-      !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && !this.typedFlush && !(this.script && !this.script.cancelled && !this.script.overtaken) &&
-      now - this.lastInputAt < 2_000) {
+      !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && !this.typedFlush && now - this.lastInputAt < 2_000) {
       turn.committed = true;
       // Opened over V's voice or just after it: what it heard may be V's own line coming back (checked when it is recognised).
       this.forcedOverV = Boolean(turn.overReply || turn.nearV);

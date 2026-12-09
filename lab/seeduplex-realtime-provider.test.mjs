@@ -1683,7 +1683,7 @@ test("a turn not opened over a reply is reconnected once the caller has been qui
   assert.equal(held.stages.find((event) => event.stage === "turn-stuck-held").phonePlaying, true);
 });
 
-test("a model that leaves the caller's turn open gets it ended once the line is quiet, once, never over V, a speaking caller or a lesson not all made; SeedDuplex is left to end its own", async () => {
+test("a model that leaves the caller's turn open gets it ended once the line is quiet, once, never over V or a speaking caller; SeedDuplex is left to end its own", async () => {
   const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
   const voiced = Buffer.alloc(640); for (let i = 0; i < 320; i++) voiced.writeInt16LE(i % 20 < 10 ? 4000 : -4000, i * 2);
   const run = async ({ forcedTurnEnd = true, speakMs = 0, playing = false, complete = false, tool = false, script = false, checkAt = speakMs + 500 } = {}) => {
@@ -1730,11 +1730,6 @@ test("a model that leaves the caller's turn open gets it ended once the line is 
   // V still heard on the phone, or a tool still out: not ended.
   assert.equal((await run({ playing: true })).total, 0);
   assert.equal((await run({ tool: true })).total, 0);
-  // A lesson read out for us that the service stopped before making any of it: the turn is left open while the lesson is
-  // not all made (the session resumes it), and ended once it is.
-  const lesson = await run({ script: true, checkAt: 600 });
-  assert.equal(lesson.first, 0);
-  assert.equal(lesson.total, 1);
   // SeedDuplex (no forced end): the service's own end of turn is waited for.
   assert.equal((await run({ forcedTurnEnd: false, speakMs: 200 })).total, 0);
 });
