@@ -21,6 +21,12 @@ struct DeviceLocationResult: Sendable {
         return .init(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude,
                      horizontalAccuracyM: location.horizontalAccuracy, capturedAt: location.timestamp, reducedAccuracy: reduced)
     }
+    /// A fix the phone already has, taken moments ago and good to about a street: answered at once instead of a new
+    /// one (12-09, calls 890b35e9 and c02a2b58: each fix took 7–10 s, and one failed after 10 s).
+    static func recent(_ location: CLLocation?, reduced: Bool, now: Date = Date()) -> Self? {
+        guard let location, now.timeIntervalSince(location.timestamp) <= 20, location.horizontalAccuracy <= 100 else { return nil }
+        return reading(location, reduced: reduced, now: now)
+    }
 }
 
 @MainActor protocol DeviceLocationProviding {
@@ -46,7 +52,7 @@ struct DeviceLocationResult: Sendable {
     private var timeout: Task<Void, Never>?
     private var requestID: UUID?
     private var requestStarted = false
-    override init() { super.init(); manager.delegate = self; manager.desiredAccuracy = kCLLocationAccuracyBest }
+    override init() { super.init(); manager.delegate = self; manager.desiredAccuracy = kCLLocationAccuracyHundredMeters }
     func locate(foreground: Bool, liveActivity: Bool) async -> DeviceLocationResult {
         guard waiting == nil else { return .init(reason: "unavailable") }
         let id = UUID()
@@ -61,6 +67,8 @@ struct DeviceLocationResult: Sendable {
         default: break
         }
         guard foreground || liveActivity else { return .init(reason: "no_live_activity") }
+        if [.authorizedAlways, .authorizedWhenInUse].contains(manager.authorizationStatus),
+           let fix = DeviceLocationResult.recent(manager.location, reduced: manager.accuracyAuthorization == .reducedAccuracy) { return fix }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(returning: .init(reason: "cancelled")); return }

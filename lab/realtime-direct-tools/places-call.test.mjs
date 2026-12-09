@@ -190,3 +190,31 @@ test('show_route with no way said: beyond a walk the drive is asked at the same 
 test('routeFacts: an hour and more is said in hours', () => {
   assert.match(routeFacts({...WAY, asked: undefined, mode: 'driving', metres: 45200, seconds: 4500}), /开车 45 公里，约 1 小时 15 分钟。/u);
 });
+
+// Calls c02a2b58 and 890b35e9 (12-09, invented places here): the model fetched the position itself and then wrote it,
+// not "here"; the lookup placed nothing and the web, asked from the server, answered with another country's shops.
+test('near the caller however it is written; a fix from this call reused; a place the map could not put is not searched on the web', async () => {
+  const searched = [], audited = [], web = [];
+  let asked = 0;
+  const location = {request: async () => { asked++; return {ok: true, location: {latitude: 1.5, longitude: 2.5}}; }, recent: () => null};
+  const places = {search: {search: async args => { searched.push(args); return args.here ? {places: [CARD], center: args.here, from: 'here'} : {places: [], center: null, from: 'none'}; }},
+    recommender: {hold() {}, recommend: async ({found, reference}) => ({say: reference ? '网上说' : '没查到，你在哪个城市？', cards: found.places})}};
+  for (const near of ['1.5, 2.5', '', 'HERE'])
+    await recommendPlaces({call: {callId: `n${near}`, args: {want: '营业厅', query: '营业厅', near}}, owner: 'call', bridge: bridgeFor([]), location, places, audit: event => audited.push(event)});
+  assert.equal(asked, 3); assert(searched.every(args => args.here?.lat === 1.5 && args.near === ''));
+  assert.deepEqual(audited.filter(event => event.type === 'places.lookup').map(event => event.near), ['coordinates', 'empty', 'here']);
+  // A fix the phone gave a moment ago is used again (no second 7–10 s wait).
+  const reused = {request: async () => { asked++; return {ok: false}; }, recent: () => ({ok: true, reused: true, location: {latitude: 1.5, longitude: 2.5}})};
+  await recommendPlaces({call: {callId: 'n4', args: {want: '营业厅', query: '营业厅', near: 'here'}}, owner: 'call', bridge: bridgeFor([]), location: reused, places, audit: event => audited.push(event)});
+  assert.equal(asked, 3); assert.equal(audited.at(-1).located, 'reused');
+  // A named place the map could not put anywhere: the web's answer is not given to the writer.
+  const log = [];
+  await recommendPlaces({call: {callId: 'n5', args: {want: '营业厅', query: '营业厅', near: '示例不存在的地方'}}, owner: 'call', bridge: bridgeFor(log), location, places,
+    research: async words => { web.push(words); return '示例国家的示例营业厅'; }});
+  assert.equal(log.find(entry => entry[0] === 'complete')[3].spokenText, '没查到，你在哪个城市？');
+  // A route from "here" or from coordinates starts from the phone's position.
+  const routed = [];
+  const routePlaces = {recommender: {shelf: null, showRoute() {}}, search: {route: async args => { routed.push(args); return {route: {mode: 'walking', metres: 300, seconds: 240, steps: [], from: {name: ''}, to: {name: 'Near One'}}}; }}};
+  await showRoute({call: {args: {to: 'Near One', from: 'here', mode: 'walking'}}, owner: 'call', location: reused, places: routePlaces, invoke: async () => ({})});
+  assert.equal(routed[0].from, ''); assert.equal(routed[0].here.lat, 1.5);
+});

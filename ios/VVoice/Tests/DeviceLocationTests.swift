@@ -97,6 +97,14 @@ import VVoiceCore
         _ = try await command(["command": "reset"])
         _ = try? await request.value
     }
+    func testRecentFixIsAnsweredAtOnceOnlyWhenFreshAndCloseEnough() {
+        let now = Date()
+        let fix = { (age: TimeInterval, accuracy: Double) in CLLocation(coordinate: .init(latitude: 1.5, longitude: 2.5), altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: now.addingTimeInterval(-age)) }
+        XCTAssertNotNil(DeviceLocationResult.recent(fix(5, 30), reduced: false, now: now))
+        XCTAssertNil(DeviceLocationResult.recent(fix(25, 30), reduced: false, now: now))
+        XCTAssertNil(DeviceLocationResult.recent(fix(5, 500), reduced: false, now: now))
+        XCTAssertNil(DeviceLocationResult.recent(nil, reduced: false, now: now))
+    }
     func testFixValidationPreservesApproximateAndRejectsInvalidOrOldSamples() {
         let now = Date(), coordinate = CLLocationCoordinate2D(latitude:31.2, longitude:121.4)
         func sample(_ accuracy: Double, _ date: Date) -> CLLocation { CLLocation(coordinate:coordinate, altitude:0, horizontalAccuracy:accuracy, verticalAccuracy:-1, timestamp:date) }
