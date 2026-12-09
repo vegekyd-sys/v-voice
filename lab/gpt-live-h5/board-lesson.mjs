@@ -458,7 +458,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
         const part = partialScript(text);
         if (!part || part.say.length < early) return;
         sent = {script: spokenScript(part.say), ms: now() - started};
-        director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true});
+        director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true, ...(result ? {result: true} : {})});
       } : null;
       // A finished task told in full is a longer script: more tokens and more time to write it.
       const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 2500} : {preferMs, totalMs};
@@ -472,7 +472,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
         if (!lesson) { director.expect?.(owner, 0); return null; }
         told.delete(owner); told.set(owner, {title: lesson.title, say});
         while (told.size > 200) told.delete(told.keys().next().value);
-        director.note(owner, {title: lesson.title, ask, script: say, lines: lesson.say.map((line, index) => ({say: line, show: lesson.show[index]}))});
+        director.note(owner, {title: lesson.title, ask, script: say, lines: lesson.say.map((line, index) => ({say: line, show: lesson.show[index]})), ...(result ? {result: true} : {})});
         return {say, sentences: lesson.say};
       }
       record({type: 'board.lesson', voiceSessionId: owner, topic, audience, ask, ok: Boolean(lesson), writer: lesson?.writer ?? null, durationMs: now() - started, say: lesson?.say ?? null, drawn: lesson?.ops ?? null});

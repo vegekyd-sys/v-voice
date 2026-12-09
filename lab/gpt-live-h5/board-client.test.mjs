@@ -270,3 +270,20 @@ test('a photograph said to be wrong changes nothing on the page yet: the page is
   assert.deepEqual(h.scenes, []);
   assert.deepEqual(h.events.map(event => event.type), ['requested', 'swap', 'done', 'finished']);
 });
+
+test('a script gone on on a second page: the first page stays up until the voice comes to the second (call 22fea285)', async () => {
+  const {followedPage} = await import('./board-client.mjs');
+  const text = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。还有两件待办。正式服和测试服不一样。';
+  const list = (id, h, q) => ({id, t: 'list', items: [{id: 'a', h, q}]});
+  const first = {rev: 3, serial: 1, title: '项目核对', blocks: [list('s1', '服务在跑', '服务在跑'), list('s2', '十二月八号', '版本是十二月八号的')], focus: '', pending: null, lesson: true, late: true};
+  const second = {rev: 4, serial: 2, title: '项目核对', blocks: [list('s3', '两件待办', '还有两件待办'), list('s4', '正式服和测试服', '正式服和测试服不一样')], focus: '', pending: null, lesson: true, late: true, from: 'z1', more: true};
+  const canvas = {zones: [first, second], active: 'z2'};
+  const at = words => Array.from(text.slice(0, text.indexOf(words) + words.length)).length;
+  assert.equal(followedPage({scene: second, canvas, text, index: 2}), second, 'before V has come to either page: the page V is on');
+  assert.equal(followedPage({scene: second, canvas, text, index: at('服务在跑')}), first);
+  assert.equal(followedPage({scene: second, canvas, text, index: at('首字两秒四')}), first);
+  assert.equal(followedPage({scene: second, canvas, text, index: at('还有两件待办')}), second);
+  // A page opened by the illustrator to go into a thing on an earlier one turns at once, as before.
+  const {more, ...opened} = second;
+  assert.equal(followedPage({scene: opened, canvas, text, index: at('服务在跑')}), opened);
+});
