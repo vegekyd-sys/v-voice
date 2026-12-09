@@ -601,3 +601,40 @@ test('a map and place cards go up only as the call\'s own places, made from its 
   assert.deepEqual(director.scene('call-1').blocks.map(block => [block.id, block.spots.map(spot => spot.h)]), [['m1', ['示例面馆']]], 'coordinates a model wrote are never drawn');
   assert.equal(JSON.parse(boardRequest({trigger: 'user', scene: {blocks: []}, turns, evidence: [], places: [{id: 'L1', name: '示例面馆'}]})).places[0].id, 'L1');
 });
+
+test('a finished task\'s result is told on a page of its own beside the page drawn while it was asked for, and a script never loses lines to a full page (call 22fea285)', async () => {
+  const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
+  const put = (id, t, h, q) => ({op: 'put', block: {id, t, items: [{id: 'a', h, q}]}});
+  const asked = '项目进展我先说之前记下的。我现在去仔细核对。';
+  const result = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。数据都在。还有两件待办。正式服和测试服不一样。';
+  const {complete} = scripted(
+    lines({op: 'scene', title: '项目现状'}, put('s1', 'list', '之前记下的', '项目进展我先说之前记下的'), put('s2', 'list', '去核对', '我现在去仔细核对')),
+    lines(put('s3', 'list', '服务在跑', '服务在跑'), put('s4', 'list', '十二月八号', '版本是十二月八号的'), put('s5', 'list', '两秒四', '首字两秒四'), put('s6', 'list', '数据都在', '数据都在')),
+    lines(put('s3', 'list', '服务在跑', '服务在跑'), put('s7', 'list', '两件待办', '还有两件待办'), put('s8', 'list', '正式服和测试服', '正式服和测试服不一样')));
+  const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete});
+  await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: asked}]});
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['s1', 's2']);
+  const before = director.scene('c').serial, notes = {title: '项目核对结果', ask: '你核对一下', script: result, lines: [{say: result, show: ''}], result: true};
+  director.note('c', {...notes, partial: true});
+  const seen = [];
+  await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, onOp: op => seen.push(op), turns: [{role: 'assistant', text: result}]});
+  const page = director.scene('c');
+  assert.notEqual(page.serial, before);
+  assert.equal(page.title, '项目核对结果');
+  assert.deepEqual(page.blocks.map(block => block.id), ['s3', 's4', 's5', 's6']);
+  assert.deepEqual(seen.at(-1).canvas.zones.find(zone => zone.serial === before).blocks.map(block => block.id), ['s1', 's2']);
+  // The script in full: the result is not moved again; what has no room goes on beside it, nothing is dropped or drawn twice.
+  director.note('c', notes);
+  await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, onOp: op => seen.push(op), turns: [{role: 'assistant', text: result}]});
+  const zones = seen.at(-1).canvas.zones;
+  assert.deepEqual(zones.map(zone => zone.blocks.map(block => block.id)), [['s1', 's2'], ['s3', 's4', 's5', 's6'], ['s7', 's8']]);
+});
+
+test('V\'s own words on a full page are still held to one screen, and the run says how many blocks had no room', async () => {
+  const put = id => ({op: 'put', block: {id, t: 'list', items: [{id: 'a', h: id}]}});
+  const {complete} = scripted(lines({op: 'scene', title: '一页'}, put('a'), put('b'), put('c'), put('d'), put('e')));
+  const director = createBoardDirector({complete: complete, stream: {instructions: 'x', refine: op => op}});
+  const report = await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: '这一页要讲的一共有五件事情，一件一件来说。'}]});
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['a', 'b', 'c', 'd']);
+  assert.equal(report.crowded, 1);
+});
