@@ -2,7 +2,7 @@
 // to ask the director for a picture, and applies the operations it streams
 // back. Cosmetic like the avatar reactions: nothing here is awaited by speech,
 // tools or the call itself, and a failed request only leaves the board as it was.
-import {applyOp, emptyScene, normalizeOp, normalizeScene, normalizeCanvas} from './board-scene.mjs';
+import {applyOp, emptyScene, normalizeOp, normalizeScene, normalizeCanvas, spokenProgress, withCuesToCome, zoneId} from './board-scene.mjs';
 import {orderedTranscriptRows} from './transcript-presentation.mjs';
 
 export const BOARD_REQUEST_TIMEOUT_MS = 25000;
@@ -87,6 +87,19 @@ export function createLessonGate({now = () => Date.now(), patienceMs = 15000} = 
       return speaking ? following() : null;
     },
   };
+}
+
+/**
+ * The page on the screen while V speaks. A script that had no room on its page goes on on a page
+ * beside it (`more`, board-director.mjs), drawn before V reads it: until V's voice comes to that
+ * page, the page it went on from stays up (otherwise the screen turned before V had said what was on it).
+ */
+export function followedPage({scene, canvas, text = '', index = 0, complete = false}) {
+  if (!scene?.more || !scene.from || !text) return scene;
+  const before = canvas?.zones?.find(zone => zoneId(zone) === scene.from && zone.serial !== scene.serial);
+  if (!before) return scene;
+  const on = page => spokenProgress(page, page.lesson && !complete ? withCuesToCome(page, text) : text, index).focus !== '';
+  return !on(scene) && on(before) ? before : scene;
 }
 
 /** Read `data:` events from a streamed response body. */

@@ -711,18 +711,19 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           row.zones ??= [];
           const shelve = () => { if (row.scene.blocks.length) { row.zones = [...row.zones.filter(zone => zone.serial !== row.scene.serial), row.scene].sort((a, b) => a.serial - b.serial).slice(-7); } };
           // The script goes on on a new page beside this one (titled as the script is, drawn from this page).
-          const spill = () => {
+          // (`more`: the script's page goes on, and the screen turns when V's voice comes to it: board-client.mjs followedPage.)
+          const spill = more => {
             const from = zoneId(row.scene), serial = row.scene.serial, title = Array.from(String(row.notes?.title || row.scene.title || '')).slice(0, 40).join('');
             row.recent = [...(row.recent ?? []), ...new Set(row.scene.blocks.map(block => block.t).filter(type => !['photo', 'sticky', 'note'].includes(type)))].slice(-6);
             shelve();
             row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(zone => zone.serial)) + 1;
-            row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title, lesson: true, late: true, ...flags, from};
+            row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title, lesson: true, late: true, ...flags, from, ...(more ? {more: true} : {})};
             row.openedAt = now(); row.spilled = {serial, turn: row.lessonTurn};
             drawn.push({op: 'scene', title, from});
           };
           if (op.op === 'put') {
             // (Armed when a result's notes came: its first block opens its page, unless the illustrator has gone to another.)
-            if (row.freshFrom != null) { const armed = row.freshFrom; row.freshFrom = null; if (armed === row.scene.serial && row.scene.blocks.length) spill(); }
+            if (row.freshFrom != null) { const armed = row.freshFrom; row.freshFrom = null; if (armed === row.scene.serial && row.scene.blocks.length) spill(false); }
             // A block of the page the script went on from is that page's: drawn again, it is not drawn a second time here.
             const left = row.spilled && row.spilled.turn === row.lessonTurn && row.spilled.serial !== row.scene.serial ? row.zones.find(zone => zone.serial === row.spilled.serial) : null;
             if (left?.blocks.some(block => block.id === op.block.id) && !row.scene.blocks.some(block => block.id === op.block.id)) return;
@@ -832,7 +833,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             }
             // One screen: a page holds four blocks. More would only shrink it or make it scroll.
             // A script's lines are not lost for want of room: they go on on a page beside it.
-            if (op.op === 'put' && row.scene.blocks.length >= 4 && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted) { crowded++; return; } spill(); }
+            if (op.op === 'put' && row.scene.blocks.length >= 4 && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted) { crowded++; return; } spill(true); }
             // A page that was never opened by name (the first thing drawn in a call) is opened by its first block.
             if (op.op === 'put' && row.scene.serial === 0) { row.pages = (row.pages ?? 0) + 1; row.scene = {...row.scene, serial: row.pages}; row.openedAt = now(); }
             let next = applyOp({...row.scene, pending: null}, op);

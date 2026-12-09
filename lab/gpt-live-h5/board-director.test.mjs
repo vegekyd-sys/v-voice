@@ -628,6 +628,8 @@ test('a finished task\'s result is told on a page of its own beside the page dra
   await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, onOp: op => seen.push(op), turns: [{role: 'assistant', text: result}]});
   const zones = seen.at(-1).canvas.zones;
   assert.deepEqual(zones.map(zone => zone.blocks.map(block => block.id)), [['s1', 's2'], ['s3', 's4', 's5', 's6'], ['s7', 's8']]);
+  // (Only the page the script went on to turns with the voice; the result's own page is up at once.)
+  assert.deepEqual(zones.map(zone => [zone.from ?? null, zone.more ?? false]), [[null, false], [`z${before}`, false], [`z${page.serial}`, true]]);
 });
 
 test('V\'s own words on a full page are still held to one screen, and the run says how many blocks had no room', async () => {
