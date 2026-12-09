@@ -26,7 +26,7 @@ const APPEND_MAX_BYTES=480,RESULT_MAX_CHARS=2400,SCRIPT_MAX_CHARS=3200;
 const EARLY_PAUSE_MS=200,EARLY_MAX_MS=4000,EARLY_FRESH_MS=1000;
 const AUDIBLE=200,TAIL_MS=700,POLL_MS=5000,MAX_POLLS=48,MEDIA_TIMEOUT_MS=8000;
 // The model is not certain to speak when asked to open the call: ask again until it does.
-const UNPROMPTED_NEVER=new Set(['openclaw_agent_control','cancel_task','process','delegate_to_v','exec']);
+const UNPROMPTED_NEVER=new Set(['openclaw_agent_control','cancel_task','process','delegate_to_v']);
 const GREETING_RETRY_MS=1900,GREETING_TRIES=3,HISTORY_TURNS=12,GUESS_MS=8000,TURN_WAIT_MS=1500,UNPROMPTED_MS=2500,SERVED_MS=30000;
 const same=(a,b)=>a.replace(/[\s\p{P}]/gu,'')===b.replace(/[\s\p{P}]/gu,'');
 // A script V is given to read: its own characters, and for each letter of it (punctuation and
@@ -524,8 +524,10 @@ export class GptLiveBridge {
     // Typed words are never delegated by the model: whatever tool the router chose for them is started.
     // So is a new request said while a task runs, for one of the call's own direct tools: the model answers it with the
     // running task's progress and never delegates (call d9ea18f2, 12/09: nearby cafés and a route asked for during a fare
-    // search were both lost; the router had chosen the tool each time). A control of the running task, a second backend
-    // task, a command, a goodbye or what the model says itself stay the model's to delegate.
+    // search were both lost; the router had chosen the tool each time; on the candidate a picture asked for during a task
+    // was lost the same way). A creation (exec) is started too: its command is the router's either way, the model's
+    // delegation only says whether. A control of the running task, a second backend task, a goodbye or what the model
+    // says itself stay the model's to delegate.
     void guess.choice.then(choice=>{
       const duringTask=working&&!UNPROMPTED_NEVER.has(choice?.name);
       if(!choice||choice.via==='fallback'||!(choice.name==='explain_on_board'||(typed||duringTask)&&![GPT_LIVE_SELF_TOOL.name,'end_call'].includes(choice.name)))return;

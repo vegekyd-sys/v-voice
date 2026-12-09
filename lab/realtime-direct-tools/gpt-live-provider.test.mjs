@@ -719,7 +719,7 @@ test('a typed request is acted on with the tool its words call for: the model do
   assert.equal(f.calls.length,2);assert.equal(f.calls[1].callId,idOf(7));
 });
 test('a new request said while a task runs is acted on when the model only talks about the task (call d9ea18f2)',async()=>{
-  const f=await fixture({tools:END,route:async({text})=>/调研/u.test(text)?{name:'delegate_to_v',args:{question:text}}:/生日/u.test(text)?{name:'memory_search',args:{query:'女儿 生日'}}:/怎么样/u.test(text)?{name:'openclaw_agent_control',args:{mode:'status'}}:{name:'answer_directly',args:{}}});
+  const f=await fixture({tools:END,route:async({text})=>/调研/u.test(text)?{name:'delegate_to_v',args:{question:text}}:/生日/u.test(text)?{name:'memory_search',args:{query:'女儿 生日'}}:/热可可/u.test(text)?{name:'exec',args:{command:'makaron create 热可可'}}:/怎么样/u.test(text)?{name:'openclaw_agent_control',args:{mode:'status'}}:{name:'answer_directly',args:{}}});
   await ready(f);
   // With nothing running, a spoken request waits for the model's own delegation.
   userSays(f,'u0','你记得我女儿生日吗');await pause(2600);assert.equal(f.calls.length,0);
@@ -732,6 +732,9 @@ test('a new request said while a task runs is acted on when the model only talks
   say(f,idOf(2),'另外你还记得我女儿生日是哪天吗');await pause(5);assert.equal(f.calls.length,2);
   // A question about the running task stays the model's to delegate.
   userSays(f,'u2','那个做得怎么样了');await pause(2600);assert.equal(f.calls.length,2);
+  // A picture asked for during the task is made (on the candidate it was lost like the cafes).
+  userSays(f,'u3','用你的形象做一张捧着热可可的图片');await pause(2600);
+  assert.deepEqual([f.calls[2]?.name,f.calls[2]?.args?.command],['exec','makaron create 热可可']);
 });
 test('a result told in its own words is given whole, to tell part by part (call d9ea18f2)',async()=>{
   const f=await fixture();await ready(f);say(f,idOf(2),'帮我调研三款扫地机器人写成报告');await pause(5);
