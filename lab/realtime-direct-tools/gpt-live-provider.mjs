@@ -27,7 +27,7 @@ const EARLY_PAUSE_MS=200,EARLY_MAX_MS=4000,EARLY_FRESH_MS=1000;
 const AUDIBLE=200,TAIL_MS=700,POLL_MS=5000,MAX_POLLS=48,MEDIA_TIMEOUT_MS=8000;
 // The model is not certain to speak when asked to open the call: ask again until it does.
 const UNPROMPTED_NEVER=new Set(['openclaw_agent_control','cancel_task','process','delegate_to_v']);
-const GREETING_RETRY_MS=1900,GREETING_TRIES=3,HISTORY_TURNS=12,GUESS_MS=8000,TURN_WAIT_MS=1500,UNPROMPTED_MS=2500,SERVED_MS=30000;
+const GREETING_RETRY_MS=1900,GREETING_TRIES=3,HISTORY_TURNS=12,GUESS_MS=8000,TURN_WAIT_MS=1500,UNPROMPTED_MS=2500,TELLING_MS=180000,SERVED_MS=30000;
 const same=(a,b)=>a.replace(/[\s\p{P}]/gu,'')===b.replace(/[\s\p{P}]/gu,'');
 // A script V is given to read: its own characters, and for each letter of it (punctuation and
 // spaces aside) where that letter stands, so what the model has said can be found in it.
@@ -322,7 +322,7 @@ export class GptLiveBridge {
     }
     const spoken=options.spokenText??(typeof result?.result==='string'?result.result:typeof result?.error==='string'?`后台没有完成：${result.error}`:null);
     if(!spoken)return;
-    this.resultAt=this.now();
+    this.resultAt=this.now();this.taskToldAt=this.now();
     const full=typeof result?.result==='string'&&result.result!==spoken?result.result:null;
     if(full)this.append(`完整结果，供回答追问时参考，不要念出来：\n${whole(full)}`,{...target,channel:'commentary'});
     if(typeof options.speak==='function'){
@@ -517,6 +517,9 @@ export class GptLiveBridge {
     // Already routed for the delegation that came first.
     if(Array.from(text).length<4||this.closed||this.routedText&&same(this.routedText,text))return;
     const working=this.working,guess={text,working,at:this.now()};
+    // V still telling a task's result when the caller asks for something else counts as during the task (candidate
+    // call 40a3b09d: a route asked for over a two-minute result was never drawn).
+    const telling=Boolean(this.turnOpen&&this.taskToldAt&&this.now()-this.taskToldAt<TELLING_MS);
     guess.choice=this.route({text,userText:text,tools:this.offered(working),notes:this.notes,screen:this.screen?.()??'',history:this.history.slice(),running:working,signal:this.abort.signal,speculative:true});
     guess.choice.catch(()=>{});this.guess=guess;
     // The model sometimes answers "好，我讲讲" and never delegates. When the caller's own words ask for an
@@ -529,7 +532,7 @@ export class GptLiveBridge {
     // delegation only says whether. A control of the running task, a second backend task, a goodbye or what the model
     // says itself stay the model's to delegate.
     void guess.choice.then(choice=>{
-      const duringTask=working&&!UNPROMPTED_NEVER.has(choice?.name);
+      const duringTask=(working||telling)&&!UNPROMPTED_NEVER.has(choice?.name);
       if(!choice||choice.via==='fallback'||!(choice.name==='explain_on_board'||(typed||duringTask)&&![GPT_LIVE_SELF_TOOL.name,'end_call'].includes(choice.name)))return;
       const timer=setTimeout(()=>{
         if(this.closed||this.guess!==guess)return;

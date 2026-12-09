@@ -735,6 +735,14 @@ test('a new request said while a task runs is acted on when the model only talks
   // A picture asked for during the task is made (on the candidate it was lost like the cafes).
   userSays(f,'u3','用你的形象做一张捧着热可可的图片');await pause(2600);
   assert.deepEqual([f.calls[2]?.name,f.calls[2]?.args?.command],['exec','makaron create 热可可']);
+  // The task is done and V is telling its result: a request said over it is acted on too (candidate call 40a3b09d).
+  f.bridge.completeBackgroundTool(idOf(1),{result:'扫地机器人报告'.repeat(40)},{spokenText:'扫地机器人报告'.repeat(40),displayedFullResult:true,whole:true});
+  f.bridge.receive({type:'turn.created',turn:{id:'a2',role:'assistant'}});
+  userSays(f,'u4','顺便帮我回忆一下女儿生日');await pause(2600);
+  assert.equal(f.calls[3]?.name,'memory_search');
+  // Once V has finished, the model is left to decide again.
+  f.bridge.receive({type:'turn.done',turn:{id:'a2',role:'assistant',transcript:'讲完了'}});
+  userSays(f,'u5','再帮我想想女儿生日那天的安排');await pause(2600);assert.equal(f.calls.length,4);
 });
 test('a result told in its own words is given whole, to tell part by part (call d9ea18f2)',async()=>{
   const f=await fixture();await ready(f);say(f,idOf(2),'帮我调研三款扫地机器人写成报告');await pause(5);
