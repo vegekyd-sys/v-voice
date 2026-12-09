@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-link-fixes-20261209",
-  "version": "voice-link-fixes.20261209.2",
-  "entryCommit": "54b61e2941508840e58cc3b077849e7af33dce54",
-  "deviceEntryCommit": "54b61e2941508840e58cc3b077849e7af33dce54",
-  "filesSha256": "f36367e061f4aa92b097d6429b19848ceddb4e4e03467f3b2c5b0b03fbbe873a",
-  "registration": "voice-link-fixes-20261209/release.json",
-  "previousEntryCommit": "777bd5127fbbaff14212f42b8fe92df4520efaff",
+  "release": "voice-clear-voice-20261209",
+  "version": "voice-clear-voice.20261209.1",
+  "entryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
+  "deviceEntryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
+  "filesSha256": "a65b9fe4cb8bec22cf183fdb8de779bd65993bb39247adf41a0cd2c309f7d998",
+  "registration": "voice-clear-voice-20261209/release.json",
+  "previousEntryCommit": "54b61e2941508840e58cc3b077849e7af33dce54",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-09T16:12:00+08:00",
-  "runtimeDifference": "附近找店用来电者位置并复用 2 分钟；V 先答再问要不要深挖，结果单开一页只往前翻；GPT Live 1.1 完整讲结果、任务中请求不丢；SR 交接卡住会重连。App 一秒定位需新 App。"
+  "validatedAt": "2026-12-09T17:56:00+08:00",
+  "runtimeDifference": "GPT Live 1.1 声音不再沙沙：下行 Opus 分段预热衔接，GPT Live 直接解到 24 kHz。"
 }
