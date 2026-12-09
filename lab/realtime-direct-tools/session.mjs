@@ -1395,7 +1395,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const requester=audienceOf(audienceKeys.get(ownerBridge));
         const target=resultBridge(s,ownerBridge,requester),moved=!target;
         // A task's result is a new subject for the page, even right after a picture made in the same caller turn.
-        if(presentation&&!result?.cancelled&&s.display)lesson?.subject?.(s.id);
+        if(target&&presentation&&!result?.cancelled&&s.display)lesson?.subject?.(s.id);
         const receipt=(moved||displayFullResult)?await publishContent(s,call.callId,presentation?.text??JSON.stringify(result)):null;
         if(receipt&&(!current(s)||s.epoch!==epoch))return;
         let spokenText=!s.display?speakerSpokenText(presentation):receipt?.shown?presentation.spokenText:presentation?.spokenText.replace(LONG_RESULT_NOTICE,'完整结果已准备好，屏幕正在同步。');
@@ -1430,7 +1430,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(target!==ownerBridge)target.adoptBackgroundTool(call.callId,call.args.question??"");
           // The whole result stays on screen and in the model's context; what is
           // said aloud has no process opening, and a failure is said plainly.
-          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{}),...(ownWords?{whole:true}:{})}:typeof result?.error==='string'&&!controller.signal.aborted?{spokenText:TASK_FAILED_LINE}:presentation?{spokenText}:{};
+          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{}),...(ownWords?{whole:true,shown:Boolean(receipt?.shown)}:{})}:typeof result?.error==='string'&&!controller.signal.aborted?{spokenText:TASK_FAILED_LINE}:presentation?{spokenText}:{};
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
           if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));

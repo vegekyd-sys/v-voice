@@ -26,7 +26,7 @@ const APPEND_MAX_BYTES=480,RESULT_MAX_CHARS=2400,SCRIPT_MAX_CHARS=3200;
 const EARLY_PAUSE_MS=200,EARLY_MAX_MS=4000,EARLY_FRESH_MS=1000;
 const AUDIBLE=200,TAIL_MS=700,POLL_MS=5000,MAX_POLLS=48,MEDIA_TIMEOUT_MS=8000;
 // The model is not certain to speak when asked to open the call: ask again until it does.
-const UNPROMPTED_NEVER=new Set(['openclaw_agent_control','cancel_task','process','delegate_to_v']);
+const UNPROMPTED_NEVER=new Set(['openclaw_agent_control','cancel_task','process','delegate_to_v','send_task_updates']);
 const GREETING_RETRY_MS=1900,GREETING_TRIES=3,HISTORY_TURNS=12,GUESS_MS=8000,TURN_WAIT_MS=1500,UNPROMPTED_MS=2500,TELLING_MS=180000,SERVED_MS=30000;
 const same=(a,b)=>a.replace(/[\s\p{P}]/gu,'')===b.replace(/[\s\p{P}]/gu,'');
 // A script V is given to read: its own characters, and for each letter of it (punctuation and
@@ -258,7 +258,7 @@ export class GptLiveBridge {
     const words=String(text??'').trim();
     this.userText=words;this.muted=false;this.userDoneAt=this.now();clearTimeout(this.netTimer);this.nudged=false;
     this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});
-    if(words){this.remember('user',words);this.speculate(words,{typed:true});}
+    if(words){this.userTurns=(this.userTurns??0)+1;this.remember('user',words);this.speculate(words,{typed:true});}
     this.append(text);
   }
   // The opening line. The model may let the request pass in silence, so it is asked
@@ -322,7 +322,7 @@ export class GptLiveBridge {
     }
     const spoken=options.spokenText??(typeof result?.result==='string'?result.result:typeof result?.error==='string'?`后台没有完成：${result.error}`:null);
     if(!spoken)return;
-    this.resultAt=this.now();this.taskToldAt=this.now();
+    this.resultAt=this.now();this.taskToldAt=this.now();this.tellingNext=true;
     const full=typeof result?.result==='string'&&result.result!==spoken?result.result:null;
     if(full)this.append(`完整结果，供回答追问时参考，不要念出来：\n${whole(full)}`,{...target,channel:'commentary'});
     if(typeof options.speak==='function'){
@@ -332,7 +332,7 @@ export class GptLiveBridge {
     else if(entry?.name==='explain_on_board'||options.script===true)this.readScript(spoken,target);
     // The whole report, told in its own words the way a scripted model tells it from a lesson (board-lesson.mjs): call
     // d9ea18f2 (12/09) told a fare comparison in two sentences and "the details are on the screen".
-    else if(options.whole===true)this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}下面是完整结果，屏幕上也有。现在用你自己的话把它完整讲给用户：第一句说结论；接着说要分哪几块讲，然后按结果原来的条理一块一块讲，每块开头点明讲的是哪块，带上具体的数字、名字和日期；最后一两句讲结果里的建议或下一步。不要只挑一两句，不要说“详细的放屏幕上了”，来源和限制一句带过。\n${whole(spoken)}`,{...target,channel:'speakable',whole:true});
+    else if(options.whole===true)this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}下面是完整结果${options.shown===false?'':'，屏幕上也有'}。现在用你自己的话把它完整讲给用户：第一句说结论；接着说要分哪几块讲，然后按结果原来的条理一块一块讲，每块开头点明讲的是哪块，带上具体的数字、名字和日期；最后一两句讲结果里的建议或下一步。不要只挑一两句，不要说“详细的放屏幕上了”，来源和限制一句带过。\n${whole(spoken)}`,{...target,channel:'speakable',whole:true});
     else this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}请像聊天一样把下面的内容告诉用户：先用一两句话说最要紧的，停下来，对方想听再接着讲。\n${whole(spoken)}`,{...target,channel:'speakable',whole:true});
     if(entry)entry.state='done';
   }
@@ -363,6 +363,8 @@ export class GptLiveBridge {
     if(event.type==='turn.created'&&event.turn?.role==='assistant'){
       const id=event.turn.id,transcript=String(event.turn.transcript??'');
       this.finishReply();
+      // The first turn V opens after a task's result is given to it is the one that tells it.
+      if(this.tellingNext){this.tellingNext=false;this.tellingTurn=id;}
       this.turnOpen=true;this.turnId=id;this.turnLoud=false;this.muted=false;this.spoke=true;this.replyText=transcript;
       this.sayEarly(id);
       // While a script is waiting to be read, a reply is not shown until it is known whether it is the script.
@@ -387,7 +389,7 @@ export class GptLiveBridge {
         // So is a lone machine identifier (call d39ea957, 12-09: "stream_start" as the caller's line while V spoke):
         // recognised speech never comes out as words joined by underscores.
         if(!transcript.replace(/[\s\p{P}\p{S}]/gu,'')||SERVICE_MARKER.test(transcript)){this.request.onInputSpeech?.(false,{recognized:false});return;}
-        this.userText=transcript;this.remember('user',transcript);this.speculate(transcript);
+        this.userText=transcript;this.userTurns=(this.userTurns??0)+1;this.remember('user',transcript);this.speculate(transcript);
         clearTimeout(this.netTimer);this.nudged=false;
         this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id});
         this.request.onInputSpeech?.(false,{recognized:true});
@@ -519,7 +521,8 @@ export class GptLiveBridge {
     const working=this.working,guess={text,working,at:this.now()};
     // V still telling a task's result when the caller asks for something else counts as during the task (candidate
     // call 40a3b09d: a route asked for over a two-minute result was never drawn).
-    const telling=Boolean(this.turnOpen&&this.taskToldAt&&this.now()-this.taskToldAt<TELLING_MS);
+    // Only the turn that tells the result counts: a later reply of V's (a follow-up about the result) is the model's again.
+    const telling=Boolean(this.turnOpen&&this.tellingTurn&&this.turnId===this.tellingTurn&&this.now()-this.taskToldAt<TELLING_MS);
     guess.choice=this.route({text,userText:text,tools:this.offered(working),notes:this.notes,screen:this.screen?.()??'',history:this.history.slice(),running:working,signal:this.abort.signal,speculative:true});
     guess.choice.catch(()=>{});this.guess=guess;
     // The model sometimes answers "好，我讲讲" and never delegates. When the caller's own words ask for an
@@ -536,7 +539,7 @@ export class GptLiveBridge {
       if(!choice||choice.via==='fallback'||!(choice.name==='explain_on_board'||(typed||duringTask)&&![GPT_LIVE_SELF_TOOL.name,'end_call'].includes(choice.name)))return;
       const timer=setTimeout(()=>{
         if(this.closed||this.guess!==guess)return;
-        this.guess=null;this.served={text,at:this.now()};
+        this.guess=null;this.serve(text);
         const id=`host_${++this.ownCalls}`;
         this.delegations.set(id,{text,state:'running',polls:0,name:choice.name,own:true});
         this.remember('tool','',{name:choice.name,query:String(choice.args?.topic??choice.args?.query??choice.args?.question??choice.args?.url??'')});
@@ -545,12 +548,17 @@ export class GptLiveBridge {
       },UNPROMPTED_MS);timer.unref?.();
     }).catch(()=>{});
   }
+  // What was started for the caller without the model's delegation. A delegation that still comes for it is not run
+  // again: the same words, or other words for the same caller turn while the caller has not begun another (the model
+  // words its delegation itself; a picture made twice, a volume turned up twice).
+  serve(text){this.served=[...(this.served??[]),{text,at:this.now(),turn:this.userTurns??0}].slice(-4);}
+  wasServed(text){return (this.served??[]).some(entry=>this.now()-entry.at<SERVED_MS&&(same(entry.text,text)||entry.turn===(this.userTurns??0)&&!this.userTurn));}
   get working(){return this.background.size>0||[...this.delegations.values()].some(entry=>entry.state==='background');}
   async delegated(item){
     const id=item?.id,text=gptLiveText((item?.content??[]).filter(part=>part?.type==='input_text'&&typeof part.text==='string').map(part=>part.text).join(''));
     if(typeof id!=='string'||!CALL_ID.test(id.replace(/^item_/u,'rtc_'))||!text||this.delegations.has(id))return;
     const entry={text,state:'routing',polls:0};
-    if(this.served&&same(this.served.text,text)&&this.now()-this.served.at<SERVED_MS)entry.state='done';
+    if(this.wasServed(text))entry.state='done';
     this.delegations.set(id,entry);if(this.delegations.size>64)this.delegations.delete(this.delegations.keys().next().value);
     this.request.onEvent?.({direction:'server',type:'delegation.created'});this.delegated_++;clearTimeout(this.netTimer);
     if(entry.state==='done')return;
@@ -647,7 +655,7 @@ export class GptLiveBridge {
       if(moot())return;
       if(choice&&choice.via!=='fallback'&&choice.name!==GPT_LIVE_SELF_TOOL.name&&choice.name!=='end_call'){
         if(this.guess===guess)this.guess=null;
-        this.served={text:guess.text,at:this.now()};
+        this.serve(guess.text);
         const id=`host_${++this.ownCalls}`;
         this.delegations.set(id,{text:guess.text,state:'running',polls:0,name:choice.name,own:true});
         this.remember('tool','',{name:choice.name,query:String(choice.args?.query??choice.args?.topic??choice.args?.question??choice.args?.url??'')});

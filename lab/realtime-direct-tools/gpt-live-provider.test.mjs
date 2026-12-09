@@ -735,6 +735,8 @@ test('a new request said while a task runs is acted on when the model only talks
   // A picture asked for during the task is made (on the candidate it was lost like the cafes).
   userSays(f,'u3','用你的形象做一张捧着热可可的图片');await pause(2600);
   assert.deepEqual([f.calls[2]?.name,f.calls[2]?.args?.command],['exec','makaron create 热可可']);
+  // The model's delegation for that turn, coming late in its own words, does not make a second picture.
+  say(f,idOf(3),'做一张热可可的图');await pause(5);assert.equal(f.calls.length,3);
   // The task is done and V is telling its result: a request said over it is acted on too (candidate call 40a3b09d).
   f.bridge.completeBackgroundTool(idOf(1),{result:'扫地机器人报告'.repeat(40)},{spokenText:'扫地机器人报告'.repeat(40),displayedFullResult:true,whole:true});
   f.bridge.receive({type:'turn.created',turn:{id:'a2',role:'assistant'}});
@@ -743,6 +745,9 @@ test('a new request said while a task runs is acted on when the model only talks
   // Once V has finished, the model is left to decide again.
   f.bridge.receive({type:'turn.done',turn:{id:'a2',role:'assistant',transcript:'讲完了'}});
   userSays(f,'u5','再帮我想想女儿生日那天的安排');await pause(2600);assert.equal(f.calls.length,4);
+  // A later reply of V's is not the result being told: a question over it is the model's too.
+  f.bridge.receive({type:'turn.created',turn:{id:'a3',role:'assistant'}});
+  userSays(f,'u6','女儿生日那天天气怎么样');await pause(2600);assert.equal(f.calls.length,4);
 });
 test('a result told in its own words is given whole, to tell part by part (call d9ea18f2)',async()=>{
   const f=await fixture();await ready(f);say(f,idOf(2),'帮我调研三款扫地机器人写成报告');await pause(5);
@@ -752,7 +757,11 @@ test('a result told in its own words is given whole, to tell part by part (call 
   const sent=appends(f),told=sent.slice(sent.findIndex(e=>/后台任务有结果了/u.test(e.content[0].text))).map(e=>e.content[0].text).join('');
   assert.equal(sent.at(-1).channel,'speakable');
   assert.match(told,/第一句说结论/u);assert.match(told,/一块一块讲/u);assert.match(told,/二、价格：科沃斯最便宜/u);
-  assert.doesNotMatch(told,/先用一两句话说最要紧的/u);
+  assert.doesNotMatch(told,/先用一两句话说最要紧的/u);assert.match(told,/屏幕上也有/u);
+  // When the screen did not take the report, the model is not told it is there.
+  say(f,idOf(3),'再调研一下洗地机');await pause(5);f.bridge.beginBackgroundTool(idOf(3),'调研');
+  f.bridge.completeBackgroundTool(idOf(3),{result:report},{spokenText:report,displayedFullResult:true,whole:true,shown:false});
+  assert.doesNotMatch(appends(f).at(-1).content[0].text,/屏幕上也有/u);
 });
 
 // The router writes the tool arguments, so it is told what is on the screen now, as a model calling tools
