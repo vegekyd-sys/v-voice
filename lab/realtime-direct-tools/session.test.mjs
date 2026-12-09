@@ -2057,6 +2057,20 @@ test('call 9427aac1: with the board, a finished background task is told as one l
  }
 });
 
+test('call d9ea18f2: a voice that tells results in its own words is given the whole report, and the page takes the result as a new subject',async()=>{
+ const subjects=[],prepared=[];
+ const lesson={available:true,prepare:async args=>{prepared.push(args);return {say:'不该用到的讲稿。'};},subject:owner=>subjects.push(owner)};
+ const f=await fixture(async(args,method)=>method==='chat.send'?{runId:args.idempotencyKey,status:'started'}:new Promise(()=>{}),'grok',{lesson,traitsFor:model=>({...currentTraits(model),explains:'speech',callHandoff:true})});
+ f.call('delegate_to_v',{question:'查下周去台北的机票'});await delay(5);const started=f.audit.find(x=>x.type==='backend.started'),text='## 下周机票\n'+'12/18 周五 510 元最便宜。'.repeat(40);
+ f.completeBackend(text);f.service.handleEvent({event:'chat',payload:{runId:started.runId,sessionKey:started.sessionKey,state:'final',message:{content:[{type:'text',text}]}}});await delay(250);
+ assert.equal(prepared.length,0,'no script is written for a voice that tells it itself');
+ assert.deepEqual(subjects,[f.reservation.voiceSessionId]);
+ const speech=f.upstream.sent.filter(x=>x.item?.type==='force_message').map(x=>x.item.content[0].text).join('');
+ assert.match(speech,/12\/18 周五 510 元最便宜。12\/18/u,'the whole report, not its first lines');
+ assert.doesNotMatch(speech,/详细的我放屏幕上了/u);
+ await f.service.dispose();
+});
+
 test('the board for everyone: a Public caller and a signed-in Feishu account both get the lesson tool, and a lesson looks things up only with tools the caller has',async t=>{
  const lessonFor=audience=>{const prepared=[];return {prepared,available:true,audience,prepare:async args=>{prepared.push(args);return {say:'好。'};}};};
  // Public: only web_search and memory_search exist on its gateway.

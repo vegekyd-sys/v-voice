@@ -718,6 +718,31 @@ test('a typed request is acted on with the tool its words call for: the model do
   f.bridge.sendUserMessage('那明天上海的天气呢');await pause(10);f.bridge.receive(item(idOf(7),'查明天上海的天气'));await pause(2700);
   assert.equal(f.calls.length,2);assert.equal(f.calls[1].callId,idOf(7));
 });
+test('a new request said while a task runs is acted on when the model only talks about the task (call d9ea18f2)',async()=>{
+  const f=await fixture({tools:END,route:async({text})=>/调研/u.test(text)?{name:'delegate_to_v',args:{question:text}}:/生日/u.test(text)?{name:'memory_search',args:{query:'女儿 生日'}}:/怎么样/u.test(text)?{name:'openclaw_agent_control',args:{mode:'status'}}:{name:'answer_directly',args:{}}});
+  await ready(f);
+  // With nothing running, a spoken request waits for the model's own delegation.
+  userSays(f,'u0','你记得我女儿生日吗');await pause(2600);assert.equal(f.calls.length,0);
+  say(f,idOf(1),'帮我调研三款扫地机器人');await pause(5);assert.equal(f.calls[0].name,'delegate_to_v');
+  f.bridge.beginBackgroundTool(idOf(1),'调研');
+  userSays(f,'u1','另外你还记得我女儿生日是哪天吗');vSays(f,'a1','还在查扫地机器人，第一款已经看完了。');await pause(2600);
+  assert.deepEqual([f.calls[1]?.name,f.calls[1]?.args],['memory_search',{query:'女儿 生日'}]);assert.match(f.calls[1].callId,/^host_/u);
+  assert(f.events.some(e=>e.diag?.stage==='during-task-unprompted'));
+  // The model's own delegation for the same words, coming late, is not run again.
+  say(f,idOf(2),'另外你还记得我女儿生日是哪天吗');await pause(5);assert.equal(f.calls.length,2);
+  // A question about the running task stays the model's to delegate.
+  userSays(f,'u2','那个做得怎么样了');await pause(2600);assert.equal(f.calls.length,2);
+});
+test('a result told in its own words is given whole, to tell part by part (call d9ea18f2)',async()=>{
+  const f=await fixture();await ready(f);say(f,idOf(2),'帮我调研三款扫地机器人写成报告');await pause(5);
+  f.bridge.beginBackgroundTool(idOf(2),'调研');
+  const report='结论：选石头 P20。\n一、吸力：石头最强。\n二、价格：科沃斯最便宜。\n建议：预算够就买石头。';
+  f.bridge.completeBackgroundTool(idOf(2),{result:report},{spokenText:report,displayedFullResult:true,whole:true});
+  const sent=appends(f),told=sent.slice(sent.findIndex(e=>/后台任务有结果了/u.test(e.content[0].text))).map(e=>e.content[0].text).join('');
+  assert.equal(sent.at(-1).channel,'speakable');
+  assert.match(told,/第一句说结论/u);assert.match(told,/一块一块讲/u);assert.match(told,/二、价格：科沃斯最便宜/u);
+  assert.doesNotMatch(told,/先用一两句话说最要紧的/u);
+});
 
 // The router writes the tool arguments, so it is told what is on the screen now, as a model calling tools
 // itself is (call of 11/28: "把刚才这张改成夜晚" was refused before submitting: the command named no picture).

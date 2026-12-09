@@ -421,6 +421,8 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
   }
   return {
     available: Boolean(complete && director),
+    /** A task's result is about to be told: the page takes it as a new subject (board-director.mjs `subject`). */
+    subject: owner => director?.subject?.(owner),
     wantsPhotos: words=>Boolean(photoGallery && photoCount(words)),
     /** Returns the script to speak, or null when no lesson could be written. `ask` is the caller's own words. */
     /**

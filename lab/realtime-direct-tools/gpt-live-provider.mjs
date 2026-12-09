@@ -26,6 +26,7 @@ const APPEND_MAX_BYTES=480,RESULT_MAX_CHARS=2400,SCRIPT_MAX_CHARS=3200;
 const EARLY_PAUSE_MS=200,EARLY_MAX_MS=4000,EARLY_FRESH_MS=1000;
 const AUDIBLE=200,TAIL_MS=700,POLL_MS=5000,MAX_POLLS=48,MEDIA_TIMEOUT_MS=8000;
 // The model is not certain to speak when asked to open the call: ask again until it does.
+const UNPROMPTED_NEVER=new Set(['openclaw_agent_control','cancel_task','process','delegate_to_v','exec']);
 const GREETING_RETRY_MS=1900,GREETING_TRIES=3,HISTORY_TURNS=12,GUESS_MS=8000,TURN_WAIT_MS=1500,UNPROMPTED_MS=2500,SERVED_MS=30000;
 const same=(a,b)=>a.replace(/[\s\p{P}]/gu,'')===b.replace(/[\s\p{P}]/gu,'');
 // A script V is given to read: its own characters, and for each letter of it (punctuation and
@@ -329,6 +330,9 @@ export class GptLiveBridge {
       options.speak(spoken);
     }
     else if(entry?.name==='explain_on_board'||options.script===true)this.readScript(spoken,target);
+    // The whole report, told in its own words the way a scripted model tells it from a lesson (board-lesson.mjs): call
+    // d9ea18f2 (12/09) told a fare comparison in two sentences and "the details are on the screen".
+    else if(options.whole===true)this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}下面是完整结果，屏幕上也有。现在用你自己的话把它完整讲给用户：第一句说结论；接着说要分哪几块讲，然后按结果原来的条理一块一块讲，每块开头点明讲的是哪块，带上具体的数字、名字和日期；最后一两句讲结果里的建议或下一步。不要只挑一两句，不要说“详细的放屏幕上了”，来源和限制一句带过。\n${whole(spoken)}`,{...target,channel:'speakable',whole:true});
     else this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}请像聊天一样把下面的内容告诉用户：先用一两句话说最要紧的，停下来，对方想听再接着讲。\n${whole(spoken)}`,{...target,channel:'speakable',whole:true});
     if(entry)entry.state='done';
   }
@@ -518,15 +522,20 @@ export class GptLiveBridge {
     // The model sometimes answers "好，我讲讲" and never delegates. When the caller's own words ask for an
     // explanation, the lesson is prepared anyway; a delegation that still comes for them is already served.
     // Typed words are never delegated by the model: whatever tool the router chose for them is started.
+    // So is a new request said while a task runs, for one of the call's own direct tools: the model answers it with the
+    // running task's progress and never delegates (call d9ea18f2, 12/09: nearby cafés and a route asked for during a fare
+    // search were both lost; the router had chosen the tool each time). A control of the running task, a second backend
+    // task, a command, a goodbye or what the model says itself stay the model's to delegate.
     void guess.choice.then(choice=>{
-      if(!choice||choice.via==='fallback'||!(choice.name==='explain_on_board'||typed&&![GPT_LIVE_SELF_TOOL.name,'end_call'].includes(choice.name)))return;
+      const duringTask=working&&!UNPROMPTED_NEVER.has(choice?.name);
+      if(!choice||choice.via==='fallback'||!(choice.name==='explain_on_board'||(typed||duringTask)&&![GPT_LIVE_SELF_TOOL.name,'end_call'].includes(choice.name)))return;
       const timer=setTimeout(()=>{
         if(this.closed||this.guess!==guess)return;
         this.guess=null;this.served={text,at:this.now()};
         const id=`host_${++this.ownCalls}`;
         this.delegations.set(id,{text,state:'running',polls:0,name:choice.name,own:true});
         this.remember('tool','',{name:choice.name,query:String(choice.args?.topic??choice.args?.query??choice.args?.question??choice.args?.url??'')});
-        this.request.onDiagnostic?.({stage:choice.name==='explain_on_board'?'lesson-unprompted':'typed-unprompted',elapsedMs:Math.round(this.now()-this.startedAt)});
+        this.request.onDiagnostic?.({stage:choice.name==='explain_on_board'?'lesson-unprompted':typed?'typed-unprompted':'during-task-unprompted',elapsedMs:Math.round(this.now()-this.startedAt)});
         this.request.onToolCall?.({callId:id,name:choice.name,args:choice.args});
       },UNPROMPTED_MS);timer.unref?.();
     }).catch(()=>{});

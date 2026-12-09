@@ -1394,6 +1394,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         const displayFullResult=Boolean(presentation)&&(s.publicVoice||presentation.long||presentation.media);
         const requester=audienceOf(audienceKeys.get(ownerBridge));
         const target=resultBridge(s,ownerBridge,requester),moved=!target;
+        // A task's result is a new subject for the page, even right after a picture made in the same caller turn.
+        if(presentation&&!result?.cancelled&&s.display)lesson?.subject?.(s.id);
         const receipt=(moved||displayFullResult)?await publishContent(s,call.callId,presentation?.text??JSON.stringify(result)):null;
         if(receipt&&(!current(s)||s.epoch!==epoch))return;
         let spokenText=!s.display?speakerSpokenText(presentation):receipt?.shown?presentation.spokenText:presentation?.spokenText.replace(LONG_RESULT_NOTICE,'完整结果已准备好，屏幕正在同步。');
@@ -1411,6 +1413,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
           if(!current(s)||s.epoch!==epoch)return;
         }
+        // A voice that tells results in its own words (MODEL_TRAITS explains:'speech') is given the whole report to tell,
+        // not its first lines and "the details are on the screen". Call d9ea18f2 (12/09): a fare comparison came back and
+        // GPT Live 1.1 said six prices and "详细的我放屏幕上了"; the same kind of report on SeedRealtime was told part by part.
+        const ownWords=!told&&Boolean(target)&&displayFullResult&&!presentation.media&&Boolean(s.display)&&traitsOf(s).explains==='speech';
+        if(ownWords)spokenText=presentation.text;
         const payload=displayFullResult?{...result,result:presentation.text}:result;
         if(!result?.cancelled)s.lastBackgroundResult={question:call.args.question??'',result:String(presentation?.text??result?.error??'').slice(0,2000)};
         // A task belongs to the person who asked for it. After a switch to someone
@@ -1423,7 +1430,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           if(target!==ownerBridge)target.adoptBackgroundTool(call.callId,call.args.question??"");
           // The whole result stays on screen and in the model's context; what is
           // said aloud has no process opening, and a failure is said plainly.
-          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{})}:typeof result?.error==='string'&&!controller.signal.aborted?{spokenText:TASK_FAILED_LINE}:presentation?{spokenText}:{};
+          const options=displayFullResult||told?{spokenText,displayedFullResult:true,...(told?{script:true}:{}),...(ownWords?{whole:true}:{})}:typeof result?.error==='string'&&!controller.signal.aborted?{spokenText:TASK_FAILED_LINE}:presentation?{spokenText}:{};
           // The host output gate belongs to whichever turn is in flight; a result
           // spoken outside a host turn is queued or dropped with that turn.
           if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
