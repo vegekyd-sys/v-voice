@@ -87,6 +87,8 @@ const STUCK_TURN_MS = 12_000;
 // of 12-09 at -20 dB echo: 7 lessons of 10 never heard, against 2 of 10 on production code). Left open, the session
 // resumes the speech the service stopped, as on production; SeedDuplex closes such turns itself and answers none of
 // them (production 11-25..12-09: 41 turns closed during a lesson, no answer after any). The reconnect stays for it.
+// Speech another answer overtook before any of it was made holds nothing back (call 3a2eb9bc of 12-09: otherwise no
+// turn was ended for the rest of the call).
 const TURN_END_QUIET_MS = 2_000;
 // V's audio made this recently still counts as V speaking (the phone may not yet have said it is playing). A commit that
 // does not end the turn is not sent again: the stuck-turn watch takes over.
@@ -768,7 +770,7 @@ export class SeeduplexRealtimeVoiceBridge {
       now - (this.lastVoicedAt ?? 0) >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
       now - (this.lastOutputAudioAt ?? 0) >= (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS) &&
       now - (this.phoneQuietAt ?? 0) >= (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS) &&
-      !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && !this.typedFlush && !(this.script && !this.script.cancelled) &&
+      !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && !this.typedFlush && !(this.script && !this.script.cancelled && !this.script.overtaken) &&
       now - this.lastInputAt < 2_000) {
       turn.committed = true;
       // Opened over V's voice or just after it: what it heard may be V's own line coming back (checked when it is recognised).
@@ -986,6 +988,13 @@ export class SeeduplexRealtimeVoiceBridge {
    */
   haltedSpeech() {
     const script = this.script, now = Date.now();
+    // Stopped before any of it was made (SeedRealtime: its recognizer opened a turn as the speech began, synthetic calls of
+    // 12-09: 7 lessons of 10 under -20 dB echo, 2 of 10 on production code, never heard at all): all of it is still to
+    // be said, unless another answer was heard first. SeedDuplex's speech is left as it was.
+    if (script && !script.cancelled && !script.bytes && this.request.forcedTurnEnd && script.turnAt) {
+      if (script.overtaken) { this.script = null; return null; }
+      return now - script.turnAt < SCRIPT_HALT_MS ? null : { responseId: script.responseId, said: "", remaining: script.text, unheard: true };
+    }
     if (!script?.responseId || script.cancelled || !script.bytes || now - script.lastAudioAt < (script.turnAt ? SCRIPT_HALT_MS : SCRIPT_STALL_MS)) return null;
     const chars = Array.from(script.text);
     // How far making got, from the audio made at this voice's pace in this call; a little early, then back to the
@@ -1017,7 +1026,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.script = null;
     if (!halted || !this.ready) return;
     this.#send({type:"conversation.item.create",items:[
-      {role:"user",content:[{type:"input_text",text:`讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿没有讲完，只讲到「${halted.said}」为止，后面的内容来电者没有听到。`}]},
+      {role:"user",content:[{type:"input_text",text:halted.unheard?"讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿一句都没有播出，来电者没有听到。":`讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿没有讲完，只讲到「${halted.said}」为止，后面的内容来电者没有听到。`}]},
       {role:"assistant",content:[{type:"input_text",text:"知道了。不说那段已经讲完；来电者要听后面的，就接着讲没讲到的部分。"}]},
     ]});
   }
@@ -1493,7 +1502,7 @@ export class SeeduplexRealtimeVoiceBridge {
     }
     if (type === "conversation.item.input_audio_transcription.started") {
       if (this.profile?.vision) { this.#releasePictures(); this.turnStartedAt = Date.now(); }
-      if (this.script?.responseId && !this.script.turnAt) this.script.turnAt = Date.now();
+      if (this.script && !this.script.turnAt && (this.script.responseId || this.request.forcedTurnEnd)) this.script.turnAt = Date.now();
       this.#clearInputCaption();
       // (A typed message is already shown as typed: what recognition makes of its speech is not a caption.)
       this.captionItem = this.typedTurns > 0 ? null : event.item_id;
@@ -1676,6 +1685,8 @@ export class SeeduplexRealtimeVoiceBridge {
         if(this.request.nativeDuplex&&(!deliveredId||this.retiredResponses.has(deliveredId)))return;
         if(audio.length){this.deliveredAudioResponseId=deliveredId;this.producedAudio=true;}
         if(audio.length&&this.script&&deliveredId===this.script.responseId){this.script.bytes+=audio.length;this.script.lastAudioAt=Date.now();}
+        // Another answer heard before any of the speech was made: V has gone on, the speech is not resumed (haltedSpeech()).
+        else if(audio.length&&this.script&&!this.script.bytes)this.script.overtaken=true;
         this.request.onAudio(audio, { ...(this.injectedSpeech ? {source:"injected-speech"} : {}), responseId: deliveredId });
         this.request.onMark?.(`seeduplex-audio-${randomUUID()}`);
       } catch {

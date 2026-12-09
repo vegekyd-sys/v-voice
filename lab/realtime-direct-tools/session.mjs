@@ -285,9 +285,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // opened a turn (SeedRealtime/SeedDuplex: haltedSpeech()). The phone plays what it has, then the rest is made
     // again from that sentence, unless V has gone on to answer someone, when the model is told where it ended
     // (calls 70fdf5bb, 505f3ea4: results stopped near their end, twice on the second; production 0bda9785).
+    // Speech stopped before any of it was made (unheard) never reached the phone: the voice service says whether it was overtaken.
     const halted=s.bridge?.haltedSpeech?.();
     if(halted){
-      if(s.phoneResponseId!==halted.responseId){s.bridge.dropHaltedSpeech?.();audit({type:'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId});}
+      if(s.phoneResponseId!==halted.responseId&&!halted.unheard){s.bridge.dropHaltedSpeech?.();audit({type:'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId});}
       else if(current(s)&&!s.ending&&!s.playing&&!(s.floor&&s.floor.state!=='dropped')&&!(s.userSpeaking&&!wordless)&&!s.pending.size){
         const chars=s.bridge.resumeHaltedSpeech?.();
         audit({type:chars?'speech.resumed':'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId,...(chars?{chars}:{})});

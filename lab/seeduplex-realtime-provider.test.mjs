@@ -1041,6 +1041,32 @@ test('without native duplex a lesson still stops at the first sound, as before',
  assert.equal(f.cancels(),1);
 });
 
+test("SeedRealtime: a lesson its recognizer stopped before any of it was made is all still to be said, unless another answer is heard first; SeedDuplex's is left as before", async () => {
+  const run = async ({ forcedTurnEnd = true, overtaken = false } = {}) => {
+    const socket = new FakeSocket();
+    const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd,
+      onAudio() {}, onInputSpeech() {}, onError: (e) => assert.fail(e.message), onClose() {} }, { createWebSocket: async () => socket });
+    const connect = bridge.connect(); await new Promise((r) => setImmediate(r)); socket.open(); socket.message({ type: "session.created" }); await connect;
+    const lesson = "灯塔每晚把光扫过海面，一圈又一圈。守灯的人记下每艘经过的船，听着海浪声，天亮了才回屋去睡觉。";
+    bridge.speakProgress(lesson);
+    socket.message({ type: "response.output_audio.started", response_id: "lesson", tts_type: "chat_tts_text" });
+    socket.message({ type: "conversation.item.input_audio_transcription.started" });
+    if (overtaken) {
+      socket.message({ type: "response.output_audio.started", response_id: "answer", tts_type: "default" });
+      socket.message({ type: "response.output_audio.delta", response_id: "answer", delta: floatAudio([.5]) });
+    }
+    const early = bridge.haltedSpeech();
+    await new Promise((r) => setTimeout(r, 1_600));
+    try { return { early, halted: bridge.haltedSpeech() }; } finally { bridge.close(); }
+  };
+  const stopped = await run();
+  assert.equal(stopped.early, null, "not yet: it may still begin");
+  assert.equal(stopped.halted?.unheard, true);
+  assert.equal(stopped.halted?.remaining, "灯塔每晚把光扫过海面，一圈又一圈。守灯的人记下每艘经过的船，听着海浪声，天亮了才回屋去睡觉。");
+  assert.equal((await run({ overtaken: true })).halted, null, "V went on to another answer");
+  assert.equal((await run({ forcedTurnEnd: false })).halted, null, "SeedDuplex: as before");
+});
+
 test("the page's voice choices are speakers this provider maps, the default first, and nothing else is a caller's choice", () => {
   assert.equal(SEEDUPLEX_VOICE_CHOICES[0].id, SEEDUPLEX_VOICE);
   assert.equal(seeduplexVoice(), "xiaohe");
