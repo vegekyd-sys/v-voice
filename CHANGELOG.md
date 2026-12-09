@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-09 — GPT Live 1.1 without the hiss (`voice-clear-voice.20261209.1`)
+
+- Opus downlink (#382): each self-contained `opus24-v1` chunk is primed with the end of the previous chunk of the same reply (silence for a new reply), aligned to the encoder's measured delay. GPT Live 1.1 hands audio on in 20 ms pieces, so every piece used to start the encoder cold with a copy of its own onset. A replayed GPT Live call scores PESQ-WB 1.91 → 3.77. The wire format and the web, TV and App decoders are unchanged.
+- GPT Live's Opus is decoded straight to 24 kHz mono by libopus instead of 48 kHz stereo averaged in pairs.
+- Tianyi accepted the candidate on a real phone on 12-09.
+
 ## 2026-12-09 — Places near the caller; V answers first and asks before digging deeper (`voice-link-fixes.20261209.2`)
 
 Combines #375 (registration of `voice-link-places.20261209.1`), #376, #377, #378 and #379, each reviewed and fixed, in `claude/voice-link-fixes-release`.
