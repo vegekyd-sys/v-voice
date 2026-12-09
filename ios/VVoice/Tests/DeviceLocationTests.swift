@@ -102,7 +102,7 @@ import VVoiceCore
         let fix = { (age: TimeInterval, accuracy: Double) in CLLocation(coordinate: .init(latitude: 1.5, longitude: 2.5), altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: now.addingTimeInterval(-age)) }
         XCTAssertNotNil(DeviceLocationResult.recent(fix(5, 30), reduced: false, now: now))
         XCTAssertNotNil(DeviceLocationResult.recent(fix(90, 150), reduced: false, now: now))
-        XCTAssertNil(DeviceLocationResult.recent(fix(125, 30), reduced: false, now: now))
+        XCTAssertNil(DeviceLocationResult.recent(fix(115, 30), reduced: false, now: now))
         XCTAssertNil(DeviceLocationResult.recent(fix(5, 500), reduced: false, now: now))
         XCTAssertNil(DeviceLocationResult.recent(nil, reduced: false, now: now))
     }

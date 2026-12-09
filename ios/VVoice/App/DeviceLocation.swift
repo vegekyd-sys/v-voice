@@ -22,10 +22,10 @@ struct DeviceLocationResult: Sendable {
                      horizontalAccuracyM: location.horizontalAccuracy, capturedAt: location.timestamp, reducedAccuracy: reduced)
     }
     /// The position the system already has (its last fix, for any app), from the last two minutes and good to a
-    /// couple of streets: answered at once instead of a new one (12-09, calls 890b35e9 and c02a2b58: each new fix took
+    /// couple of streets (110 s: the service takes up to 120 s, and the answer still has to reach it): answered at once instead of a new one (12-09, calls 890b35e9 and c02a2b58: each new fix took
     /// 7–10 s, and one failed after 10 s). The service marks one older than 30 s approximate.
     static func recent(_ location: CLLocation?, reduced: Bool, now: Date = Date()) -> Self? {
-        guard let location, now.timeIntervalSince(location.timestamp) <= 120, location.horizontalAccuracy <= 200 else { return nil }
+        guard let location, now.timeIntervalSince(location.timestamp) <= 110, location.horizontalAccuracy <= 200 else { return nil }
         return reading(location, reduced: reduced, now: now)
     }
 }

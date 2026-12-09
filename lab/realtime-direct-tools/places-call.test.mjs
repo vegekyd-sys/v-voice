@@ -212,6 +212,12 @@ test('near the caller however it is written; a fix from this call reused; a plac
   await recommendPlaces({call: {callId: 'n5', args: {want: '营业厅', query: '营业厅', near: '示例不存在的地方'}}, owner: 'call', bridge: bridgeFor(log), location, places,
     research: async words => { web.push(words); return '示例国家的示例营业厅'; }});
   assert.equal(log.find(entry => entry[0] === 'complete')[3].spokenText, '没查到，你在哪个城市？');
+  // A map that failed still has the web beside it.
+  const failing = {search: {search: async () => { throw Error('map down'); }}, recommender: places.recommender};
+  const kept = [];
+  await recommendPlaces({call: {callId: 'n6', args: {want: '营业厅', query: '营业厅', near: '示例广场'}}, owner: 'call', bridge: bridgeFor(kept), location, places: failing,
+    research: async () => '示例广场的示例营业厅'});
+  assert.equal(kept.find(entry => entry[0] === 'complete')[3].spokenText, '网上说');
   // A route from "here" or from coordinates starts from the phone's position.
   const routed = [];
   const routePlaces = {recommender: {shelf: null, showRoute() {}}, search: {route: async args => { routed.push(args); return {route: {mode: 'walking', metres: 300, seconds: 240, steps: [], from: {name: ''}, to: {name: 'Near One'}}}; }}};
