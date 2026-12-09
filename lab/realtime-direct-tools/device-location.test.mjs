@@ -16,3 +16,9 @@ test('a position the phone already had, up to two minutes old, is taken as appro
  assert.equal(r.ok,true);assert.equal(r.location.approximate,true);assert.equal(r.location.expiresAt,1_800_000_000_000+30_000);
  const g=setup(),q=g.b.request();g.b.receive(g.reply({},{capturedAt:1_800_000_000_000-121_000}));assert.equal((await q).ok,false);
 });
+test('waiters share one request, each with its own signal: one giving up does not cancel the other; the phone is told to stop only when all have',async()=>{
+ const f=setup(),one=new AbortController(),two=new AbortController(),a=f.b.request(one.signal),b=f.b.request(two.signal);
+ one.abort();assert.equal((await a).reason,'cancelled');assert.equal(f.sent.filter(e=>e.type==='device.cancel').length,0);
+ f.b.receive(f.reply());assert.equal((await b).ok,true);
+ const g=setup(),c=new AbortController(),p=g.b.request(c.signal);c.abort();assert.equal((await p).reason,'cancelled');assert.equal(g.sent.filter(e=>e.type==='device.cancel').length,1);
+});

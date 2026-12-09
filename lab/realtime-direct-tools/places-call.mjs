@@ -81,9 +81,10 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   if (!searching && !failure && found.from === 'here' && thin && found.city) searching = lookAround(found.city);
   // Only a thin lookup is given the web: beside a map that found what was asked, the writer added the web's shops
   // (no card, open or not unknown: 2 of 5 runs, 12-09), so there the map answers alone and nothing waits for the web.
-  // A place the map could not put anywhere is not searched for on the web either: asked from the server, the web
-  // answers for the server's own country (c02a2b58: shops in Singapore). The writer asks the caller where instead.
-  const reference = searching && thin && found.from !== 'none' ? await searching : '';
+  // A place the map looked for and could not put anywhere, with nothing found, is not searched for on the web either:
+  // asked from the server, the web answers for the server's own country (c02a2b58: shops in Singapore). The writer
+  // asks the caller where instead. (A map that failed, or found places it could not measure, still has the web.)
+  const reference = searching && thin && !(!failure && found.from === 'none' && !found.places.length) ? await searching : '';
   // The map looked and found nothing for this word (12-08, call d1b04a4d: 「明天去哪玩」 written as the search word,
   // twice). The map finds kinds of places, not wishes. A model that acts on a note from the service (`retell`: Gemini,
   // GPT Live) is told so and chooses again itself: a search, the map with a kind, or a question. SeedRealtime and
