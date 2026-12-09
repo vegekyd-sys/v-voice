@@ -44,6 +44,15 @@ AudioToolbox's Opus decoder (`kAudioFormatOpus`, 480 frames per packet) leaves o
 libopus returns, so on the App a chunk's speech starts at sample 576, not 636. `OpusChunkDecoderTests` checks this
 against a chunk made by the service's own encoder.
 
+## Encoding note (service side)
+
+The decoders' contract above stays as it is; what fills those 636 samples is the service's choice
+(`opus-downlink.mjs`). libopus at 24 kHz and 24 kbit/s VOIP delays its output by 154 samples, so the encoder
+is primed with 482 samples and the chunk's first sample lands exactly at the cut. The primer is what really
+came before the chunk: the end of the previous chunk of the same reply, or silence for a new one. GPT Live
+hands V's voice on in 20 ms pieces, one chunk each; primed with a copy of each piece's own onset and two
+samples early, every seam was a step, heard as a hiss (12/09: PESQ-WB 1.9 → 3.8 on a replayed GPT Live call).
+
 ## Compatibility
 
 - An App without `nativeMediaVersion` gets exactly what it got before: PCM both ways, no `uplink.lag`.
