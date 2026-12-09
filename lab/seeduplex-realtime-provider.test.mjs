@@ -1657,10 +1657,10 @@ test("a turn not opened over a reply is reconnected once the caller has been qui
   assert.equal(held.stages.find((event) => event.stage === "turn-stuck-held").phonePlaying, true);
 });
 
-test("a model that leaves the caller's turn open gets it ended once the line is quiet, once, never over V or a speaking caller; SeedDuplex is left to end its own", async () => {
+test("a model that leaves the caller's turn open gets it ended once the line is quiet, once, never over V, a speaking caller or a lesson not all made; SeedDuplex is left to end its own", async () => {
   const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
   const voiced = Buffer.alloc(640); for (let i = 0; i < 320; i++) voiced.writeInt16LE(i % 20 < 10 ? 4000 : -4000, i * 2);
-  const run = async ({ forcedTurnEnd = true, speakMs = 0, playing = false, complete = false, tool = false, checkAt = speakMs + 500 } = {}) => {
+  const run = async ({ forcedTurnEnd = true, speakMs = 0, playing = false, complete = false, tool = false, script = false, checkAt = speakMs + 500 } = {}) => {
     const sockets = [], stages = [];
     const bridge = new SeeduplexRealtimeVoiceBridge({
       providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true, forcedTurnEnd,
@@ -1678,9 +1678,15 @@ test("a model that leaves the caller's turn open gets it ended once the line is 
     try {
       if (playing) bridge.playbackState(true);
       if (tool) sockets[0].message({ type: "response.function_call_arguments.done", items: [{ call_id: "t1", name: "web_search", arguments: "{\"query\":\"示例\"}" }] });
+      if (script) {
+        bridge.speakProgress("月亮自己不会发光，它是被太阳照亮的。月亮绕着地球转，我们从地球上看到的亮面一天天变化，所以有时圆、有时弯。");
+        sockets[0].message({ type: "response.created", response: { id: "r-script" } });
+        sockets[0].message({ type: "response.output_audio.started", response_id: "r-script", tts_type: "chat_tts_text" });
+      }
       sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
       await tick(checkAt);
       const first = commits();
+      if (script) { sockets[0].message({ type: "response.output_audio.done", response_id: "r-script" }); await tick(400); }
       if (complete) sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u", transcript: "帮我看一下现在几点" });
       await tick(400);
       return { first, total: commits(), stages, reconnected: sockets.length > 1 };
@@ -1698,6 +1704,11 @@ test("a model that leaves the caller's turn open gets it ended once the line is 
   // V still heard on the phone, or a tool still out: not ended.
   assert.equal((await run({ playing: true })).total, 0);
   assert.equal((await run({ tool: true })).total, 0);
+  // A lesson read out for us that the service stopped before making any of it: the turn is left open while the lesson is
+  // not all made (the session resumes it), and ended once it is.
+  const lesson = await run({ script: true, checkAt: 600 });
+  assert.equal(lesson.first, 0);
+  assert.equal(lesson.total, 1);
   // SeedDuplex (no forced end): the service's own end of turn is waited for.
   assert.equal((await run({ forcedTurnEnd: false, speakMs: 200 })).total, 0);
 });
