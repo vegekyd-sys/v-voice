@@ -632,6 +632,38 @@ test('a finished task\'s result is told on a page of its own beside the page dra
   assert.deepEqual(zones.map(zone => [zone.from ?? null, zone.more ?? false]), [[null, false], [`z${before}`, false], [`z${page.serial}`, true]]);
 });
 
+test('a page the script went on to holds its blocks only in that caller turn, and a result drawn with nothing opens no page later (review of PR #378)', async () => {
+  const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
+  const put = (id, h, q) => ({op: 'put', block: {id, t: 'list', items: [{id: 'a', h, q}]}});
+  const asked = '项目进展我先说之前记下的。我现在去仔细核对。';
+  const result = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。数据都在。还有两件待办。';
+  const {complete} = scripted(
+    lines({op: 'scene', title: '项目现状'}, put('s1', '之前记下的', '项目进展我先说之前记下的'), put('s2', '去核对', '我现在去仔细核对')),
+    lines(put('s3', '服务在跑', '服务在跑'), put('s4', '十二月八号', '版本是十二月八号的'), put('s5', '两秒四', '首字两秒四'), put('s6', '数据都在', '数据都在'), put('s7', '两件待办', '还有两件待办')),
+    // The caller's next question: a page of V's own words, under ids the continued page has too.
+    lines({op: 'scene', title: '下周安排'}), lines(put('s3', '周一开会', '周一开会'), put('s4', '周三出差', '周三出差')));
+  const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete});
+  await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: asked}]});
+  director.note('c', {title: '项目核对结果', ask: '你核对一下', script: result, lines: [{say: result, show: ''}], result: true});
+  await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, turns: [{role: 'assistant', text: result}]});
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['s7'], 'the script went on on a page beside its own');
+  await director.run({owner: 'c', trigger: 'user', clientRev: director.scene('c').rev, turns: [{role: 'user', text: '下周怎么安排'}]});
+  await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, turns: [{role: 'user', text: '下周怎么安排'}, {role: 'assistant', text: '下周的安排是这样的：周一开会，周三出差，周五回来。'}]});
+  assert.equal(director.scene('c').title, '下周安排');
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['s3', 's4'], 'a later turn\'s page keeps its own blocks');
+
+  // A result whose drawing put nothing: the caller's next question is drawn on the page as it would be.
+  const quiet = scripted(lines({op: 'scene', title: '项目现状'}, put('s1', '之前记下的', '项目进展我先说之前记下的')), lines({op: 'none'}), lines({op: 'none'}), lines(put('x1', '周一开会', '周一开会')));
+  const other = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete: quiet.complete});
+  await other.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: asked}]});
+  const serial = other.scene('c').serial;
+  other.note('c', {title: '项目核对结果', ask: '你核对一下', script: result, lines: [{say: result, show: ''}], result: true});
+  await other.run({owner: 'c', trigger: 'assistant_end', clientRev: other.scene('c').rev, turns: [{role: 'assistant', text: result}]});
+  await other.run({owner: 'c', trigger: 'user', clientRev: other.scene('c').rev, turns: [{role: 'user', text: '下周一要开会吗'}]});
+  await other.run({owner: 'c', trigger: 'assistant_end', clientRev: other.scene('c').rev, turns: [{role: 'user', text: '下周一要开会吗'}, {role: 'assistant', text: '要的，下周一上午周一开会，记得提前准备材料。'}]});
+  assert.deepEqual([other.scene('c').serial, other.scene('c').title, other.scene('c').blocks.map(block => block.id)], [serial, '项目现状', ['s1', 'x1']]);
+});
+
 test('V\'s own words on a full page are still held to one screen, and the run says how many blocks had no room', async () => {
   const put = id => ({op: 'put', block: {id, t: 'list', items: [{id: 'a', h: id}]}});
   const {complete} = scripted(lines({op: 'scene', title: '一页'}, put('a'), put('b'), put('c'), put('d'), put('e')));

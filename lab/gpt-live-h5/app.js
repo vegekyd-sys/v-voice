@@ -13,7 +13,7 @@ import { entryStartup, startVoiceEntry, markVoiceTiming } from "./entry-startup.
 import { createAvatarTasks } from "./avatar-state.mjs";
 import { createAvatarReactions } from "./avatar-reactions.mjs";
 import { createAvatarTelemetry } from "./avatar-telemetry.mjs";
-import { createBoardClient, createLessonGate, createSpokenCursor, followedPage, readEventStream, spokenRate } from "./board-client.mjs";
+import { createBoardClient, createLessonGate, createPageFollower, createSpokenCursor, readEventStream, spokenRate } from "./board-client.mjs";
 import { createAssetsClient } from "./board-assets-client.mjs";
 import { createMediaWarmer } from "./media-references.mjs";
 import { speaksOf, spokenProgress, unspoken, withCuesToCome } from "./board-scene.mjs";
@@ -1067,7 +1067,7 @@ async function startCall(options = {}) {
     if (active.board) {
       // Move the focus mark with V's voice. Relay calls know how much of the
       // reply's audio has played; elsewhere the caption itself is the clock.
-      const cursor = createSpokenCursor(), lessonGate = createLessonGate();
+      const cursor = createSpokenCursor(), lessonGate = createLessonGate(), pages = createPageFollower();
       active.boardFollow = (scene = active.board.scene, canvas = active.board.canvas) => {
         const snapshot = presentation.snapshot();
         // Only the reply V is giving now: after the caller has spoken again,
@@ -1078,8 +1078,9 @@ async function startCall(options = {}) {
           const stats = active.relay?.stats, textLength = Array.from(row.text).length;
           return stats ? cursor.index({ key: row.key, textLength, outputBytes: stats.outputBytes, queuedBytes: stats.queuedOutputBytes, charsPerSecond: spokenRate(row.text) }) : textLength;
         };
-        // (A script gone on on a second page: the first stays up until the voice comes to the second.)
-        const page = speaking ? followedPage({ scene, canvas, text: row.text, index: voiceAt(), complete: row.complete }) : scene;
+        // (A script gone on on pages beside its own: the screen turns as the voice comes to each, also across a pause in the voice.)
+        const at = row ? voiceAt() : 0;
+        const page = pages.page({ scene, canvas, text: row?.text ?? '', index: at, complete: Boolean(row?.complete), over: Boolean(row?.complete) && !speaking && at >= Array.from(row.text).length });
         active.boardPage = page;
         const spoken = lessonGate.view({ scene: page, text: row?.text ?? '', speaking, speaksOf, unspoken,
           progress: () => {

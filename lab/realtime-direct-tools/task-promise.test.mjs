@@ -113,6 +113,9 @@ test('after quick lookups the judge asks only whether V left a follow-up it prom
   const rubric=seen.questions.handOn.instructions;
   assert.match(rubric,/由来电者自己决定/u);assert.match(rubric,/拿不准时答否/u);assert.match(rubric,/要不要多花点时间仔细查、查彻底、再深挖/u);
   assert.doesNotMatch(rubric,/会就答是/u);
+  // (Review of PR #378: the purpose said "is the answer enough?" too; and the caller's yes to V's offer, met with one more search, is handed on.)
+  assert.doesNotMatch(seen.state.purpose,/够不够，/u);assert.match(seen.questions.handOn.predicate,/来电者这一句已经要 V 多花时间仔细查/u);
+  assert.match(rubric,/V 刚问过要不要，来电者答“要”/u);
   assert.match(seen.state.facts,/只用了快速查询/u);assert.match(seen.state.said,/记录里没有/u);
   await judge({request:'查一下',said:''});assert.doesNotMatch(seen.questions.handOn.predicate,/却没有真的交出去/u);assert.equal(seen.state.looked,undefined);
 });

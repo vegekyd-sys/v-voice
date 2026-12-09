@@ -2,7 +2,7 @@
 // to ask the director for a picture, and applies the operations it streams
 // back. Cosmetic like the avatar reactions: nothing here is awaited by speech,
 // tools or the call itself, and a failed request only leaves the board as it was.
-import {applyOp, emptyScene, normalizeOp, normalizeScene, normalizeCanvas, spokenProgress, withCuesToCome, zoneId} from './board-scene.mjs';
+import {applyOp, emptyScene, normalizeOp, normalizeScene, normalizeCanvas, speaksOf, spokenProgress, withCuesToCome, zoneId} from './board-scene.mjs';
 import {orderedTranscriptRows} from './transcript-presentation.mjs';
 
 export const BOARD_REQUEST_TIMEOUT_MS = 25000;
@@ -90,16 +90,36 @@ export function createLessonGate({now = () => Date.now(), patienceMs = 15000} = 
 }
 
 /**
- * The page on the screen while V speaks. A script that had no room on its page goes on on a page
- * beside it (`more`, board-director.mjs), drawn before V reads it: until V's voice comes to that
- * page, the page it went on from stays up (otherwise the screen turned before V had said what was on it).
+ * The page on the screen for a script that had no room on its page and went on on pages beside it
+ * (`more`, board-director.mjs: each drawn before V reads it). The screen is on the newest of those pages
+ * V's voice has come to; before it has come to any, on the script's first page; and it never turns back
+ * to one it has left, so a pause in the voice or a page drawn ahead of it does not turn it there and back.
+ * Once the reply that reads the script has been said in full, it is on the last page.
+ * (Otherwise the screen turned before V had said what was on the page, or ran two pages ahead.)
  */
-export function followedPage({scene, canvas, text = '', index = 0, complete = false}) {
-  if (!scene?.more || !scene.from || !text) return scene;
-  const before = canvas?.zones?.find(zone => zoneId(zone) === scene.from && zone.serial !== scene.serial);
-  if (!before) return scene;
-  const on = page => spokenProgress(page, page.lesson && !complete ? withCuesToCome(page, text) : text, index).focus !== '';
-  return !on(scene) && on(before) ? before : scene;
+export function createPageFollower() {
+  let script = '', furthest = -1;
+  return {
+    /** `over`: the reply being given has been said in full. */
+    page({scene, canvas, text = '', index = 0, complete = false, over = false}) {
+      const chain = [scene];
+      for (let page = scene; page?.more && page.from;) {
+        page = canvas?.zones?.find(zone => zoneId(zone) === page.from && !chain.some(seen => seen.serial === zone.serial));
+        if (!page) break;
+        chain.push(page);
+      }
+      if (chain.length < 2) return scene;
+      const key = zoneId(chain.at(-1));
+      if (key !== script) { script = key; furthest = -1; }
+      const on = page => Boolean(text) && spokenProgress(page, page.lesson && !complete ? withCuesToCome(page, text) : text, index).focus !== '';
+      let at = over && chain.some(page => speaksOf(page, text)) ? 0 : chain.findIndex(on);
+      if (at < 0) at = chain.length - 1;
+      const was = chain.findIndex(page => page.serial === furthest);
+      if (was >= 0 && was < at) at = was;
+      furthest = chain[at].serial;
+      return chain[at];
+    },
+  };
 }
 
 /** Read `data:` events from a streamed response body. */
