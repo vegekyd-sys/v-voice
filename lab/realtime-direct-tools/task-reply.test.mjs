@@ -23,3 +23,10 @@ test('a first hand-on is given what happens after the call, and may run longer t
   assert.match(seen[0].content,/不用在电话上干等/u);assert.equal(JSON.parse(seen[1].content).after,'（交接后的情况）');
   assert.equal(await createTaskReplyWriter({complete:async function*(){yield '很'.repeat(71);}})({request:'x',after:'y'}),'');
 });
+// Candidate call 86d4b442 (12/09): asked to check, the voice model called nothing and said the check had come back.
+test('when V said it had checked but nothing was looked up, the line owns up before going to check', async () => {
+  let seen=null;
+  const write=createTaskReplyWriter({complete:async function*({messages}){seen=messages;yield '（模型写的一句）';}});
+  await write({request:'核对一下',said:'核对结果出来了，之后没有新发布。',dialogue:'来电者：核对一下'});
+  assert.match(seen[0].content,/这一轮其实什么都没查，这句话先老实改口/u);
+});
