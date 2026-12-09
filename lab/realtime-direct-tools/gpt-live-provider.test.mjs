@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';
-import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice} from './gpt-live-provider.mjs';
+import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice,SERVICE_MARKER} from './gpt-live-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
 const signal=()=>({listeners:[],subscribe(fn){this.listeners.push(fn);},emit(v){for(const fn of this.listeners)fn(v);}});
@@ -521,6 +521,17 @@ test('a cough transcribed as a marker is not a turn of the caller\'s',async()=>{
   f.bridge.close();
 });
 
+test('a service marker standing in for the caller\'s words is not a turn of the caller\'s (call d39ea957: "stream_start")',async()=>{
+  const f=await fixture();await ready(f);
+  userSays(f,'u1','stream_start');
+  assert.deepEqual(f.text,[]);assert.deepEqual(f.events.filter(e=>e.speech===false).at(-1),{speech:false,recognized:false});
+  // Words, even English ones, are still the caller's.
+  assert.equal(SERVICE_MARKER.test('stream start'),false);assert.equal(SERVICE_MARKER.test('U701'),false);assert.equal(SERVICE_MARKER.test('新天地附近'),false);
+  userSays(f,'u2','新天地附近');
+  assert.equal(f.text.length,1);
+  f.bridge.close();
+});
+
 test('everything a search returned reaches the model: six passages, the last as whole as the first',()=>{
   const results=Array.from({length:6},(_,i)=>({title:`第${i+1}场比赛`,url:'https://example.com/'+'x'.repeat(90),snippet:`第${i+1}场的比分和得分最高的球员。`+'赛况'.repeat(240),published:'2026-11-20',siteName:'示例站'}));
   const text=gptLiveResultText('web_search',{details:{query:'今天的比赛结果',results},content:[{type:'text',text:'{}'}]});
@@ -706,6 +717,51 @@ test('a typed request is acted on with the tool its words call for: the model do
   // When the model does delegate them after all, the words are acted on once.
   f.bridge.sendUserMessage('那明天上海的天气呢');await pause(10);f.bridge.receive(item(idOf(7),'查明天上海的天气'));await pause(2700);
   assert.equal(f.calls.length,2);assert.equal(f.calls[1].callId,idOf(7));
+});
+test('a new request said while a task runs is acted on when the model only talks about the task (call d9ea18f2)',async()=>{
+  const f=await fixture({tools:END,route:async({text})=>/调研/u.test(text)?{name:'delegate_to_v',args:{question:text}}:/生日/u.test(text)?{name:'memory_search',args:{query:'女儿 生日'}}:/热可可/u.test(text)?{name:'exec',args:{command:'makaron create 热可可'}}:/怎么样/u.test(text)?{name:'openclaw_agent_control',args:{mode:'status'}}:{name:'answer_directly',args:{}}});
+  await ready(f);
+  // With nothing running, a spoken request waits for the model's own delegation.
+  userSays(f,'u0','你记得我女儿生日吗');await pause(2600);assert.equal(f.calls.length,0);
+  say(f,idOf(1),'帮我调研三款扫地机器人');await pause(5);assert.equal(f.calls[0].name,'delegate_to_v');
+  f.bridge.beginBackgroundTool(idOf(1),'调研');
+  userSays(f,'u1','另外你还记得我女儿生日是哪天吗');vSays(f,'a1','还在查扫地机器人，第一款已经看完了。');await pause(2600);
+  assert.deepEqual([f.calls[1]?.name,f.calls[1]?.args],['memory_search',{query:'女儿 生日'}]);assert.match(f.calls[1].callId,/^host_/u);
+  assert(f.events.some(e=>e.diag?.stage==='during-task-unprompted'));
+  // The model's own delegation for the same words, coming late, is not run again.
+  say(f,idOf(2),'另外你还记得我女儿生日是哪天吗');await pause(5);assert.equal(f.calls.length,2);
+  // A question about the running task stays the model's to delegate.
+  userSays(f,'u2','那个做得怎么样了');await pause(2600);assert.equal(f.calls.length,2);
+  // A picture asked for during the task is made (on the candidate it was lost like the cafes).
+  userSays(f,'u3','用你的形象做一张捧着热可可的图片');await pause(2600);
+  assert.deepEqual([f.calls[2]?.name,f.calls[2]?.args?.command],['exec','makaron create 热可可']);
+  // The model's delegation for that turn, coming late in its own words, does not make a second picture.
+  say(f,idOf(3),'做一张热可可的图');await pause(5);assert.equal(f.calls.length,3);
+  // The task is done and V is telling its result: a request said over it is acted on too (candidate call 40a3b09d).
+  f.bridge.completeBackgroundTool(idOf(1),{result:'扫地机器人报告'.repeat(40)},{spokenText:'扫地机器人报告'.repeat(40),displayedFullResult:true,whole:true});
+  f.bridge.receive({type:'turn.created',turn:{id:'a2',role:'assistant'}});
+  userSays(f,'u4','顺便帮我回忆一下女儿生日');await pause(2600);
+  assert.equal(f.calls[3]?.name,'memory_search');
+  // Once V has finished, the model is left to decide again.
+  f.bridge.receive({type:'turn.done',turn:{id:'a2',role:'assistant',transcript:'讲完了'}});
+  userSays(f,'u5','再帮我想想女儿生日那天的安排');await pause(2600);assert.equal(f.calls.length,4);
+  // A later reply of V's is not the result being told: a question over it is the model's too.
+  f.bridge.receive({type:'turn.created',turn:{id:'a3',role:'assistant'}});
+  userSays(f,'u6','女儿生日那天天气怎么样');await pause(2600);assert.equal(f.calls.length,4);
+});
+test('a result told in its own words is given whole, to tell part by part (call d9ea18f2)',async()=>{
+  const f=await fixture();await ready(f);say(f,idOf(2),'帮我调研三款扫地机器人写成报告');await pause(5);
+  f.bridge.beginBackgroundTool(idOf(2),'调研');
+  const report='结论：选石头 P20。\n一、吸力：石头最强。\n二、价格：科沃斯最便宜。\n建议：预算够就买石头。';
+  f.bridge.completeBackgroundTool(idOf(2),{result:report},{spokenText:report,displayedFullResult:true,whole:true});
+  const sent=appends(f),told=sent.slice(sent.findIndex(e=>/后台任务有结果了/u.test(e.content[0].text))).map(e=>e.content[0].text).join('');
+  assert.equal(sent.at(-1).channel,'speakable');
+  assert.match(told,/第一句说结论/u);assert.match(told,/一块一块讲/u);assert.match(told,/二、价格：科沃斯最便宜/u);
+  assert.doesNotMatch(told,/先用一两句话说最要紧的/u);assert.match(told,/屏幕上也有/u);
+  // When the screen did not take the report, the model is not told it is there.
+  say(f,idOf(3),'再调研一下洗地机');await pause(5);f.bridge.beginBackgroundTool(idOf(3),'调研');
+  f.bridge.completeBackgroundTool(idOf(3),{result:report},{spokenText:report,displayedFullResult:true,whole:true,shown:false});
+  assert.doesNotMatch(appends(f).at(-1).content[0].text,/屏幕上也有/u);
 });
 
 // The router writes the tool arguments, so it is told what is on the screen now, as a model calling tools

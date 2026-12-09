@@ -141,6 +141,20 @@ test('what V says before a lookup is not taken for its answer', async () => {
   assert.equal(h.asked[0].said,'今天多云转晴，五到十二度。');
 });
 
+test('V reading its answer out is not silence, whatever moments its playback flickers off (candidates 0404993a, 31727a38)', async () => {
+  const h=harness({verdict:true});
+  h.recovery.user('刚才血压计那个，查得怎么样了');
+  h.recovery.started('memory_search',{});
+  // V's voice plays for 20 s; the page reports it off for a moment every half second.
+  for(let ms=1000;ms<=21000;ms+=250){h.live.playing=ms%500!==0;await h.at(ms);}
+  assert.deepEqual(h.asked,[],'not judged while V is still heard');
+  h.live.playing=false;
+  h.recovery.assistant('四款五星，今天的价位是这些。');
+  await h.at(21500);assert.deepEqual(h.asked,[],'not before the playback has been quiet a while');
+  await h.at(23000);
+  assert.equal(h.asked.length,1);assert.equal(h.asked[0].said,'四款五星，今天的价位是这些。','judged on what V said, not as silence');
+});
+
 test('a follow-up answered from the result the backend already brought back is judged knowing that result', async () => {
   let seen=null;
   const judge=createTaskPromiseJudge({evaluate:async state=>{seen=state;return {answers:{handOn:{type:'noul',noul:0.1}}};}});

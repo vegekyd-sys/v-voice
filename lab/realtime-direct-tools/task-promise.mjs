@@ -40,7 +40,7 @@ const lookup=(name,args)=>LOOKUPS.has(name)||name==='openclaw_agent_control'&&ar
 
 export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=()=>'',known=()=>'',now=Date.now,settleMs=1500,silentMs=4000}) {
   if(typeof judge!=='function')throw Error('a task judge is required');
-  let turn=0,request='',userAt=0,busyAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict,looked=[];
+  let turn=0,request='',userAt=0,busyAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict,looked=[],playedAt=-Infinity;
   return {
     user(text=''){
       const value=String(text??'').trim();if(!value)return;
@@ -61,8 +61,14 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
       // (Silence counts from when the last lookup came back: a model reads a search result for a few seconds before it speaks.)
       if(s.pending){busyAt=t;return;}
       if(s.userSpeaking)return;
+      // V still being heard: its playback must have been quiet a while, not between two packets. GPT Live reads a
+      // reply out before its text is passed on, and the page's playback state flickers off for a moment several times
+      // a second; a check in one of those moments took V reading the result for silence and handed it on again
+      // (candidate 0404993a and 31727a38, 12-09: asked on a redial how the earlier task went).
+      if(s.playing)playedAt=t;
+      if(t-playedAt<settleMs)return;
       // V answered and stopped, or the caller's words were met with silence.
-      if(said?t-saidAt<settleMs||s.playing:t-Math.max(userAt,busyAt)<silentMs||s.playing)return;
+      if(said?t-saidAt<settleMs:t-Math.max(userAt,busyAt)<silentMs)return;
       if(verdict===undefined){
         const asked={turn};verdict=null;
         Promise.resolve().then(()=>judge({request,said:said??'',dialogue:String(dialogue()??''),looked:[...looked],known:String(known()??'')})).catch(()=>null).then(answer=>{

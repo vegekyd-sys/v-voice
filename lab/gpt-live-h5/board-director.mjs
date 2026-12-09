@@ -453,6 +453,17 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       row.heldUntil = now() + holdMs; row.heldAt = now();
     },
     release(id) { const row = owners.get(id); if (row) row.heldUntil = 0; },
+    /**
+     * A backend task's result is about to be told: a new subject for the page, as a caller's new request is.
+     * A thing made earlier in the same caller turn no longer keeps the page to itself (one still being made does).
+     * Call d9ea18f2 (12/09): a picture asked for, then a task's result, with no word from the caller between:
+     * the result was told with nothing drawn, though V said the details were on the screen.
+     */
+    subject(id) {
+      const row = owners.get(id);
+      if (!row) return;
+      row.aheadFor = ''; row.turnNo = (row.turnNo ?? 0) + 1; row.turn = {no: row.turnNo, scene: row.scene, zones: row.zones ?? []};
+    },
     /** Put a prepared picture (a lesson) on a call's board and keep the director's hands off it for `holdMs`. */
     gallery(id,title,items){
       const row=owner(id);row.controller?.abort();shelvePage(row);
