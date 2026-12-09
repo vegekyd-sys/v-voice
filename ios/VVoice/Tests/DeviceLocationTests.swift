@@ -101,7 +101,8 @@ import VVoiceCore
         let now = Date()
         let fix = { (age: TimeInterval, accuracy: Double) in CLLocation(coordinate: .init(latitude: 1.5, longitude: 2.5), altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: now.addingTimeInterval(-age)) }
         XCTAssertNotNil(DeviceLocationResult.recent(fix(5, 30), reduced: false, now: now))
-        XCTAssertNil(DeviceLocationResult.recent(fix(25, 30), reduced: false, now: now))
+        XCTAssertNotNil(DeviceLocationResult.recent(fix(90, 150), reduced: false, now: now))
+        XCTAssertNil(DeviceLocationResult.recent(fix(125, 30), reduced: false, now: now))
         XCTAssertNil(DeviceLocationResult.recent(fix(5, 500), reduced: false, now: now))
         XCTAssertNil(DeviceLocationResult.recent(nil, reduced: false, now: now))
     }
@@ -109,7 +110,8 @@ import VVoiceCore
         let now = Date(), coordinate = CLLocationCoordinate2D(latitude:31.2, longitude:121.4)
         func sample(_ accuracy: Double, _ date: Date) -> CLLocation { CLLocation(coordinate:coordinate, altitude:0, horizontalAccuracy:accuracy, verticalAccuracy:-1, timestamp:date) }
         XCTAssertNil(DeviceLocationResult.reading(sample(-1, now), reduced:false, now:now))
-        XCTAssertNil(DeviceLocationResult.reading(sample(15, now.addingTimeInterval(-31)), reduced:false, now:now))
+        XCTAssertNil(DeviceLocationResult.reading(sample(15, now.addingTimeInterval(-121)), reduced:false, now:now))
+        XCTAssertNotNil(DeviceLocationResult.reading(sample(15, now.addingTimeInterval(-60)), reduced:false, now:now))
         XCTAssertNil(DeviceLocationResult.reading(sample(15, now.addingTimeInterval(6)), reduced:false, now:now))
         XCTAssertEqual(DeviceLocationResult.reading(sample(2000, now), reduced:true, now:now)?.wire["accuracyAuthorization"] as? String, "reduced")
     }

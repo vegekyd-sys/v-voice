@@ -3,8 +3,10 @@ export const LOCATION_TOOL={type:'function',name:'get_current_location',descript
 import {createDeviceRequests} from '../../lib/device-requests.mjs';
 export const locationOperation={timeoutMS:25_000,sideEffect:false,validateArguments(args){if(!args||Object.keys(args).length)throw Error('Location takes no arguments');return {};},validateResult(value,{now}){
  const {latitude,longitude,horizontalAccuracyM,capturedAt,accuracyAuthorization,coordinateSystem,source}=value??{};
- if(![latitude,longitude,horizontalAccuracyM,capturedAt].every(Number.isFinite)||Math.abs(latitude)>90||Math.abs(longitude)>180||horizontalAccuracyM<0||horizontalAccuracyM>100_000||coordinateSystem!=='WGS84'||!['full','reduced'].includes(accuracyAuthorization)||!['core_location','web_geolocation'].includes(source)||now-capturedAt>30_000||now-capturedAt< -5000)throw Error('Invalid/stale device location');
- return {latitude,longitude,horizontalAccuracyM,capturedAt,expiresAt:capturedAt+30_000,coordinateSystem,source,accuracyAuthorization,approximate:accuracyAuthorization==='reduced'||horizontalAccuracyM>100};
+ if(![latitude,longitude,horizontalAccuracyM,capturedAt].every(Number.isFinite)||Math.abs(latitude)>90||Math.abs(longitude)>180||horizontalAccuracyM<0||horizontalAccuracyM>100_000||coordinateSystem!=='WGS84'||!['full','reduced'].includes(accuracyAuthorization)||!['core_location','web_geolocation'].includes(source)||now-capturedAt>120_000||now-capturedAt< -5000)throw Error('Invalid/stale device location');
+ // The phone may answer with the position it already has, up to two minutes old (a new fix took 7–10 s, 12-09):
+ // older than 30 s it is approximate, as a coarse one is; it stays usable for 30 s from when it came.
+ return {latitude,longitude,horizontalAccuracyM,capturedAt,expiresAt:Math.max(capturedAt,now)+30_000,coordinateSystem,source,accuracyAuthorization,approximate:accuracyAuthorization==='reduced'||horizontalAccuracyM>100||now-capturedAt>30_000};
 }};
 export function createDeviceLocation({voiceSessionId,send,now=Date.now,timeoutMS=25_000,capabilities={'location.current':{status:'prompt'}},requests:sharedRequests}){
  let last=null,pending=null;

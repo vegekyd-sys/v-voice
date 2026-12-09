@@ -20,7 +20,7 @@ export function createBrowserDeviceAdapter({voiceSessionId,send,isCurrent,naviga
   navigator.geolocation.getCurrentPosition(position=>{
    if(now()>frame.deadline){finish('failed',undefined,'timeout');return;}
    finish('ok',{latitude:position.coords.latitude,longitude:position.coords.longitude,horizontalAccuracyM:position.coords.accuracy,capturedAt:position.timestamp,coordinateSystem:'WGS84',source:'web_geolocation',accuracyAuthorization:'full'});
-  },error=>finish(error.code===1?'denied':'failed',undefined,error.code===1?'denied':error.code===3?'timeout':'unavailable'),{enableHighAccuracy:true,timeout:Math.max(1,Math.min(20000,frame.deadline-now())),maximumAge:0});
+  },error=>finish(error.code===1?'denied':'failed',undefined,error.code===1?'denied':error.code===3?'timeout':'unavailable'),{enableHighAccuracy:false,timeout:Math.max(1,Math.min(20000,frame.deadline-now())),maximumAge:120000});
   return true;
  }};
 }

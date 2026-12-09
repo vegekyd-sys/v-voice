@@ -11,3 +11,8 @@ test('a request made while one is on its way waits for it; a recent fix is reuse
  f.advance(120001);assert.equal(f.b.recent(120000),null);
  const c=f.b.request();assert.notEqual(c,a);
 });
+test('a position the phone already had, up to two minutes old, is taken as approximate; older is not',async()=>{
+ const f=setup(),p=f.b.request();f.b.receive(f.reply({},{capturedAt:1_800_000_000_000-90_000}));const r=await p;
+ assert.equal(r.ok,true);assert.equal(r.location.approximate,true);assert.equal(r.location.expiresAt,1_800_000_000_000+30_000);
+ const g=setup(),q=g.b.request();g.b.receive(g.reply({},{capturedAt:1_800_000_000_000-121_000}));assert.equal((await q).ok,false);
+});
