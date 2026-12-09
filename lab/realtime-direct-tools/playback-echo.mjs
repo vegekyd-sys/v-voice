@@ -26,6 +26,27 @@ export function playbackEchoLike(heard, playing, {maxUnits = PLAYBACK_ECHO_MAX_U
   return said.filter(unit => reply.has(unit)).length / said.length >= minShare;
 }
 
+/** True when `heard`, recognised after V's line ended (a turn the adapter ended itself, opened over V's voice), is that
+ * line heard again. A whole sentence can come back on a loud speaker (synthetic App calls of 12-09 at -20 dB: the
+ * model took each of V's sentences for the caller's and answered it, call after call). Short scraps follow
+ * playbackEchoLike; longer ones must be V's words in V's order: runs of at least two units found in the line, covering
+ * `minCover` of what was heard. A caller who only picks up a word or two of V's is not echo. */
+export function playbackEchoAfterLike(heard, played, {minCover = 0.8} = {}) {
+  const said = units(heard), line = units(played);
+  if (!said.length || !line.length) return false;
+  if (said.length <= PLAYBACK_ECHO_MAX_UNITS) return playbackEchoLike(heard, played);
+  const text = '\u0001' + line.join('\u0001') + '\u0001';
+  let covered = 0; const rest = [];
+  for (let i = 0; i < said.length;) {
+    let n = 1;
+    while (i + n < said.length && text.includes('\u0001' + said.slice(i, i + n + 1).join('\u0001') + '\u0001')) n++;
+    if (n >= 2) covered += n; else rest.push(said[i]);
+    i += n;
+  }
+  // A request to stop is the caller's even inside V's words; one that is V's own (「不是蜜，是花蜜」) is not.
+  return covered / said.length >= minCover && !EXPLICIT_INTERRUPTION.test(rest.join('')) && !EXPLICIT_INTERRUPTION.test(rest.join(' '));
+}
+
 /** What V is saying now: a reply as it streams, or the whole caption of speech the service
  * speaks for us (a board lesson, a progress line), which comes with a source and no response id. */
 export function createPlaybackText() {

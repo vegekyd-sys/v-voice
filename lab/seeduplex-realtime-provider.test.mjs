@@ -1701,3 +1701,44 @@ test("a model that leaves the caller's turn open gets it ended once the line is 
   // SeedDuplex (no forced end): the service's own end of turn is waited for.
   assert.equal((await run({ forcedTurnEnd: false, speakMs: 200 })).total, 0);
 });
+
+test("a turn we end that opened over V and brings back V's own line is V's echo: never the caller's, never answered", async () => {
+  const { playbackEchoAfterLike } = await import("./realtime-direct-tools/playback-echo.mjs");
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const line = "蜜蜂采回来的不是蜜，是花蜜，主要成分是水和糖。";
+  const run = async ({ overV, heard }) => {
+    const sockets = [], events = [], transcripts = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true, forcedTurnEnd: true,
+      isPlaybackEcho: (text, { after = false } = {}) => after && playbackEchoAfterLike(text, line),
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {}, onToolCall() {},
+      onEvent: (event) => events.push(event), onTranscript: (role, text, final, _id, metadata) => transcripts.push({ role, text, final, ...metadata }),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0,
+      turnEndQuietMs: 120, turnEndSpeechMs: 120, stuckTurnMs: 60_000, speechStallMs: 60_000, replyStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    try {
+      if (overV) bridge.playbackState(true);
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      if (overV) { await tick(50); bridge.playbackState(false); }
+      await tick(500);
+      assert.equal(sockets[0].sent.filter((event) => event.type === "input_audio_buffer.commit").length, 1);
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u", transcript: heard });
+      await tick(20);
+      return { echo: events.some((event) => event.type === "native.playback-echo"), transcript: transcripts.find((t) => t.role === "user") };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  // Opened over V, V's line heard back whole (as recognised, punctuation lost): echo.
+  const echo = await run({ overV: true, heard: "蜜蜂采回来的不是蜜是花蜜主要成分是水和糖" });
+  assert.equal(echo.echo, true);
+  assert.equal(echo.transcript?.playbackEcho, true);
+  // Opened over V, but the caller's own words (one word of V's in them): the caller's.
+  const caller = await run({ overV: true, heard: "那蜜蜂冬天吃什么呢" });
+  assert.equal(caller.echo, false);
+  assert.equal(caller.transcript?.playbackEcho, undefined);
+  // Opened with V quiet: whatever it holds is the caller's, even words like V's.
+  assert.equal((await run({ overV: false, heard: "蜜蜂采回来的不是蜜是花蜜主要成分是水和糖" })).echo, false);
+});

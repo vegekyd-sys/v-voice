@@ -44,3 +44,20 @@ test('what V is saying now follows a streamed reply and a lesson caption', () =>
   playing.observe('新的回答', {responseId: 'next'});
   assert.equal(playing.text, '新的回答');
 });
+
+test('after V stopped, V\'s whole line heard back is echo; the caller picking up a word or two of it is not', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  const line = '因为每趟只能采几十毫克花蜜，积少成多，所以总里程特别长。';
+  assert.equal(playbackEchoAfterLike('因为每趟只能采几十毫克花蜜积少成多所以总里程特别长', line), true);
+  assert.equal(playbackEchoAfterLike('那你说说蜜蜂一天飞多远', line), false);
+  assert.equal(playbackEchoAfterLike('我一般泡水喝', '你平时会用蜂蜜泡水还是抹面包？'), false);
+  assert.equal(playbackEchoAfterLike('等一下，总里程特别长是多长', line), false, 'an explicit interruption is never echo');
+  assert.equal(playbackEchoAfterLike('因为每趟只能采几十毫克花蜜', ''), false);
+});
+
+test('a request to stop said over V\'s whole line is still the caller\'s; V\'s own 「不是」 is not one', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  const line = '蜜蜂采回来的不是蜜，是花蜜，主要成分是水和糖。';
+  assert.equal(playbackEchoAfterLike('蜜蜂采回来的不是蜜是花蜜主要成分是水和糖', line), true);
+  assert.equal(playbackEchoAfterLike('等一下蜜蜂采回来的不是蜜是花蜜主要成分是水和糖', line + '等'), false);
+});
