@@ -117,6 +117,17 @@ test('after quick lookups the judge asks only whether V left a follow-up it prom
   await judge({request:'查一下',said:''});assert.doesNotMatch(seen.questions.handOn.predicate,/却没有真的交出去/u);assert.equal(seen.state.looked,undefined);
 });
 
+// Call 4bb41703 (Candidate ask-first, 12/09): V's "好，我去查一下……" before its memory lookup came in one line with the answer;
+// the judge said 0.61 and it was handed on as the caller hung up. After quick lookups only a clear promise hands on.
+test('after quick lookups a near coin-flip does not hand on; the line said before the lookup is no promise', async () => {
+  let seen=null;const judgeAt=value=>createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:value}}};}});
+  const said='好，我去查一下把 V 做成个人助理这个方向的进展。项目是十月立的，电脑上办事已经跑通，手机上还在初期。';
+  assert.equal((await judgeAt(0.61)({request:'这个方向现在进展怎么样',said,looked:['memory_search']})).handOn,false);
+  assert.match(seen.questions.handOn.instructions,/同一段话里紧接着就讲出了查到的内容，那是这一轮已经查过了/u);
+  assert.equal((await judgeAt(0.85)({request:'这个方向现在进展怎么样',said,looked:['memory_search']})).handOn,true);
+  assert.equal((await judgeAt(0.61)({request:'帮我查一下',said:''})).handOn,true,'a turn with no lookup keeps its own bar');
+});
+
 test('the backend is told what V already said and to go on from it', () => {
   const context=followOnContext('按记录是一百多条。');
   assert.match(context,/按记录是一百多条/u);assert.match(context,/哪些要更正/u);

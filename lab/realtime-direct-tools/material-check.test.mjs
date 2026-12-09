@@ -47,4 +47,6 @@ test('V answers a question first and asks before digging deeper; asking where to
  assert.match(VOICE_HANDOFF_RULE,/来电者说要、好、查吧，再调用 delegate_to_v/u);
  assert.doesNotMatch(VOICE_HANDOFF_RULE,/再在同一轮调用 delegate_to_v 去查实/u);
  assert.match(VOICE_HANDOFF_RULE,/问去哪好、哪个好、怎么选是问你的建议/u);
+ // (Call 4bb41703: a project's progress answered from memory with no question after it.)
+ assert.match(VOICE_HANDOFF_RULE,/凭记忆回答工作、项目、产品此刻做到哪了，要说明这是之前记下的/u);
 });
