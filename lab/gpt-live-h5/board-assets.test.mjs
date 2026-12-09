@@ -158,6 +158,20 @@ test('what the caller asks V to make is the turn\'s picture: what was drawn for 
   assert.equal((await board.run({owner: 'call', trigger: 'assistant_end', turns: [{role: 'user', text: '这张图好在哪'}, {role: 'assistant', text: '这张图好在全员都变成了圆乎乎的Q版，构图和原来的海报一样，颜色更亮，看起来特别热闹，很适合做成贴纸或者头像。'}]})).reason, 'drawn');
 });
 
+test('a task\'s result told after a picture made in the same caller turn is drawn: it is a new subject (call d9ea18f2)', async () => {
+  const board = director(['{"op":"none"}', '{"op":"scene","title":"机票价格"}\n{"op":"put","block":{"id":"l1","t":"list","items":[{"id":"i1","h":"12/18 最便宜","cue":0}]}}']);
+  const shelf = shelfOn(board);
+  await board.run({owner: 'call', trigger: 'user', turns: [{role: 'user', text: '用你的形象做一张拿着可乐的图'}]});
+  shelf.begin('call', {command: "makaron edit --image-model gpt-image-2.6-flare '拿着可乐'", turn: {}});
+  await shelf.finish('call', 'a1', image(POSTER));
+  const told = [{role: 'assistant', text: '票价出来了，下周单程最便宜是十八号五百一，十五号五百十一，二十号五百二十六。'}];
+  // No word from the caller since the picture: before, the result was taken for more words about the picture.
+  assert.equal((await board.run({owner: 'call', trigger: 'assistant_end', turns: told})).reason, 'making');
+  board.subject('call');
+  assert.notEqual((await board.run({owner: 'call', trigger: 'assistant_end', turns: told})).reason, 'making');
+  assert.equal(board.scene('call').title, '机票价格');
+});
+
 test('things made one after another share a page; the video of one takes its frame without leaving the page', async () => {
   const board = director(), shelf = shelfOn(board), make = words => shelf.begin('call', {command: `makaron edit --image-model gpt-image-2.6-flare '${words}'`, turn: {}});
   await shelf.finish('call', make('Q版海报').id, image(POSTER));

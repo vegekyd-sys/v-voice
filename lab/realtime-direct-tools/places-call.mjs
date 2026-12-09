@@ -17,7 +17,16 @@ const regions = new Map();
 const RESEARCH_MS = 3_000, REFERENCE_CHARS = 3_000;
 // "Close by": within the map tool's own first ring (3 km); fewer than three places there is a thin lookup.
 const CLOSE_METRES = 3_000;
-const nearCaller = near => /^\s*here\s*$/iu.test(String(near ?? ''));
+// The caller's own position: "here" as the tool asks, nothing written, or coordinates the model copied from
+// get_current_location (call c02a2b58, 12-09: the position was fetched first and the lookup found nothing near "it";
+// the web, asked about the same words from the server, answered with shops in Singapore).
+const COORDINATES = /^\s*-?\d{1,3}(?:\.\d+)?\s*[,，\s]\s*-?\d{1,3}(?:\.\d+)?\s*$/u;
+const nearKind = near => { const words = String(near ?? '').trim(); return !words ? 'empty' : /^here$/iu.test(words) ? 'here' : COORDINATES.test(words) ? 'coordinates' : 'named'; };
+const nearCaller = near => nearKind(near) !== 'named';
+// A position the phone gave in this call this recently is used again for a lookup near the caller (a walk of a
+// couple of minutes changes little about what is near), instead of asking the phone for another 7–10 s fix.
+const RECENT_FIX_MS = 120_000;
+const whereIsCaller = async (location, signal) => location.recent?.(RECENT_FIX_MS) ?? location.request(signal);
 
 /**
  * Run one recommend_places call. `bridge` is the call's voice bridge, `location` the call's device location (or
@@ -52,8 +61,8 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   if (nearCaller(near)) {
     if (!location) located = 'unavailable';
     else {
-      const answer = await location.request(signal).catch(error => ({ok: false, reason: String(error?.message ?? error).slice(0, 60)}));
-      located = answer?.ok ? 'ok' : answer?.reason ?? 'failed';
+      const answer = await whereIsCaller(location, signal).catch(error => ({ok: false, reason: String(error?.message ?? error).slice(0, 60)}));
+      located = answer?.ok ? answer.reused ? 'reused' : 'ok' : answer?.reason ?? 'failed';
       if (answer?.ok) here = {lat: answer.location.latitude, lng: answer.location.longitude};
     }
   }
@@ -66,13 +75,16 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   // "Near me" without the phone's position: the writer asks for a place instead of saying nothing was found.
   if (nearCaller(near) && !here) found = {...found, missing: 'location'};
   // (Where the caller is is not written down: only whether it was known, and how far the lookup got.)
-  audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(found.via ? {via: found.via} : {}), ...(failure ? {failure} : {})});
+  audit({type: 'places.lookup', voiceSessionId: owner, callId: call.callId, near: nearKind(near), located, from: found.from, found: found.places.length, ms: Date.now() - started, ...(found.via ? {via: found.via} : {}), ...(failure ? {failure} : {})});
   const close = found.places.filter(place => place.metres === undefined || place.metres <= CLOSE_METRES).length;
   const thin = close < 3;
   if (!searching && !failure && found.from === 'here' && thin && found.city) searching = lookAround(found.city);
   // Only a thin lookup is given the web: beside a map that found what was asked, the writer added the web's shops
   // (no card, open or not unknown: 2 of 5 runs, 12-09), so there the map answers alone and nothing waits for the web.
-  const reference = searching && thin ? await searching : '';
+  // A place the map looked for and could not put anywhere, with nothing found, is not searched for on the web either:
+  // asked from the server, the web answers for the server's own country (c02a2b58: shops in Singapore). The writer
+  // asks the caller where instead. (A map that failed, or found places it could not measure, still has the web.)
+  const reference = searching && thin && !(!failure && found.from === 'none' && !found.places.length) ? await searching : '';
   // The map looked and found nothing for this word (12-08, call d1b04a4d: 「明天去哪玩」 written as the search word,
   // twice). The map finds kinds of places, not wishes. A model that acts on a note from the service (`retell`: Gemini,
   // GPT Live) is told so and chooses again itself: a search, the map with a kind, or a question. SeedRealtime and
@@ -128,13 +140,13 @@ const ALSO = {transit: 'driving', bicycling: 'driving'};
  * way drawn on a page of its own. Answers the facts for the voice model to say (an ordinary tool result).
  */
 export async function showRoute({call, owner, location, places, invoke, signal, record = () => {}}) {
-  const started = Date.now(), {to, from = '', mode = ''} = call.args ?? {};
+  const started = Date.now(), {to, mode = ''} = call.args ?? {}, from = nearCaller(call.args?.from) ? '' : String(call.args.from).trim();
   let here = null, located = 'not-asked';
-  if (!String(from).trim()) {
+  if (!from) {
     if (!location) located = 'unavailable';
     else {
-      const answer = await location.request(signal).catch(error => ({ok: false, reason: String(error?.message ?? error).slice(0, 60)}));
-      located = answer?.ok ? 'ok' : answer?.reason ?? 'failed';
+      const answer = await whereIsCaller(location, signal).catch(error => ({ok: false, reason: String(error?.message ?? error).slice(0, 60)}));
+      located = answer?.ok ? answer.reused ? 'reused' : 'ok' : answer?.reason ?? 'failed';
       if (answer?.ok) here = {lat: answer.location.latitude, lng: answer.location.longitude};
     }
   }

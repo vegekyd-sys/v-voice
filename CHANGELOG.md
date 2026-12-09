@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-09 — Places near the caller; V answers first and asks before digging deeper (`voice-link-fixes.20261209.2`)
+
+Combines #375 (registration of `voice-link-places.20261209.1`), #376, #377, #378 and #379, each reviewed and fixed, in `claude/voice-link-fixes-release`.
+
+- SeedRealtime stall at the hand-off (#376): a reply that has said nothing for 8 s, with the caller quiet 3 s and no tool out, reconnects to the same conversation (`reply-stall`); an opened reply no longer counts as progress. GPT Live 1.1 after a redial tells the task's result instead of running it again. The hand-on judge waits for V to stop; a service marker is not a caller line.
+- GPT Live 1.1 results (#377): with no script, a screen and `explains:'speech'`, the whole result goes to the model to tell in its own words. A tool the router chose is started for the caller's words while a task runs or V is telling a result (not task-control tools); the same request is not run twice. While a task runs, a router answer that failed (most often its 3.5 s limit) is asked for once more, since the agent would refuse a second task. A result after a picture is drawn on the board.
+- Answer first, ask before digging deeper (#378): `VOICE_HANDOFF_RULE` answers from what V has and asks before `delegate_to_v` when unsure; the host no longer hands on after V's own lookups (`task-promise` follow-on only for a promise not kept or a caller's yes). Results open a page of their own; the board follows the page V's voice has reached along the whole chain and only turns forward.
+- Places near the caller (#379): `near` written as here, coordinates or nothing means the caller's position; a position under 2 minutes old is reused (approximate after 10 s); one phone request is shared by every waiter; a place the map could not put anywhere gets no web answer. The web page asks for a cached position up to 110 s old without high accuracy. The App (`DeviceLocation.swift`: 100 m accuracy, an at-once recent fix, 1.5 s settle) needs a new build after this release.
+- Known issues, not fixed here: GPT Live 1.1 sometimes runs the same places lookup twice; GPT Live 1.1 does not resume a result the caller cut off on every call; `session.test.mjs` "a burst of the caller's audio after an uplink stall" is timing-flaky on main too.
+
 ## 2026-12-09 — Phone V and backend V as one; places search first (`voice-link-places.20261209.1`)
 
 Combines #357, #364, #368, #370 (in #371), #369, #372, #373 and the places web search beside the map (`claude/places-web-beside-map`).

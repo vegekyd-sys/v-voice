@@ -81,15 +81,16 @@ test('the judge is told what the host knows and reads the dialogue', async () =>
   assert.match(seen.facts,/没有把任何事交出去/u);assert.match(seen.dialogue,/佛罗伦萨/u);
 });
 
-test('a turn answered after quick lookups alone is judged for whether the answer was enough', async () => {
+test('a turn answered after quick lookups alone is still judged, for a follow-up V said it would make', async () => {
   const h=harness();
   h.recovery.user('这几周那个项目进展怎么样，出了多少条');
   h.recovery.started('memory_search');h.recovery.started('memory_search');
-  h.recovery.assistant('按我记得的是一百多条，但这是旧记录，没核实。');
+  h.recovery.assistant('按我记得的是一百多条，但这是旧记录，我去拉一下实时数。');
   assert.equal(h.recovery.holds(),true);
   await h.at(1600);assert.deepEqual(h.asked[0].looked,['memory_search']);
-  await h.at(1700);assert.deepEqual(h.started,[{request:'这几周那个项目进展怎么样，出了多少条',said:'按我记得的是一百多条，但这是旧记录，没核实。',silent:false,looked:['memory_search']}]);
+  await h.at(1700);assert.deepEqual(h.started,[{request:'这几周那个项目进展怎么样，出了多少条',said:'按我记得的是一百多条，但这是旧记录，我去拉一下实时数。',silent:false,looked:['memory_search']}]);
   assert.deepEqual(h.events.map(e=>e.looked),[['memory_search']]);
+  assert.deepEqual(h.events.map(e=>e.followOn),[true],'the log tells which question was asked');
 });
 
 test('any other tool in the turn still leaves it alone', async () => {
@@ -100,14 +101,34 @@ test('any other tool in the turn still leaves it alone', async () => {
   }
 });
 
-test('the judge asks whether a looked-up answer was enough, and sees what V said', async () => {
+// Calls 0ff21072 and d9ea18f2 (production 12/09): V answered a weekend-trip question and a flight-price question from its own
+// web search, and the old question ("was that enough?") handed both on. Whether to dig deeper is the caller's call now.
+test('after quick lookups the judge asks only whether V left a follow-up it promised undone, not whether its answer was enough', async () => {
   let seen=null;
   const judge=createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:0.2}}};}});
   const verdict=await judge({request:'他昨天工作做得怎么样',said:'记录里没有他昨天的产出。',looked:['memory_search','read']});
   assert.equal(verdict.handOn,false);
-  assert.match(seen.questions.handOn.predicate,/够不够/u);assert.equal(seen.state.looked,'memory_search、read');
+  assert.match(seen.questions.handOn.predicate,/却没有真的交出去/u);assert.doesNotMatch(seen.questions.handOn.predicate,/够不够/u);
+  assert.equal(seen.state.looked,'memory_search、read');
+  const rubric=seen.questions.handOn.instructions;
+  assert.match(rubric,/由来电者自己决定/u);assert.match(rubric,/拿不准时答否/u);assert.match(rubric,/要不要多花点时间仔细查、查彻底、再深挖/u);
+  assert.doesNotMatch(rubric,/会就答是/u);
+  // (Review of PR #378: the purpose said "is the answer enough?" too; and the caller's yes to V's offer, met with one more search, is handed on.)
+  assert.doesNotMatch(seen.state.purpose,/够不够，/u);assert.match(seen.questions.handOn.predicate,/来电者这一句已经要 V 多花时间仔细查/u);
+  assert.match(rubric,/V 刚问过要不要，来电者答“要”/u);
   assert.match(seen.state.facts,/只用了快速查询/u);assert.match(seen.state.said,/记录里没有/u);
-  await judge({request:'查一下',said:''});assert.doesNotMatch(seen.questions.handOn.predicate,/够不够/u);assert.equal(seen.state.looked,undefined);
+  await judge({request:'查一下',said:''});assert.doesNotMatch(seen.questions.handOn.predicate,/却没有真的交出去/u);assert.equal(seen.state.looked,undefined);
+});
+
+// Call 4bb41703 (Candidate ask-first, 12/09): V's "好，我去查一下……" before its memory lookup came in one line with the answer;
+// the judge said 0.61 and it was handed on as the caller hung up. After quick lookups only a clear promise hands on.
+test('after quick lookups a near coin-flip does not hand on; the line said before the lookup is no promise', async () => {
+  let seen=null;const judgeAt=value=>createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:value}}};}});
+  const said='好，我去查一下把 V 做成个人助理这个方向的进展。项目是十月立的，电脑上办事已经跑通，手机上还在初期。';
+  assert.equal((await judgeAt(0.61)({request:'这个方向现在进展怎么样',said,looked:['memory_search']})).handOn,false);
+  assert.match(seen.questions.handOn.instructions,/同一段话里紧接着就讲出了查到的内容，那是这一轮已经查过了/u);
+  assert.equal((await judgeAt(0.85)({request:'这个方向现在进展怎么样',said,looked:['memory_search']})).handOn,true);
+  assert.equal((await judgeAt(0.61)({request:'帮我查一下',said:''})).handOn,true,'a turn with no lookup keeps its own bar');
 });
 
 test('the backend is told what V already said and to go on from it', () => {
@@ -141,6 +162,20 @@ test('what V says before a lookup is not taken for its answer', async () => {
   assert.equal(h.asked[0].said,'今天多云转晴，五到十二度。');
 });
 
+test('V reading its answer out is not silence, whatever moments its playback flickers off (candidates 0404993a, 31727a38)', async () => {
+  const h=harness({verdict:true});
+  h.recovery.user('刚才血压计那个，查得怎么样了');
+  h.recovery.started('memory_search',{});
+  // V's voice plays for 20 s; the page reports it off for a moment every half second.
+  for(let ms=1000;ms<=21000;ms+=250){h.live.playing=ms%500!==0;await h.at(ms);}
+  assert.deepEqual(h.asked,[],'not judged while V is still heard');
+  h.live.playing=false;
+  h.recovery.assistant('四款五星，今天的价位是这些。');
+  await h.at(21500);assert.deepEqual(h.asked,[],'not before the playback has been quiet a while');
+  await h.at(23000);
+  assert.equal(h.asked.length,1);assert.equal(h.asked[0].said,'四款五星，今天的价位是这些。','judged on what V said, not as silence');
+});
+
 test('a follow-up answered from the result the backend already brought back is judged knowing that result', async () => {
   let seen=null;
   const judge=createTaskPromiseJudge({evaluate:async state=>{seen=state;return {answers:{handOn:{type:'noul',noul:0.1}}};}});
@@ -164,4 +199,15 @@ test('asking how the backend is doing is a lookup: finding nothing running and p
   const c=harness();c.recovery.user('别做了');c.recovery.started('openclaw_agent_control',{mode:'cancel'});
   c.recovery.assistant('好，停了。');await c.at(5000);await c.at(6000);
   assert.equal(c.asked.length,0);
+});
+
+// Candidate ask-first calls aca33230 and 7701768f (12/09).
+test('the judge with no lookup: a question only the caller can answer waits; V saying work runs when none does is handed on', async () => {
+  let seen=null;
+  const judge=createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:0.1}}};}});
+  await judge({request:'从我家去古镇要多少时间',said:'你家在哪，告诉我我马上帮你查。'});
+  const rubric=seen.questions.handOn.instructions;
+  assert.match(rubric,/哪怕顺口说了“告诉我我马上帮你查”，也是在等来电者回答，是否/u);
+  assert.match(rubric,/不管来电者这句话识别成了什么（语音识别会错），都是是/u);
+  assert.match(seen.state.facts,/没有调用任何工具/u);
 });

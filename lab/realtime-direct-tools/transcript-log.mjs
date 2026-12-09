@@ -222,11 +222,15 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type});
     // A caller's turn that asked for work the model did not hand on (task-promise.mjs): the verdict, then what the host did.
+    // Which question was asked (after quick lookups or not) and which lookups V had made: tool names only.
+    // (Calls 0ff21072 and d9ea18f2, 12/09: without them, a hand-on after V's own web search read as one after no lookup.)
     if(event.type==='task.promise-judged')return enqueue({...owner,type:event.type,handOn:event.handOn===true,silent:event.silent===true,
+      ...(typeof event.followOn==='boolean'?{followOn:event.followOn}:{}),
+      ...(Array.isArray(event.looked)?{looked:event.looked.filter(name=>typeof name==='string'&&/^[a-z_]{1,40}$/u.test(name)).slice(0,8)}:{}),
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(['task.promise-started','task.promise-nudged','task.promise-adopted'].includes(event.type))return enqueue({...owner,type:event.type,
-      ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.silent==='boolean'?{silent:event.silent}:{})});
+      ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.silent==='boolean'?{silent:event.silent}:{}),...(event.followOn===true?{followOn:true}:{})});
     // A wordless turn stopped holding V's output; speech the voice service stopped making was resumed or given up.
     if(['floor.released-wordless','speech.resumed','speech.halted-dropped'].includes(event.type))return enqueue({...owner,type:event.type,
       ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{}),

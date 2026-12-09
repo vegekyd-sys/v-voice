@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-place-actions-20261208",
-  "version": "voice-place-actions.20261208.1",
-  "entryCommit": "3e7b27f54636fe9236abf0c4373c235765e4854f",
-  "deviceEntryCommit": "3e7b27f54636fe9236abf0c4373c235765e4854f",
-  "filesSha256": "9755fece7f216eb6db458a243de24500d52ab8c9fb4deefb3a9f1d31fecfc8d7",
-  "registration": "voice-place-actions-20261208/release.json",
-  "previousEntryCommit": "682822e97d9c226e7b406b18381b76f124a628ca",
+  "release": "voice-link-places-20261209",
+  "version": "voice-link-places.20261209.1",
+  "entryCommit": "777bd5127fbbaff14212f42b8fe92df4520efaff",
+  "deviceEntryCommit": "777bd5127fbbaff14212f42b8fe92df4520efaff",
+  "filesSha256": "912094fd9724609bc5894009c96fa1685ad3bdda162dc2bbeb3eedf739c622d7",
+  "registration": "voice-link-places-20261209/release.json",
+  "previousEntryCommit": "3e7b27f54636fe9236abf0c4373c235765e4854f",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-08T19:40:00+08:00",
-  "runtimeDifference": "地点卡片底部加虚线底栏：左边小字导航，右边粉色电话按钮（tel: 链接）；卡片按内容定高。App 需 build 61 才能拨号。"
+  "validatedAt": "2026-12-09T03:07:00+08:00",
+  "runtimeDifference": "电话 V 和后台 V 连成一个（自己交后台、做到哪了、结果先结论分块讲、图片视频发到群）；SR 卡轮重连与讲稿续讲；地点先搜再上地图，地图少于 3 家时照网上推荐；卡片跟讲解滑动。带着已知问题上线：SR 交接那一刻可能卡住，GPT Live 1.1 重拨后重查任务。"
 }

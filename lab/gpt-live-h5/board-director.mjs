@@ -424,6 +424,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // (The pictures up before this lesson's script: the page opened on the caller's question. They are not the
       // lesson's own pictures, so they do not stand in the way of the one it may draw: see mayDraw.)
       if (!row.notes || row.lessonTurn !== (row.turnNo ?? 0)) row.opening = new Set(scenePictures(row.scene));
+      // A finished task's result is told on a page of its own, beside the page drawn while it was asked
+      // for (call 22fea285: the result went on that page, which had room for two of its twelve lines).
+      if (notes?.result && !(row.notes?.result && row.lessonTurn === (row.turnNo ?? 0))) row.freshFrom = row.scene.blocks.length ? {serial: row.scene.serial, turn: row.turnNo ?? 0} : null;
+      // (Only for that result: a draw of it that put nothing does not open a page, titled for it, for whatever comes next.)
+      else if (!notes?.result) row.freshFrom = null;
       row.notes = notes; row.expectUntil = 0; row.lessonTurn = row.turnNo ?? 0;
       // The script is known before V has said a word of it: its page is started now,
       // not when the caller's screen comes back to ask (about a second and a half later).
@@ -453,6 +458,17 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       row.heldUntil = now() + holdMs; row.heldAt = now();
     },
     release(id) { const row = owners.get(id); if (row) row.heldUntil = 0; },
+    /**
+     * A backend task's result is about to be told: a new subject for the page, as a caller's new request is.
+     * A thing made earlier in the same caller turn no longer keeps the page to itself (one still being made does).
+     * Call d9ea18f2 (12/09): a picture asked for, then a task's result, with no word from the caller between:
+     * the result was told with nothing drawn, though V said the details were on the screen.
+     */
+    subject(id) {
+      const row = owners.get(id);
+      if (!row) return;
+      row.aheadFor = ''; row.turnNo = (row.turnNo ?? 0) + 1; row.turn = {no: row.turnNo, scene: row.scene, zones: row.zones ?? []};
+    },
     /** Put a prepared picture (a lesson) on a call's board and keep the director's hands off it for `holdMs`. */
     gallery(id,title,items){
       const row=owner(id);row.controller?.abort();shelvePage(row);
@@ -603,7 +619,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         const expecting = (row.expectUntil ?? 0) > now();
         if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; return report('waiting', {rev: row.scene.rev}); }
       }
-      let ops = 0, firstOpMs = null, none = false, retired = false;
+      let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0;
       // The page's pictures looked at with V's words (see `eye`), and the places V talks about pinned on
       // them; the run's screens get the pins as they come. Each picture is looked at by itself, with the
       // clauses from where V gets to its thing up to where V gets to the next pictured thing, all at once:
@@ -707,6 +723,25 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           // `row.zones` the others. A new topic opens a page beside them, and V can go back to one.
           row.zones ??= [];
           const shelve = () => { if (row.scene.blocks.length) { row.zones = [...row.zones.filter(zone => zone.serial !== row.scene.serial), row.scene].sort((a, b) => a.serial - b.serial).slice(-7); } };
+          // The script goes on on a new page beside this one (titled as the script is, drawn from this page).
+          // (`more`: the script's page goes on, and the screen turns when V's voice comes to it: board-client.mjs createPageFollower.)
+          const spill = more => {
+            const from = zoneId(row.scene), serial = row.scene.serial, title = Array.from(String(row.notes?.title || row.scene.title || '')).slice(0, 40).join('');
+            row.recent = [...(row.recent ?? []), ...new Set(row.scene.blocks.map(block => block.t).filter(type => !['photo', 'sticky', 'note'].includes(type)))].slice(-6);
+            shelve();
+            row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(zone => zone.serial)) + 1;
+            row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title, lesson: true, late: true, ...flags, from, ...(more ? {more: true} : {})};
+            row.openedAt = now(); row.spilled = {serial, turn: row.turnNo ?? 0};
+            drawn.push({op: 'scene', title, from});
+          };
+          if (op.op === 'put') {
+            // (Armed when a result's notes came: its first block opens its page, unless the illustrator has gone to another.)
+            if (row.freshFrom) { const armed = row.freshFrom; row.freshFrom = null; if (armed.turn === (row.turnNo ?? 0) && row.notes?.result && armed.serial === row.scene.serial && row.scene.blocks.length) spill(false); }
+            // A block of the page the script went on from is that page's: drawn again, it is not drawn a second time here.
+            // (Within the caller's turn it went on in: a later answer's page reuses ids such as b1 and l1.)
+            const left = row.spilled && row.spilled.turn === (row.turnNo ?? 0) && row.spilled.serial !== row.scene.serial ? row.zones.find(zone => zone.serial === row.spilled.serial) : null;
+            if (left?.blocks.some(block => block.id === op.block.id) && !row.scene.blocks.some(block => block.id === op.block.id)) return;
+          }
           if (op.op === 'zone') {
             const back = row.zones.find(zone => zoneId(zone) === op.id);
             if (!back || back.serial === row.scene.serial) return;
@@ -811,7 +846,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
             }
             // One screen: a page holds four blocks. More would only shrink it or make it scroll.
-            if (op.op === 'put' && row.scene.blocks.length >= 4 && !row.scene.blocks.some(block => block.id === op.block.id)) return;
+            // A script's lines are not lost for want of room: they go on on a page beside it.
+            if (op.op === 'put' && row.scene.blocks.length >= 4 && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted) { crowded++; return; } spill(true); }
             // A page that was never opened by name (the first thing drawn in a call) is opened by its first block.
             if (op.op === 'put' && row.scene.serial === 0) { row.pages = (row.pages ?? 0) + 1; row.scene = {...row.scene, serial: row.pages}; row.openedAt = now(); }
             let next = applyOp({...row.scene, pending: null}, op);
@@ -858,7 +894,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         if (ahead && !controller.signal.aborted && ops) row.aheadFor = script(row.notes?.script);
         if (trigger === 'user' && !ops && !controller.signal.aborted && !row.aheadFor) row.aheadFor = scriptPage;
         const looked = eye && stream && said && !controller.signal.aborted ? await look() : null;
-        return report(controller.signal.aborted ? 'superseded' : ops || looked?.pins ? 'drawn' : none ? 'none' : 'empty', {ops, firstOpMs, rev: row.scene.rev, ...(looked ? {eye: looked} : {})});
+        return report(controller.signal.aborted ? 'superseded' : ops || looked?.pins ? 'drawn' : none ? 'none' : 'empty', {ops, firstOpMs, rev: row.scene.rev, ...(crowded ? {crowded} : {}), ...(looked ? {eye: looked} : {})});
       } catch {
         return report(controller.signal.aborted ? 'superseded' : 'provider_failed', {ops, firstOpMs, rev: row.scene.rev});
       } finally {
