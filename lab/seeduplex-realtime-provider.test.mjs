@@ -1785,3 +1785,34 @@ test("V's recent lines are kept for an echo heard after V stopped", async () => 
   assert.equal(text.text, "蜜蜂采回来的不是蜜，是花蜜。");
   assert.equal(text.recent, "好，我讲讲。蜜蜂采回来的不是蜜，是花蜜。");
 });
+
+test("SeedRealtime: a tool its answer to V's echo calls before carrying an id is not run; the caller's next words are answered as usual", async () => {
+  const { playbackEchoAfterLike } = await import("./realtime-direct-tools/playback-echo.mjs");
+  const socket = new FakeSocket(), tools = [], stages = [];
+  const line = "好像没人在说话了，我先挂了，有事再叫我。";
+  const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd: true,
+    tools: [{ type: "function", name: "end_call", parameters: { type: "object" } }, { type: "function", name: "web_search", parameters: { type: "object" } }],
+    isPlaybackEcho: (text, { after = false } = {}) => after && playbackEchoAfterLike(text, line),
+    onAudio() {}, onTranscript() {}, onClearAudio() {}, onEvent() {}, onDiagnostic: (d) => stages.push(d.stage),
+    onToolCall: (call) => tools.push(call.name), onError: (e) => assert.fail(e.message), onClose() {} },
+    { createWebSocket: async () => socket, stuckTurnMs: 60_000, speechStallMs: 60_000, replyStallMs: 60_000 });
+  const connect = bridge.connect(); await new Promise((r) => setImmediate(r)); socket.open(); socket.message({ type: "session.created" }); await connect;
+  const e = (x) => socket.message(x);
+  e({ type: "response.output_audio.started", response_id: "bye" }); e({ type: "response.done", response: { id: "bye", status: "completed" } });
+  bridge.playbackState(true);
+  e({ type: "conversation.item.input_audio_transcription.started" });
+  bridge.playbackState(false);
+  e({ type: "conversation.item.input_audio_transcription.completed", transcript: "好像没人在说话了我先挂了有事再叫我" });
+  e({ type: "response.created" });
+  e({ type: "response.function_call_arguments.done", items: [{ call_id: "c1", name: "end_call", arguments: "{}" }] });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(tools, []);
+  assert.ok(stages.includes("echo-answer-tool-dropped"));
+  // The caller then really speaks: what the model calls for it runs.
+  e({ type: "conversation.item.input_audio_transcription.started" });
+  e({ type: "conversation.item.input_audio_transcription.completed", transcript: "等等，帮我查一下明天的天气" });
+  e({ type: "response.function_call_arguments.done", items: [{ call_id: "c2", name: "web_search", arguments: "{\"query\":\"明天天气\"}" }] });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(tools, ["web_search"]);
+  bridge.close();
+});

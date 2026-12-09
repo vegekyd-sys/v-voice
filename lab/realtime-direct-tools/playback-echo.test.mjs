@@ -61,3 +61,11 @@ test('a request to stop said over V\'s whole line is still the caller\'s; V\'s o
   assert.equal(playbackEchoAfterLike('蜜蜂采回来的不是蜜是花蜜主要成分是水和糖', line), true);
   assert.equal(playbackEchoAfterLike('等一下蜜蜂采回来的不是蜜是花蜜主要成分是水和糖', line + '等'), false);
 });
+
+test('after V stopped, a scrap is the caller\'s: the end of a sentence cut in two, a 「我」, a 「好」', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  const recent = '要不要我再补一个小例子，比如拿手电筒照过晃动的热气？好，我讲讲。彩虹是阳光被雨滴折射形成的。';
+  for (const scrap of ['成的。', '我', '好我讲讲', '我要去']) assert.equal(playbackEchoAfterLike(scrap, recent), false, scrap);
+  // Common pairs of characters in V's lines do not make a sentence of the caller's into echo.
+  assert.equal(playbackEchoAfterLike('彩虹为什么是弯的呢', recent), false);
+});

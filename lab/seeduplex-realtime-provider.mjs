@@ -1334,6 +1334,12 @@ export class SeeduplexRealtimeVoiceBridge {
       }
     }
     if (responseId && this.retiredResponses.has(responseId) && type?.startsWith("response.")) return;
+    // SeedRealtime's answer to V's echo can call a tool before any of its events carries an id (12-09: end_call, answering
+    // V's own goodbye heard back, began the hang-up again; V said goodbye five times). Such a call is part of that answer.
+    if (this.request.forcedTurnEnd && this.echoAnswerAt != null && !replay && !responseId && type?.startsWith("response.function_call")) {
+      if (Date.now() - this.echoAnswerAt <= PLAYBACK_ECHO_REPLY_MS) return void this.#diagnostic({stage: "echo-answer-tool-dropped"});
+      this.echoAnswerAt = null;
+    }
     if(this.request.nativeDuplex){
       // response.done carries usage and can arrive after the next turn starts.
       // An anonymous terminal cannot finish an identified new playback queue.
@@ -1517,8 +1523,10 @@ export class SeeduplexRealtimeVoiceBridge {
       // (forcedTurnEnd; ended by us or by itself): V's whole line heard again is echo too, after V has stopped.
       const overV = this.forcedOverV || this.request.forcedTurnEnd && Boolean(this.closedTurn?.overReply || this.closedTurn?.nearV);
       this.forcedOverV = false; this.closedTurn = null;
+      this.echoAnswerAt = null;
       if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(this.request.isPlaybackEcho?.(spoken)||overV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
         this.playbackEchoAt=Date.now();
+        if (this.request.forcedTurnEnd) this.echoAnswerAt = this.playbackEchoAt;
         this.request.onEvent?.({direction:'server',type:'native.playback-echo',preservedResponseId:this.audioResponseId});
       }
       if (this.injectedCancelPending) {
