@@ -70,6 +70,18 @@ const REPLY_STALL_MS = 8_000;
 // reconnected to the same conversation, as for a stalled answer. A turn opened while V was quiet is never cut short:
 // people talking on for a minute are waited for (f07c7da7: 44 s, answered when they stopped).
 const STUCK_TURN_MS = 12_000;
+// A model that does not end the caller's turn by itself (request.forcedTurnEnd, SeedRealtime): once the caller's line has
+// been quiet this long (no frame of ours above VOICE_RMS), nothing of V is still being heard or made, and no tool is out,
+// the turn is ended with input_audio_buffer.commit, the documented forced end of turn, once per turn. SeedDuplex ends
+// such turns itself (an empty completed for a turn opened on nothing); SeedRealtime leaves them open, and while one is
+// open it neither answers nor goes on with V's line. Its own adapter did this until 12-06 (64 times on production
+// 12-02..05; 58 brought the caller's words a median 0.6 s later); SeedDuplex's adapter, which SeedRealtime uses since,
+// did not, and such turns were left open until the call ended (12-06..08) or the call was reconnected (12-09: 21
+// reconnects in 7 of 10 calls, each cutting V off). The reconnect (STUCK_TURN_MS) stays for a turn this does not end.
+const TURN_END_QUIET_MS = 2_000;
+// V's audio made this recently still counts as V speaking (the phone may not yet have said it is playing). A commit that
+// does not end the turn is not sent again: the stuck-turn watch takes over.
+const TURN_END_SPEECH_MS = 2_000;
 // A turn is only taken for stuck once the caller has stopped speaking this long and the service still has not ended it
 // (it ends a finished sentence in about 1–1.6 s). One that stays open longer than STUCK_TURN_HARD_MS goes regardless.
 // (Synthetic call ff9ca87b, 12-08 23:2x: a 12-s request was cut by the reconnect as it ended and never heard at all.)
@@ -740,6 +752,15 @@ export class SeeduplexRealtimeVoiceBridge {
     this.#videoTick();
     const now = Date.now();
     const turn = this.turnOpen;
+    if (this.request.forcedTurnEnd && turn && !turn.committed && this.ready && !this.reconnecting && !this.terminal &&
+      now - turn.at >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
+      now - (this.lastVoicedAt ?? 0) >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
+      now - (this.lastOutputAudioAt ?? 0) >= (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS) &&
+      !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && !this.typedFlush && now - this.lastInputAt < 2_000) {
+      turn.committed = true;
+      this.#send({ type: "input_audio_buffer.commit" });
+      this.#diagnostic({ stage: "turn-committed", openMs: now - turn.at, overReply: Boolean(turn.overReply) });
+    }
     const stuckMs = this.options.stuckTurnMs ?? STUCK_TURN_MS;
     // (Its own length is no sign: people speak for more than 12 s. The caller has stopped and the turn is still open.)
     const quietMs = now - Math.max(this.lastVoicedAt ?? 0, turn?.at ?? 0);
@@ -1270,6 +1291,7 @@ export class SeeduplexRealtimeVoiceBridge {
     // when it came without one. The done of an answer it replaced, arriving late, leaves it open (call fa27bd3b, 12-08:
     // the answer before a tool call finished 0.3 s into the next, which then stopped after 2.3 s; with the watch closed,
     // the caller talked to a silent V for 113 s).
+    if (!replay && type === "response.output_audio.delta") this.lastOutputAudioAt = Date.now();
     if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default" && (responseId ?? true);
     if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type) &&
       (!responseId || this.modelSpeechOpen === true || this.modelSpeechOpen === responseId)) this.modelSpeechOpen = false;

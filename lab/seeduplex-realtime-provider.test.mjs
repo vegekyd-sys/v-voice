@@ -1656,3 +1656,48 @@ test("a turn not opened over a reply is reconnected once the caller has been qui
   assert.equal(held.stages.filter((event) => event.stage === "turn-stuck-held").length, 1);
   assert.equal(held.stages.find((event) => event.stage === "turn-stuck-held").phonePlaying, true);
 });
+
+test("a model that leaves the caller's turn open gets it ended once the line is quiet, once, never over V or a speaking caller; SeedDuplex is left to end its own", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const voiced = Buffer.alloc(640); for (let i = 0; i < 320; i++) voiced.writeInt16LE(i % 20 < 10 ? 4000 : -4000, i * 2);
+  const run = async ({ forcedTurnEnd = true, speakMs = 0, playing = false, complete = false, tool = false, checkAt = speakMs + 500 } = {}) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true, forcedTurnEnd,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {}, onToolCall() {},
+      onDiagnostic: (event) => stages.push(event),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0,
+      turnEndQuietMs: 120, turnEndSpeechMs: 120, stuckTurnMs: 60_000, speechStallMs: 60_000, replyStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const begun = Date.now();
+    const frames = setInterval(() => bridge.sendAudio(Date.now() - begun < speakMs ? voiced : Buffer.alloc(640)), 20);
+    const commits = () => sockets[0].sent.filter((event) => event.type === "input_audio_buffer.commit").length;
+    try {
+      if (playing) bridge.playbackState(true);
+      if (tool) sockets[0].message({ type: "response.function_call_arguments.done", items: [{ call_id: "t1", name: "web_search", arguments: "{\"query\":\"示例\"}" }] });
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      await tick(checkAt);
+      const first = commits();
+      if (complete) sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u", transcript: "帮我看一下现在几点" });
+      await tick(400);
+      return { first, total: commits(), stages, reconnected: sockets.length > 1 };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  // The caller spoke, stopped, and the service kept the turn open: ended with one commit, no reconnect.
+  const quiet = await run({ speakMs: 200 });
+  assert.equal(quiet.first, 1);
+  assert.equal(quiet.total, 1, "sent once per turn");
+  assert.ok(quiet.stages.some((event) => event.stage === "turn-committed"));
+  assert.equal(quiet.reconnected, false);
+  // Still speaking, well past the quiet time from the turn's start: not ended.
+  const speaking = await run({ speakMs: 2_000, checkAt: 1_200 });
+  assert.equal(speaking.first, 0);
+  // V still heard on the phone, or a tool still out: not ended.
+  assert.equal((await run({ playing: true })).total, 0);
+  assert.equal((await run({ tool: true })).total, 0);
+  // SeedDuplex (no forced end): the service's own end of turn is waited for.
+  assert.equal((await run({ forcedTurnEnd: false, speakMs: 200 })).total, 0);
+});
