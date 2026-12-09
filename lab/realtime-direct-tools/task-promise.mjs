@@ -27,6 +27,14 @@
 // a thing, a guide, the news or the weather that V answered itself is enough; how work, a project or a person is going
 // now, answered from an old memory or "记录里没有", is not.
 //
+// Calls 0ff21072 (SeedRealtime) and d9ea18f2 (GPT Live 1.1), production 12/09: asked "周边吧" about a weekend trip, and
+// for the cheapest days to fly to Taipei at Spring Festival, V searched the web and answered at once; the second question
+// still found that answer "not enough" (0.94, 0.89) and the host handed it on, so the caller heard "得花上一会儿" after an
+// answer they were happy with. Tianyi (12/09): a phone call is fast first; whether to dig deeper is the caller's call.
+// V answers with what it has, and when it is unsure it says so and asks whether to hand it on (VOICE_HANDOFF_RULE). So
+// after quick lookups the second question no longer weighs whether V's answer was good enough: only whether V said it
+// would go on (look it up properly, check, hand it on, send or arrange something) and then did not.
+//
 // Asking how the backend's task is going (`openclaw_agent_control`, mode `status`) is a lookup too: it starts nothing.
 // Call b293cddc (12/08, after a redial): asked what to do about the call that dropped, V checked the status, found no task
 // running, said "我重新连一次小顾" and handed nothing on; the host handed it on only two caller turns (31 s) later.
@@ -68,7 +76,7 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
         Promise.resolve().then(()=>judge({request,said:said??'',dialogue:String(dialogue()??''),looked:[...looked],known:String(known()??'')})).catch(()=>null).then(answer=>{
           if(asked.turn!==turn)return;
           verdict=answer?.handOn===true;
-          audit({type:'task.promise-judged',handOn:verdict,silent:!said,...(looked.length?{looked:[...looked]}:{}),probability:answer?.probability??null,ms:answer?.ms??null});
+          audit({type:'task.promise-judged',handOn:verdict,silent:!said,followOn:looked.length>0,...(looked.length?{looked:[...looked]}:{}),probability:answer?.probability??null,ms:answer?.ms??null});
         });
         return;
       }
@@ -91,10 +99,10 @@ const FACTS='这一轮 V 没有调用任何工具，没有把任何事交出去�
 // judge, which had not seen it, took the answer for one made up and handed the question on again.)
 const KNOWN_FACT='这通电话里后台已经交回过一份结果（known），V 的上下文里有它全文；V 照它写了的内容回答追问是有根据的，它没写的不算。';
 
-// A turn V answered itself after quick lookups: was that answer enough?
+// A turn V answered itself after quick lookups: did V leave undone a follow-up it said it would make?
 const FOLLOW_ON_QUESTION=Object.freeze({
-  predicate:'来电者要的东西，V 这一轮凭自己快速查到的回答够不够？不够、需要接着交后台去查实或去办，答是。',
-  instructions:'V 是通话里的语音助手，手上只有几样快速查询：记忆（以前记下的摘要，常常是旧的、不全的）、联网搜索、日历。后台是同一个 V 在电脑前做事：能翻群消息、表格、文档、代码和任务记录，能多处核对，能发消息、写和改东西，要一两分钟以上。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 查完后说的话，looked 是 V 这一轮用过的快速查询，dialogue 是最近几轮，最后是这句话和 V 的回答。答是：来电者问的是工作、项目、代码、产品、某个人或团队做得怎么样、进展、数量、状态这类此刻的真实情况，或要准确核对的数字，而 V 只凭记忆或一两条搜索给了旧的、笼统的、没核实的答案；V 自己说了记录里没有、查不到、不确定、要再核对、我去拉一下、我去查实，却没有真的交出去；来电者要发、写、改、安排一件事，V 只说了没做。答否：常识、百科、知识讲解、怎么玩、攻略、怎么做、新闻、天气、比分、时间、日程这类，V 已经直接答清楚了；来电者只是闲聊、问候、道谢；V 在问一个只有来电者自己能回答的问题。拿不准时，看来电者听完 V 的回答会不会还得再追问一句才能拿到他要的：会就答是。',
+  predicate:'V 这一轮凭快速查询回答后，是不是说了要接着去查、去核对、去办，或答应交后台，却没有真的交出去？是，答是。',
+  instructions:'V 是通话里的语音助手，手上只有几样快速查询：记忆、联网搜索、日历。后台是同一个 V 在电脑前做事，能翻群消息、表格、文档、代码和任务记录，能发消息、写和改东西，要一两分钟以上。这是实时电话，快是第一位的：V 先凭快速查询答，答得够不够、要不要再交后台深挖，由来电者自己决定，不由你替他决定。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 查完后说的话，looked 是 V 这一轮用过的快速查询，dialogue 是最近几轮，最后是这句话和 V 的回答。答是只有两种：V 说了自己要接着去查实、去核对、去拉一下、交给后台、再细查，或答应了来电者要深挖，却没有真的交出去；来电者要发、写、改、安排一件事，V 只说了没做。答否：V 已经答了，哪怕答得笼统、没核实、说了记录里没有或拿不准；V 问来电者要不要交后台、要不要再深挖（那是在等来电者回答）；V 在问一个只有来电者自己能回答的问题；来电者只是闲聊、问候、道谢。拿不准时答否。',
 });
 
 const followOnFacts=looked=>`这一轮 V 只用了快速查询（${looked.join('、')}），然后自己回答了；没有把任何事交给后台，后台现在也没有在做的事。`;
@@ -121,9 +129,9 @@ export function createTaskPromiseJudge({evaluate,threshold=0.6,timeoutMs=2500,no
 
 /** What a model that takes typed turns is told: not the caller speaking, and no new authority. */
 export const HAND_ON_NUDGE='系统执行检查（不是新的用户请求，也不增加授权）：来电者刚才要你做的事，你还没有交出去。按来电者原话现在调用 delegate_to_v 交后台去做；只是缺必要条件就直接问清楚。不要只口头答应。';
-/** The same, after V answered from its own quick lookups and the judge found that answer not enough. */
-export const FOLLOW_ON_NUDGE='系统执行检查（不是新的用户请求，也不增加授权）：你刚才只凭自己快速查到的回答了来电者，来电者要的是真实、完整的情况，这样还不够。现在调用 delegate_to_v 接着去查实：question 写来电者要的，context 写你刚才已经说了什么、哪里不够或没核实。对来电者只说一句你再去仔细查一下，不重复刚才的话。';
-/** The task's context when the host hands on what V answered itself and the judge found not enough. */
+/** The same, after V answered from its own quick lookups and said it would go on, but did not. */
+export const FOLLOW_ON_NUDGE='系统执行检查（不是新的用户请求，也不增加授权）：你刚才凭快速查询回答了来电者，又说了要接着去查实、核对或去办，但还没有交出去。现在调用 delegate_to_v：question 写来电者要的，context 写你刚才已经说了什么、哪里不够或没核实。对来电者只说一句你再去仔细查一下，不重复刚才的话。';
+/** The task's context when the host hands on the follow-up V said it would make after answering itself. */
 export const followOnContext=said=>`电话里的 V 先凭自己手上的快速查询（记忆、联网等）回答了来电者，那一版可能是旧的、笼统的或没核实的，来电者要的是真实情况。请去查实、补全，结果接着那一版说：哪些对得上，哪些要更正，新查到了什么。问题里是来电者最近几句原话，最后一句是刚说的。V 刚才说的是：「${String(said??'').slice(0,800)}」`;
 /** The task's context when the host hands it on for the voice model. */
 export const HOST_HANDOFF_CONTEXT='电话里的语音模型没有接住来电者的话，由主机按来电者原话交给你：问题里是来电者最近几句原话，最后一句是刚说的，像“开始做”“再重新做一下”这种话指的是前面谈的那件事。要做什么以来电者原话和下面的通话摘录为准。';

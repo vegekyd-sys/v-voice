@@ -38,3 +38,11 @@ test('a lookup the voice model cannot make is handed to the backend, where there
  assert.equal(VOICE_TASK_ROUTING.startsWith(VOICE_HANDOFF_RULE),true);
  for(const part of ['东西都在手上吗','一口气能做完吗','只影响这通电话吗','不能“差不多”'])assert.ok(VOICE_HANDOFF_RULE.includes(part),part);
 });
+
+// Tianyi (12/09): a call is fast first; V answers with what it has and asks before handing a question on to dig deeper.
+test('V answers a question first and asks before digging deeper; asking where to go is advice, not a plan',()=>{
+ assert.match(VOICE_HANDOFF_RULE,/快是第一位的/u);assert.match(VOICE_HANDOFF_RULE,/问一句要不要交后台去细查/u);
+ assert.match(VOICE_HANDOFF_RULE,/来电者说要、好、查吧，再调用 delegate_to_v/u);
+ assert.doesNotMatch(VOICE_HANDOFF_RULE,/再在同一轮调用 delegate_to_v 去查实/u);
+ assert.match(VOICE_HANDOFF_RULE,/问去哪好、哪个好、怎么选是问你的建议/u);
+});
