@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-10 — SeedRealtime turns that end; fuller lessons with visible arrows (`voice-turns-lessons.20261210.1`)
+
+Combines #385, #386, #387 and #388 in `claude/voice-turns-lessons-release`; Tianyi accepted both candidates on a real phone on 12-10, and the release review's fixes were added after.
+
+- SeedRealtime turns (#385): since 12-06 SR runs on SeedDuplex's adapter, which never ends a caller turn; SR leaves turns it opened on V's own echo or room noise open, and the 12 s `turn-stuck` watchdog then reconnects and cuts V off. New SR-only trait `turnEnd:'forced'`: once per turn, after 2 s of caller silence with V not speaking and no tool running, the adapter sends `input_audio_buffer.commit` (as SR's own adapter did before 12-06). A line heard over or just after V that repeats V's recent words across a clause (`playbackEchoAfterLike`) is V's echo: SR's answer to it, its anonymous audio and tool calls are dropped, and a lesson SR stopped is resumed once SR is not answering and the caller has been quiet 1.2 s. An answer that picks an option from V's question stays the caller's. Prompt size, tool count and tool-result size were ruled out with a raw-protocol A/B. Synthetic calls, production → this release: -30 dB echo 7 → 0–2 reconnects, -20 dB 21 → 1–3. Other models are unchanged. A forced end that does not bring the turn back (about 5%) still falls back to the watchdog.
+- Lesson arrows (#386): flow arrows run from node edge to node edge using measured node sizes, layer spacing fits the tallest node and its label, arrows draw above the nodes in real pixels and ignore clicks, and a label too long for its arrow is set clear of both nodes. Local web 1280 and phone 390 cases: 0% of any arrow covered (was up to 88%).
+- One page per lesson, eight blocks (#387): only a task's result spills onto a page beside it (regression from #378); `PAGE_BLOCKS` = `BOARD_LIMITS.blocks` = 8, and the lesson writers are asked for 3–6 blocks.
+- Pictures in diagrams (#388): only lists drop a picture already on the page; flow nodes, steps and comparisons keep it. A chain whose arrow skips a node is laid out around a circle.
+
 ## 2026-12-09 — GPT Live 1.1 without the hiss (`voice-clear-voice.20261209.1`)
 
 - Opus downlink (#382): each self-contained `opus24-v1` chunk is primed with the end of the previous chunk of the same reply (silence for a new reply), aligned to the encoder's measured delay. GPT Live 1.1 hands audio on in 20 ms pieces, so every piece used to start the encoder cold with a copy of its own onset. A replayed GPT Live call scores PESQ-WB 1.91 → 3.77. The wire format and the web, TV and App decoders are unchanged.
