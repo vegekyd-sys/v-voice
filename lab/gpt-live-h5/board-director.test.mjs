@@ -256,17 +256,17 @@ test('streaming: the page opens when the caller has asked, grows while V speaks,
   assert.equal(asked, 3);
 });
 
-test('streaming: the same comparison continued grows the one table; a fifth block is not added', async () => {
+test('streaming: the same comparison continued grows the one table; a block past the page\'s room is not added', async () => {
   const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
   const said = '动力上电车靠电机，油车靠发动机。补能上电车要充电，油车三分钟加满。保养上电车项目少。冬天电车续航打折。卖车时油车更保值。';
   const row = (id, h, q) => ({id, h, cells: ['甲', '乙'], q});
   const table = (id, items) => JSON.stringify({op: 'put', block: {id, t: 'versus', sides: ['电车', '油车'], items}});
   const note = id => JSON.stringify({op: 'put', block: {id, t: 'sticky', text: '备注', q: '卖车时油车更保值'}});
-  const lines = [table('v1', [row('a', '动力', '动力上电车靠电机')]), table('v2', [row('a', '补能', '补能上电车要充电'), row('b', '动力', '动力上电车靠电机')]), note('n1'), note('n2'), note('n3'), note('n4')];
+  const lines = [table('v1', [row('a', '动力', '动力上电车靠电机')]), table('v2', [row('a', '补能', '补能上电车要充电'), row('b', '动力', '动力上电车靠电机')]), ...['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8'].map(note)];
   const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete: async function* () { yield lines.join('\n') + '\n'; }});
   await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'user', text: '区别'}, {role: 'assistant', text: said}]});
   const scene = director.scene('c');
-  assert.deepEqual(scene.blocks.map(block => block.t), ['versus', 'sticky', 'sticky', 'sticky']);
+  assert.deepEqual(scene.blocks.map(block => block.t), ['versus', ...Array(7).fill('sticky')], 'eight blocks to a page');
   assert.deepEqual(scene.blocks[0].items.map(item => item.h), ['动力', '补能']);
 });
 
@@ -309,7 +309,7 @@ test('the canvas: pages stay; a new topic opens a page, V can go back to one, an
   canvas = director.canvas('c');
   assert.deepEqual([canvas.zones.map(zone => zone.title), canvas.active], [['故宫', '电车和油车'], 'z1']);
   assert.deepEqual(canvas.zones[0].blocks.map(block => [block.t, block.query ?? block.text ?? block.items.length]), [['photo', '故宫'], ['list', 2], ['sticky', '珍宝馆要另买票']], 'the first print stays; another print for the page is not added');
-  assert.deepEqual(requests[2].canvas.map(zone => [zone.id, zone.title, zone.room]), [['z1', '故宫', 2]], 'the illustrator is shown the other pages and how much room each has');
+  assert.deepEqual(requests[2].canvas.map(zone => [zone.id, zone.title, zone.room]), [['z1', '故宫', 6]], 'the illustrator is shown the other pages and how much room each has');
 });
 
 test('a script\'s page is started when the script arrives; the caller\'s screen joins that run instead of starting another (call 8686df57)', async () => {
@@ -606,11 +606,12 @@ test('a finished task\'s result is told on a page of its own beside the page dra
   const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
   const put = (id, t, h, q) => ({op: 'put', block: {id, t, items: [{id: 'a', h, q}]}});
   const asked = '项目进展我先说之前记下的。我现在去仔细核对。';
-  const result = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。数据都在。还有两件待办。正式服和测试服不一样。';
+  const result = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。数据都在。还有两件待办。正式服和测试服不一样。日志都齐。备份做好了。告警没响。下周升级。';
   const {complete} = scripted(
     lines({op: 'scene', title: '项目现状'}, put('s1', 'list', '之前记下的', '项目进展我先说之前记下的'), put('s2', 'list', '去核对', '我现在去仔细核对')),
     lines(put('s3', 'list', '服务在跑', '服务在跑'), put('s4', 'list', '十二月八号', '版本是十二月八号的'), put('s5', 'list', '两秒四', '首字两秒四'), put('s6', 'list', '数据都在', '数据都在')),
-    lines(put('s3', 'list', '服务在跑', '服务在跑'), put('s7', 'list', '两件待办', '还有两件待办'), put('s8', 'list', '正式服和测试服', '正式服和测试服不一样')));
+    lines(put('s3', 'list', '服务在跑', '服务在跑'), put('s7', 'list', '两件待办', '还有两件待办'), put('s8', 'list', '正式服和测试服', '正式服和测试服不一样'),
+      put('s9', 'list', '日志', '日志都齐'), put('s10', 'list', '备份', '备份做好了'), put('s11', 'list', '告警', '告警没响'), put('s12', 'list', '升级', '下周升级')));
   const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete});
   await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: asked}]});
   assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['s1', 's2']);
@@ -627,7 +628,7 @@ test('a finished task\'s result is told on a page of its own beside the page dra
   director.note('c', notes);
   await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, onOp: op => seen.push(op), turns: [{role: 'assistant', text: result}]});
   const zones = seen.at(-1).canvas.zones;
-  assert.deepEqual(zones.map(zone => zone.blocks.map(block => block.id)), [['s1', 's2'], ['s3', 's4', 's5', 's6'], ['s7', 's8']]);
+  assert.deepEqual(zones.map(zone => zone.blocks.map(block => block.id)), [['s1', 's2'], ['s3', 's4', 's5', 's6', 's7', 's8', 's9', 's10'], ['s11', 's12']]);
   // (Only the page the script went on to turns with the voice; the result's own page is up at once.)
   assert.deepEqual(zones.map(zone => [zone.from ?? null, zone.more ?? false]), [[null, false], [`z${before}`, false], [`z${page.serial}`, true]]);
 });
@@ -636,17 +637,18 @@ test('a page the script went on to holds its blocks only in that caller turn, an
   const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
   const put = (id, h, q) => ({op: 'put', block: {id, t: 'list', items: [{id: 'a', h, q}]}});
   const asked = '项目进展我先说之前记下的。我现在去仔细核对。';
-  const result = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。数据都在。还有两件待办。';
+  const result = '核对好了。服务在跑。版本是十二月八号的。首字两秒四。数据都在。还有两件待办。日志都齐。备份做好了。告警没响。';
   const {complete} = scripted(
     lines({op: 'scene', title: '项目现状'}, put('s1', '之前记下的', '项目进展我先说之前记下的'), put('s2', '去核对', '我现在去仔细核对')),
-    lines(put('s3', '服务在跑', '服务在跑'), put('s4', '十二月八号', '版本是十二月八号的'), put('s5', '两秒四', '首字两秒四'), put('s6', '数据都在', '数据都在'), put('s7', '两件待办', '还有两件待办')),
+    lines(put('s3', '服务在跑', '服务在跑'), put('s4', '十二月八号', '版本是十二月八号的'), put('s5', '两秒四', '首字两秒四'), put('s6', '数据都在', '数据都在'), put('s7', '两件待办', '还有两件待办'),
+      put('s8', '日志', '日志都齐'), put('s9', '备份', '备份做好了'), put('s10', '数据', '数据都在'), put('s11', '告警', '告警没响')),
     // The caller's next question: a page of V's own words, under ids the continued page has too.
     lines({op: 'scene', title: '下周安排'}), lines(put('s3', '周一开会', '周一开会'), put('s4', '周三出差', '周三出差')));
   const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete});
   await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: asked}]});
   director.note('c', {title: '项目核对结果', ask: '你核对一下', script: result, lines: [{say: result, show: ''}], result: true});
   await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, turns: [{role: 'assistant', text: result}]});
-  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['s7'], 'the script went on on a page beside its own');
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['s11'], 'the script went on on a page beside its own');
   await director.run({owner: 'c', trigger: 'user', clientRev: director.scene('c').rev, turns: [{role: 'user', text: '下周怎么安排'}]});
   await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, turns: [{role: 'user', text: '下周怎么安排'}, {role: 'assistant', text: '下周的安排是这样的：周一开会，周三出差，周五回来。'}]});
   assert.equal(director.scene('c').title, '下周安排');
@@ -665,27 +667,27 @@ test('a page the script went on to holds its blocks only in that caller turn, an
 });
 
 // 12-10: a lesson's author wrote five blocks for one page (after a photograph guessed from the caller's
-// question); its last two notes went on a second page of the same title. A lesson is one page.
+// question); its last two notes went on a second page of the same title. A lesson is one page (now of eight).
 test('a lesson that finds its page full stays on that one page (only a task\'s result goes on beside it)', async () => {
   const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
   const put = (id, t, h, q) => ({op: 'put', block: {id, t, items: [{id: 'a', h, q}]}});
   const ask = '给我讲讲种子怎么长成一棵树。';
-  const script = '种子先吸水。然后发出根。再长出芽。芽变成小苗。小苗长成大树。你想看哪一步？';
-  const {complete} = scripted(lines({op: 'scene', title: '种子变成树'}, put('l1', 'list', '吸水', '种子先吸水'), put('l2', 'list', '发根', '然后发出根'),
-    put('l3', 'list', '长芽', '再长出芽'), put('l4', 'list', '小苗', '芽变成小苗'), put('l5', 'list', '想看哪一步', '你想看哪一步')));
+  const steps = [['吸水', '种子先吸水'], ['发根', '然后发出根'], ['长芽', '再长出芽'], ['小苗', '芽变成小苗'], ['长叶', '小苗长出叶子'], ['开花', '春天开花'], ['授粉', '蜜蜂来授粉'], ['结果', '秋天结果'], ['想看哪一步', '你想看哪一步']];
+  const script = steps.map(([, q]) => q).join('。') + '？';
+  const {complete} = scripted(lines({op: 'scene', title: '种子变成树'}, ...steps.map(([h, q], index) => put('l' + (index + 1), 'list', h, q))));
   const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete});
   director.note('c', {title: '种子变成树', ask, script, lines: [{say: script, show: ''}]});
   const seen = [];
   await director.run({owner: 'c', trigger: 'assistant_end', onOp: op => seen.push(op), turns: [{role: 'user', text: ask}, {role: 'assistant', text: script}]});
-  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['l1', 'l2', 'l3', 'l4']);
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'], 'eight blocks; the ninth has no room');
   assert.deepEqual(seen.at(-1).canvas.zones.map(zone => zone.title), ['种子变成树'], 'one page, no second one of the same title');
 });
 
 test('V\'s own words on a full page are still held to one screen, and the run says how many blocks had no room', async () => {
   const put = id => ({op: 'put', block: {id, t: 'list', items: [{id: 'a', h: id}]}});
-  const {complete} = scripted(lines({op: 'scene', title: '一页'}, put('a'), put('b'), put('c'), put('d'), put('e')));
+  const {complete} = scripted(lines({op: 'scene', title: '一页'}, ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map(put)));
   const director = createBoardDirector({complete: complete, stream: {instructions: 'x', refine: op => op}});
-  const report = await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: '这一页要讲的一共有五件事情，一件一件来说。'}]});
-  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['a', 'b', 'c', 'd']);
+  const report = await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'assistant', text: '这一页要讲的一共有九件事情，一件一件来说。'}]});
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
   assert.equal(report.crowded, 1);
 });

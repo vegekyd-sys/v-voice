@@ -73,8 +73,8 @@ test('a scene is edited in place, and only real changes advance the revision', (
 
 test('a board never grows past its block limit', () => {
   let scene = emptyScene();
-  for (let index = 0; index < 10; index++) scene = applyOp(scene, put({id: 'n' + index, t: 'note', text: '第' + index}));
-  assert.equal(scene.blocks.length, 6);
+  for (let index = 0; index < 12; index++) scene = applyOp(scene, put({id: 'n' + index, t: 'note', text: '第' + index}));
+  assert.equal(scene.blocks.length, 8);
 });
 
 test('a full scene from the service is revalidated before it is shown', () => {
