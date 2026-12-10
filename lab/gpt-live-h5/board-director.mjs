@@ -846,8 +846,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
             }
             // One screen: a page holds four blocks. More would only shrink it or make it scroll.
-            // A script's lines are not lost for want of room: they go on on a page beside it.
-            if (op.op === 'put' && row.scene.blocks.length >= 4 && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted) { crowded++; return; } spill(true); }
+            // A finished task's result is not cut short for want of room: it goes on on a page beside it
+            // (call 22fea285). A lesson is one page, as its author is asked to write it: a block past the
+            // fourth is left off, and V still says its line (12-10: a lesson of five blocks, after a guessed
+            // photograph, had its last two notes put on a second page of the same title).
+            if (op.op === 'put' && row.scene.blocks.length >= 4 && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted || !row.notes?.result) { crowded++; return; } spill(true); }
             // A page that was never opened by name (the first thing drawn in a call) is opened by its first block.
             if (op.op === 'put' && row.scene.serial === 0) { row.pages = (row.pages ?? 0) + 1; row.scene = {...row.scene, serial: row.pages}; row.openedAt = now(); }
             let next = applyOp({...row.scene, pending: null}, op);
