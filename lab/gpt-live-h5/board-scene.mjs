@@ -5,7 +5,11 @@
 
 import {compileFormula, fitRange, sampleFormula} from './board-plot.mjs';
 
-export const BOARD_LIMITS = Object.freeze({blocks: 6, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
+export const BOARD_LIMITS = Object.freeze({blocks: 8, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
+// How many blocks a page of the canvas holds. A page taller than its panel is drawn smaller to fit, down to a
+// limit, then scrolls, and follows V's voice down it (board.jsx). Four was too few for a lesson: Tianyi (12-10)
+// asked for richer lessons, more than six blocks to a page if need be.
+export const PAGE_BLOCKS = BOARD_LIMITS.blocks;
 export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list', 'steps', 'compare', 'stats', 'bars', 'table', 'flow',
   // The diagram kit: shapes an explanation is built from (see BLOCKS below).
   'tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw',
@@ -754,7 +758,7 @@ export function normalizeCanvas(raw) {
   return {zones, active};
 }
 /** What an earlier page holds, in a few words, for whoever draws next. */
-export const zoneDigest = scene => ({id: zoneId(scene), title: scene.title, room: Math.max(0, 4 - scene.blocks.length), blocks: scene.blocks.map(block => ({t: block.t, ...(block.h ? {h: block.h} : {}),
+export const zoneDigest = scene => ({id: zoneId(scene), title: scene.title, room: Math.max(0, PAGE_BLOCKS - scene.blocks.length), blocks: scene.blocks.map(block => ({t: block.t, ...(block.h ? {h: block.h} : {}),
   has: (block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? []).map(item => item.h ?? item.label).filter(Boolean).slice(0, 8)}))});
 
 /** Split a streamed model reply into JSON lines. Fences and prose are skipped. */

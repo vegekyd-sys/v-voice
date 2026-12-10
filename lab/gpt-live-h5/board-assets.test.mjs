@@ -292,9 +292,9 @@ test('a lesson draws a picture only for a page with no photographs, and only whe
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(made.length, 1, 'the opening print does not count');
   }
-  // A page already holding four blocks: the picture would never be shown, so it is not made.
-  const full = await attempt({show: 'list：阳光', page: ['s1', 's2', 's3', 's4'].map((id, n) => `{"op":"put","block":{"id":"${id}","t":"sticky","text":"第${n + 1}条","cue":0}}`).join('\n')});
-  assert.deepEqual([full.made.length, full.types.length], [0, 4]);
+  // A page already full (eight blocks): the picture would never be shown, so it is not made.
+  const full = await attempt({show: 'list：阳光', page: ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'].map((id, n) => `{"op":"put","block":{"id":"${id}","t":"sticky","text":"第${n + 1}条","cue":0}}`).join('\n')});
+  assert.deepEqual([full.made.length, full.types.length], [0, 8]);
 });
 
 test('a work block is an id on the shelf or words to draw from, and nothing else', () => {
