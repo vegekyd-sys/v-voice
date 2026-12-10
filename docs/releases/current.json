@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-clear-voice-20261209",
-  "version": "voice-clear-voice.20261209.1",
-  "entryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
-  "deviceEntryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
-  "filesSha256": "a65b9fe4cb8bec22cf183fdb8de779bd65993bb39247adf41a0cd2c309f7d998",
-  "registration": "voice-clear-voice-20261209/release.json",
-  "previousEntryCommit": "54b61e2941508840e58cc3b077849e7af33dce54",
+  "release": "voice-turns-lessons-20261210",
+  "version": "voice-turns-lessons.20261210.1",
+  "entryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
+  "deviceEntryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
+  "filesSha256": "c2dce90f84055d89abe3ec874149295b8bd7f191bfde23329713ea31bc4e7598",
+  "registration": "voice-turns-lessons-20261210/release.json",
+  "previousEntryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-09T17:56:00+08:00",
-  "runtimeDifference": "GPT Live 1.1 声音不再沙沙：下行 Opus 分段预热衔接，GPT Live 直接解到 24 kHz。"
+  "validatedAt": "2026-12-10T14:49:00+08:00",
+  "runtimeDifference": "SeedRealtime 替模型结束开着不关的轮次、不回答 V 自己的回声；讲解箭头不被图片遮住，一段讲解一页最多 8 块，图示保留页面上已有的图片。"
 }
