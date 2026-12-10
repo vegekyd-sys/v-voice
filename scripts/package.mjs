@@ -57,6 +57,8 @@ names.push('lab/gpt-live-h5/frame-mark.mjs');
 names.push('lab/gpt-live-h5/upload-backpressure.mjs');
 names.push('lab/gpt-live-h5/camera-photo.mjs','lab/gpt-live-h5/assets/v-avatar.jpg','lab/gpt-live-h5/board-assets.mjs','lab/gpt-live-h5/board-assets-client.mjs','lab/gpt-live-h5/board-picture-size.mjs','lab/realtime-direct-tools/media-script.mjs','lab/realtime-direct-tools/material-check.mjs','lab/gpt-live-h5/board-scene.mjs','lab/gpt-live-h5/board-plot.mjs','lab/gpt-live-h5/board-director.mjs','lab/gpt-live-h5/board-client.mjs','lab/gpt-live-h5/board-sketch.mjs','lab/gpt-live-h5/board-photo.mjs','lab/gpt-live-h5/board-lesson.mjs','lab/gpt-live-h5/board-cue.mjs','lab/gpt-live-h5/board-clause.mjs','lab/gpt-live-h5/board-eye.mjs');
 // Places as an explanation (docs/places.md): the lookup, the tool's call, the writer and the cards' links.
+// The board's 3D model: its spec (imported by board-scene.mjs) and its renderer, built on its own and loaded only when a model is up.
+names.push('lab/gpt-live-h5/board-model.mjs','lab/gpt-live-h5/board-three.js');
 names.push('lab/realtime-direct-tools/places.mjs','lab/realtime-direct-tools/places-call.mjs','lab/realtime-direct-tools/place-lookup.mjs','lab/gpt-live-h5/board-places.mjs','lab/gpt-live-h5/place-links.mjs');
 // Every relative import of a packaged module must itself be packaged, so a
 // new file can never ship as a release that fails to start.

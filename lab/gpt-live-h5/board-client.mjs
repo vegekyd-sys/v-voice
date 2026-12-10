@@ -2,10 +2,11 @@
 // to ask the director for a picture, and applies the operations it streams
 // back. Cosmetic like the avatar reactions: nothing here is awaited by speech,
 // tools or the call itself, and a failed request only leaves the board as it was.
-import {applyOp, emptyScene, normalizeOp, normalizeScene, normalizeCanvas, speaksOf, spokenProgress, withCuesToCome, zoneId} from './board-scene.mjs';
+import {applyOp, emptyScene, loose, normalizeOp, normalizeScene, normalizeCanvas, speaksOf, spokenProgress, withCuesToCome, zoneId} from './board-scene.mjs';
 import {orderedTranscriptRows} from './transcript-presentation.mjs';
 
-export const BOARD_REQUEST_TIMEOUT_MS = 25000;
+// (Long enough for a lesson's page drawn by a slower model: VOICE_BOARD_SCRIPT_MODEL, board-director.mjs.)
+export const BOARD_REQUEST_TIMEOUT_MS = 60000;
 export const BOARD_PROGRESS_INTERVAL_MS = 1500;
 const SETTLE_MS = 350;
 // What V has said so far that is worth drawing from: whole sentences, and, of a long
@@ -61,6 +62,8 @@ export function createSpokenCursor({now = () => performance.now()} = {}) {
  * `progress(text, index)` is spokenProgress for this scene.
  */
 const everyPiece = scene => scene.blocks.flatMap(block => [block.id, ...(block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? []).map(item => `${block.id}/${item.id}`)]);
+// A 3D model's steps (board-model.mjs), with the words each waits for.
+const stepsOf = scene => new Map(scene.blocks.filter(block => block.t === 'model').flatMap(block => block.items.filter(item => item.q).map(item => [`${block.id}/${item.id}`, loose(item.q)])));
 export function createLessonGate({now = () => Date.now(), patienceMs = 15000} = {}) {
   let serial = null, spoke = false, since = 0, shown = new Set();
   return {
@@ -69,22 +72,30 @@ export function createLessonGate({now = () => Date.now(), patienceMs = 15000} = 
       // A picture drawn for words V is already saying has nothing to wait for:
       // what has been said shows at once, the rest as the voice gets there.
       if (scene.serial !== serial) { serial = scene.serial; spoke = scene.late === true; since = now(); shown = new Set(); }
-      const pieces = unspoken(scene).ahead;
+      const pieces = unspoken(scene).ahead, steps = stepsOf(scene), said = loose(String(text ?? ''));
+      // A model's steps are the voice's alone: a step is taken once its words have been heard, never because the
+      // page came up late or in a pause. (A lesson's draft model, drawn from the script's first lines, came up while
+      // V was still saying "好，我讲讲", and its five steps were all taken at once: every model of the call of 12/10
+      // began at step 5.) Words that are not in what V is saying are not heard either.
+      const unheard = at => [...steps].filter(([id, quote]) => !shown.has(id) && (at?.ahead?.includes(id) || !said.includes(quote))).map(([id]) => id);
       // What has appeared stays: a later reply that happens to use a piece's
       // words again ("对啦，小火龙怕水") must not take it off the page. Nor is a piece that
       // was up before V's words came to it (a picture put up on the caller's question, hung
       // on nothing) taken off when V's text, which runs ahead of the voice, names it.
       const visible = ahead => { for (const id of [...pieces, ...everyPiece(scene)]) if (!ahead.includes(id)) shown.add(id); };
       const following = () => {
-        const at = progress(), ahead = at.ahead.filter(id => !shown.has(id));
+        const at = progress(), ahead = [...new Set([...at.ahead, ...unheard(at)])].filter(id => !shown.has(id));
         visible(ahead);
         return {...at, ahead};
       };
       if (speaking && (spoke || speaksOf(scene, text))) { spoke = true; return following(); }
       // Not begun (and not given up on): nothing is shown yet.
       if (!spoke && now() - since < patienceMs) return unspoken(scene);
-      visible([]);
-      return speaking ? following() : null;
+      if (!spoke) { visible([]); return speaking ? following() : null; }
+      // A pause in the voice: what has been said shows, a model's steps wait for their words.
+      const at = said && steps.size ? progress() : null, wait = unheard(at);
+      visible(wait);
+      return wait.length ? {focus: '', ahead: wait} : null;
     },
   };
 }

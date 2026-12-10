@@ -4,6 +4,7 @@
 // the page (which applies and renders it). Pure data: no DOM, no network.
 
 import {compileFormula, fitRange, sampleFormula} from './board-plot.mjs';
+import {normalizeModel} from './board-model.mjs';
 
 export const BOARD_LIMITS = Object.freeze({blocks: 8, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
 // How many blocks a page of the canvas holds. A page taller than its panel is drawn smaller to fit, down to a
@@ -20,7 +21,9 @@ export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list
   'places', 'map',
 
   // A pitch with names placed on it (VOICE_BOARD_CANVAS): a line-up by position.
-  'stage']);
+  'stage',
+  // A 3D model shown a step at a time as V's voice reaches each step (board-model.mjs).
+  'model']);
 // What a drawing is made of, and how many numbers each takes (0: a run of points, `poly` closed and
 // `curve` open and smooth, three to eight of them). `axes` and `plot` are a graph: a plot is a formula
 // or a few data points in the numbers of the axes before it (board-plot.mjs), not of the sheet.
@@ -286,6 +289,12 @@ const BLOCKS = {
       return q ? [from, to, text(label, 12), q] : [from, to, text(label, 12)];
     }).filter(Boolean);
     return optional({base: 'pitch', items: chips, edges}, 'h', text(raw.h, 40));
+  },
+  // A 3D model (board-model.mjs): parts placed by number, and steps that show, move and light them
+  // and turn the view, each step hanging on V's words like an item. Data only; nothing in it is run.
+  model(raw) {
+    const body = normalizeModel(raw);
+    return body ? optional(body, 'h', text(raw.h, 40)) : null;
   },
   // Places found in a call (board-places.mjs): a card for each. The facts on a card come from the place lookup
   // (places.mjs), never from a model; `d` is the one line of why, `q` where V names it.
@@ -762,12 +771,29 @@ export const zoneDigest = scene => ({id: zoneId(scene), title: scene.title, room
   has: (block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? []).map(item => item.h ?? item.label).filter(Boolean).slice(0, 8)}))});
 
 /** Split a streamed model reply into JSON lines. Fences and prose are skipped. */
-export function createLineParser(onValue) {
+// `.5` → `0.5` and `-.5` → `-0.5` where a JSON value starts, leaving strings as they are.
+function leadingZeros(text) {
+  let out = '', quoted = false, last = '';
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) { out += char; if (char === '\\') { out += text[++index] ?? ''; } else if (char === '"') quoted = false; continue; }
+    if (char === '"') quoted = true;
+    else if (char === '.' && /[0-9]/u.test(text[index + 1] ?? '') && /[[:,-]/u.test(last)) out += '0';
+    out += char;
+    if (!/\s/u.test(char)) last = char;
+  }
+  return out;
+}
+
+export function createLineParser(onValue, onBroken = () => {}) {
   let buffer = '';
   const line = raw => {
     const value = raw.trim().replace(/,$/u, '');
     if (!value.startsWith('{')) return;
-    try { onValue(JSON.parse(value)); } catch { /* A broken line is dropped; later lines still apply. */ }
+    let parsed;
+    // (A model may write a number as .5, as code does; outside the strings it is read as 0.5.)
+    try { parsed = JSON.parse(value); } catch { try { parsed = JSON.parse(leadingZeros(value)); } catch { /* A broken line is dropped; later lines still apply. */ onBroken(); return; } }
+    onValue(parsed);
   };
   return {
     feed(chunk) {
