@@ -104,6 +104,8 @@ const MAX_UPSTREAM_MESSAGE_BYTES = 1_048_576;
 // How long 主动说话's switch waits for the line to be free before it answers with the setting the call still has.
 const SWITCH_WAIT_MS = 8_000;
 const CALL_LOG_LINES = 16;
+// The call so far, one line a turn, as it is carried over a redial and over a switch to proactive speech.
+const callLogText = log => log.map(({who, text}) => who + "：" + text).join("\n");
 // Speaking up about a change takes a steady two frames a second (raw API 12/03, a rule said once and four digit cards
 // shown with nobody talking: at 2 fps 12/12 read in 2.3-4.4 s; at the phone's 1 fps 3/4, 4.8 s). The phone sends at
 // most one a second, so with 主动说话 on the newest frame is shown again between the phone's frames (12/12, 3.8 s), not
@@ -479,7 +481,7 @@ export class SeeduplexRealtimeVoiceBridge {
     if (resume) {
       this.callLog = resume.callLog.slice(-CALL_LOG_LINES);
       this.proactive = Boolean(this.profile?.vision && resume.proactive);
-      if (this.callLog.length) this.carried = "这通电话刚才断线，又接通了。断线前说过的话（按顺序）：\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") +
+      if (this.callLog.length) this.carried = "这通电话刚才断线，又接通了。断线前说过的话（按顺序）：\n" + callLogText(this.callLog) +
         "\n接着这些往下说：不重新打招呼，不重复已经说过的话；来电者问起刚才没说完的事，从断开的地方接上。";
     }
     {
@@ -577,7 +579,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.wantProactive = undefined;
     if (this.proactive) {
       this.sessionId = null;
-      this.carried = this.callLog.length ? "这通电话前面说过的话（打开主动说话之前，按顺序）：\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") : "";
+      this.carried = this.callLog.length ? "这通电话前面说过的话（打开主动说话之前，按顺序）：\n" + callLogText(this.callLog) : "";
     }
     this.#diagnostic({stage: "proactive-switch", on: this.proactive});
     this.switching = true;
