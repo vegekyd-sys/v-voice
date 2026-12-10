@@ -1812,6 +1812,41 @@ test("V's recent lines are kept for an echo heard after V stopped", async () => 
   assert.equal(text.recent, "好，我讲讲。蜜蜂采回来的不是蜜，是花蜜。");
 });
 
+test("SeedRealtime: a tool call is taken for the echo's answer only until the caller starts speaking or the call reconnects", async () => {
+  const { playbackEchoAfterLike } = await import("./realtime-direct-tools/playback-echo.mjs");
+  const sockets = [], tools = [], stages = [];
+  const line = "好像没人在说话了，我先挂了，有事再叫我。";
+  const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd: true,
+    tools: [{ type: "function", name: "end_call", parameters: { type: "object" } }],
+    isPlaybackEcho: (text, { after = false } = {}) => after && playbackEchoAfterLike(text, line),
+    onAudio() {}, onTranscript() {}, onClearAudio() {}, onEvent() {}, onDiagnostic: (d) => stages.push(d.stage),
+    onToolCall: (call) => tools.push(call.name), onError() {}, onClose() {} },
+    { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, stuckTurnMs: 60_000, speechStallMs: 60_000, replyStallMs: 60_000 });
+  const open = async () => { await new Promise((r) => setImmediate(r)); sockets.at(-1).open(); sockets.at(-1).message({ type: "session.created" }); };
+  const connect = bridge.connect(); await open(); await connect;
+  const e = (x) => sockets.at(-1).message(x);
+  const echo = () => {
+    e({ type: "response.output_audio.started", response_id: "bye" }); e({ type: "response.done", response: { id: "bye", status: "completed" } });
+    bridge.playbackState(true); e({ type: "conversation.item.input_audio_transcription.started" }); bridge.playbackState(false);
+    e({ type: "conversation.item.input_audio_transcription.completed", transcript: "好像没人在说话了我先挂了有事再叫我" });
+  };
+  const endCall = async (id) => { e({ type: "response.function_call_arguments.done", items: [{ call_id: id, name: "end_call", arguments: "{}" }] }); await new Promise((r) => setImmediate(r)); };
+  // The caller starts speaking right after the echo, and says goodbye: their end_call is run.
+  echo();
+  e({ type: "conversation.item.input_audio_transcription.started" });
+  await endCall("c1");
+  assert.deepEqual(tools, ["end_call"]);
+  e({ type: "conversation.item.input_audio_transcription.completed", transcript: "拜拜" });
+  // The call reconnects right after an echo: a call on the new connection is not the echo's answer.
+  echo();
+  sockets.at(-1).close();
+  await new Promise((r) => setTimeout(r, 20)); await open();
+  await endCall("c2");
+  assert.deepEqual(tools, ["end_call", "end_call"]);
+  assert.ok(!stages.includes("echo-answer-tool-dropped"));
+  bridge.close();
+});
+
 test("SeedRealtime: a tool its answer to V's echo calls before carrying an id is not run; the caller's next words are answered as usual", async () => {
   const { playbackEchoAfterLike } = await import("./realtime-direct-tools/playback-echo.mjs");
   const socket = new FakeSocket(), tools = [], stages = [];

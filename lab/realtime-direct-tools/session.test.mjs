@@ -3650,6 +3650,27 @@ test('speech the voice service stopped making by itself is made again from that 
   assert(HALTED_SCRIPT.endsWith(rest),'the rest of the same script');assert.match(rest,/^第[二三]句/u,'from the start of the sentence where making stopped, a little early');
   assert(f.audit.some(e=>e.type==='speech.resumed'&&e.chars===Array.from(rest).length));
 });
+test('SeedRealtime: a lesson stopped before any of it was made is not said again over the answer to the caller who stopped it',async t=>{
+  const lesson={available:true,prepare:async()=>({say:HALTED_SCRIPT})};
+  const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits,lesson,floorJudge:async()=>({toV:true})});t.after(()=>f.service.dispose());
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+  assert(await until(()=>commits().includes(HALTED_SCRIPT)));
+  // The caller cuts in as the lesson begins: no audio of it is ever made. Their words are recognised after 1.6 s,
+  // and the model's answer to them begins a moment later.
+  f.event({type:'conversation.item.input_audio_transcription.started'});
+  await delay(1600);
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'等一下，我先问个别的'});
+  await delay(300);
+  f.event({type:'response.created',response:{id:'answer'}});
+  await delay(400);
+  f.event({type:'response.output_audio.started',response_id:'answer',tts_type:'default'});
+  f.event({type:'response.output_audio.delta',response_id:'answer',delta:Buffer.alloc(9600).toString('base64')});
+  await delay(1500);
+  assert.equal(commits().length,1,'the lesson is not made again over the answer');
+  assert(!f.audit.some(e=>e.type==='speech.resumed'));
+});
 test('speech the voice service stops making with no caller turn at all is made again from that sentence after a few quiet seconds (call 6442feca)',async t=>{
   const f=await haltedFixture(t,false,{turn:false});
   const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);

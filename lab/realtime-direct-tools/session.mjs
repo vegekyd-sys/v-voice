@@ -285,11 +285,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // opened a turn (SeedRealtime/SeedDuplex: haltedSpeech()). The phone plays what it has, then the rest is made
     // again from that sentence, unless V has gone on to answer someone, when the model is told where it ended
     // (calls 70fdf5bb, 505f3ea4: results stopped near their end, twice on the second; production 0bda9785).
-    // Speech stopped before any of it was made (unheard) never reached the phone: the voice service says whether it was overtaken.
+    // Speech stopped before any of it was made (unheard) never reached the phone: the voice service says whether it was
+    // overtaken, which it knows only once another answer's audio comes. Until the caller's words have had time to bring
+    // an answer (lastUserAt) and none is being made (responseActive), it is not said again over that answer or a 「等一下」.
     const halted=s.bridge?.haltedSpeech?.();
     if(halted){
       if(s.phoneResponseId!==halted.responseId&&!halted.unheard){s.bridge.dropHaltedSpeech?.();audit({type:'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId});}
-      else if(current(s)&&!s.ending&&!s.playing&&!(s.floor&&s.floor.state!=='dropped')&&!(s.userSpeaking&&!wordless)&&!s.pending.size){
+      else if(current(s)&&!s.ending&&!s.playing&&!(s.floor&&s.floor.state!=='dropped')&&!(s.userSpeaking&&!wordless)&&!s.pending.size&&
+        !(halted.unheard&&(s.responseActive||Date.now()-s.lastUserAt<1200))){
         const chars=s.bridge.resumeHaltedSpeech?.();
         audit({type:chars?'speech.resumed':'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId,...(chars?{chars}:{})});
         if(chars)return;

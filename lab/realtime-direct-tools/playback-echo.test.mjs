@@ -69,3 +69,18 @@ test('after V stopped, a scrap is the caller\'s: the end of a sentence cut in tw
   // Common pairs of characters in V's lines do not make a sentence of the caller's into echo.
   assert.equal(playbackEchoAfterLike('彩虹为什么是弯的呢', recent), false);
 });
+
+test('after V stopped, a caller answering V\'s question with an option from it is the caller, however much of it is V\'s words', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  // Made-up lines.
+  const rooms = '好的，我帮你看一下明天下午三点的会议室。你想要大会议室还是小会议室？';
+  for (const answer of ['小会议室吧', '要小会议室', '我想要大会议室', '对明天下午三点', '就要大会议室吧']) assert.equal(playbackEchoAfterLike(answer, rooms), false, answer);
+  const dishes = '今晚可以做红烧肉，也可以做糖醋排骨，你想学哪个？';
+  for (const answer of ['糖醋排骨的做法', '做糖醋排骨吧', '我想学红烧肉']) assert.equal(playbackEchoAfterLike(answer, dishes), false, answer);
+  // V's own lines heard back still are echo: across a clause, a clause that ends a sentence (its first words lost),
+  // or a long stretch with the numbers heard differently.
+  assert.equal(playbackEchoAfterLike('好的我帮你看一下明天下午三点的会议室', rooms), true);
+  assert.equal(playbackEchoAfterLike('帮你看一下明天下午三点的会议室', rooms), true);
+  assert.equal(playbackEchoAfterLike('也可以做糖醋排骨你想学哪个', dishes), true);
+  assert.equal(playbackEchoAfterLike('现在是上海时间晚上9:46', '周末去看展吧。现在是上海时间晚上九点四十六分。'), true);
+});
