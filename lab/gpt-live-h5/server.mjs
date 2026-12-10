@@ -1619,6 +1619,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       scopes:["operator.read","operator.write","operator.admin"],caps:["voice-direct-tools","tool-events","voice-feishu-actor-v1"],subscribeSessions:true,onEvent:event=>bridge?.emit(event),
     },{onConnectError:error=>console.warn(JSON.stringify({type:"voice.gateway-connection-error",code:/^[A-Z0-9_]{1,80}$/.test(error.code??"")?error.code:"CONNECT_ERROR"}))});
     const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+    const {createMemoryBrief,briefQueriesFromEnv}=await import('../realtime-direct-tools/memory-brief.mjs');
+    const memoryBrief=createMemoryBrief({queries:briefQueriesFromEnv(process.env),audit:event=>console.log(JSON.stringify({...event,type:'voice.'+event.type}))});
     const {gptLiveFromEnv}=await import('../realtime-direct-tools/gpt-live-auth.mjs');
     const {endingJudgeFromEnv}=await import('../realtime-direct-tools/gpt-live-router.mjs');
     const wsModule=await import('ws');
@@ -1733,8 +1735,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       seeduplex:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY,
       grok:process.env.XAI_API_KEY,
     },loadContext:async (sessionKey,{gateway:callGateway=gateway}={})=>{
+      // What V's memory says about the caller's people and projects (memory-brief.mjs), read beside the history.
+      const agentId=/^agent:([^:]+):/u.exec(sessionKey)?.[1];
+      const brief=agentId?memoryBrief.get(sessionKey,query=>callGateway.request('tools.invoke',{agentId,sessionKey,name:'memory_search',args:{query,maxResults:4}},{timeoutMs:20000})
+        .then(result=>result?.ok===false?[]:result?.output?.details?.results??JSON.parse(result?.output?.content?.find(item=>item?.type==='text')?.text??'{}').results??[])).catch(()=>''):'';
       const history=await callGateway.request('chat.history',{sessionKey,...VOICE_CONTEXT_HISTORY_REQUEST},{timeoutMs:10000});
-      return voiceConversationContext(history.messages??[]);
+      return [await brief,voiceConversationContext(history.messages??[])].filter(Boolean).join('\n\n');
     }});
     // Robot faces reuse the shared H5 semantic selector and map its pose to
     // hardware renderings. Neutral fallback; cosmetic, never on the speech path.

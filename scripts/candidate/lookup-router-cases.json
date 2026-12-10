@@ -1,0 +1,14 @@
+[
+ {"said":"七七是谁？","expect":["memory_search"]},
+ {"said":"阿岚是谁啊","expect":["memory_search"]},
+ {"said":"周末想带七七出去玩，去哪比较好？","expect":["memory_search"]},
+ {"said":"小满最近怎么样？","expect":["memory_search"]},
+ {"said":"我爸最近身体怎么样？","expect":["memory_search"]},
+ {"said":"星火系统现在做到什么程度了？","expect":["memory_search","delegate_to_v"]},
+ {"said":"老周是谁？最近在做什么？","expect":["memory_search"]},
+ {"said":"元旦去札幌是怎么安排的？","expect":["memory_search"]},
+ {"said":"V Voice 这个项目下一步做什么比较好？","expect":["memory_search"]},
+ {"said":"复利为什么增长那么快？","expect":["answer_directly"]},
+ {"said":"今天上海天气怎么样","expect":["web_search"]},
+ {"said":"给我讲个恐龙的故事","expect":["answer_directly"]}
+]
