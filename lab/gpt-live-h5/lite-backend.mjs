@@ -123,7 +123,8 @@ export function lookupText(found, max = 2400, {hits = 6, each = 360} = {}) {
 /**
  * The lite backend's lookups for one call. `invoke(name, args, {timeoutMs})` runs a read-only Gateway tool for the
  * call's caller; `can(name)` says whether this call may use it (owner calls only: a guest's call has no memory).
- *   prefetch(owner)        - at the start of a call: who the caller is, what they are on, what is coming up.
+ *   prefetch(owner)        - at the start of a call: who the caller is, what they are on, what is coming up. Off the
+ *                            answer's path, so it waits as long as `prefetchMs` (V's memory search takes 2-5 s, more under load).
  *   gather(owner, {topic}) - at the tool call: the topic in memory and on the web, side by side. V's memory, slower
  *                            and worth more to a discussion, is cut at `memoryCapMs`, and the web with it; the web
  *                            alone (a caller with no memory) at `capMs`.
@@ -131,7 +132,7 @@ export function lookupText(found, max = 2400, {hits = 6, each = 360} = {}) {
  * its latest part goes into the background as it is, with no lookup.
  * Nothing waits past its cap; what came back in time is used, and every timing is recorded.
  */
-export function createLiteLookups({invoke, can = () => true, record = () => {}, context = () => '', now = Date.now, capMs = 1500, memoryCapMs = 3500, prefetchMs = 6000, contextChars = 2400, today = () => new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'})} = {}) {
+export function createLiteLookups({invoke, can = () => true, record = () => {}, context = () => '', now = Date.now, capMs = 1500, memoryCapMs = 3500, prefetchMs = 20000, contextChars = 2400, today = () => new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'})} = {}) {
   const background = new Map();
   const timed = async (name, args, timeoutMs) => {
     const started = now();
