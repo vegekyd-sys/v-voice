@@ -4482,6 +4482,29 @@ test('recommend_places: Grok, the one model not kept up to date, sends its provi
 });
 // The lite backend (lite-backend.mjs, VOICE_LESSON_THINK): a held model gets the answer's opening as soon as it is
 // written, and asks for the rest with the same tool; the rest reaches it even when it asks before the rest is written.
+// The opening said by the service in the model's place (its reply replaced while the opening was written, as by the
+// model's answer to V's own line heard back): the model never asks for the rest, so the service says it too.
+test('lite backend: an opening said by the service is followed by the rest, said by the service',async t=>{
+ let open,release;const opening=new Promise(resolve=>open=resolve),written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,think:{opening:2},prepare:async({onPart})=>{
+  await opening;
+  onPart({kind:'discuss',say:'我建议先修稳定性。上周掉线最多。',sentences:['我建议先修稳定性。','上周掉线最多。']});
+  await written;
+  return {say:'我建议先修稳定性。上周掉线最多。新功能可以等。你觉得呢？',kind:'discuss',handoff:null,opened:2,rest:'新功能可以等。你觉得呢？'};}};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'下一步做什么好'});
+ f.event({type:'response.created',response_id:'ack'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'下一步做什么'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
+ f.event({type:'response.created',response_id:'other'});f.event({type:'response.done',response_id:'other'});
+ open();
+ const said=text=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&e.text===text);
+ assert(await until(()=>said('我建议先修稳定性。上周掉线最多。').length===1),'the opening, by the service');
+ release();
+ assert(await until(()=>said('新功能可以等。你觉得呢？').length===1),'then the rest, by the service');
+ assert(f.audit.some(e=>e.type==='lesson.rest-spoken'));
+});
 test('lite backend: the opening answers the held call, and the rest answers the next call of the same turn',async t=>{
  let release;const written=new Promise(resolve=>release=resolve);
  const lesson={available:true,think:{opening:2},prepare:async({onPart})=>{

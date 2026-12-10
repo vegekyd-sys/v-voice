@@ -973,6 +973,7 @@ export class SeeduplexRealtimeVoiceBridge {
       if (script && this.repliesBegun !== begun) {
         this.submitToolResult(callId, {said: true, instruction: SAID_FOR_MODEL});
         this.#diagnostic({stage: "held-result-replaced", replies: this.repliesBegun - begun});
+        options.onServiceSays?.();
         this.#whenReplyFree(() => this.#sayForModel(question, result, options));
         return;
       }
@@ -1007,6 +1008,15 @@ export class SeeduplexRealtimeVoiceBridge {
     this.waitingSay = null;
     clearTimeout(waiting.timer);
     if (!this.terminal) waiting.say();
+  }
+
+  /**
+   * The rest of a lesson whose opening the service said in the model's place (completeBackgroundTool, `onServiceSays`):
+   * the model, not handed the opening, never asks for the rest, so the service says that too.
+   */
+  sayResult(question, result, options = {}) {
+    if (this.terminal) return;
+    this.#whenReplyFree(() => this.#sayForModel(question, result, options));
   }
 
   /** What V's backend found or wrote, said in V's voice by the service, with the request and answer kept as history. */
@@ -1392,6 +1402,7 @@ export class SeeduplexRealtimeVoiceBridge {
       if (held && this.turnRecognisedAt >= held.at) {
         this.heldReading = null;
         this.#diagnostic({stage: "held-result-replaced", afterResult: true});
+        held.options.onServiceSays?.();
         this.#whenReplyFree(() => this.#sayForModel(held.question, held.result, held.options));
       }
       // A reply begun in the first second of a caller turn was open as that turn began, all the same (15376af1).
