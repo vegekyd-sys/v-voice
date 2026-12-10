@@ -664,6 +664,23 @@ test('a page the script went on to holds its blocks only in that caller turn, an
   assert.deepEqual([other.scene('c').serial, other.scene('c').title, other.scene('c').blocks.map(block => block.id)], [serial, '项目现状', ['s1', 'x1']]);
 });
 
+// 12-10: a lesson's author wrote five blocks for one page (after a photograph guessed from the caller's
+// question); its last two notes went on a second page of the same title. A lesson is one page.
+test('a lesson that finds its page full stays on that one page (only a task\'s result goes on beside it)', async () => {
+  const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
+  const put = (id, t, h, q) => ({op: 'put', block: {id, t, items: [{id: 'a', h, q}]}});
+  const ask = '给我讲讲种子怎么长成一棵树。';
+  const script = '种子先吸水。然后发出根。再长出芽。芽变成小苗。小苗长成大树。你想看哪一步？';
+  const {complete} = scripted(lines({op: 'scene', title: '种子变成树'}, put('l1', 'list', '吸水', '种子先吸水'), put('l2', 'list', '发根', '然后发出根'),
+    put('l3', 'list', '长芽', '再长出芽'), put('l4', 'list', '小苗', '芽变成小苗'), put('l5', 'list', '想看哪一步', '你想看哪一步')));
+  const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete});
+  director.note('c', {title: '种子变成树', ask, script, lines: [{say: script, show: ''}]});
+  const seen = [];
+  await director.run({owner: 'c', trigger: 'assistant_end', onOp: op => seen.push(op), turns: [{role: 'user', text: ask}, {role: 'assistant', text: script}]});
+  assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['l1', 'l2', 'l3', 'l4']);
+  assert.deepEqual(seen.at(-1).canvas.zones.map(zone => zone.title), ['种子变成树'], 'one page, no second one of the same title');
+});
+
 test('V\'s own words on a full page are still held to one screen, and the run says how many blocks had no room', async () => {
   const put = id => ({op: 'put', block: {id, t: 'list', items: [{id: 'a', h: id}]}});
   const {complete} = scripted(lines({op: 'scene', title: '一页'}, put('a'), put('b'), put('c'), put('d'), put('e')));
