@@ -212,3 +212,17 @@ test("saving through the app reports the result on the button", async () => {
   assert.deepEqual(seen, ["https://cdn.test/a.jpg"]);
   assert.equal(button.textContent, "已存到相册");
 });
+
+test("a finished task told aloud stays V's words: never a second report card beside the real one", () => {
+  const said = "先确认一下：这是编的讲稿。".repeat(100);
+  const p = createTranscriptPresentation();
+  p.consume({type: "turn.done", turn: {id: "lesson", role: "assistant", transcript: said, spoken: true}}, 1);
+  p.consume({type: "backend.result", callId: "task-1", text: "## 编的报告\n" + "正文。".repeat(50)}, 2);
+  const rows = p.snapshot().history;
+  const lesson = rows.find(row => row.text === said);
+  assert.equal(lesson.spoken, true);
+  assert.deepEqual(contentItems(lesson), []);
+  assert.equal(rows.flatMap(row => contentItems(row)).length, 1, "only the report is a card");
+  // An ordinary long reply is still folded as before.
+  assert.equal(contentItems({...lesson, spoken: undefined}).length, 1);
+});

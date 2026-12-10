@@ -1,0 +1,56 @@
+{
+  "version": "voice-link-places.20261209.1",
+  "verifiedAt": "2026-12-09T03:07:00+08:00",
+  "sourceCommit": "777bd5127fbbaff14212f42b8fe92df4520efaff",
+  "mergePRs": [
+    371,
+    369,
+    372,
+    365,
+    373
+  ],
+  "includedBranches": [
+    "claude/places-web-beside-map"
+  ],
+  "previousRunningCommit": "3e7b27f54636fe9236abf0c4373c235765e4854f",
+  "filesSha256": "912094fd9724609bc5894009c96fa1685ad3bdda162dc2bbeb3eedf739c622d7",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "7419c72d73b801658fc44421e221342e177ae569917b0330f48964fc643711d2",
+  "publishedAt": "2026-12-09T03:05:40+08:00",
+  "configuration": [
+    "无配置变更。"
+  ],
+  "changes": [
+    "电话 V 和后台 V 连成一个（#357/#364，在 #371）：V 答不全时自己交给后台，用自己的话说要花时间、不用干等；问「做到哪了」按正在跑的任务回答；结果先说结论、分块讲，完整内容发到这通电话的飞书群。",
+    "SeedRealtime/SeedDuplex 韧性（#368、#373）：服务端一直不结束的来电者轮次重连；讲到一半被停住的讲稿从停下的那句接着讲；断线自动重拨不重新打招呼。",
+    "图片和视频发到这通电话所在的飞书群或私聊，每样一次（#370）。",
+    "地点先搜再上地图（#372）；讲到哪家卡片滑到哪家（#369）；地图旁边加网搜：地图 3 公里内少于 3 家时，照网上的推荐 2–3 处（claude/places-web-beside-map）。",
+    "首页更新日志 voice-link-places.20261209.1 与 CHANGELOG.md 同批更新，CHANGELOG 写明带着上线的已知问题。"
+  ],
+  "acceptance": [
+    "按 UPDATE-GUIDE §10（#374）：候选 voice-link2-20261207 = 08c0649a，1005 群合成通话，内容为编造；SeedRealtime 连续通话 a944f07a + 重拨 f5f493ab，GPT Live 1.1 连续通话 d39ea957 + 重拨 063fedbe。",
+    "通过：自己交后台、插话、继续、讲结果、去哪玩走网搜、新天地附近地图无结果时照网搜推荐、火锅走地图和卡片；SR 重拨能说出结果。",
+    "不过的点按规则在线上 3e7b27f5 各跑一次：SR 交接那一刻卡住/幻听只在候选出现（a944f07a、ff23aaa5；线上 d7449a9d 未真正派后台）；GPT 重拨候选重查而不是记得（0404993a；线上 d64aba2f 记得）。Tianyi 12-09 批准带着问题先上。",
+    "PR #371 CI、main CI（777bd512）通过；npm test 1941/1942（board-photo.test.mjs 仅全量负载下偶发，单跑 3/3 通过）；check:ios-shell、test:speaker-native、release_fleet_test 通过。",
+    "两节点 777bd512、filesSha256 一致且 ready；Gateway 未重启（PID 3517016，12-08 02:01 起）；生产运行目录的 changelog.mjs 与 app-bundle.mjs 含 voice-link-places.20261209.1。"
+  ],
+  "knownIssues": [
+    "SeedRealtime 在交给后台那一刻可能卡住或幻听，盖在 V 说话上的问题可能丢失。",
+    "GPT Live 1.1 重拨后问之前的任务，会重新交后台查，而不是直接记得结果。",
+    "GPT Live 1.1 偶发一条「stream_start」来电者行。"
+  ],
+  "notVerified": [
+    "发布后生产 1005 群的合成验证通话未打：生产的飞书会话入口要求本人飞书登录，不能也不应绕过；待 Tianyi 用自己的入口打一通（交一件事 → 去哪玩 → 新天地附近）。",
+    "合成通话只说明服务链路，不代表真手机和真人听感。"
+  ]
+}

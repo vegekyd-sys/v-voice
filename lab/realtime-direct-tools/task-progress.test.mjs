@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createTaskStages,stageLine,stageKey,stepDetail,toolStageLabel,spawnedChild,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE} from './task-progress.mjs';
+import {createTaskStages,stageLine,stageKey,stepDetail,toolStageLabel,spawnedChild,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE,taskStatusResult} from './task-progress.mjs';
 
 test('one tool call is one step, whether it arrives as a tool event, an item event or both',()=>{
  let t=0;const stages=createTaskStages({now:()=>t});
@@ -72,4 +72,11 @@ test('an earlier failure does not make the same step worth saying again',()=>{
  stages.consume({stream:'tool',data:{phase:'start',name:'exec',toolCallId:'2',args:{command:'x'}}});const before=key();
  stages.consume({stream:'tool',data:{phase:'result',isError:true,toolCallId:'2'}});assert.equal(key(),before,'the failed command is not the stage');
  stages.consume({stream:'tool',data:{phase:'start',name:'web_fetch',toolCallId:'3',args:{url:'https://shsid.org/b'}}});assert.equal(key(),before,'same site, nothing new to say');
+});
+test('a status answer carries the backend lines and current step, never a duration or a step count',()=>{
+  const value=taskStatusResult({runningForSec:95,stepsDone:4,currentStep:'我在查西湖 酒店',currentStepRunning:true,recent:[{said:'周六晴，周日小雨。',secondsAgo:20},{said:'我接着看酒店。',secondsAgo:3}]});
+  assert.deepEqual(value.recent,['周六晴，周日小雨。','我接着看酒店。']);assert.equal(value.currentStep,'我在查西湖 酒店');
+  assert.equal(value.status,'running');assert.match(value.instruction,/还没做完/);assert.doesNotMatch(JSON.stringify(value),/95|runningFor|stepsDone/);
+  const fresh=taskStatusResult({runningForSec:2,stepsDone:0,recent:[]});
+  assert.deepEqual(fresh.recent,[]);assert.match(fresh.instruction,/刚开始做/);assert.equal('currentStep' in fresh,false);
 });

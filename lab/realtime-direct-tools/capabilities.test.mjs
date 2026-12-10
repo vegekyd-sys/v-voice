@@ -4,10 +4,11 @@ import {readFileSync} from 'node:fs';
 import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs,traitsWith} from './capabilities.mjs';
 import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
+import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
 import {DIRECT_MODELS} from './session.mjs';
 import {gptLiveDelegationPolicy} from './gpt-live-provider.mjs';
 
-const offerable=[...TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL].map(tool=>tool.name);
+const offerable=[...TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,PLACES_TOOL,ROUTE_TOOL].map(tool=>tool.name);
 const briefed=TOOL_BRIEFS.flatMap(brief=>brief.tools);
 
 test('every model a call can choose has its traits, and every trait has a known value',()=>{
@@ -30,7 +31,7 @@ test('a tool a call can be offered is either told to delegation models or left o
 
 test('a delegation model is told exactly the briefs of the tools its call has',()=>{
   const names=new Set(['web_search','lark_read','show_content','end_call','process']);
-  assert.deepEqual(toolBriefs(names),['搜索：上网查新闻、比分、股价、天气、价格、公开资料，几秒内回来','飞书：飞书日程和飞书资料（只读）','上屏：把已有的真实内容放到屏幕上','挂断：结束这通电话']);
+  assert.deepEqual(toolBriefs(names),['搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来','飞书：飞书日程和飞书资料（只读）','上屏：把已有的真实内容放到屏幕上','挂断：结束这通电话']);
   assert(!toolBriefs(names,{display:false}).some(line=>line.startsWith('上屏')));
   const policy=gptLiveDelegationPolicy(names);
   for(const line of toolBriefs(names))assert(policy.includes(`- ${line}\n`),line);
@@ -89,7 +90,7 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live']);
   // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
-  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:null,'gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
+  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
 });
 
 test('a Candidate sets only the lesson traits, and only to their values; unset is production',()=>{

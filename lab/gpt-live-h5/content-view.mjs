@@ -25,6 +25,9 @@ export function contentItems(item, base = "https://voice.invalid/voice/") {
   const document = item.document === true || item.speaker === "V · 完整方案";
   const media = mediaReferences(text, base);
   const caption = text.replace(/!?\[[^\]]*\]\([^)]*\)/gu, "").trim();
+  // A finished task told aloud is shown as what V said: the report itself is its own card ("V · 完整方案"). Folded
+  // past 1,100 characters it read as a second "完整结果" beside it, and a shorter one did not (12/08 calls).
+  if (item.spoken === true && !media.length) return [];
   // A completed reply is one deliverable. Keep the exact Markdown and order;
   // only a single media reference with no prose uses the frameless viewer.
   if (media.length === 1 && !caption) {

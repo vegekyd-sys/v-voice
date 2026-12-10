@@ -171,7 +171,14 @@ export function createDelegationRouter({complete=null,choose=null,now=()=>new Da
       try{
         const request={tools,system:[ROUTER_PROMPT,`当前上海时间：${now().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'})}。`,notes].filter(Boolean).join('\n'),
           user:[recent(history),screen&&`${String(screen).slice(0,4000)}（编号以此为准）`,`后台任务：${running?'有一件正在执行':'没有正在执行的'}`,`要办的事：${String(text).slice(0,2000)}`,userText&&userText!==text?`用户刚才的原话：${String(userText).slice(0,600)}`:''].filter(Boolean).join('\n')};
-        const filled=complete({...request,signal:full.signal});filled.catch(()=>{});
+        // While a background task runs, the agent cannot take a second one: falling back to it loses the
+        // request. A router answer that failed (most often its time ran out) is asked for once more then.
+        const ask=()=>complete({...request,signal:full.signal});
+        const filled=ask().catch(error=>{
+          if(!running||full.signal.aborted||!names.has('delegate_to_v'))throw error;
+          audit({type:'gpt-live.route-retried',message:String(error?.message??error).slice(0,300)});
+          return ask();
+        });filled.catch(()=>{});
         if(choose){
           const picked=await choose({...request,signal}).catch(()=>null),tool=picked&&tools.find(item=>item.name===picked.name);
           if(tool&&takesNothing(tool)&&picked.confidence>=SURE){stop();return done({name:tool.name,args:{},via:'decision'});}

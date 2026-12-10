@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-seedrealtime-duplex-20261206",
-  "version": "voice-seedrealtime-duplex.20261206.1",
-  "entryCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
-  "deviceEntryCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
-  "filesSha256": "259fae86c886020c68505fb1c81c0ac2f39bfb831c38786dd47ed7f55c971899",
-  "registration": "voice-seedrealtime-duplex-20261206/release.json",
-  "previousEntryCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
+  "release": "voice-turns-lessons-20261210",
+  "version": "voice-turns-lessons.20261210.1",
+  "entryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
+  "deviceEntryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
+  "filesSha256": "c2dce90f84055d89abe3ec874149295b8bd7f191bfde23329713ea31bc4e7598",
+  "registration": "voice-turns-lessons-20261210/release.json",
+  "previousEntryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-06T19:55:00+08:00",
-  "runtimeDifference": "SeedRealtime 改走 SeedDuplex 的接入层并带相机；讲解、打断与 SeedDuplex 一致。"
+  "validatedAt": "2026-12-10T14:49:00+08:00",
+  "runtimeDifference": "SeedRealtime 替模型结束开着不关的轮次、不回答 V 自己的回声；讲解箭头不被图片遮住，一段讲解一页最多 8 块，图示保留页面上已有的图片。"
 }

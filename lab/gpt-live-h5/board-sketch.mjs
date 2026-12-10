@@ -64,11 +64,11 @@ export function pointer(seed) {
   const random = seeded(seed), y = 50 + jitter(random, 4);
   return `M6 ${round(y + jitter(random, 5))} C30 ${round(y - 8)} 60 ${round(y + 6)} 90 ${round(y)} M64 ${round(y - 24 + jitter(random, 4))} L92 ${round(y)} L66 ${round(y + 22 + jitter(random, 4))}`;
 }
-/** A curved connector between two points of a 100 x 100 box, with its arrow head. */
-export function arrow(seed, from, to) {
+/** A curved connector between two points of a 100 x 100 box, with its arrow head (at most `most` long). */
+export function arrow(seed, from, to, most = 9) {
   const random = seeded(seed), dx = to[0] - from[0], dy = to[1] - from[1], length = Math.hypot(dx, dy) || 1;
   const bend = jitter(random, .12) + .1, mid = [(from[0] + to[0]) / 2 - dy * bend, (from[1] + to[1]) / 2 + dx * bend];
-  const angle = Math.atan2(to[1] - mid[1], to[0] - mid[0]), head = Math.min(9, length * .3);
+  const angle = Math.atan2(to[1] - mid[1], to[0] - mid[0]), head = Math.min(most, length * .3);
   const wing = side => `${round(to[0] - Math.cos(angle + side * .5) * head)} ${round(to[1] - Math.sin(angle + side * .5) * head)}`;
   return `M${round(from[0])} ${round(from[1])} Q${round(mid[0])} ${round(mid[1])} ${round(to[0])} ${round(to[1])} M${wing(1)} L${round(to[0])} ${round(to[1])} L${wing(-1)}`;
 }

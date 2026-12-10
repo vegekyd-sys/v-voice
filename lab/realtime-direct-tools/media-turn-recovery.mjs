@@ -43,7 +43,9 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
         if(promise.pending)return;
         if(promise.verdict!==true){promise=null;return;}
       }
-      if(s.pending||s.playing||s.responseActive||s.userSpeaking)return;
+      // (`taskHolds`: the turn may be a task for the backend still being judged (task-promise.mjs). Call 99c5ff68:
+      // "已经在做了，等方案排好" was taken for a promised picture and the caller was asked to say "开始做", three times.)
+      if(s.pending||s.playing||s.responseActive||s.userSpeaking||s.taskHolds)return;
       attempted=true;promise=null;
       resume('系统执行检查（不是新的用户请求，也不增加授权）：你刚才答应了图片或视频创作，但本轮没有发起创作工具。请依据真实用户原要求和已有授权继续未完成步骤；若只是咨询或仍缺必要条件就澄清。不要再只口头答应、不要重复接话；已有或状态未知的任务只能继续原任务，不能重复付费生成。');
       audit({type:'media.unfulfilled-promise-recovery'});
@@ -53,7 +55,7 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
 
 const PROMISE_QUESTION=Object.freeze({
   predicate:'V 这句话是不是答应了现在就去做（生成、制作、修改）一张图片或一段视频，或者说它正在做？',
-  instructions:'V 是通话里的语音助手，能按来电者的要求做图片和视频。答应马上做、说“我来做/这就画/正在生成”，都是是。描述镜头或屏幕上看到的东西，讲解、聊天、提问、给建议、说已经做好了、说做不了，都是否；“画面”“图”这些字出现在描述里不代表答应做图。看来电者刚才的原话和 V 这句话本身。',
+  instructions:'V 是通话里的语音助手，能按来电者的要求做图片和视频。答应马上做、说“我来做/这就画/正在生成”，都是是。描述镜头或屏幕上看到的东西，讲解、聊天、提问、给建议、说已经做好了、说做不了，都是否；“画面”“图”这些字出现在描述里不代表答应做图。查资料、排行程、做方案、整理清单、写东西这些不是图片或视频，V 说“在做了”“重新做”“等方案排好”指的是这些事时也是否。看来电者刚才的原话和 V 这句话本身。',
 });
 
 /** `evaluate(state, {promised: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */

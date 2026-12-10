@@ -164,7 +164,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   keepUnchecked = false,
   // Wikimedia refuses data-centre clients whose agent names no contact page.
   languages = ['zh', 'en'], userAgent = 'VVoiceBoard/0.1 (https://github.com/vegekyd-sys/v-voice)'} = {}) {
-  const cache = new Map(), flights = new Map(), prints = new Map();
+  const cache = new Map(), flights = new Map(), prints = new Map(), pinned = new Map();
   // Pictures already found are kept on disk when a directory is given: the
   // same few characters are asked for call after call, and a lookup from the
   // server can take eight seconds.
@@ -494,12 +494,33 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     /** Whether "no picture" for this query is an answer worth keeping, not a lookup that could
      * not be made (the image search refused or timed out): the page may ask again for those. */
     settled(query) { const hit = cache.get(clean(query)); return Boolean(hit && now() - hit.at < ttlMs); },
+    /**
+     * A picture whose address is already known (a place's own photo from the place lookup, places.mjs): `find`
+     * fetches that address for this name instead of searching. Public https only; nothing is kept on disk.
+     */
+    pin(query, url) {
+      const key = clean(query);
+      if (!key || typeof url !== 'string' || !url.startsWith('https://')) return false;
+      pinned.delete(key); pinned.set(key, url);
+      while (pinned.size > 400) pinned.delete(pinned.keys().next().value);
+      return true;
+    },
     /** The picture for a query, or null when nothing suitable is found. */
     async find(query, {signal, search: searchNow = search} = {}) {
       const key = clean(query);
       if (!key) return null;
       const hit = cache.get(key);
       if (hit && now() - hit.at < ttlMs) return hit.value;
+      if (pinned.has(key)) {
+        if (!flights.has(key)) flights.set(key, (async () => {
+          const url = await publicHttps(pinned.get(key), {lookup});
+          const value = url ? await picture(url.href, AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]), 'place', key).catch(() => undefined) : null;
+          // (A fetch that failed is not an answer: the page may ask again.)
+          if (value !== undefined) { cache.delete(key); cache.set(key, {at: now(), value}); while (cache.size > maxEntries) cache.delete(cache.keys().next().value); }
+          return value ?? null;
+        })().finally(() => flights.delete(key)));
+        return flights.get(key);
+      }
       // Several items asking for the same thing share one lookup.
       if (!flights.has(key)) {
         const controller = new AbortController();

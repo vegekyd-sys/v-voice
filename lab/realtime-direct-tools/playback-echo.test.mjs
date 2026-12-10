@@ -44,3 +44,43 @@ test('what V is saying now follows a streamed reply and a lesson caption', () =>
   playing.observe('新的回答', {responseId: 'next'});
   assert.equal(playing.text, '新的回答');
 });
+
+test('after V stopped, V\'s whole line heard back is echo; the caller picking up a word or two of it is not', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  const line = '因为每趟只能采几十毫克花蜜，积少成多，所以总里程特别长。';
+  assert.equal(playbackEchoAfterLike('因为每趟只能采几十毫克花蜜积少成多所以总里程特别长', line), true);
+  assert.equal(playbackEchoAfterLike('那你说说蜜蜂一天飞多远', line), false);
+  assert.equal(playbackEchoAfterLike('我一般泡水喝', '你平时会用蜂蜜泡水还是抹面包？'), false);
+  assert.equal(playbackEchoAfterLike('等一下，总里程特别长是多长', line), false, 'an explicit interruption is never echo');
+  assert.equal(playbackEchoAfterLike('因为每趟只能采几十毫克花蜜', ''), false);
+});
+
+test('a request to stop said over V\'s whole line is still the caller\'s; V\'s own 「不是」 is not one', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  const line = '蜜蜂采回来的不是蜜，是花蜜，主要成分是水和糖。';
+  assert.equal(playbackEchoAfterLike('蜜蜂采回来的不是蜜是花蜜主要成分是水和糖', line), true);
+  assert.equal(playbackEchoAfterLike('等一下蜜蜂采回来的不是蜜是花蜜主要成分是水和糖', line + '等'), false);
+});
+
+test('after V stopped, a scrap is the caller\'s: the end of a sentence cut in two, a 「我」, a 「好」', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  const recent = '要不要我再补一个小例子，比如拿手电筒照过晃动的热气？好，我讲讲。彩虹是阳光被雨滴折射形成的。';
+  for (const scrap of ['成的。', '我', '好我讲讲', '我要去']) assert.equal(playbackEchoAfterLike(scrap, recent), false, scrap);
+  // Common pairs of characters in V's lines do not make a sentence of the caller's into echo.
+  assert.equal(playbackEchoAfterLike('彩虹为什么是弯的呢', recent), false);
+});
+
+test('after V stopped, a caller answering V\'s question with an option from it is the caller, however much of it is V\'s words', async () => {
+  const { playbackEchoAfterLike } = await import('./playback-echo.mjs');
+  // Made-up lines.
+  const rooms = '好的，我帮你看一下明天下午三点的会议室。你想要大会议室还是小会议室？';
+  for (const answer of ['小会议室吧', '要小会议室', '我想要大会议室', '对明天下午三点', '就要大会议室吧']) assert.equal(playbackEchoAfterLike(answer, rooms), false, answer);
+  const dishes = '今晚可以做红烧肉，也可以做糖醋排骨，你想学哪个？';
+  for (const answer of ['糖醋排骨的做法', '做糖醋排骨吧', '我想学红烧肉']) assert.equal(playbackEchoAfterLike(answer, dishes), false, answer);
+  // V's own lines heard back still are echo: across a clause, a clause that ends a sentence (its first words lost),
+  // or a long stretch with the numbers heard differently.
+  assert.equal(playbackEchoAfterLike('好的我帮你看一下明天下午三点的会议室', rooms), true);
+  assert.equal(playbackEchoAfterLike('帮你看一下明天下午三点的会议室', rooms), true);
+  assert.equal(playbackEchoAfterLike('也可以做糖醋排骨你想学哪个', dishes), true);
+  assert.equal(playbackEchoAfterLike('现在是上海时间晚上9:46', '周末去看展吧。现在是上海时间晚上九点四十六分。'), true);
+});

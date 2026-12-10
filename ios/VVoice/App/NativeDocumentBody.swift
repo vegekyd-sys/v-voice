@@ -103,7 +103,7 @@ struct NativeDocumentBody: View {
             }.background(Color(hex: 0xfffdfe))
         }
         .environment(\.openURL, OpenURLAction { url in
-            guard ["https", "http", "mailto"].contains(url.scheme ?? ""), url.user == nil, url.password == nil else { return .discarded }
+            guard H5WebHost.outside(url) else { return .discarded }
             return .systemAction(url)
         })
         .task(id: text) {
@@ -197,7 +197,7 @@ struct ConversationMarkdown: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .environment(\.openURL, OpenURLAction { url in
-                guard ["https", "http", "mailto"].contains(url.scheme ?? ""), url.user == nil, url.password == nil else { return .discarded }
+                guard H5WebHost.outside(url) else { return .discarded }
                 return .systemAction(url)
             })
             .task(id: text) {
