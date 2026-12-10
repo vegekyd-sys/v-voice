@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {FLOW_MARGIN, applyOp, createLineParser, emptyScene, flowArrangement, flowGeometry, flowLayout, flowRoom, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, spokenFocus, spokenProgress} from './board-scene.mjs';
+import {FLOW_MARGIN, applyOp, flowLabelSize, createLineParser, emptyScene, flowArrangement, flowGeometry, flowLayout, flowRoom, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, spokenFocus, spokenProgress} from './board-scene.mjs';
 
 const put = block => normalizeOp({op: 'put', block});
 const run = (...ops) => ops.reduce((scene, op) => applyOp(scene, normalizeOp(op)), emptyScene());
@@ -179,6 +179,38 @@ test('a flow arrow too short to show past its words has them beside it', () => {
   assert.equal(nodes.length, 2);
 });
 
+
+// Review of #386 (12-10): the words of a short arrow moved a fixed 15px aside, less than half their width,
+// and (drawn over the nodes) covered a node's name or picture. The flows of the twelve phone/web checks,
+// with their measured widths and node sizes, and a chain whose arrow leaps a node: no words on a node,
+// none on other words, all inside the block.
+test('a flow\'s arrow words never cover a node or each other', () => {
+  const n = (spec, pictured = true) => spec.split(' ').map(id => ({id, label: id, ...(pictured ? {img: id} : {})}));
+  const all = (ids, size) => Object.fromEntries(ids.map(id => [id, size]));
+  const flows = {
+    ring: {nodes: n('a b c'), edges: [['a', 'b', '剪开'], ['b', 'c', '包住'], ['c', 'a', '砸坏']]},
+    chain: {nodes: n('a b c d'), edges: [['a', 'b', '浇水'], ['b', 'c', '长大'], ['c', 'd', '授粉']]},
+    layers: {nodes: n('a b c d'), edges: [['a', 'b', '带着'], ['c', 'b', '长出'], ['b', 'd', '落到花上']], sizes: {a: {w: 102, h: 143}, b: {w: 102, h: 125}, c: {w: 102, h: 125}, d: {w: 102, h: 143}}},
+    three: {nodes: n('a b c'), edges: [['a', 'b', '浇水'], ['b', 'c', '长大']]},
+    plain: {nodes: n('a b c d', false), edges: [['a', 'b', '升上去'], ['b', 'c', '变重'], ['c', 'd'], ['d', 'a', '流回海里']], sizes: {a: {w: 88, h: 36}, b: {w: 43, h: 36}, c: {w: 58, h: 36}, d: {w: 58, h: 36}}},
+    five: {nodes: n('a b c d e'), edges: [['a', 'b', '浇水'], ['b', 'c', '长大'], ['c', 'e', '引来'], ['e', 'd', '授粉'], ['d', 'a', '落地']], phone: 378},
+    leap: {nodes: n('x y z'), edges: [['x', 'y', '一给一收'], ['z', 'x', '平衡'], ['z', 'y', '平衡']], sizes: all(['x', 'y', 'z'], {w: 102, h: 140})},
+    level: {nodes: n('a b', false), edges: [['a', 'b', '慢慢变成']], sizes: all(['a', 'b'], {w: 100, h: 40}), phone: 150, web: 230},
+  };
+  const overlap = (a, b) => Math.abs(a.x - b.x) * 2 < a.w + b.w - 1 && Math.abs(a.y - b.y) * 2 < a.h + b.h - 1;
+  for (const [name, flow] of Object.entries(flows)) for (const width of [flow.phone ?? 336, flow.web ?? 720]) {
+    const ids = flow.nodes.map(node => node.id), sizes = flow.sizes ?? all(ids, {w: 102, h: 125});
+    const {shape, layers, position} = flowArrangement(flow.nodes, flow.edges, width);
+    const {height, at, arrows} = flowGeometry({shape, layers, position, edges: flow.edges, width, sizes, pictured: flow.nodes.some(node => node.img)});
+    const nodes = ids.map(id => ({...at(id), ...sizes[id]})), words = arrows.filter(item => item.label).map(item => ({...item.mid, ...flowLabelSize(item.label), label: item.label}));
+    for (const box of words) {
+      const where = `${name} at ${width}px (${shape}): 「${box.label}」`;
+      assert.equal(nodes.some(node => overlap(box, node)), false, `${where} covers no node`);
+      assert.equal(words.some(other => other !== box && overlap(box, other)), false, `${where} covers no other words`);
+      assert.ok(box.y - box.h / 2 >= 0 && box.y + box.h / 2 <= height && box.x - box.w / 2 >= 0 && box.x + box.w / 2 <= width, `${where} is inside the block`);
+    }
+  }
+});
 
 test('the focus mark follows what V has said aloud, by each item\'s quote', () => {
   const said = '好，分三步。第一步是拨号，页面要一个名额。第二步是建立连接，声音转给模型。第三步直接说话。';
