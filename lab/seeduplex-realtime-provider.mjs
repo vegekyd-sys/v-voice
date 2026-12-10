@@ -952,7 +952,9 @@ export class SeeduplexRealtimeVoiceBridge {
     this.backgroundTools.delete(callId);
     if (this.heldTools?.delete(callId)) {
       const script = options.script === true && typeof options.spokenText === 'string' && options.spokenText ? options.spokenText : null;
-      this.submitToolResult(callId, script ? {script, instruction: READ_SCRIPT} : result?.cancelled ? {cancelled: true, instruction: '这件事不用讲了，不要提它。'} : result);
+      // (`sayAs`: how to say it when it is not a lesson read word for word, from the lite backend; `handoff`: the task it
+      // offers to hand to the backend, for delegate_to_v if the caller agrees. lab/gpt-live-h5/lite-backend.mjs.)
+      this.submitToolResult(callId, script ? {script, instruction: typeof options.sayAs === 'string' && options.sayAs ? options.sayAs : READ_SCRIPT, ...(options.handoff ? {handoff: options.handoff} : {})} : result?.cancelled ? {cancelled: true, instruction: '这件事不用讲了，不要提它。'} : result);
       return;
     }
     if (result?.cancelled) return;
