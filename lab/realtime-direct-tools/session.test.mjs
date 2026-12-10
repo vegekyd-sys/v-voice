@@ -2161,6 +2161,31 @@ for(const [name,options,playing,expectEcho] of [
  assert.equal(f.audit.some(e=>e.type==='input.playback-echo-reply'&&e.responseId==='echo-answer'),expectEcho);
 });
 
+// The same judge for every model; what a model does with echo is its echo trait (echo-guard.mjs). V's whole line heard
+// back just after V stopped: SeedRealtime (echo.lines) answers it as the caller's, so it is echo and its answer is not
+// played; SeedDuplex's turns over V hold no such line, so there the same words stay the caller's. Invented words.
+for(const [model,options,expectEcho] of [['seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits},true],['seeduplex',{},false]])
+test(`${model}: V's whole line heard back after V stopped is ${expectEcho?'echo, its answer not played':'the caller\'s'} (echo trait)`,async t=>{
+ const f=await fixture(undefined,model,options);t.after(()=>f.service.dispose());
+ const pcm=Buffer.alloc(8);pcm.writeFloatLE(.1,0);pcm.writeFloatLE(.2,4);
+ const line='小船慢慢划到了对岸，岸边的灯塔亮了起来。';
+ f.event({type:'response.output_text.delta',response_id:'story',delta:line});
+ f.event({type:'response.output_text.done',response_id:'story',text:line});
+ f.event({type:'response.output_audio.started',response_id:'story'});f.event({type:'response.output_audio.delta',response_id:'story',delta:pcm.toString('base64')});
+ f.event({type:'response.done',response:{id:'story',status:'completed'}});
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'小船慢慢划到了对岸，岸边的灯塔亮了起来'});
+ f.event({type:'response.output_text.delta',response_id:'echo-answer',delta:'是呀。'});
+ f.event({type:'response.output_audio.started',response_id:'echo-answer'});f.event({type:'response.output_audio.delta',response_id:'echo-answer',delta:pcm.toString('base64')});
+ const sent=f.client.sent;
+ assert.equal(sent.some(e=>e.type==='transcript'&&e.role==='user'),!expectEcho);
+ assert.equal(f.audit.some(e=>e.type==='input.playback-echo'),expectEcho);
+ assert.equal(f.audit.some(e=>e.type==='input.playback-echo-reply'&&e.responseId==='echo-answer'),expectEcho);
+ assert.equal(sent.filter(e=>e.type==='audio').length,expectEcho?1:2);
+});
+
 test('on a model without callHandoff, a hang-up still stops what the call was making',async t=>{
  const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
  const board=createBoardDirector({complete:async function*(){yield '{"op":"none"}\n';},stream:{instructions:'',refine:op=>op,cue:true}}),assets=createAssetShelf({director:board});

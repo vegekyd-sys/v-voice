@@ -60,6 +60,18 @@
  *                 after two seconds of quiet (seeduplex-realtime-provider.mjs, TURN_END_QUIET_MS). Makes up for a model's
  *                 own shortcoming: only SeedRealtime (production 12-06..09: 18 % of its caller turns stayed open past
  *                 12 s on SeedDuplex's adapter, against 2.5 % for SeedDuplex itself). SeedDuplex ends them itself.
+ * echo:           what V's own voice, heard back by a loud phone speaker, does to the model, and so what the service
+ *                 holds back (echo-guard.mjs). Telling echo from the caller is the same for every model (a scrap of the
+ *                 line V is playing, playback-echo.mjs); only these differ:
+ *                 lines    — a turn the model opened over V (or just after) may hold V's whole line, which it answers as
+ *                            the caller's: such a turn's words are compared with V's last lines after V has stopped too
+ *                            (needed with turnEnd 'forced', which ends echo-only turns: synthetic calls of 12-09 at -20 dB);
+ *                 answer   — 'drop': the model answers an echo with a reply of its own, which is not played (its adapter
+ *                            reports reply starts: SeedDuplex's). Left out: the model's reply is left as it is (one that
+ *                            stops itself on what it hears, selfInterrupts, has no answer to hold back);
+ *                 untagged — the model's answer may carry no reply id on its audio and tool calls (SeedRealtime 12-09:
+ *                            its answer to V's goodbye heard back called end_call; V said goodbye five times).
+ *                 A model without it still has scraps of V's playing line kept out of the caller's captions and turns.
  * places:         recommend_places (and show_route, the way somewhere on the map) is offered where there is a screen
  *                 (places-call.mjs): restaurants, hotels and the like
  *                 looked up, picked and told on the board as a small map and cards, the writer's script read as written
@@ -67,12 +79,12 @@
  *                 On for every model V keeps up to date (Tianyi, 12-06: one change, every model); Grok is not kept up.
  */
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss'}),
+  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',echo:Object.freeze({answer:'drop'})}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts)
   // and seedrealtime-provider.mjs are no longer used. Dialling again after a cut link (redial) came back on 12/08 with the
   // SeedDuplex adapter's own carry (the call's last lines, lastWords()/resume).
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced'}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',echo:Object.freeze({lines:true,answer:'drop',untagged:true})}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true,taskPromise:'judged',places:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),

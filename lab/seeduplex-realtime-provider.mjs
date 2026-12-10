@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { TOOL_RESULT_MAX_BYTES } from "./realtime-direct-tools/search-result.mjs";
+import { NO_ECHO, createEchoAnswers } from "./realtime-direct-tools/echo-guard.mjs";
 const BACKGROUND_ACK = "好，我去看看。";
 
 export const SEEDUPLEX_MODEL = "1.2.6.1";
@@ -40,9 +41,6 @@ const INPUT_FRAME_BYTES = 640;
 // the caller seconds late for half a minute. Keep the newest part and drop the rest, instead of
 // ending the call (11/21: a 13 s stall arrived at once, passed the old 10 s limit, call closed).
 const MAX_PENDING_INPUT_BYTES = 16_000 * 2 * 4;
-// After a recognised utterance taken for V's own voice, the model's answer to it starts within
-// a few hundred milliseconds. Only a response that begins inside this window is that answer.
-const PLAYBACK_ECHO_REPLY_MS = 4_000;
 // Speech read out for us that the service may stop making by itself (haltedSpeech()): kept when this long, taken as
 // stopped after this long with no audio once a caller turn has opened (SCRIPT_HALT_MS), or with no turn at all and
 // no end (SCRIPT_STALL_MS: it makes speech several times faster than it is played, without pauses, and ends it with
@@ -81,7 +79,7 @@ const STUCK_TURN_MS = 12_000;
 // A turn that opened over V's voice (or just after it) may hold nothing but V's own line coming back from a loud phone
 // speaker; ended, the model would take it for the caller's and answer it (synthetic App calls of 12-09 at -20 dB echo:
 // V answered itself sentence after sentence). Its words, once recognised, are checked against V's line
-// (playbackEchoAfterLike): V's own line is echo, as a scrap of it is while it plays, and its answer is never played.
+// (echo-guard.mjs, the trait echo.lines): V's own line is echo, as a scrap of it is while it plays, and its answer is never played.
 // Speech read out for us (a lesson, a result) that the service stopped as the turn opened is resumed by the session
 // once the echo's answer is dropped, from the start if none of it was made (haltedSpeech()).
 const TURN_END_QUIET_MS = 2_000;
@@ -425,7 +423,10 @@ export class SeeduplexRealtimeVoiceBridge {
     this.inputStall = null;
     this.droppedInputMs = 0;
     this.droppedReportedAt = 0;
-    this.playbackEchoAt = null;
+    // V's own voice heard back (echo-guard.mjs): the call's judge, and this connection's memory of the last echo, whose
+    // answer is held back as the model's echo trait says.
+    this.echo = request.echo ?? NO_ECHO;
+    this.echoAnswers = createEchoAnswers(this.echo.policy);
     this.injectedCancelPending = false;
     this.audioResponseId = null;
     this.deliveredAudioResponseId = null;
@@ -465,8 +466,6 @@ export class SeeduplexRealtimeVoiceBridge {
     this.ownAnswerDrop = null;
     this.turnOpen = null;
     this.closedTurn = null;
-    // When V's own line, heard again, was recognised: the model's answer to it may call a tool with no id (forcedTurnEnd).
-    this.echoAnswerAt = null;
     this.replyWait = null;
     this.upstreamReplyOpen = false;
     this.reopenWaiters = [];
@@ -877,7 +876,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.replyWait = null;
     // What the old connection held open is gone with it: the caller's turn (nothing of it will be recognised now) and
     // V's reply (what waits for it to close, afterReply in session.mjs, need not wait any longer), and an echo's answer.
-    this.echoAnswerAt = null;
+    this.echoAnswers.forgetUntagged();
     if (this.turnOpen) {
       this.turnOpen = null;
       if (this.request.nativeDuplex) this.request.onInputSpeech?.(false, {recognized: false});
@@ -1327,7 +1326,7 @@ export class SeeduplexRealtimeVoiceBridge {
     // 12-08 22:38: a progress line done upstream in a second, still playing on the page; the turn opened over it never finished,
     // V was silent 130 s and the finished result stayed held).
     // The caller speaking again: a tool call after this is not the echo's answer's (end_call said by the caller, 4 s on).
-    if (!replay && type === "conversation.item.input_audio_transcription.started") this.echoAnswerAt = null;
+    if (!replay && type === "conversation.item.input_audio_transcription.started") this.echoAnswers.forgetUntagged();
     if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen || this.phonePlaying),
       nearV: Date.now() - Math.max(this.phoneQuietAt ?? 0, this.lastOutputAudioAt ?? 0) < (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS)};
     if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) { this.closedTurn = this.turnOpen; this.turnOpen = null; }
@@ -1345,11 +1344,11 @@ export class SeeduplexRealtimeVoiceBridge {
       }
     }
     if (responseId && this.retiredResponses.has(responseId) && type?.startsWith("response.")) return;
-    // SeedRealtime's answer to V's echo can call a tool before any of its events carries an id (12-09: end_call, answering
-    // V's own goodbye heard back, began the hang-up again; V said goodbye five times). Such a call is part of that answer.
-    if (this.request.forcedTurnEnd && this.echoAnswerAt != null && !replay && !responseId && type?.startsWith("response.function_call")) {
-      if (Date.now() - this.echoAnswerAt <= PLAYBACK_ECHO_REPLY_MS) return void this.#diagnostic({stage: "echo-answer-tool-dropped"});
-      this.echoAnswerAt = null;
+    // An untagged model's answer to V's echo can call a tool before any of its events carries an id (SeedRealtime 12-09:
+    // end_call, answering V's own goodbye heard back, began the hang-up again; V said goodbye five times). Such a call is
+    // part of that answer (echo.untagged).
+    if (!replay && !responseId && type?.startsWith("response.function_call") && this.echoAnswers.untaggedCall()) {
+      return void this.#diagnostic({stage: "echo-answer-tool-dropped"});
     }
     if(this.request.nativeDuplex){
       // response.done carries usage and can arrive after the next turn starts.
@@ -1361,15 +1360,14 @@ export class SeeduplexRealtimeVoiceBridge {
         if(!owner||this.retiredResponses.has(owner))return;
       }
     }
-    if(this.request.nativeDuplex&&responseId&&!replay&&this.playbackEchoAt!==null&&type?.startsWith('response.')&&!this.#knownNativeResponse(responseId)){
-      const echoReply=Date.now()-this.playbackEchoAt<=PLAYBACK_ECHO_REPLY_MS;
-      this.playbackEchoAt=null;
-      if(echoReply){
+    if(this.request.nativeDuplex&&responseId&&!replay&&this.echoAnswers.pending&&type?.startsWith('response.')&&!this.#knownNativeResponse(responseId)){
+      if(this.echoAnswers.takeAnswer()){
         // V's own voice heard again: its reply is not one the caller waits for (12-08 candidates: left open 13–16 s).
         this.replyWait = null;
         this.retiredResponses.add(responseId);if(this.retiredResponses.size>256)this.retiredResponses.delete(this.retiredResponses.values().next().value);
-        // SeedRealtime's audio carries no response id: without this its answer played on as the line before it (12-09).
-        if(this.request.forcedTurnEnd)this.nativeTtsResponseId=responseId;
+        // An untagged model's audio carries no response id: without this its answer played on as the line before it
+        // (SeedRealtime 12-09).
+        if(this.echo.policy.untagged)this.nativeTtsResponseId=responseId;
         this.request.onEvent?.({direction:'server',type:'native.playback-echo-reply',responseId});return;
       }
     }
@@ -1502,7 +1500,7 @@ export class SeeduplexRealtimeVoiceBridge {
       this.#clearInputCaption();
       // (A typed message is already shown as typed: what recognition makes of its speech is not a caption.)
       this.captionItem = this.typedTurns > 0 ? null : event.item_id;
-      this.playbackEchoAt = null;
+      this.echoAnswers.callerTurn();
       if(this.request.nativeDuplex)this.request.onInputSpeech?.(true,this.typedTurns>0?{typed:true}:undefined);
       // Speech the service speaks for us (a board lesson) does not stop for the caller by
       // itself. On a native duplex call the phone already holds playback while someone talks;
@@ -1530,26 +1528,25 @@ export class SeeduplexRealtimeVoiceBridge {
       if(this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:Boolean(spoken?.trim()),...(this.typedTranscript?{typed:true}:{})});
       // V's own voice, heard again from a loud phone speaker while its reply still plays: the
       // reply goes on, and the model's answer to the echo is never played.
-      // A turn that opened over V or just after it, for a model that does not tell V's voice from the caller's
-      // (forcedTurnEnd; ended by us or by itself): V's whole line heard again is echo too, after V has stopped.
-      const overV = this.request.forcedTurnEnd && Boolean(this.closedTurn?.overReply || this.closedTurn?.nearV);
+      // A turn that opened over V or just after it, for a model whose such turns may hold V's whole line (echo.lines;
+      // ended by us or by itself): V's whole line heard again is echo too, after V has stopped.
+      const overV = Boolean(this.closedTurn?.overReply || this.closedTurn?.nearV);
       this.closedTurn = null;
-      this.echoAnswerAt = null;
-      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(this.request.isPlaybackEcho?.(spoken)||overV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
-        this.playbackEchoAt=Date.now();
-        if (this.request.forcedTurnEnd) this.echoAnswerAt = this.playbackEchoAt;
+      this.echoAnswers.forgetUntagged();
+      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&this.echo.isEcho(spoken,{overV})){
+        this.echoAnswers.heard();
         this.request.onEvent?.({direction:'server',type:'native.playback-echo',preservedResponseId:this.audioResponseId});
       }
       if (this.injectedCancelPending) {
         this.injectedCancelPending = false;
-        if (spoken?.trim() && this.playbackEchoAt === null && this.injectedSpeech && this.responseActive) this.#cancelUpstreamResponse(true);
+        if (spoken?.trim() && !this.echoAnswers.pending && this.injectedSpeech && this.responseActive) this.#cancelUpstreamResponse(true);
       }
       if(this.request.nativeDuplex&&!this.typedTranscript)this.nativeLiteralRead=/朗读|复述|念出|读出|原样|逐字/u.test(spoken??'');
       // A finished utterance after an earlier cancel opens the next turn, whose
       // reply text arrives before its first audio. Retired response ids still
       // filter the cancelled tail.
       if (spoken && this.cancelledOutputPending) this.cancelledOutputPending = false;
-      if (spoken && this.bargeInPending && this.playbackEchoAt === null) this.#cancelUpstreamResponse();
+      if (spoken && this.bargeInPending && !this.echoAnswers.pending) this.#cancelUpstreamResponse();
       this.bargeInPending = false;
     }
     if(type === "conversation.item.input_audio_transcription.failed"){this.injectedCancelPending = false;this.closedTurn = null;if(this.typedTurns>0)this.typedTurns -= 1;}
@@ -1629,7 +1626,7 @@ export class SeeduplexRealtimeVoiceBridge {
       }
       else if (text) {
         this.toolNoticeUsed = false;
-        this.request.onTranscript?.("user", text, true, undefined, {turnId: event.item_id ?? event.turn_id, ...(this.playbackEchoAt !== null ? {playbackEcho: true} : {})});
+        this.request.onTranscript?.("user", text, true, undefined, {turnId: event.item_id ?? event.turn_id, ...(this.echoAnswers.pending ? {playbackEcho: true} : {})});
       }
       if (this.profile?.vision) this.voicedFrames = 0;
     }

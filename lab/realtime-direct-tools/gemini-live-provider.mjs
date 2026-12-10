@@ -358,7 +358,8 @@ export class GeminiLiveBridge {
     this.request.onInputSpeech?.(false,{recognized});
     this.request.onEvent?.({type:'input_audio_buffer.speech_stopped'});
     if (recognized) {
-      const playbackEcho = this.request.isPlaybackEcho?.(text) === true;
+      // V's own voice heard back (echo-guard.mjs, the call's judge): kept out of the model's turns and the caller's.
+      const playbackEcho = this.request.echo?.isEcho(text) === true;
       const caption = this.simplifyCaption(text,language);
       if (!playbackEcho) this.recordTurn('user',caption);
       this.request.onTranscript?.('user',caption,true,undefined,{turnId:id,playbackEcho});
