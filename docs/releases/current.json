@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-turns-lessons-20261210",
-  "version": "voice-turns-lessons.20261210.1",
-  "entryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
-  "deviceEntryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
-  "filesSha256": "c2dce90f84055d89abe3ec874149295b8bd7f191bfde23329713ea31bc4e7598",
-  "registration": "voice-turns-lessons-20261210/release.json",
-  "previousEntryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
+  "release": "voice-lookup-echo-20261211",
+  "version": "voice-lookup-echo.20261211.1",
+  "entryCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
+  "deviceEntryCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
+  "filesSha256": "d3af98fea59cc609aa00c70f0c39f16179793f103f00d22142b5918e61b433a2",
+  "registration": "voice-lookup-echo-20261211/release.json",
+  "previousEntryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-10T14:49:00+08:00",
-  "runtimeDifference": "SeedRealtime 替模型结束开着不关的轮次、不回答 V 自己的回声；讲解箭头不被图片遮住，一段讲解一页最多 8 块，图示保留页面上已有的图片。"
+  "validatedAt": "2026-12-11T00:53:00+08:00",
+  "runtimeDifference": "语音 V 先查记忆再回答人和项目的问题，讨论交给轻后台查记忆和网页后给出有取舍的看法；本人链接通话在群里只发状态卡和电话纪要；回声判定统一到一处。SR 自己念讲稿的代码上线但在生产关闭。"
 }
