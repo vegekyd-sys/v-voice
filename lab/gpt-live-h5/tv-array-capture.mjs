@@ -1,8 +1,10 @@
 import {TvInputGain} from './tv-array-dsp.mjs';
+import {modelTraits} from './model-traits.mjs';
 import {PcmPlaybackQueue} from './relay-audio.mjs';
 
 export const hasTvArrayCapture=()=>globalThis.vTvAudioCapability?.version===1&&typeof globalThis.VTVArray?.start==='function';
-export const tvArraySupportsModel=model=>['seeduplex','grok'].includes(model);
+// A model that takes a room device's microphone (its deviceInput trait, capabilities.mjs).
+export const tvArraySupportsModel=model=>modelTraits(model).deviceInput===true;
 const fault=(code,message)=>Object.assign(Error(message),{code});
 // Only hardware format survives a call. The standby worker trains on synthetic frames.
 let idleRuntime, lastFormat;

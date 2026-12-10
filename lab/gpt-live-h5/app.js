@@ -152,7 +152,7 @@ function callParameters(model, nativeDeviceActions) {
   const state = view.get();
   const params = {model, nativeDeviceActions};
   if (improvAvailable && model !== 'gpt-live') params.improvLive = true;
-  if (model === 'seeduplex' && speakerCandidate()) {
+  if (modelTraits(model).speakerRouting && speakerCandidate()) {
     const policy = new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy;
     if (policy === 'native' || policy === 'speaker') params.inputPolicy = policy;
   }

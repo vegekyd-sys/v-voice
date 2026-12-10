@@ -25,6 +25,14 @@ The two Doubao adapters share lesson generation, tool permissions, background wo
   | `typedInput` | speech | speech | text | text | how a message the caller types reaches the model: as a text turn, or said aloud in a voice not V's as the caller's own turn (`typed-speech.mjs`), with the exact words as text beside it |
   | `compactResults` | yes | yes | – | – | search results compacted by the service (GPT Live's bridge words results itself) |
   | `nativeDuplex` | yes | – | – | – | legacy Duplex playback policy when no speaker routing is in front |
+  | `directVision` | – | yes | – | – | the only source of "this model sees the camera" (the model list and the SR profile read it, trials included) |
+  | `downlink` | – | – | `{startMs:400}` | `{startMs:320,growMs:120,maxMs:680}` | the page's playback buffer (`relay-audio.mjs`); unset = 120 ms, not growing |
+  | `greetingHold` | – | – | yes | – | the page holds the greeting until it is whole |
+  | `deviceInput` | yes | – | yes | – | a room device's microphone array may feed it (`device-endpoint.mjs`, `tv-array-capture.mjs`) |
+  | `speakerRouting` | yes | – | – | – | who is speaking can be told in front of the model (`speaker-native/stream-service.mjs`, the page's `inputPolicy`) |
+  | `echo` | `{answer:'drop'}` | `{lines,answer:'drop',untagged}` | – | – | V's own voice heard back (`echo-guard.mjs`); every model's caller transcripts ask the same judge |
+
+  `capabilities.test.mjs` checks the session, the server, the page scripts and the device code: a model's name may be compared only for its transport, voice, credentials, persona or the offer, and the comparison must say so.
 
   SeedRealtime uses `providerTurnEvents` for native turn-taking and `directVision` for image input.
   A `directVision` call also keeps its newest camera frame for its tools: `camera` in `create_visual` (the call's own media runner) and `use_camera_frame` on a V task, cleared at hang-up ([live frame](capabilities/live-frame.md)). A new model gets this by declaring the trait.
@@ -38,7 +46,7 @@ The two Doubao adapters share lesson generation, tool permissions, background wo
 
   | `echo` | seeduplex | seedrealtime | gemini-4-live | gpt-live-11 / grok |
   |---|---|---|---|---|
-  | scraps of the playing line kept out of the caller's captions and turns | yes | yes | yes | – (their adapters do not ask yet) |
+  | scraps of the playing line kept out of the caller's captions and turns | yes | yes | yes | yes (since model-unify, 12-11) |
   | `lines`: a turn opened over V compared with V's last lines after V stopped | – | yes | – | – |
   | `answer: 'drop'`: the model's answer to an echo not played | yes | yes | – | – |
   | `untagged`: that answer's audio and tool calls may carry no reply id | – | yes | – | – |

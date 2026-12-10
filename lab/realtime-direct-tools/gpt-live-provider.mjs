@@ -259,8 +259,11 @@ export class GptLiveBridge {
   // remembered and routed ahead (`speculate`). The model does not delegate for typed words (11/28: a typed
   // weather question twice got "好,我去看看" and nothing; the same question spoken was delegated), so what
   // the router chose for them is started when no delegation has come (`typed`).
-  sendUserMessage(text){
+  sendUserMessage(text,{host=false}={}){
     const words=String(text??'').trim();
+    // The session's own nudge for this turn (task-promise.mjs: "hand it on"): not the caller's words, so not
+    // their turn, not routed and not remembered; and this turn is not nudged a second time by the judge here.
+    if(host){clearTimeout(this.netTimer);this.nudged=true;this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});this.append(text);return;}
     this.userText=words;this.muted=false;this.userDoneAt=this.now();clearTimeout(this.netTimer);this.nudged=false;
     this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});
     if(words){this.userTurns=(this.userTurns??0)+1;this.remember('user',words);this.speculate(words,{typed:true});}
@@ -291,7 +294,7 @@ export class GptLiveBridge {
   // A line the service wants said as it is (task progress, a notice).
   speakProgress(text){this.append(verbatim(String(text).slice(0,1200)),{channel:'speakable'});}
   updateTerminalContext(text,previous){
-    this.request.instructions=this.request.instructions.replace(previous,text);
+    this.request.instructions=this.request.instructions.replace(previous,()=>text); // (taken as it is: a "$&" in it is not a pattern)
     this.append(`[设备状态更新，仅供参考，不用念出来]\n${text}`,{channel:'commentary'});
   }
   // A client-side (or host-side) interruption. The model stops by itself when it
@@ -396,6 +399,9 @@ export class GptLiveBridge {
         // So is a lone machine identifier (call d39ea957, 12-09: "stream_start" as the caller's line while V spoke):
         // recognised speech never comes out as words joined by underscores.
         if(!transcript.replace(/[\s\p{P}\p{S}]/gu,'')||SERVICE_MARKER.test(transcript)){this.request.onInputSpeech?.(false,{recognized:false});return;}
+        // V's own voice heard back (echo-guard.mjs, the call's judge, as for every model): kept in the log, never the
+        // caller's turn, and nothing is routed or remembered from it.
+        if(this.request.echo?.isEcho(transcript)){this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id,playbackEcho:true});this.request.onInputSpeech?.(false,{recognized:true});return;}
         this.userText=transcript;this.userTurns=(this.userTurns??0)+1;this.remember('user',transcript);this.speculate(transcript);
         clearTimeout(this.netTimer);this.nudged=false;
         this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id});

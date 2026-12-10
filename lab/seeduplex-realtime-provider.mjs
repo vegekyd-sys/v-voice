@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { TOOL_RESULT_MAX_BYTES } from "./realtime-direct-tools/search-result.mjs";
 import { NO_ECHO, createEchoAnswers } from "./realtime-direct-tools/echo-guard.mjs";
+import { sentenceStart } from "./realtime-direct-tools/playback-position.mjs";
 const BACKGROUND_ACK = "好，我去看看。";
 
 export const SEEDUPLEX_MODEL = "1.2.6.1";
@@ -50,7 +51,6 @@ const MAX_PENDING_INPUT_BYTES = 16_000 * 2 * 4;
 // no end (SCRIPT_STALL_MS: it makes speech several times faster than it is played, without pauses, and ends it with
 // output_audio.done), resumed only with this much left, at most so often.
 const SCRIPT_MIN_CHARS = 40, SCRIPT_HALT_MS = 1_500, SCRIPT_STALL_MS = 3_000, SCRIPT_MIN_REST = 12, SCRIPT_MAX_RESUMES = 3;
-const SENTENCE_END = /[。！？!?；;\n]/u;
 // The model's own answer begun and then nothing at all from the service for this long, no tool of ours outstanding,
 // the caller's audio still arriving: the service has stalled, and the call is reconnected to the same conversation.
 // (Call 15376af1, 12-08: 0.8 s of an answer, then 72 s of nothing until the caller hung up; production had four such
@@ -108,6 +108,8 @@ const MAX_UPSTREAM_MESSAGE_BYTES = 1_048_576;
 // How long 主动说话's switch waits for the line to be free before it answers with the setting the call still has.
 const SWITCH_WAIT_MS = 8_000;
 const CALL_LOG_LINES = 16;
+// The call so far, one line a turn, as it is carried over a redial and over a switch to proactive speech.
+const callLogText = log => log.map(({who, text}) => who + "：" + text).join("\n");
 // Speaking up about a change takes a steady two frames a second (raw API 12/03, a rule said once and four digit cards
 // shown with nobody talking: at 2 fps 12/12 read in 2.3-4.4 s; at the phone's 1 fps 3/4, 4.8 s). The phone sends at
 // most one a second, so with 主动说话 on the newest frame is shown again between the phone's frames (12/12, 3.8 s), not
@@ -483,7 +485,7 @@ export class SeeduplexRealtimeVoiceBridge {
     if (resume) {
       this.callLog = resume.callLog.slice(-CALL_LOG_LINES);
       this.proactive = Boolean(this.profile?.vision && resume.proactive);
-      if (this.callLog.length) this.carried = "这通电话刚才断线，又接通了。断线前说过的话（按顺序）：\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") +
+      if (this.callLog.length) this.carried = "这通电话刚才断线，又接通了。断线前说过的话（按顺序）：\n" + callLogText(this.callLog) +
         "\n接着这些往下说：不重新打招呼，不重复已经说过的话；来电者问起刚才没说完的事，从断开的地方接上。";
     }
     {
@@ -581,7 +583,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.wantProactive = undefined;
     if (this.proactive) {
       this.sessionId = null;
-      this.carried = this.callLog.length ? "这通电话前面说过的话（打开主动说话之前，按顺序）：\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") : "";
+      this.carried = this.callLog.length ? "这通电话前面说过的话（打开主动说话之前，按顺序）：\n" + callLogText(this.callLog) : "";
     }
     this.#diagnostic({stage: "proactive-switch", on: this.proactive});
     this.switching = true;
@@ -1007,8 +1009,7 @@ export class SeeduplexRealtimeVoiceBridge {
     // How far making got, from the audio made at this voice's pace in this call; a little early, then back to the
     // start of that sentence: a sentence said twice is better than one never said.
     const made = Math.floor(script.bytes / 48 / this.scriptMsPerChar * 0.92);
-    let cut = Math.min(made, chars.length);
-    while (cut > 0 && !SENTENCE_END.test(chars[cut - 1])) cut -= 1;
+    const cut = sentenceStart(chars, made);
     const remaining = chars.slice(cut).join("").trim();
     if (Array.from(remaining).length < SCRIPT_MIN_REST) { this.script = null; return null; }
     return { responseId: script.responseId, said: chars.slice(Math.max(0, cut - 40), cut).join(""), remaining };
@@ -1039,7 +1040,7 @@ export class SeeduplexRealtimeVoiceBridge {
   }
 
   updateTerminalContext(text, previous, {notice='设备状态通知', reply='后续设备请求以这份当前状态为准；不自动重试此前被拒绝的操作。'} = {}) {
-    this.request.instructions=this.request.instructions.replace(previous,text);
+    this.request.instructions=this.request.instructions.replace(previous,()=>text); // (taken as it is: a "$&" in it is not a pattern)
     // This provider's existing paired-history event does not trigger speech.
     // (`notice`/`reply`: the same silent update for other standing facts, such as what is on the caller's screen.)
     this.#send({type:'conversation.item.create',items:[

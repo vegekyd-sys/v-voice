@@ -101,6 +101,8 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
       attempted=true;
       start({request,said:said??'',silent:!said,...(looked.length?{looked:[...looked]}:{})});
     },
+    /** The voice model's own adapter already acted on this turn's promise (GPT Live's judge): it is not acted on twice. */
+    handled(){if(request)attempted=true;},
     /** This turn may still be handed on: a check of V's line for a promised picture waits for the verdict. */
     holds(){return Boolean(request)&&!invoked&&!attempted&&verdict!==false;},
   };
