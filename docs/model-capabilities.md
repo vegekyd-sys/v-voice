@@ -34,17 +34,6 @@ The two Doubao adapters share lesson generation, tool permissions, background wo
   `callHandoff` (SeedRealtime, Gemini 4 Live, SeedDuplex, GPT Live 1.1): a `delegate_to_v` task carries the call's own recent words to the backend (both sides, final lines, bounded), the backend is told the caller may already have hung up, and the accepted-task ack gives the voice model the fact that the task continues after hang-up and where its result shows, for it to mention once in its own words; a foreground image/video started on such a call is finished after hang-up and sent to the conversation. GPT Live 1.1 gets the facts in its commentary ack (its delegation goes through the router, the excerpt is added by the service the same way). Grok does not declare it (being retired) ([voice ↔ backend link](voice-backend-link.md)).
   Turn-taking stays the provider's, but what the caller says over V's speech goes through the same yield and floor judge as SeedDuplex (the phone holds V, side talk leaves a lesson playing, words said to V stop it); the service paces SeedRealtime's audio to the phone (`paced-downlink.mjs`).
 
-- **V's own voice heard back** (`echo-guard.mjs`, trait `echo`). A loud phone speaker leaks V into the microphone; telling that echo from the caller is one judge for every model: a scrap of the line V is playing (`playbackEchoLike`), and, where the model needs it, V's whole line after V stopped (`playbackEchoAfterLike`). The session makes the judge (`request.echo`), adapters only ask it. What a model does with echo is the trait, never its name:
-
-  | `echo` | seeduplex | seedrealtime | gemini-4-live | gpt-live-11 / grok |
-  |---|---|---|---|---|
-  | scraps of the playing line kept out of the caller's captions and turns | yes | yes | yes | – (their adapters do not ask yet) |
-  | `lines`: a turn opened over V compared with V's last lines after V stopped | – | yes | – | – |
-  | `answer: 'drop'`: the model's answer to an echo not played | yes | yes | – | – |
-  | `untagged`: that answer's audio and tool calls may carry no reply id | – | yes | – | – |
-
-  `turnEnd: 'forced'` needs `lines` (the service ends echo-only turns, which the model would then answer); `echo-guard.test.mjs` keeps that true. Audio-level echo (the browser's echo cancellation, AEC3 on iPhone Safari and the App's uplink gate for `selfInterrupts`) is unchanged. [Echo and per-model forks, 2026-12-10](research/echo-unify-20261210/README.md)
-
 - **Tool briefs.** What each tool lets V do, in one line, for a model that never sees schemas, is `TOOL_BRIEFS`. GPT Live's "Backend tools" list is built from it.
 
 `capabilities.test.mjs` keeps this true: every model in `DIRECT_MODELS` has traits; every tool a call can be offered is either briefed or listed in `UNBRIEFED` with its reason; and `session.mjs` compares a model's name only for its bridge, voices, connection or own persona.

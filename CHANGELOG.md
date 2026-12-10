@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-11 — SeedRealtime stops re-answering the same sentence: #395 (one echo judge) reverted (`voice-lookup.20261211.2`)
+
+After `voice-lookup-echo.20261211.1` went live (00:51), production SeedRealtime calls began re-transcribing the same user sentence several times in a row (none on 12-09 and 12-10, 28 in the first hour), each one starting the reply again; the 01:10 call's periodic one-word inputs appeared in the same window. This release reverts the #395 merge (echo-guard.mjs and its use in the SeedDuplex adapter, session and Gemini provider) and keeps #391, #392, #394 and #351 as released. The root cause is being found with offline replay of those calls before #395 comes back.
+
 ## 2026-12-11 — V looks things up first and thinks with you; owner-link call reports; one echo judge (`voice-lookup-echo.20261211.1`)
 
 Combines #394, #395 and #396 (#391 + #392, with #351 underneath) in `claude/voice-lookup-echo-release`. Tianyi accepted the lookup candidate (`lookup-combined-20261210`) on a real phone on 12-10; the combined candidate `owner-echo-20261211` was checked with synthetic SR and GPT Live 1.1 calls on the release config.
