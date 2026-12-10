@@ -21,7 +21,7 @@ function writer(spec, maxTokens) {
   const [provider, ...rest] = spec.split(':'), [model, effort] = rest.join(':').split('@');
   const timeoutMs = Number(args.timeout);
   if (provider === 'direct') return createChatCompletionStream({apiKey: process.env.VOICE_BOARD_API_KEY ?? process.env.DEEPSEEK_API_KEY, endpoint: process.env.VOICE_BOARD_ENDPOINT ?? 'https://api.deepseek.com/chat/completions', model, extra: {thinking: {type: 'disabled'}}, maxTokens, timeoutMs});
-  if (provider === 'openrouter') return createChatCompletionStream({apiKey: process.env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model, extra: {reasoning: effort ? {effort} : {enabled: false}}, maxTokens: effort ? maxTokens + 3000 : maxTokens, timeoutMs});
+  if (provider === 'openrouter') return createChatCompletionStream({apiKey: process.env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model, extra: {reasoning: effort ? {effort} : {enabled: false}}, maxTokens: effort ? Math.max(maxTokens, SCRIPT_BUDGET) + 4000 : maxTokens, timeoutMs});
   throw Error(`unknown provider ${provider}`);
 }
 async function collect(complete, messages, budget) {

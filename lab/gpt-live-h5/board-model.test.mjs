@@ -173,3 +173,51 @@ test('a page whose 3D model was cut off is not left blank, and any page has room
   assert.equal(scene.blocks[0].id, 'd1');
   assert.deepEqual(budgets, [SCRIPT_BUDGET, SCRIPT_BUDGET, SCRIPT_BUDGET]);
 });
+
+test('a lesson\'s draft model put up before V reads the script starts at its first step', async () => {
+  const {createLessonGate} = await import('./board-client.mjs');
+  const {speaksOf, unspoken, withCuesToCome} = await import('./board-scene.mjs');
+  const script = '火箭立在发射台上。点火后九台发动机一起喷火。火箭慢慢离地。';
+  const model = {id: 'm1', t: 'model', parts: [{id: 'core', k: 'cyl', r: 1, len: 8}],
+    items: [{id: 's0', h: '立着', q: '火箭立在发射台'}, {id: 's1', h: '点火', q: '点火后九台发动'}, {id: 's2', h: '离地', q: '火箭慢慢离地'}]};
+  // The director's lesson pages are drawn "late" (for words V may already be saying).
+  const scene = [{op: 'scene', title: '火箭', lesson: true, late: true}, {op: 'put', block: model}].reduce(applyOp, emptyScene());
+  const gate = createLessonGate({now: () => 0});
+  const view = (text, speaking, index, complete = true) => gate.view({scene, text, speaking, speaksOf, unspoken,
+    progress: () => spokenProgress(scene, complete ? text : withCuesToCome(scene, text), index)});
+  const step = spoken => modelStep(scene.blocks[0], new Set(spoken?.ahead ?? []));
+  assert.equal(step(view('好，我讲讲。', true, 3)), -1, 'V is still saying it will explain');
+  assert.equal(step(view(script, false, 0)), -1, 'the script is in, not a sound of it yet');
+  assert.equal(step(view(script, true, 6)), 0);
+  assert.equal(step(view(script, true, 18)), 1);
+  assert.equal(step(view(script, false, 18)), 1, 'a pause in the voice');
+  assert.equal(step(view(script, false, Array.from(script).length)), 2, 'said: the last step');
+  assert.equal(step(view('还有什么想问的？', true, 4)), 2, 'a later reply takes no step back');
+  // A page drawn after V has said its words shows them at once.
+  const late = createLessonGate({now: () => 0});
+  assert.equal(late.view({scene, text: script, speaking: false, speaksOf, unspoken, progress: () => spokenProgress(scene, script, Array.from(script).length)}), null);
+});
+
+test('a lesson\'s page may be drawn by another model, and nothing else is', async () => {
+  const {createBoardDirector, boardDirectorFromEnv} = await import('./board-director.mjs');
+  const {CUE_INSTRUCTIONS, cueTurns} = await import('./board-cue.mjs');
+  const used = [];
+  const page = '{"op":"put","block":{"id":"m1","t":"model","parts":[{"id":"core","k":"cyl","r":1,"len":8}],"items":[{"id":"s0","h":"箭体","lit":["core"],"cue":0}]}}\n';
+  const complete = async function* () { used.push('fast'); yield page; };
+  const drawScript = async function* () { used.push('script'); yield page; };
+  const director = createBoardDirector({complete, drawScript, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
+  const script = '火箭立在发射台上，九台发动机一起点火。';
+  // The draft from the first lines is the fast model's; the whole script's page, the other's.
+  director.note('o', {title: '火箭', ask: '讲讲火箭', script, lines: [{say: script, show: 'model：火箭'}], partial: true});
+  await new Promise(resolve => setTimeout(resolve, 5));
+  director.note('o', {title: '火箭', ask: '讲讲火箭', script, lines: [{say: script, show: 'model：火箭'}]});
+  await director.run({owner: 'o', trigger: 'assistant_end', turns: [{role: 'user', text: '讲讲火箭'}, {role: 'assistant', text: script}]});
+  assert.equal(used[0], 'fast');
+  assert.ok(used.includes('script'), used.join());
+  used.length = 0;
+  const other = createBoardDirector({complete, drawScript, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
+  await other.run({owner: 'o', trigger: 'assistant_end', turns: [{role: 'user', text: '火箭怎么飞'}, {role: 'assistant', text: '火箭靠发动机向下喷气，被反推着往上飞。'}]});
+  assert.deepEqual(used, ['fast']);
+  // Named in the environment, on OpenRouter only.
+  assert.equal(typeof boardDirectorFromEnv({VOICE_BOARD: '1', VOICE_BOARD_API_KEY: 'k', OPENROUTER_API_KEY: 'r', VOICE_BOARD_SCRIPT_MODEL: 'openai/gpt-6.2-sol', VOICE_BOARD_SCRIPT_REASONING: 'minimal'})?.run, 'function');
+});

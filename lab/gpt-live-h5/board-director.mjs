@@ -284,7 +284,7 @@ export async function* hedged(complete, {messages, signal, budget = null}, after
  * `eye: {find(query), see({shots, said, signal, from, to})}` (board-eye.mjs): after a streamed run the
  * page's pictures are looked at and the places V talks about are pinned on them (scene.pins).
  */
-export function createBoardDirector({complete, now = Date.now, audit = () => {}, record = () => {}, maxOwners = 64, defers = () => false, illustrate = null, stream = null, prefetch = null, hedgeMs = 2500, eye = null, hear = null} = {}) {
+export function createBoardDirector({complete, now = Date.now, audit = () => {}, record = () => {}, maxOwners = 64, defers = () => false, illustrate = null, stream = null, prefetch = null, hedgeMs = 2500, eye = null, hear = null, drawScript = null} = {}) {
   // The call's shelf of made things (board-assets.mjs), set by the service once both exist.
   let shelf = null;
   // The places looked up in each call (board-places.mjs createPlaceShelf): the illustrator may put them on a page.
@@ -899,7 +899,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
         // Any page may hold a 3D model (board-model.mjs), and a lesson's script is drawn in one run: room for a longer answer.
         // (Only scripts had it: asked "用 3D 讲" after a lesson, the illustrator's model was cut off at 900 tokens, 3 of 3, 12/10.)
-        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal, budget: SCRIPT_BUDGET}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        // (`drawScript`: the whole script's page drawn by another model, VOICE_BOARD_SCRIPT_MODEL; slower, so not hedged.
+        // The draft from the script's first lines stays on the fast model, so the page starts while that one draws.)
+        const answer = scripted && drawScript && !row.notes.partial ? drawScript({messages, signal: controller.signal, budget: SCRIPT_BUDGET})
+          : stream ? hedged(complete, {messages, signal: controller.signal, budget: SCRIPT_BUDGET}, hedgeMs) : complete({messages, signal: controller.signal});
+        for await (const chunk of answer) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }
@@ -1015,5 +1019,11 @@ export function boardDirectorFromEnv(env = process.env, {audit, fetchImpl, illus
     const at = new Date(), file = join(directory, `board-${at.toISOString().slice(0, 10)}.jsonl`);
     void mkdir(directory, {recursive: true, mode: 0o700}).then(() => appendFile(file, JSON.stringify({at: at.toISOString(), ...event}) + '\n', {mode: 0o600})).catch(() => {});
   } : undefined;
-  return complete ? createBoardDirector({audit, complete, record, hear: words => nameLanguage({complete, words}), ...(prefetch ? {prefetch} : {}), ...(eye && stream ? {eye: eye(complete)} : {}), ...(env.VOICE_BOARD_LESSON === '1' ? {...(defer ? {defers: mayAskForLesson} : {}), ...(illustrate ? {illustrate} : {}), ...(stream ? {stream} : {})} : {})}) : null;
+  // A lesson's page (its 3D model with it) may be drawn by another model, to compare (VOICE_BOARD_SCRIPT_MODEL, a
+  // model on OpenRouter; VOICE_BOARD_SCRIPT_REASONING its effort, for models that must think). Only the script's page:
+  // the everyday pictures keep the fast model. GPT-6.2 sol at minimal effort took 14-27 s to its model (12/11).
+  const effort = ['minimal', 'low', 'medium', 'high'].includes(env.VOICE_BOARD_SCRIPT_REASONING) ? env.VOICE_BOARD_SCRIPT_REASONING : '';
+  const drawScript = env.VOICE_BOARD_SCRIPT_MODEL && env.OPENROUTER_API_KEY ? createChatCompletionStream({apiKey: env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    model: env.VOICE_BOARD_SCRIPT_MODEL, extra: {reasoning: effort ? {effort} : {enabled: false}}, maxTokens: SCRIPT_BUDGET + (effort ? 4000 : 0), timeoutMs: 55000, fetchImpl}) : null;
+  return complete ? createBoardDirector({audit, complete, record, ...(drawScript ? {drawScript} : {}), hear: words => nameLanguage({complete, words}), ...(prefetch ? {prefetch} : {}), ...(eye && stream ? {eye: eye(complete)} : {}), ...(env.VOICE_BOARD_LESSON === '1' ? {...(defer ? {defers: mayAskForLesson} : {}), ...(illustrate ? {illustrate} : {}), ...(stream ? {stream} : {})} : {})}) : null;
 }
