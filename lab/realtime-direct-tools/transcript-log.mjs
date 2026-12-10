@@ -39,7 +39,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       owners.set(id,{voiceSessionId:id,sessionKey:event.sessionKey,provider:event.provider,model:event.model,modelSource:'voice_reservation'});
       return enqueue({...owners.get(id),type:'call.created'});
     }
-    const owner=owners.get(id)??(/^(?:task\.delivery-|backend\.|call\.report-|call\.summary-styled)/.test(event.type)?closedOwners.get(id):null);if(!owner)return false;
+    const owner=owners.get(id)??(/^(?:task\.delivery-|reply\.delivery-|backend\.|call\.report-|call\.summary-styled|tool\.media-cli)/.test(event.type)?closedOwners.get(id):null);if(!owner)return false;
     if(event.type==='improv.signal' && ['ice','offer','heartbeat'].includes(event.phase) && Number.isInteger(event.status)){
       return enqueue({...owner,type:event.type,phase:event.phase,status:event.status,
         ...(Number.isInteger(event.upstreamStatus)?{upstreamStatus:event.upstreamStatus}:{}),
@@ -94,13 +94,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
       if(event.stage==='upstream-closed')for(const [key,value] of Object.entries(event).filter(([key])=>/^[a-z][a-z0-9_.]{0,39}$/iu.test(key)&&!['type','stage','voiceSessionId','sessionAgeMs','attempt'].includes(key)).slice(0,6))
         if(['string','number','boolean'].includes(typeof value))safe['closed.'+key]=String(value).replace(/[\u0000-\u001f\u007f]/gu,' ').slice(0,120);
-      if(['configuration','input-timeout','upstream-transient','upstream-rejected','network','setup-timeout'].includes(event.category))safe.category=event.category;
+      if(['configuration','input-timeout','upstream-transient','upstream-rejected','network','setup-timeout','upstream-stall','turn-stuck'].includes(event.category))safe.category=event.category;
       if(typeof event.upstreamCode==='string'&&/^\d{3,8}$/.test(event.upstreamCode))safe.upstreamCode=event.upstreamCode;
       // An upstream event type the adapter does not handle, or the tool whose arguments did not parse (names only).
       if(typeof event.eventType==='string'&&/^[a-z_.]{1,60}$/u.test(event.eventType))safe.eventType=event.eventType;
@@ -117,7 +117,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         for(const key of ['added','images'])if(Array.isArray(event[key]))safe[key]=event[key].filter(kind=>['camera','v','other'].includes(kind)).slice(0,4);
         if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;
       }
-      for(const key of ['sessionAgeMs','attempt','stalledMs','arrivedMs','droppedMs','elapsedMs','rtpIn','rtpOut','pcmOut','peak','sources','lost','skippedMs','backlogMs','gapMs','filledMs','earlyMs','lateMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      for(const key of ['sessionAgeMs','attempt','openMs','stalledMs','arrivedMs','droppedMs','elapsedMs','rtpIn','rtpOut','pcmOut','peak','sources','lost','skippedMs','backlogMs','gapMs','filledMs','earlyMs','lateMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
     // Which tool a GPT Live delegation became and how it was decided; never the words.
@@ -129,10 +129,20 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.compacted==='boolean')safe.compacted=event.compacted;
       return enqueue({...owner,type:event.type,...safe});
     }
+    // A places lookup and the web search beside it (places-call.mjs): how far each got and how long; never where, the
+    // search words or what was found.
+    if(['places.lookup','places.empty','places.research'].includes(event.type)&&typeof event.callId==='string'){
+      const safe={callId:event.callId.slice(0,160)};
+      for(const key of ['found','ms','chars'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      for(const key of ['ok','retell','reference'])if(typeof event[key]==='boolean')safe[key]=event[key];
+      if(['here','named','none','unknown'].includes(event.from))safe.from=event.from;
+      if(typeof event.located==='string'&&/^[a-z-]{1,24}$/u.test(event.located))safe.located=event.located;
+      return enqueue({...owner,type:event.type,...safe});
+    }
     // Causal metadata only: never persist tool arguments, results, PCM or raw
     // provider frames. A received utterance without a reply must be diagnosable.
-    if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){
-      if(event.type==='provider.event'&&!['conversation.item.input_audio_transcription.started','response.created','response.output_audio.started','response.canceled','input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','client.response.cancel','client.response.cancel.rejected','native.listening-aside','conversation.item.input_audio_transcription.completed'].includes(event.providerEventType))return false;
+    if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-over-room','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){
+      if(event.type==='provider.event'&&!['conversation.item.input_audio_transcription.started','response.created','response.output_audio.started','response.canceled','conversation.item.input_audio_transcription.failed','input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','client.response.cancel','client.response.cancel.rejected','native.listening-aside','conversation.item.input_audio_transcription.completed'].includes(event.providerEventType))return false;
       if(event.type==='tool.call'&&(typeof event.name!=='string'||typeof event.callId!=='string'))return false;
       const safe={};
       for(const key of ['callId','runId','taskId','responseId','retiredResponseId','reason','providerEventType','name','mode','status','childRunId'])if(typeof event[key]==='string')safe[key]=event[key].slice(0,160);
@@ -172,6 +182,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         safe.streams=Object.fromEntries(Object.entries(event.streams).filter(([k,v])=>/^[a-z_]{1,24}(?:\/[a-z_]{1,24}){0,2}$/.test(k)&&Number.isSafeInteger(v)).slice(0,24));
       return enqueue({...owner,type:event.type,...safe});
     }
+    // "做到哪了" answered from this call's own task lines: how many, and whether a step was known. No words.
+    if(event.type==='backend.status-answered')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,160)}:{}),lines:Number.isSafeInteger(event.lines)&&event.lines>=0?Math.min(event.lines,8):0,step:event.step===true,...(event.finished===true?{finished:true}:{})});
     if(event.type==='call.ending'){
       if(!['farewell-requested','farewell-unavailable'].includes(event.stage))return false;
       return enqueue({...owner,type:event.type,stage:event.stage});
@@ -209,6 +221,20 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(event.type==='media.unfulfilled-promise-recovery')return enqueue({...owner,type:event.type});
+    // A caller's turn that asked for work the model did not hand on (task-promise.mjs): the verdict, then what the host did.
+    // Which question was asked (after quick lookups or not) and which lookups V had made: tool names only.
+    // (Calls 0ff21072 and d9ea18f2, 12/09: without them, a hand-on after V's own web search read as one after no lookup.)
+    if(event.type==='task.promise-judged')return enqueue({...owner,type:event.type,handOn:event.handOn===true,silent:event.silent===true,
+      ...(typeof event.followOn==='boolean'?{followOn:event.followOn}:{}),
+      ...(Array.isArray(event.looked)?{looked:event.looked.filter(name=>typeof name==='string'&&/^[a-z_]{1,40}$/u.test(name)).slice(0,8)}:{}),
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    if(['task.promise-started','task.promise-nudged','task.promise-adopted'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.silent==='boolean'?{silent:event.silent}:{}),...(event.followOn===true?{followOn:true}:{})});
+    // A wordless turn stopped holding V's output; speech the voice service stopped making was resumed or given up.
+    if(['floor.released-wordless','speech.resumed','speech.halted-dropped'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{}),
+      ...(Number.isSafeInteger(event.held)&&event.held>=0?{held:event.held}:{}),...(Number.isSafeInteger(event.chars)&&event.chars>=0?{chars:event.chars}:{})});
     // Whether something said over V's lesson was taken as said to V (floor-judge.mjs), and what came of it.
     if(event.type==='floor.judged'){
       if(!['cut','dropped','fallback','stale'].includes(event.outcome))return false;
@@ -219,6 +245,21 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.turnId==='string'?{turnId:event.turnId.slice(0,160)}:{}),
         ...(typeof event.responseId==='string'?{responseId:event.responseId.slice(0,160)}:{})});
     }
+    // A picture or video V made, sent on to the call's conversation in Feishu (session.mjs sendMediaToChat):
+    // `to-chat` while the call is on, `after-call` once it was hung up. Whether it went and why not; never the address.
+    if(event.type==='tool.media-cli'&&['to-chat','after-call'].includes(event.phase)&&typeof event.callId==='string')
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,ok:event.ok===true,...(['no-media','no-target','send-failed','already-sent'].includes(event.reason)?{reason:event.reason}:{})});
+    // When a call's reply or task result reached Feishu (or the platform's own task card took it): times and ids only,
+    // so the time from a task's start to what the caller sees in Feishu can be counted.
+    if(['reply.delivery-confirmed','reply.delivery-failed'].includes(event.type)){
+      const receipt=event.receipt??{};
+      return enqueue({...owner,type:event.type,...(['reply','result'].includes(event.kind)?{kind:event.kind}:{}),
+        ...(typeof event.id==='string'||typeof event.id==='number'?{id:String(event.id).slice(0,160)}:{}),
+        ...(typeof receipt.messageId==='string'?{messageId:receipt.messageId.slice(0,80)}:{}),
+        ...(typeof event.error==='string'?{error:event.error.slice(0,120)}:{})});
+    }
+    if(event.type==='task.delivery-native-owned'&&typeof event.runId==='string')
+      return enqueue({...owner,type:event.type,runId:event.runId.slice(0,160),...(typeof event.kind==='string'?{kind:event.kind.slice(0,20)}:{})});
     if(['task.delivery-confirmed','task.delivery-failed'].includes(event.type)){
       const receipt=event.receipt??{};
       return enqueue({...owner,type:event.type,...(typeof event.runId==='string'?{runId:event.runId}:{}),

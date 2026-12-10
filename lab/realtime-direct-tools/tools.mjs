@@ -1,5 +1,6 @@
 import {IMPROV_TOOL} from './improv-live.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
+import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
 import {buildLarkReadArgv,calendarReadArgs} from './lark-readonly.mjs';
 import {VOICE_TASK_CONTROL_TOOL,validateVoiceTaskControl} from '../../lib/voice-task-control.mjs';
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
@@ -10,7 +11,7 @@ export const TOOLS=[
  {type:'function',name:'exec',description:'短、明确的原生执行操作。command 是完整命令，timeoutSeconds 是超时秒数。简单图片和短视频可直接执行 makaron edit / video create，并查询原任务；其他长任务或用户明确要求后端模型执行时用 delegate_to_v；本工具不调用后端语言模型。返回 running/sessionId 时用 process 跟进。外部写入需用户授权。',parameters:object({command:str,timeoutSeconds:{type:'integer',minimum:1,maximum:300}},['command'])},
  {type:'function',name:'process',description:'跟进本通电话发起的执行会话。poll 查询，timeout 最大5000毫秒；直接创作的生成或状态查询继续跟进原 sessionId，不因等待转后台。用户明确取消时用 cancel_task。不可管理其他电话的进程。',parameters:object({action:{type:'string',enum:['poll','log']},sessionId:str,timeout:{type:'integer',minimum:1,maximum:5000}},['action','sessionId'])},
  {type:'function',name:'memory_search',description:'搜索天懿的 V/OpenClaw 个人记忆。关于家庭、个人偏好、项目历史的问题先查实际记录。',parameters:object({query:str,maxResults:{type:'integer',minimum:1,maximum:8}},['query'])},
- {type:'function',name:'web_search',description:'通过 OpenClaw 搜索互联网，查询当前新闻、价格和公开资料。',parameters:object({query:str,count:{type:'integer',minimum:1,maximum:5}},['query'])},
+ {type:'function',name:'web_search',description:'通过 OpenClaw 搜索互联网，查询当前新闻、价格、正在办的活动和展览、口碑和公开资料。',parameters:object({query:str,count:{type:'integer',minimum:1,maximum:5}},['query'])},
  {type:'function',name:'web_fetch',description:'通过 OpenClaw 读取搜索结果的公开网页，核对原文。',parameters:object({url:str},['url'])},
  {type:'function',name:'feishu_calendar',description:'查询天懿本人的飞书日程。默认查今天；不是微信日历。start/end 是上海时区 ISO 时间或 YYYY-MM-DD。只查询，不创建或修改。',parameters:object({start:str,end:str})},
  {type:'function',name:'lark_read',description:'在语音服务本地查询本人的飞书资料。只读白名单：calendar +agenda/+get/+search-event/+freebusy、contact +search-user、im +chat-search/+messages-search、drive +search、task +get-my-tasks。argv 是命令参数数组，不含 lark-cli；不传 --as/--format，系统固定 user/json。支持 --help 查询这些命令用法。禁止写入、发送、删除、授权或输出文件；写操作需用户明确授权后交 delegate_to_v。',parameters:object({argv:{type:'array',items:str,minItems:2,maxItems:42}},['argv'])},
@@ -63,7 +64,7 @@ export function withExecutionLines(tool) {
   }}};
 }
 export function validateTool(name,args){
- let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
+ let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL,PLACES_TOOL,ROUTE_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
  if(Object.hasOwn(args??{},'use_camera_frame'))tool=withCameraFrame(tool);
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数必须是对象');
  // Realtime models sometimes serialize a whole number as text ("120"). Accept the

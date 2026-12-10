@@ -158,6 +158,20 @@ test('what the caller asks V to make is the turn\'s picture: what was drawn for 
   assert.equal((await board.run({owner: 'call', trigger: 'assistant_end', turns: [{role: 'user', text: '这张图好在哪'}, {role: 'assistant', text: '这张图好在全员都变成了圆乎乎的Q版，构图和原来的海报一样，颜色更亮，看起来特别热闹，很适合做成贴纸或者头像。'}]})).reason, 'drawn');
 });
 
+test('a task\'s result told after a picture made in the same caller turn is drawn: it is a new subject (call d9ea18f2)', async () => {
+  const board = director(['{"op":"none"}', '{"op":"scene","title":"机票价格"}\n{"op":"put","block":{"id":"l1","t":"list","items":[{"id":"i1","h":"12/18 最便宜","cue":0}]}}']);
+  const shelf = shelfOn(board);
+  await board.run({owner: 'call', trigger: 'user', turns: [{role: 'user', text: '用你的形象做一张拿着可乐的图'}]});
+  shelf.begin('call', {command: "makaron edit --image-model gpt-image-2.6-flare '拿着可乐'", turn: {}});
+  await shelf.finish('call', 'a1', image(POSTER));
+  const told = [{role: 'assistant', text: '票价出来了，下周单程最便宜是十八号五百一，十五号五百十一，二十号五百二十六。'}];
+  // No word from the caller since the picture: before, the result was taken for more words about the picture.
+  assert.equal((await board.run({owner: 'call', trigger: 'assistant_end', turns: told})).reason, 'making');
+  board.subject('call');
+  assert.notEqual((await board.run({owner: 'call', trigger: 'assistant_end', turns: told})).reason, 'making');
+  assert.equal(board.scene('call').title, '机票价格');
+});
+
 test('things made one after another share a page; the video of one takes its frame without leaving the page', async () => {
   const board = director(), shelf = shelfOn(board), make = words => shelf.begin('call', {command: `makaron edit --image-model gpt-image-2.6-flare '${words}'`, turn: {}});
   await shelf.finish('call', make('Q版海报').id, image(POSTER));
@@ -278,9 +292,9 @@ test('a lesson draws a picture only for a page with no photographs, and only whe
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(made.length, 1, 'the opening print does not count');
   }
-  // A page already holding four blocks: the picture would never be shown, so it is not made.
-  const full = await attempt({show: 'list：阳光', page: ['s1', 's2', 's3', 's4'].map((id, n) => `{"op":"put","block":{"id":"${id}","t":"sticky","text":"第${n + 1}条","cue":0}}`).join('\n')});
-  assert.deepEqual([full.made.length, full.types.length], [0, 4]);
+  // A page already full (eight blocks): the picture would never be shown, so it is not made.
+  const full = await attempt({show: 'list：阳光', page: ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'].map((id, n) => `{"op":"put","block":{"id":"${id}","t":"sticky","text":"第${n + 1}条","cue":0}}`).join('\n')});
+  assert.deepEqual([full.made.length, full.types.length], [0, 8]);
 });
 
 test('a work block is an id on the shelf or words to draw from, and nothing else', () => {

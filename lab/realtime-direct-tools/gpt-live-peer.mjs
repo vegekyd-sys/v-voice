@@ -4,7 +4,7 @@ import {randomInt} from 'node:crypto';
 // only admitted over WebRTC, so the server is the WebRTC peer and the phone,
 // app and devices keep their existing relay. 48 kHz stereo Opus on the wire,
 // 24 kHz mono PCM towards the relay.
-const WIRE_RATE=48000,WIRE_CHANNELS=2,FRAME_SAMPLES=960,FRAME_MS=20,PAYLOAD_TYPE=111;
+const WIRE_RATE=48000,WIRE_CHANNELS=2,RELAY_RATE=24000,FRAME_SAMPLES=960,FRAME_MS=20,PAYLOAD_TYPE=111;
 const REORDER_DEPTH=4,MAX_PENDING_INPUT_BYTES=WIRE_RATE*2*2; // two seconds of 48 kHz mono
 // Catching up after the caller's audio arrived late (see `catchUp`): what may wait, how long a pause
 // must be before any of it is skipped, and how quiet a pause is (about -35 dBFS at its loudest sample).
@@ -37,15 +37,6 @@ export class PcmResampler {
     this.seen+=input;this.last=samples[samples.length-1];
     const result=Buffer.alloc(output.length*2);for(let i=0;i<output.length;i++)result.writeInt16LE(output[i],i*2);return result;
   }
-}
-// Stereo 48 kHz to mono 24 kHz: average the channels, then a two-tap average per output sample.
-export function wireToRelayPcm(stereo){
-  const frames=Math.floor(stereo.length/8),result=Buffer.alloc(frames*2);
-  for(let i=0;i<frames;i++){
-    const a=(stereo.readInt16LE(i*8)+stereo.readInt16LE(i*8+2))/2,b=(stereo.readInt16LE(i*8+4)+stereo.readInt16LE(i*8+6))/2;
-    result.writeInt16LE(Math.round((a+b)/2),i*2);
-  }
-  return result;
 }
 export function monoToStereo(mono){
   const result=Buffer.alloc(mono.length*2);
@@ -138,7 +129,10 @@ export class GptLivePeer {
         clearTimeout(oldest.timer);try{oldest.decoder.delete();}catch{}
         this.streams.delete(oldest.ssrc);if(this.current===oldest)this.current=null;
       }
-      stream={ssrc,decoder:new this.OpusScript(WIRE_RATE,WIRE_CHANNELS,this.OpusScript.Application.VOIP),next:undefined,packets:new Map(),timer:null,lastAt:0,loudAt:0,ts:undefined};
+      // V's voice is decoded straight to the relay's 24 kHz mono: libopus band-limits it itself. Decoding
+      // 48 kHz stereo and averaging sample pairs folded what lies above 12 kHz back into the voice and
+      // dulled 6–12 kHz (two-tap average: -3 dB at 12 kHz).
+      stream={ssrc,decoder:new this.OpusScript(RELAY_RATE,1,this.OpusScript.Application.VOIP),next:undefined,packets:new Map(),timer:null,lastAt:0,loudAt:0,ts:undefined};
       this.streams.set(ssrc,stream);this.stats.sources++;
     }
     return stream;
@@ -172,7 +166,7 @@ export class GptLivePeer {
   }
   decode(state,packet){
     if(!packet.payload?.length)return;
-    const pcm=wireToRelayPcm(Buffer.from(state.decoder.decode(packet.payload)));
+    const pcm=Buffer.from(state.decoder.decode(packet.payload));
     if(!pcm.length)return;
     this.stats.pcmOut+=pcm.length;
     let loud=false;

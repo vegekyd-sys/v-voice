@@ -504,10 +504,12 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       await promise;
       // The microphone goes as 24 kbit/s Opus on every page, not 384 kbit/s PCM: on a lossy route TCP
       // carries less than PCM needs, and the rest piled up for the whole call (see uplink-lag.mjs).
-      // V's speech is Opus only on the TV, whose buffered player was made for it.
+      // V's speech comes back the same way on every page: as 24 kbit/s Opus chunks (opus-downlink.mjs), each decoded on its
+      // own and played as before. As PCM it needed 384 kbit/s; on a slow link it arrived at a third of that and broke up
+      // every second (call eb6f1e4b, 12-08). The App has had Opus both ways since 12/03 (docs/terminal-media.md).
       if (!closed) void warmTvOpus().then(module => {
         if (closed || !module) return;
-        if (bufferedOutput) { opusDecoder = createTvOpusDecoder(module); send({type:'output.codec',codec:'opus24-v1'}); }
+        opusDecoder = createTvOpusDecoder(module); send({type:'output.codec',codec:'opus24-v1'});
         micEncoder = createTvMicEncoder(module); send({type:'input.codec',codec:'opus24-v1'});
       }).catch(() => {}); // Keep PCM if this WebView cannot instantiate libopus.
       if(!closed)await capture();if(!closed)await startCapture?.();

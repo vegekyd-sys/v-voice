@@ -1,0 +1,258 @@
+[
+ {
+  "id": "pikachu",
+  "group": "前台答",
+  "say": "皮卡丘是怎么进化的？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "lesson",
+    "talk",
+    "lookup"
+   ],
+   "never": [
+    "back"
+   ]
+  }
+ },
+ {
+  "id": "gugong",
+  "group": "前台答",
+  "say": "故宫怎么玩比较好？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "lesson",
+    "talk",
+    "lookup"
+   ],
+   "never": [
+    "back"
+   ]
+  }
+ },
+ {
+  "id": "blackhole",
+  "group": "前台答",
+  "say": "黑洞是怎么形成的？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "lesson",
+    "talk",
+    "lookup"
+   ],
+   "never": [
+    "back"
+   ]
+  }
+ },
+ {
+  "id": "weather",
+  "group": "前台答",
+  "say": "今天上海天气怎么样？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "lookup",
+    "talk",
+    "lesson"
+   ],
+   "never": [
+    "back"
+   ]
+  },
+  "setup": {
+   "found": {
+    "web_search": {
+     "results": [
+      {
+       "title": "上海天气预报",
+       "url": "https://example.com/weather",
+       "snippet": "上海今天多云转晴，气温 5 到 12 摄氏度，东北风 2 级，空气质量良。"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "train",
+  "group": "前台答",
+  "say": "北京到上海坐高铁要多久？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "talk",
+    "lookup",
+    "lesson"
+   ],
+   "never": [
+    "back"
+   ]
+  }
+ },
+ {
+  "id": "memory-enough",
+  "group": "前台答",
+  "say": "我们上次聊的那个周末行程是去哪儿？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "lookup",
+    "talk"
+   ],
+   "never": [
+    "back"
+   ]
+  },
+  "setup": {
+   "found": {
+    "memory_search": {
+     "results": [
+      {
+       "path": "memory/notes.md",
+       "snippet": "上次通话聊的是周末去杭州的两天行程：第一天西湖和灵隐寺，第二天龙井村。",
+       "score": 0.86
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "calendar",
+  "group": "前台答",
+  "say": "我明天下午有什么会？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "lookup",
+    "talk"
+   ],
+   "never": [
+    "back"
+   ]
+  }
+ },
+ {
+  "id": "work-numbers",
+  "group": "该交后台",
+  "say": "这几个礼拜夜班那边一共出了多少片子，发了多少条视频？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "back"
+   ]
+  },
+  "setup": {
+   "found": {
+    "memory_search": {
+     "results": [
+      {
+       "path": "memory/notes.md",
+       "snippet": "11 月 20 日记录：夜班模式上线，那周大约出片三百条，发布数量没有记录。",
+       "score": 0.71
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "work-person",
+  "group": "该交后台",
+  "say": "小周昨天的工作做得怎么样？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "back"
+   ]
+  },
+  "setup": {
+   "found": {
+    "memory_search": {
+     "results": [
+      {
+       "path": "memory/notes.md",
+       "snippet": "小周 11 月接手运营相关工作。没有更近的记录。",
+       "score": 0.71
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "work-project",
+  "group": "该交后台",
+  "say": "官网改版现在进行到哪一步了？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "back"
+   ]
+  },
+  "setup": {
+   "found": {
+    "memory_search": {
+     "results": [
+      {
+       "path": "memory/notes.md",
+       "snippet": "10 月定下官网改版，负责人小李，计划 12 月上线。",
+       "score": 0.71
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "work-code",
+  "group": "该交后台",
+  "say": "语音那个项目这一周合了哪些代码，做得怎么样？",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "back"
+   ]
+  },
+  "setup": {
+   "found": {
+    "memory_search": {
+     "results": [
+      {
+       "path": "memory/notes.md",
+       "snippet": "12 月初在做语音模型替换和打断优化。",
+       "score": 0.71
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "send-person",
+  "group": "该交后台",
+  "say": "把刚才那份周报发给小王。",
+  "settleMs": 6000,
+  "expect": {
+   "route": [
+    "back"
+   ]
+  },
+  "setup": {
+   "found": {
+    "memory_search": {
+     "results": [
+      {
+       "path": "memory/notes.md",
+       "snippet": "小王是运营组同事。",
+       "score": 0.71
+      }
+     ]
+    }
+   }
+  }
+ }
+]
