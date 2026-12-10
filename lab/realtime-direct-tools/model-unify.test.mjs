@@ -39,3 +39,12 @@ test('F11 whether a model sees the camera has one source: its directVision trait
 test('F16 speaker routing in front of the model: the old SeedDuplex-only check, now the speakerRouting trait',()=>{
   for(const model of [...RELAY_MODELS,'gpt-live'])assert.equal(modelTraits(model).speakerRouting===true,model==='seeduplex',model);
 });
+
+test('F4 where V\'s cut speech is picked up: the three copies of "back to the sentence start", now one, give the same place',async()=>{
+  const {sentenceStart}=await import('./playback-position.mjs');
+  const old=(chars,at)=>{let i=Math.max(0,Math.min(chars.length,at));while(i>0&&!/[。！？!?；;\n]/u.test(chars[i-1]))i--;return i;};
+  const pieces=['灯塔','亮了。','小船！','到岸了？','ok!','慢慢地；','一\n','  ','好'];
+  let seed=7;const rand=n=>(seed=(seed*1103515245+12345)%2147483648)%n;
+  for(let k=0;k<500;k++){const chars=Array.from(Array.from({length:rand(12)},()=>pieces[rand(pieces.length)]).join(''));
+    for(const at of [-3,0,1,rand(chars.length+1),chars.length,chars.length+4,2.5])assert.equal(sentenceStart(chars,Math.floor(at)),old(chars,Math.floor(at)),JSON.stringify([chars.join(''),at]));}
+});

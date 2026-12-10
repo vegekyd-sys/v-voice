@@ -111,3 +111,12 @@ test('a scrap of V\'s playing line heard back is marked as V\'s echo; the caller
  assert.deepEqual(f.text.at(-1),['user','明天去看电影吧',true,undefined,{turnId:'i2'}]);
  f.bridge.close();
 });
+
+// F7 (docs/research/model-unify-20261211): the device's state goes into the instructions as it is, on every model.
+test('a device state with "$&" in it replaces the old one as written, not as a replacement pattern',async()=>{
+ const f=await fixture();
+ f.bridge.request.instructions='你是 V。\n设备：电量 80%\n';
+ f.bridge.updateTerminalContext('设备：余额 $& 元，$1 号桌','设备：电量 80%');
+ assert.equal(f.bridge.request.instructions,'你是 V。\n设备：余额 $& 元，$1 号桌\n');
+ f.bridge.close();
+});

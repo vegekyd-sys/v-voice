@@ -61,6 +61,15 @@ export function createPlaybackPosition({now = Date.now, prefillMs = PREFILL_MS} 
 }
 
 /** The part of `text` already said and the part still to come, at `played` of `total`. */
+// Where V's speech is picked up again: back from character `at` to the start of the sentence it is in (a sentence
+// said twice is better than one never said). One rule for every model and every way of finding `at` (played or made).
+const SENTENCE_END = /[。！？!?；;\n]/u;
+export function sentenceStart(chars, at) {
+  let start = Math.max(0, Math.min(chars.length, at));
+  while (start > 0 && !SENTENCE_END.test(chars[start - 1])) start--;
+  return start;
+}
+
 export function splitSpoken(text, playedMs, totalMs) {
   const chars = Array.from(String(text ?? ''));
   if (!chars.length || !(totalMs > 0)) return {said: '', ahead: ''};

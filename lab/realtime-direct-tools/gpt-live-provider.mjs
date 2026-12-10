@@ -289,7 +289,7 @@ export class GptLiveBridge {
   // A line the service wants said as it is (task progress, a notice).
   speakProgress(text){this.append(verbatim(String(text).slice(0,1200)),{channel:'speakable'});}
   updateTerminalContext(text,previous){
-    this.request.instructions=this.request.instructions.replace(previous,text);
+    this.request.instructions=this.request.instructions.replace(previous,()=>text); // (taken as it is: a "$&" in it is not a pattern)
     this.append(`[设备状态更新，仅供参考，不用念出来]\n${text}`,{channel:'commentary'});
   }
   // A client-side (or host-side) interruption. The model stops by itself when it

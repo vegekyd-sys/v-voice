@@ -101,7 +101,7 @@ export class GrokVoiceBridge {
   sendAudio(audio){if(this.ready)this.send({type:'input_audio_buffer.append',audio:audio.toString('base64')});}
   sendUserMessage(text){this.send({type:'conversation.item.create',item:{type:'message',role:'user',content:[{type:'input_text',text}]}});this.send({type:'response.create'});}
   updateTerminalContext(text,previous){
-    this.request.instructions=this.request.instructions.replace(previous,text);
+    this.request.instructions=this.request.instructions.replace(previous,()=>text); // (taken as it is: a "$&" in it is not a pattern)
     this.send({type:'session.update',session:{instructions:[this.request.instructions,this.expressiveTags?GROK_EXPRESSIVE_INSTRUCTIONS:''].filter(Boolean).join('\n\n')}});
   }
   triggerGreeting(text){this.sendUserMessage(text);}

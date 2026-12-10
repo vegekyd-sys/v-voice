@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 import {playbackEchoLike} from './playback-echo.mjs';
-import {SPOKEN_MS_PER_CHAR} from './playback-position.mjs';
+import {SPOKEN_MS_PER_CHAR,sentenceStart} from './playback-position.mjs';
 
 export const SEED_REALTIME_MODEL = '1.3.0.0';
 export const SEED_REALTIME_VOICE = 'zh_female_xiaohe_jupiter_bigtts';
@@ -76,10 +76,7 @@ const units = text => (String(text ?? '').match(/\p{Script=Han}|[\p{L}\p{N}]+/gu
 // The part of a line from the start of the sentence that `chars` characters reach into.
 function fromSentence(text, chars) {
   const all = Array.from(text);
-  const at = Math.max(0, Math.min(all.length, Math.floor(chars)));
-  let start = at;
-  while (start > 0 && !/[。！？!?；;\n]/u.test(all[start - 1])) start--;
-  return all.slice(start).join('').trim();
+  return all.slice(sentenceStart(all, Math.floor(chars))).join('').trim();
 }
 let traceFrames = 0;
 function trace(direction, e) {

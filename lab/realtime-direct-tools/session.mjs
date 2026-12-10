@@ -48,7 +48,7 @@ import {compactSearchResult,isSearchTool,searchMetrics,searchResultText,datedQue
 import {createAudioDeliveryMetrics} from './audio-delivery-metrics.mjs';
 import {createPlaybackText} from './playback-echo.mjs';
 import {createEchoJudge,echoPolicy} from './echo-guard.mjs';
-import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
+import {createPlaybackPosition,sentenceStart,splitSpoken} from './playback-position.mjs';
 import {createPacedDownlink} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
 import {withVisualSubjects} from './visual-subjects.mjs';
@@ -583,8 +583,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const keepCutRest=(s,position)=>{
     const chars=Array.from(s.playbackText?.text??'');
     if(!chars.length||!(position?.totalMs>0)){s.cutRest=null;return;}
-    let at=Math.max(0,Math.min(chars.length,Math.round(chars.length*position.playedMs/position.totalMs)));
-    while(at>0&&!/[。！？!?；;\n]/u.test(chars[at-1]))at--;
+    const at=sentenceStart(chars,Math.round(chars.length*position.playedMs/position.totalMs));
     const text=chars.slice(at).join('').trim();
     s.cutRest=text?{text,at:Date.now()}:null;
   };
