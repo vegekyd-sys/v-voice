@@ -6,6 +6,7 @@
 // Synthetic input: this is not an acceptance on a real phone, camera, uplink or microphone.
 //
 //   ENTRY=<file with the entry url> DIR=<material> CARD=master-s09-0.jpg HOLD=5 OUT=<folder> RUN=<tag> node frame-detail-eval.cjs
+//   with VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90] (docs/call-budget.md)
 // Prints one JSON line per event and a final {type:"summary"} line (also appended to OUT/summary.jsonl).
 // The page keeps the call alive itself (its heartbeat); the entry token is exchanged once and the cookie kept beside
 // the material (storage-<host>.private.json), as /api/access is rate limited.
@@ -25,7 +26,7 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
   const jar = path.join(dir, `storage-${url.host.replace(/[^a-z0-9.-]/giu, '')}.private.json`);
   if (fs.existsSync(jar)) await ctx.addCookies(JSON.parse(fs.readFileSync(jar)).cookies);
   const page = await ctx.newPage(); page.setDefaultTimeout(15000);
-  const started = Date.now(); let opened = false;
+  const started = Date.now(); let opened = false, callBudget = null;
   const replies = []; let asked = 0, cameraOn = 0;
   const print = (type, fields = {}) => console.log(JSON.stringify({ms: Date.now() - started, type, ...fields}));
   const scenes = Object.fromEntries([['room', 'room.jpg'], ['card', CARD]].map(([k, f]) => [k, fs.readFileSync(path.join(dir, f)).toString('base64')]));
@@ -86,6 +87,9 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
     await page.locator('#modelTrigger').click();
     await page.getByRole('menuitemradio', {name: /SeedRealtime/u}).click();
     if (await page.locator('#stop:visible').count()) throw Error('candidate busy');
+    // The shared daily minute budget (call-budget.mjs, docs/call-budget.md); the call is ended at its cap.
+    const {reserveCall} = await import('./call-budget.mjs');
+    callBudget = reserveCall({model: 'seedrealtime', entryFile: process.env.ENTRY, script: 'frame-detail-eval', onLimit: () => page.locator('#stop').click({timeout: 2000}).catch(() => {})});
     await page.locator('#start').click(); opened = true;
     await page.waitForFunction(() => !!document.querySelector('#stop:not([hidden])'), null, {timeout: 30000});
     for (let i = 0; i < 60 && !replies.length; i++) await page.waitForTimeout(250);
@@ -106,6 +110,7 @@ const han = text => String(text).replace(/[^\p{Script=Han}]/gu, '');
   const cameraMs = Date.now() - cameraOn;
   try { frames = (await page.evaluate(() => window.qaFrames)).map(f => ({...f, taken: f.status === 200})); for (const f of frames) print('frame', f); } catch {}
   if (opened) { try { await page.locator('#stop').click({timeout: 5000}); await page.waitForTimeout(1500); } catch {} }
+  callBudget?.finish(failure ? 'failed' : 'done');
   await browser.close();
   const byKind = {};
   for (const f of frames) { const k = byKind[f.kind] ??= {n: 0, bytes: 0, taken: 0, tookMs: []}; k.n++; k.bytes += f.bytes; k.taken += f.taken; k.tookMs.push(f.tookMs); }

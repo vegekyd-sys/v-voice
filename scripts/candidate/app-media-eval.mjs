@@ -10,6 +10,8 @@
 //   VOICE_TEST_ALLOW_PAID=1 VOICE_TEST_ENTRY_FILE=<entry-link.private> VOICE_TEST_AUDIO_DIR=<dir with q1..q4.pcm, 24 kHz>
 //   VOICE_TEST_OUT=<result.json> [VOICE_TEST_BASE=http://127.0.0.1:<port>] node app-media-eval.mjs <model> <opus|pcm> <kbps|0> <rounds>
 //   VOICE_TEST_COOKIE=<cookie> instead of the entry file for a local fixture (ios/scripts/fixture-server.mjs).
+// A Candidate call draws on the shared daily minute budget and is cut at its cap (call-budget.mjs, docs/call-budget.md):
+//   VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90]
 import {readFile, writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import http from 'node:http';
@@ -19,6 +21,7 @@ import {createMicDecoder} from '../../lab/realtime-direct-tools/opus-downlink.mj
 import {shapeAppUplink} from './app-camera-network.mjs';
 import * as cameraPhoto from '../../lab/gpt-live-h5/camera-photo.mjs';
 import {markJpeg} from '../../lab/gpt-live-h5/frame-mark.mjs';
+import {reserveCall} from './call-budget.mjs';
 
 const {VOICE_TEST_ENTRY_FILE: entryFile, VOICE_TEST_AUDIO_DIR: dir, VOICE_TEST_OUT: out} = process.env;
 if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !(entryFile || process.env.VOICE_TEST_COOKIE) || !dir || !out) throw Error('Explicit paid Candidate entry file, audio directory and output path required');
@@ -94,6 +97,8 @@ const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion
 const features=(status.nativeFeatures??[]).filter(value=>['resume','caption'].includes(value));
 if(cameraData&&features.length)query.set('nativeFeatures',features.join(','));
 // The dial must come from the Candidate's own origin, as the App's and the page's do.
+// The daily minute budget (not for a local fixture, which calls no model); the call ends at its cap.
+const callBudget = entryFile ? reserveCall({model, entryFile, script: 'app-media-eval', onLimit: () => ws.close()}) : null;
 const ws = new WebSocket(`${base.replace(/^http/u, 'ws')}/voice/api/dial?${query}`, {headers: {...headers, origin}});
 
 // The phone's uplink: everything queued, drained at `kbps`.
@@ -349,6 +354,7 @@ if(gestureAudio.length){
   camera.gestureClip=out.replace(/\.json$/u,'')+'-gestures.wav';
   await writeFile(camera.gestureClip,wav,{mode:0o600});
 }
+callBudget?.finish(ready ? 'done' : 'not-ready', {voiceSessionId: reservation?.voiceSessionId});
 await writeFile(out, JSON.stringify(result, null, 2),{mode:0o600});
 console.log(JSON.stringify({model, media, kbps, firstAudio: result.turns.map(t => t.endToFirstAudioMs), peakQueuedBytes: camera?.stressWire.maxQueuedBytes??link.peak,
   shedFrames: shed,...(cameraData?{camera:camera&&{actualUploadCount:camera.uploads.length,proactive:camera.proactive,relayMaxMs:camera.stressWire.maxRelayQueueMs}}:{heard:result.turns.map(t=>t.heard)})}));

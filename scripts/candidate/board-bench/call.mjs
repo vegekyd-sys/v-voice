@@ -1,5 +1,8 @@
 // One real call on the Candidate, driven by synthesized speech injected as the microphone.
+// The call draws on the shared daily minute budget and is cut at its cap (../call-budget.mjs, docs/call-budget.md):
+//   VOICE_CALL_SESSION=<session name> VOICE_CALL_MODEL=<the page's model> VOICE_CALL_CANDIDATE=<name> [VOICE_CALL_MAX_SECONDS=90]
 import fs from 'node:fs';
+import {reserveCall} from '../call-budget.mjs';
 // ENGINE=webkit runs the call in WebKit, the engine of the iOS app's page (and of Feishu on iPhone).
 const playwright=await import(process.env.PLAYWRIGHT_MODULE),engine=process.env.ENGINE??'chromium',chromium=playwright[engine];
 const out=process.env.OUT, questions=process.argv.slice(2);
@@ -19,6 +22,7 @@ const t0=Date.now(),log=[],now=()=>Date.now()-t0;
 await page.goto(process.env.ENTRY_LINK);
 await page.waitForSelector('#start:not([disabled])',{timeout:30000});
 log.push({t:now(),event:'page-ready',model:await page.textContent('#modelName').catch(()=>null)});
+const callBudget=reserveCall({script:'board-bench-call',onLimit:()=>page.click('#stop').catch(()=>{})});
 await page.click('#start');
 await page.waitForFunction(()=>document.body.dataset.callState==='connected',null,{timeout:40000});
 log.push({t:now(),event:'connected'});
@@ -63,6 +67,7 @@ log.push({t:now(),event:'final',timeline:final.timeline,rows:final.rows.map(r=>(
 await page.screenshot({path:`${out}/final.png`});
 await page.click('#stop').catch(()=>{});await page.waitForTimeout(2500);
 log.push({t:now(),event:'hung-up',state:await page.evaluate(()=>document.body.dataset.callState)});
+callBudget.finish();
 fs.writeFileSync(`${out}/log.json`,JSON.stringify(log,null,1));
 await browser.close();
 console.log('done',now(),'ms');
