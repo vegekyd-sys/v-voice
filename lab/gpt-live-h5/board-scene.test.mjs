@@ -107,6 +107,9 @@ test('a flow is laid out as a ring, a row or layers, whichever its edges describ
   assert.deepEqual([extra.shape, extra.layers], ['ring', [['w', 'f', 'g', 'e']]], 'a node that only points into the loop joins the circle after it');
   const chain = flowLayout(n('a', 'b', 'c'), [['a', 'b'], ['b', 'c']]);
   assert.deepEqual([chain.shape, chain.position.a.y, chain.position.a.x < chain.position.b.x], ['row', 50, true]);
+  // (12-10: 基格尔德 → 哲尔尼亚斯 → 伊裴尔塔尔, and 基格尔德 → 伊裴尔塔尔 too: in a row that arrow ran through the middle node.)
+  const leap = flowLayout(n('x', 'y', 'z'), [['x', 'y'], ['z', 'x'], ['z', 'y']]);
+  assert.deepEqual([leap.shape, leap.layers], ['ring', [['z', 'x', 'y']]], 'an arrow that would leap a node: the chain goes round a circle');
   const phone = flowLayout(n('a', 'b', 'c', 'd'), [['a', 'b'], ['b', 'c'], ['c', 'd']], {narrow: true});
   assert.deepEqual([phone.shape, phone.layers], ['ring', [['a', 'b', 'c', 'd']]], 'on a phone a long chain goes round a circle, in order, so all of it is in view');
   const seven = n('a', 'b', 'c', 'd', 'e', 'f', 'g');
