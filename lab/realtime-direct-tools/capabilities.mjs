@@ -112,7 +112,7 @@ export const TOOL_BRIEFS=Object.freeze([
   {tools:['web_search'],line:'搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来'},
   {tools:['web_fetch'],line:'网页：打开一个网址读原文'},
   {tools:['current_time'],line:'时间：现在的上海时间、日期、星期'},
-  {tools:['memory_search'],line:'记忆：用户的个人记忆、家人、偏好、项目历史、以前聊过的事'},
+  {tools:['memory_search'],line:'记忆：用户身边的人（家人、同事、朋友，按名字、小名或称呼查）、他的公司和项目、计划和安排、偏好、以前聊过和定过的事，一两秒回来'},
   {tools:['feishu_calendar','lark_read'],line:'飞书：飞书日程和飞书资料（只读）'},
   {tools:['exec'],line:'创作：直接生成或修改一张图片、一个短视频'},
   {tools:['show_content'],line:'上屏：把已有的真实内容放到屏幕上',display:true},
