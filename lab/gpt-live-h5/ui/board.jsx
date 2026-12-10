@@ -4,6 +4,7 @@
 // stay in pencil. Renders a scene from board-scene.mjs. Every string is plain
 // text; nothing written by the director model is interpreted as markup.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {modelStep} from '../board-model.mjs';
 import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
@@ -1177,9 +1178,84 @@ function Stage({block, view}) {
   );
 }
 
+// ---------- a 3D model (board-model.mjs), drawn by board-three.js ----------
+// The renderer and Three.js are fetched the first time a model is on the board, as a script of their own
+// (the page's other code never waits for them). Where WebGL is missing or lost, the steps are shown as a list.
+let threeLoading = null;
+function loadThree() {
+  if (globalThis.VBoardThree) return Promise.resolve(globalThis.VBoardThree);
+  threeLoading ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script'), address = new URL('board-three.js', document.baseURI);
+    // (Asked for by its hash where it comes from the service, which then lets the browser keep it.)
+    if (/^https?:$/u.test(address.protocol) && typeof __BOARD_THREE_REV__ === 'string') address.searchParams.set('v', __BOARD_THREE_REV__);
+    script.src = address.href; script.async = true;
+    script.onload = () => globalThis.VBoardThree ? resolve(globalThis.VBoardThree) : reject(new Error('3D renderer missing'));
+    script.onerror = () => reject(new Error('3D renderer not loaded'));
+    document.head.append(script);
+  }).catch(error => { threeLoading = null; throw error; });
+  return threeLoading;
+}
+function Model({block, view}) {
+  const host = useRef(null), stage = useRef(null);
+  const [failed, setFailed] = useState(() => typeof document === 'undefined');
+  // The step V's voice has reached; the caller may look back at an earlier one until V moves on.
+  const reached = modelStep(block, view.ahead);
+  const [picked, setPicked] = useState(null);
+  useEffect(() => setPicked(null), [reached]);
+  const step = picked ?? reached;
+  // Mounted while the model is near the screen, and let go a while after it leaves (a phone keeps few WebGL contexts).
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = host.current;
+    if (!element || typeof IntersectionObserver !== 'function') { setNear(true); return; }
+    let timer = 0;
+    const watch = new IntersectionObserver(([entry]) => {
+      clearTimeout(timer);
+      if (entry.isIntersecting) setNear(true); else timer = setTimeout(() => setNear(false), 8000);
+    }, {rootMargin: '200px'});
+    watch.observe(element);
+    return () => { clearTimeout(timer); watch.disconnect(); };
+  }, []);
+  useEffect(() => {
+    if (!near || failed) return;
+    let gone = false;
+    loadThree().then(three => {
+      if (gone || !host.current) return;
+      if (!three.supported()) { setFailed(true); return; }
+      stage.current = three.mount(host.current, {onFail: () => { stage.current = null; setFailed(true); }});
+      stage.current.show(block, step, {instant: true});
+    }).catch(() => { if (!gone) setFailed(true); });
+    return () => { gone = true; stage.current?.destroy(); stage.current = null; };
+  }, [near, failed]);
+  useEffect(() => { stage.current?.show(block, step); }, [block, step]);
+  const steps = block.items;
+  if (failed) return <List block={{...block, items: steps.filter(item => item.h)}} view={view} ordered />;
+  const now = steps[step];
+  return (
+    <>
+      <Heading block={block} />
+      <div className="board-model-stage" ref={host} data-sky={block.bg ?? 'day'} />
+      {steps.length > 0 && (
+        <div className="board-model-steps">
+          <p className="board-model-say" aria-live="polite">{now?.h ? <><b>{step + 1}</b>{now.h}</> : ' '}</p>
+          <div className="board-model-dots" role="group" aria-label="步骤">
+            {steps.map((item, index) => {
+              const state = itemState(view, block, item), ink = !view.ahead.has(state.id);
+              return <button key={item.id} type="button" disabled={!ink} aria-current={index === step || undefined} aria-label={`第 ${index + 1} 步${item.h ? '：' + item.h : ''}`}
+                data-ink={String(ink)} onClick={() => setPicked(index === reached ? null : index)} />;
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 const RENDER = {note: Sticky, sticky: Sticky, list: props => <List {...props} />, steps: props => <List {...props} ordered />, compare: Compare, stats: Stats, bars: Bars, table: Table, flow: Flow,
   draw: Draw, tiles: Tiles, formula: Formula, timeline: Timeline, versus: Versus, overlap: Overlap, stack: Stack, scale: Scale, stage: Stage,
   places: Places, map: PlaceMap,
+  // A 3D model, a step at a time (board-model.mjs).
+  model: Model,
   // A thing V made in this call (board-work.jsx).
   work: Work};
 const SMALL = new Set(['note', 'sticky', 'photo']);

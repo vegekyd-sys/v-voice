@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {MODEL_LIMITS, lineage, modelState, modelStep, normalizeModel, pathPoint} from './board-model.mjs';
+import {applyOp, emptyScene, normalizeOp, normalizeScene, spokenProgress} from './board-scene.mjs';
+import {refineCueOp} from './board-cue.mjs';
+import {CANVAS_CUE_INSTRUCTIONS, CANVAS_SCRIPT_INSTRUCTIONS} from './board-cue.mjs';
+
+// An invented model: a two-part capsule that floats up and comes apart.
+const capsule = () => ({
+  id: 'm', t: 'model', h: '胶囊',
+  parts: [
+    {id: 'pill', k: 'group'},
+    {id: 'low', k: 'group', of: 'pill'},
+    {id: 'a', k: 'cyl', of: 'low', r: 1, len: 2, mat: 'white', h: '下半截'},
+    {id: 'up', k: 'group', of: 'pill', at: [0, 2, 0]},
+    {id: 'b', k: 'cyl', of: 'up', r: 1, len: 2, mat: 'red', h: '上半截'},
+    {id: 'powder', k: 'sphere', of: 'low', at: [0, 2, 0], r: .6, mat: 'yellow', h: '药粉', hide: true},
+    {id: 'trail', k: 'path', p: [0, 0, 0, 1, 2, 0, 3, 3, 0]},
+  ],
+  items: [
+    {id: 's1', h: '两截合在一起', lit: ['a', 'b'], view: {look: 'pill', tilt: 20}, q: '胶囊分上下两截'},
+    {id: 's2', h: '往上飘', move: [{id: 'pill', at: [0, 3, 0]}], dur: 2, q: '它会往上飘'},
+    {id: 's3', h: '分开', move: [{id: 'up', at: [0, 5, 0]}], show: ['powder'], view: {look: 'low', zoom: 1.5}, bg: 'space', q: '上下一拉开'},
+  ],
+});
+
+test('a model keeps its parts and steps, bounded', () => {
+  const body = normalizeModel(capsule());
+  assert.equal(body.parts.length, 7);
+  assert.deepEqual(body.parts.find(part => part.id === 'b'), {id: 'b', k: 'cyl', of: 'up', r: 1, len: 2, mat: 'red', h: '上半截'});
+  assert.deepEqual(body.items[2], {id: 's3', h: '分开', show: ['powder'], move: [{id: 'up', at: [0, 5, 0]}], view: {look: 'low', zoom: 1.5}, bg: 'space', q: '上下一拉开'});
+});
+
+test('numbers are clamped, unknown things dropped, and nothing written is code', () => {
+  const body = normalizeModel({parts: [
+    {id: 'x', k: 'box', size: [1e9, -4, 2], at: [1e9, 0, 'a'], rot: [9999, 0, 0], mat: 'javascript:alert(1)', h: '<b>很长很长很长很长的名字</b>'},
+    {id: 'y', k: 'teapot', r: 1},
+    {id: 'z', k: 'cyl', r: 1},
+    {id: 'x', k: 'sphere', r: 1},
+    {id: 'w', k: 'sphere', r: 1, of: 'later', n: 99, mat: '#FFAA00'},
+    {id: 'later', k: 'group'},
+  ], items: [{id: 's', h: '看', show: ['nope', 'w'], move: [{id: 'w', along: 'nope'}, {id: 'w', at: [0, 1e9, 0]}], view: {look: 'nope', tilt: 200, zoom: 0}, spin: 900, dur: 99, bg: 'mars'}]});
+  assert.deepEqual(body.parts.map(part => part.id), ['x', 'w', 'later']);
+  const box = body.parts[0];
+  assert.deepEqual(box.size, [500, .01, 2]);
+  // A place that is not three numbers is not kept; a turn is kept within two full turns.
+  assert.equal(box.at, undefined);
+  assert.deepEqual(box.rot, [720, 0, 0]);
+  assert.equal(box.mat, undefined);
+  assert.equal(Array.from(box.h).length, 14);
+  // A parent must come first (no cycles); copies are capped; a colour is kept as written, lower case.
+  assert.deepEqual(body.parts[1], {id: 'w', k: 'sphere', r: 1, mat: '#ffaa00', n: MODEL_LIMITS.copies});
+  assert.deepEqual(body.items[0], {id: 's', h: '看', show: ['w'], move: [{id: 'w', at: [0, 500, 0]}], view: {tilt: 85, zoom: .2}, spin: 90, dur: 8});
+  // A model with nothing to see is not a model.
+  assert.equal(normalizeModel({parts: [{id: 'g', k: 'group'}, {id: 'l', k: 'label', h: '字'}]}), null);
+  assert.equal(normalizeModel({parts: []}), null);
+});
+
+test('the model as it stands after each step', () => {
+  const body = normalizeModel(capsule());
+  const before = modelState(body, -1);
+  assert.equal(before.parts.get('powder').shown, false);
+  assert.deepEqual(before.view, {look: '', turn: 30, tilt: 15, zoom: 1});
+  const first = modelState(body, 0);
+  assert.deepEqual([...first.lit], ['a', 'b']);
+  assert.deepEqual(first.view, {look: 'pill', turn: 30, tilt: 20, zoom: 1});
+  const last = modelState(body, 2);
+  assert.deepEqual(last.parts.get('pill').at, [0, 3, 0]);
+  assert.deepEqual(last.parts.get('up').at, [0, 5, 0]);
+  assert.equal(last.parts.get('powder').shown, true);
+  // Views carry over what a step leaves out.
+  assert.deepEqual(last.view, {look: 'low', turn: 30, tilt: 20, zoom: 1.5});
+  assert.equal(last.bg, 'space');
+  assert.deepEqual([...last.fresh].sort(), ['powder', 'up']);
+  assert.equal(last.lit.size, 0);
+  assert.deepEqual(lineage(body, 'powder'), ['low', 'pill']);
+});
+
+test('a move along a path ends at its end, heading along it', () => {
+  const body = normalizeModel({parts: [{id: 'p', k: 'path', p: [0, 0, 0, 0, 5, 0, 5, 10, 0]}, {id: 'r', k: 'cone', r: 1, len: 3}],
+    items: [{id: 'go', h: '飞', move: [{id: 'r', along: 'p'}]}, {id: 'turn', h: '转', move: [{id: 'r', rot: [0, 0, 90]}]}]});
+  const going = modelState(body, 0).parts.get('r');
+  assert.deepEqual(going, {at: [5, 10, 0], rot: [0, 0, 0], shown: true, path: 'p', along: true, heading: true});
+  // Once a later step turns it, it keeps that turn and no longer heads along the path.
+  assert.deepEqual(modelState(body, 1).parts.get('r'), {at: [5, 10, 0], rot: [0, 0, 90], shown: true, path: 'p', along: false, heading: false});
+  assert.deepEqual(pathPoint([0, 0, 0, 0, 5, 0, 5, 10, 0], 0).at, [0, 0, 0]);
+  assert.deepEqual(pathPoint([0, 0, 0, 0, 5, 0, 5, 10, 0], 1).at, [5, 10, 0]);
+  const middle = pathPoint([0, 0, 0, 10, 0, 0], .5);
+  assert.deepEqual(middle.at, [5, 0, 0]);
+  assert.deepEqual(middle.heading, [1, 0, 0]);
+});
+
+test('a model is a board block whose steps follow the voice', () => {
+  const op = normalizeOp({op: 'put', block: capsule()});
+  assert.equal(op.block.t, 'model');
+  assert.equal(op.block.h, '胶囊');
+  const scene = applyOp(applyOp(emptyScene(), {op: 'scene', title: '胶囊', lesson: true}), op);
+  // Stored and read back (the page's copy of the scene) it is the same block.
+  assert.deepEqual(normalizeScene({...scene, rev: 3}).blocks, scene.blocks);
+  const said = '胶囊分上下两截。它会往上飘。上下一拉开，药粉就出来了。';
+  const at = words => said.indexOf(words) + words.length;
+  assert.equal(modelStep(op.block, new Set(spokenProgress(scene, said, 0).ahead)), -1);
+  assert.equal(modelStep(op.block, new Set(spokenProgress(scene, said, at('胶囊分上下')).ahead)), 0);
+  assert.equal(modelStep(op.block, new Set(spokenProgress(scene, said, at('它会往上')).ahead)), 1);
+  assert.equal(modelStep(op.block, new Set(spokenProgress(scene, said, said.length).ahead)), 2);
+});
+
+test('the cue illustrator hangs each step on its clause', () => {
+  const said = '胶囊分上下两截。它会往上飘。上下一拉开，药粉就出来了。';
+  const raw = {op: 'put', block: {...capsule(), cue: 0, items: capsule().items.map(({q, ...item}, index) => ({...item, cue: index}))}};
+  const op = refineCueOp(normalizeOp(raw), {said, trigger: 'assistant_end', raw});
+  // (A cue becomes the first eight letters from its clause on, as for any item.)
+  assert.deepEqual(op.block.items.map(item => item.q), ['胶囊分上下两截它', '它会往上飘上下一', '上下一拉开药粉就']);
+  // The parts are kept as they were written.
+  assert.equal(op.block.parts.length, 7);
+});
+
+test('the writers are told about the model, in the cue form', () => {
+  assert.match(CANVAS_CUE_INSTRUCTIONS, /^model {5}\{"id","t":"model".*"cue"\}\]\}/mu);
+  assert.match(CANVAS_SCRIPT_INSTRUCTIONS, /3D 模型 model/u);
+});

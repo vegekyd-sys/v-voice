@@ -4,6 +4,7 @@
 // the page (which applies and renders it). Pure data: no DOM, no network.
 
 import {compileFormula, fitRange, sampleFormula} from './board-plot.mjs';
+import {normalizeModel} from './board-model.mjs';
 
 export const BOARD_LIMITS = Object.freeze({blocks: 8, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
 // How many blocks a page of the canvas holds. A page taller than its panel is drawn smaller to fit, down to a
@@ -20,7 +21,9 @@ export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list
   'places', 'map',
 
   // A pitch with names placed on it (VOICE_BOARD_CANVAS): a line-up by position.
-  'stage']);
+  'stage',
+  // A 3D model shown a step at a time as V's voice reaches each step (board-model.mjs).
+  'model']);
 // What a drawing is made of, and how many numbers each takes (0: a run of points, `poly` closed and
 // `curve` open and smooth, three to eight of them). `axes` and `plot` are a graph: a plot is a formula
 // or a few data points in the numbers of the axes before it (board-plot.mjs), not of the sheet.
@@ -286,6 +289,12 @@ const BLOCKS = {
       return q ? [from, to, text(label, 12), q] : [from, to, text(label, 12)];
     }).filter(Boolean);
     return optional({base: 'pitch', items: chips, edges}, 'h', text(raw.h, 40));
+  },
+  // A 3D model (board-model.mjs): parts placed by number, and steps that show, move and light them
+  // and turn the view, each step hanging on V's words like an item. Data only; nothing in it is run.
+  model(raw) {
+    const body = normalizeModel(raw);
+    return body ? optional(body, 'h', text(raw.h, 40)) : null;
   },
   // Places found in a call (board-places.mjs): a card for each. The facts on a card come from the place lookup
   // (places.mjs), never from a model; `d` is the one line of why, `q` where V names it.

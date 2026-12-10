@@ -252,12 +252,14 @@ export const mayAskForLesson = text => /讲解|解释|讲讲|讲一|科普|再�
  * within `afterMs` (one answer in a call took 9.5 s to start while the caller
  * looked at an empty page). Whichever speaks first is used; the other is dropped.
  */
-export async function* hedged(complete, {messages, signal}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
+// How many tokens the illustrator may write for a lesson's script (its everyday answers keep the writer's own limit).
+export const SCRIPT_BUDGET = 3000;
+export async function* hedged(complete, {messages, signal, budget = null}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
   const runs = [];
   const start = () => {
     const controller = new AbortController(), stop = () => controller.abort();
     if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
-    const iterator = complete({messages, signal: controller.signal})[Symbol.asyncIterator]();
+    const iterator = complete({messages, signal: controller.signal, ...(budget ? {budget} : {})})[Symbol.asyncIterator]();
     const run = {controller, iterator};
     run.first = iterator.next().then(result => ({run, result}), error => ({run, error}));
     runs.push(run);
@@ -893,7 +895,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
-        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        // A lesson's script is drawn in one run, and its page may hold a 3D model (board-model.mjs): room for a longer answer.
+        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal, ...(scripted ? {budget: SCRIPT_BUDGET} : {})}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }
