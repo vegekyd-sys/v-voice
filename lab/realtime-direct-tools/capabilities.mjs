@@ -12,6 +12,14 @@
  *                 'delegation' — it hands over one sentence, and gpt-live-router.mjs picks the tool.
  * explains:       'lesson'     — an explanation is the explain_on_board tool: a script read out with the board;
  *                 'speech'     — the model explains in its own words and the board follows what it says.
+ * scriptAsResult: (with explains:'lesson') the lesson tool's result is held until the script is written and is the
+ *                 script itself, which the model reads out in its own turn. Without it a model that takes no typed
+ *                 turns (Doubao) answers the call at once ("好，我讲讲") and the service speaks the script for it
+ *                 later as a turn of its own (speech_text_buffer.commit), outside the model's turn state.
+ *                 Makes up for a shortfall of the Doubao models (an inserted turn stops generating the moment
+ *                 anyone, or V's own echo, is heard): SeedRealtime since 12/06 (accepted on Candidate
+ *                 lesson-b-accept-20261206, docs/candidates/doubao-lesson-delivery-20261206.md). SeedDuplex not yet:
+ *                 on it the caller waited 5-6.7 s for the first sound of a lesson against 3-3.9 s on production.
  * hostToolSpeech: the service speaks around a tool call for the model (cached start/progress lines in its
  *                 voice, or the model told to say one short line first).
  * typedTurns:     a text message from the service (a nudge, not the caller) can make the model act
@@ -95,7 +103,7 @@ export const MODEL_TRAITS=Object.freeze({
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts)
   // and seedrealtime-provider.mjs are no longer used. Dialling again after a cut link (redial) came back on 12/08 with the
   // SeedDuplex adapter's own carry (the call's last lines, lastWords()/resume).
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',echo:Object.freeze({lines:true,answer:'drop',untagged:true})}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',echo:Object.freeze({lines:true,answer:'drop',untagged:true})}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true,taskPromise:'judged',places:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,downlink:Object.freeze({startMs:400}),greetingHold:true,deviceInput:true}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true,downlink:Object.freeze({startMs:320,growMs:120,maxMs:680})}),
@@ -126,6 +134,22 @@ export function traitsWithTrials(names=[]){
   for(const name of trials){const {model,traits}=TRAIT_TRIALS[name];changed.set(model,Object.freeze({...(changed.get(model)??modelTraits(model)),...traits}));}
   return model=>changed.get(model)??modelTraits(model);
 }
+/**
+ * A Candidate's own traits for some models, as JSON ({"seedrealtime":{"scriptAsResult":true}}), to compare ways of
+ * taking part without a model's name in code. Only the traits below may be set, to the values listed; anything
+ * else is refused, so a typo cannot quietly leave a Candidate on production's behaviour.
+ */
+const OVERRIDABLE=Object.freeze({explains:['lesson','speech'],scriptAsResult:[true,false]});
+export function traitsWith(text,base=modelTraits){
+  if(!text)return base;
+  const parsed=JSON.parse(text),overrides={};
+  for(const [model,traits] of Object.entries(parsed)){
+    if(!MODEL_TRAITS[model]||!traits||typeof traits!=='object')throw Error('Unknown model in trait overrides: '+model);
+    for(const [key,value] of Object.entries(traits))if(!OVERRIDABLE[key]?.includes(value))throw Error(`Trait ${key} cannot be set to ${JSON.stringify(value)}`);
+    overrides[model]=Object.freeze({...base(model),...traits});
+  }
+  return model=>overrides[model]??base(model);
+}
 /** The relay models a page or the App may dial, in one list (a new model is added above, nowhere else). */
 export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
 
@@ -138,7 +162,7 @@ export const TOOL_BRIEFS=Object.freeze([
   {tools:['web_search'],line:'搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来'},
   {tools:['web_fetch'],line:'网页：打开一个网址读原文'},
   {tools:['current_time'],line:'时间：现在的上海时间、日期、星期'},
-  {tools:['memory_search'],line:'记忆：用户的个人记忆、家人、偏好、项目历史、以前聊过的事'},
+  {tools:['memory_search'],line:'记忆：用户身边的人（家人、同事、朋友，按名字、小名或称呼查）、他的公司和项目、计划和安排、偏好、以前聊过和定过的事，一两秒回来'},
   {tools:['feishu_calendar','lark_read'],line:'飞书：飞书日程和飞书资料（只读）'},
   {tools:['exec'],line:'创作：直接生成或修改一张图片、一个短视频'},
   {tools:['show_content'],line:'上屏：把已有的真实内容放到屏幕上',display:true},

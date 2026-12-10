@@ -43,7 +43,10 @@ const buildCommit = entryFile && await readFile(join(dirname(entryFile),'release
 if (cameraData) for (const frame of Object.values(cameraData.frames)) for (const [key,value] of Object.entries(frame)) {
   if (key !== 'signature') frame[key] = await readFile(`${cameraDir}/${value}`);
 }
-const questions = !cameraData ? await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)}))) : [];
+// VOICE_TEST_QUESTIONS: how many questions (q1..qN.pcm) the directory holds, asked in order (default 4).
+const questionCount = Number(process.env.VOICE_TEST_QUESTIONS ?? 4);
+if (!Number.isSafeInteger(questionCount) || questionCount < 1 || questionCount > 40) throw Error('VOICE_TEST_QUESTIONS: 1..40');
+const questions = !cameraData ? await Promise.all(Array.from({length: questionCount}, (_, i) => i + 1).map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)}))) : [];
 
 // Where to connect, and as which host: the Candidate's own origin, reached on V itself.
 let base, host, cookie, origin;

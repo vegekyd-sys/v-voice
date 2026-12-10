@@ -2,7 +2,7 @@
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
-import {modelTraits,RELAY_MODELS,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
+import {modelTraits,RELAY_MODELS,traitsWith,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
 import {NATIVE_FEATURES} from '../realtime-direct-tools/native-runtime.mjs';
 import {readJpegMark} from './frame-mark.mjs';
 import {LIVE_FRAME_LEND_MS} from '../realtime-direct-tools/live-frame.mjs';
@@ -1681,10 +1681,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         map:process.env.VOICE_AMAP_JS_KEY&&process.env.VOICE_AMAP_JS_CODE?{key:process.env.VOICE_AMAP_JS_KEY,code:process.env.VOICE_AMAP_JS_CODE}:null})}:null;
     // The illustrator may put the places looked up in a call on its own pages (a map, cards; board-places.mjs PLACE_NOTES).
     if(places)board.places=places.recommender.shelf;
-    lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,
+    // The lesson tool as the lite backend (lite-backend.mjs; VOICE_LESSON_THINK=1): V's one tool for depth, written by a
+    // strong model that answers fast (VOICE_LESSON_THINK_MODEL, through OpenRouter, thinking at VOICE_LESSON_THINK_REASONING)
+    // after one capped round of read-only lookups. VOICE_LESSON_THINK_OPENING: sentences handed over before the rest (0: all at once).
+    const think=process.env.VOICE_LESSON_THINK==='1'?{opening:Number(process.env.VOICE_LESSON_THINK_OPENING??2),
+      capMs:Number(process.env.VOICE_LESSON_THINK_WEB_MS??1500),memoryCapMs:Number(process.env.VOICE_LESSON_THINK_MEMORY_MS??3500)}:null;
+    const thinkWriter=think?boardCompletionFromEnv({...process.env,VOICE_BOARD_API_KEY:undefined,DEEPSEEK_API_KEY:undefined,
+      VOICE_BOARD_MODEL:process.env.VOICE_LESSON_THINK_MODEL??'anthropic/claude-sonnet-5.5',VOICE_BOARD_REASONING:process.env.VOICE_LESSON_THINK_REASONING??'medium',VOICE_BOARD_MAX_TOKENS:'4000'}):null;
+    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs OPENROUTER_API_KEY: the lesson tool stays as it was');
+    lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)
-      ...(lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
+      ...(thinkWriter?{complete:thinkWriter,fallback:directorWriter}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
     // How a lesson is made (to compare): "service" - written here, with what is looked up first;
     // "backend" - V's own agent writes it with its tools; "parallel" - no lesson tool at all,
     // V answers in its own words and the answer is illustrated as it is spoken.
@@ -1712,9 +1720,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // (task-reply.mjs), never a fixed line. VOICE_TASK_REPLY=none: nothing is said, the page shows the task.
     const taskReply=taskPromise&&process.env.VOICE_TASK_REPLY!=='none'?createTaskReplyWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'60'}),audit:event=>board?.log?.(event)}):null;
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
-    // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path; production names none.
-    // (VOICE_GPT_LIVE_SCRIPTED_LESSONS=1, its older switch, names the trial gpt-live-scripted-lessons.)
-    const traitsFor=traitsWithTrials([...String(process.env.VOICE_TRAIT_TRIALS??'').split(','),...(process.env.VOICE_GPT_LIVE_SCRIPTED_LESSONS==='1'?['gpt-live-scripted-lessons']:[])]);
+    // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
+    // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
+    // (VOICE_GPT_LIVE_SCRIPTED_LESSONS=1, an older switch, names the trial gpt-live-scripted-lessons.)
+    const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials([...String(process.env.VOICE_TRAIT_TRIALS??'').split(','),...(process.env.VOICE_GPT_LIVE_SCRIPTED_LESSONS==='1'?['gpt-live-scripted-lessons']:[])]));
     const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.

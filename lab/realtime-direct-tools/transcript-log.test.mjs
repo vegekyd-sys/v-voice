@@ -378,3 +378,15 @@ test('a status answer is logged as a line count and whether a step was known, ne
   await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
   assert.deepEqual(rows.slice(1).map(row=>[row.type,row.callId,row.lines,row.step]),[['backend.status-answered','where',2,true]]);
 });
+
+test('the lite backend keeps its timings and kinds, never a query or what was found',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'lesson.lookups',voiceSessionId:'v1',ms:2101.4,query:'SECRET',lookups:[{name:'memory_search',ms:2100,chars:900,text:'SECRET'},{index:1,late:true},{name:'web_search',ms:40,failed:'SECRET reason'}]}));
+ assert(f.log.audit({type:'lesson.opening',voiceSessionId:'v1',callId:'c1',kind:'discuss',chars:42,say:'SECRET'}));
+ assert(f.log.audit({type:'lesson.continued',voiceSessionId:'v1',callId:'c2',from:'c1',kind:'secret',waitMs:120.6,chars:80}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows[1].lookups,[{name:'memory_search',ms:2100,chars:900},{late:true},{name:'web_search',ms:40,failed:true}]);assert.equal(rows[1].ms,2101);
+ assert.deepEqual([rows[2].kind,rows[2].chars],['discuss',42]);
+ assert.deepEqual([rows[3].from,rows[3].kind,rows[3].waitMs],['c1',undefined,121]);
+});
