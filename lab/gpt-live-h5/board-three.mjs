@@ -21,6 +21,7 @@ const LOOKS = {
   brown: {color: 0x7a5230, roughness: .8}, glass: {color: 0xbfe6ff, roughness: .1, opacity: .35}, water: {color: 0x1f6aa8, roughness: .18, metalness: .1},
   ground: {color: 0x6f8a52, roughness: .95}, concrete: {color: 0x9c9b95, roughness: .9}, earth: {color: 0x2f6cb4, roughness: .7},
 };
+// (No sky, `none`: the canvas is see-through and the model stands on the page.)
 const SKIES = {day: 0x9fd3ff, dusk: 0xf0a878, night: 0x0d1530, space: 0x02030a};
 const STARS = {day: 0, dusk: .15, night: .75, space: 1};
 const GLOW = new Color(0xffa733);
@@ -120,7 +121,8 @@ function stars() {
 export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
   const phone = Math.min(screen?.width ?? 1000, screen?.height ?? 1000) < 600;
   const ratio = Math.min(globalThis.devicePixelRatio || 1, phone ? 1.75 : 2);
-  const renderer = new WebGLRenderer({antialias: ratio < 2, alpha: false, powerPreference: 'low-power'});
+  const renderer = new WebGLRenderer({antialias: ratio < 2, alpha: true, powerPreference: 'low-power'});
+  renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(ratio);
   const canvas = renderer.domElement;
   canvas.className = 'board-model-canvas';
@@ -129,7 +131,7 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
   labels.className = 'board-model-labels';
   host.append(canvas, labels);
   const scene = new Scene(), camera = new PerspectiveCamera(40, 1, .05, 6000);
-  scene.background = new Color(SKIES.day);
+  const skyColor = new Color(SKIES.day);
   scene.add(new HemisphereLight(0xffffff, 0x445566, 1.6));
   const sun = new DirectionalLight(0xffffff, 2.2);
   sun.position.set(5, 10, 7);
@@ -210,7 +212,8 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
       entry.to = {at, quat, s: shown ? 1 : 0, draw: shown ? 1 : 0};
       if (instant) entry.now = {at: at.clone(), quat: quat.clone(), s: entry.to.s, draw: entry.to.draw};
     }
-    scene.background.set(SKIES[state.bg] ?? SKIES.day);
+    scene.background = SKIES[state.bg] === undefined ? null : skyColor.set(SKIES[state.bg]);
+    host.dataset.sky = state.bg in SKIES ? state.bg : 'none';
     sky.material.opacity = STARS[state.bg] ?? 0;
     if (instant) cam.ready = false;
     wake();

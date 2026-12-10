@@ -1234,7 +1234,7 @@ function Model({block, view}) {
   return (
     <>
       <Heading block={block} />
-      <div className="board-model-stage" ref={host} data-sky={block.bg ?? 'day'} />
+      <div className="board-model-stage" ref={host} data-sky={block.bg ?? 'none'} />
       {steps.length > 0 && (
         <div className="board-model-steps">
           <p className="board-model-say" aria-live="polite">{now?.h ? <><b>{step + 1}</b>{now.h}</> : ' '}</p>
@@ -1346,7 +1346,9 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
   // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.
-  const hero = scene.canvas ? heroPhoto(scene) : null;
+  // (A 3D model leads its page as a hero print does, and takes that place: a photograph beside it is a small one.)
+  const modelled = scene.blocks.some(block => block.t === 'model');
+  const hero = scene.canvas && !modelled ? heroPhoto(scene) : null;
   // Only the page V is on follows the voice, and only up and down inside the page: scrollIntoView
   // also scrolled the strip of pages sideways, to whichever page last had a focus, while the board
   // brought the view back to V's page; on a phone the view swung between two pages (11/14).
@@ -1400,7 +1402,7 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
       // A tap on the page itself, not on a picture or a control, lets go of the picked thing ("这张" was stuck once picked).
       onClick={event => { if (view.picked && view.pick && !event.target.closest?.('button,a,input,label,[role=button],[data-enlarge],.board-thumb,.board-work-acts')) view.pick(''); }}>
       <div className="board-body" ref={sheet}
-        data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero ? 'true' : undefined} data-cue={scene.cue || undefined}>
+        data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero || modelled ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}
         {/* (Not where the picture follows cues the model wrote: there it decides what shows first.) */}
         {!blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}

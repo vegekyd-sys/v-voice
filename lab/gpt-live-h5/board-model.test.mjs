@@ -61,6 +61,8 @@ test('the model as it stands after each step', () => {
   const before = modelState(body, -1);
   assert.equal(before.parts.get('powder').shown, false);
   assert.deepEqual(before.view, {look: '', turn: 30, tilt: 15, zoom: 1});
+  // No sky until a step names one: the model stands on the page itself.
+  assert.equal(before.bg, 'none');
   const first = modelState(body, 0);
   assert.deepEqual([...first.lit], ['a', 'b']);
   assert.deepEqual(first.view, {look: 'pill', turn: 30, tilt: 20, zoom: 1});
@@ -71,6 +73,7 @@ test('the model as it stands after each step', () => {
   // Views carry over what a step leaves out.
   assert.deepEqual(last.view, {look: 'low', turn: 30, tilt: 20, zoom: 1.5});
   assert.equal(last.bg, 'space');
+  assert.equal(modelState(normalizeModel({...capsule(), items: capsule().items.map(item => ({...item, bg: item.bg && 'none'}))}), 2).bg, 'none');
   assert.deepEqual([...last.fresh].sort(), ['powder', 'up']);
   assert.equal(last.lit.size, 0);
   assert.deepEqual(lineage(body, 'powder'), ['low', 'pill']);

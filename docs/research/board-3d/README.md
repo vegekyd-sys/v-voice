@@ -97,3 +97,10 @@ node scripts/board-model-eval.mjs --topic "SpaceX 猎鹰9号的发射原理" --w
 
 - 没有在真手机或 iOS App 里打过电话看 3D 讲解。截图来自 Playwright（Chromium 和 WebKit，软件渲染）。
 - 低端安卓机上的帧率和发热没测。
+
+## 12-11: as large as the page's largest picture, no frame
+
+Tianyi, after a real call: the model was too small, and it sat in a blue box.
+
+- A page with a model leads with it as a hero print does (`data-lead`): on a wide panel lying on its side it is the left column, its height 80% of the panel; upright or on a phone it takes the whole width, 62% of the panel's height. Nothing beside it narrows it below the hero print's size.
+- No sky by default (`bg` is `none`): the canvas is see-through, without a frame or rounded corners, and the model stands on the page itself. A step names `day`, `dusk`, `night` or `space` only when the sky is part of what is told (a night launch, going into space); then the stage gets its colour and rounded corners back. The writer is told to draw ground, pads and sea only when they explain something, as a small piece under the thing, not as a backdrop.

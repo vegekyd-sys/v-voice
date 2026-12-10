@@ -20,7 +20,8 @@ export const MODEL_KINDS = Object.freeze({
 // Named looks a part may have (or "#rrggbb"). `glow` gives off light; `glass` is see-through.
 export const MODEL_MATS = Object.freeze(['white', 'black', 'grey', 'steel', 'gold', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'brown', 'glass', 'glow', 'water', 'ground', 'concrete', 'earth']);
 // What is behind the model: daylight, a sunset, night, or black space with stars.
-export const MODEL_SKIES = Object.freeze(['day', 'dusk', 'night', 'space']);
+// (`none`: no sky at all, the model standing on the page itself; what a model has unless it names one.)
+export const MODEL_SKIES = Object.freeze(['none', 'day', 'dusk', 'night', 'space']);
 export const MODEL_LIMITS = Object.freeze({parts: 40, steps: 24, points: 24, list: 16, moves: 10, copies: 12});
 // The view before any step: a little to the side and a little above, the whole model in frame.
 export const DEFAULT_VIEW = Object.freeze({look: '', turn: 30, tilt: 15, zoom: 1});
@@ -197,7 +198,7 @@ export function modelState(model, upto) {
   // (`path`: the last path it went along, whose end is where it now stands; `heading`: it points along that path's end.
   // `along`: it is going along it in this step.)
   for (const item of model.parts) parts.set(item.id, {at: item.at ?? [0, 0, 0], rot: item.rot ?? [0, 0, 0], shown: item.hide !== true, path: null, along: false, heading: false});
-  let viewNow = {...DEFAULT_VIEW}, spin = 0, bg = model.bg ?? 'day', dur = 1.6;
+  let viewNow = {...DEFAULT_VIEW}, spin = 0, bg = model.bg ?? 'none', dur = 1.6;
   const last = Math.min(upto, model.items.length - 1);
   let fresh = new Set(), lit = new Set();
   for (let index = 0; index <= last; index++) {
