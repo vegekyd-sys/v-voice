@@ -1,4 +1,5 @@
 import {iphoneBrowserEcho,openPhoneEcho} from './phone-echo.mjs';
+import {modelTraits} from './model-traits.mjs';
 import {createTvMicEncoder, createTvOpusDecoder, warmTvOpus} from './tv-opus.mjs';
 // Gateway-owned PCM transport shared by Seeduplex and Grok. No provider key
 // or arbitrary tool request is accepted from this browser audio channel.
@@ -254,8 +255,9 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   // GPT Live's voice arrives at the speed it plays (20 ms at a time, over the relay): with 120 ms in
   // hand the queue ran dry about every three seconds on a real call (61 times in 167 s of speech, packets
   // up to 0.6 s apart). It starts with more and widens when the network asks for it.
-  const realtimeVoice=reservation.provider==='gpt-live-11';
-  const startBufferMs=reservation.provider==='grok'?400:realtimeVoice?320:120,bufferGrowMs=realtimeVoice?120:0,bufferMaxMs=realtimeVoice?680:startBufferMs;
+  // (The model's downlink trait, capabilities.mjs.)
+  const downlink=modelTraits(reservation.provider).downlink??{};
+  const startBufferMs=downlink.startMs??120,bufferGrowMs=downlink.growMs??0,bufferMaxMs=downlink.maxMs??startBufferMs;
   // Grok's short greeting can arrive as two sentences with a multi-second
   // network gap. Hold only that first response to its native completion;
   // later answers keep streaming with their normal lead, and the mic stays on.
@@ -263,7 +265,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const nativeDuplex=reservation.nativeDuplex===true,assisted=reservation.nativePlaybackPolicy==='assisted',nativeCourtesy=nativeDuplex&&reservation.nativePlaybackPolicy!=='provider',nativePause=new NativeSpeechPause(assisted?{minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true}:{});let nativePaused=false,currentResponseId=null;
   // The service says whether V's speech is softened rather than stopped while someone speaks.
   const yieldCommand=nativeDuplex&&reservation.nativeSpeechYield==='duck'?'duck':'pause';
-  let greetingHeld=reservation.provider==='grok';
+  let greetingHeld=modelTraits(reservation.provider).greetingHold===true;
   const endpoint=new URL('./api/relay',globalThis.document?.baseURI??location.href);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
   endpoint.search=new URLSearchParams({voiceSessionId:reservation.voiceSessionId,ticket:reservation.relayTicket});
   const phone=new URLSearchParams(location.search).get('phone');if(phone)endpoint.searchParams.set('phone',phone);

@@ -72,6 +72,14 @@
  *                 untagged — the model's answer may carry no reply id on its audio and tool calls (SeedRealtime 12-09:
  *                            its answer to V's goodbye heard back called end_call; V said goodbye five times).
  *                 A model without it still has scraps of V's playing line kept out of the caller's captions and turns.
+ * downlink:       how much of V's voice the page holds before playing it, when the model's audio arrives unevenly:
+ *                 {startMs, growMs, maxMs} (relay-audio.mjs; 120 ms, not widened, without it). Grok: recorded packets of
+ *                 245 ms of speech then a 595 ms gap, so 400 ms. GPT Live 1.1: its voice comes at the speed it plays, 20 ms
+ *                 at a time; with 120 ms the queue ran dry every three seconds (61 times in 167 s), so 320 ms widening to 680.
+ * greetingHold:   the model's greeting can come as two sentences with a gap of seconds between them (Grok): the page
+ *                 holds that first reply until it is all there, then plays it.
+ * deviceInput:    the model takes a room device's microphone: a speaker endpoint (device-endpoint.mjs) or a TV's array
+ *                 (tv-array-capture.mjs), 16 kHz far-field audio.
  * places:         recommend_places (and show_route, the way somewhere on the map) is offered where there is a screen
  *                 (places-call.mjs): restaurants, hotels and the like
  *                 looked up, picked and told on the board as a small map and cards, the writer's script read as written
@@ -79,15 +87,15 @@
  *                 On for every model V keeps up to date (Tianyi, 12-06: one change, every model); Grok is not kept up.
  */
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',echo:Object.freeze({answer:'drop'})}),
+  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',echo:Object.freeze({answer:'drop'}),deviceInput:true}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts)
   // and seedrealtime-provider.mjs are no longer used. Dialling again after a cut link (redial) came back on 12/08 with the
   // SeedDuplex adapter's own carry (the call's last lines, lastWords()/resume).
   seedrealtime:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',echo:Object.freeze({lines:true,answer:'drop',untagged:true})}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true,taskPromise:'judged',places:true}),
-  grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
-  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
+  grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,downlink:Object.freeze({startMs:400}),greetingHold:true,deviceInput:true}),
+  'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true,downlink:Object.freeze({startMs:320,growMs:120,maxMs:680})}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */
@@ -99,9 +107,12 @@ export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
  * seedrealtime-own-adapter: SeedRealtime as it ran until 12/06, on its own adapter (seedrealtime-provider.mjs) with its
  *   own turn handling. Kept only as the way back (the trial seedrealtime-on-seeduplex became SeedRealtime's traits on
  *   12/06); it goes with that adapter once SeedRealtime on SeedDuplex's adapter has run on production.
+ * gpt-live-scripted-lessons: GPT Live 1.1 reads lesson scripts (explain_on_board) as the function-tool models do, for a
+ *   comparison with its own spoken explanations (VOICE_GPT_LIVE_SCRIPTED_LESSONS=1 names it too).
  */
 export const TRAIT_TRIALS=Object.freeze({
   'seedrealtime-own-adapter':Object.freeze({model:'seedrealtime',traits:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,transport:undefined,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'})}),
+  'gpt-live-scripted-lessons':Object.freeze({model:'gpt-live-11',traits:Object.freeze({explains:'lesson'})}),
 });
 /** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */
 export function traitsWithTrials(names=[]){

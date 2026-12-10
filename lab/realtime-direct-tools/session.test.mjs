@@ -4319,3 +4319,28 @@ test('recommend_places: Grok, the one model not kept up to date, sends its provi
  assert.match(routerNotes({places:true}),/recommend_places/u);
  assert(!routerNotes({}).includes('recommend_places'));
 });
+
+// F11 (docs/research/model-unify-20261211): the page is told a model sees the camera from its trait, trials included.
+test('the model list says directVision from the traits the service runs with, as the list itself used to',async t=>{
+ const plain=await fixture(undefined,'seeduplex',{apiKeys:{seedrealtime:'k',geminiLive:'k',seeduplex:'k'}});t.after(()=>plain.service.dispose());
+ const seen=Object.fromEntries(plain.service.models().map(m=>[m.id,m.directVision===true]));
+ assert.deepEqual(seen,{seeduplex:false,seedrealtime:true,'gemini-4-live':true,grok:false,'gpt-live-11':false});
+ const blind=await fixture(undefined,'seeduplex',{traitsFor:model=>model==='seedrealtime'?{...currentTraits(model),directVision:false}:currentTraits(model)});t.after(()=>blind.service.dispose());
+ assert.equal(blind.service.models().find(m=>m.id==='seedrealtime')?.directVision,undefined);
+});
+
+// F15: a message typed into the call's own link goes the way every typed message goes (its model's typedInput).
+test('a text frame on the call link reaches a speech-only model said aloud, and a text model as text with the caller\'s words shown',async t=>{
+ const said=[];
+ const sd=await fixture(undefined,'seeduplex',{typedSpeech:async text=>{said.push(text);return Buffer.alloc(1280,1);}});t.after(()=>sd.service.dispose());
+ sd.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'明天的天气怎么样'})),false);
+ for(let i=0;i<100&&!sd.upstream.sent.some(e=>e.type==='input_audio_buffer.commit');i++)await delay(2);
+ sd.event({type:'input_audio_buffer.committed'});sd.event({type:'response.done'});
+ for(let i=0;i<100&&!said.length;i++)await delay(2);
+ assert.deepEqual(said,['明天的天气怎么样'],'before: sent as a text item SeedDuplex never answers');
+ const gk=await fixture(undefined,'grok');t.after(()=>gk.service.dispose());
+ gk.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'明天的天气怎么样'})),false);
+ for(let i=0;i<100&&!gk.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('明天的天气'));i++)await delay(2);
+ assert(gk.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('明天的天气怎么样')),'a text model still gets it as text');
+ assert.deepEqual(gk.client.sent.filter(e=>e.type==='transcript'&&e.role==='user').map(e=>e.text),['明天的天气怎么样']);
+});

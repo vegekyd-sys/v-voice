@@ -8,10 +8,12 @@ import {createVolumeStore,targetVolume} from './device-volume.mjs';
 import {createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {photoUpload,readLimitedBody,MAX_PHOTO_BYTES} from './device-vision.mjs';
 import {createNearFieldGate,NEAR_FIELD_DEFAULT_DB} from './near-field-gate.mjs';
+import {MODEL_TRAITS} from './capabilities.mjs';
 
 // A hardware speaker is one more Voice client. It owns only audio I/O, wake and
 // local playback; model sessions, tools, tasks and endings stay in Voice.
-export const DEVICE_MODELS = ['seeduplex','grok'];
+// The models that take a room device's microphone (their deviceInput trait).
+export const DEVICE_MODELS = Object.keys(MODEL_TRAITS).filter(model => MODEL_TRAITS[model].deviceInput === true);
 export const DEVICE_INPUT_SAMPLE_RATE = 16000;
 export const DEVICE_OUTPUT_SAMPLE_RATE = 24000;
 // Said before a household speaker leaves a call that only heard room conversation.
