@@ -78,7 +78,8 @@ test('calls in a Candidate\'s audit that no ledger entry covers count against th
   const s = sandbox(), now = Date.now(), day = dayOf(now);
   const audit = path.join(s.root, 'cand-a', 'transcripts');
   fs.mkdirSync(audit);
-  const line = (captureId, at, type, provider) => JSON.stringify({schema: 'voice-text-audit-v1', captureId, sequence: 1, at, voiceSessionId: 'vs-' + captureId, provider, type});
+  // One service run (one captureId) holds many calls.
+  const line = (call, at, type, provider) => JSON.stringify({schema: 'voice-text-audit-v1', captureId: 'run-1', sequence: 1, at, voiceSessionId: 'vs-' + call, provider, type});
   fs.writeFileSync(path.join(audit, day + '.jsonl'), [
     // Placed by a ledgered call (same window): not counted twice.
     line('k1', now - 100_000, 'call.created', 'seedrealtime'), line('k1', now - 40_000, 'call.closed', 'seedrealtime'),

@@ -54,7 +54,8 @@ export function ledgerCalls(records, day, now = Date.now()) {
   });
 }
 
-// Calls on Candidates for one day, from their audit (voice-text-audit-v1): call.created .. call.closed per capture.
+// Calls on Candidates for one day, from their audit (voice-text-audit-v1): call.created .. call.closed per call
+// (voiceSessionId; a captureId spans a whole service run).
 export function auditCalls(root, day, {skip = new Set()} = {}) {
   const calls = new Map(), unreadable = [];
   let names = [];
@@ -75,10 +76,10 @@ export function auditCalls(root, day, {skip = new Set()} = {}) {
         for (const line of raw.split('\n')) {
           if (!line.includes('"captureId"')) continue;
           let e; try { e = JSON.parse(line); } catch { continue; }
-          if (e.schema !== 'voice-text-audit-v1' || !e.captureId || !Number.isFinite(e.at)) continue;
-          const key = candidate + '/' + e.captureId;
+          if (e.schema !== 'voice-text-audit-v1' || !e.voiceSessionId || !Number.isFinite(e.at)) continue;
+          const key = candidate + '/' + e.voiceSessionId;
           let call = calls.get(key);
-          if (!call) calls.set(key, call = {candidate, captureId: e.captureId, voiceSessionId: e.voiceSessionId ?? null, model: e.provider ?? null, createdAt: null, closedAt: null, lastAt: e.at});
+          if (!call) calls.set(key, call = {candidate, captureId: e.captureId, voiceSessionId: e.voiceSessionId, model: e.provider ?? null, createdAt: null, closedAt: null, lastAt: e.at});
           if (e.type === 'call.created') call.createdAt = e.at;
           if (e.type === 'call.closed') call.closedAt = e.at;
           call.model ??= e.provider ?? null;
