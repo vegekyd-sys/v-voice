@@ -49,6 +49,11 @@ const MAX_PENDING_INPUT_BYTES = 16_000 * 2 * 4;
 // stopped after this long with no audio once a caller turn has opened (SCRIPT_HALT_MS), or with no turn at all and
 // no end (SCRIPT_STALL_MS: it makes speech several times faster than it is played, without pauses, and ends it with
 // output_audio.done), resumed only with this much left, at most so often.
+// A held lesson call whose reply the service had left by the time its script was written (completeBackgroundTool): the
+// script is said by the service, and the call is answered with this. The service's speech waits at most this long
+// for a reply of V's still open to close.
+const SAID_FOR_MODEL = '这段讲稿已经由服务直接用你的声音念给来电者了。你不要再念，也不要复述；来电者接话时正常回应。';
+const HELD_SAY_WAIT_MS = 8_000;
 const SCRIPT_MIN_CHARS = 40, SCRIPT_HALT_MS = 1_500, SCRIPT_STALL_MS = 3_000, SCRIPT_MIN_REST = 12, SCRIPT_MAX_RESUMES = 3;
 const SENTENCE_END = /[。！？!?；;\n]/u;
 // The model's own answer begun and then nothing at all from the service for this long, no tool of ours outstanding,
@@ -401,6 +406,9 @@ export class SeeduplexRealtimeVoiceBridge {
     this.seenEvents = new Map();
     this.pendingToolCalls = new Map();
     this.backgroundTools = new Map();
+    // Replies the service has begun on this call, and when a caller turn's words were last recognised (held lesson calls).
+    this.repliesBegun = 0;
+    this.turnRecognisedAt = 0;
     // Typed messages committed as speech whose recognised words are still to come (sendTypedSpeech).
     this.typedTurns = 0;
     this.typedTranscript = false;
@@ -887,6 +895,7 @@ export class SeeduplexRealtimeVoiceBridge {
       this.request.onEvent?.({direction: "server", type: "input_audio_buffer.speech_stopped"});
     }
     if (this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
+    this.heldReading = null;
     this.pendingGreeting = null;
     this.pendingSpeechCaption = null;
     this.nativeAsideCandidates.clear();
@@ -926,8 +935,9 @@ export class SeeduplexRealtimeVoiceBridge {
     // replyOpen() has cleared: said into a reply still open, it cancels that reply.
     if (host) return;
     // (`hold`, trait scriptAsResult: a lesson's call stays open for the few seconds its script takes, and the script
-    // is its result, said by the model in its own turn.)
-    if (hold) { (this.heldTools ??= new Set()).add(callId); return; }
+    // is its result, said by the model in its own turn. Kept with how many replies the service had begun by then: a
+    // reply begun after this one is the one the service is on, see completeBackgroundTool.)
+    if (hold) { (this.heldTools ??= new Map()).set(callId, this.repliesBegun); return; }
     // `facts`: what happens to the task after the call (call-handoff.mjs), only for models with that trait.
     this.submitToolResult(callId, {accepted:true,status:"working",message:BACKGROUND_ACK,instruction:(facts?"用一两句简短的话自然回应，接下这件事，同时照 afterCall 告诉来电者要告诉的；":"只用一句极短的话自然回应（比如“好，我去看看”），")+"不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。",...(facts?{afterCall:facts}:{})}, {backgroundAck:true});
   }
@@ -949,14 +959,58 @@ export class SeeduplexRealtimeVoiceBridge {
     const question = this.backgroundTools.get(callId);
     if (question === undefined) return;
     this.backgroundTools.delete(callId);
-    if (this.heldTools?.delete(callId)) {
+    if (this.heldTools?.has(callId)) {
+      const begun = this.heldTools.get(callId);
+      this.heldTools.delete(callId);
       const script = options.script === true && typeof options.spokenText === 'string' && options.spokenText ? options.spokenText : null;
+      // The reply that made the call is no longer the one the service is on: another reply was begun while the script
+      // was written (the model answering V's own line heard back from a loud speaker, whose answer is dropped, or the
+      // caller's next words). The service reads a result only into the reply that asked for it: handed in now, it is
+      // kept unread until the caller speaks again or the line is reconnected (Candidate 12-10, SeedRealtime under -26 dB
+      // echo: the first lesson of 4 calls in 4 silent for 15–50 s, each with a reply begun between call and script).
+      // The script is said by the service instead, as for a model that does not read its scripts; the call is closed
+      // with what happened.
+      if (script && this.repliesBegun !== begun) {
+        this.submitToolResult(callId, {said: true, instruction: SAID_FOR_MODEL});
+        this.#diagnostic({stage: "held-result-replaced", replies: this.repliesBegun - begun});
+        this.#whenReplyFree(() => this.#sayForModel(question, result, options));
+        return;
+      }
       // (`sayAs`: how to say it when it is not a lesson read word for word, from the lite backend; `handoff`: the task it
       // offers to hand to the backend, for delegate_to_v if the caller agrees. lab/gpt-live-h5/lite-backend.mjs.)
       this.submitToolResult(callId, script ? {script, instruction: typeof options.sayAs === 'string' && options.sayAs ? options.sayAs : READ_SCRIPT, ...(options.handoff ? {handoff: options.handoff} : {})} : result?.cancelled ? {cancelled: true, instruction: '这件事不用讲了，不要提它。'} : result);
+      // Handed in while its reply was still the service's: the model reads it there, unless another reply is begun
+      // before any of it is heard, when the service says it (heldReading, response.created).
+      if (script) this.heldReading = {question, result, options, at: Date.now()};
       return;
     }
     if (result?.cancelled) return;
+    this.#sayForModel(question, result, options);
+  }
+
+  /**
+   * Runs `say` once the service holds no reply of V's open that is still to be heard: said into an open reply, the
+   * service's speech cuts it off. The model's answer to V's own line heard back (dropped, echo.answer) is not waited
+   * for; anything else at most HELD_SAY_WAIT_MS.
+   */
+  #whenReplyFree(say) {
+    if (this.waitingSay) { const earlier = this.waitingSay; this.waitingSay = null; clearTimeout(earlier.timer); earlier.say(); }
+    if (!this.upstreamReplyOpen || this.openReplyDropped) return void say();
+    const waiting = {say, timer: setTimeout(() => this.#sayWaiting(), HELD_SAY_WAIT_MS)};
+    waiting.timer.unref?.();
+    this.waitingSay = waiting;
+  }
+
+  #sayWaiting() {
+    const waiting = this.waitingSay;
+    if (!waiting) return;
+    this.waitingSay = null;
+    clearTimeout(waiting.timer);
+    if (!this.terminal) waiting.say();
+  }
+
+  /** What V's backend found or wrote, said in V's voice by the service, with the request and answer kept as history. */
+  #sayForModel(question, result, options = {}) {
     const text = spokenToolResult(result);
     if (!text) return;
     // Documented paired history, containing the actual delegated request and
@@ -1330,6 +1384,16 @@ export class SeeduplexRealtimeVoiceBridge {
     // Whether the service still holds a reply open, whoever's it is (before any reply is filtered out below).
     if (!replay && type === "response.created") {
       this.upstreamReplyOpen = true;
+      this.repliesBegun += 1;
+      this.openReplyDropped = false;
+      // A script handed to the model's reply, none of it heard yet, and a reply begun for a caller turn recognised since:
+      // that reply, not the script, is what the service makes now (completeBackgroundTool), so the service says it.
+      const held = this.heldReading;
+      if (held && this.turnRecognisedAt >= held.at) {
+        this.heldReading = null;
+        this.#diagnostic({stage: "held-result-replaced", afterResult: true});
+        this.#whenReplyFree(() => this.#sayForModel(held.question, held.result, held.options));
+      }
       // A reply begun in the first second of a caller turn was open as that turn began, all the same (15376af1).
       if (this.turnOpen && Date.now() - this.turnOpen.at < 1_000) this.turnOpen.overReply = true;
     }
@@ -1344,7 +1408,7 @@ export class SeeduplexRealtimeVoiceBridge {
     if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen || this.phonePlaying),
       nearV: Date.now() - Math.max(this.phoneQuietAt ?? 0, this.lastOutputAudioAt ?? 0) < (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS)};
     if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) { this.closedTurn = this.turnOpen; this.turnOpen = null; }
-    if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
+    if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); this.#sayWaiting(); }
     // The empty turn before a typed message (sendTypedSpeech): committed, then answered with nothing.
     if (this.typedFlush && !replay) {
       if (type === "input_audio_buffer.committed") this.typedFlush.committed = true;
@@ -1382,6 +1446,7 @@ export class SeeduplexRealtimeVoiceBridge {
         // An untagged model's audio carries no response id: without this its answer played on as the line before it
         // (SeedRealtime 12-09).
         if(this.echo.policy.untagged)this.nativeTtsResponseId=responseId;
+        this.openReplyDropped=true;this.#sayWaiting();
         this.request.onEvent?.({direction:'server',type:'native.playback-echo-reply',responseId});return;
       }
     }
@@ -1544,6 +1609,7 @@ export class SeeduplexRealtimeVoiceBridge {
       // reply goes on, and the model's answer to the echo is never played.
       // A turn that opened over V or just after it, for a model whose such turns may hold V's whole line (echo.lines;
       // ended by us or by itself): V's whole line heard again is echo too, after V has stopped.
+      if (spoken?.trim()) this.turnRecognisedAt = Date.now();
       const overV = Boolean(this.closedTurn?.overReply || this.closedTurn?.nearV);
       this.closedTurn = null;
       this.echoAnswers.forgetUntagged();
@@ -1690,7 +1756,7 @@ export class SeeduplexRealtimeVoiceBridge {
         // most recent TTS start, not a new answer's earlier text event.
         const deliveredId=responseId??(this.request.nativeDuplex?this.nativeTtsResponseId:this.audioResponseId);
         if(this.request.nativeDuplex&&(!deliveredId||this.retiredResponses.has(deliveredId)))return;
-        if(audio.length){this.deliveredAudioResponseId=deliveredId;this.producedAudio=true;}
+        if(audio.length){this.deliveredAudioResponseId=deliveredId;this.producedAudio=true;if(!this.injectedSpeech)this.heldReading=null;}
         if(audio.length&&this.script&&deliveredId===this.script.responseId){this.script.bytes+=audio.length;this.script.lastAudioAt=Date.now();}
         // Another answer heard before any of the speech was made: V has gone on, the speech is not resumed (haltedSpeech()).
         else if(audio.length&&this.script&&!this.script.bytes)this.script.overtaken=true;

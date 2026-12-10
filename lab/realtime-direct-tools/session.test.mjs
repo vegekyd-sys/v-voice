@@ -4289,6 +4289,76 @@ for(const [model,trials] of [['seedrealtime',[]],['seedrealtime',['seedrealtime-
   assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='script-read'));
  }
 });
+// A held lesson call whose reply the service has left by the time the script is written (another reply begun: the
+// model answering V's own "好，我讲讲" heard back from a loud speaker, or the caller's next words) is not read by the
+// model: the service keeps such a result unread until the caller speaks again (Candidate 12-10: 15–50 s of silence).
+// The service says the script, once no reply of V's to be heard is open; the call is answered with what happened.
+for(const model of ['seedrealtime','seeduplex'])test(`${model} with scriptAsResult: a script written after its reply was replaced is said by the service`,async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,prepare:async()=>{await written;return {say:'海豚用回声找鱼。声音碰到鱼会弹回来。'};}};
+ const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.created',response_id:'ack'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
+ // The caller's next words, and the model's reply to them, still open.
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'more',transcript:'要简单一点'});
+ f.event({type:'response.created',response_id:'other'});
+ release();
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text));
+ assert(await until(()=>results().length===1));
+ const given=JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text);
+ assert.equal(given.said,true);assert.equal(given.script,undefined,'the model is not handed the script to read');
+ await delay(30);
+ assert.equal(spoken().length,0,'not said into the reply still open');
+ f.event({type:'response.done',response_id:'other'});
+ assert(await until(()=>spoken().length===1),'said once that reply has closed');
+ assert(f.upstream.sent.some(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.role==='assistant'&&/海豚/u.test(item.content?.[0]?.text??''))),'kept as what V said');
+});
+for(const model of ['seedrealtime','seeduplex'])test(`${model} with scriptAsResult: a script handed to its reply and overtaken before any of it is heard is said by the service`,async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,prepare:async()=>{await written;return {say:'海豚用回声找鱼。声音碰到鱼会弹回来。'};}};
+ const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.created',response_id:'ack'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
+ release();
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text));
+ assert(await until(()=>results().length===1));
+ assert.equal(JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text).script,'海豚用回声找鱼。声音碰到鱼会弹回来。','handed to its reply to read');
+ // A reply the service begins for no caller words (its own continuation) is not taken for the script's being overtaken.
+ f.event({type:'response.created',response_id:'ack'});
+ await delay(30);
+ assert.equal(spoken().length,0);
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'more',transcript:'要简单一点'});
+ f.event({type:'response.created',response_id:'other'});
+ f.event({type:'response.done',response_id:'other'});
+ assert(await until(()=>spoken().length===1),'said by the service');
+});
+test('seedrealtime with scriptAsResult: a script the model has begun to read is not said again by the service',async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,prepare:async()=>{await written;return {say:'海豚用回声找鱼。声音碰到鱼会弹回来。'};}};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.created',response_id:'ack'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
+ release();
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'))));
+ f.event({type:'response.output_audio.started',response_id:'ack'});
+ f.event({type:'response.output_audio.delta',response_id:'ack',delta:Buffer.alloc(9600).toString('base64')});
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'more',transcript:'嗯嗯'});
+ f.event({type:'response.created',response_id:'other'});
+ f.event({type:'response.done',response_id:'other'});
+ await delay(50);
+ assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text)));
+});
 // Without scriptAsResult a lesson's script reaches a model as it did before: Gemini 4 Live announces it as a notice,
 // not as a script to read word for word (that is scriptAsResult's, and not A/B'd for Gemini's lessons).
 test('Gemini 4 Live: a lesson script is announced as before scriptAsResult',async t=>{
