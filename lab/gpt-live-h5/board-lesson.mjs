@@ -172,7 +172,16 @@ const MAX_SENTENCES = 12;
 const latin = text => { const letters = text.replace(/[^\p{L}]/gu, ''); return letters.length > 0 && letters.replace(/[^A-Za-z]/gu, '').length / letters.length > .6; };
 // A sentence is cut at 60 characters, or 200 where it is written in Latin letters.
 // (What is said aloud carries no highlighter marks: V's backend once wrote **几分钱** into the script.)
-const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, MAX_SENTENCES).map(line => Array.from(line).slice(0, latin(line) ? 200 : 60).join(''));
+// A sentence longer than a line may be is cut where a clause ends, not inside a word. (Asked for 36 characters a
+// sentence, a discussion's writer wrote 61, and a cut at 60 left V saying 「不确定性不」.)
+const clipLine = (line, max) => {
+  const chars = Array.from(line);
+  if (chars.length <= max) return line;
+  const head = chars.slice(0, max);
+  const at = Math.max(...['。', '！', '？', '；', '，', '、', '：', '!', '?', ';', ',', ':'].map(mark => head.lastIndexOf(mark)));
+  return (at >= max / 2 ? head.slice(0, at + 1) : head).join('');
+};
+const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, MAX_SENTENCES).map(line => clipLine(line, latin(line) ? 200 : 120));
 /** The script as V is given it: sentences in Latin letters need a space between them. */
 export const spokenScript = lines => lines.reduce((all, line) => all + (all && /[A-Za-z0-9.,!?'")]$/u.test(all) && /^[A-Za-z0-9"'(]/u.test(line) ? ' ' : '') + line, '');
 const asks = line => /[？?]\s*$/u.test(line);
