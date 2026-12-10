@@ -1368,13 +1368,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
               // as the call began; then one strong writer, who decides what kind of answer this is.
               const turn=s.latestUserTurn??s,found=await s.liteLookups.gather(s.id,{topic:call.args.topic,ask:s.latestUserTurn?.text});
               const shown=s.frameUse?frames.latest(s.id):null;if(shown)audit({type:'call.live-frame',voiceSessionId:s.id,use:'lesson',ageMs:shown.ageMs,still:shown.still,sharp:shown.sharp,bytes:shown.bytes.length});
-              let opened=null,script=null;
+              let opened=null,script=null,restSlot=null;
               // A held call (the result is what the model says) takes the opening as soon as it is written; the model then asks
               // for the rest with the same tool while it is said. A model told by message gets the whole answer at once.
               const onPart=held&&Number(lesson.think.opening)>0?part=>{
                 if(opened||!current(s)||s.epoch!==epoch||controller.signal.aborted)return;
                 let resolve;const ready=new Promise(done=>{resolve=done;});
-                opened=part;s.thinkRest={turn,callId:call.callId,kind:part.kind,ready,resolve,at:Date.now()};
+                // (From here the model is saying the answer, so it is no longer a lesson pending: the guard against the model
+                // answering at length by itself while one is written would cut the opening as it is said.)
+                opened=part;restSlot=s.thinkRest={turn,callId:call.callId,kind:part.kind,ready,resolve,at:Date.now()};
+                if(s.lessonPending===call.callId)s.lessonPending=null;
                 audit({type:'lesson.opening',voiceSessionId:s.id,callId:call.callId,kind:part.kind,chars:Array.from(part.say).length});
                 ownerBridge.completeBackgroundTool(call.callId,{result:part.say},{spokenText:part.say,displayedFullResult:true,script:true,sayAs:sayAs(part.kind,{more:true})});
               }:null;
@@ -1388,9 +1391,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
               if(opened){
                 // Kept for the model's next call; an answer that failed after its opening simply has no more.
                 const rest=script?(script.rest||null):null;
-                if(s.thinkRest?.callId===call.callId)Object.assign(s.thinkRest,{kind:script?.kind??opened.kind,handoff});
-                (s.thinkRest?.callId===call.callId?s.thinkRest.resolve:()=>{})(rest);
-                if(!rest&&s.thinkRest?.callId===call.callId&&!script)s.thinkRest=null;
+                // (The model may already have asked for the rest, which took the slot off the session: it waits on `ready`.)
+                Object.assign(restSlot,{kind:script?.kind??opened.kind,handoff});
+                restSlot.resolve(rest);
+                if(!rest&&s.thinkRest===restSlot)s.thinkRest=null;
               }
               else if(current(s)&&s.epoch===epoch){
                 if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say,...(handoff?{handoff}:{})},{spokenText:script.say,displayedFullResult:true,...(held||script.kind==='lesson'?{script:true}:{}),sayAs:sayAs(script.kind),...(handoff?{handoff}:{})});

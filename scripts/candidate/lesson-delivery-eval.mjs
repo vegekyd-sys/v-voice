@@ -7,7 +7,7 @@
 //
 //   VOICE_TEST_ALLOW_PAID=1 VOICE_TEST_ENTRY_FILE=<entry-link.private> VOICE_TEST_COOKIE_FILE=<cookie.private>
 //   VOICE_TEST_AUDIO_DIR=<dir with the step files, 24 kHz PCM16> VOICE_TEST_OUT=<result.json> [VOICE_TEST_BASE=http://127.0.0.1:<port>]
-//   [VOICE_TEST_ECHO_GAIN=0..0.5] [VOICE_TEST_BOARD=0] node lesson-delivery-eval.mjs <model> [kbps=96]
+//   [VOICE_TEST_ECHO_GAIN=0..0.5] [VOICE_TEST_BOARD=0] [VOICE_TEST_STEPS=a,b,…] node lesson-delivery-eval.mjs <model> [kbps=96]
 //
 // The App's page asks for the board's pictures itself (board-client.mjs over /api/board, as the native bridge does
 // with `collect`) from the rows it shows; this does the same unless VOICE_TEST_BOARD=0, so a call whose V explains in
@@ -28,7 +28,10 @@ const [model = 'seedrealtime', kbpsText = '96'] = process.argv.slice(2);
 const kbps = Number(kbpsText);
 const echoGain = Number(process.env.VOICE_TEST_ECHO_GAIN ?? 0);
 if (!(echoGain >= 0 && echoGain <= 0.5)) throw Error('Echo gain is 0–0.5');
-const audio = Object.fromEntries(await Promise.all(['l1', 'last', 'l2', 'hm', 'l3', 'mid'].map(async name => [name, await readFile(`${dir}/${name}.pcm`)])));
+// VOICE_TEST_STEPS=a,b,c: instead of the fixed run, ask the steps in this order, each once V has finished answering
+// the one before (a question set, e.g. what V knows about the caller's people and projects).
+const steps = process.env.VOICE_TEST_STEPS ? process.env.VOICE_TEST_STEPS.split(',').map(step => step.trim()).filter(Boolean) : null;
+const audio = Object.fromEntries(await Promise.all((steps ?? ['l1', 'last', 'l2', 'hm', 'l3', 'mid']).map(async name => [name, await readFile(`${dir}/${name}.pcm`)])));
 
 const link = new URL((await readFile(entryFile, 'utf8')).trim());
 const host = link.host, origin = link.origin, base = process.env.VOICE_TEST_BASE ?? link.origin;
@@ -158,6 +161,8 @@ const playedFor = async (after, ms) => {
 await until(() => ready || log.some(e => e.type === 'dial.error' || e.type === 'error'), 20000);
 if (ready) {
   await until(() => play.lastAudioAt > 0, 10000); await until(() => play.until < now() - 800, 30000);
+  if (steps) for (const step of steps) { const at = await say(step); await answered(at, 6000, 90000); }
+  else {
   // 1. A lesson, then what V last asked.
   let at = await say('l1'); await answered(at);
   at = await say('last'); await answered(at, 4000, 40000);
@@ -165,6 +170,7 @@ if (ready) {
   at = await say('l2'); await playedFor(at, 12000); await say('hm'); await answered(at);
   // 3. A lesson with a question over it.
   at = await say('l3'); await playedFor(at, 12000); const asked = await say('mid'); await answered(asked, 9000);
+  }
 }
 clearInterval(ticker); clearInterval(marks); clearInterval(heartbeat); board?.dispose();
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);

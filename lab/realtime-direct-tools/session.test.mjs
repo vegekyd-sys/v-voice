@@ -4385,3 +4385,29 @@ test('recommend_places: Grok, the one model not kept up to date, sends its provi
  assert.match(routerNotes({places:true}),/recommend_places/u);
  assert(!routerNotes({}).includes('recommend_places'));
 });
+// The lite backend (lite-backend.mjs, VOICE_LESSON_THINK): a held model gets the answer's opening as soon as it is
+// written, and asks for the rest with the same tool; the rest reaches it even when it asks before the rest is written.
+test('lite backend: the opening answers the held call, and the rest answers the next call of the same turn',async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,think:{opening:2},prepare:async({onPart})=>{
+  onPart({kind:'discuss',say:'我建议先修稳定性。上周掉线最多。',sentences:['我建议先修稳定性。','上周掉线最多。']});
+  await written;
+  return {say:'我建议先修稳定性。上周掉线最多。新功能可以等。你觉得呢？',kind:'discuss',handoff:null,opened:2,rest:'新功能可以等。你觉得呢？'};}};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'下一步做什么好'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'下一步做什么'})}]});
+ const result=id=>{const e=f.upstream.sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id===id));return e&&JSON.parse(e.items.find(item=>item.call_id===id).content[0].text);};
+ assert(await until(()=>result('think-1')));
+ assert.equal(result('think-1').script,'我建议先修稳定性。上周掉线最多。');
+ assert.match(result('think-1').instruction,/再调用一次 explain_on_board/u);
+ // The model asks for the rest before it is written: the call waits for it.
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-2',name:'explain_on_board',arguments:JSON.stringify({topic:'接着说'})}]});
+ await delay(40);
+ assert.equal(result('think-2'),undefined);
+ release();
+ assert(await until(()=>result('think-2')));
+ assert.equal(result('think-2').script,'新功能可以等。你觉得呢？');
+ assert.doesNotMatch(result('think-2').instruction,/再调用一次/u);
+ assert(f.audit.some(e=>e.type==='lesson.continued'&&e.from==='think-1'&&e.chars>0));
+});
