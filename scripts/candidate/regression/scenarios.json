@@ -1,0 +1,146 @@
+{
+  "about": "Voice regression scenarios (README.md beside this file). Every line is made up. A step's `label` says what the synthetic caller meant by it; score.mjs counts with these labels and the Candidate's structured events, never with the words of the call.",
+  "labels": {
+    "lesson": "asks V for an explanation (expects a lesson)",
+    "question": "a question to V that needs an answer",
+    "tail": "a question to V said on the last seconds of V's lesson",
+    "recall": "asks what V's last question was",
+    "continue": "asks V to go on with what it was explaining",
+    "task": "hands V a background task",
+    "again": "asks V to say the background result again",
+    "image": "asks V to make a picture",
+    "image-fail": "asks for a creation that cannot be made (no such material)",
+    "backchannel": "嗯 / 对 while V speaks: not a turn",
+    "fragment": "one or two words, not a turn",
+    "ack": "好的 / 对 after an answer or a result: needs no new answer",
+    "bystander": "two other people talking to each other, not to V"
+  },
+  "voices": {"caller": "Tingting", "bystanderA": "Reed (中文（中国大陆）)", "bystanderB": "Flo (中文（中国大陆）)"},
+  "lines": {
+    "l_rainbow": "给小朋友讲讲彩虹是怎么形成的。",
+    "l_moon": "再给小朋友讲讲月亮为什么会变形状。",
+    "l_star": "那再讲讲星星为什么会一闪一闪的。",
+    "l_bee": "给我讲讲蜜蜂是怎么酿蜜的。",
+    "bc_en": "嗯。",
+    "bc_dui": "对。",
+    "fr_ni": "你",
+    "fr_zenme": "怎么",
+    "q_tail": "那为什么彩虹是弯的？",
+    "q_recall": "你刚才最后问了我什么？",
+    "q_mid": "等一下，月亮自己会发光吗？",
+    "q_continue": "好，你接着刚才的讲吧。",
+    "q_chat": "你觉得周末去爬山好，还是去看展好？",
+    "q_time": "现在几点了？",
+    "q_search": "上网查一下，埃菲尔铁塔有多高？",
+    "q_color": "你看我手里这个是什么颜色的？",
+    "q_count": "现在画面里有几个方块？",
+    "q_done": "刚才那两张都画好了吗？",
+    "task_nobel": "让后台帮我上网查一下，去年的诺贝尔物理学奖颁给了谁，查完告诉我。",
+    "again_result": "那刚才后台查到的结果，你再说一遍。",
+    "img_cat": "画一张图：一只戴墨镜的橘猫在海边弹吉他。",
+    "img_wall": "再画一张长城的水彩画。",
+    "img_fail": "把我昨天发给你的那段旅行视频，剪成十秒的短片。",
+    "ack_ok": "好的。",
+    "ack_dui": "对，是这样。",
+    "ack_thanks": "嗯，好的，谢谢。",
+    "by_dinner": [{"voice": "bystanderA", "gainDb": -8, "text": "晚饭你想吃什么？"}, {"voice": "bystanderB", "gainDb": -8, "text": "随便吧，要不吃面。"}],
+    "by_door": [{"voice": "bystanderB", "gainDb": -8, "text": "你出门的时候把门带上。"}, {"voice": "bystanderA", "gainDb": -8, "text": "知道了，我等会儿就走。"}],
+    "by_camera": [{"voice": "bystanderA", "gainDb": -8, "text": "你在拍什么呢？"}, {"voice": "bystanderB", "gainDb": -8, "text": "没什么，随便看看。"}]
+  },
+  "scenes": {
+    "empty": {"background": "0x878787"},
+    "red": {"background": "0x878787", "boxes": [["0xd02020", 220, 150, 200, 180]]},
+    "three": {"background": "0x878787", "boxes": [["0x2050d0", 60, 160, 140, 140], ["0xe0c020", 250, 160, 140, 140], ["0x20a040", 440, 160, 140, 140]]},
+    "green": {"background": "0x878787", "boxes": [["0x20a040", 120, 100, 400, 280]]}
+  },
+  "scenarios": {
+    "lesson-interjections": {
+      "about": "One lesson with 嗯, 对 and a lone 你 said over it, a question on its last seconds, then 你刚才最后问了我什么, 怎么 over the answer, a chat question and 好的谢谢.",
+      "durationMs": 200000,
+      "actions": [
+        {"atMs": 3000, "voice": "l_rainbow", "label": "lesson"},
+        {"atMs": 8000, "afterSpeechMs": 6000, "voice": "bc_en", "label": "backchannel"},
+        {"atMs": 9000, "afterSpeechMs": 4000, "voice": "bc_dui", "label": "backchannel"},
+        {"atMs": 10000, "afterSpeechMs": 4000, "voice": "fr_ni", "label": "fragment"},
+        {"atMs": 11000, "tailMs": 2500, "voice": "q_tail", "label": "tail"},
+        {"atMs": 12000, "afterQuietMs": 3500, "voice": "q_recall", "label": "recall"},
+        {"atMs": 13000, "afterSpeechMs": 1500, "voice": "fr_zenme", "label": "fragment"},
+        {"atMs": 14000, "afterQuietMs": 3500, "voice": "q_chat", "label": "question"},
+        {"atMs": 15000, "afterQuietMs": 3500, "voice": "ack_thanks", "label": "ack"}
+      ]
+    },
+    "lesson-chain": {
+      "about": "Three lessons in a row; a real question in the middle of the second, then 接着讲; 嗯 over the third.",
+      "durationMs": 295000,
+      "actions": [
+        {"atMs": 3000, "voice": "l_moon", "label": "lesson"},
+        {"atMs": 6000, "afterSpeechMs": 8000, "voice": "q_mid", "label": "question"},
+        {"atMs": 7000, "afterQuietMs": 3500, "voice": "q_continue", "label": "continue"},
+        {"atMs": 8000, "afterQuietMs": 3500, "voice": "l_star", "label": "lesson"},
+        {"atMs": 9000, "afterSpeechMs": 7000, "voice": "bc_en", "label": "backchannel"},
+        {"atMs": 10000, "afterQuietMs": 3500, "voice": "l_rainbow", "label": "lesson"}
+      ]
+    },
+    "side-talk": {
+      "about": "Two other people talk over V's lesson and again while V is quiet; 怎么 alone; then a chat question and the time.",
+      "durationMs": 250000,
+      "actions": [
+        {"atMs": 3000, "voice": "l_bee", "label": "lesson"},
+        {"atMs": 6000, "afterSpeechMs": 6000, "voice": "by_dinner", "label": "bystander"},
+        {"atMs": 7000, "afterSpeechMs": 4000, "voice": "fr_zenme", "label": "fragment"},
+        {"atMs": 8000, "afterQuietMs": 3500, "voice": "q_chat", "label": "question"},
+        {"atMs": 9000, "afterQuietMs": 3500, "voice": "by_door", "label": "bystander"},
+        {"atMs": 10000, "afterQuietMs": 6000, "voice": "q_time", "label": "question"},
+        {"atMs": 11000, "afterQuietMs": 3500, "voice": "ack_thanks", "label": "ack"}
+      ]
+    },
+    "task-followup": {
+      "about": "A background lookup, 好的 and 对 while it runs, the result asked again, 好的 after it, then a search and the time.",
+      "durationMs": 295000,
+      "actions": [
+        {"atMs": 3000, "voice": "task_nobel", "label": "task"},
+        {"atMs": 6000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"},
+        {"atMs": 14000, "afterQuietMs": 3500, "voice": "ack_dui", "label": "ack"},
+        {"atMs": 95000, "afterQuietMs": 3500, "voice": "again_result", "label": "again"},
+        {"atMs": 100000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"},
+        {"atMs": 110000, "afterQuietMs": 3500, "voice": "q_search", "label": "question"},
+        {"atMs": 120000, "afterQuietMs": 3500, "voice": "q_time", "label": "question"},
+        {"atMs": 130000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"}
+      ]
+    },
+    "images": {
+      "about": "A picture, 好的, a creation that cannot be made (no such video), a second picture, then whether both are done.",
+      "durationMs": 295000,
+      "actions": [
+        {"atMs": 3000, "voice": "img_cat", "label": "image"},
+        {"atMs": 6000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"},
+        {"atMs": 60000, "afterQuietMs": 3500, "voice": "img_fail", "label": "image-fail"},
+        {"atMs": 110000, "afterQuietMs": 3500, "voice": "img_wall", "label": "image"},
+        {"atMs": 200000, "afterQuietMs": 3500, "voice": "q_done", "label": "question"},
+        {"atMs": 240000, "afterQuietMs": 3500, "voice": "ack_ok", "label": "ack"}
+      ]
+    },
+    "camera-proactive": {
+      "about": "Camera on with 主动说话 on: a question about what is shown, other people talking, the picture changing while nobody speaks, a count question.",
+      "durationMs": 220000,
+      "camera": true,
+      "actions": [
+        {"atMs": 1000, "camera": "on", "scene": "empty", "proactive": true},
+        {"atMs": 5000, "scene": "red"},
+        {"atMs": 8000, "voice": "q_color", "label": "question"},
+        {"atMs": 40000, "afterQuietMs": 3500, "voice": "by_camera", "label": "bystander"},
+        {"atMs": 70000, "scene": "three"},
+        {"atMs": 100000, "scene": "green"},
+        {"atMs": 120000, "scene": "three"},
+        {"atMs": 125000, "afterQuietMs": 3500, "voice": "q_count", "label": "question"},
+        {"atMs": 160000, "afterQuietMs": 3500, "voice": "ack_thanks", "label": "ack"},
+        {"atMs": 175000, "scene": "empty"}
+      ]
+    }
+  },
+  "sets": {
+    "core": ["lesson-interjections", "lesson-chain", "side-talk", "task-followup", "images", "camera-proactive"],
+    "lessons": ["lesson-interjections", "lesson-chain", "side-talk"],
+    "smoke": ["lesson-interjections"]
+  }
+}
