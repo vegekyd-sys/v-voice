@@ -2,7 +2,7 @@
 // it on the caller's screen. It runs beside the voice model, never in its
 // audio path, and has no tools, permissions or say in what V does. Its output
 // is validated line by line (board-scene.mjs) before anything reaches a page.
-import {BOARD_LIMITS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
+import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -60,7 +60,7 @@ photo 是整张画面的主图：话题就是某一个看得见的东西（一�
 人名、店名、作品名这类专有名词照 V 说的写，不翻译。照片的搜索词（img、query）不受这一条限制，写最容易搜到图的说法。下面的字数限制是对中文说的，别的语言按差不多的长短来。
 
 # 怎么画
-1. 画面是给眼睛的，要像 V 随手记在本子上的：有重点，有一点俏皮，不是汇报材料。用词和短语，不抄 V 说的话。h 不超过 12 个字，d 不超过 30 个字。一张画面 1 到 3 个区块，条目加起来不超过 12 条；追问展开时超出了，就 del 掉已经讲完、不再需要的区块。
+1. 画面是给眼睛的，要像 V 随手记在本子上的：有重点，有一点俏皮，不是汇报材料。用词和短语，不抄 V 说的话。h 不超过 12 个字，d 不超过 30 个字。一张画面 1 到 6 个区块，条目加起来不超过 24 条；追问展开时超出了，就 del 掉已经讲完、不再需要的区块。
 2. 选最贴合内容形状的区块：有先后的过程用 steps，取舍用 compare，数字用 stats 或 bars；flow 只用于有分叉、汇合或回路的关系，一条直线的顺序用 steps。不要什么都用 list。主区块之外，常常值得再贴一张 sticky 写结论。用户问「哪个更好」「选哪个」「A 还是 B」，而 V 讲了两边各自的理由时，新开一张 compare，V 倾向的一边加 tag。
 3. 具体事实（日程、数字、人名、状态、搜索到的信息）只能来自对话、evidence 和 V 说出的话，没有依据就不画，绝不编造。事实还没到就输出 none，不要画「查询中」「稍等」这类占位。讲通用知识（原理、概念）时，可以用你自己的知识搭结构。V 的看法、建议和取舍理由以 V 说的为准，不要替 V 补它没说过的理由。
 4. 同一话题里优先小改：用 put 同一个 id 改写区块，用 focus 跟着 V 讲到的位置走，不要每次重画。用户说「第二步」「左边那个」「这个」时，对应到画面上已有的 id。
@@ -100,7 +100,7 @@ const photosInNotes = notes => (notes?.lines ?? []).some(line => /^\s*(?:photo|�
  */
 const lessonPhotos = row => [...scenePictures(row.scene)].filter(query => !row.opening?.has(query)).length;
 const mayDraw = (row, scripted, shelf, id) => scripted && drawsInNotes(row.notes) && !photosInNotes(row.notes) && lessonPhotos(row) === 0
-  && row.scene.blocks.length < 4 && Boolean(shelf?.canMake?.(id)) && row.madeFor !== (row.turnNo ?? 0);
+  && row.scene.blocks.length < PAGE_BLOCKS && Boolean(shelf?.canMake?.(id)) && row.madeFor !== (row.turnNo ?? 0);
 /** A lesson's script that asks for a page of pictures (a line's hint reads「图集：…」). */
 const galleryInNotes = notes => (notes?.lines ?? []).some(line => /图集|gallery/iu.test(String(line?.show ?? '')));
 
@@ -845,14 +845,17 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               // the illustrator's own judgement of what an answer is about is for V's own words.
               if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
             }
-            // One screen: a page holds four blocks. More would only shrink it or make it scroll.
-            // A script's lines are not lost for want of room: they go on on a page beside it.
-            if (op.op === 'put' && row.scene.blocks.length >= 4 && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted) { crowded++; return; } spill(true); }
+            // One screen: a page holds PAGE_BLOCKS blocks. More would only shrink it further or make it scroll.
+            // A finished task's result is not cut short for want of room: it goes on on a page beside it
+            // (call 22fea285). A lesson is one page, as its author is asked to write it: a block past the
+            // last is left off, and V still says its line (12-10: a lesson of five blocks, after a guessed
+            // photograph, had its last two notes put on a second page of the same title).
+            if (op.op === 'put' && row.scene.blocks.length >= PAGE_BLOCKS && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted || !row.notes?.result) { crowded++; return; } spill(true); }
             // A page that was never opened by name (the first thing drawn in a call) is opened by its first block.
             if (op.op === 'put' && row.scene.serial === 0) { row.pages = (row.pages ?? 0) + 1; row.scene = {...row.scene, serial: row.pages}; row.openedAt = now(); }
             let next = applyOp({...row.scene, pending: null}, op);
             if (next === row.scene) return;
-            if (rest && (next.blocks.length < 4 || next.blocks.some(block => block.id === rest.block.id))) next = applyOp(next, rest);
+            if (rest && (next.blocks.length < PAGE_BLOCKS || next.blocks.some(block => block.id === rest.block.id))) next = applyOp(next, rest);
             // The page is a lesson's page whoever opened it: pieces wait for the voice.
             row.scene = {...next, lesson: true, late: true, ...flags};
             if (op.op === 'put') { if (row.drawn?.no !== (row.turnNo ?? 0)) row.drawn = {no: row.turnNo ?? 0, keys: new Set()}; for (const put of [op, ...(rest ? [rest] : [])]) row.drawn.keys.add(`${row.scene.serial}:${put.block.id}`); }
@@ -885,7 +888,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(scripted ? {notes: {title: row.notes.title, lines: row.notes.lines}} : {}),
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
-            ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, 4 - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
+            ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
         for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
