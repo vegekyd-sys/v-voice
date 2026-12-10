@@ -94,7 +94,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','held-result-replaced','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -162,7 +162,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof item?.name==='string'&&/^[a-z_]{1,40}$/u.test(item.name)?{name:item.name}:{}),...(ms(item?.ms)!==undefined?{ms:ms(item.ms)}:{}),
         ...(ms(item?.chars)!==undefined?{chars:ms(item.chars)}:{}),...(item?.late===true?{late:true}:{}),...(item?.failed?{failed:true}:{})}))});
     }
-    if(['lesson.opening','lesson.continued','speech.lesson-preempt-cut'].includes(event.type)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,80),
+    if(['lesson.opening','lesson.continued','lesson.rest-spoken','lesson.rest-dropped','speech.lesson-preempt-cut'].includes(event.type)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,80),
       ...(typeof event.from==='string'?{from:event.from.slice(0,80)}:{}),...(['lesson','discuss','answer','handoff'].includes(event.kind)?{kind:event.kind}:{}),
       ...(Number.isFinite(event.chars)?{chars:Math.max(0,Math.round(event.chars))}:{}),...(Number.isFinite(event.waitMs)?{waitMs:Math.max(0,Math.round(event.waitMs))}:{})});
     // The caller's 主动说话 switch (on the camera): what the call now has.

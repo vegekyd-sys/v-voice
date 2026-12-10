@@ -1380,8 +1380,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 opened=part;restSlot=s.thinkRest={turn,callId:call.callId,kind:part.kind,ready,resolve,at:Date.now()};
                 if(s.lessonPending===call.callId)s.lessonPending=null;
                 audit({type:'lesson.opening',voiceSessionId:s.id,callId:call.callId,kind:part.kind,chars:Array.from(part.say).length});
-                ownerBridge.completeBackgroundTool(call.callId,{result:part.say},{spokenText:part.say,displayedFullResult:true,script:true,sayAs:sayAs(part.kind,{more:true})});
+                // (The voice service may say the opening in the model's place, its reply having been replaced while the opening was
+                // written, seeduplex-realtime-provider.mjs: the model then never asks for the rest, and the service says it too.)
+                ownerBridge.completeBackgroundTool(call.callId,{result:part.say},{spokenText:part.say,displayedFullResult:true,script:true,sayAs:sayAs(part.kind,{more:true}),onServiceSays:()=>{restSlot.byService=true;serviceRest();}});
               }:null;
+              // The rest, once written, after the opening has been played, if nobody has spoken since and the model has not
+              // asked for it itself.
+              const serviceRest=()=>{
+                if(!restSlot?.byService||restSlot.said||!('rest' in restSlot)||s.thinkRest!==restSlot)return;
+                restSlot.said=true;s.thinkRest=null;const rest=restSlot.rest;if(!rest)return;
+                void (async()=>{await quiet(s,20000);
+                  if(!current(s)||s.epoch!==epoch||(s.latestUserTurn??s)!==turn){audit({type:'lesson.rest-dropped',voiceSessionId:s.id,callId:call.callId});return;}
+                  audit({type:'lesson.rest-spoken',voiceSessionId:s.id,callId:call.callId,chars:Array.from(rest).length});
+                  ownerBridge.sayResult?.(call.args.topic,{result:rest},{spokenText:rest,displayedFullResult:true});})();
+              };
               try{script=await lesson.prepare({quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,signal:controller.signal,
                 conversation:s.dialogue?.recent({turns:12,chars:2400})??'',background:found.background,memory:found.memory,web:found.web,onPart,
                 ...(shown?{picture:{bytes:shown.bytes,type:shown.type}}:{}),...(shelfFor(s)?{assets:assets.digest(s.id),make:assets.canMake(s.id)&&!asksOnlyToFind(s.latestUserTurn?.text)}:{})});
@@ -1393,8 +1405,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 // Kept for the model's next call; an answer that failed after its opening simply has no more.
                 const rest=script?(script.rest||null):null;
                 // (The model may already have asked for the rest, which took the slot off the session: it waits on `ready`.)
-                Object.assign(restSlot,{kind:script?.kind??opened.kind,handoff});
+                Object.assign(restSlot,{kind:script?.kind??opened.kind,handoff,rest});
                 restSlot.resolve(rest);
+                serviceRest();
                 if(!rest&&s.thinkRest===restSlot)s.thinkRest=null;
               }
               else if(current(s)&&s.epoch===epoch){
