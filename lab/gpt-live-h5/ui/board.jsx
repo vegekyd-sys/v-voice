@@ -4,7 +4,7 @@
 // stay in pencil. Renders a scene from board-scene.mjs. Every string is plain
 // text; nothing written by the director model is interpreted as markup.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {placeCards, scenePictures, edgeId, flowLayout, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
+import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
 import {Work} from './board-work.jsx';
@@ -13,7 +13,8 @@ import {callLink, distanceLabel, routeLink, sketchMap} from '../place-links.mjs'
 
 // One pen stroke over its target. CSS sizes the box; the path is fitted to the
 // box's real size once it is known, and `pathLength` lets CSS draw it on.
-function Stroke({d, className, ...rest}) {
+// (`box`: the element's size is known, {width, height}, and `d` is already in its pixels, not the 100 x 100 box.)
+function Stroke({d, className, box = null, ...rest}) {
   const ref = useRef(null);
   const [size, setSize] = useState(null);
   useLayoutEffect(() => {
@@ -29,8 +30,8 @@ function Stroke({d, className, ...rest}) {
     return () => observer.disconnect();
   }, []);
   return (
-    <svg ref={ref} className={className} {...rest} viewBox={size ? `0 0 ${size.width} ${size.height}` : '0 0 100 100'} aria-hidden="true">
-      {size && <path d={fitPath(d, size.width, size.height)} pathLength="1" />}
+    <svg ref={ref} className={className} {...rest} viewBox={box ? `0 0 ${box.width} ${box.height}` : size ? `0 0 ${size.width} ${size.height}` : '0 0 100 100'} aria-hidden="true">
+      {box ? <path d={d} pathLength="1" /> : size && <path d={fitPath(d, size.width, size.height)} pathLength="1" />}
     </svg>
   );
 }
@@ -440,44 +441,51 @@ function useWidth() {
   }, []);
   return [ref, width];
 }
+// Each node's box as laid out (before its tilt), so the arrows can end outside it.
+function useNodeSizes(ref, key) {
+  const [sizes, setSizes] = useState({});
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const read = () => {
+      const next = {};
+      for (const node of box.querySelectorAll(':scope > .board-node')) if (node.offsetWidth) next[node.dataset.node] = {w: node.offsetWidth, h: node.offsetHeight};
+      setSizes(old => Object.keys(next).length === Object.keys(old).length && Object.entries(next).every(([id, {w, h}]) => old[id]?.w === w && old[id]?.h === h) ? old : next);
+    };
+    read();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(read);
+    for (const node of box.querySelectorAll(':scope > .board-node')) observer.observe(node);
+    return () => observer.disconnect();
+  }, [key]);
+  return sizes;
+}
 function Flow({block, view}) {
   const [ref, width] = useWidth();
-  const pictured = block.nodes.some(node => node.img), narrow = width > 0 && width < 430;
-  let {shape, layers, position} = flowLayout(block.nodes, block.edges, {narrow});
-  // In a very narrow column a row of nodes would sit on top of one another: they stand in a column instead.
-  if (shape === 'row' && width > 0 && width / layers.length < 120) {
-    layers = layers.map(layer => [layer[0]]); shape = 'layers';
-    position = Object.fromEntries(layers.map(([id], index) => [id, {x: 50, y: layers.length === 1 ? 50 : index / (layers.length - 1) * 100, layer: index}]));
-  }
-  // The whole diagram fits one screen: a ring is as tall as it is wide (within
-  // reason), a chain is one row, and layers share a fixed height.
-  const row = pictured ? 150 : 96;
-  const height = shape === 'ring' ? (pictured ? 300 + block.nodes.length * 60 : 220 + block.nodes.length * 40)
-    : shape === 'row' ? row + 20 : layers.length * row;
-  const pad = {x: shape === 'row' ? 0 : pictured ? 62 : 56, y: pictured ? 76 : 34};
-  const at = id => ({x: shape === 'row' ? position[id].x / 100 * width : pad.x + (width - pad.x * 2) * position[id].x / 100,
-    y: pad.y + (height - pad.y * 2) * position[id].y / 100});
-  // An arrow stops short of the node at each end, by about the node's size.
-  const reach = pictured ? 62 : 30;
-  const short = (from, to) => { const dx = to.x - from.x, dy = to.y - from.y, length = Math.hypot(dx, dy) || 1, by = Math.min(reach, length * .3); return [(to.x - dx / length * by) / (width || 1) * 100, (to.y - dy / length * by) / height * 100]; };
+  const pictured = block.nodes.some(node => node.img);
+  const {shape, layers, position} = flowArrangement(block.nodes, block.edges, width);
+  // The nodes are measured once drawn; the arrows run between their edges, and the block is
+  // tall enough to leave every arrow a length one can see (flowGeometry).
+  const sizes = useNodeSizes(ref, `${width}:${shape}:${block.nodes.map(node => node.id).join()}`);
+  const {height, at, arrows} = flowGeometry({shape, layers, position, edges: block.edges, width, sizes, pictured});
   return (
     <>
       <Heading block={block} />
       <div className="board-flow" data-shape={shape} data-pictured={pictured || undefined} ref={ref} style={{height}}>
-        {width > 0 && block.edges.map(([from, to, label], index) => {
-          const a = at(from), b = at(to), ink = !view.ahead.has(edgeId(block, from, to));
+        {width > 0 && arrows.map(({from, to, label, start, end, mid}, index) => {
+          const ink = !view.ahead.has(edgeId(block, from, to));
           // Keyed on its state, so the arrow is drawn afresh when V gets to it.
           return (
             <React.Fragment key={`${index}:${ink}`}>
-              <Stroke className="board-arrow" data-ink={String(ink)} d={arrow(`${block.id}:${from}:${to}`, short(b, a), short(a, b))} />
-              {label && <span className="board-flow-label" data-ink={String(ink)} style={{left: a.x + (b.x - a.x) * (shape === 'ring' ? .5 : .42), top: a.y + (b.y - a.y) * (shape === 'ring' ? .5 : .42)}}>{label}</span>}
+              <Stroke className="board-arrow" box={{width, height}} data-ink={String(ink)} d={arrow(`${block.id}:${from}:${to}`, [start.x, start.y], [end.x, end.y], 12)} />
+              {label && <span className="board-flow-label" data-ink={String(ink)} style={{left: mid.x, top: mid.y}}>{label}</span>}
             </React.Fragment>
           );
         })}
         {width > 0 && block.nodes.map(node => {
           const state = itemState(view, block, node), point = at(node.id);
           return (
-            <div key={node.id} className="board-node" {...state.props}
+            <div key={node.id} className="board-node" data-node={node.id} {...state.props}
               style={{left: point.x, top: point.y, maxWidth: shape === 'layers' ? `calc(${100 / layers[position[node.id].layer].length}% - 10px)` : shape === 'row' ? `calc(${100 / layers.length}% - 18px)` : '38%', '--tilt': tilt(state.id, 1.6) + 'deg'}}>
               {node.img && <Thumb query={node.img} name={node.label} view={view} seed={state.id} />}
               <strong>{node.icon && !node.img ? node.icon + ' ' : ''}{em(node.label)}</strong>{node.sub && <span>{em(node.sub)}</span>}

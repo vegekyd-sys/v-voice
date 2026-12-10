@@ -1636,6 +1636,9 @@ html[data-tv-overlay="true"]:not([data-tv-layout="full"]) #app {background:trans
 /* a sketch of how things connect */
 .board-flow { position: relative; }
 .board-arrow { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+/* The arrows and their words lie over the nodes: they end outside each node's box (flowGeometry), so
+   they cover no picture, and a node's picture can no longer hide them (12-10). They take no taps. */
+.board-flow > :is(.board-arrow, .board-flow-label) { z-index: 2; pointer-events: none; }
 .board .board-arrow path { stroke: #a895b8; stroke-width: 2; stroke-dasharray: 1; animation: board-draw .7s ease-out .25s both; }
 /* an arrow V has not reached yet is only pencilled in */
 .board .board-arrow[data-ink="false"] path { stroke: var(--pencil); opacity: .55; }

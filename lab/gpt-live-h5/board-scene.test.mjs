@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyOp, createLineParser, emptyScene, flowLayout, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, spokenFocus, spokenProgress} from './board-scene.mjs';
+import {FLOW_MARGIN, applyOp, createLineParser, emptyScene, flowArrangement, flowGeometry, flowLayout, flowRoom, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, spokenFocus, spokenProgress} from './board-scene.mjs';
 
 const put = block => normalizeOp({op: 'put', block});
 const run = (...ops) => ops.reduce((scene, op) => applyOp(scene, normalizeOp(op)), emptyScene());
@@ -115,6 +115,65 @@ test('a flow is laid out as a ring, a row or layers, whichever its edges describ
   assert.deepEqual([shape, layers], ['layers', [['a'], ['b', 'c'], ['d']]]);
   assert.deepEqual([position.a.y, position.d.y, position.b.x < position.c.x], [0, 100, true]);
   assert.deepEqual(flowLayout(n('a', 'b'), []).layers, [['a', 'b']]);
+});
+
+// Pictured nodes are about 102 x 126 on screen: taller than the fixed distance the arrows used to stop
+// short of a node's centre, so on a phone, where the nodes stand in a column, pictures hid the arrows (12-10).
+test('a flow\'s arrows run between the edges of the nodes they join, never under a picture', () => {
+  const n = (...ids) => ids.map(id => ({id, label: id, img: id}));
+  const inside = (point, centre, size) => Math.abs(point.x - centre.x) < size.w / 2 && Math.abs(point.y - centre.y) < size.h / 2;
+  const check = (nodes, edges, width, sizes) => {
+    const {shape, layers, position} = flowArrangement(nodes, edges, width);
+    const geometry = flowGeometry({shape, layers, position, edges, width, sizes, pictured: true});
+    for (const item of geometry.arrows) {
+      const a = geometry.at(item.from), b = geometry.at(item.to);
+      for (const [point, centre, id] of [[item.start, a, item.from], [item.end, b, item.to], [item.start, b, item.to], [item.end, a, item.from]])
+        assert.equal(inside(point, centre, sizes[id]), false, `${shape}: the arrow ${item.from}>${item.to} ends outside ${id}`);
+      assert.ok(Math.hypot(item.end.x - item.start.x, item.end.y - item.start.y) >= 16, `${shape}: ${item.from}>${item.to} can be seen`);
+    }
+    return {shape, layers, geometry};
+  };
+  const size = {w: 102, h: 126};
+  // A column on a phone: each layer as tall as its node, and an arrow's room (with its words) between.
+  const column = n('a', 'b', 'c');
+  const tall = {a: size, b: {w: 102, h: 150}, c: size};
+  const {shape: upright, geometry: stood} = check(column, [['a', 'b', '浇水'], ['b', 'c']], 340, tall);
+  assert.equal(upright, 'layers', 'on a phone a short chain of pictures stands in a column');
+  assert.equal(stood.at('b').y - stood.at('a').y, 126 / 2 + FLOW_MARGIN * 2 + flowRoom('浇水') + 150 / 2);
+  assert.equal(stood.at('c').y - stood.at('b').y, 150 / 2 + FLOW_MARGIN * 2 + flowRoom('') + 126 / 2);
+  for (const item of stood.arrows) assert.ok(item.free >= flowRoom(item.label) - 1e-9);
+  assert.equal(stood.height, Math.round(stood.at('c').y + 126 / 2 + FLOW_MARGIN * 2));
+  // Layers with two sources above one node, on a desktop.
+  const sizes = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(id => [id, size]));
+  assert.equal(check(n('a', 'b', 'c', 'd'), [['a', 'c', '带着'], ['b', 'c'], ['c', 'd', '落到花上']], 600, sizes).shape, 'layers');
+  // Rings, on a phone and on a desktop: all arrows clear of the pictures, and a pair side by side does
+  // not make the block grow without end (a taller block cannot part them).
+  for (const [ids, width] of [[['a', 'b', 'c'], 340], [['a', 'b', 'c'], 600], [['a', 'b', 'c', 'd', 'e'], 400], [['a', 'b', 'c', 'd', 'e'], 700]]) {
+    const edges = ids.map((id, index) => [id, ids[(index + 1) % ids.length], '克']);
+    const {shape, geometry} = check(n(...ids), edges, width, sizes);
+    assert.equal(shape, 'ring');
+    assert.ok(geometry.height < (300 + ids.length * 60) * 2.2, 'the ring stays within reason');
+  }
+  // Five round a circle in a very narrow column: the two at the bottom touch, and their arrow is a short one
+  // between them (drawn over the nodes, so it is still seen).
+  const crowded = ['a', 'b', 'c', 'd', 'e'], squeezed = flowArrangement(n(...crowded), crowded.map((id, index) => [id, crowded[(index + 1) % 5]]), 340);
+  const short = flowGeometry({...squeezed, edges: [['c', 'd']], width: 340, sizes, pictured: true}).arrows[0];
+  assert.ok(short.free < 16 && Math.round(Math.hypot(short.end.x - short.start.x, short.end.y - short.start.y)) === 16);
+  // Before the nodes are measured, a typical pictured node is assumed.
+  const {shape, layers, position} = flowArrangement(column, [['a', 'b'], ['b', 'c']], 340);
+  assert.ok(flowGeometry({shape, layers, position, edges: [['a', 'b'], ['b', 'c']], width: 340, pictured: true}).arrows.every(item => item.free >= flowRoom('')));
+});
+
+test('a flow arrow too short to show past its words has them beside it', () => {
+  const nodes = ['a', 'b'].map(id => ({id, label: id}));
+  const position = {a: {x: 0, y: 50, layer: 0}, b: {x: 100, y: 50, layer: 1}}, sizes = {a: {w: 100, h: 40}, b: {w: 100, h: 40}};
+  const near = flowGeometry({shape: 'row', layers: [['a'], ['b']], position, edges: [['a', 'b', '变成']], width: 140, sizes});
+  const [item] = near.arrows;
+  assert.ok(item.free < flowRoom('变成'));
+  assert.ok(item.mid.y < near.at('a').y - 10, 'the words stand above a short level arrow');
+  const far = flowGeometry({shape: 'row', layers: [['a'], ['b']], position, edges: [['a', 'b', '变成']], width: 500, sizes});
+  assert.equal(far.arrows[0].mid.y, far.at('a').y, 'on a long one they sit on the arrow');
+  assert.equal(nodes.length, 2);
 });
 
 
