@@ -691,3 +691,20 @@ test('V\'s own words on a full page are still held to one screen, and the run sa
   assert.deepEqual(director.scene('c').blocks.map(block => block.id), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
   assert.equal(report.crowded, 1);
 });
+
+// 12-10: a flow's node had no picture (哲尔尼亚斯, between two pictured ones) because the list beside it had the same one.
+test('a picture already on the page is shown again in a diagram that needs it, not in a second list of the same things', async () => {
+  const {STREAM_INSTRUCTIONS, refineStreamOp} = await import('./board-lesson.mjs');
+  const script = '哲尔尼亚斯是传说宝可梦。一个给生命一个收走生命。基格尔德管平衡。';
+  const node = (id, label, img) => ({id, label, img, q: '一个给生命一个收走生命'});
+  const {complete} = scripted(lines({op: 'scene', title: '哲尔尼亚斯'},
+    {op: 'put', block: {id: 'l', t: 'list', items: [{id: 'a', h: '哲尔尼亚斯', img: '哲尔尼亚斯 官方立绘', q: '哲尔尼亚斯是传说宝可梦'}]}},
+    {op: 'put', block: {id: 'f', t: 'flow', nodes: [node('x', '哲尔尼亚斯', '哲尔尼亚斯 官方立绘'), node('y', '伊裴尔塔尔', '伊裴尔塔尔'), node('z', '基格尔德', '基格尔德')], edges: [['x', 'y', '一给一收'], ['z', 'x', '平衡'], ['z', 'y', '平衡']]}},
+    {op: 'put', block: {id: 'm', t: 'list', items: [{id: 'a', h: '哲尔尼亚斯', img: '哲尔尼亚斯 官方立绘', q: '哲尔尼亚斯是传说宝可梦'}, {id: 'b', h: '基格尔德', img: '基格尔德', q: '基格尔德管平衡'}]}}));
+  const director = createBoardDirector({stream: {instructions: STREAM_INSTRUCTIONS, refine: refineStreamOp}, complete});
+  director.note('c', {title: '哲尔尼亚斯', ask: '说说哲尔尼亚斯', script, lines: [{say: script, show: ''}]});
+  await director.run({owner: 'c', trigger: 'assistant_end', turns: [{role: 'user', text: '说说哲尔尼亚斯'}, {role: 'assistant', text: script}]});
+  const blocks = Object.fromEntries(director.scene('c').blocks.map(block => [block.id, block]));
+  assert.deepEqual(blocks.f.nodes.map(item => item.img), ['哲尔尼亚斯 官方立绘', '伊裴尔塔尔', '基格尔德'], 'every node of the flow keeps its picture');
+  assert.deepEqual(blocks.m.items.map(item => item.img), [undefined, undefined], 'a second list of the same things is not pictured again');
+});

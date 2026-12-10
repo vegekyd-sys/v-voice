@@ -150,6 +150,10 @@ const growsFrom = (old, next) => old.t === next.t && (old.t !== 'photo' || old.q
   && itemsOf(old).every((item, index) => itemsOf(next)[index]?.id === item.id);
 // `block` without pictures the page already shows (another block's, or its own twice); a second large print is dropped (null).
 // `most`: how many pictures the page may hold in all; an item past that keeps its words and loses its picture.
+// Only a list gives up a picture shown elsewhere on the page (the same thing again in a list of things). In a
+// diagram - a flow's nodes, steps, a comparison - the thing is one part of a whole whose other parts are
+// pictured, and a part left bare reads as broken: 哲尔尼亚斯 between 伊裴尔塔尔 and 基格尔德 with no picture,
+// because the list beside it had it (12-10, and often before). The same picture again is no new search.
 function picturedOnce(block, scene, most = Infinity) {
   const others = scene.blocks.filter(other => other.id !== block.id), used = new Set();
   for (const other of others) { if (other.t === 'photo') used.add(other.query); for (const item of [...itemsOf(other), ...(other.sides ?? [])]) if (item.img) used.add(item.img); }
@@ -163,7 +167,7 @@ function picturedOnce(block, scene, most = Infinity) {
   const once = item => {
     if (block.t === 'list' && mine.has(item.h) && (!item.img || used.has(item.img))) return null;
     if (!item.img) return item;
-    if (used.has(item.img) || used.size >= most) { const {img, ...rest} = item; return rest; }
+    if (used.has(item.img) ? block.t === 'list' : used.size >= most) { const {img, ...rest} = item; return rest; }
     used.add(item.img); mine.add(item.h);
     return item;
   };

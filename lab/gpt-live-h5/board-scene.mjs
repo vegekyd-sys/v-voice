@@ -822,6 +822,10 @@ export function flowLayout(nodes, edges, {narrow = false} = {}) {
   const layers = [];
   for (const id of ids) (layers[depth.get(id)] ??= []).push(id);
   const rows = layers.filter(Boolean);
+  // A chain where an arrow leaps a node (A→B→C and A→C) would run that arrow through the node between,
+  // its words over the node's (12-10): set round a circle, every arrow joins two nodes side by side.
+  const leaps = rows.every(row => row.length === 1) && forward.some(([from, to]) => Math.abs(depth.get(to) - depth.get(from)) > 1);
+  if (leaps && ids.length >= 3 && ids.length <= 6) return circle(rows.flat());
   // Each node stands under what points to it, so arrows cross as little as they can.
   const place = new Map();
   rows.forEach((row, level) => {

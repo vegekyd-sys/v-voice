@@ -121,8 +121,10 @@ function Pins({pins, ratio, view}) {
   }
   return <span className="board-pins" ref={ref}>{drawn}</span>;
 }
-// (`open`: shown large, where it is; `onOpen`: a tap on the small picture opens it there instead of over the page.)
-function Thumb({query, name, view, seed, onGone, onShape, open = false, onOpen = null}) {
+// (`open`: shown large, where it is; `onOpen`: a tap on the small picture opens it there instead of over the page.
+// `marked`: the places pinned on the picture are drawn on it; not on a flow's small node, which may show again a
+// picture the page has larger, where V's eye pins them.)
+function Thumb({query, name, view, seed, onGone, onShape, open = false, onOpen = null, marked = true}) {
   const [src, setSrc] = useState(null);
   const [gone, setGone] = useState(false);
   const [ratio, setRatio] = useState(0);
@@ -138,7 +140,7 @@ function Thumb({query, name, view, seed, onGone, onShape, open = false, onOpen =
   if (gone) return null;
   // (Picked by the caller: the one V takes "this one" to be.)
   const picked = Boolean(view.picked) && view.photos?.get?.(query)?.id === view.picked;
-  const pins = (view.pins ?? []).filter(pin => pin.img === query);
+  const pins = marked ? (view.pins ?? []).filter(pin => pin.img === query) : [];
   const act = onOpen && !open && src ? {role: 'button', tabIndex: 0, 'aria-label': `放大：${plain(name ?? query)}`, 'data-enlarge': 'true', onClick: onOpen, onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }} : opener(view.enlarge, src, name ?? query, {query});
   return (
     <span className="board-thumb" data-ready={String(Boolean(src))} data-open={open || undefined} data-picked={picked || undefined} data-pinned={pins.length ? 'true' : undefined} style={{'--tilt': open ? '0deg' : tilt(seed + ':img', 3) + 'deg', ...(ratio ? {'--shape': Math.min(2.2, Math.max(.6, ratio))} : {})}} {...act}>
@@ -487,7 +489,7 @@ function Flow({block, view}) {
           return (
             <div key={node.id} className="board-node" data-node={node.id} {...state.props}
               style={{left: point.x, top: point.y, maxWidth: shape === 'layers' ? `calc(${100 / layers[position[node.id].layer].length}% - 10px)` : shape === 'row' ? `calc(${100 / layers.length}% - 18px)` : '38%', '--tilt': tilt(state.id, 1.6) + 'deg'}}>
-              {node.img && <Thumb query={node.img} name={node.label} view={view} seed={state.id} />}
+              {node.img && <Thumb query={node.img} name={node.label} view={view} seed={state.id} marked={false} />}
               <strong>{node.icon && !node.img ? node.icon + ' ' : ''}{em(node.label)}</strong>{node.sub && <span>{em(node.sub)}</span>}
             </div>
           );
