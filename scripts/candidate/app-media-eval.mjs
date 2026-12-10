@@ -25,6 +25,8 @@ if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !(entryFile || process.env.VOIC
 const [model = 'seedrealtime', media = 'opus', kbpsText = '0', roundsText = '4'] = process.argv.slice(2);
 if (!['opus', 'pcm'].includes(media)) throw Error('media: opus | pcm');
 const kbps = Number(kbpsText), rounds = Number(roundsText);
+// VOICE_TEST_QUIET_MS: how long V is quiet before the next question (a tool's result can follow a short first line).
+const quietMs = Number(process.env.VOICE_TEST_QUIET_MS ?? 1200);
 const cameraDir = process.env.VOICE_TEST_CAMERA_DIR;
 const itinerary = process.env.VOICE_TEST_ITINERARY ? JSON.parse(await readFile(process.env.VOICE_TEST_ITINERARY)) : null;
 if(itinerary&&(!cameraDir||!Array.isArray(itinerary.actions)||!Number.isFinite(itinerary.durationMs)||itinerary.durationMs<180000||itinerary.durationMs>300000))throw Error('An itinerary requires camera material and a 3–5 minute duration');
@@ -41,7 +43,10 @@ const buildCommit = entryFile && await readFile(join(dirname(entryFile),'release
 if (cameraData) for (const frame of Object.values(cameraData.frames)) for (const [key,value] of Object.entries(frame)) {
   if (key !== 'signature') frame[key] = await readFile(`${cameraDir}/${value}`);
 }
-const questions = !cameraData ? await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)}))) : [];
+// VOICE_TEST_QUESTIONS: how many questions (q1..qN.pcm) the directory holds, asked in order (default 4).
+const questionCount = Number(process.env.VOICE_TEST_QUESTIONS ?? 4);
+if (!Number.isSafeInteger(questionCount) || questionCount < 1 || questionCount > 40) throw Error('VOICE_TEST_QUESTIONS: 1..40');
+const questions = !cameraData ? await Promise.all(Array.from({length: questionCount}, (_, i) => i + 1).map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)}))) : [];
 
 // Where to connect, and as which host: the Candidate's own origin, reached on V itself.
 let base, host, cookie, origin;
@@ -334,7 +339,7 @@ for (let i = 0; ready && !cameraData && i < rounds && ws.readyState === WebSocke
   // The answer: its first audio after the question ended, then until it has played out.
   await until(() => play.firstAfter !== null && play.firstAfter > turn().endedAt, 25000);
   turn().firstAudioAt = play.firstAfter;
-  await until(() => play.until < now() - 1200, 40000);
+  await until(() => play.until < now() - quietMs, 40000);
 }
 clearInterval(mic); clearInterval(marks); clearInterval(heartbeat);
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);

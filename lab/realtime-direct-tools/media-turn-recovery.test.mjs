@@ -50,8 +50,23 @@ test('judged: V describing the camera is no promise; a judged promise not follow
  // Not again in the same turn; and a tool call started in time is no unkept promise (the judge is not even asked).
  r.assistant('好，我这就给你画一张Q版的。');await settle();assert.equal(sent.length,1);
  r.user('再画一张');r.assistant('好，我这就给你画一张Q版的。');r.started();await settle();assert.equal(sent.length,1);
- // Two judgements, each asking all three questions (a picture or video; an explanation; a hand-off said and not made).
- assert.equal(asked.length,6);assert.deepEqual(asked.map(a=>Object.keys(a.questions)[0]).sort(),['explains','explains','handedOff','handedOff','promised','promised']);
+ // Two judgements, each asking both questions (a picture or video; an explanation). A hand-off said and not made is
+ // task-promise.mjs's, not this judge's.
+ assert.equal(asked.length,4);assert.deepEqual(asked.map(a=>Object.keys(a.questions)[0]).sort(),['explains','explains','promised','promised']);
+});
+
+test('judged: a turn the task check still holds waits for it, and one it handed on is never nudged',async()=>{
+ // Call 99c5ff68: "已经在做了，等方案排好" was taken for a picture, and the caller told to say "开始做", three times.
+ let at=0;const sent=[],state={current:true,taskHolds:true};
+ const judge=async()=>({promised:true,probability:1,ms:1});
+ const r=createMediaTurnRecovery({state:()=>state,resume:t=>sent.push(t),judge,now:()=>at,settleMs:10});
+ const settle=async()=>{at+=20;r.tick();await new Promise(resolve=>setImmediate(resolve));r.tick();};
+ r.user('有做吗？');r.assistant('已经在做了，等方案排好');await settle();await settle();
+ assert.equal(sent.length,0);
+ r.started();state.taskHolds=false;await settle();assert.equal(sent.length,0);
+ // The task check said no: a real promise of a picture is still caught.
+ r.user('给我画一张');r.assistant('好，我这就画。');state.taskHolds=true;await settle();assert.equal(sent.length,0);
+ state.taskHolds=false;await settle();assert.equal(sent.length,1);
 });
 
 test('judged with no answer from the judge: never nudged, the words do not stand in',async()=>{
@@ -75,28 +90,6 @@ test('a creation started while the caller\'s turn is still open counts for that 
 });
 
 // Synthetic regression 12/06: "已经交给后台了" in a turn with no delegate_to_v call and nothing running.
-test('judged: a hand-off V said it made and did not is recovered once, only where the call can hand off and the caller asked',async()=>{
- let at=0;const sent=[],audits=[],asked=[],state={current:true};let canDelegate=true;
- const judge=async input=>{asked.push(input);return {promised:false,explains:false,handedOff:/交给后台/u.test(input.said)&&/查/u.test(input.request),handedOffProbability:0.9,ms:1};};
- const r=createMediaTurnRecovery({state:()=>state,resume:(t,o)=>{sent.push({t,o});return {owner:'model'};},judge,creates:()=>false,delegates:()=>canDelegate,audit:e=>audits.push(e),now:()=>at,settleMs:10});
- const settle=async()=>{at+=20;r.tick();await new Promise(resolve=>setImmediate(resolve));r.tick();await new Promise(resolve=>setImmediate(resolve));};
- r.user('帮我查一下明天上海到北京的高铁');r.assistant('好，已经交给后台了，查到告诉你。');await settle();
- assert.equal(sent.length,1);assert.equal(sent[0].o.kind,'delegation');assert.equal(sent[0].o.request,'帮我查一下明天上海到北京的高铁');
- assert.match(sent[0].t,/delegate_to_v/u);assert.match(sent[0].t,/帮我查一下明天上海到北京的高铁/u);
- assert(audits.some(e=>e.type==='media.unfulfilled-promise-recovery'&&e.kind==='delegation'&&e.owner==='model'));
- assert(audits.some(e=>e.type==='media.promise-judged'&&e.handedOff===true));
- // The caller asked nothing to be done: the judge says no, nothing is invented.
- r.user('哈哈好的');r.assistant('嗯，已经交给后台了。');await settle();assert.equal(sent.length,1);
- // A real hand-off came: no question.
- r.user('帮我查一下天气');r.started();r.assistant('好，已经交给后台了。');await settle();assert.equal(sent.length,1);
- // The call cannot hand off: no recovery, and with no media either, the judge is not even asked.
- canDelegate=false;const before=asked.length;
- r.user('帮我查一下天气');r.assistant('好，已经交给后台了。');await settle();assert.equal(sent.length,1);assert.equal(asked.length,before);
- // What the backend is doing now goes to the judge as a fact.
- canDelegate=true;state.backendTask='比较三所学校';r.user('查得怎么样');r.assistant('后台还在查那三所学校。');await settle();
- assert.equal(asked.at(-1).backendTask,'比较三所学校');
-});
-
 // Production, once: a picture made and shown, and V's next line about it was answered with "刚才那个我其实还没开始做".
 test('a picture just made and shown: the judge is told it; without a judge the words are not acted on',async()=>{
  let at=0;const sent=[],asked=[],state={current:true,recentCreation:{kind:'image',what:'Q版的我们俩',agoMs:8000,turnsAgo:0}};
@@ -109,12 +102,12 @@ test('a picture just made and shown: the judge is told it; without a judge the w
  state.recentCreation=null;words.user();words.assistant('好，我来做这张图片。');at+=20;words.tick();assert.equal(sent.length,1);
 });
 
-test('the promise judge asks the hand-off question with the facts, and fails open',async()=>{
+test('the promise judge is given what was just made, and fails open',async()=>{
  const seen=[];
- const judge=createMediaPromiseJudge({evaluate:async(input,questions)=>{seen.push({input,name:Object.keys(questions)[0]});const name=Object.keys(questions)[0];return {answers:{[name]:{type:'noul',noul:name==='handedOff'?0.8:0.1}}};}});
- const verdict=await judge({request:'帮我订个会议室',said:'已经交给后台了',recentCreation:{kind:'image',what:'猫',agoMs:3000},backendTask:null});
- assert.equal(verdict.handedOff,true);assert.equal(verdict.promised,false);assert.equal(verdict.handedOffProbability,0.8);
- const facts=seen.find(x=>x.name==='handedOff').input;assert.equal(facts.backendTask,null);assert.equal(facts.recentCreation.what,'猫');
+ const judge=createMediaPromiseJudge({evaluate:async(input,questions)=>{const name=Object.keys(questions)[0];seen.push({input,name});return {answers:{[name]:{type:'noul',noul:0.1}}};}});
+ const verdict=await judge({request:'这张怎么样',said:'这张就是刚做好的猫',recentCreation:{kind:'image',what:'猫',agoMs:3000}});
+ assert.equal(verdict.promised,false);assert.equal('handedOff' in verdict,false);
+ assert.deepEqual(seen.map(x=>x.name).sort(),['explains','promised']);assert.equal(seen[0].input.recentCreation.what,'猫');
  const broken=await createMediaPromiseJudge({evaluate:async()=>{throw Error('down');}})({said:'x'});
- assert.equal(broken.handedOff,null);
+ assert.equal(broken.promised,null);
 });

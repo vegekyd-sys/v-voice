@@ -28,13 +28,6 @@ export function stepDetail(name, args) {
   }
   return null;
 }
-/** One spoken sentence for a step, in V's own voice; the detail is the step's own subject. */
-export function stepPhrase(label, detail) {
-  if (label === '上网搜索' || label === '搜索资料') return detail ? `我在查${detail}` : '我在上网查';
-  if (label === '查记忆') return detail ? `我翻翻记忆里${detail}的记录` : '我翻翻记忆里的记录';
-  if (label === '读网页') return detail ? `我在看 ${detail} 上的内容` : '我在看网页';
-  return label ? `我在${label}` : '我在弄下一步';
-}
 export const toolStageLabel = name => {
   const base = typeof name === 'string' ? name.split(/[.:/]/u).at(-1) : '';
   return Object.hasOwn(TOOL_LABELS, base) ? TOOL_LABELS[base] : null;
@@ -103,16 +96,21 @@ export function createTaskStages({now = Date.now} = {}) {
 /** What makes a stage worth a new line: a new subject or kind of step, or that step failing. */
 export const stageKey = stage => stage.steps ? `${stage.latest ?? '?'}|${stage.detail ?? ''}|${stage.latestFailed && !stage.latestRunning ? 'failed' : ''}` : 'none';
 
+// What is said about a stage is not made here: the stage (its step, the step's own subject, whether it failed) is a fact a
+// writer model is given (session.mjs `narrate`, host-speech.mjs 'progress'), and it decides whether and what to say.
+
 /**
- * One short spoken line from verified state only: what V is doing right now
- * (the latest step and that step's own subject). Time is never spoken: the
- * screen shows it. Null when there is nothing the caller would want to hear.
+ * The answer to "做到哪了" while a task runs: what the backend has said so far and the step it is on, as a
+ * tool result the voice model words itself. A result of the model's own open call is the one thing SeedRealtime
+ * says in its own words (raw API 12/07: progress sent any other way was not spoken), so it is answered at once
+ * from what this service already holds, not after a round trip to the Gateway. No duration and no step count:
+ * those are not for the caller to hear.
  */
-export function stageLine(stage) {
-  if (!stage.steps || !stage.latest) return null;
-  if (stage.latestFailed && !stage.latestRunning) return '刚才有一步没走通，我还在弄。';
-  return `${stepPhrase(stage.latest, stage.detail)}。`;
+export function taskStatusResult(status) {
+  const recent = (status?.recent ?? []).map(line => line.said).filter(Boolean);
+  return {ok:true, active:true, status:'running', recent,
+    ...(status?.currentStep ? {currentStep:status.currentStep} : {}),
+    instruction:recent.length || status?.currentStep
+      ? '这是这件事此刻的真实进度，还没做完。用你自己的话一两句告诉来电者做到哪了：先说已经查到的，再说正在做的。不照念原句，不说已经做完，不报用了多久或第几步。'
+      : '这件事刚开始做，还没有可以说的发现。简短告诉来电者正在做，有发现会说，不编造进展。'};
 }
-// For a long silence with nothing new. Bounded, and it never states a duration.
-export const IDLE_LINES = Object.freeze(['还在弄，有新进展我就说。', '这个有点费工夫，我还在看。']);
-export const TASK_FAILED_LINE = '这个我没弄成，要不要我再试一次？';

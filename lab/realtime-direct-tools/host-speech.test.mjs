@@ -47,3 +47,34 @@ test('writer and speech run under one cap; a timeout or an error throws (the ses
   await delay(5);assert(aborted,'the speech request is aborted at the cap');
   await assert.rejects(writeAndSpeak({write:async()=>{throw Error('writer down');},request:{}}),/writer down/);
 });
+
+// Tianyi's rule: no caller-facing line is fixed in the product; a model words it from facts. The sentences that were
+// fixed are gone from lab/ (tests aside). Left fixed, and said so: DOUBAO_PERSONAL_GREETING and seedrealtime-provider.mjs
+// UNANSWERED_LINE (the rollback adapter only).
+const REMOVED_LINES = [
+  // progress and failure
+  '还在弄，有新进展我就说。', '这个有点费工夫，我还在看。', '刚才有一步没走通，我还在弄。', '这个我没弄成，要不要我再试一次？',
+  '我翻翻记忆里', '这个刚才没查成，要不要我换个办法再试试？', '结果查到了，要我现在说说吗？',
+  // the rest
+  '刚才交代的那个任务已经有结果了，等会儿再细说。', '完整内容比较长，需要的话我可以整理成文档发到飞书。', '详细的我放屏幕上了。',
+  '完整结果已准备好，屏幕正在同步。', '画面这次没准备好，我直接跟你说吧。', '好，拜拜，下次聊。',
+  '好像没人在说话了，我先挂了，有事再叫我。', '这通电话聊了快一个小时了，我先挂了，有事再打给我。',
+  '刚才那个弄好了。', '刚才那个没弄成。', "做好了，你看看。'", "'这次没拿到'",
+  '你们先聊，需要我再叫我', '刚才没听清，能再说一遍吗？',
+];
+test('no removed fixed line is left in lab/ (tests aside)', async () => {
+  const {readdir, readFile} = await import('node:fs/promises');
+  const {join} = await import('node:path');
+  const root = new URL('../', import.meta.url).pathname, found = [];
+  const walk = async dir => {
+    for (const entry of await readdir(dir, {withFileTypes: true})) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) { if (!['node_modules', 'dist', 'build'].includes(entry.name)) await walk(path); continue; }
+      if (!/\.(?:mjs|js|html)$/u.test(entry.name) || /\.test\.mjs$/u.test(entry.name)) continue;
+      const text = await readFile(path, 'utf8');
+      for (const line of REMOVED_LINES) if (text.includes(line)) found.push(`${path.slice(root.length)}: ${line}`);
+    }
+  };
+  await walk(root);
+  assert.deepEqual(found, []);
+});

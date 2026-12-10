@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {GptLivePeer,PcmResampler,wireToRelayPcm,monoToStereo} from './gpt-live-peer.mjs';
+import {GptLivePeer,PcmResampler,monoToStereo} from './gpt-live-peer.mjs';
 const pcm=samples=>{const b=Buffer.alloc(samples.length*2);samples.forEach((s,i)=>b.writeInt16LE(s,i*2));return b;};
 const signal={subscribe(fn){(this.listeners??=[]).push(fn);},emit(v){for(const fn of this.listeners??[])fn(v);}};
 function fakes(){
@@ -13,7 +13,7 @@ function fakes(){
   const werift={RTCPeerConnection,useOPUS:o=>({mimeType:'audio/opus',...o}),RtpHeader:class{constructor(o){Object.assign(this,o);}},RtpPacket:class{constructor(header,payload){this.header=header;this.payload=payload;}}};
   class OpusScript{static Application={VOIP:2048};constructor(rate,channels){this.rate=rate;this.channels=channels;}
     encode(buffer,frame){state.encoded.push({bytes:buffer.length,frame});return Buffer.from([buffer.readInt16LE(0)&255,1]);}
-    decode(packet){return monoToStereo(pcm(Array(480).fill(packet[0]*100)));}
+    decode(packet){state.decodedAs=[this.rate,this.channels];const mono=pcm(Array(this.rate/50).fill(packet[0]*100));return this.channels===2?monoToStereo(mono):mono;}
     delete(){}}
   return {state,werift,OpusScript};
 }
@@ -25,9 +25,7 @@ test('resampler keeps phase across packets and converts device and relay rates',
   assert.equal(new PcmResampler(24000,24000).push(pcm([1,2])).length,4);
   assert.throws(()=>new PcmResampler(8000,48000),/采样率/u);assert.throws(()=>up.push(Buffer.alloc(3)),/不完整/u);
 });
-test('wire audio is averaged to relay mono and mono is doubled to stereo',()=>{
-  const stereo=Buffer.alloc(16);[100,300,200,400,-100,-300,-200,-400].forEach((s,i)=>stereo.writeInt16LE(s,i*2));
-  const mono=wireToRelayPcm(stereo);assert.deepEqual([mono.readInt16LE(0),mono.readInt16LE(2)],[250,-250]);
+test('mono is doubled to stereo for the wire',()=>{
   assert.deepEqual([...new Int16Array(monoToStereo(pcm([5,-6])).buffer.slice(0,8))],[5,5,-6,-6]);
 });
 test('peer offers Opus, paces 20 ms RTP frames from microphone PCM and pads silence',async()=>{
@@ -101,4 +99,24 @@ test('inbound RTP is decoded in order, a short gap is skipped, late packets are 
   for(const n of [14,15,16,17])track.onReceiveRtp.emit(rtp(n,n-10));assert.deepEqual(audio.slice(3),[4000,5000,6000,7000]); // 13 never came
   track.onReceiveRtp.emit(rtp(18,8,));track.onReceiveRtp.emit({header:{sequenceNumber:19},payload:Buffer.alloc(0)});assert.equal(audio.length,8);
   peer.close();assert.equal(state.closed,true);peer.sendAudio(pcm([1,2]));
+});
+test('V\'s voice reaches the relay as 24 kHz mono without what lies above 12 kHz folded back into it',async()=>{
+  const {default:RealOpus}=await import('opusscript');
+  const {state,werift}=fakes(),audio=[];
+  const peer=new GptLivePeer({werift,OpusScript:RealOpus,onAudio:b=>audio.push(b)});await peer.offer();await peer.answer('a');
+  const track=state.peer.track;peer.attach(track);
+  // The sender: fullband 48 kHz stereo, a 1 kHz tone and a 16 kHz one (an "s" has energy up there).
+  const sender=new RealOpus(48000,2,RealOpus.Application.AUDIO);sender.setBitrate(96000);
+  for(let f=0;f<50;f++){
+    const frame=Buffer.alloc(960*4);
+    for(let i=0;i<960;i++){const t=(f*960+i)/48000,v=Math.round(6000*Math.sin(2*Math.PI*1000*t)+6000*Math.sin(2*Math.PI*16000*t));frame.writeInt16LE(v,i*4);frame.writeInt16LE(v,i*4+2);}
+    track.onReceiveRtp.emit({header:{sequenceNumber:f,timestamp:f*960},payload:sender.encode(frame,960)});
+  }
+  sender.delete();peer.close();
+  const pcm=Buffer.concat(audio).subarray(24000*2*.2);assert.ok(pcm.length>=24000*2*.6);
+  const x=Array.from({length:pcm.length/2},(_,i)=>pcm.readInt16LE(i*2));
+  const level=hz=>{let re=0,im=0;x.forEach((v,i)=>{re+=v*Math.cos(2*Math.PI*hz*i/24000);im+=v*Math.sin(2*Math.PI*hz*i/24000);});return Math.hypot(re,im)/x.length;};
+  // 16 kHz folds to 8 kHz at 24 kHz. Two-tap averaging let it through at half its level, at 8 kHz.
+  assert.ok(level(1000)>2000,'the voice band is intact');
+  assert.ok(level(8000)<level(1000)/100,'nothing folded back from above 12 kHz');
 });

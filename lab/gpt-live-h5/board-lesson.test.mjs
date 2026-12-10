@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBoardDirector} from './board-director.mjs';
-import {LESSON_INSTRUCTIONS, createLessonWriter, parseLesson, settleLesson} from './board-lesson.mjs';
+import {LESSON_INSTRUCTIONS, createLessonWriter, parseLesson, parseScript, settleLesson} from './board-lesson.mjs';
 import {applyOp, emptyScene, spokenProgress} from './board-scene.mjs';
 
 const reply = JSON.stringify({title: '谁打得过谁', say: ['这就像石头剪刀布。', '杰尼龟喷水，浇灭小火龙的火。', '小火龙吐火，烧掉妙蛙种子的叶子。', '听懂了吗？'],
@@ -260,4 +260,32 @@ test('with the caller\'s camera picture the writer is shown it, and told "this" 
   // Without a picture the request is the text it always was.
   await writer.prepare({owner: 'call-2', topic: '精灵球'});
   assert.equal(typeof asked[1][1].content, 'string');assert.equal(JSON.parse(asked[1][1].content).camera, undefined);
+});
+
+test('a finished task is told the way production tells it, a little longer: its own rule, more room, at most twelve sentences', async () => {
+  const director = createBoardDirector({complete: async function* () { yield '{"op":"none"}\n'; }});
+  const lines = Array.from({length: 20}, (_, i) => `第${i + 1}项讲到了。`);
+  let asked = null;
+  const writer = createLessonWriter({director, complete: async function* ({messages, budget}) { asked = {system: messages[0].content, user: JSON.parse(messages[1].content), budget};
+    yield JSON.stringify({title: '结果', say: lines, blocks: [{id: 'n', t: 'sticky', text: '第一项', q: '第1项讲到'}]}); }});
+  const told = await writer.prepare({owner: 'call-r', topic: '规划两天行程', reference: '（编的结果全文）', result: true});
+  // (12/08: 30 sentences read like a report and ran long; Tianyi: production's way of speaking, a little longer, no key fact lost.)
+  assert.equal(told.sentences.length, 12);
+  assert.equal(asked.user.source, 'result');assert.equal(asked.budget, 2500);
+  assert.match(asked.system, /再挑最要紧的几点讲/u);assert.match(asked.system, /# 讲办完的结果/u);assert.match(asked.system, /要预约/u);assert.match(asked.system, /8 到 12 句/u);
+  // (Tianyi 12/08, call b293cddc: the spoken result was a flat run of facts next to a well-ordered report; the cases he asked for got one line each.)
+  assert.match(asked.system, /沿用它的条理/u);assert.match(asked.system, /接下来分哪几块说/u);assert.match(asked.system, /句子跟着对方问的重点分/u);assert.match(asked.system, /为什么值得一说/u);
+  // (Offline A/B on the same two reports: with twelve sentences the advice at the end was the part dropped.)
+  assert.match(asked.system, /最后一两句一定留给结果里的建议或下一步/u);assert.match(asked.system, /不要每次都是同一句套话/u);
+  await writer.prepare({owner: 'call-q', topic: '讲讲属性相克'});
+  assert.equal(asked.budget, undefined, 'an ordinary lesson keeps its budget');
+});
+
+test('a long spoken line is kept whole up to 120 characters, and a longer one is cut where a clause ends', () => {
+  const long = '还有一点：一副新眼镜要七百九十九美元，头两天还要先验通话时显示会不会被系统抢走，不确定性不小，所以先不急着买。';
+  const script = parseScript(JSON.stringify({title: '下一步', say: ['先说结论。', long, '你觉得呢？'], show: ['', '', '']}));
+  assert.equal(script.say[1], long);
+  const runaway = '一'.repeat(70) + '，' + '二'.repeat(70) + '。';
+  const cut = parseScript(JSON.stringify({title: '下一步', say: ['先说结论。', runaway, '你觉得呢？'], show: ['', '', '']})).say[1];
+  assert.equal(cut, '一'.repeat(70) + '，');
 });

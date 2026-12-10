@@ -8,7 +8,8 @@
 //   node router-eval.mjs cases.json <baseline root> <candidate root> [repeats] > report.json
 //   ROUTER_IPHONE=1 …  the call has the owner's iPhone (versions that have lib/iphone)
 //
-// Run on V with the Voice service's environment loaded (the key is the service's own).
+// Run on V with the Voice service's environment loaded (the key is the service's own). ROUTER_EVAL_CHOOSER=1 adds
+// the Decisions chooser that settles a no-argument tool (answer_directly among them) first on a call.
 import {readFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -27,7 +28,10 @@ async function load(root){
   const session=await from('lab/realtime-direct-tools/session.mjs');
   const complete=router.routerCompletionFromEnv(process.env);
   if(!complete)throw Error('No routing model key in the environment');
-  const route=router.createDelegationRouter({complete});
+  // ROUTER_EVAL_CHOOSER=1: the quick Decisions chooser runs beside it as on a call (a version without one has none).
+  const choose=process.env.ROUTER_EVAL_CHOOSER==='1'&&typeof router.decisionsChooserFromEnv==='function'?router.decisionsChooserFromEnv(process.env):null;
+  if(process.env.ROUTER_EVAL_CHOOSER==='1'&&!choose)throw Error('ROUTER_EVAL_CHOOSER=1 but no Decisions key in the environment');
+  const route=router.createDelegationRouter({complete,choose});
   // ROUTER_IPHONE=1: the owner's personal call with the owner's iPhone, for a version that has it (lib/iphone);
   // a version without it routes the same sentences with the tools it has.
   const phone=process.env.ROUTER_IPHONE==='1'?await from('lib/iphone/tools.mjs').catch(()=>null):null;

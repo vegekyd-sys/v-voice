@@ -3,25 +3,38 @@
 import OpusScript from 'opusscript';
 import instantiate from 'opusscript/build/opusscript_native_wasm.js';
 const FRAME = 480; // 20 ms at 24 kHz
-const LOOKAHEAD = 156; // libopus VOIP at 24 kHz, 6.5 ms
+// The decoders (web page and App) reset for every chunk and drop its first FRAME + 156 samples.
+const SKIP = FRAME + 156;
+// libopus at 24 kHz and 24 kbit/s VOIP (SILK or hybrid) delays its output by 154 samples, not 156:
+// a primer of SKIP - 154 samples puts the chunk's first sample exactly at the decoders' cut. With 480
+// every chunk came out two samples early, and its seam with the next one was a step.
+export const OPUS_DOWNLINK_PRIMER = SKIP - 154;
 
+// Each chunk starts the encoder (and the listener's decoder) afresh; the primer is what they hear
+// before it and is cut away again. It is what really came before: the end of the previous chunk when
+// this one continues it (`stream` unchanged), otherwise silence. It used to be a copy of the chunk's own
+// onset. GPT Live passes its voice on in 20 ms pieces, so every 20 ms started from a copy of itself:
+// the seams were heard as a hiss over V's voice (12/09, offline replay: 8–12 kHz log-spectral distance
+// 25 dB, against 16 dB primed with what came before and 9 dB for one uninterrupted encoder).
 export function createOpusDownlink() {
   const encoder = new OpusScript(24000, 1, OpusScript.Application.VOIP);
   encoder.setBitrate(24000);
+  let tail = Buffer.alloc(0), last;
   return {
-    encode(pcm) {
+    encode(pcm, stream) {
       if (pcm.length < FRAME * 2 || pcm.length > 480000 || pcm.length % 2) return null;
       encoder.encoderCTL(4028, 0); // OPUS_RESET_STATE
-      const samples = pcm.length / 2, skip = FRAME + LOOKAHEAD;
-      const padded = Buffer.alloc(Math.ceil((skip + samples) / FRAME) * FRAME * 2);
-      // Prime the predictor with the onset of this very chunk. Crop both the
-      // primer and encoder lookahead on decode, retaining the exact PCM duration.
-      pcm.copy(padded, 0, 0, FRAME * 2);
-      pcm.copy(padded, FRAME * 2);
+      const samples = pcm.length / 2, primer = OPUS_DOWNLINK_PRIMER * 2;
+      const padded = Buffer.alloc(Math.ceil((SKIP + samples) / FRAME) * FRAME * 2);
+      const before = stream !== undefined && stream === last ? tail : Buffer.alloc(0);
+      before.copy(padded, primer - before.length);
+      pcm.copy(padded, primer, 0, Math.min(pcm.length, padded.length - primer));
       const packets = [];
       for (let at = 0; at < padded.length; at += FRAME * 2) {
         packets.push(encoder.encode(padded.subarray(at, at + FRAME * 2), FRAME).toString('base64'));
       }
+      last = stream;
+      tail = Buffer.from(pcm.subarray(Math.max(0, pcm.length - primer)));
       return {codec:'opus24-v1', packets, samples};
     },
     close() { encoder.delete(); },

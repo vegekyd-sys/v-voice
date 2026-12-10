@@ -7,8 +7,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import * as ws from 'ws';
 import OpusScript from 'opusscript';
 import {createDirectVoiceService} from './session.mjs';
-import {TOOL_FAILURE_LINE,TOOL_RESULT_PROMPT_LINE} from './lookup-recovery.mjs';
-import {createDeviceEndpoint,parseDeviceEntries,BACKGROUND_LEAVE_LINE,UNHEARD_TURN_LINE} from './device-endpoint.mjs';
+import * as deviceModule from './device-endpoint.mjs';
+import {createDeviceEndpoint,parseDeviceEntries} from './device-endpoint.mjs';
 import {createStreamingSpeakerRoutingService} from '../speaker-native/stream-service.mjs';
 
 const TOKEN = 'device-fixture-token-0123456789abcdef';
@@ -16,6 +16,11 @@ const SESSION = 'agent:makaron:feishu:group:oc_fixture';
 const record = (overrides = {}) => ({id:'speaker-test',token:TOKEN,sessionKey:SESSION,agentId:'makaron',callerId:'tianyi',permissionProfile:'personal-tianyi',model:'seeduplex',...overrides});
 const floatAudio = samples => {const b = Buffer.alloc(samples.length * 4);samples.forEach((v, i) => b.writeFloatLE(v, i * 4));return b.toString('base64');};
 
+// The speaker's own notices (leaving the room's talk, asking again) are worded from their facts: this writer, the default
+// of every fixture that names none, stands in for the board's fast model and words them from the facts alone.
+const BACKGROUND_LEAVE_LINE = '写：你们在聊天，我先退出', UNHEARD_TURN_LINE = '写：没听清，请再说一遍';
+const deviceWriter = async request => request.purpose === 'leave' && /互相聊天/u.test(request.facts.what) ? BACKGROUND_LEAVE_LINE
+  : request.purpose === 'unheard' && /没识别出来/u.test(request.facts.what) ? UNHEARD_TURN_LINE : '';
 async function fixture(options = {}) {
   const peers = [], audit = [];
   class ProviderSocket extends EventEmitter {
@@ -26,7 +31,7 @@ async function fixture(options = {}) {
     close() {this.readyState = 3;this.emit('close');}
   }
   const gateway = options.gateway ?? {request:async method => method === 'tools.catalog' ? {groups:[{tools:[{id:'web_search'}]}]} : {ok:true}};
-  const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},speakerRouting:options.speakerRouting,factsWriter:options.factsWriter,hostTts:options.hostTts,lookupRecovery:{waitAskMs:options.waitAskMs??[5000],toolFailureMs:options.toolFailureMs??5000,resultSilenceMs:options.resultSilenceMs??5000,staleSpeechMs:options.staleSpeechMs??150},audit:v => audit.push(v)});
+  const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},speakerRouting:options.speakerRouting,factsWriter:'factsWriter' in options ? options.factsWriter : deviceWriter,hostTts:options.hostTts,lookupRecovery:{waitAskMs:options.waitAskMs??[5000],toolFailureMs:options.toolFailureMs??5000,resultSilenceMs:options.resultSilenceMs??5000,staleSpeechMs:options.staleSpeechMs??150},audit:v => audit.push(v)});
   let busy = false;
   const endpoint = createDeviceEndpoint({directVoice,wsModule:ws,devices:parseDeviceEntries(options.records??[record(options.record),...(options.extraDevices ?? [])],options.fixedEntries??[]),audit:v => audit.push(v),
     maxBufferedBytes:options.maxBufferedBytes,robotEvaluate:options.robotEvaluate,visionPath:options.visionPath,describeImage:options.describeImage,isSessionBusy:() => busy,tickMs:10,idleMs:options.idleMs ?? 5000,initialIdleMs:options.initialIdleMs ?? 5000,followUpMs:options.followUpMs ?? 5000,chatterMs:options.chatterMs ?? 5000,
@@ -228,6 +233,10 @@ const waitFor = async (predicate, label, ms = 5000) => {const end = Date.now() +
 const newsGateway = {request:async method => method === 'tools.catalog' ? {groups:[{tools:[{id:'web_search'}]}]} : {ok:true,output:{content:[{type:'text',text:'今日新闻摘要'}]}}};
 // A lookup the Gateway refuses at once, like the unconfigured calendar on the
 // Shanghai node did before local Feishu tools were gated on configuration.
+// A failed lookup, or a result left untold, is told from its facts: this writer stands in for the board's fast model and
+// words the line from the facts alone (what the lookup was about), so the line heard shows the facts reached it.
+const lookupWriter = async request => request.purpose === 'failed' ? `写：${request.facts.about}没查成` : request.purpose === 'result' ? `写：${request.facts.about}有结果了` : '';
+const FAILURE_LINE = '写：今天的工作安排没查成', RESULT_LINE = '写：最近新闻有结果了';
 const failingGateway = {request:async method => {if (method === 'tools.catalog') return {groups:[{tools:[{id:'web_search'}]}]};if (method === 'tools.invoke') throw Error('Gateway unavailable');return {ok:true};}};
 const commits = f => f.peers[0].sent.filter(e => e.type === 'speech_text_buffer.commit').map(e => e.text);
 
@@ -276,15 +285,32 @@ test('a slow lookup while the room talks is answered, not taken for background t
   assert(!commits(f).includes(BACKGROUND_LEAVE_LINE));
 });
 
+test('no fixed notice is left on the speaker, and with no line written it leaves the room\'s talk without a word', async t => {
+  assert.equal('BACKGROUND_LEAVE_LINE' in deviceModule, false);assert.equal('UNHEARD_TURN_LINE' in deviceModule, false);
+  for (const factsWriter of [undefined, async () => {throw Error('writer down');}]) {
+    const f = await fixture({followUpMs:1000,chatterMs:120,chatterSpeechGraceMs:150,factsWriter});t.after(f.close);
+    const device = await f.connect();t.after(() => device.close());
+    device.send(JSON.stringify({type:'call.start'}));
+    await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
+    device.send(JSON.stringify({type:'playback.state',speaking:true}));await delay(20);
+    device.send(JSON.stringify({type:'playback.state',speaking:false}));await delay(20);
+    const chatter = setInterval(() => f.peers[0].emit('message', Buffer.from(JSON.stringify({type:'conversation.item.input_audio_transcription.started'})), false), 15);
+    t.after(() => clearInterval(chatter));
+    await f.until(() => device.events.some(e => e.type === 'call.closed'), 'it leaves');clearInterval(chatter);
+    assert.equal(device.events.find(e => e.type === 'call.closed').reason, 'background-speech');
+    assert.deepEqual(commits(f), [], 'without a word');
+  }
+});
+
 test('a lookup that fails at once and gets no reply makes V say so instead of hanging up (2026-10-19 11:03)', async t => {
   // On the Shanghai node the unconfigured feishu_calendar failed in 1 ms; any lookup that fails at once.
-  const f = await fixture({gateway:failingGateway,toolFailureMs:100,followUpMs:300,idleMs:300});t.after(f.close);
+  const f = await fixture({gateway:failingGateway,toolFailureMs:100,followUpMs:300,idleMs:300,factsWriter:lookupWriter});t.after(f.close);
   const device = await f.connect();t.after(() => device.close());
   device.send(JSON.stringify({type:'call.start'}));
   await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
   nativeCall(f, 'cal', 'web_search', {query:'今天的工作安排'});
   await f.until(() => f.audit.some(e => e.type === 'tool.delivered' && e.callId === 'cal' && e.result.error), 'tool failed');
-  await waitFor(() => commits(f).includes(TOOL_FAILURE_LINE), 'V says the lookup failed');
+  await waitFor(() => commits(f).includes(FAILURE_LINE), 'V says the lookup failed, in a line written from its facts');
   assert(!device.events.some(e => e.type === 'call.closed'), 'not hung up in silence');
   assert(f.audit.some(e => e.type === 'lookup.failure-notice' && e.tool === 'web_search' && e.spoken));
   // The room then has the normal follow-up window to answer the question.
@@ -293,11 +319,11 @@ test('a lookup that fails at once and gets no reply makes V say so instead of ha
   device.send(JSON.stringify({type:'playback.state',speaking:true}));await delay(20);
   device.send(JSON.stringify({type:'playback.state',speaking:false}));
   await f.until(() => device.events.some(e => e.type === 'call.closed'), 'follow-up close');
-  assert.equal(commits(f).filter(text => text === TOOL_FAILURE_LINE).length, 1, 'said once');
+  assert.equal(commits(f).filter(text => text === FAILURE_LINE).length, 1, 'said once');
 });
 
 test('a failed lookup V answers itself, or a new turn takes over, gets no extra line', async t => {
-  const f = await fixture({gateway:failingGateway,toolFailureMs:100});t.after(f.close);
+  const f = await fixture({gateway:failingGateway,toolFailureMs:100,factsWriter:lookupWriter});t.after(f.close);
   const device = await f.connect();t.after(() => device.close());
   device.send(JSON.stringify({type:'call.start'}));
   await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
@@ -312,11 +338,11 @@ test('a failed lookup V answers itself, or a new turn takes over, gets no extra 
   await f.until(() => f.audit.some(e => e.type === 'tool.delivered' && e.callId === 'cal2'), 'second failure');
   provide(f, {type:'conversation.item.input_audio_transcription.completed',transcript:'不用了，你上网查一下 NBA'});
   await delay(2600);
-  assert(!commits(f).includes(TOOL_FAILURE_LINE));
+  assert(!commits(f).includes(FAILURE_LINE));
 });
 
 test('a result swallowed by an ASR turn that opens right after it is offered, not hung up on (2026-10-20 11:30)', async t => {
-  const f = await fixture({gateway:newsGateway,followUpMs:200,idleMs:200,resultSilenceMs:600,chatterSpeechGraceMs:100,inputSilentMs:100});t.after(f.close);
+  const f = await fixture({gateway:newsGateway,followUpMs:200,idleMs:200,resultSilenceMs:600,chatterSpeechGraceMs:100,inputSilentMs:100,factsWriter:lookupWriter});t.after(f.close);
   const device = await f.connect();t.after(() => device.close());
   device.send(JSON.stringify({type:'call.start'}));
   await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
@@ -329,13 +355,28 @@ test('a result swallowed by an ASR turn that opens right after it is offered, no
   device.send(JSON.stringify({type:'playback.state',speaking:false}));
   await delay(500);
   assert(!device.events.some(e => e.type === 'call.closed'), 'an unspoken result holds the follow-up window');
-  await waitFor(() => commits(f).includes(TOOL_RESULT_PROMPT_LINE), 'V offers the result');
+  await waitFor(() => commits(f).includes(RESULT_LINE), 'V offers the result, in a line written from its facts');
   assert(!device.events.some(e => e.type === 'call.closed'));
   assert(f.audit.some(e => e.type === 'lookup.result-prompt' && e.tool === 'web_search' && e.spoken));
 });
 
+test('a failed lookup with no writer (or a writer that fails) is not told at all: no fixed line, and the call goes on', async t => {
+  for (const factsWriter of [undefined, async () => {throw Error('writer down');}]) {
+    const f = await fixture({gateway:failingGateway,toolFailureMs:100,factsWriter});t.after(f.close);
+    const device = await f.connect();t.after(() => device.close());
+    device.send(JSON.stringify({type:'call.start'}));
+    await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
+    nativeCall(f, 'cal', 'web_search', {query:'今天的工作安排'});
+    await f.until(() => f.audit.some(e => e.type === 'lookup.failure-notice'), 'the recovery came due');
+    await f.until(() => f.audit.some(e => e.type === 'speech.host-line' && e.purpose === 'failed'), 'decided');
+    assert.equal(f.audit.find(e => e.type === 'speech.host-line' && e.purpose === 'failed').outcome, factsWriter ? 'failed' : 'silent');
+    await delay(50);assert(!commits(f).some(text => /没查成|再试/u.test(text)), 'nothing about the failure said');
+    assert(!device.events.some(e => e.type === 'call.closed'), 'and the call goes on');
+  }
+});
+
 test('a result V starts answering gets no prompt', async t => {
-  const f = await fixture({gateway:newsGateway,resultSilenceMs:100});t.after(f.close);
+  const f = await fixture({gateway:newsGateway,resultSilenceMs:100,factsWriter:lookupWriter});t.after(f.close);
   const device = await f.connect();t.after(() => device.close());
   device.send(JSON.stringify({type:'call.start'}));
   await f.until(() => device.events.some(e => e.type === 'call.ready'), 'ready');
@@ -345,7 +386,7 @@ test('a result V starts answering gets no prompt', async t => {
   provide(f, {type:'response.output_audio.delta',response_id:'news-answer',delta:floatAudio([0.1])});
   provide(f, {type:'response.done',response_id:'news-answer',response:{id:'news-answer',status:'completed'}});
   await delay(2200);
-  assert(!commits(f).includes(TOOL_RESULT_PROMPT_LINE));
+  assert(!commits(f).includes(RESULT_LINE));
 });
 
 test('a user turn that never gets text after the microphone went quiet is asked again, once (2026-10-20 11:29)', async t => {

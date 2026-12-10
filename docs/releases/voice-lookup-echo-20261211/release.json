@@ -1,0 +1,60 @@
+{
+  "version": "voice-lookup-echo.20261211.1",
+  "verifiedAt": "2026-12-11T00:53:00+08:00",
+  "sourceCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
+  "mergePRs": [
+    398,
+    394,
+    395,
+    396,
+    391,
+    392,
+    351
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
+  "filesSha256": "d3af98fea59cc609aa00c70f0c39f16179793f103f00d22142b5918e61b433a2",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-11T00:51:48+08:00",
+  "configuration": [
+    "web 节点语音服务 rtc-h5.env 追加 VOICE_LESSON_THINK=1 与 VOICE_MODEL_TRAITS={\"gpt-live-11\":{\"explains\":\"lesson\"},\"seedrealtime\":{\"scriptAsResult\":false}}（备份 rtc-h5.env.bak-20261211-lookup-echo）。",
+    "devices 节点 voice.env 追加 VOICE_MODEL_TRAITS={\"seedrealtime\":{\"scriptAsResult\":false}}（备份 voice.env.bak-20261211-lookup-echo）。",
+    "#351 的 SR 自己念讲稿随代码上线但在生产关闭：开外放时每通第一段讲解在合成电话里没声 15–50 s，修好后只改配置打开。"
+  ],
+  "changes": [
+    "先查再答（#391）：来电者提到的人、小名、公司项目、计划，以及给建议前需要了解的来电者情况，语音模型先用 memory_search 查再答。",
+    "轻后台讨论（#392，VOICE_LESSON_THINK=1）：讲解工具也接“你怎么看/下一步怎么做”，写手并行查记忆和网页，先交前两句再交其余；讨论配图只用对比和便签。GPT Live 1.1 用讲解方式说明（explains:'lesson'）。",
+    "讲稿单句超过上限时在分句处截断，讨论句 120 字内保持完整（原来从词中间切断）。",
+    "本人链接通话报告（#394）：conversation-calls.mjs begin() 不再跳过本人入口，有确认发群目标时与群入口一样只发状态卡和电话纪要，不再逐轮发卡。",
+    "回声判定统一（#395）：echo-guard.mjs 每通电话建一次，各适配器都问它；模型差异只在 echo trait；行为不变；已随服务打包。",
+    "首页更新日志 voice-lookup-echo.20261211.1、CHANGELOG.md、App 内 H5 更新列表同批更新；#351 自带的 voice-lesson-reading 首页条目因生产关闭而移除。"
+  ],
+  "acceptance": [
+    "Tianyi 12-10 23:29 真手机验收查人查事候选 lookup-combined-20261210（#391+#392+#351），评价体验超级好；12-11 同意本发布方案（SR scriptAsResult 关闭）并要求上线。",
+    "合并候选 owner-echo-20261211（15a5085d，与发布代码一致）在发布配置上合成电话：SR 与 GPT Live 1.1 查人、查项目、讨论无退化（首音 SR ~1 s、GPT Live ~2 s；讨论实质内容 SR 6.9–8.3 s、GPT Live 8.3 s）；SR 讨论以插播完整送达、无清除无重复；本人链接入口只发状态卡和电话纪要。均为合成输入，非真机验收。",
+    "#398 CI、main CI（11acb79e）通过；npm test 2018/2018；check:ios-shell、test:speaker-native、release_fleet_test、verify-package 通过。",
+    "两节点 11acb79e、filesSha256 一致且 ready；运行进程环境含上述配置；生产运行目录 changelog.mjs 含 voice-lookup-echo.20261211.1、含 echo-guard.mjs；发布未重启 Gateway（PID 1959582，12-10 23:18 起，与本次发布无关）；发布后服务日志无错误。"
+  ],
+  "knownIssues": [
+    "记忆里太久没更新的项目，讨论时可能照旧情况说。",
+    "偶尔 V 先说“已经在办了”，几秒后才交给后台；后台结果有时念成长汇报。",
+    "SR 对部分“讲讲…”问题自己口头回答，不调用讲解工具。",
+    "SR 讲解第一段出声在合成电话里约 9.5 s（scriptAsResult 开时约 5.9 s）。",
+    "强回声合成电话里，SR 丢掉对自己回声的回答后可能不再出声（#385 起线上即如此）。",
+    "#351 外放第一段讲解没声未修，SR scriptAsResult 在生产关闭。"
+  ],
+  "notVerified": [
+    "发布后生产的合成通话未打：生产入口要求本人飞书登录。",
+    "合并后的版本未在真手机上验收；本人链接的电话纪要卡在真群里未看过。"
+  ]
+}

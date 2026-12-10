@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
+import {DOUBAO_PERSONAL_GREETING,Pcm24To16Resampler,READ_SCRIPT,classifySeeduplexError} from '../seeduplex-realtime-provider.mjs';
 import {playbackEchoLike} from './playback-echo.mjs';
 import {SPOKEN_MS_PER_CHAR} from './playback-position.mjs';
 
@@ -72,6 +72,8 @@ const FRAME_GAP_MS = 500;
 // happens when the line is free).
 const SWITCH_WAIT_MS = 8000;
 const CALL_LOG_LINES = 16;
+// The model's reply to that result is the lesson being said when it comes within this long of it.
+const SCRIPT_REPLY_MS = 8000;
 const units = text => (String(text ?? '').match(/\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? []).length;
 // The part of a line from the start of the sentence that `chars` characters reach into.
 function fromSentence(text, chars) {
@@ -109,6 +111,7 @@ export class SeedRealtimeBridge {
     this.retiredOutput = new Set();
     this.pendingTools = new Map();
     this.backgroundTools = new Map();
+    this.heldTools = new Set();
     this.pendingQuestions = new Map();
     this.hostQueue = [];
     this.lastImageAt = -Infinity;
@@ -399,6 +402,12 @@ export class SeedRealtimeBridge {
       this.outputId = null;
       // With V's line just sent and nobody mid-turn, this response is that line.
       this.hostResponse = this.hostSent && !this.turn?.voiced && performance.now() - this.hostSent.at < 3000 ? {...this.hostSent,id:this.audioResponseId,bytes:0} : null;
+      const script = this.scriptResult;
+      this.scriptResult = null;
+      if (!this.hostResponse && script && !this.turn?.voiced && performance.now() - script.at < SCRIPT_REPLY_MS) {
+        this.hostResponse = {text:script.text,caption:false,source:'lesson-read',again:false,read:true,id:this.audioResponseId,bytes:0};
+        r.onDiagnostic?.({stage:'script-read',chars:Array.from(script.text).length});
+      }
       this.spoken = {id:this.audioResponseId,text:this.hostResponse?.text ?? '',host:this.hostResponse,generated:false};
       if (this.hostResponse) this.remember(this.hostResponse.text);
       this.hostSent = null;
@@ -423,6 +432,7 @@ export class SeedRealtimeBridge {
       if (this.outputId) this.retiredOutput.add(this.outputId);
       if (this.retiredOutput.size > 128) this.retiredOutput.delete(this.retiredOutput.values().next().value);
       this.outputId = null;
+      if (this.responseActive) r.onReplyClosed?.();
       this.responseActive = false;
       this.speechCaption = null;
       this.canceledAt = performance.now();
@@ -577,7 +587,7 @@ export class SeedRealtimeBridge {
         break;
       case 'response.done':
         if (this.spoken?.id === this.audioResponseId) this.spoken.generated = true;
-        if (this.responseActive) r.onResponseDone?.({status:'completed',...meta});
+        if (this.responseActive) { r.onResponseDone?.({status:'completed',...meta}); r.onReplyClosed?.(); }
         this.responseActive = false;
         this.hostResponse = null;
         break;
@@ -621,13 +631,27 @@ export class SeedRealtimeBridge {
     for (const id of batch.keys()) this.pendingTools.delete(id);
     this.send({type:'conversation.item.create',items:[...batch.values()]});
   }
-  beginBackgroundTool(callId,question) {
+  // `hold`: the call stays open and is answered when the work is done (a lesson whose script is its result).
+  beginBackgroundTool(callId,question,{hold=false}={}) {
     this.adoptBackgroundTool(callId,question);
+    if (hold) { this.heldTools.add(callId); return; }
     this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
+  /** V's reply is open from response.created to its done or cancel (the turn-end signal every adapter gives, see SeedDuplex's). */
+  replyOpen() { return Boolean(this.responseActive); }
   completeBackgroundTool(callId,result,options={}) {
-    if (!this.backgroundTools.delete(callId) || result?.cancelled) return;
+    if (!this.backgroundTools.delete(callId)) return;
+    if (this.heldTools.delete(callId)) {
+      // The script is the call's own result: the model says it in its own turn, so its turn state stays whole. Its
+      // reply is still V's lesson to the service (scriptReply): the floor judge weighs what is said over it, and the
+      // rest of it can be said on, as for a script the service speaks.
+      const script = options.script === true && typeof options.spokenText === 'string' && options.spokenText ? options.spokenText : null;
+      if (script) this.scriptResult = {text:script,at:performance.now()};
+      this.submitToolResult(callId,script ? {script,instruction:READ_SCRIPT} : result?.cancelled ? {cancelled:true,instruction:'这件事不用讲了，不要提它。'} : result);
+      return;
+    }
+    if (result?.cancelled) return;
     const spoken = options.spokenText || result?.result || result?.text || result?.error;
     if (typeof spoken !== 'string' || !spoken) return;
     // SeedRealtime keeps what it speaks in its own history. A user item here

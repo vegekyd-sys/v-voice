@@ -38,3 +38,17 @@ test('a lookup the voice model cannot make is handed to the backend, where there
  assert.equal(VOICE_TASK_ROUTING.startsWith(VOICE_HANDOFF_RULE),true);
  for(const part of ['东西都在手上吗','一口气能做完吗','只影响这通电话吗','不能“差不多”'])assert.ok(VOICE_HANDOFF_RULE.includes(part),part);
 });
+
+// Tianyi (12/09): a call is fast first; V answers with what it has and asks before handing a question on to dig deeper.
+test('V answers a question first and asks before digging deeper; asking where to go is advice, not a plan',()=>{
+ assert.match(VOICE_HANDOFF_RULE,/快是第一位的/u);assert.match(VOICE_HANDOFF_RULE,/问一句要不要多花点时间仔细查一遍/u);
+ // (Tianyi 12/09: callers do not know what "后台" is; V offers to take longer and look into it thoroughly.)
+ assert.match(VOICE_HANDOFF_RULE,/对他不说“后台”/u);
+ assert.match(VOICE_HANDOFF_RULE,/来电者说要、好、查吧，这一轮就调用 delegate_to_v/u);
+ // (Candidate call 86d4b442: on "核对一下" the model called nothing and said the check had come back.)
+ assert.match(VOICE_HANDOFF_RULE,/这一轮没有调用工具拿到新结果，就不能说“核过了”“核对结果出来了”/u);
+ assert.doesNotMatch(VOICE_HANDOFF_RULE,/再在同一轮调用 delegate_to_v 去查实/u);
+ assert.match(VOICE_HANDOFF_RULE,/问去哪好、哪个好、怎么选是问你的建议/u);
+ // (Call 4bb41703: a project's progress answered from memory with no question after it.)
+ assert.match(VOICE_HANDOFF_RULE,/凭记忆回答工作、项目、产品此刻做到哪了，要说明这是之前记下的/u);
+});

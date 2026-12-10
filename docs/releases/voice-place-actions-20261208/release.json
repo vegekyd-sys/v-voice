@@ -1,0 +1,41 @@
+{
+  "version": "voice-place-actions.20261208.1",
+  "verifiedAt": "2026-12-08T19:40:00+08:00",
+  "sourceCommit": "3e7b27f54636fe9236abf0c4373c235765e4854f",
+  "mergePRs": [
+    367
+  ],
+  "previousRunningCommit": "682822e97d9c226e7b406b18381b76f124a628ca",
+  "filesSha256": "9755fece7f216eb6db458a243de24500d52ab8c9fb4deefb3a9f1d31fecfc8d7",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "iosShellRevision": "dffe4a746c952c1828a79078e0f9b7245637ad364be02cb66604a1751c3b5a71",
+  "publishedAt": "2026-12-08T19:34:46+08:00",
+  "configuration": [
+    "无配置变更。"
+  ],
+  "changes": [
+    "地点卡片（design D，Tianyi 12/08 从 5 个方案中选定）：卡片底部虚线底栏，左边灰色小字「导航」，右边粉色电话按钮（只有图标，tel: 链接，多个号码取第一个，place-links.mjs callLink）；没电话的店只显示导航。每张卡片按自己的内容定高，短卡片底下不再留白。地图下方路线行的导航保持浅色胶囊。",
+    "App build 61（同一 PR）：H5WebHost.outside 放行 tel:/sms:/mailto: 等外部链接交给 iOS 打开；javascript/file/data/blob/about/vvoice-h5 和带账号密码的链接仍拒绝。build 60 及以前点电话无反应。原生 App 不随服务器发布，需另行安装。",
+    "首页更新日志、CHANGELOG.md、docs/places.md 同批更新。"
+  ],
+  "acceptance": [
+    "WebKit 预览截图（有电话/无电话两种卡片），Tianyi 先否决文字按钮和淡紫圆按钮，再从 A–E 五个方案中选 D，并确认 D 的间距调整。",
+    "PR #367 CI、main CI 通过；npm test 1866/1866；iOS H5ShellTests 12/12。",
+    "App build 61 签名校验通过，12/08 19:25 经 Tianyi 同意装到其 iPhone（Bundle Version 61）。",
+    "两节点 3e7b27f5、filesSha256 一致；Gateway 未重启；生产网页节点下发的 App 页面 revision dffe4a74，含新底栏样式。"
+  ],
+  "notVerified": [
+    "真机上点电话按钮能否直接弹出拨号（build 61 + 生产页面）尚待 Tianyi 确认。",
+    "未从公网入口按 App 路径取 ios-shell-release.json（本机直连缺 Host 头返回 403）；改为核对运行目录中的文件。"
+  ]
+}

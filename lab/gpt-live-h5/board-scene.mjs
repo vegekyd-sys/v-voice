@@ -5,12 +5,19 @@
 
 import {compileFormula, fitRange, sampleFormula} from './board-plot.mjs';
 
-export const BOARD_LIMITS = Object.freeze({blocks: 6, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
+export const BOARD_LIMITS = Object.freeze({blocks: 8, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
+// How many blocks a page of the canvas holds. A page taller than its panel is drawn smaller to fit, down to a
+// limit, then scrolls, and follows V's voice down it (board.jsx). Four was too few for a lesson: Tianyi (12-10)
+// asked for richer lessons, more than six blocks to a page if need be.
+export const PAGE_BLOCKS = BOARD_LIMITS.blocks;
 export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list', 'steps', 'compare', 'stats', 'bars', 'table', 'flow',
   // The diagram kit: shapes an explanation is built from (see BLOCKS below).
   'tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw',
   // A thing V made in this call (board-assets.mjs): a picture or a video, by its id on the call's shelf.
   'work',
+  // Places found in the call (board-places.mjs): a card for each, facts from the lookup; and a map of them (or of
+  // any places found), either one on a page alone or the two together.
+  'places', 'map',
 
   // A pitch with names placed on it (VOICE_BOARD_CANVAS): a line-up by position.
   'stage']);
@@ -62,6 +69,8 @@ const unique = (items, prefix) => {
     return id === item.id ? item : {...item, id};
   });
 };
+// A point on the earth, to a tenth of a metre or so; null when it is not one.
+const coordinate = value => value && Number.isFinite(value.lat) && Number.isFinite(value.lng) && Math.abs(value.lat) <= 90 && Math.abs(value.lng) <= 180 ? {lat: Math.round(value.lat * 1e6) / 1e6, lng: Math.round(value.lng * 1e6) / 1e6} : null;
 const entries = (raw, prefix) => unique(list(raw, BOARD_LIMITS.items).map((item, index) => {
   const entry = typeof item === 'string' ? {h: item} : item && typeof item === 'object' ? item : {};
   const h = text(entry.h ?? entry.label ?? entry.title, 60);
@@ -278,6 +287,59 @@ const BLOCKS = {
     }).filter(Boolean);
     return optional({base: 'pitch', items: chips, edges}, 'h', text(raw.h, 40));
   },
+  // Places found in a call (board-places.mjs): a card for each. The facts on a card come from the place lookup
+  // (places.mjs), never from a model; `d` is the one line of why, `q` where V names it.
+  places(raw) {
+    const items = unique(list(raw.items, 6).map((item, index) => {
+      if (!item || typeof item !== 'object') return null;
+      const h = text(item.h ?? item.name, 40), at = coordinate(item);
+      if (!h || !at) return null;
+      const card = optional({id: ident(item.id, `p${index + 1}`), h, ...at}, 'd', text(item.d, 40));
+      if (Number.isFinite(item.metres) && item.metres >= 0) card.metres = Math.round(item.metres);
+      const rating = Number(item.rating?.value);
+      if (rating > 0 && rating <= 10) card.rating = optional(optional({value: Math.round(rating * 10) / 10}, 'count', Number.isSafeInteger(item.rating.count) && item.rating.count > 0 ? item.rating.count : 0), 'source', text(item.rating.source, 16));
+      optional(card, 'price', text(item.price, 16));
+      if (item.hours && typeof item.hours === 'object' && text(item.hours.span, 40)) { card.hours = {span: text(item.hours.span, 40)}; if (typeof item.hours.open === 'boolean') card.hours.open = item.hours.open; }
+      optional(card, 'phone', text(item.phone, 24).replace(/[^\d+()\- ]/gu, ''));
+      optional(card, 'address', text(item.address, 120));
+      if (typeof item.site === 'string' && /^https:\/\/[^\s"'<>]{4,400}$/u.test(item.site)) card.site = item.site;
+      return quoted(optional(card, 'img', text(item.img, 40)), item);
+    }).filter(Boolean), 'p');
+    if (!items.length) return null;
+    // `datum`: gcj02 when the places came from Amap (its coordinates and links are in GCJ-02); else WGS84.
+    return optional(optional({items}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40));
+  },
+  // A map of places found in a call: a numbered pin for each spot, and where distances are measured from (`here`:
+  // the caller, or a place they named). A spot that is also a card on the page (the same id) is lit, and its way
+  // drawn, when V or the caller is on that card; a spot without a card follows V's words itself (`q`).
+  // Coordinates only from the lookup, as on the cards.
+  map(raw) {
+    const spots = unique(list(raw.spots, 8).map((spot, index) => {
+      if (!spot || typeof spot !== 'object') return null;
+      const h = text(spot.h ?? spot.name, 40), at = coordinate(spot);
+      if (!h || !at) return null;
+      return quoted({id: ident(spot.id, `s${index + 1}`), h, ...at}, spot);
+    }).filter(Boolean), 's');
+    if (!spots.length) return null;
+    const here = coordinate(raw.here);
+    const block = optional(optional(optional({spots}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : ''), 'h', text(raw.here.h, 30)) : null);
+    // `route`: the way from `here` to one spot, as V's map tool found it (places-call.mjs showRoute): its mode, how far
+    // and how long, its line ([lng, lat] points) and the map tool's navigation link.
+    const way = raw.route;
+    if (here && way && typeof way === 'object' && spots.some(spot => spot.id === way.spot) && ['walking', 'transit', 'driving', 'bicycling'].includes(way.mode)
+      && Number.isFinite(way.metres) && Number.isFinite(way.seconds)) {
+      const line = (Array.isArray(way.line) ? way.line : []).slice(0, 400).filter(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+      // `also`: how long another way takes (driving beside public transport), told under the map, not drawn.
+      const also = (Array.isArray(way.also) ? way.also : []).filter(other => ['walking', 'transit', 'driving', 'bicycling'].includes(other?.mode) && other.mode !== way.mode
+        && Number.isFinite(other.metres) && Number.isFinite(other.seconds)).slice(0, 2).map(other => ({mode: other.mode, metres: Math.max(0, Math.round(other.metres)), seconds: Math.max(0, Math.round(other.seconds))}));
+      block.route = {spot: way.spot, mode: way.mode, metres: Math.max(0, Math.round(way.metres)), seconds: Math.max(0, Math.round(way.seconds)), line: line.length >= 2 ? line : [],
+        ...(also.length ? {also} : {}), ...(typeof way.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?[^\s"'<>]{4,580}$/u.test(way.open) ? {open: way.open} : {})};
+    }
+    // `map`: Amap's browser key and security code, for a real map of Amap's places (board-places.mjs).
+    const hex = value => typeof value === 'string' && /^[0-9a-f]{32}$/u.test(value);
+    if (block.datum === 'gcj02' && hex(raw.map?.key) && hex(raw.map?.code)) block.map = {key: raw.map.key, code: raw.map.code};
+    return block;
+  },
 };
 // Numbers from 0 to 1000 (a place on a picture or a pitch), or null.
 const point = (value, size) => Array.isArray(value) && value.length === size && value.every(number => Number.isFinite(Number(number)))
@@ -447,7 +509,15 @@ export function normalizeOp(raw) {
   }
 }
 
-const focusTargets = block => block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? [];
+/** The place cards on a page, by id: "the block/the card" for each (a map's spot with the same id is that card's). */
+export const placeCards = scene => {
+  const cards = new Map();
+  for (const block of scene?.blocks ?? []) if (block.t === 'places') for (const item of block.items) if (!cards.has(item.id)) cards.set(item.id, `${block.id}/${item.id}`);
+  return cards;
+};
+// (A map's spots that are cards on the page are lit by their cards; the others follow V's words themselves.)
+const focusTargets = (block, scene = null) => block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes
+  : block.t === 'map' ? (scene ? block.spots.filter(spot => !placeCards(scene).has(spot.id)) : block.spots) : block.items ?? [];
 /**
  * The things named on a page, in the order they are laid out (the items of its lists, steps and
  * comparisons that have a name; six at most). For a voice that explains in its own words: told what
@@ -455,7 +525,7 @@ const focusTargets = block => block.t === 'compare' ? block.cols : block.t === '
  */
 export function namedThings(scene, limit = 6) {
   const names = [];
-  for (const block of scene?.blocks ?? []) for (const item of focusTargets(block)) {
+  for (const block of scene?.blocks ?? []) for (const item of focusTargets(block, scene)) {
     const name = String(item?.h ?? item?.label ?? '').trim();
     if (name && Array.from(name).length <= 24 && !names.includes(name)) names.push(name);
   }
@@ -464,13 +534,38 @@ export function namedThings(scene, limit = 6) {
 /** Whether a focus id ("block" or "block/item") points at something on screen. */
 export function focusExists(scene, id) {
   const [blockId, itemId] = id.split('/'), block = scene.blocks.find(b => b.id === blockId);
-  return Boolean(block) && (itemId === undefined || focusTargets(block).some(item => item.id === itemId));
+  return Boolean(block) && (itemId === undefined || focusTargets(block, scene).some(item => item.id === itemId));
 }
 
 export const loose = value => value.replace(/[\s，。！？、；：,.!?;:"'“”‘’（）()\-—*]/gu, '').toLowerCase();
 // The start of a quote that counts as "V has begun saying it". Four Chinese
 // characters are distinctive; four Latin letters ("ther") are not.
 export const quoteHead = quote => quote.slice(0, Math.min(quote.length, /^[\x00-\x7f]*$/u.test(quote) ? 10 : 4));
+// Where V said a quote in other words: a model reading a script it was handed says a phrase its own way now and
+// then ("又散开来的" for "再散开来的"), and the quote, copied from the script, is then nowhere in its words. The
+// start of the stretch of `all` (loose) of the quote's length that shares the most pairs of neighbouring characters
+// with it, if they are at least 60% of both (and three or more): searched from `from` on first, so pieces follow the
+// voice in order, then anywhere. -1 when nothing is that close. Only for a quote that is not there word for word.
+const pairsOf = chars => { const pairs = new Map(); for (let i = 0; i + 1 < chars.length; i++) { const pair = chars[i] + chars[i + 1]; pairs.set(pair, (pairs.get(pair) ?? 0) + 1); } return pairs; };
+export function reworded(quote, all, from = 0) {
+  const q = Array.from(quote), text = Array.from(all);
+  if (q.length < 4 || text.length < q.length) return -1;
+  const want = pairsOf(q), total = q.length - 1;
+  const best = (start, end) => {
+    let score = 0, where = -1;
+    for (let i = start; i + q.length <= end; i++) {
+      const have = pairsOf(text.slice(i, i + q.length));
+      let shared = 0;
+      for (const [pair, count] of want) shared += Math.min(count, have.get(pair) ?? 0);
+      if (shared >= 3 && shared / total >= 0.6 && shared > score) { score = shared; where = i; }
+    }
+    return where;
+  };
+  // (Positions in characters, as `all.indexOf` counts them for the loose text: one per code unit here is the same
+  // for Chinese and Latin; a character outside the BMP would shift it, and loose text has none in practice.)
+  const ahead = best(Math.max(0, from), text.length);
+  return ahead >= 0 ? ahead : best(0, text.length);
+}
 // The words in V's reply that an item hangs on: the director's quote when it
 // is really there, else the item's own wording where V used the same words
 // (its heading, a leading part of it, or its number with unit).
@@ -501,8 +596,24 @@ export function spokenProgress(scene, spoken, index) {
     const quote = block.q ? loose(block.q) : '';
     if (quote && all.includes(quote) && heard.indexOf(quoteHead(quote)) < 0) ahead.push(block.id);
   }
-  for (const block of scene.blocks) for (const item of focusTargets(block)) {
+  // (Where the last piece was found in V's words: a quote said in other words is looked for after it first.)
+  let cursor = 0;
+  for (const block of scene.blocks) for (const item of focusTargets(block, scene)) {
     const quote = anchorOf(item, all);
+    // (Only a piece with nothing of V's words to hang on — its quote is not there and neither are its name or number —
+    // is looked for in other words: every piece that hung on something before hangs on the same thing.)
+    const own = item.q ? loose(item.q) : '';
+    if (!quote && own) {
+      const found = reworded(own, all, cursor);
+      if (found >= 0) {
+        cursor = found;
+        // (As for a quote said word for word: it counts once V has begun it, the length of its head.)
+        if (heard.length < found + quoteHead(own).length) { ahead.push(`${block.id}/${item.id}`); continue; }
+        if (found > at) { at = found; focus = `${block.id}/${item.id}`; }
+        continue;
+      }
+    }
+    if (quote) cursor = Math.max(cursor, all.indexOf(quote));
     // No words of V's to tie the item to (or a miscopied quote): it is never held back.
     if (!quote) continue;
     // The quote counts once V has started saying it, not only when finished.
@@ -542,15 +653,17 @@ export function spokenProgress(scene, spoken, index) {
   // (A page without pinned places answers as it always has.)
   return scene.pins?.length ? {focus, ahead, pin: place} : {focus, ahead};
 }
-const quotesOf = scene => scene.blocks.flatMap(block => [block.q, ...focusTargets(block).map(item => item.q), ...(block.t === 'flow' || block.t === 'stage' ? block.edges.map(edge => edge[3]) : [])]).filter(Boolean);
+const quotesOf = scene => scene.blocks.flatMap(block => [block.q, ...focusTargets(block, scene).map(item => item.q), ...(block.t === 'flow' || block.t === 'stage' ? block.edges.map(edge => edge[3]) : [])]).filter(Boolean);
 /** Whether `text` is (part of) the script this scene's pieces hang on. */
-export const speaksOf = (scene, text) => { const all = loose(String(text ?? '')); return quotesOf(scene).some(quote => all.includes(loose(quote))); };
+export const speaksOf = (scene, text) => { const all = loose(String(text ?? '')); return quotesOf(scene).some(quote => all.includes(loose(quote)) || reworded(loose(quote), all) >= 0); };
 /**
  * A script captioned as far as the voice has got (a model that reads it itself): the cues it has
  * not reached are not in the caption yet. They are put after it, so those pieces wait for the
  * voice like the rest instead of counting as tied to nothing V says.
  */
-export const withCuesToCome = (scene, text) => `${text ?? ''}\n${quotesOf(scene).join('。')}`;
+// (A cue V has already said, word for word or in other words, is not put after it again: said in other words, the
+// copy at the end would be found first and the piece would wait for the end of the caption.)
+export const withCuesToCome = (scene, text) => { const all = loose(String(text ?? '')); return `${text ?? ''}\n${quotesOf(scene).filter(quote => all.includes(loose(quote)) || reworded(loose(quote), all) < 0).join('。')}`; };
 /** A lesson before its first word: every piece that hangs on the script is still to come. */
 export const unspoken = scene => spokenProgress(scene, quotesOf(scene).join('。'), 0);
 export const edgeId = (block, from, to) => `${block.id}/${from}>${to}`;
@@ -652,7 +765,7 @@ export function normalizeScene(raw) {
   for (const item of Array.isArray(raw.pins) ? raw.pins.slice(0, 30) : []) if (typeof item?.img === 'string' && shown.has(item.img)) places.set(item.img, [...(places.get(item.img) ?? []), item]);
   for (const [img, items] of places) { const op = normalizeOp({op: 'pin', img, items}); if (op) scene = applyOp(scene, op); }
   const focus = typeof raw.focus === 'string' && focusExists(scene, raw.focus) ? raw.focus : '';
-  return {...scene, focus, pending: typeof raw.pending === 'string' ? text(raw.pending, 40) : null, lesson: raw.lesson === true, late: raw.late === true, ...(raw.cue === true ? {cue: true} : {}), ...(raw.canvas === true ? {canvas: true} : {}), ...(typeof raw.from === 'string' && /^z\d{1,6}$/u.test(raw.from) ? {from: raw.from} : {}), rev: raw.rev};
+  return {...scene, focus, pending: typeof raw.pending === 'string' ? text(raw.pending, 40) : null, lesson: raw.lesson === true, late: raw.late === true, ...(raw.cue === true ? {cue: true} : {}), ...(raw.canvas === true ? {canvas: true} : {}), ...(typeof raw.from === 'string' && /^z\d{1,6}$/u.test(raw.from) ? {from: raw.from} : {}), ...(raw.more === true && typeof raw.from === 'string' ? {more: true} : {}), rev: raw.rev};
 }
 
 /** The scene as the director model reads it back: compact, ids first. */
@@ -688,7 +801,7 @@ export function normalizeCanvas(raw) {
   return {zones, active};
 }
 /** What an earlier page holds, in a few words, for whoever draws next. */
-export const zoneDigest = scene => ({id: zoneId(scene), title: scene.title, room: Math.max(0, 4 - scene.blocks.length), blocks: scene.blocks.map(block => ({t: block.t, ...(block.h ? {h: block.h} : {}),
+export const zoneDigest = scene => ({id: zoneId(scene), title: scene.title, room: Math.max(0, PAGE_BLOCKS - scene.blocks.length), blocks: scene.blocks.map(block => ({t: block.t, ...(block.h ? {h: block.h} : {}),
   has: (block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? []).map(item => item.h ?? item.label).filter(Boolean).slice(0, 8)}))});
 
 /** Split a streamed model reply into JSON lines. Fences and prose are skipped. */
@@ -752,6 +865,10 @@ export function flowLayout(nodes, edges, {narrow = false} = {}) {
   const layers = [];
   for (const id of ids) (layers[depth.get(id)] ??= []).push(id);
   const rows = layers.filter(Boolean);
+  // A chain where an arrow leaps a node (A→B→C and A→C) would run that arrow through the node between,
+  // its words over the node's (12-10): set round a circle, every arrow joins two nodes side by side.
+  const leaps = rows.every(row => row.length === 1) && forward.some(([from, to]) => Math.abs(depth.get(to) - depth.get(from)) > 1);
+  if (leaps && ids.length >= 3 && ids.length <= 6) return circle(rows.flat());
   // Each node stands under what points to it, so arrows cross as little as they can.
   const place = new Map();
   rows.forEach((row, level) => {
@@ -771,3 +888,108 @@ export function flowLayout(nodes, edges, {narrow = false} = {}) {
   }));
   return {shape: 'layers', layers: rows, position};
 }
+
+/** The layout for a flow block `width` pixels wide (0 while it is not yet measured). */
+export function flowArrangement(nodes, edges, width) {
+  let {shape, layers, position} = flowLayout(nodes, edges, {narrow: width > 0 && width < 430});
+  // In a very narrow column a row of nodes would sit on top of one another: they stand in a column instead.
+  if (shape === 'row' && width > 0 && width / layers.length < 120) {
+    layers = layers.map(layer => [layer[0]]); shape = 'layers';
+    position = Object.fromEntries(layers.map(([id], index) => [id, {x: 50, y: layers.length === 1 ? 50 : index / (layers.length - 1) * 100, layer: index}]));
+  }
+  return {shape, layers, position};
+}
+
+/**
+ * A flow block in pixels: where each node stands, how tall the block is, and
+ * where each arrow starts and ends. `sizes` are the nodes' measured boxes
+ * ({id: {w, h}}, before their slight tilt); until they are known a typical
+ * node is assumed. An arrow runs between the edges of the two boxes it joins,
+ * a little outside them, so no picture covers it (it stopped a fixed distance
+ * from each node's centre, and a node with a picture is taller than that: on a
+ * phone, where the nodes stand in a column, the pictures hid nearly all of each
+ * arrow, 12-10). The block is made tall enough that every arrow keeps a length
+ * one can see between its two nodes, with room for its label.
+ */
+export const FLOW_MARGIN = 6;
+export const flowRoom = label => label ? 64 : 44;
+export function flowGeometry({shape, layers, position, edges = [], width, sizes = {}, pictured = false}) {
+  const typical = pictured ? {w: 102, h: 126} : {w: 110, h: 42};
+  const size = id => sizes[id] ?? typical;
+  const ids = layers.flat(), tallest = list => Math.max(...list.map(id => size(id).h));
+  const pad = {x: shape === 'row' ? 0 : pictured ? 62 : 56,
+    y: Math.max(pictured ? 76 : 34, tallest(ids) / 2 + FLOW_MARGIN)};
+  const across = id => shape === 'row' ? position[id].x / 100 * width : pad.x + (width - pad.x * 2) * position[id].x / 100;
+  // How far from a node's centre, going along (ux, uy), its box ends (with the margin).
+  const exit = (id, ux, uy) => Math.min(Math.abs(ux) > 1e-6 ? (size(id).w / 2 + FLOW_MARGIN) / Math.abs(ux) : Infinity,
+    Math.abs(uy) > 1e-6 ? (size(id).h / 2 + FLOW_MARGIN) / Math.abs(uy) : Infinity);
+  const arrowsAt = at => edges.map(([from, to, label]) => {
+    const a = at(from), b = at(to), dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy) || 1, ux = dx / length, uy = dy / length;
+    let lead = exit(from, ux, uy), tail = exit(to, -ux, -uy);
+    const free = length - lead - tail;
+    // Nodes too close for the room an arrow needs: a short arrow in the middle of what space there is.
+    if (free < 16) { const middle = lead + free / 2; lead = middle - 8; tail = length - middle - 8; }
+    const start = {x: a.x + ux * lead, y: a.y + uy * lead}, end = {x: b.x - ux * tail, y: b.y - uy * tail};
+    return {from, to, label, start, end, free, ux, uy, mid: {x: (start.x + end.x) / 2, y: (start.y + end.y) / 2}};
+  });
+  // Its words sit on it, or, when it is too short to show past them or they would cover a node, beside it
+  // (above, or to the side of an upright arrow; the other side when that one is taken) - as far out as
+  // they must go to clear every node and the words already placed. (They are drawn over the nodes: moved
+  // a fixed 15px aside, less than half their width, they covered a node's name or picture, 12-10 review.)
+  const placeLabels = (arrows, at) => {
+    const boxes = ids.map(id => ({...at(id), w: size(id).w + 8, h: size(id).h + 8})), placed = [];
+    const hits = (spot, words) => [...boxes, ...placed].some(box => Math.abs(spot.x - box.x) * 2 < words.w + box.w && Math.abs(spot.y - box.y) * 2 < words.h + box.h);
+    return arrows.map(({ux, uy, ...item}) => {
+      if (!item.label) return item;
+      const words = flowLabelSize(item.label), side = uy < 0 || (uy === 0 && ux > 0) ? 1 : -1;
+      const spot = (away, way) => ({x: item.mid.x + uy * way * away, y: item.mid.y - ux * way * away});
+      const inside = point => !(width > 0) || (point.x - words.w / 2 >= 0 && point.x + words.w / 2 <= width);
+      let mid = item.free >= flowRoom(item.label) && !hits(item.mid, words) ? item.mid : null;
+      for (let away = 15; !mid && away <= 240; away += 3) for (const way of [side, -side]) { const point = spot(away, way); if (!mid && inside(point) && !hits(point, words)) mid = point; }
+      mid ??= spot(15, side);
+      placed.push({...mid, ...words});
+      return {...item, mid};
+    });
+  };
+  let height, at;
+  if (shape === 'layers') {
+    // Each layer as tall as its tallest node, and between two layers the room the arrows into the lower one need.
+    const tall = layers.map(tallest), centres = [];
+    let y = FLOW_MARGIN * 2 + tall[0] / 2;
+    tall.forEach((h, index) => {
+      if (index) y += tall[index - 1] / 2 + FLOW_MARGIN * 2 + Math.max(flowRoom(''), ...edges.filter(edge => layers[index].includes(edge[1])).map(edge => flowRoom(edge[2]))) + h / 2;
+      centres.push(y);
+    });
+    height = Math.round(y + tall.at(-1) / 2 + FLOW_MARGIN * 2);
+    at = id => ({x: across(id), y: centres[position[id].layer]});
+  } else if (shape === 'row') {
+    height = Math.round(tallest(ids) + FLOW_MARGIN * 2 + 8);
+    at = id => ({x: across(id), y: height / 2});
+  } else {
+    // A ring: as tall as it is wide (within reason), and taller still while a pair of neighbours leaves an arrow no room.
+    const count = ids.length, least = pictured ? 300 + count * 60 : 220 + count * 40;
+    const place = h => id => ({x: across(id), y: pad.y + (h - pad.y * 2) * position[id].y / 100});
+    // (Only while that helps: two neighbours side by side gain nothing from a taller block.)
+    height = least;
+    for (let now = arrowsAt(place(height)); height < least * 2.2;) {
+      const taller = arrowsAt(place(height + 16));
+      if (!now.some((item, index) => item.free < flowRoom(item.label) && taller[index].free > item.free + .5)) break;
+      height += 16; now = taller;
+    }
+    at = place(height);
+  }
+  let arrows = placeLabels(arrowsAt(at), at);
+  // The block grows to hold words put above its top or below its bottom.
+  const top = Math.min(0, ...arrows.filter(item => item.label).map(item => item.mid.y - flowLabelSize(item.label).h / 2 - 2));
+  const bottom = Math.max(height, ...arrows.filter(item => item.label).map(item => item.mid.y + flowLabelSize(item.label).h / 2 + 2));
+  if (top < 0 || bottom > height) {
+    const placedAt = at, down = -top;
+    at = id => { const point = placedAt(id); return {x: point.x, y: point.y + down}; };
+    const move = point => ({x: point.x, y: point.y + down});
+    arrows = arrows.map(item => ({...item, start: move(item.start), end: move(item.end), mid: move(item.mid)}));
+    height = Math.round(bottom + down);
+  }
+  return {height, at, arrows};
+}
+/** About how much room an arrow's words take (12.5px handwriting, 6px padding a side). */
+export const flowLabelSize = label => ({w: [...String(label)].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 13 : 7.5), 0) + 14, h: 20});

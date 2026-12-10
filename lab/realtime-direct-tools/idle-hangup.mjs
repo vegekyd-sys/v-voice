@@ -2,10 +2,7 @@
 // host says goodbye and closes through the normal end-after-playback flow, so
 // no client needs its own silence timer.
 export const IDLE_HANGUP_DEFAULTS = Object.freeze({idleMs: 120_000, maxCallMs: 3_600_000});
-export const IDLE_FAREWELL = Object.freeze({
-  silence: '好像没人在说话了，我先挂了，有事再叫我。',
-  'max-duration': '这通电话聊了快一个小时了，我先挂了，有事再打给我。',
-});
+// (What V says as it hangs up is worded from why, session.mjs hostEnd; nothing fixed here.)
 
 // One place to tune every client: VOICE_IDLE_HANGUP_MS / VOICE_MAX_CALL_MS
 // (milliseconds, 0 disables that rule; anything invalid keeps the default).

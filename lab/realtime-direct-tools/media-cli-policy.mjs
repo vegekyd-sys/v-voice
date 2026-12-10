@@ -100,8 +100,8 @@ export function createVisualExecution(args) {
     const script = images.length && !/<<<media_\d+>>>/u.test(args.prompt) ? `以 ${marks.join('、')} 为参考：${args.prompt}` : args.prompt;
     command = `makaron video create --video-model fal-h3-max --duration ${seconds} --video-resolution 768p${images.map(name=>' --image '+quote(name.trim())).join('')} --script ${quote(script)}`;
   }
-  const work=image?'图':'视频';
-  return {command,timeoutSeconds:120,completionLine:work+'做好了，你看看。',failureLine:'这次没拿到'+work+'。'};
+  // (No completion or failure line is made here: what became of it is told from the facts, session.mjs executionFacts.)
+  return {command,timeoutSeconds:120};
 }
 
 // A creation that was not made answers the model in one shape: the state of the work, whether trying again helps,

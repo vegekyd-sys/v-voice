@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs} from './capabilities.mjs';
+import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs,traitsWith} from './capabilities.mjs';
 import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
+import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
 import {DIRECT_MODELS} from './session.mjs';
 import {IPHONE_TOOLS} from '../../lib/iphone/tools.mjs';
 import {gptLiveDelegationPolicy} from './gpt-live-provider.mjs';
 
-const offerable=[...TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,...IPHONE_TOOLS].map(tool=>tool.name);
+const offerable=[...TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,PLACES_TOOL,ROUTE_TOOL,...IPHONE_TOOLS].map(tool=>tool.name);
 const briefed=TOOL_BRIEFS.flatMap(brief=>brief.tools);
 
 test('every model a call can choose has its traits, and every trait has a known value',()=>{
@@ -31,7 +32,7 @@ test('a tool a call can be offered is either told to delegation models or left o
 
 test('a delegation model is told exactly the briefs of the tools its call has',()=>{
   const names=new Set(['web_search','lark_read','show_content','end_call','process']);
-  assert.deepEqual(toolBriefs(names),['搜索：上网查新闻、比分、股价、天气、价格、公开资料，几秒内回来','飞书：飞书日程和飞书资料（只读）','上屏：把已有的真实内容放到屏幕上','挂断：结束这通电话']);
+  assert.deepEqual(toolBriefs(names),['搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来','飞书：飞书日程和飞书资料（只读）','上屏：把已有的真实内容放到屏幕上','挂断：结束这通电话']);
   assert(!toolBriefs(names,{display:false}).some(line=>line.startsWith('上屏')));
   const policy=gptLiveDelegationPolicy(names);
   for(const line of toolBriefs(names))assert(policy.includes(`- ${line}\n`),line);
@@ -91,5 +92,20 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   // Who is in a picture and which one it is made from is a product feature (docs/UPDATE-GUIDE.md §10): every model in use;
   // Grok, retired, keeps what its model names.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seeduplex','seedrealtime','gemini-4-live','gpt-live-11']);
-  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:null,seedrealtime:null,'gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
+  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
+});
+
+test('a Candidate sets only the lesson traits, and only to their values; unset is production',()=>{
+  assert.equal(traitsWith(undefined),modelTraits);
+  assert.equal(traitsWith(''),modelTraits);
+  const traits=traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true},seeduplex:{explains:'speech'}}));
+  assert.equal(traits('seedrealtime').scriptAsResult,true);assert.equal(traits('seedrealtime').directVision,true,'the rest is kept');
+  assert.equal(traits('seeduplex').explains,'speech');
+  assert.deepEqual(traits('gpt-live-11'),modelTraits('gpt-live-11'));
+  assert.equal(modelTraits('seedrealtime').scriptAsResult,true,'SeedRealtime reads its scripts');
+  for(const m of ['seeduplex','gemini-4-live','gpt-live-11','grok'])assert.equal(modelTraits(m).scriptAsResult,undefined,m+' is untouched');
+  assert.equal(traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}}))('seedrealtime').scriptAsResult,false,'the way back');
+  assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{tools:'delegation'}})),/cannot be set/u);
+  assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{explains:'retell'}})),/cannot be set/u);
+  assert.throws(()=>traitsWith(JSON.stringify({doubao:{explains:'speech'}})),/Unknown model/u);
 });

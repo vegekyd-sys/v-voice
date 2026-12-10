@@ -14,11 +14,9 @@ import {createNearFieldGate,NEAR_FIELD_DEFAULT_DB} from './near-field-gate.mjs';
 export const DEVICE_MODELS = ['seeduplex','grok'];
 export const DEVICE_INPUT_SAMPLE_RATE = 16000;
 export const DEVICE_OUTPUT_SAMPLE_RATE = 24000;
-// Said before a household speaker leaves a call that only heard room conversation.
-export const BACKGROUND_LEAVE_LINE = '你们先聊，需要我再叫我';
-// Said when the provider opened a user turn, the microphone has gone quiet, and
-// the turn still has no text: ask again instead of waiting to be hung up.
-export const UNHEARD_TURN_LINE = '刚才没听清，能再说一遍吗？';
+// What V says before a household speaker leaves a call that only heard room conversation, and when the provider opened
+// a user turn, the microphone has gone quiet and the turn still has no text, is worded from those facts by a model
+// (directVoice.tellFromFacts; host-speech.mjs 'leave', 'unheard'), or not said at all. Nothing fixed (Tianyi).
 const FORWARDED = new Set(['audio.clear','audio.done','end.accepted','end.after-playback','end.cancelled','provider.reconnecting','provider.recovered']);
 const digest = value => createHash('sha256').update(String(value)).digest();
 
@@ -245,7 +243,8 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
       // and the routing layer owns re-asking (silent for unattributed room talk).
       if (!call.multiSpeaker && state.userSpeaking && call.speechSince && call.askedAgainFor !== call.speechSince && at - call.speechSince >= unheardTurnMs && micQuiet && gap) {
         call.askedAgainFor = call.speechSince;
-        const spoken = Boolean(directVoice.say?.(call.id, UNHEARD_TURN_LINE));
+        const spoken = Boolean(directVoice.tellFromFacts?.(call.id, {purpose:'unheard', source:'device-unheard',
+          facts:{what:'来电者好像说了话，但一个字也没识别出来', openSeconds:Math.round((at - call.speechSince) / 1000), microphone:'已经安静了一会儿'}}));
         audit({type:'device.unheard-turn',voiceSessionId:call.id,deviceId:device.id,openMs:at - call.speechSince,spoken});
         return;
       }
@@ -259,9 +258,14 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
         const spokeSince = Math.max(state.lastUserAt, call.roomSpeechAt ?? 0) > call.replyEndedAt;
         if (!spokeSince && at - call.replyEndedAt > (device.followUpMs ?? followUpMs)) return call.end('idle');
         if (spokeSince && !call.turnSinceReply && at - call.replyEndedAt > chatterMs) {
-          // Say why before leaving, so the household is not left with a silent exit.
-          if (directVoice.say?.(call.id, BACKGROUND_LEAVE_LINE)) call.leaving = {reason:'background-speech', at, spoke:false};
-          else call.end('background-speech');
+          // Say why before leaving, so the household is not left with a silent exit: worded from the facts; nothing
+          // written (no writer, a timeout, an error), and it leaves without a word.
+          const telling = directVoice.tellFromFacts?.(call.id, {purpose:'leave', source:'device-leave',
+            facts:{what:'房间里的人一直在互相聊天，不是在跟 V 说话', then:'V 先退出这通对话，需要时再叫它'}});
+          if (telling) {
+            const leaving = call.leaving = {reason:'background-speech', at, spoke:false};
+            void Promise.resolve(telling).then(outcome => {if (!['spoke','told'].includes(outcome) && call.leaving === leaving && !call.ended) call.end(leaving.reason);});
+          } else call.end('background-speech');
           return;
         }
       }

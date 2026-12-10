@@ -21,7 +21,7 @@ mkdir -p artifacts/routing-audio
 python3 - "$cases" <<'PY'
 import hashlib, json, os, subprocess, sys
 for item in json.load(open(sys.argv[1])):
-    for text in (item['say'] if isinstance(item['say'], list) else [item['say']]):
+    for text in (item['say'] if isinstance(item['say'], list) else [item['say']]) + item.get('then', []):
         path = 'artifacts/routing-audio/' + hashlib.sha1(text.encode()).hexdigest() + '.pcm'
         if os.path.exists(path): continue
         subprocess.run(['say', '-v', 'Tingting', '--data-format=LEI16@16000', '-o', path + '.wav', text], check=True)
@@ -30,8 +30,8 @@ for item in json.load(open(sys.argv[1])):
 PY
 ssh v "mkdir $work/audio"; tar cf - -C artifacts/routing-audio . | ssh v "tar xf - -C $work/audio"
 ssh v "cat > $work/cases.json" < "$cases"
-ssh v "sudo -n -u openclaw /opt/node-v22.23.1/bin/node $root/launch.private.cjs $root/environment.private.json /usr/bin/env ROUTING_DEBUG='${ROUTING_DEBUG:-}' ROUTING_ONLY='${ROUTING_ONLY:-}' ROUTING_LANES='${ROUTING_LANES:-2}' ROUTING_MODEL='${ROUTING_MODEL:-seeduplex}' ROUTING_IPHONE='${ROUTING_IPHONE:-}' /opt/node-v22.23.1/bin/node $work/code/scripts/candidate/routing-eval.mjs $work/cases.json $work/out $repeats"
-out="artifacts/routing-eval-$stamp-${ROUTING_MODEL:-seeduplex}${ROUTING_IPHONE:+-phone}${ref:+-${ref:0:8}}"; mkdir -p "$out"
+ssh v "sudo -n -u openclaw /opt/node-v22.23.1/bin/node $root/launch.private.cjs $root/environment.private.json /usr/bin/env ROUTING_DEBUG='${ROUTING_DEBUG:-}' ROUTING_ONLY='${ROUTING_ONLY:-}' ROUTING_LANES='${ROUTING_LANES:-2}' ROUTING_MODEL='${ROUTING_MODEL:-}' ROUTING_GAP_MS='${ROUTING_GAP_MS:-}' ROUTING_JUDGE='${ROUTING_JUDGE:-}' ROUTING_SAID_CHARS='${ROUTING_SAID_CHARS:-}' ROUTING_TASK_REPLY='${ROUTING_TASK_REPLY:-}' ROUTING_IPHONE='${ROUTING_IPHONE:-}' /opt/node-v22.23.1/bin/node $work/code/scripts/candidate/routing-eval.mjs $work/cases.json $work/out $repeats"
+out="artifacts/routing-eval-$stamp${ROUTING_MODEL:+-$ROUTING_MODEL}${ROUTING_IPHONE:+-phone}${ref:+-${ref:0:8}}"; mkdir -p "$out"
 ssh v "sudo -n cat $work/out/results.json" > "$out/results.json"
 ssh v "rm -rf $work/code $work/cases.json $work/audio; sudo -n rm -rf $work" || true
 echo "$out/results.json"

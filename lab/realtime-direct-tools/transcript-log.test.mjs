@@ -34,6 +34,16 @@ async function fixture(t,extra={}) {
   return {root,directory,log,created,speech,rows,errors,tick:n=>clock+=n};
 }
 
+test('a task verdict keeps which question was asked and the lookup names, nothing V or the caller said',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'task.promise-judged',voiceSessionId:'v1',handOn:true,silent:false,followOn:true,looked:['web_search','SECRET words',7],probability:0.94,ms:347,said:'SECRET'}));
+ assert(f.log.audit({type:'task.promise-started',voiceSessionId:'v1',callId:'host-task-1',silent:false,followOn:true,request:'SECRET'}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows[1].followOn,true);assert.deepEqual(rows[1].looked,['web_search']);assert.equal(rows[1].probability,0.94);
+ assert.equal(rows[2].followOn,true);
+});
+
 test('both models keep exact dialogue, deltas and independent call identities without media or secrets',async t=>{
   const f=await fixture(t);f.created();f.created('v2','grok');
   f.speech('user','你好');f.speech('assistant','很',false);f.speech('assistant','高兴',false);f.speech('assistant','很高兴');f.speech('assistant','hello',true,'v2');
@@ -88,6 +98,18 @@ test('provider diagnostics persist only fixed classifications and numeric codes,
   f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'reconnecting',category:'SECRET',upstreamCode:'SECRET',attempt:-1});
   await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
   assert.equal(rows[1].upstreamCode,'55000000');assert.equal(rows[1].sessionAgeMs,72000);assert.equal(rows[2].category,undefined);assert.equal(rows[2].attempt,undefined);
+});
+
+test('a stuck caller turn and the reconnects it and a stalled answer lead to are kept, with how long the turn was open',async t=>{
+  const f=await fixture(t);f.created();
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'turn-stuck',openMs:12250,sessionAgeMs:50000,text:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'upstream-error',category:'turn-stuck',recoverable:true}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'upstream-error',category:'upstream-stall'}));
+  assert(f.log.audit({type:'provider.event',voiceSessionId:'v1',providerEventType:'conversation.item.input_audio_transcription.failed',text:'SECRET'}));
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.equal(rows[1].stage,'turn-stuck');assert.equal(rows[1].openMs,12250);
+  assert.deepEqual(rows.slice(2,4).map(row=>row.category),['turn-stuck','upstream-stall']);
+  assert.equal(rows[4].providerEventType,'conversation.item.input_audio_transcription.failed');
 });
 
 test('connection profiling persists only known stages for the reserved call owner',async t=>{
@@ -180,6 +202,18 @@ test('search timing keeps bounded scalar metadata without results or arbitrary d
  assert.equal(row.toolMs,undefined);assert.equal(row.managerMs,undefined);assert(!JSON.stringify(rows).includes('SECRET'));
 });
 
+
+test('places lookups and the web search beside them keep counts and timing, never where or what',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'places.lookup',voiceSessionId:'v1',callId:'p1',located:'ok',from:'named',found:4,ms:812,via:'relay',near:'SECRET',query:'SECRET'}));
+ assert(f.log.audit({type:'places.research',voiceSessionId:'v1',callId:'p1',ok:true,chars:2400,ms:640,words:'SECRET',reference:'SECRET'}));
+ assert(f.log.audit({type:'places.empty',voiceSessionId:'v1',callId:'p1',from:'here',retell:false,reference:true}));
+ f.log.audit({type:'places.lookup',voiceSessionId:'v1',callId:'p2',located:'SECRET denied at 31.2,121.4',from:'SECRET',found:-1,ms:'SECRET'});
+ await f.log.close();const rows=(await f.rows()).filter(r=>r.type?.startsWith('places.'));
+ assert.deepEqual(rows.map(r=>[r.type,r.ms??null]),[['places.lookup',812],['places.research',640],['places.empty',null],['places.lookup',null]]);
+ assert.equal(rows[1].chars,2400);assert.equal(rows[2].reference,true);assert.equal(rows[3].located,undefined);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});
 
 test('post-call summary failure diagnostics survive call closure without persisting provider secrets',async t=>{
  const f=await fixture(t);f.created();f.log.audit({type:'call.closed',voiceSessionId:'v1'});
@@ -322,4 +356,51 @@ test('a failed tool call keeps where it failed (a fixed category), never its mes
  assert.deepEqual(rows.filter(r=>r.type==='tool.delivered').map(r=>[r.callId,r.status,r.errorKind]),[['a','error','authorization-unanswered'],['b','error',undefined],['c','ok',undefined]]);
  const check=rows.find(r=>r.type==='media.authorization');assert.deepEqual([check.outcome,check.ms,check.ageMs],['provisional',3001,126000]);
  assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
+test('Feishu delivery times and after-call creations are kept for a closed call, as ids and short words only',async t=>{
+ const f=await fixture(t);f.created();f.log.audit({type:'call.closed',voiceSessionId:'v1'});
+ assert(f.log.audit({type:'reply.delivery-confirmed',voiceSessionId:'v1',kind:'result',id:'run-1:final',receipt:{messageId:'om_1',raw:'SECRET'},text:'SECRET'}));
+ assert(f.log.audit({type:'reply.delivery-failed',voiceSessionId:'v1',kind:'SECRET',id:7,error:'timeout'}));
+ assert(f.log.audit({type:'task.delivery-native-owned',voiceSessionId:'v1',runId:'run-1',kind:'final'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'after-call',ok:true,url:'SECRET'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make2',phase:'after-call',ok:false,reason:'SECRET'}));
+ assert.equal(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'late',phase:'start'}),true,'a late phase row of an owned call is kept');
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ const confirmed=rows.find(r=>r.type==='reply.delivery-confirmed');assert.equal(confirmed.kind,'result');assert.equal(confirmed.id,'run-1:final');assert.equal(confirmed.messageId,'om_1');
+ const failed=rows.find(r=>r.type==='reply.delivery-failed');assert.equal(failed.kind,undefined);assert.equal(failed.id,'7');
+ assert.equal(rows.find(r=>r.type==='task.delivery-native-owned').runId,'run-1');
+ const after=rows.filter(r=>r.phase==='after-call');assert.deepEqual(after.map(r=>[r.ok,r.reason]),[[true,undefined],[false,undefined]]);
+});
+
+test('what V made, sent on to the conversation during the call, is logged as whether it went and why not, never the address',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'make',phase:'to-chat',ok:true,url:'https://SECRET.example/a.png'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'again',phase:'to-chat',ok:true,reason:'already-sent'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'none',phase:'to-chat',ok:false,reason:'no-target'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'fail',phase:'to-chat',ok:false,reason:'send-failed',error:'SECRET'}));
+ assert(f.log.audit({type:'tool.media-cli',voiceSessionId:'v1',callId:'odd',phase:'to-chat',ok:'yes',reason:'SECRET'}));
+ await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.filter(r=>r.phase==='to-chat').map(r=>[r.callId,r.ok,r.reason]),
+   [['make',true,undefined],['again',true,'already-sent'],['none',false,'no-target'],['fail',false,'send-failed'],['odd',false,undefined]]);
+});
+
+test('a status answer is logged as a line count and whether a step was known, never the words',async t=>{
+  const f=await fixture(t);f.created();
+  f.log.audit({type:'backend.status-answered',voiceSessionId:'v1',callId:'where',lines:2,step:true,recent:['SECRET'],text:'SECRET'});
+  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual(rows.slice(1).map(row=>[row.type,row.callId,row.lines,row.step]),[['backend.status-answered','where',2,true]]);
+});
+
+test('the lite backend keeps its timings and kinds, never a query or what was found',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'lesson.lookups',voiceSessionId:'v1',ms:2101.4,query:'SECRET',lookups:[{name:'memory_search',ms:2100,chars:900,text:'SECRET'},{index:1,late:true},{name:'web_search',ms:40,failed:'SECRET reason'}]}));
+ assert(f.log.audit({type:'lesson.opening',voiceSessionId:'v1',callId:'c1',kind:'discuss',chars:42,say:'SECRET'}));
+ assert(f.log.audit({type:'lesson.continued',voiceSessionId:'v1',callId:'c2',from:'c1',kind:'secret',waitMs:120.6,chars:80}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows[1].lookups,[{name:'memory_search',ms:2100,chars:900},{late:true},{name:'web_search',ms:40,failed:true}]);assert.equal(rows[1].ms,2101);
+ assert.deepEqual([rows[2].kind,rows[2].chars],['discuss',42]);
+ assert.deepEqual([rows[3].from,rows[3].kind,rows[3].waitMs],['c1',undefined,121]);
 });

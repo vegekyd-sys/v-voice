@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyOp, createLineParser, emptyScene, flowLayout, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, spokenFocus, spokenProgress} from './board-scene.mjs';
+import {FLOW_MARGIN, applyOp, flowLabelSize, createLineParser, emptyScene, flowArrangement, flowGeometry, flowLayout, flowRoom, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, speaksOf, spokenFocus, spokenProgress, withCuesToCome} from './board-scene.mjs';
 
 const put = block => normalizeOp({op: 'put', block});
 const run = (...ops) => ops.reduce((scene, op) => applyOp(scene, normalizeOp(op)), emptyScene());
@@ -73,8 +73,8 @@ test('a scene is edited in place, and only real changes advance the revision', (
 
 test('a board never grows past its block limit', () => {
   let scene = emptyScene();
-  for (let index = 0; index < 10; index++) scene = applyOp(scene, put({id: 'n' + index, t: 'note', text: '第' + index}));
-  assert.equal(scene.blocks.length, 6);
+  for (let index = 0; index < 12; index++) scene = applyOp(scene, put({id: 'n' + index, t: 'note', text: '第' + index}));
+  assert.equal(scene.blocks.length, 8);
 });
 
 test('a full scene from the service is revalidated before it is shown', () => {
@@ -107,6 +107,9 @@ test('a flow is laid out as a ring, a row or layers, whichever its edges describ
   assert.deepEqual([extra.shape, extra.layers], ['ring', [['w', 'f', 'g', 'e']]], 'a node that only points into the loop joins the circle after it');
   const chain = flowLayout(n('a', 'b', 'c'), [['a', 'b'], ['b', 'c']]);
   assert.deepEqual([chain.shape, chain.position.a.y, chain.position.a.x < chain.position.b.x], ['row', 50, true]);
+  // (12-10: 基格尔德 → 哲尔尼亚斯 → 伊裴尔塔尔, and 基格尔德 → 伊裴尔塔尔 too: in a row that arrow ran through the middle node.)
+  const leap = flowLayout(n('x', 'y', 'z'), [['x', 'y'], ['z', 'x'], ['z', 'y']]);
+  assert.deepEqual([leap.shape, leap.layers], ['ring', [['z', 'x', 'y']]], 'an arrow that would leap a node: the chain goes round a circle');
   const phone = flowLayout(n('a', 'b', 'c', 'd'), [['a', 'b'], ['b', 'c'], ['c', 'd']], {narrow: true});
   assert.deepEqual([phone.shape, phone.layers], ['ring', [['a', 'b', 'c', 'd']]], 'on a phone a long chain goes round a circle, in order, so all of it is in view');
   const seven = n('a', 'b', 'c', 'd', 'e', 'f', 'g');
@@ -117,6 +120,97 @@ test('a flow is laid out as a ring, a row or layers, whichever its edges describ
   assert.deepEqual(flowLayout(n('a', 'b'), []).layers, [['a', 'b']]);
 });
 
+// Pictured nodes are about 102 x 126 on screen: taller than the fixed distance the arrows used to stop
+// short of a node's centre, so on a phone, where the nodes stand in a column, pictures hid the arrows (12-10).
+test('a flow\'s arrows run between the edges of the nodes they join, never under a picture', () => {
+  const n = (...ids) => ids.map(id => ({id, label: id, img: id}));
+  const inside = (point, centre, size) => Math.abs(point.x - centre.x) < size.w / 2 && Math.abs(point.y - centre.y) < size.h / 2;
+  const check = (nodes, edges, width, sizes) => {
+    const {shape, layers, position} = flowArrangement(nodes, edges, width);
+    const geometry = flowGeometry({shape, layers, position, edges, width, sizes, pictured: true});
+    for (const item of geometry.arrows) {
+      const a = geometry.at(item.from), b = geometry.at(item.to);
+      for (const [point, centre, id] of [[item.start, a, item.from], [item.end, b, item.to], [item.start, b, item.to], [item.end, a, item.from]])
+        assert.equal(inside(point, centre, sizes[id]), false, `${shape}: the arrow ${item.from}>${item.to} ends outside ${id}`);
+      assert.ok(Math.hypot(item.end.x - item.start.x, item.end.y - item.start.y) >= 16, `${shape}: ${item.from}>${item.to} can be seen`);
+    }
+    return {shape, layers, geometry};
+  };
+  const size = {w: 102, h: 126};
+  // A column on a phone: each layer as tall as its node, and an arrow's room (with its words) between.
+  const column = n('a', 'b', 'c');
+  const tall = {a: size, b: {w: 102, h: 150}, c: size};
+  const {shape: upright, geometry: stood} = check(column, [['a', 'b', '浇水'], ['b', 'c']], 340, tall);
+  assert.equal(upright, 'layers', 'on a phone a short chain of pictures stands in a column');
+  assert.equal(stood.at('b').y - stood.at('a').y, 126 / 2 + FLOW_MARGIN * 2 + flowRoom('浇水') + 150 / 2);
+  assert.equal(stood.at('c').y - stood.at('b').y, 150 / 2 + FLOW_MARGIN * 2 + flowRoom('') + 126 / 2);
+  for (const item of stood.arrows) assert.ok(item.free >= flowRoom(item.label) - 1e-9);
+  assert.equal(stood.height, Math.round(stood.at('c').y + 126 / 2 + FLOW_MARGIN * 2));
+  // Layers with two sources above one node, on a desktop.
+  const sizes = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(id => [id, size]));
+  assert.equal(check(n('a', 'b', 'c', 'd'), [['a', 'c', '带着'], ['b', 'c'], ['c', 'd', '落到花上']], 600, sizes).shape, 'layers');
+  // Rings, on a phone and on a desktop: all arrows clear of the pictures, and a pair side by side does
+  // not make the block grow without end (a taller block cannot part them).
+  for (const [ids, width] of [[['a', 'b', 'c'], 340], [['a', 'b', 'c'], 600], [['a', 'b', 'c', 'd', 'e'], 400], [['a', 'b', 'c', 'd', 'e'], 700]]) {
+    const edges = ids.map((id, index) => [id, ids[(index + 1) % ids.length], '克']);
+    const {shape, geometry} = check(n(...ids), edges, width, sizes);
+    assert.equal(shape, 'ring');
+    assert.ok(geometry.height < (300 + ids.length * 60) * 2.2, 'the ring stays within reason');
+  }
+  // Five round a circle in a very narrow column: the two at the bottom touch, and their arrow is a short one
+  // between them (drawn over the nodes, so it is still seen).
+  const crowded = ['a', 'b', 'c', 'd', 'e'], squeezed = flowArrangement(n(...crowded), crowded.map((id, index) => [id, crowded[(index + 1) % 5]]), 340);
+  const short = flowGeometry({...squeezed, edges: [['c', 'd']], width: 340, sizes, pictured: true}).arrows[0];
+  assert.ok(short.free < 16 && Math.round(Math.hypot(short.end.x - short.start.x, short.end.y - short.start.y)) === 16);
+  // Before the nodes are measured, a typical pictured node is assumed.
+  const {shape, layers, position} = flowArrangement(column, [['a', 'b'], ['b', 'c']], 340);
+  assert.ok(flowGeometry({shape, layers, position, edges: [['a', 'b'], ['b', 'c']], width: 340, pictured: true}).arrows.every(item => item.free >= flowRoom('')));
+});
+
+test('a flow arrow too short to show past its words has them beside it', () => {
+  const nodes = ['a', 'b'].map(id => ({id, label: id}));
+  const position = {a: {x: 0, y: 50, layer: 0}, b: {x: 100, y: 50, layer: 1}}, sizes = {a: {w: 100, h: 40}, b: {w: 100, h: 40}};
+  const near = flowGeometry({shape: 'row', layers: [['a'], ['b']], position, edges: [['a', 'b', '变成']], width: 140, sizes});
+  const [item] = near.arrows;
+  assert.ok(item.free < flowRoom('变成'));
+  assert.ok(item.mid.y < near.at('a').y - 10, 'the words stand above a short level arrow');
+  const far = flowGeometry({shape: 'row', layers: [['a'], ['b']], position, edges: [['a', 'b', '变成']], width: 500, sizes});
+  assert.equal(far.arrows[0].mid.y, far.at('a').y, 'on a long one they sit on the arrow');
+  assert.equal(nodes.length, 2);
+});
+
+
+// Review of #386 (12-10): the words of a short arrow moved a fixed 15px aside, less than half their width,
+// and (drawn over the nodes) covered a node's name or picture. The flows of the twelve phone/web checks,
+// with their measured widths and node sizes, and a chain whose arrow leaps a node: no words on a node,
+// none on other words, all inside the block.
+test('a flow\'s arrow words never cover a node or each other', () => {
+  const n = (spec, pictured = true) => spec.split(' ').map(id => ({id, label: id, ...(pictured ? {img: id} : {})}));
+  const all = (ids, size) => Object.fromEntries(ids.map(id => [id, size]));
+  const flows = {
+    ring: {nodes: n('a b c'), edges: [['a', 'b', '剪开'], ['b', 'c', '包住'], ['c', 'a', '砸坏']]},
+    chain: {nodes: n('a b c d'), edges: [['a', 'b', '浇水'], ['b', 'c', '长大'], ['c', 'd', '授粉']]},
+    layers: {nodes: n('a b c d'), edges: [['a', 'b', '带着'], ['c', 'b', '长出'], ['b', 'd', '落到花上']], sizes: {a: {w: 102, h: 143}, b: {w: 102, h: 125}, c: {w: 102, h: 125}, d: {w: 102, h: 143}}},
+    three: {nodes: n('a b c'), edges: [['a', 'b', '浇水'], ['b', 'c', '长大']]},
+    plain: {nodes: n('a b c d', false), edges: [['a', 'b', '升上去'], ['b', 'c', '变重'], ['c', 'd'], ['d', 'a', '流回海里']], sizes: {a: {w: 88, h: 36}, b: {w: 43, h: 36}, c: {w: 58, h: 36}, d: {w: 58, h: 36}}},
+    five: {nodes: n('a b c d e'), edges: [['a', 'b', '浇水'], ['b', 'c', '长大'], ['c', 'e', '引来'], ['e', 'd', '授粉'], ['d', 'a', '落地']], phone: 378},
+    leap: {nodes: n('x y z'), edges: [['x', 'y', '一给一收'], ['z', 'x', '平衡'], ['z', 'y', '平衡']], sizes: all(['x', 'y', 'z'], {w: 102, h: 140})},
+    level: {nodes: n('a b', false), edges: [['a', 'b', '慢慢变成']], sizes: all(['a', 'b'], {w: 100, h: 40}), phone: 150, web: 230},
+  };
+  const overlap = (a, b) => Math.abs(a.x - b.x) * 2 < a.w + b.w - 1 && Math.abs(a.y - b.y) * 2 < a.h + b.h - 1;
+  for (const [name, flow] of Object.entries(flows)) for (const width of [flow.phone ?? 336, flow.web ?? 720]) {
+    const ids = flow.nodes.map(node => node.id), sizes = flow.sizes ?? all(ids, {w: 102, h: 125});
+    const {shape, layers, position} = flowArrangement(flow.nodes, flow.edges, width);
+    const {height, at, arrows} = flowGeometry({shape, layers, position, edges: flow.edges, width, sizes, pictured: flow.nodes.some(node => node.img)});
+    const nodes = ids.map(id => ({...at(id), ...sizes[id]})), words = arrows.filter(item => item.label).map(item => ({...item.mid, ...flowLabelSize(item.label), label: item.label}));
+    for (const box of words) {
+      const where = `${name} at ${width}px (${shape}): 「${box.label}」`;
+      assert.equal(nodes.some(node => overlap(box, node)), false, `${where} covers no node`);
+      assert.equal(words.some(other => other !== box && overlap(box, other)), false, `${where} covers no other words`);
+      assert.ok(box.y - box.h / 2 >= 0 && box.y + box.h / 2 <= height && box.x - box.w / 2 >= 0 && box.x + box.w / 2 <= width, `${where} is inside the block`);
+    }
+  }
+});
 
 test('the focus mark follows what V has said aloud, by each item\'s quote', () => {
   const said = '好，分三步。第一步是拨号，页面要一个名额。第二步是建立连接，声音转给模型。第三步直接说话。';
@@ -322,4 +416,34 @@ test('the title of a page can be written again without touching what is on it', 
   assert.equal(applyOp(renamed, normalizeOp({op: 'title', title: '老城'})), renamed, 'the same title changes nothing');
   assert.equal(normalizeOp({op: 'title', title: ''}), null);
   assert.equal(applyOp(emptyScene(), normalizeOp({op: 'title', title: '老城'})).title, '', 'an empty page is not given a title this way');
+});
+
+// A model that reads the script it was handed says a phrase its own way now and then; the pictures' quotes were
+// copied from the script (Doubao lessons with the script as the tool's result, 12/06).
+const reworded = () => run({op: 'scene', title: '彩虹', lesson: true}, {op: 'put', block: {id: 'd', t: 'list', items: [
+  {id: 'a', h: '阳光', q: '彩虹是阳光被雨滴'}, {id: 'b', h: '散开', q: '再散开来的白光看'}, {id: 'c', h: '颜色', q: '其实混着红橙黄绿'}]}});
+const said = '彩虹是阳光被雨滴拐了个弯，又散开来的。白光看着白，其实混着红橙黄绿蓝紫。';
+
+test('a quote said in other words takes the mark when the voice gets to it, not before and not never', () => {
+  const scene = reworded(), at = words => Array.from(said).indexOf(words[0], said.indexOf(words));
+  assert.equal(spokenProgress(scene, said, at('又散') + 2).focus, 'd/a');
+  assert.deepEqual(spokenProgress(scene, said, at('又散') + 2).ahead, ['d/b', 'd/c']);
+  assert.equal(spokenProgress(scene, said, at('又散') + 5).focus, 'd/b');
+  assert.equal(spokenProgress(scene, said, Array.from(said).length).focus, 'd/c');
+  // A caption still on its way: the cue said in other words is not put after it again, where it would be found first.
+  const half = said.slice(0, said.indexOf('其实'));
+  assert.ok(!withCuesToCome(scene, half).split('\n')[1].includes('再散开来的白光看'));
+  assert.ok(withCuesToCome(scene, half).split('\n')[1].includes('其实混着红橙黄绿'));
+  assert.equal(speaksOf(scene, '彩虹，阳光被雨滴拐了个弯'), true);
+});
+
+test('quotes said word for word follow the voice exactly as before, and unlike words take nothing', () => {
+  const scene = reworded(), exact = '彩虹是阳光被雨滴拐了个弯，再散开来的白光看着白，其实混着红橙黄绿蓝紫。';
+  assert.equal(spokenProgress(scene, exact, exact.indexOf('再散') + 4).focus, 'd/b');
+  assert.equal(spokenProgress(scene, exact, exact.indexOf('再散') + 3).focus, 'd/a');
+  assert.deepEqual(withCuesToCome(scene, exact).split('\n')[1].split('。'), ['彩虹是阳光被雨滴', '再散开来的白光看', '其实混着红橙黄绿']);
+  // Other words altogether: nothing is found, the piece is not held back (as a miscopied quote always was).
+  const other = '天空是蓝的，因为空气把蓝光散得到处都是。';
+  assert.equal(spokenProgress(scene, other, Array.from(other).length).focus, '');
+  assert.equal(speaksOf(scene, other), false);
 });
