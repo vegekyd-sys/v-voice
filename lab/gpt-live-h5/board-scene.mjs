@@ -785,14 +785,14 @@ function leadingZeros(text) {
   return out;
 }
 
-export function createLineParser(onValue) {
+export function createLineParser(onValue, onBroken = () => {}) {
   let buffer = '';
   const line = raw => {
     const value = raw.trim().replace(/,$/u, '');
     if (!value.startsWith('{')) return;
     let parsed;
     // (A model may write a number as .5, as code does; outside the strings it is read as 0.5.)
-    try { parsed = JSON.parse(value); } catch { try { parsed = JSON.parse(leadingZeros(value)); } catch { /* A broken line is dropped; later lines still apply. */ return; } }
+    try { parsed = JSON.parse(value); } catch { try { parsed = JSON.parse(leadingZeros(value)); } catch { /* A broken line is dropped; later lines still apply. */ onBroken(); return; } }
     onValue(parsed);
   };
   return {

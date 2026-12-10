@@ -625,7 +625,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         const expecting = (row.expectUntil ?? 0) > now();
         if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; return report('waiting', {rev: row.scene.rev}); }
       }
-      let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0;
+      let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0, broken = 0;
       // The page's pictures looked at with V's words (see `eye`), and the places V talks about pinned on
       // them; the run's screens get the pins as they come. Each picture is looked at by itself, with the
       // clauses from where V gets to its thing up to where V gets to the next pictured thing, all at once:
@@ -693,6 +693,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
         if (raw?.op === 'put' && ['map', 'places'].includes(raw.block?.t)) { raw = placeShelf?.expand?.(id, raw) ?? null; if (!raw) return; }
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
+        if (!op && raw?.op === 'put') broken++;
         if (!op || retired) return;
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
         // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
@@ -782,8 +783,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(zone => zone.serial)) + 1;
             // (`from` must be a page that is on the canvas.)
             const origin = op.from && [...row.zones, row.scene].some(zone => zoneId(zone) === op.from) ? {from: op.from} : {};
+            const left = row.scene.blocks.length ? row.scene.serial : null;
             row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title: op.title, lesson: true, late: true, ...flags, ...origin};
-            row.openedAt = now();
+            row.openedAt = now(); row.opened = {serial: row.pages, left};
           } else {
             // (The names a full page of pictures has no photograph for: see below.)
             let rest = null;
@@ -881,7 +883,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         if (next === row.scene) return;
         row.scene = next; ops++; firstOpMs ??= now() - started; drawn.push(op);
         onOp({...op, rev: next.rev});
-      });
+      }, () => { broken++; });
       let finish = () => {};
       if (ahead) row.ahead = {listeners, done: new Promise(resolve => { finish = resolve; })};
       try {
@@ -895,12 +897,25 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
-        // A lesson's script is drawn in one run, and its page may hold a 3D model (board-model.mjs): room for a longer answer.
-        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal, ...(scripted ? {budget: SCRIPT_BUDGET} : {})}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        // Any page may hold a 3D model (board-model.mjs), and a lesson's script is drawn in one run: room for a longer answer.
+        // (Only scripts had it: asked "用 3D 讲" after a lesson, the illustrator's model was cut off at 900 tokens, 3 of 3, 12/10.)
+        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal, budget: SCRIPT_BUDGET}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }
         if (!controller.signal.aborted) parser.end();
+        // A page opened for a drawing that never landed on it (a 3D model cut off mid-line: asked "用 3D 讲" after a lesson,
+        // 12/10, five blank pages in a row) is not left up blank once V has spoken: the screen goes back to the page it was on.
+        // (Not on the caller's words: before V speaks only a photograph may go up, and the drawing comes with V's answer.)
+        if (stream && trigger !== 'user' && !controller.signal.aborted && broken && row.opened?.left != null && row.scene.serial === row.opened.serial && !row.scene.blocks.length) {
+          const back = (row.zones ?? []).find(zone => zone.serial === row.opened.left);
+          if (back) {
+            row.zones = row.zones.filter(zone => zone !== back);
+            row.scene = {...back, rev: Math.max(back.rev, row.scene.rev) + 1, focus: ''};
+            drawn.push({op: 'zone', id: zoneId(back)});
+            onOp({op: 'sync', scene: row.scene, canvas: canvasOf(row)});
+          }
+        }
         if (ahead && !controller.signal.aborted && ops) row.aheadFor = script(row.notes?.script);
         if (trigger === 'user' && !ops && !controller.signal.aborted && !row.aheadFor) row.aheadFor = scriptPage;
         const looked = eye && stream && said && !controller.signal.aborted ? await look() : null;

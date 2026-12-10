@@ -146,3 +146,30 @@ test('a line with numbers written as .5 is still read, and strings keep their do
   assert.deepEqual([part.r, part.len, part.at], [0.5, -0.25, [0.1, -0.2, 0]]);
   assert.equal(got[0].block.h, '半径 .5 米');
 });
+
+test('a page whose 3D model was cut off is not left blank, and any page has room for a model', async () => {
+  const {createBoardDirector, SCRIPT_BUDGET} = await import('./board-director.mjs');
+  const {CUE_INSTRUCTIONS, cueTurns} = await import('./board-cue.mjs');
+  const budgets = [];
+  const model = '{"op":"put","block":{"id":"m1","t":"model","parts":[{"id":"core","k":"cyl","r":1,"len":8}],"items":[{"id":"s0","h":"箭体","lit":["core"],"cue":0}]}}';
+  const replies = [
+    '{"op":"scene","title":"火箭"}\n{"op":"put","block":{"id":"d1","t":"draw","items":[{"id":"a","k":"rect","p":[40,10,20,40],"h":"箭体","cue":-1}]}}\n',
+    // Asked for 3D, before V speaks: a new page, and a model that waits for V's answer (only a photograph goes up now).
+    `{"op":"scene","title":"3D 火箭"}\n${model}\n`,
+    // V's answer: the model again, cut off mid-line.
+    `{"op":"scene","title":"3D 火箭"}\n${model.slice(0, 80)}`,
+  ];
+  const complete = async function* ({budget}) { budgets.push(budget); yield replies[budgets.length - 1]; };
+  const director = createBoardDirector({complete, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
+  const said = '这是一枚火箭，它的箭体又细又长，里面装满了燃料。', again = '好，我用立体的样子再给你讲一遍这枚火箭。';
+  const asked = [{role: 'user', text: '画个火箭给我看看'}, {role: 'assistant', text: said}, {role: 'user', text: '用 3D 的方式讲'}];
+  await director.run({owner: 'o', trigger: 'assistant_end', turns: asked.slice(0, 2)});
+  assert.equal(director.scene('o').blocks[0].id, 'd1');
+  await director.run({owner: 'o', trigger: 'user', turns: asked});
+  assert.equal(director.scene('o').title, '3D 火箭');
+  await director.run({owner: 'o', trigger: 'assistant_end', turns: [...asked, {role: 'assistant', text: again}]});
+  const scene = director.scene('o');
+  assert.equal(scene.title, '火箭');
+  assert.equal(scene.blocks[0].id, 'd1');
+  assert.deepEqual(budgets, [SCRIPT_BUDGET, SCRIPT_BUDGET, SCRIPT_BUDGET]);
+});

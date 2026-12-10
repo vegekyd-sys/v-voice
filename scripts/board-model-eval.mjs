@@ -12,7 +12,7 @@ import {parseScript, spokenScript} from '../lab/gpt-live-h5/board-lesson.mjs';
 import {CANVAS_CUE_INSTRUCTIONS, CANVAS_SCRIPT_INSTRUCTIONS, cueTurns, refineCueOp} from '../lab/gpt-live-h5/board-cue.mjs';
 import {applyOp, createLineParser, emptyScene, normalizeOp} from '../lab/gpt-live-h5/board-scene.mjs';
 
-const {values: args} = parseArgs({options: {topic: {type: 'string'}, ask: {type: 'string'}, writer: {type: 'string', default: 'direct:deepseek-flash'},
+const {values: args} = parseArgs({options: {topic: {type: 'string'}, ask: {type: 'string'}, audience: {type: 'string', default: '成年人'}, writer: {type: 'string', default: 'direct:deepseek-flash'},
   illustrator: {type: 'string', default: 'direct:deepseek-flash'}, out: {type: 'string'}, timeout: {type: 'string', default: '90000'}}});
 if (!args.topic || !args.out) throw Error('--topic and --out are required');
 
@@ -40,7 +40,7 @@ async function collect(complete, messages, budget) {
 const ask = args.ask ?? args.topic;
 const today = new Date().toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'});
 const script = await collect(writer(args.writer, 1600), [{role: 'system', content: CANVAS_SCRIPT_INSTRUCTIONS},
-  {role: 'user', content: JSON.stringify({topic: args.topic, audience: '成年人', today, ask})}]);
+  {role: 'user', content: JSON.stringify({topic: args.topic, audience: args.audience, today, ask})}]);
 const lesson = parseScript(script.text);
 if (!lesson) { await writeFile(args.out, JSON.stringify({ok: false, stage: 'script', script}, null, 2)); throw Error('no script'); }
 const said = spokenScript(lesson.say);
