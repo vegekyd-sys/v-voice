@@ -4435,6 +4435,7 @@ test('lite backend: the opening answers the held call, and the rest answers the 
  assert.equal(result('think-2').script,'新功能可以等。你觉得呢？');
  assert.doesNotMatch(result('think-2').instruction,/再调用一次/u);
  assert(f.audit.some(e=>e.type==='lesson.continued'&&e.from==='think-1'&&e.chars>0));
+});
 
 // F11 (docs/research/model-unify-20261211): the page is told a model sees the camera from its trait, trials included.
 test('the model list says directVision from the traits the service runs with, as the list itself used to',async t=>{
