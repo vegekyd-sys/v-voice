@@ -1,0 +1,41 @@
+{
+  "version": "voice-lookup.20261211.3",
+  "verifiedAt": "2026-12-11T03:00:00+08:00",
+  "sourceCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
+  "mergePRs": [
+    403
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "115c8709c1df5cdd44fbc91d796625af87219b14",
+  "filesSha256": "ee81dc52f14afc2d1ae205be15e2db2f4f8027020fbe853a3cf7b498e727c271",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-11T02:59:34+08:00",
+  "configuration": [
+    "生产配置不变：web rtc-h5.env 仍为 VOICE_LESSON_THINK=1 与 VOICE_MODEL_TRAITS={\"gpt-live-11\":{\"explains\":\"lesson\"},\"seedrealtime\":{\"scriptAsResult\":false}}；devices voice.env 仍为 VOICE_MODEL_TRAITS={\"seedrealtime\":{\"scriptAsResult\":false}}。"
+  ],
+  "changes": [
+    "只改首页更新日志（无行为变化）：voice-lookup.20261211.2 条目加上“跟 V 讨论事情更扎实了”；voice-lookup-echo.20261211.1 条目去掉“记忆里太久没更新的项目，V 可能照旧情况说”这条已知问题（Tianyi 真机验收认为讨论扎实，此遗留问题关闭）。"
+  ],
+  "acceptance": [
+    "Tianyi 12-11 02:4x：“讨论也非常扎实，讲得很好…把‘讨论扎实’这件事更新掉，因为这是之前还留下的那个问题。”",
+    "#403 CI、main CI（a20efa8b）通过；npm test 2010/2010；两节点 a20efa8b、filesSha256 一致且 ready；生产 changelog.mjs 含新条目、不含旧已知问题。"
+  ],
+  "knownIssues": [
+    "偶尔 V 先说“已经在办了”，几秒后才交给后台；后台结果有时念成长汇报。",
+    "SR 对部分“讲讲…”问题自己口头回答，不调用讲解工具。",
+    "SR 长讲解播完时偶有一次 turn-stuck 重连（12-09 起即有，lookup-combined 候选同样），不掐断讲解。",
+    "#351 外放第一段讲解没声未修（草稿 #400），SR scriptAsResult 在生产关闭。",
+    "#395 引起 SR 同一句重复转写的根因未定位；#395 与 #397 在根因查明并真机验证前不再上线。"
+  ],
+  "notVerified": []
+}

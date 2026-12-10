@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-lookup-echo-20261211",
-  "version": "voice-lookup-echo.20261211.1",
-  "entryCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
-  "deviceEntryCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
-  "filesSha256": "d3af98fea59cc609aa00c70f0c39f16179793f103f00d22142b5918e61b433a2",
-  "registration": "voice-lookup-echo-20261211/release.json",
-  "previousEntryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
+  "release": "voice-lookup-20261211-3",
+  "version": "voice-lookup.20261211.3",
+  "entryCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
+  "deviceEntryCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
+  "filesSha256": "ee81dc52f14afc2d1ae205be15e2db2f4f8027020fbe853a3cf7b498e727c271",
+  "registration": "voice-lookup-20261211-3/release.json",
+  "previousEntryCommit": "115c8709c1df5cdd44fbc91d796625af87219b14",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-11T00:53:00+08:00",
-  "runtimeDifference": "语音 V 先查记忆再回答人和项目的问题，讨论交给轻后台查记忆和网页后给出有取舍的看法；本人链接通话在群里只发状态卡和电话纪要；回声判定统一到一处。SR 自己念讲稿的代码上线但在生产关闭。"
+  "validatedAt": "2026-12-11T03:00:00+08:00",
+  "runtimeDifference": "撤回 #395 回声判定统一（SR 不再把同一句重复转写、反复重答）；保留先查再答、轻后台讨论、本人链接通话纪要；首页更新日志写明讨论更扎实。SR 自己念讲稿仍在生产关闭。"
 }
