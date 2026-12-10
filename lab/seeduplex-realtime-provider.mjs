@@ -20,6 +20,10 @@ export const SEEDUPLEX_VOICE = "xiaohe";
 // real call on this model before it was listed (11/23). A speaker this model does not know is not
 // refused upstream: the session opens, the model answers in text, and no audio ever arrives (a
 // silent call). So a caller's choice is checked against this list and nothing else is sent.
+// A lesson script handed to the model as its tool's result (trait scriptAsResult): how it is to be read. The page was
+// drawn sentence by sentence from the script, and its mark follows the words, so it is read word for word (as Gemini is
+// told to read a script, gemini-live-provider.mjs flushNotice), only the voice its own.
+export const READ_SCRIPT = '这是写好的讲稿，屏幕上的画面是按它一句一句准备的。现在从第一句开始逐字读完：每个字和顺序都照稿，不跳句、不换说法、不加开场白和结束语，不要先说“好”。“一次说一两句”不适用于讲稿，中途不要停下来等对方。语气自然、有轻重和停顿，但字句不改。读完不要再调用讲解工具。';
 export const DOUBAO_PERSONAL_GREETING = "天懿，你好，我是 V，在呢。";
 export const SEEDUPLEX_VOICE_CHOICES = Object.freeze([
   ["xiaohe", "小何 · 甜美活泼"],
@@ -914,7 +918,7 @@ export class SeeduplexRealtimeVoiceBridge {
 
   setMediaTimestamp(_timestamp) {}
 
-  beginBackgroundTool(callId, question, {facts, host = false} = {}) {
+  beginBackgroundTool(callId, question, {facts, host = false, hold = false} = {}) {
     // Finish the native function immediately; the host owns the async job.
     // Keeping a native continuation open suppresses later conversational turns.
     this.backgroundTools.set(callId, question);
@@ -922,6 +926,9 @@ export class SeeduplexRealtimeVoiceBridge {
     // call it never made is not spoken (raw API 12/07), so the host says the short reply in V's voice itself, once
     // replyOpen() has cleared: said into a reply still open, it cancels that reply.
     if (host) return;
+    // (`hold`, trait scriptAsResult: a lesson's call stays open for the few seconds its script takes, and the script
+    // is its result, said by the model in its own turn.)
+    if (hold) { (this.heldTools ??= new Set()).add(callId); return; }
     // `facts`: what happens to the task after the call (call-handoff.mjs), only for models with that trait.
     this.submitToolResult(callId, {accepted:true,status:"working",message:BACKGROUND_ACK,instruction:(facts?"用一两句简短的话自然回应，接下这件事，同时照 afterCall 告诉来电者要告诉的；":"只用一句极短的话自然回应（比如“好，我去看看”），")+"不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。",...(facts?{afterCall:facts}:{})}, {backgroundAck:true});
   }
@@ -943,6 +950,13 @@ export class SeeduplexRealtimeVoiceBridge {
     const question = this.backgroundTools.get(callId);
     if (question === undefined) return;
     this.backgroundTools.delete(callId);
+    if (this.heldTools?.delete(callId)) {
+      const script = options.script === true && typeof options.spokenText === 'string' && options.spokenText ? options.spokenText : null;
+      // (`sayAs`: how to say it when it is not a lesson read word for word, from the lite backend; `handoff`: the task it
+      // offers to hand to the backend, for delegate_to_v if the caller agrees. lab/gpt-live-h5/lite-backend.mjs.)
+      this.submitToolResult(callId, script ? {script, instruction: typeof options.sayAs === 'string' && options.sayAs ? options.sayAs : READ_SCRIPT, ...(options.handoff ? {handoff: options.handoff} : {})} : result?.cancelled ? {cancelled: true, instruction: '这件事不用讲了，不要提它。'} : result);
+      return;
+    }
     if (result?.cancelled) return;
     const text = spokenToolResult(result);
     if (!text) return;

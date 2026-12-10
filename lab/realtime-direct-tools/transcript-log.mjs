@@ -154,6 +154,17 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // The lite backend's timings (lite-backend.mjs): which read-only lookups ran, how long each took, how much came back,
+    // which were late; when an answer's opening was handed over and its rest asked for. Never a query or what was found.
+    if(['lesson.lookups','lesson.prefetch'].includes(event.type)&&Array.isArray(event.lookups)){
+      const ms=value=>Number.isFinite(value)?Math.max(0,Math.round(value)):undefined;
+      return enqueue({...owner,type:event.type,...(ms(event.ms)!==undefined?{ms:ms(event.ms)}:{}),lookups:event.lookups.slice(0,8).map(item=>({
+        ...(typeof item?.name==='string'&&/^[a-z_]{1,40}$/u.test(item.name)?{name:item.name}:{}),...(ms(item?.ms)!==undefined?{ms:ms(item.ms)}:{}),
+        ...(ms(item?.chars)!==undefined?{chars:ms(item.chars)}:{}),...(item?.late===true?{late:true}:{}),...(item?.failed?{failed:true}:{})}))});
+    }
+    if(['lesson.opening','lesson.continued','speech.lesson-preempt-cut'].includes(event.type)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,80),
+      ...(typeof event.from==='string'?{from:event.from.slice(0,80)}:{}),...(['lesson','discuss','answer','handoff'].includes(event.kind)?{kind:event.kind}:{}),
+      ...(Number.isFinite(event.chars)?{chars:Math.max(0,Math.round(event.chars))}:{}),...(Number.isFinite(event.waitMs)?{waitMs:Math.max(0,Math.round(event.waitMs))}:{})});
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
