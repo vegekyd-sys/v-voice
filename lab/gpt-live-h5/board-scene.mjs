@@ -879,10 +879,27 @@ export function flowGeometry({shape, layers, position, edges = [], width, sizes 
     // Nodes too close for the room an arrow needs: a short arrow in the middle of what space there is.
     if (free < 16) { const middle = lead + free / 2; lead = middle - 8; tail = length - middle - 8; }
     const start = {x: a.x + ux * lead, y: a.y + uy * lead}, end = {x: b.x - ux * tail, y: b.y - uy * tail};
-    // Its words sit on it, or beside it (above, or to the side of an upright arrow) when it is too short to show past them.
-    const aside = label && free < flowRoom(label) ? 15 : 0, side = uy < 0 || (uy === 0 && ux > 0) ? 1 : -1;
-    return {from, to, label, start, end, free, mid: {x: (start.x + end.x) / 2 + uy * side * aside, y: (start.y + end.y) / 2 - ux * side * aside}};
+    return {from, to, label, start, end, free, ux, uy, mid: {x: (start.x + end.x) / 2, y: (start.y + end.y) / 2}};
   });
+  // Its words sit on it, or, when it is too short to show past them or they would cover a node, beside it
+  // (above, or to the side of an upright arrow; the other side when that one is taken) - as far out as
+  // they must go to clear every node and the words already placed. (They are drawn over the nodes: moved
+  // a fixed 15px aside, less than half their width, they covered a node's name or picture, 12-10 review.)
+  const placeLabels = (arrows, at) => {
+    const boxes = ids.map(id => ({...at(id), w: size(id).w + 8, h: size(id).h + 8})), placed = [];
+    const hits = (spot, words) => [...boxes, ...placed].some(box => Math.abs(spot.x - box.x) * 2 < words.w + box.w && Math.abs(spot.y - box.y) * 2 < words.h + box.h);
+    return arrows.map(({ux, uy, ...item}) => {
+      if (!item.label) return item;
+      const words = flowLabelSize(item.label), side = uy < 0 || (uy === 0 && ux > 0) ? 1 : -1;
+      const spot = (away, way) => ({x: item.mid.x + uy * way * away, y: item.mid.y - ux * way * away});
+      const inside = point => !(width > 0) || (point.x - words.w / 2 >= 0 && point.x + words.w / 2 <= width);
+      let mid = item.free >= flowRoom(item.label) && !hits(item.mid, words) ? item.mid : null;
+      for (let away = 15; !mid && away <= 240; away += 3) for (const way of [side, -side]) { const point = spot(away, way); if (!mid && inside(point) && !hits(point, words)) mid = point; }
+      mid ??= spot(15, side);
+      placed.push({...mid, ...words});
+      return {...item, mid};
+    });
+  };
   let height, at;
   if (shape === 'layers') {
     // Each layer as tall as its tallest node, and between two layers the room the arrows into the lower one need.
@@ -910,5 +927,18 @@ export function flowGeometry({shape, layers, position, edges = [], width, sizes 
     }
     at = place(height);
   }
-  return {height, at, arrows: arrowsAt(at)};
+  let arrows = placeLabels(arrowsAt(at), at);
+  // The block grows to hold words put above its top or below its bottom.
+  const top = Math.min(0, ...arrows.filter(item => item.label).map(item => item.mid.y - flowLabelSize(item.label).h / 2 - 2));
+  const bottom = Math.max(height, ...arrows.filter(item => item.label).map(item => item.mid.y + flowLabelSize(item.label).h / 2 + 2));
+  if (top < 0 || bottom > height) {
+    const placedAt = at, down = -top;
+    at = id => { const point = placedAt(id); return {x: point.x, y: point.y + down}; };
+    const move = point => ({x: point.x, y: point.y + down});
+    arrows = arrows.map(item => ({...item, start: move(item.start), end: move(item.end), mid: move(item.mid)}));
+    height = Math.round(bottom + down);
+  }
+  return {height, at, arrows};
 }
+/** About how much room an arrow's words take (12.5px handwriting, 6px padding a side). */
+export const flowLabelSize = label => ({w: [...String(label)].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 13 : 7.5), 0) + 14, h: 20});
