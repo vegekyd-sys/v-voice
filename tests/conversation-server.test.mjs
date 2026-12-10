@@ -146,10 +146,18 @@ for(const model of ['seeduplex','grok','gpt-live'])test(`legacy personal ${model
  if(model!=='gpt-live'){
   const call=f.calls.find(c=>c.method==='direct.reserve');assert.equal(call.args.sessionKey,GPT_LIVE_PERSONAL_SESSION_KEY);assert.equal(call.args.sessionBound,undefined);assert.equal(call.args.replyTarget.sessionKey,GPT_LIVE_PERSONAL_SESSION_KEY);assert.equal(call.args.replyTarget.accountId,'personal');
  }else{
+  await f.request('','offer',cookie,{voiceSessionId:first.voiceSessionId,sdp:'v=0\r\n'});
   await f.request('','call-control-input',cookie,{voiceSessionId:first.voiceSessionId,revision:1,turnId:'u1',text:'给我一个完整回答',final:true});
   f.bridge.emit({event:'talk.event',payload:{voiceSessionId:first.voiceSessionId,talkEvent:{type:'output.text.done',responseId:'r1',payload:{text:'这是个人入口的一条完整回答。'}}}});
   await f.request('','close',cookie,first);
-  const sent=f.calls.filter(c=>c.method==='send');assert.equal(sent.length,1);assert.equal(conversationReplyText(sent[0].args.message),'语音提问：给我一个完整回答\n\nV：这是个人入口的一条完整回答。');assert.equal(sent[0].args.sessionKey,GPT_LIVE_PERSONAL_SESSION_KEY);assert.equal(sent[0].args.accountId,'personal');assert.equal(sent[0].args.to,GPT_LIVE_PERSONAL_SESSION_KEY.split(':').at(-1));
+  for(let i=0;f.bridge.releaseReadiness().backgroundTasks&&i<100;i++)await new Promise(r=>setTimeout(r,2));
+  // Same call report as Feishu entries: live status, then minutes; no per-turn card.
+  const sent=f.calls.filter(c=>c.method==='send');assert.equal(sent.length,2);
+  assert.equal(JSON.parse(sent[0].args.message).body.elements[0].content,'V正在电话通话 · 00:00');assert.match(sent[1].args.message,/电话纪要/);
+  assert.ok(sent.every(row=>!/语音对话|V 的回答/u.test(row.args.message)));
+  for(const row of sent){assert.equal(row.args.sessionKey,GPT_LIVE_PERSONAL_SESSION_KEY);assert.equal(row.args.accountId,'personal');assert.equal(row.args.to,GPT_LIVE_PERSONAL_SESSION_KEY.split(':').at(-1));}
+  const link=new URL(JSON.parse(sent[1].args.message).body.elements.at(-1).behaviors[0].default_url);assert.equal(link.searchParams.get('phone'),null);
+  const report=await(await f.request('','calls/'+link.searchParams.get('call'),cookie)).json();assert.deepEqual(report.turns.map(row=>row.text),['给我一个完整回答','这是个人入口的一条完整回答。']);
  }
 });
 
