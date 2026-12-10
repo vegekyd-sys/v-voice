@@ -786,3 +786,20 @@ test('V\'s reply is open from its turn until its voice\'s tail has passed, then 
   assert.equal(f.bridge.replyOpen(),false);assert.equal(closed,1);
   f.bridge.close?.();
 });
+
+// F13 (docs/research/model-unify-20261211): GPT Live's caller transcripts ask the call's echo judge, as every model's do.
+test('a scrap of V\'s playing line heard back is V\'s echo: shown as such, not routed or remembered; the caller\'s own words are',async()=>{
+  const {createEchoJudge,echoPolicy}=await import('./echo-guard.mjs');const {modelTraits}=await import('./capabilities.mjs');
+  const seen=[];
+  const f=await fixture({route:async request=>{seen.push(request.userText??request.text??'');return null;}});
+  const playback={text:'海边的灯塔晚上会一闪一闪地亮。',recent:'海边的灯塔晚上会一闪一闪地亮。'};
+  f.request.echo=createEchoJudge({policy:echoPolicy(modelTraits('gpt-live-11')),playing:()=>true,playback:()=>playback});
+  await ready(f);
+  f.bridge.receive({type:'turn.created',turn:{id:'u1',role:'user'}});f.bridge.receive({type:'turn.done',turn:{id:'u1',role:'user',transcript:'灯塔'}});
+  await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual(f.text.at(-1),['user','灯塔',true,undefined,{turnId:'u1',playbackEcho:true}]);
+  assert.equal(f.bridge.userTurns??0,0,'not counted as the caller\'s turn');assert.equal(seen.length,0,'nothing routed from it');
+  f.bridge.receive({type:'turn.created',turn:{id:'u2',role:'user'}});f.bridge.receive({type:'turn.done',turn:{id:'u2',role:'user',transcript:'明天去看电影吧'}});
+  assert.deepEqual(f.text.at(-1),['user','明天去看电影吧',true,undefined,{turnId:'u2'}]);assert.equal(f.bridge.userTurns,1);
+  f.bridge.close();
+});

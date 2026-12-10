@@ -389,6 +389,9 @@ export class GptLiveBridge {
         // So is a lone machine identifier (call d39ea957, 12-09: "stream_start" as the caller's line while V spoke):
         // recognised speech never comes out as words joined by underscores.
         if(!transcript.replace(/[\s\p{P}\p{S}]/gu,'')||SERVICE_MARKER.test(transcript)){this.request.onInputSpeech?.(false,{recognized:false});return;}
+        // V's own voice heard back (echo-guard.mjs, the call's judge, as for every model): kept in the log, never the
+        // caller's turn, and nothing is routed or remembered from it.
+        if(this.request.echo?.isEcho(transcript)){this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id,playbackEcho:true});this.request.onInputSpeech?.(false,{recognized:true});return;}
         this.userText=transcript;this.userTurns=(this.userTurns??0)+1;this.remember('user',transcript);this.speculate(transcript);
         clearTimeout(this.netTimer);this.nudged=false;
         this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id});

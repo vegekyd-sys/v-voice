@@ -99,3 +99,15 @@ test('comparison annotation checks distinguish valid phrase styling from orphan 
  for(const text of ['只有闭合</sing-song>','<soft>没有闭合','<soft><slow>交叉</soft></slow>','[invented]'])assert.equal(inspectGrokSpeechTags(text).valid,false,text);
  assert.equal(inspectGrokSpeechTags('<soft>台词</soft>').plain,'台词');
 });
+
+// F13: Grok's caller transcripts ask the call's echo judge, as every model's do.
+test('a scrap of V\'s playing line heard back is marked as V\'s echo; the caller\'s own words are not',async()=>{
+ const {createEchoJudge,echoPolicy}=await import('./echo-guard.mjs');const {modelTraits}=await import('./capabilities.mjs');
+ const f=await fixture();
+ f.bridge.request.echo=createEchoJudge({policy:echoPolicy(modelTraits('grok')),playing:()=>true,playback:()=>({text:'小船慢慢划到了对岸。',recent:'小船慢慢划到了对岸。'})});
+ f.bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'i1',transcript:'对岸'});
+ assert.deepEqual(f.text.at(-1),['user','对岸',true,undefined,{turnId:'i1',playbackEcho:true}]);
+ f.bridge.receive({type:'conversation.item.input_audio_transcription.completed',item_id:'i2',transcript:'明天去看电影吧'});
+ assert.deepEqual(f.text.at(-1),['user','明天去看电影吧',true,undefined,{turnId:'i2'}]);
+ f.bridge.close();
+});

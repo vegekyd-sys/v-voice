@@ -136,7 +136,8 @@ export class GrokVoiceBridge {
       return this.fail(`Grok Voice 服务错误（${String(e.error?.code??'unknown').replace(/[^a-zA-Z0-9_]/g,'').slice(0,80)}）`);
     }
     if(e.type==='input_audio_buffer.speech_started')this.request.onClearAudio?.('barge-in');
-    if(e.type==='conversation.item.input_audio_transcription.completed'&&e.transcript)this.request.onTranscript?.('user',e.transcript,true,undefined,{turnId:e.item_id});
+    // (V's own voice heard back is marked as such by the call's echo judge, echo-guard.mjs, as for every model.)
+    if(e.type==='conversation.item.input_audio_transcription.completed'&&e.transcript)this.request.onTranscript?.('user',e.transcript,true,undefined,{turnId:e.item_id,...(this.request.echo?.isEcho(e.transcript)?{playbackEcho:true}:{})});
     if(['response.output_audio_transcript.delta','response.audio_transcript.delta'].includes(e.type))this.caption(e,false);
     if(['response.output_audio_transcript.done','response.audio_transcript.done'].includes(e.type))this.caption(e,true);
     if(['response.output_audio.delta','response.audio.delta'].includes(e.type)&&e.delta)this.request.onAudio?.(Buffer.from(e.delta,'base64'),{responseId:e.response_id??this.activeResponse});
