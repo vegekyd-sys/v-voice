@@ -38,13 +38,28 @@ test('a delegation model is told exactly the briefs of the tools its call has',(
   for(const brief of TOOL_BRIEFS)if(!brief.tools.some(name=>names.has(name)))assert(!policy.includes(brief.line),brief.line);
 });
 
-// The rule that keeps capabilities shared: session.mjs asks a trait. A model's name is compared only
-// where the model itself is meant: its bridge, its voices, its connection and its own persona.
-test('shared call code asks traits; a model name is compared only for transport, voice or persona',()=>{
-  const source=readFileSync(new URL('./session.mjs',import.meta.url),'utf8').split('\n');
-  const named=source.map((line,index)=>({line,at:index+1})).filter(({line})=>/model\s*[!=]==\s*['"]/u.test(line));
-  assert(named.length>0);
-  for(const {line,at} of named)assert.match(line,/Bridge\(|Voice\(|voice:|preconnect|GPT_LIVE_IDENTITY|scriptedLessons|grokSpeed/u,`session.mjs:${at} compares a model name for shared behaviour; add a trait in capabilities.mjs instead`);
+// The rule that keeps capabilities shared: shared code asks a trait. A model's name is compared only where the model
+// itself is meant: its bridge, voices, credentials and connection, its own persona, whether the service offers it at
+// all, which model is the default, and the older WebRTC GPT Live ('gpt-live', not a relay model). Each comparison
+// must say which, within a few words of it; anything else is shared behaviour and belongs in a trait.
+test('shared call code asks traits; a model name is compared only for transport, voice, credentials, persona or the offer',()=>{
+  const files=['./session.mjs','../gpt-live-h5/server.mjs','../gpt-live-h5/app.js','../gpt-live-h5/relay-audio.mjs','../gpt-live-h5/tv-array-capture.mjs',
+    './device-endpoint.mjs','../speaker-native/stream-service.mjs','../gpt-live-h5/call-view.mjs','./gpt-live-router.mjs','./call-handoff.mjs',
+    './tool-start-audio.mjs','../gpt-live-h5/tv-host.mjs','../gpt-live-h5/model-options.mjs','../gpt-live-h5/capability-policy.mjs','../speaker-native/service.mjs'];
+  const names='seeduplex|seedrealtime|gpt-live-11|gpt-live|grok|gemini-4-live';
+  const compared=new RegExp(`\\b(?:model|provider|id|defaultModel|chosenModel)\\s*[!=]==?\\s*(?:['"](?:${names})['"]|GEMINI_LIVE_MODEL|SEED_REALTIME_MODEL|GROK_VOICE_MODEL)|\\[\\s*['"](?:${names})['"][^\\]]*\\]\\.includes\\(`,'gu');
+  const why=/Bridge\(|Voice\(|[vV]oices?\b|VOICE|GPT_LIVE_IDENTITY|grokSpeed|grokModel|preconnect|apiKeys|configured|enable(?:Grok|GptLive)|['"]gpt-live['"]|fallback|guestModel|defaultModel|available|tv(?:Default|Host)|desktopDeviceActions|label|billing/u;
+  let seen=0;
+  for(const file of files){
+    const lines=readFileSync(new URL(file,import.meta.url),'utf8').split('\n');
+    lines.forEach((line,index)=>{for(const match of line.matchAll(compared)){
+      seen++;
+      // (Or on the next line: `if (model === 'grok') {` then grokVoice(); a model's entry found, then its voices.)
+      const near=line.slice(Math.max(0,match.index-90),match.index+match[0].length+90)+' '+(lines[index+1]??'').slice(0,160);
+      assert.match(near,why,`${file}:${index+1} compares a model's name for shared behaviour (${match[0]}); add a trait in capabilities.mjs instead`);
+    }});
+  }
+  assert(seen>20,'the check still finds the comparisons it allows');
 });
 
 test('the tool-choice policy a function-tool model reads is the text a delegation model\'s router reads',async()=>{

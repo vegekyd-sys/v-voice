@@ -35,3 +35,7 @@ test('F11 whether a model sees the camera has one source: its directVision trait
   // As the list said before: SeedRealtime and Gemini 4 Live.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(model=>MODEL_TRAITS[model].directVision),['seedrealtime','gemini-4-live']);
 });
+
+test('F16 speaker routing in front of the model: the old SeedDuplex-only check, now the speakerRouting trait',()=>{
+  for(const model of [...RELAY_MODELS,'gpt-live'])assert.equal(modelTraits(model).speakerRouting===true,model==='seeduplex',model);
+});

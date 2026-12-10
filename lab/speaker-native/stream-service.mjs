@@ -3,6 +3,7 @@ import {Pcm24To16Resampler} from '../seeduplex-realtime-provider.mjs';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {SpeakerRouter,decisionEvaluator} from './decision.mjs';
 import {OnlineSpeakerTracker} from './online-speaker.mjs';
+import {modelTraits} from '../realtime-direct-tools/capabilities.mjs';
 
 export class TurnOutputGate{
   constructor(){this.status='closed';this.queue=[];this.bytes=0;}
@@ -299,7 +300,7 @@ export function createStreamingSpeakerRoutingService({env,embedding,evaluate=dec
   return {
     // surface 'speaker' is a household device: 16 kHz uplink, far-field room.
     reserve(id,{model,policy='speaker',surface='phone',inputSampleRate=24000}={}){
-      if(model!=='seeduplex'||policy==='native')return null;
+      if(modelTraits(model).speakerRouting!==true||policy==='native')return null;
       // A dead voice worker cannot route; a device then keeps its native call.
       if(surface==='speaker'&&embedding.closed===true){onAudit({type:'speaker.unavailable',voiceSessionId:id,reason:'embedding-closed'});return null;}
       const s={id,farField:surface==='speaker',inputRate:inputSampleRate===16000?16000:24000,recentAssistant:[],decisionCalls:0,inputBytes:0,router:new SpeakerRouter({surface,evaluate:async(...args)=>{decisionCalls++;if(++s.decisionCalls>(limits.decisionCalls??300))throw Error('本轮判断预算已用完');return evaluate(...args);}}),window:new AudioWindow(),resampler:new Pcm24To16Resampler(),clock:[],gate:new TurnOutputGate(),abort:new AbortController(),acceptedHistory:[],seen:new Set(),backfilled:new Map(),backfilling:new Set(),serial:0,asrEpoch:0,asrRetries:[],tail:Promise.resolve(),ready:false,nativeBusy:false,closed:false};

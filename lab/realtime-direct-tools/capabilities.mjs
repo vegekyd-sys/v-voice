@@ -80,6 +80,9 @@
  *                 holds that first reply until it is all there, then plays it.
  * deviceInput:    the model takes a room device's microphone: a speaker endpoint (device-endpoint.mjs) or a TV's array
  *                 (tv-array-capture.mjs), 16 kHz far-field audio.
+ * speakerRouting: who is speaking in a room of several people can be told in front of the model (speaker-native
+ *                 stream-service.mjs: a speaker tracker and a decision model gate each turn); the page may ask for it
+ *                 (inputPolicy 'speaker'). Built on SeedDuplex's adapter and its 16 kHz recognizer.
  * places:         recommend_places (and show_route, the way somewhere on the map) is offered where there is a screen
  *                 (places-call.mjs): restaurants, hotels and the like
  *                 looked up, picked and told on the board as a small map and cards, the writer's script read as written
@@ -87,7 +90,7 @@
  *                 On for every model V keeps up to date (Tianyi, 12-06: one change, every model); Grok is not kept up.
  */
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',echo:Object.freeze({answer:'drop'}),deviceInput:true}),
+  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',echo:Object.freeze({answer:'drop'}),deviceInput:true,speakerRouting:true}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts)
   // and seedrealtime-provider.mjs are no longer used. Dialling again after a cut link (redial) came back on 12/08 with the
