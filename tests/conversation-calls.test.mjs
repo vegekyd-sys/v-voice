@@ -153,3 +153,38 @@ test('canonical owner can read its authorized legacy report while another actor 
  assert.ok(await calls.read(current,report.id));
  assert.equal(await calls.read({...current,callerId:'another-actor',legacyBindings:[]},report.id),null);
 });
+
+test('owner link with a reply target gets the same call report as Feishu entries, not per-turn cards',async()=>{
+ const {createConversationEntries}=await import('../lib/conversation-entries.mjs');
+ const {conversationReplyTarget}=await import('../lib/conversation-replies.mjs');
+ const group='oc_'+'0'.repeat(32);
+ const owner=createConversationEntries([],'x'.repeat(40),{groupChatId:group,replySync:true,accountId:'bot-fixture'}).resolve(new URL('https://phone.example/voice/?entry=tianyi'));
+ assert.equal(owner.id,'tianyi');
+ const target=conversationReplyTarget(owner,{accounts:{'bot-fixture':{appId:'cli_fixture'}}});
+ const sent=[],edits=[];const gateway={request:async(method,args)=>{if(method==='tools.invoke'){edits.push(args);return {ok:true,output:{details:{ok:true,messageId:args.args.messageId}}};}sent.push(args);return {messageId:'om_'+sent.length,chatId:group};}};
+ const calls=createConversationCalls({gateway,publicOrigin:'https://phone.example',basePath:'/voice',summarize:async()=>'讨论了周末去郊外露营的装备。'});
+ const report=calls.begin(owner,target,'owner-call');assert.ok(report);
+ const delivery=createConversationReplyDelivery({gateway,target,ownerId:'owner-call',callReport:report});
+ delivery.ready();
+ delivery.user('周末露营要带什么',{turnId:'u1'});delivery.begin('r1');delivery.transcript('帐篷、睡袋和头灯是必需的。',{final:true,responseId:'r1'});await delivery.finish({responseId:'r1'});
+ delivery.user('那吃的呢',{turnId:'u2'});delivery.begin('r2');delivery.transcript('带些不用冷藏的干粮和足够的水。',{final:true,responseId:'r2'});await delivery.finish({responseId:'r2'});
+ await delivery.close();await calls.flush();
+ const messages=sent.map(a=>a.message);
+ // A live status card and one minutes card; never the per-turn 「语音对话」 card.
+ assert.equal(messages.length,2);assert.ok(messages.every(m=>!/语音对话|你问|V 的回答/u.test(m)));
+ assert.match(JSON.parse(messages[0]).body.elements[0].content,/V正在电话通话/);
+ const card=JSON.parse(messages[1]);assert.match(JSON.stringify(card),/讨论了周末去郊外露营的装备。/);
+ assert.ok(sent.every(a=>a.to===group&&a.accountId==='bot-fixture'));
+ // The owner page is the bare entry: no phone parameter and never its access token.
+ const url=new URL(card.body.elements.at(-1).behaviors[0].default_url);
+ assert.equal(url.pathname,'/voice/');assert.equal(url.searchParams.get('phone'),null);assert.equal(url.searchParams.get('call'),report.id);assert.equal(url.hash,'');assert.doesNotMatch(url.href,/x{40}/u);
+ const saved=await calls.read(owner,report.id);assert.equal(saved.turns.length,4);
+});
+
+test('owner link without a reply target still posts nothing',()=>{
+ return import('../lib/conversation-entries.mjs').then(({createConversationEntries})=>{
+  const owner=createConversationEntries([],'x'.repeat(40),{}).resolve(new URL('https://phone.example/voice/'));
+  const calls=createConversationCalls({gateway:{request:async()=>{throw Error('unexpected send');}}});
+  assert.equal(calls.begin(owner,null,'owner-call'),null);
+ });
+});
