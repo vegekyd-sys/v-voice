@@ -10,7 +10,7 @@
 //   VOICE_TEST_ALLOW_PAID=1 VOICE_TEST_ENTRY_FILE=<entry-link.private> VOICE_TEST_AUDIO_DIR=<dir with q1..qN.pcm, 24 kHz>
 //   VOICE_TEST_OUT=<dir> VOICE_TEST_PLAYWRIGHT_MODULE=<playwright-core> VOICE_TEST_CHROMIUM=/usr/bin/google-chrome
 //   node places-shots.mjs <kbps|0> <questions> [model]
-// The call draws on the shared daily minute budget and is cut at its cap (call-budget.mjs, docs/call-budget.md):
+// The call is written down in the shared minute ledger and cut at its cap (call-budget.mjs, docs/call-budget.md):
 //   VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90]; without [model], VOICE_CALL_MODEL
 //   names the page's default model.
 const {chromium} = await import(process.env.VOICE_TEST_PLAYWRIGHT_MODULE ?? 'playwright');

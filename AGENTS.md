@@ -18,4 +18,4 @@
 - 已确认的飞书来电账号须经 Gateway 的 actor-scoped 准入与对应工具授权；Public/未确认访客保持受限能力，不继承来源群历史或 Tianyi 的个人工具身份。固定私有入口保留原映射；换链接、设备能力声明或网页参数均不能扩大权限。早期“其他来电者未开放”已由后续身份发布取代，实际范围见 [更新指南](docs/UPDATE-GUIDE.md) 与最新发布记录。
 - 头像 Decision 只用于 Reaction，不能参与工具授权或重新引入已放弃的任务决策路由。
 - 测试/健康/文本 fixture 不代表真实音频、手机权限、打断或多账号验收。不要自动拨号或产生付费测试；按当前人类授权执行。
-- 验证顺序：单测 → 离线回放（[offline-replay](docs/offline-replay.md)）→ 必要时短电话（每场景一通 30–60 秒）→ 发布分级验收。所有候选合成电话共用每日分钟账本（SeedRealtime 40 / GPT Live 1.1 15 / 其他 10 分钟，单通默认 90 秒），超限须 Tianyi 同意并记入账本；汇报写明几通几分钟，见 [call-budget](docs/call-budget.md)。
+- 验证顺序：单测 → 离线回放（[offline-replay](docs/offline-replay.md)）→ 必要时短电话（每场景一通 30–60 秒）→ 发布分级验收。候选合成电话都记入共用分钟账本（单通默认 90 秒），汇报写明几通几分钟，见 [call-budget](docs/call-budget.md)。合成电话只问问题，不说交给后台安排、发送、预订之类的话：后台连着 Tianyi 真实的日历和账号。

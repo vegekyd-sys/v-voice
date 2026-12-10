@@ -10,7 +10,7 @@
 //   VOICE_TEST_ALLOW_PAID=1 VOICE_TEST_ENTRY_FILE=<entry-link.private> VOICE_TEST_AUDIO_DIR=<dir with q1..q4.pcm, 24 kHz>
 //   VOICE_TEST_OUT=<result.json> [VOICE_TEST_BASE=http://127.0.0.1:<port>] node app-media-eval.mjs <model> <opus|pcm> <kbps|0> <rounds>
 //   VOICE_TEST_COOKIE=<cookie> instead of the entry file for a local fixture (ios/scripts/fixture-server.mjs).
-// A Candidate call draws on the shared daily minute budget and is cut at its cap (call-budget.mjs, docs/call-budget.md):
+// A Candidate call is written down in the shared minute ledger and cut at its cap (call-budget.mjs, docs/call-budget.md):
 //   VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90]
 import {readFile, writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
@@ -97,7 +97,7 @@ const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion
 const features=(status.nativeFeatures??[]).filter(value=>['resume','caption'].includes(value));
 if(cameraData&&features.length)query.set('nativeFeatures',features.join(','));
 // The dial must come from the Candidate's own origin, as the App's and the page's do.
-// The daily minute budget (not for a local fixture, which calls no model); the call ends at its cap.
+// The shared minute ledger (not for a local fixture, which calls no model); the call ends at its cap.
 const callBudget = entryFile ? reserveCall({model, entryFile, script: 'app-media-eval', onLimit: () => ws.close()}) : null;
 const ws = new WebSocket(`${base.replace(/^http/u, 'ws')}/voice/api/dial?${query}`, {headers: {...headers, origin}});
 

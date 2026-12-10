@@ -1,5 +1,5 @@
 // One real call on the Candidate, driven by synthesized speech injected as the microphone.
-// The call draws on the shared daily minute budget and is cut at its cap (../call-budget.mjs, docs/call-budget.md):
+// The call is written down in the shared minute ledger and cut at its cap (../call-budget.mjs, docs/call-budget.md):
 //   VOICE_CALL_SESSION=<session name> VOICE_CALL_MODEL=<the page's model> VOICE_CALL_CANDIDATE=<name> [VOICE_CALL_MAX_SECONDS=90]
 import fs from 'node:fs';
 import {reserveCall} from '../call-budget.mjs';

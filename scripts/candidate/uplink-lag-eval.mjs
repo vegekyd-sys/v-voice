@@ -13,7 +13,7 @@
 //
 // variant: `new` the page as it is; `pcm` without libopus (raw PCM, the service's lag guard on);
 // `old` without libopus and without the page's lag marks (the page before this change).
-// The call draws on the shared daily minute budget and is cut at its cap (call-budget.mjs, docs/call-budget.md):
+// The call is written down in the shared minute ledger and cut at its cap (call-budget.mjs, docs/call-budget.md):
 //   VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90] — `minutes` is cut to the cap;
 //   without [model], VOICE_CALL_MODEL names the page's default model.
 const {chromium} = await import(process.env.VOICE_TEST_PLAYWRIGHT_MODULE ?? 'playwright');

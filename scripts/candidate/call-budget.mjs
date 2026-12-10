@@ -1,12 +1,10 @@
-// The daily minute budget every paid synthetic Candidate call draws from (docs/call-budget.md). One ledger on V,
-// shared by every session and every dial script: each call is reserved before it dials (refused when the model's
-// minutes for the day, Asia/Taipei, would run out), capped at a hard length, and closed with the seconds it really
-// took. Calls a Candidate's own audit shows but no ledger entry covers (an older copy of a script, a browser harness
-// that does not reserve, a real phone on a Candidate) count against the same minutes.
+// The minute ledger of paid synthetic Candidate calls (docs/call-budget.md). One ledger on V, shared by every session
+// and every dial script: each call is written down before it dials (who, which Candidate and model, why), cut at a hard
+// length, and closed with the seconds it really took. There is no daily limit: the ledger is for knowing what was
+// spent. Calls a Candidate's own audit shows but no ledger entry covers (an older copy of a script, a browser harness
+// that does not record, a real phone on a Candidate) are shown beside it.
 //
-//   node call-budget.mjs status [--day YYYY-MM-DD] [--json]       today's minutes by model, candidate and session
-//   node call-budget.mjs grant --model <id> --minutes <n> --approval "<who agreed, when, where>" --session <name>
-//                                                                  more minutes for one model today, after Tianyi's yes
+//   node call-budget.mjs status [--day YYYY-MM-DD] [--json]       a day's minutes (Asia/Taipei) by model, candidate and session
 //
 // A dial script calls reserveCall() just before it dials. Environment it reads:
 //   VOICE_CALL_SESSION   who is calling (the Claude session's short name); required
@@ -26,14 +24,11 @@ export const DEFAULT_ROOT = '/var/lib/v-voice-candidates';
 export const DEFAULT_DIR = DEFAULT_ROOT + '/call-budget';
 export const DEFAULT_MAX_SECONDS = 90;
 export const MAX_ALLOWED_SECONDS = 900;
-// Minutes per model per day (Tianyi, 2026-12-11). Any model not named has the default.
-export const LIMITS = Object.freeze({seedrealtime: 40, 'gpt-live-11': 15, default: 10});
 // A reserved call with no end this long after its cap is over is counted at its cap (its script died).
 const STALE_GRACE_MS = 120_000;
 
 const dayFormat = new Intl.DateTimeFormat('en-CA', {timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit'});
 export const dayOf = ms => dayFormat.format(new Date(ms));
-export const limitMinutes = model => LIMITS[model] ?? LIMITS.default;
 const minutes = seconds => Math.round(seconds / 6) / 10;
 
 export function readLedger(file) {
@@ -103,42 +98,18 @@ export function unledgered(audit, calls) {
     (a.createdAt >= c.at - 10_000 && a.createdAt <= (c.endAt ?? c.at + c.maxSeconds * 1000) + 10_000))));
 }
 
-// Today's minutes by model: ledger calls, audit-only calls and grants.
+// A day's minutes by model: ledger calls and calls only the audit shows.
 export function summarize({records, audit = [], day, now = Date.now()}) {
   const calls = ledgerCalls(records, day, now), extra = unledgered(audit, calls);
-  const grants = records.filter(r => r.type === 'grant' && r.day === day);
-  const refusals = records.filter(r => r.type === 'call.refused' && r.day === day);
   const models = new Map();
-  const model = id => { if (!models.has(id)) models.set(id, {model: id, limitSeconds: limitMinutes(id) * 60, grantedSeconds: 0, ledgerSeconds: 0, auditOnlySeconds: 0, calls: 0, live: 0, auditOnlyCalls: 0, refused: 0}); return models.get(id); };
+  const model = id => { if (!models.has(id)) models.set(id, {model: id, ledgerSeconds: 0, auditOnlySeconds: 0, calls: 0, live: 0, auditOnlyCalls: 0}); return models.get(id); };
   for (const c of calls) { const m = model(c.model); m.ledgerSeconds += c.seconds; m.calls++; if (c.state === 'live') m.live++; }
   for (const a of extra) { const m = model(a.model ?? 'unknown'); m.auditOnlySeconds += a.seconds; m.auditOnlyCalls++; }
-  for (const g of grants) model(g.model).grantedSeconds += g.minutes * 60;
-  for (const r of refusals) model(r.model).refused++;
-  for (const m of models.values()) { m.usedSeconds = m.ledgerSeconds + m.auditOnlySeconds; m.allowedSeconds = m.limitSeconds + m.grantedSeconds; }
-  return {day, timeZone: TIME_ZONE, models: [...models.values()], calls, auditOnly: extra, grants, refusals};
+  for (const m of models.values()) m.usedSeconds = m.ledgerSeconds + m.auditOnlySeconds;
+  return {day, timeZone: TIME_ZONE, models: [...models.values()], calls, auditOnly: extra};
 }
 
-// Whether a call of `maxSeconds` on `model` still fits in the day.
-export function decide(summary, model, maxSeconds) {
-  const m = summary.models.find(x => x.model === model) ?? {usedSeconds: 0, allowedSeconds: limitMinutes(model) * 60, grantedSeconds: 0};
-  return {ok: m.usedSeconds + maxSeconds <= m.allowedSeconds, usedSeconds: m.usedSeconds, allowedSeconds: m.allowedSeconds};
-}
-
-// A lock directory: mkdir is atomic. One left behind by a dead process is taken over after 30 s.
-function withLock(dir, work) {
-  const lock = path.join(dir, 'ledger.lock');
-  const end = Date.now() + 15_000;
-  for (;;) {
-    try { fs.mkdirSync(lock); break; } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 30_000) { fs.rmSync(lock, {recursive: true, force: true}); continue; } } catch {}
-      if (Date.now() > end) throw Error('Call budget ledger is locked: ' + lock);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    }
-  }
-  try { return work(); } finally { fs.rmSync(lock, {recursive: true, force: true}); }
-}
-
+// One short line per record, appended with O_APPEND: lines from several sessions never interleave.
 const append = (file, record) => fs.appendFileSync(file, JSON.stringify(record) + '\n', {mode: 0o660});
 const newId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 
@@ -159,7 +130,8 @@ function resolveOptions(options, env) {
 
 export class CallBudgetRefused extends Error {}
 
-// Reserve one paid call before dialing. Returns {id, maxSeconds, finish(outcome, extra)}; throws CallBudgetRefused.
+// Write one paid call down before dialing. Returns {id, maxSeconds, finish(outcome, extra)}; throws CallBudgetRefused
+// only when the call cannot be written down (no session, model or Candidate named, or no ledger: not on V).
 // onLimit runs when the call reaches its cap (end the call there); 20 s later the process is ended regardless.
 export function reserveCall(options = {}, env = process.env) {
   const o = resolveOptions(options, env), script = options.script ?? path.basename(process.argv[1] ?? 'unknown');
@@ -173,21 +145,13 @@ export function reserveCall(options = {}, env = process.env) {
   const at = Date.now(), day = dayOf(at), id = newId();
   const base = {at, day, model: o.model, candidate: o.candidate, session: o.session, purpose: o.purpose, script, maxSeconds: o.maxSeconds,
     ...(o.maxSeconds > DEFAULT_MAX_SECONDS ? {raisedCap: true} : {}), host: os.hostname(), user: os.userInfo().username, pid: process.pid};
-  // The audit is read outside the lock (it can take a second); only the ledger decision is serialized.
-  const audit = options.audit ?? auditCalls(o.root, day, {skip: new Set([path.basename(o.dir)])}).calls;
-  const verdict = withLock(o.dir, () => {
-    const verdict = decide(summarize({records: readLedger(file), audit, day, now: at}), o.model, o.maxSeconds);
-    append(file, verdict.ok ? {type: 'call.start', id, ...base} : {type: 'call.refused', ...base, usedSeconds: Math.round(verdict.usedSeconds), allowedSeconds: verdict.allowedSeconds});
-    return verdict;
-  });
-  if (!verdict.ok) refuse(`Call budget: ${o.model} has used ${minutes(verdict.usedSeconds)} of ${minutes(verdict.allowedSeconds)} minutes on ${day} (${TIME_ZONE}); `
-    + `a call of up to ${o.maxSeconds} s does not fit. Ask Tianyi; once he agrees, record it:\n`
-    + `  node ${fileURLToPath(import.meta.url)} grant --model ${o.model} --minutes <n> --approval "<who agreed, when, where>" --session ${o.session}`);
+  append(file, {type: 'call.start', id, ...base});
+  const used = ledgerCalls(readLedger(file), day, at).filter(c => c.model === o.model).reduce((n, c) => n + c.seconds, 0);
   let ended = false;
   const finish = (outcome = 'done', extra = {}) => {
     if (ended) return; ended = true;
     clearTimeout(limitTimer); clearTimeout(killTimer);
-    // Not under the lock: an end record is one short append, and a reader treats a missing end as the full cap.
+    // A reader treats a missing end as the full cap.
     try { append(file, {type: 'call.end', id, at: Date.now(), seconds: Math.round((Date.now() - at) / 100) / 10, outcome, ...extra}); }
     catch (error) { process.stderr.write(`call-budget: could not close the call in the ledger (${error.code ?? error.message}); it counts at its cap\n`); }
   };
@@ -196,24 +160,16 @@ export function reserveCall(options = {}, env = process.env) {
   limitTimer.unref(); killTimer.unref();
   process.once('exit', code => finish(code === 0 ? 'done' : 'exit-' + code));
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { finish('signal-' + signal); process.exit(130); });
-  process.stderr.write(`call-budget: ${o.model} call reserved for up to ${o.maxSeconds} s (${minutes(verdict.usedSeconds)}/${minutes(verdict.allowedSeconds)} min used on ${day})\n`);
+  process.stderr.write(`call-budget: ${o.model} call recorded, cut at ${o.maxSeconds} s (${minutes(used)} min of ${o.model} in the ledger on ${day}, this call's cap included)\n`);
   return {id, maxSeconds: o.maxSeconds, finish};
-}
-
-export function grant({dir, model, minutes: count, approval, session, at = Date.now()}) {
-  if (!model || !(count > 0 && count <= 120) || !approval || !session) throw Error('grant needs --model, --minutes 1..120, --approval and --session');
-  const file = path.join(dir, 'ledger.jsonl');
-  const record = {type: 'grant', id: newId(), at, day: dayOf(at), model, minutes: count, approval, session, user: os.userInfo().username};
-  withLock(dir, () => append(file, record));
-  return record;
 }
 
 export function formatStatus(s) {
   const lines = [`${s.day} (${s.timeZone})`];
   const pad = (v, n) => String(v).padEnd(n);
-  lines.push(pad('model', 14) + pad('used/allowed min', 18) + pad('calls', 8) + 'audit-only');
-  for (const m of s.models) lines.push(pad(m.model, 14) + pad(`${minutes(m.usedSeconds)}/${minutes(m.allowedSeconds)}${m.grantedSeconds ? ` (+${minutes(m.grantedSeconds)})` : ''}`, 18)
-    + pad(m.calls + (m.live ? ` (${m.live} live)` : ''), 8) + (m.auditOnlyCalls ? `${m.auditOnlyCalls} / ${minutes(m.auditOnlySeconds)} min` : '-') + (m.refused ? `  refused ${m.refused}` : ''));
+  lines.push(pad('model', 14) + pad('minutes', 10) + pad('calls', 14) + 'audit-only');
+  for (const m of s.models) lines.push(pad(m.model, 14) + pad(minutes(m.usedSeconds), 10)
+    + pad(m.calls + (m.live ? ` (${m.live} live)` : ''), 14) + (m.auditOnlyCalls ? `${m.auditOnlyCalls} calls / ${minutes(m.auditOnlySeconds)} min` : '-'));
   if (!s.models.length) lines.push('(no calls)');
   const groups = new Map();
   for (const c of s.calls) { const k = `${c.candidate}\t${c.session}\t${c.model}`; const g = groups.get(k) ?? {calls: 0, seconds: 0}; g.calls++; g.seconds += c.seconds; groups.set(k, g); }
@@ -221,7 +177,6 @@ export function formatStatus(s) {
   const extra = new Map();
   for (const a of s.auditOnly) { const k = `${a.candidate}\t${a.model}`; const g = extra.get(k) ?? {calls: 0, seconds: 0}; g.calls++; g.seconds += a.seconds; extra.set(k, g); }
   if (extra.size) { lines.push('', 'audit only (no ledger entry: an older script, a browser harness or a real phone):'); for (const [k, g] of extra) { const [candidate, model] = k.split('\t'); lines.push(`  ${pad(candidate, 30)} ${pad(model, 13)} ${g.calls} calls ${minutes(g.seconds)} min`); } }
-  if (s.grants.length) { lines.push('', 'grants:'); for (const g of s.grants) lines.push(`  ${g.model} +${g.minutes} min  ${g.session}: ${g.approval}`); }
   return lines.join('\n');
 }
 
@@ -241,7 +196,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const summary = summarize({records: readLedger(path.join(dir, 'ledger.jsonl')), audit: audit.calls, day});
     if (a.json) console.log(JSON.stringify({...summary, unreadable: audit.unreadable}, null, 2));
     else { console.log(formatStatus(summary)); if (audit.unreadable.length) console.log(`\n(unreadable audit: ${audit.unreadable.length}; run as openclaw)`); }
-  } else if (command === 'grant') {
-    console.log(JSON.stringify(grant({dir, model: a.model, minutes: Number(a.minutes), approval: a.approval, session: a.session})));
-  } else { console.error('usage: call-budget.mjs status [--day YYYY-MM-DD] [--json] | grant --model <id> --minutes <n> --approval "<…>" --session <name>'); process.exit(2); }
+  } else { console.error('usage: call-budget.mjs status [--day YYYY-MM-DD] [--json]'); process.exit(2); }
 }

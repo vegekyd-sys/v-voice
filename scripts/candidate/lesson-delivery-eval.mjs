@@ -16,7 +16,7 @@
 // Steps (files in the audio directory): l1 a lesson; last "what did you last ask me" once it is over; l2 a second
 // lesson with a backchannel (hm) a few seconds into it; l3 a third with a question (mid) over it.
 //
-// The call draws on the shared daily minute budget and is cut at its cap (call-budget.mjs, docs/call-budget.md):
+// The call is written down in the shared minute ledger and cut at its cap (call-budget.mjs, docs/call-budget.md):
 // VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90; a full lesson run needs more, say so].
 import {readFile, writeFile} from 'node:fs/promises';
 import http from 'node:http';

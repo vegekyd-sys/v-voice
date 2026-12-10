@@ -89,7 +89,7 @@ const NUMERALS = '零一二三四五六七八九';
     await page.locator('#modelTrigger').click();
     await page.getByRole('menuitemradio', {name: '豆包 SeedRealtime 1.0'}).click();
     if (await page.locator('#stop:visible').count()) throw Error('candidate busy');
-    // The shared daily minute budget (call-budget.mjs, docs/call-budget.md); the call is ended at its cap.
+    // The shared minute ledger (call-budget.mjs, docs/call-budget.md); the call is ended at its cap.
     const {reserveCall} = await import('./call-budget.mjs');
     callBudget = reserveCall({model: 'seedrealtime', entryFile: process.env.ENTRY, script: 'proactive-digits-eval', onLimit: () => page.locator('#stop').click({timeout: 2000}).catch(() => {})});
     await page.locator('#start').click(); opened = true;

@@ -1,10 +1,10 @@
-// The shared minute budget for paid Candidate calls (scripts/candidate/call-budget.mjs). Invented data only.
+// The shared minute ledger of paid Candidate calls (scripts/candidate/call-budget.mjs). Invented data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {auditCalls, CallBudgetRefused, dayOf, grant, ledgerCalls, readLedger, reserveCall, summarize} from '../scripts/candidate/call-budget.mjs';
+import {auditCalls, CallBudgetRefused, dayOf, ledgerCalls, readLedger, reserveCall, summarize} from '../scripts/candidate/call-budget.mjs';
 
 function sandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'call-budget-'));
@@ -27,15 +27,15 @@ test('days follow Asia/Taipei', () => {
 
 test('a call needs a session, a model and a ledger on V', () => {
   const s = sandbox();
-  assert.throws(() => reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile, audit: []}, {}), CallBudgetRefused);
-  assert.throws(() => reserveCall({dir: s.dir, root: s.root, entryFile: s.entryFile, audit: []}, env), /model/u);
-  assert.throws(() => reserveCall({dir: path.join(s.root, 'missing'), root: s.root, model: 'seedrealtime', entryFile: s.entryFile, audit: []}, env), /No call budget ledger/u);
-  assert.throws(() => reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile, audit: []}, {...env, VOICE_CALL_MAX_SECONDS: '5000'}), /VOICE_CALL_MAX_SECONDS/u);
+  assert.throws(() => reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile}, {}), CallBudgetRefused);
+  assert.throws(() => reserveCall({dir: s.dir, root: s.root, entryFile: s.entryFile}, env), /model/u);
+  assert.throws(() => reserveCall({dir: path.join(s.root, 'missing'), root: s.root, model: 'seedrealtime', entryFile: s.entryFile}, env), /No call budget ledger/u);
+  assert.throws(() => reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile}, {...env, VOICE_CALL_MAX_SECONDS: '5000'}), /VOICE_CALL_MAX_SECONDS/u);
 });
 
 test('a reserved call is written with its Candidate and closed with its real length', () => {
   const s = sandbox();
-  const call = reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile, script: 'unit', audit: []}, env);
+  const call = reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile, script: 'unit'}, env);
   call.finish('done', {voiceSessionId: 'vs-1'});
   call.finish('again');
   const records = readLedger(s.file);
@@ -46,27 +46,22 @@ test('a reserved call is written with its Candidate and closed with its real len
   assert.ok(records[1].seconds < 5);
 });
 
-test('a call that would pass the day\'s minutes is refused, kept in the ledger, and allowed after a grant', () => {
+test('there is no daily limit: a call past any number of minutes is recorded, not refused', () => {
   const s = sandbox(), now = Date.now();
-  // 26 finished SeedRealtime calls of 90 s = 39 minutes.
-  write(s.file, Array.from({length: 26}, (_, i) => start('c' + i, now - 3_600_000 + i * 100_000, 'seedrealtime', 90)).flat());
-  assert.throws(() => reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile, audit: []}, env), /39 of 40 minutes[\s\S]*grant --model seedrealtime/u);
-  assert.equal(readLedger(s.file).at(-1).type, 'call.refused');
-  // A shorter cap still fits; another model has its own minutes.
-  reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile, audit: []}, {...env, VOICE_CALL_MAX_SECONDS: '60'}).finish();
-  reserveCall({dir: s.dir, root: s.root, model: 'gpt-live-11', entryFile: s.entryFile, audit: []}, env).finish();
-  grant({dir: s.dir, model: 'seedrealtime', minutes: 10, approval: 'invented approval', session: 'test-session'});
-  reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile, audit: []}, env).finish();
-  const summary = summarize({records: readLedger(s.file), day: dayOf(now)});
-  const sr = summary.models.find(m => m.model === 'seedrealtime');
-  assert.equal(sr.allowedSeconds, 50 * 60);
-  assert.equal(sr.refused, 1);
-  assert.equal(summary.models.find(m => m.model === 'gpt-live-11').limitSeconds, 15 * 60);
+  // 30 finished SeedRealtime calls of 90 s = 45 minutes.
+  write(s.file, Array.from({length: 30}, (_, i) => start('c' + i, now - 3_600_000 + i * 100_000, 'seedrealtime', 90)).flat());
+  reserveCall({dir: s.dir, root: s.root, model: 'seedrealtime', entryFile: s.entryFile}, env).finish();
+  const records = readLedger(s.file);
+  assert.equal(records.filter(r => r.type === 'call.start').length, 31);
+  assert.ok(!records.some(r => r.type === 'call.refused'));
+  const sr = summarize({records, day: dayOf(now)}).models.find(m => m.model === 'seedrealtime');
+  assert.equal(sr.calls, 31);
+  assert.ok(sr.usedSeconds >= 45 * 60);
 });
 
 test('a raised cap is marked; a call with no end counts at its cap', () => {
   const s = sandbox(), now = Date.now();
-  const call = reserveCall({dir: s.dir, root: s.root, model: 'grok', entryFile: s.entryFile, audit: []}, {...env, VOICE_CALL_MAX_SECONDS: '240'});
+  const call = reserveCall({dir: s.dir, root: s.root, model: 'grok', entryFile: s.entryFile}, {...env, VOICE_CALL_MAX_SECONDS: '240'});
   assert.equal(readLedger(s.file)[0].raisedCap, true);
   call.finish();
   const calls = ledgerCalls(start('lost', now - 600_000, 'seedrealtime', null), dayOf(now), now);
@@ -74,7 +69,7 @@ test('a raised cap is marked; a call with no end counts at its cap', () => {
   assert.equal(ledgerCalls(start('live', now - 10_000, 'seedrealtime', null), dayOf(now), now)[0].state, 'live');
 });
 
-test('calls in a Candidate\'s audit that no ledger entry covers count against the same minutes', () => {
+test('calls in a Candidate\'s audit that no ledger entry covers are counted beside the ledger\'s', () => {
   const s = sandbox(), now = Date.now(), day = dayOf(now);
   const audit = path.join(s.root, 'cand-a', 'transcripts');
   fs.mkdirSync(audit);
@@ -94,7 +89,4 @@ test('calls in a Candidate\'s audit that no ledger entry covers count against th
   const gpt = summary.models.find(m => m.model === 'gpt-live-11'), sr = summary.models.find(m => m.model === 'seedrealtime');
   assert.deepEqual([gpt.auditOnlyCalls, gpt.usedSeconds], [1, 120]);
   assert.deepEqual([sr.auditOnlyCalls, sr.usedSeconds], [0, 61]);
-  // The audit-only minutes are part of the check before the next call.
-  write(s.file, Array.from({length: 8}, (_, i) => start('g' + i, now - 3_000_000 + i * 100_000, 'gpt-live-11', 90)).flat());
-  assert.throws(() => reserveCall({dir: s.dir, root: s.root, model: 'gpt-live-11', entryFile: s.entryFile}, env), /14 of 15 minutes/u);
 });
