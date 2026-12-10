@@ -556,7 +556,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // (The board as it stood when the caller spoke: what a made thing takes the turn back to, see `place`.)
       // (Turns are counted: a made thing, a lesson and a drawn picture each belong to the turn they were asked in.)
       if (trigger === 'user') { row.aheadFor = ''; row.turnNo = (row.turnNo ?? 0) + 1; row.turn = {no: row.turnNo, scene: row.scene, zones: row.zones ?? []}; }
-      row.controller?.abort();
+      // A script's page still being drawn is ended by the caller's words only once they draw something themselves (or
+      // ask for another lesson). A word caught from the room ("这", 12/11) had cut off the whole script's page, and the
+      // lesson was left with the draft of its first lines.
+      const drawing = trigger === 'user' && row.aheadChain && row.controller ? row.controller : null;
+      if (!drawing) row.controller?.abort();
       // Lookups answer one question. What was found for the last one must not
       // be drawn again as if it answered this one.
       if (trigger === 'user') row.evidence = [];
@@ -564,7 +568,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // a few seconds; a picture guessed now would only flash by before it. If
       // no lesson comes, V's own words bring the picture as usual.
       const last = turns?.at(-1);
-      if (trigger === 'user' && defers(typeof last === 'string' ? last : last?.text)) { row.aheadFor ||= scriptPage; return report('deferred'); }
+      if (trigger === 'user' && defers(typeof last === 'string' ? last : last?.text)) { drawing?.abort(); row.aheadFor ||= scriptPage; return report('deferred'); }
       // During a lesson the page only needs the prepared picture. The caller
       // speaking again (after the lesson has started) ends the hold.
       if (row.heldUntil > now()) {
@@ -602,7 +606,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           onOp({op: 'sync', scene: row.scene});
           return report('drawn', {ops: drawn.length, rev: row.scene.rev, writer: made.writer});
         } catch (error) { return report(controller.signal.aborted ? 'superseded' : 'error', {error: String(error?.message ?? error).slice(0, 120)}); }
-        finally { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; }
+        finally { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null; }
       }
       const words = turn => typeof turn === 'string' ? turn : String(turn?.text ?? '');
       const said = stream && turns?.at(-1)?.role === 'assistant' ? words(turns.at(-1)) : '';
@@ -623,7 +627,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // Lookup results alone draw nothing: V's words about them do.
         // Nor do a few words ("好，我想想怎么讲"), nor anything said while a script is being written for this very question.
         const expecting = (row.expectUntil ?? 0) > now();
-        if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; return report('waiting', {rev: row.scene.rev}); }
+        if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null; return report('waiting', {rev: row.scene.rev}); }
       }
       let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0, broken = 0;
       // The page's pictures looked at with V's words (see `eye`), and the places V talks about pinned on
@@ -695,6 +699,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
         if (!op && raw?.op === 'put') broken++;
         if (!op || retired) return;
+        drawing?.abort();
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
         // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
         if (op.op === 'swap') {
@@ -928,7 +933,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         return report(controller.signal.aborted ? 'superseded' : 'provider_failed', {ops, firstOpMs, rev: row.scene.rev});
       } finally {
         signal?.removeEventListener('abort', abort);
-        if (row.controller === controller) row.controller = null;
+        if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null;
         if (row.ahead?.listeners === listeners) row.ahead = null;
         finish();
       }

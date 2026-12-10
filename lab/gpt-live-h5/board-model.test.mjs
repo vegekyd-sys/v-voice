@@ -221,3 +221,32 @@ test('a lesson\'s page may be drawn by another model, and nothing else is', asyn
   // Named in the environment, on OpenRouter only.
   assert.equal(typeof boardDirectorFromEnv({VOICE_BOARD: '1', VOICE_BOARD_API_KEY: 'k', OPENROUTER_API_KEY: 'r', VOICE_BOARD_SCRIPT_MODEL: 'openai/gpt-6.2-sol', VOICE_BOARD_SCRIPT_REASONING: 'minimal'})?.run, 'function');
 });
+
+test('a word caught from the room does not cut off the script\'s page; the caller\'s own picture does', async () => {
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const {CUE_INSTRUCTIONS, cueTurns} = await import('./board-cue.mjs');
+  const page = '{"op":"put","block":{"id":"m1","t":"model","parts":[{"id":"core","k":"cyl","r":1,"len":8}],"items":[{"id":"s0","h":"箭体","lit":["core"],"cue":0}]}}\n';
+  let release, drawnFor = 0;
+  const complete = async function* ({messages}) {
+    const asked = JSON.parse(messages[1].content);
+    if (asked.trigger === 'user') { if (messages[1].content.includes('金字塔')) yield '{"op":"scene","title":"金字塔"}\n{"op":"put","block":{"id":"p1","t":"photo","query":"金字塔"}}\n'; return; }
+    drawnFor++;
+    await new Promise(resolve => { release = resolve; });
+    yield page;
+  };
+  const make = () => createBoardDirector({complete, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
+  const script = '火箭立在发射台上，九台发动机一起点火。';
+  const lesson = director => director.note('o', {title: '火箭', ask: '讲讲火箭', script, lines: [{say: script, show: 'model：火箭'}]});
+  const wait = () => new Promise(resolve => setTimeout(resolve, 5));
+  // "这": nothing drawn for it, and the script's page is still drawn.
+  const one = make(); lesson(one); await wait();
+  assert.notEqual((await one.run({owner: 'o', trigger: 'user', turns: [{role: 'user', text: '这'}]})).reason, 'drawn');
+  release(); await wait();
+  assert.equal(one.scene('o').blocks.find(block => block.t === 'model')?.id, 'm1');
+  // A new question with its own picture: the script's page stops there.
+  const two = make(); lesson(two); await wait();
+  await two.run({owner: 'o', trigger: 'user', turns: [{role: 'user', text: '金字塔是怎么建起来的'}]});
+  release(); await wait();
+  assert.equal(two.scene('o').blocks.some(block => block.t === 'model'), false);
+  assert.equal(drawnFor, 2);
+});
