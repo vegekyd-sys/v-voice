@@ -28,7 +28,8 @@ import {createTypedSpeech,callerSpeaker,spokenPart} from './typed-speech.mjs';
 import {V_FRONTEND_PERSONA} from '../gpt-live-h5/persona.mjs';
 import {V_ONE_VOICE_POLICY} from '../gpt-live-h5/one-voice-policy.mjs';
 import {TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_DELEGATE_TOOL,LOCATION_CONTROL_TOOL,createToolExecutor,validateTool,processExited,withExecutionLines,withCameraFrame} from './tools.mjs';
-import {LESSON_ROUTING,LESSON_TOOL,PARALLEL_ROUTING,asksForLesson,lessonResearch} from './tools.mjs';
+import {LESSON_ROUTING,LESSON_TOOL,PARALLEL_ROUTING,THINK_ROUTING,THINK_TOOL,asksForLesson,lessonResearch} from './tools.mjs';
+import {createLiteLookups,sayAs} from '../gpt-live-h5/lite-backend.mjs';
 import {PLACES_ROUTING,PLACES_TOOL,ROUTE_TOOL,recommendPlaces,showRoute} from './places-call.mjs';
 import {GrokVoiceBridge,GROK_VOICE_MODEL,GROK_VOICES,grokVoice,grokVoiceModel,grokVoiceLabel,grokVoiceSpeed} from './grok-provider.mjs';
 import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_LABEL,GPT_LIVE_VOICE,GPT_LIVE_VOICE_CHOICES,GPT_LIVE_IDENTITY,gptLiveVoice} from './gpt-live-provider.mjs';
@@ -72,7 +73,7 @@ const PLAYBACK_GATE_RMS = 500;
 const PLAYBACK_GATE_TAIL_MS = 300;
 const PLAYBACK_GATE_HOLD_MS = 400;
 const pcmRms = pcm => { let sum = 0, n = 0; for (let i = 0; i + 1 < pcm.length; i += 2, n++) sum += pcm.readInt16LE(i) ** 2; return n ? Math.sqrt(sum / n) : 0; };
-export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用户点名要后台做的（“交给后台”“用后台”），直接用 delegate_to_v 交后台，不用再问下面三件。其余任何请求都按同一顺序问三件事，有一件答“否”就用 delegate_to_v 交后台。① 东西都在手上吗：要用的素材和工具你此刻都有——用户这句话、屏幕素材现状和常驻素材里列着的图、你自己的查询工具（记忆、联网、日历、讲解找图）；没有能办这件事的直接工具，也算不在手上。用户点名的照片、文件、以前的作品、品牌资料不在这些里面，就是不在手上。② 一口气能做完吗：一两步、中间不用看结果再做判断、半分钟左右有结果；要规划、要先出方案、反复试、比较取舍的不算（行程规划、调研报告、对比分析）；问一个地方怎么玩、怎么逛、有什么好看的，是讲攻略，不是行程规划，自己讲；问去哪好、哪个好、怎么选是问你的建议，就算带了日期和人也自己先答；只有来电者要你排出一份具体的行程或方案，才算规划。③ 只影响这通电话吗：结果只是说给用户听、放到屏幕上；要发出去、写进去、改掉别处的东西（消息、日程、提醒、文档、下单）不算。三件都是“是”就自己做，不交后台：查一件事再讲给用户听（新闻、比分、阵容名单、攻略和小提示）、讲一件事、找图、聊天、出图、做一条短视频都属于这种；用户说不用后台、直接告诉我，就自己答。一句话里有两件事就各问各的：能自己做的自己做，要交后台的那一半照样交，不能丢。前台可以快，但不能“差不多”：缺一样东西时不凭文字硬做、不拿别的顶替、不猜；工具回复查不了、没权限、没有这张图时，交后台接着办，不是说一句“查不了”就停。用户没说清要办什么（“帮我安排一下”）先问一句，不派任务。这是实时电话，快是第一位的：来电者问的是一个问题、要的是你的看法或建议，就先凭自己手上的立刻答，不替来电者决定去深挖。答完要不要再交后台深挖、查实，由来电者说了算：记忆里是以前记下的摘要，常常是旧的、不全的；你手上只有旧的、笼统的、没核实的，或者自己也拿不准（工作、项目、代码、某个人做得怎么样这类此刻的真实情况和要准确的数尤其如此），就用一两句说你手上有的、哪里还没核实，再用自己的话问一句要不要多花点时间仔细查一遍、查彻底；答得够了就不问。凭记忆回答工作、项目、产品此刻做到哪了，要说明这是之前记下的、可能不是最新，结尾问一句要不要核实一下最新情况。来电者听不懂“后台”，对他不说“后台”“交给后台”，说的是要多花一点时间、查得更全更彻底、做完告诉他。来电者说要、好、查吧，这一轮就调用 delegate_to_v，question 写来电者要的，context 写你已经说了什么、哪里不够；不能拿手上已有的再说一遍当作核过了，这一轮没有调用工具拿到新结果，就不能说“核过了”“核对结果出来了”“查到了”。说了“我去拉一下”“我去核对”就要真的调用，不能只说。来电者给了一个人、一个群或一份文档的名字要发或要查，后台认识这些人和群，带着名字直接交后台，不用先反问是谁。';
+export const VOICE_HANDOFF_RULE = '任务分工：自己做还是交后台。用户点名要后台做的（“交给后台”“用后台”），直接用 delegate_to_v 交后台，不用再问下面三件。其余任何请求都按同一顺序问三件事，有一件答“否”就用 delegate_to_v 交后台。① 东西都在手上吗：要用的素材和工具你此刻都有——用户这句话、屏幕素材现状和常驻素材里列着的图、你自己的查询工具（记忆、联网、日历、讲解找图）；没有能办这件事的直接工具，也算不在手上。用户点名的照片、文件、以前的作品、品牌资料不在这些里面，就是不在手上。② 一口气能做完吗：一两步、中间不用看结果再做判断、半分钟左右有结果；要规划、要先出方案、反复试、比较取舍的不算（行程规划、调研报告、对比分析）；问一个地方怎么玩、怎么逛、有什么好看的，是讲攻略，不是行程规划，自己讲；问去哪好、哪个好、怎么选是问你的建议，就算带了日期和人也自己先答；只有来电者要你排出一份具体的行程或方案，才算规划。③ 只影响这通电话吗：结果只是说给用户听、放到屏幕上；要发出去、写进去、改掉别处的东西（消息、日程、提醒、文档、下单）不算。三件都是“是”就自己做，不交后台：查一件事再讲给用户听（新闻、比分、阵容名单、攻略和小提示）、讲一件事、找图、聊天、出图、做一条短视频都属于这种；用户说不用后台、直接告诉我，就自己答。一句话里有两件事就各问各的：能自己做的自己做，要交后台的那一半照样交，不能丢。前台可以快，但不能“差不多”：缺一样东西时不凭文字硬做、不拿别的顶替、不猜；工具回复查不了、没权限、没有这张图时，交后台接着办，不是说一句“查不了”就停。用户没说清要办什么（“帮我安排一下”）先问一句，不派任务。这是实时电话，快是第一位的：来电者问的是一个问题、要的是你的看法或建议，就先凭自己手上的立刻答，不替来电者决定去深挖。手上也包括你自己一两秒就回来的查询（memory_search、web_search）：深挖说的是交后台，不是这种快查。认人认事：来电者话里提到的人（名字、小名、“我儿子”“我爸”这类称呼）、他的公司和项目、他的计划和安排，这通电话的记录里写明了就直接用；没写明的，不要猜是谁、多大、在做什么，也不要当成同名的名人、一个数字或一个普通的词，先用 memory_search 查一下再答（转写常把名字写成数字或同音字，照原样拿去查）。听不懂来电者说的某个叫法指什么，也是先查，不先反问他是什么意思；查了没有再问。问题没点名、可要答好得先知道他身边的人或他的事（带孩子去哪玩、给家里人挑东西、他公司的项目接下来怎么做），也先查一下。边查边用一句极短的话接上；查到就照记录讲，带上里面具体的事实；记录里也没有，就直说没查到，再问他一句。讨论他的项目、公司或计划（下一步做什么、怎么看、先做哪个）时，先查它现在的进展、卡点和最近的决定，再给有取舍的看法：选哪个、为什么、代价是什么，用查到的事实撑住，不泛泛地列方向。答完要不要再交后台深挖、查实，由来电者说了算：记忆里是以前记下的摘要，常常是旧的、不全的；你手上只有旧的、笼统的、没核实的，或者自己也拿不准（工作、项目、代码、某个人做得怎么样这类此刻的真实情况和要准确的数尤其如此），就用一两句说你手上有的、哪里还没核实，再用自己的话问一句要不要多花点时间仔细查一遍、查彻底；答得够了就不问。凭记忆回答工作、项目、产品此刻做到哪了，要说明这是之前记下的、可能不是最新，结尾问一句要不要核实一下最新情况。来电者听不懂“后台”，对他不说“后台”“交给后台”，说的是要多花一点时间、查得更全更彻底、做完告诉他。来电者说要、好、查吧，这一轮就调用 delegate_to_v，question 写来电者要的，context 写你已经说了什么、哪里不够；不能拿手上已有的再说一遍当作核过了，这一轮没有调用工具拿到新结果，就不能说“核过了”“核对结果出来了”“查到了”。说了“我去拉一下”“我去核对”就要真的调用，不能只说。来电者给了一个人、一个群或一份文档的名字，要发东西或要办事，后台认识这些人和群，带着名字直接交后台，不用先反问是谁；只是问这个人是谁、最近怎么样、那件事做得怎么样，先自己用 memory_search 查。';
 // A lookup the voice model's own tool cannot make (no permission, not set up) is not the end of the
 // request: the backend has its own access. Said with the refusal itself, where the model reads it.
 export const handoffHint=(name,message,tools=[])=>!tools.some(tool=>tool.name==='delegate_to_v')?'':name==='send_task_updates'?(/尚未要求|交付入口|工具参数/u.test(String(message??''))?SEND_ELSEWHERE_HINT:''):['feishu_calendar','lark_read','memory_search','read','web_fetch','openclaw_tool'].includes(name)&&/permission|denied|forbidden|unauthori[sz]ed|scope|权限|未授权|未配置|没有这个|not granted/iu.test(String(message??''))?'（这是你这里查不了，不是这件事办不成：用 delegate_to_v 把用户的原话交给后台去查，并告诉用户交给后台了。）':'';
@@ -92,7 +93,7 @@ export const SELF_START_NOTICE='\n语音查询接话规则：仅对明确向 V �
 // for it, reads the same text (capabilities.mjs). One edit here reaches both.
 /** What a delegation model's router is told besides its own mechanics: the policy every model has. */
 export function routerNotes({sessionBound=false,publicVoice=false,lessons=false,places=false,media='',screen=''}={}){
-  return [toolChoicePolicy({sessionBound,publicVoice}),lessons?LESSON_ROUTING:'',places?PLACES_ROUTING:'',media,screen].filter(Boolean).join('\n');
+  return [toolChoicePolicy({sessionBound,publicVoice}),lessons?(typeof lessons==='string'?lessons:LESSON_ROUTING):'',places?PLACES_ROUTING:'',media,screen].filter(Boolean).join('\n');
 }
 export function toolChoicePolicy({sessionBound=false,publicVoice=false}={}){
   if(publicVoice)return VOICE_TASK_ROUTING.replaceAll('个人 V','V')+'\n'+VOICE_TASK_CONTROL_POLICY;
@@ -663,7 +664,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     audit({type:'typed.speech',voiceSessionId:s.id,chars:text.length,whole:said.whole,synthMs,givenMs:Date.now()-started,sent});
     return sent?{ok:true,forwardedToVoice:true,queued:false}:{ok:false,error:'这句话没有送到 V，请再发一次，或者直接说。'};
   };
-  const lessonTools=s=>lesson?.available&&lesson.source!=='parallel'&&s.display&&traitsOf(s).explains==='lesson'&&(lesson.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[LESSON_TOOL]:[];
+  // V explains in its own words while the screen draws along: the service's parallel mode, or a function-tool model
+  // whose traits say so (`explains:'speech'`). A delegation model is told this by its own bridge.
+  const ownWords=s=>Boolean(lesson?.available&&(lesson.source==='parallel'||traitsOf(s).explains==='speech'&&traitsOf(s).tools==='function')&&s.display&&!s.unidentified&&!s.publicVoice);
+  // With the lite backend (lesson.think, VOICE_LESSON_THINK=1) the lesson tool is V's one tool for depth: the same tool, told so.
+  const depthTool=lesson?.think?THINK_TOOL:LESSON_TOOL,depthRouting=lesson?.think?THINK_ROUTING:LESSON_ROUTING;
+  const lessonTools=s=>lesson?.available&&lesson.source!=='parallel'&&s.display&&traitsOf(s).explains==='lesson'&&(lesson.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[depthTool]:[];
   // The call's shelf of made things (board-assets.mjs) is kept wherever the board is shown.
   const shelfFor=s=>Boolean(assets?.available&&s.display&&(assets.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped));
   // How pictures on the screen are named and used, and what V always has: read by a model that calls the
@@ -1316,14 +1322,30 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
           // topic alone (call 6462905b: a second, different story with invented lore, after 11 s of silence).
           const resumed=resumeCut(s,call,ownerBridge,call.args.topic);
+          // The rest of a lite-backend answer whose opening was handed over while it was being written: the model asks for
+          // it with the same tool, and nobody has spoken since (lite-backend.mjs sayAs `more`).
+          const more=s.thinkRest&&s.thinkRest.turn===(s.latestUserTurn??s)&&Date.now()-s.thinkRest.at<=120000?s.thinkRest:null;
           if(resumed){lessonHandled=true;result=resumed;}
+          else if(more){
+            s.thinkRest=null;lessonHandled=true;
+            const held=traitsOf(s).scriptAsResult===true;
+            ownerBridge.beginBackgroundTool(call.callId,call.args.topic,held?{hold:true}:undefined);
+            const waited=Date.now(),rest=await Promise.race([more.ready,new Promise(resolve=>setTimeout(resolve,15000,null))]);
+            audit({type:'lesson.continued',voiceSessionId:s.id,callId:call.callId,from:more.callId,kind:more.kind??null,waitMs:Date.now()-waited,chars:rest?Array.from(rest).length:0});
+            if(rest&&current(s)&&s.epoch===epoch)ownerBridge.completeBackgroundTool(call.callId,{result:rest,...(more.handoff?{handoff:more.handoff}:{})},{spokenText:rest,displayedFullResult:true,script:true,sayAs:sayAs(more.kind),...(more.handoff?{handoff:more.handoff}:{})});
+            else if(held)ownerBridge.completeBackgroundTool(call.callId,{nothingMore:true,instruction:'后面没有要补充的了。不要再调用讲解工具，也不要把说过的再说一遍；等用户接话。'});
+            else ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
+            result={lessonDelivered:Boolean(rest),continued:true};
+          }
           else{
           // The voice model sometimes asks twice for one request (call c2c47e58:
           // the second lesson replaced the first while V was reading it).
           if(s.lessonFor&&s.lessonFor===(s.latestUserTurn??s)){audit({type:'lesson.duplicate',voiceSessionId:s.id,callId:call.callId});result=s.lessonFailedFor===s.lessonFor?{lessonUnavailable:true,instruction:'讲稿这次没有准备好。请你现在自己直接把这个问题讲清楚，不要再调用本工具，也不要提讲稿或画面。'}:{alreadyExplaining:true,instruction:'这段讲解已经在准备或正在讲。不要再调用，也不要自己再讲一遍。'};}
           else{
             s.lessonFor=s.latestUserTurn??s;
-            ownerBridge.beginBackgroundTool(call.callId,call.args.topic);lessonHandled=true;
+            // `scriptAsResult`: the call stays open until the script is written, and the script is its result (the model reads it).
+            const held=traitsOf(s).scriptAsResult===true;
+            ownerBridge.beginBackgroundTool(call.callId,call.args.topic,held?{hold:true}:undefined);lessonHandled=true;
             // The pictures V has just promised ("配上图"，"画面版") are this lesson's: without this the
             // unfulfilled-promise check told the model to start a creation as the script began.
             s.mediaRecovery?.started();
@@ -1337,8 +1359,51 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 script=lesson.accept({owner:s.id,text:reply?.result,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,startedAt});}
               catch(error){audit({type:'lesson.backend-failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});lesson.accept({owner:s.id,text:'',topic:call.args.topic,startedAt});}
               if(s.lessonPending===call.callId)s.lessonPending=null;
-              if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true});}
+              if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true,...(held&&script?{script:true}:{})});}
+              else if(held)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
               result={lessonDelivered:Boolean(script),writer:'backend'};
+            }else{
+            if(lesson.think&&s.liteLookups){
+              // The lite backend (lite-backend.mjs): one round of read-only lookups cut at its cap, on top of what was fetched
+              // as the call began; then one strong writer, who decides what kind of answer this is.
+              const turn=s.latestUserTurn??s,found=await s.liteLookups.gather(s.id,{topic:call.args.topic,ask:s.latestUserTurn?.text});
+              const shown=s.frameUse?frames.latest(s.id):null;if(shown)audit({type:'call.live-frame',voiceSessionId:s.id,use:'lesson',ageMs:shown.ageMs,still:shown.still,sharp:shown.sharp,bytes:shown.bytes.length});
+              let opened=null,script=null,restSlot=null;
+              // A held call (the result is what the model says) takes the opening as soon as it is written; the model then asks
+              // for the rest with the same tool while it is said. A model told by message gets the whole answer at once.
+              const onPart=held&&Number(lesson.think.opening)>0?part=>{
+                if(opened||!current(s)||s.epoch!==epoch||controller.signal.aborted)return;
+                let resolve;const ready=new Promise(done=>{resolve=done;});
+                // (From here the model is saying the answer, so it is no longer a lesson pending: the guard against the model
+                // answering at length by itself while one is written would cut the opening as it is said.)
+                opened=part;restSlot=s.thinkRest={turn,callId:call.callId,kind:part.kind,ready,resolve,at:Date.now()};
+                if(s.lessonPending===call.callId)s.lessonPending=null;
+                audit({type:'lesson.opening',voiceSessionId:s.id,callId:call.callId,kind:part.kind,chars:Array.from(part.say).length});
+                ownerBridge.completeBackgroundTool(call.callId,{result:part.say},{spokenText:part.say,displayedFullResult:true,script:true,sayAs:sayAs(part.kind,{more:true})});
+              }:null;
+              try{script=await lesson.prepare({quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,signal:controller.signal,
+                conversation:s.dialogue?.recent({turns:12,chars:2400})??'',background:found.background,memory:found.memory,web:found.web,onPart,
+                ...(shown?{picture:{bytes:shown.bytes,type:shown.type}}:{}),...(shelfFor(s)?{assets:assets.digest(s.id),make:assets.canMake(s.id)&&!asksOnlyToFind(s.latestUserTurn?.text)}:{})});
+                if(script&&!held&&!opened)await quiet(s,8000);}
+              catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
+              finally{if(s.lessonPending===call.callId)s.lessonPending=null;}
+              const handoff=script?.handoff??null;
+              if(opened){
+                // Kept for the model's next call; an answer that failed after its opening simply has no more.
+                const rest=script?(script.rest||null):null;
+                // (The model may already have asked for the rest, which took the slot off the session: it waits on `ready`.)
+                Object.assign(restSlot,{kind:script?.kind??opened.kind,handoff});
+                restSlot.resolve(rest);
+                if(!rest&&s.thinkRest===restSlot)s.thinkRest=null;
+              }
+              else if(current(s)&&s.epoch===epoch){
+                if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say,...(handoff?{handoff}:{})},{spokenText:script.say,displayedFullResult:true,...(held||script.kind==='lesson'?{script:true}:{}),sayAs:sayAs(script.kind),...(handoff?{handoff}:{})});
+                else if(held){s.lessonFailedFor=s.lessonFor;audit({type:'lesson.unavailable',voiceSessionId:s.id,callId:call.callId});ownerBridge.completeBackgroundTool(call.callId,{lessonUnavailable:true,instruction:'这次没有想好。请你现在自己直接回答用户刚才的问题，不要再调用讲解工具，也不要提讲稿或画面。'});}
+                else{s.lessonFailedFor=s.lessonFor;audit({type:'lesson.unavailable',voiceSessionId:s.id,callId:call.callId});ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
+                  ownerBridge.sendUserMessage?.(`（这次没有想好。请你现在自己直接回答我刚才的问题，不要再调用讲解工具，也不要提讲稿或画面：${String(s.latestUserTurn?.text??call.args.topic).slice(-200)}）`);}
+              }
+              else if(held)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
+              result={lessonDelivered:Boolean(script),kind:script?.kind??opened?.kind??null,...(opened?{opening:true}:{})};
             }else{
             const lookup=call.research??(name=>name&&allowedTools.has(name)&&s.toolNames?.has(name)?{name,args:{query:name==='web_search'?datedQuery(String(call.args.topic).slice(0,160)):String(call.args.topic).slice(0,200)}}:null)(lessonResearch(`${call.args.topic} ${s.latestUserTurn?.text??''}`));
             let reference='';
@@ -1352,12 +1417,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             const shown=s.frameUse?frames.latest(s.id):null;if(shown)audit({type:'call.live-frame',voiceSessionId:s.id,use:'lesson',ageMs:shown.ageMs,still:shown.still,sharp:shown.sharp,bytes:shown.bytes.length});
             try{script=await lesson.prepare({quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,reference,signal:controller.signal,...(shown?{picture:{bytes:shown.bytes,type:shown.type}}:{}),...(shelfFor(s)?{assets:assets.digest(s.id),make:assets.canMake(s.id)&&!asksOnlyToFind(s.latestUserTurn?.text)}:{})});
               // V finishes the line it is on ("好，我想想怎么讲") before the lesson starts: cut off mid-sentence it sounded like two people.
-              if(script)await quiet(s,8000);}
+              // (Not a held call: the model reads the script in the same turn as that line, after it; and its turn stays
+              // open while the call waits, so this waited the whole 8 s every time.)
+              if(script&&!held)await quiet(s,8000);}
             catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
             finally{if(s.lessonPending===call.callId)s.lessonPending=null;}
             if(current(s)&&s.epoch===epoch){
-              if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say},{spokenText:script.say,displayedFullResult:true});
-              else{
+              // (`script` only for a held call: it is what the model is handed to read. Unheld, each model announces a script as
+              // it did before scriptAsResult; Gemini reads a `script` notice word for word, which is not A/B'd for lessons.)
+              if(script)ownerBridge.completeBackgroundTool(call.callId,{result:script.say},{spokenText:script.say,displayedFullResult:true,...(held?{script:true}:{})});
+              else if(held){
+                // The call is still open: its result tells the model to answer the question itself.
+                s.lessonFailedFor=s.lessonFor;audit({type:'lesson.unavailable',voiceSessionId:s.id,callId:call.callId});
+                ownerBridge.completeBackgroundTool(call.callId,{lessonUnavailable:true,instruction:'讲稿这次没有准备好。请你现在自己直接把用户刚才的问题讲清楚，不要再调用讲解工具，也不要提讲稿或画面。'});
+              }else{
                 // No script: V answers the question itself (it used to say "the picture is not ready" and stop,
                 // and the caller had to ask again: call 83315f5d). The page is drawn from what it then says.
                 s.lessonFailedFor=s.lessonFor;audit({type:'lesson.unavailable',voiceSessionId:s.id,callId:call.callId});
@@ -1365,7 +1438,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 ownerBridge.sendUserMessage?.(`（讲解工具这次没有准备好讲稿。请你现在自己直接回答我刚才的问题，讲清楚，不要再调用讲解工具，也不要提讲稿或画面：${String(s.latestUserTurn?.text??call.args.topic).slice(-200)}）`);
               }
             }
+            // (A held call is never left open: the lesson was overtaken, so it is answered with nothing to say.)
+            else if(held)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
             result={lessonDelivered:Boolean(script)};
+            }
             }
           }
           }
@@ -1458,8 +1534,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const tools=sessionTools(s).map(tool=>tvControlTool(tool,s.tvControls)).filter(tool=>tool.name===LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
     // (A lesson looks things up only with a tool this caller was given.)
     s.toolNames=new Set(tools.map(tool=>tool.name));
+    // The lite backend's lookups (lite-backend.mjs): read-only tools this caller was given, never for a guest. What the call
+    // will need about the caller is fetched now, while they say hello; the topic is looked up when the tool is called.
+    if(lesson?.think&&lessonTools(s).length&&!s.liteLookups){
+      s.liteLookups=createLiteLookups({capMs:lesson.think.capMs,memoryCapMs:lesson.think.memoryCapMs,record:audit,context:()=>context,
+        can:name=>Boolean(s.toolNames?.has(name)&&allowedTools.has(name)&&!s.publicVoice&&!s.unidentified),
+        invoke:(name,args,{timeoutMs})=>{const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),timeoutMs);return execute(name,args,`lite:${name}:${randomUUID().slice(0,8)}`,stop.signal).finally(()=>clearTimeout(timer));}});
+      void s.liteLookups.prefetch(s.id);
+    }
     // Parallel mode: explaining is V's own job; the hand-off tool says so itself.
-    if(lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice){
+    if(ownWords(s)){
       const handOff=tools.findIndex(tool=>tool.name==='delegate_to_v');
       if(handOff>=0)tools[handOff]={...tools[handOff],description:'不要用本工具来讲解、解释、介绍、比较或回答知识性问题（包括讲给小朋友听）：那些你自己直接讲，屏幕会自动配图。本工具只用于真正要办的事。'+tools[handOff].description};
     }
@@ -1481,7 +1565,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
     const request={providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
-      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+LESSON_ROUTING:lesson?.available&&lesson.source==='parallel'&&s.display&&!s.unidentified&&!s.publicVoice?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',yieldToModel:Boolean(speechYield),
+      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting:ownWords(s)?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:(text,{after=false}={})=>playbackEchoGuard&&s.surface==='phone'&&(after?playbackEchoAfterLike(text,s.playbackText.recent):s.playing===true&&playbackEchoLike(text,s.playbackText.text)),
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
@@ -1570,7 +1654,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(s.model==='gpt-live-11')return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:gptLive.model,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
-        notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name),places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
+        notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(instructionCatalog,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
         screen:shelfFor(s)?()=>assets.context(s.id):null,
         route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})})});
