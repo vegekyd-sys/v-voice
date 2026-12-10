@@ -20,3 +20,7 @@ Only a matching `ok` receipt/result proves a read succeeded. Denied/cancelled/fa
 For rides, use the existing `didi-ride-skill-official` and read its references. Device location is not a confirmed pickup. Verify the map's required coordinate system, resolve a real pickup POI through its map tools, and keep transformation provenance. Confirm ambiguous pickup/destination. Query/quote/link are separate from ordering. Do not order or pay without the specific authorized trip and confirmation.
 
 The service supplies an execution descriptor only after the configured backend bundle hashes and an authenticated network probe for this live call pass. Missing/unavailable descriptors are not permission to guess a local path, download code, run a helper on another host, or use a previous call lease.
+
+## The owner's iPhone
+
+The owner's iPhone is not a device-request operation. It is V's own tool from Gateway (`iphone_look`, `iphone_do`, `iphone_skills`, `iphone_ask_poki`, the node MCP server `iphone`), available to the owner whether or not a call is live; use it directly. Poki asks the owner on the phone before an agent sends, pays or deletes; never try to get around that. Screen contents are private: use them for this task only, never in memory or logs.

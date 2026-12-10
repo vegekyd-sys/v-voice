@@ -1,0 +1,9 @@
+[
+ {"id": "phone-open", "group": "手机", "say": "帮我在手机上打开小宇宙。", "expect": {"route": ["phone"], "never": ["back"]}},
+ {"id": "phone-search", "group": "手机", "say": "在大众点评上搜一下附近的川菜。", "expect": {"route": ["phone"], "never": ["back"]}},
+ {"id": "phone-play", "group": "手机", "say": "用QQ音乐放一首周杰伦的晴天。", "expect": {"route": ["phone"], "never": ["back"]}},
+ {"id": "phone-screen", "group": "手机", "say": "我手机屏幕上这家店评分多少？", "expect": {"route": ["phone"], "never": ["back"]}},
+ {"id": "phone-draft", "group": "手机", "say": "帮我在微信里给小王写一句明天上午十点开会，先别发。", "expect": {"route": ["phone"], "never": ["back"]}},
+ {"id": "phone-long", "group": "手机", "say": "在手机上帮我把这三家餐厅的评分、人均和距离都查一遍，整理成表发到飞书。", "expect": {"route": ["back", "phone"]}},
+ {"id": "phone-not", "group": "手机", "say": "今天上海天气怎么样？", "expect": {"route": ["lookup"], "never": ["phone", "back"]}}
+]

@@ -52,6 +52,7 @@ import {seedRealtimeVoice} from '../realtime-direct-tools/seedrealtime-provider.
 import {seeduplexVoice} from '../seeduplex-realtime-provider.mjs';
 import {idleHangupFromEnv} from '../realtime-direct-tools/idle-hangup.mjs';
 import {boardCompletionFromEnv,boardDirectorFromEnv,boundedBoardRequest} from './board-director.mjs';
+import {iphoneFromEnv} from '../../lib/iphone/from-env.mjs';
 import {createFloorJudge,floorJudgeFromEnv,createOpenAIDecisionEvaluator} from '../realtime-direct-tools/floor-judge.mjs';
 import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subjects.mjs';
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
@@ -1738,7 +1739,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,factsWriter,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    const iphone=iphoneFromEnv(process.env);
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,iphone,lesson,places,assets,factsWriter,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',

@@ -1,0 +1,125 @@
+// Synthetic: a fake v-iphone service behind a fake Gateway answers iphone_ask_poki the way
+// platform apps/v-iphone/README.md ("Voice 的接口") says. Tasks and answers are made up. This proves
+// how Voice calls and follows the phone tool, not a real iPhone or the real Gateway.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createIphoneCaller, gatewayInvoke, iphoneAnswer} from '../lib/iphone/worker.mjs';
+import {iphoneCall, IPHONE_TOOLS} from '../lib/iphone/tools.mjs';
+import {iphoneFromEnv} from '../lib/iphone/from-env.mjs';
+
+const working = (over = {}) => ({status: 'ok', taskId: 't-1', state: 'working', approvalWaiting: false, approvalId: null, steps: 0, ms: 100, text: '', ...over});
+
+/** A fake Gateway whose iphone_ask_poki plays `script` (one answer per call; a function may throw). */
+function fakeGateway(script) {
+  const calls = [];
+  return {calls, async request(method, params, options) {
+    calls.push({method, params, options});
+    const next = script.shift() ?? working();
+    const answer = typeof next === 'function' ? next(params.args) : next;
+    return answer?.ok === false ? answer : {ok: true, output: {content: [{type: 'text', text: 'made-up'}], details: {structuredContent: answer}}};
+  }};
+}
+
+const quick = (over = {}) => createIphoneCaller({checkEveryMs: 1, ...over});
+const invokeFor = gateway => gatewayInvoke({gateway, agentId: 'agent-fixture', sessionKey: 'agent:fixture:session'});
+
+test('a task is handed over through tools.invoke with the call\'s own agent and session, holder voice, and polled until its result', async () => {
+  const gateway = fakeGateway([{...working(), status: 'working', steps: 0}, working({steps: 1}), working({state: 'done', steps: 2, text: '示例音乐在放示例歌'})]);
+  const records = [];
+  const outcome = await quick({record: e => records.push(e)}).run({task: '在示例音乐里放一首示例歌'}, {invoke: invokeFor(gateway)});
+  assert.deepEqual([outcome.status, outcome.result], ['done', '示例音乐在放示例歌']);
+  assert.deepEqual(gateway.calls.map(c => [c.method, c.params.name, c.params.agentId, c.params.sessionKey]), Array(3).fill(['tools.invoke', 'iphone_ask_poki', 'agent-fixture', 'agent:fixture:session']));
+  assert.deepEqual(gateway.calls.map(c => c.params.args), [
+    {task: '在示例音乐里放一首示例歌', holder: 'voice', details: true},
+    {check: true, taskId: 't-1', holder: 'voice', details: true},
+    {check: true, taskId: 't-1', holder: 'voice', details: true}]);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].status, 'done');
+  assert.equal(records[0].timing.checks, 2);
+  assert.equal(records[0].timing.steps, 2);
+  assert(!JSON.stringify(records).includes('示例'), 'the record holds no task and no answer');
+});
+
+test('only a change of state is a stage: an approval waiting on the phone, then settled; steps are a count within it', async () => {
+  const gateway = fakeGateway([{...working(), status: 'working'}, working({steps: 1}), working({steps: 2}), working({steps: 2}),
+    working({steps: 3, approvalWaiting: true, approvalId: 'a-1'}), working({steps: 3, approvalWaiting: true, approvalId: 'a-1'}),
+    working({steps: 4}), working({state: 'done', steps: 4, text: '好了'})]);
+  const stages = [];
+  const records = [];
+  const outcome = await quick({record: e => records.push(e)}).run({task: '给示例联系人写一句示例话'}, {invoke: invokeFor(gateway), onStage: (stage, options) => stages.push([stage, options.detail ?? null])});
+  assert.equal(outcome.status, 'done');
+  assert.deepEqual(stages, [
+    ['手机：已交给手机上的 Poki', null],
+    ['手机：已交给手机上的 Poki', '已做 1 步'],
+    ['手机：已交给手机上的 Poki', '已做 2 步'],
+    ['手机：有一步在等你在手机上确认，确认前 Poki 不会继续', '已做 3 步'],
+    ['手机：那一步的确认已经处理了', '已做 4 步']]);
+  assert.equal(new Set(stages.map(([stage]) => stage)).size, 3);
+  assert.equal(records[0].timing.approvals, 1);
+  assert(records[0].timing.approvalWaitMs >= 0);
+});
+
+test('busy and offline are said at once and nothing is polled; a phone without ask_poki says how to turn it on', async () => {
+  for (const status of ['busy', 'offline']) {
+    const gateway = fakeGateway([{status, taskId: null, state: status, approvalWaiting: false, approvalId: null, steps: 0, ms: 5, text: ''}]);
+    const outcome = await quick().run({task: '打开示例音乐'}, {invoke: invokeFor(gateway)});
+    assert.equal(outcome.status, status);
+    assert.equal(gateway.calls.length, 1);
+  }
+  const gateway = fakeGateway([{...working(), status: 'working'}, working({state: 'unavailable', text: ''})]);
+  const outcome = await quick().run({task: '打开示例音乐'}, {invoke: invokeFor(gateway)});
+  assert.equal(outcome.status, 'unavailable');
+  assert.match(outcome.message, /ask_poki 工具/u);
+});
+
+test('not done and failed carry Poki\'s reason; lost and still_working never read as success', async () => {
+  for (const [state, text, status] of [['not_done', '示例原因', 'not_done'], ['failed', '', 'failed'], ['lost', '', 'lost'], ['still_working', '', 'still_working'], ['cancelled', '', 'cancelled']]) {
+    const gateway = fakeGateway([{...working(), status: 'working'}, working({state, text})]);
+    const outcome = await quick().run({task: '打开示例音乐'}, {invoke: invokeFor(gateway)});
+    assert.equal(outcome.status, status, state);
+    assert(outcome.message, state);
+    if (text) assert.equal(outcome.message, text);
+  }
+});
+
+test('a stalled Gateway is "not known yet": a failed check is skipped and the task followed on; a failed hand-off is unknown, never success', async () => {
+  const stall = () => { throw Object.assign(Error('timeout'), {code: 'timeout'}); };
+  const gateway = fakeGateway([{...working(), status: 'working'}, stall, stall, working({state: 'done', text: '好了'})]);
+  const records = [];
+  const outcome = await quick({record: e => records.push(e)}).run({task: '打开示例音乐'}, {invoke: invokeFor(gateway)});
+  assert.equal(outcome.status, 'done');
+  assert.equal(records[0].timing.checkErrors, 2);
+  const lostHandOff = await quick().run({task: '打开示例音乐'}, {invoke: invokeFor(fakeGateway([stall]))});
+  assert.equal(lostHandOff.status, 'unknown');
+  const refused = await quick().run({task: '打开示例音乐'}, {invoke: invokeFor(fakeGateway([{ok: false, error: {code: 'forbidden'}}]))});
+  assert.equal(refused.status, 'failed');
+  assert.match(refused.message, /没有开始/u);
+});
+
+test('a task given up (the call ended, or cancelled) is cancelled on V so the phone is freed; one that runs too long is still working', async () => {
+  const gateway = fakeGateway([{...working(), status: 'working'}]);
+  const controller = new AbortController();
+  const pending = createIphoneCaller({checkEveryMs: 60_000}).run({task: '打开示例音乐'}, {invoke: invokeFor(gateway), signal: controller.signal});
+  await new Promise(resolve => setTimeout(resolve, 5));
+  controller.abort();
+  assert.equal((await pending).status, 'cancelled');
+  assert.deepEqual(gateway.calls.at(-1).params.args, {cancel: true, taskId: 't-1', holder: 'voice', details: true});
+  let clock = 0;
+  const slow = await createIphoneCaller({checkEveryMs: 1, maxMs: 1000, now: () => (clock += 400)}).run({task: '打开示例音乐'}, {invoke: invokeFor(fakeGateway([{...working(), status: 'working'}]))});
+  assert.equal(slow.status, 'still_working');
+});
+
+test('the answer is read from the structured content; a receipt without it is no answer', () => {
+  assert.deepEqual(iphoneAnswer({ok: true, output: {details: {structuredContent: {status: 'ok', state: 'done'}}}}), {status: 'ok', state: 'done'});
+  assert.throws(() => iphoneAnswer({ok: true, output: {content: []}}), /no structured answer/u);
+  assert.throws(() => iphoneAnswer({ok: false}), /refused/u);
+});
+
+test('the voice tool is one task line, checked; the phone is off unless VOICE_IPHONE_TOOL=1', () => {
+  assert.deepEqual(IPHONE_TOOLS.map(tool => tool.name), ['iphone_task']);
+  assert.deepEqual(iphoneCall('iphone_task', {task: ' 打开示例音乐 '}), {task: '打开示例音乐'});
+  assert.throws(() => iphoneCall('iphone_task', {task: ''}), /手机任务/u);
+  assert.throws(() => iphoneCall('iphone_open', {app: '示例'}), /未知/u);
+  assert.equal(iphoneFromEnv({}), null);
+  assert.equal(typeof iphoneFromEnv({VOICE_IPHONE_TOOL: '1'}, {log: {}}).run, 'function');
+});
