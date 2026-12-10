@@ -681,7 +681,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const acceptEnding=(s,callId)=>{
     clearEnding(s);const ending=s.ending={callId,hasAudio:false,history:s.latestUserTurn?[{role:'user',text:s.latestUserTurn.text}]:[],priorResponseId:s.bridge.audioResponseId??null};
     emit(s,{type:'end.accepted',callId});
-    if(!s.nativeDuplex)return;
     const valid=()=>current(s)&&s.ending===ending;
     const finishSilent=()=>{
       if(!valid()||ending.hasAudio)return;
@@ -689,6 +688,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       audit({type:'call.ending',voiceSessionId:s.id,stage:'farewell-unavailable'});
       void close(s.id,'farewell-unavailable').catch(()=>{});
     };
+    // Every model: an accepted end that never brings a word of audio still ends the call (it used to stay
+    // "ending" on Gemini and Grok until the caller spoke or hung up). Only a model whose voice the host can
+    // drive (nativeDuplex) is asked for a goodbye first; another model's turn would answer it as a new turn.
+    if(!s.nativeDuplex){ending.noAudioTimer=setTimeout(finishSilent,nativeFarewellDelayMs+nativeFarewellTimeoutMs);ending.noAudioTimer.unref?.();return;}
     const fallback=()=>{
       if(!valid()||ending.hasAudio)return;
       if(s.userSpeaking){ending.fallbackTimer=setTimeout(fallback,250);ending.fallbackTimer.unref?.();return;}

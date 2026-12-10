@@ -4344,3 +4344,21 @@ test('a text frame on the call link reaches a speech-only model said aloud, and 
  assert(gk.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('明天的天气怎么样')),'a text model still gets it as text');
  assert.deepEqual(gk.client.sent.filter(e=>e.type==='transcript'&&e.role==='user').map(e=>e.text),['明天的天气怎么样']);
 });
+
+// F5 (docs/research/model-unify-20261211): an accepted end that never brings a word of audio ends the call on every
+// model. Before, on a model the host cannot voice (Grok, Gemini) the call stayed "ending" until the caller spoke.
+test('an end_call followed by no audio at all closes the call on a model the host does not voice, without a spoken goodbye',async t=>{
+ const f=await fixture(undefined,'grok',{nativeFarewellDelayMs:10,nativeFarewellTimeoutMs:30});t.after(()=>f.service.dispose());
+ f.call('end_call',{});await delay(5);
+ assert(f.client.sent.some(x=>x.type==='end.accepted'));
+ await delay(80);
+ assert(f.audit.some(e=>e.type==='call.ending'&&e.stage==='farewell-unavailable'));assert.equal(f.client.readyState,3);
+ assert.equal(f.upstream.sent.some(e=>JSON.stringify(e).includes('下次聊')),false,'no host goodbye on a model that would answer it as a turn');
+ // A goodbye that does come is played out as before, and the timer is not what ends the call.
+ const g=await fixture(undefined,'grok',{nativeFarewellDelayMs:10,nativeFarewellTimeoutMs:30});t.after(()=>g.service.dispose());
+ g.call('end_call',{});await delay(5);
+ g.event({type:'response.created',response:{id:'bye'}});g.event({type:'response.output_audio.delta',response_id:'bye',delta:Buffer.alloc(960).toString('base64')});
+ await delay(80);
+ assert.equal(g.audit.some(e=>e.stage==='farewell-unavailable'),false);assert.equal(g.client.readyState,1);
+ g.event({type:'response.done',response:{id:'bye',status:'completed'}});assert(g.client.sent.some(x=>x.type==='end.after-playback'));
+});
