@@ -771,12 +771,29 @@ export const zoneDigest = scene => ({id: zoneId(scene), title: scene.title, room
   has: (block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? []).map(item => item.h ?? item.label).filter(Boolean).slice(0, 8)}))});
 
 /** Split a streamed model reply into JSON lines. Fences and prose are skipped. */
+// `.5` → `0.5` and `-.5` → `-0.5` where a JSON value starts, leaving strings as they are.
+function leadingZeros(text) {
+  let out = '', quoted = false, last = '';
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) { out += char; if (char === '\\') { out += text[++index] ?? ''; } else if (char === '"') quoted = false; continue; }
+    if (char === '"') quoted = true;
+    else if (char === '.' && /[0-9]/u.test(text[index + 1] ?? '') && /[[:,-]/u.test(last)) out += '0';
+    out += char;
+    if (!/\s/u.test(char)) last = char;
+  }
+  return out;
+}
+
 export function createLineParser(onValue) {
   let buffer = '';
   const line = raw => {
     const value = raw.trim().replace(/,$/u, '');
     if (!value.startsWith('{')) return;
-    try { onValue(JSON.parse(value)); } catch { /* A broken line is dropped; later lines still apply. */ }
+    let parsed;
+    // (A model may write a number as .5, as code does; outside the strings it is read as 0.5.)
+    try { parsed = JSON.parse(value); } catch { try { parsed = JSON.parse(leadingZeros(value)); } catch { /* A broken line is dropped; later lines still apply. */ return; } }
+    onValue(parsed);
   };
   return {
     feed(chunk) {

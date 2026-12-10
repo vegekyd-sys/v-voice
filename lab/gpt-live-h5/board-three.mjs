@@ -8,7 +8,7 @@
 import {
   AdditiveBlending, BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, ConeGeometry, CylinderGeometry, DirectionalLight,
   DoubleSide, ExtrudeGeometry, Float32BufferAttribute, Group, HemisphereLight, Line, LineDashedMaterial, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, Points, PointsMaterial, PerspectiveCamera, Quaternion, Scene, Shape, SphereGeometry, TorusGeometry, Vector3,
+  MeshStandardMaterial, Points, PointsMaterial, PerspectiveCamera, Quaternion, Raycaster, Scene, Shape, SphereGeometry, TorusGeometry, Vector3,
   WebGLRenderer, Euler, Box3, MathUtils,
 } from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -148,6 +148,8 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
     world = null; parts = new Map();
   }
   function build(next) {
+    // (A model written again, a draft followed by the whole of it, keeps where each part it already had stands.)
+    const kept = new Map([...parts].map(([id, entry]) => [id, {spec: JSON.stringify(entry.part), now: entry.now}]));
     clear();
     world = new Group();
     scene.add(world);
@@ -161,14 +163,16 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
         turn.add(pivot); holder.add(turn); pivots.push(pivot);
         if (part.k === 'flame') pivot.add(flame(part));
         else if (part.k === 'path') pivot.add(pathLine(part));
-        else { const geometry = body(part); if (geometry) pivot.add(new Mesh(geometry, material(part))); }
+        else { const geometry = body(part); if (geometry) { const mesh = new Mesh(geometry, material(part)); mesh.userData.part = part.id; pivot.add(mesh); } }
       }
       const parent = part.of ? parts.get(part.of)?.pivots[0] : world;
       (parent ?? world).add(holder);
       let label = null;
       if (part.h) { label = document.createElement('span'); label.className = 'board-model-label'; label.textContent = part.h; labels.append(label); }
       const at = new Vector3(...(part.at ?? [0, 0, 0])), quat = new Quaternion().setFromEuler(euler(part.rot));
-      parts.set(part.id, {part, holder, pivots, label, from: {at: at.clone(), quat: quat.clone(), s: 0, draw: 0}, to: {at, quat, s: 0, draw: 0}, now: {at: at.clone(), quat: quat.clone(), s: 0, draw: 0}, along: null});
+      const was = kept.get(part.id)?.spec === JSON.stringify(part) ? kept.get(part.id).now : null;
+      const now = was ? {...was, at: was.at.clone(), quat: was.quat.clone()} : {at: at.clone(), quat: quat.clone(), s: 0, draw: 0};
+      parts.set(part.id, {part, holder, pivots, label, from: {...now, at: now.at.clone(), quat: now.quat.clone()}, to: {at, quat, s: now.s, draw: now.draw}, now, along: null});
     }
     built = JSON.stringify([next.parts, next.bg]);
   }
@@ -187,7 +191,8 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
 
   function show(next, step, {instant = false} = {}) {
     if (dead) return;
-    if (JSON.stringify([next.parts, next.bg]) !== built) { build(next); instant = true; }
+    // (Only the first model is put up at once; one written again glides from what was on screen.)
+    if (JSON.stringify([next.parts, next.bg]) !== built) { if (!world) instant = true; build(next); }
     model = next;
     const jump = lastStep === null || step < lastStep || step > lastStep + 1;
     state = modelState(next, step);
@@ -290,9 +295,46 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
     camera.position.set(cam.target.x + cam.dist * Math.cos(pitch) * Math.sin(yaw), cam.target.y + cam.dist * Math.sin(pitch), cam.target.z + cam.dist * Math.cos(pitch) * Math.cos(yaw));
     camera.near = Math.max(.02, cam.dist / 200); camera.far = Math.max(2000, cam.dist * 40);
     camera.lookAt(cam.target); camera.updateProjectionMatrix();
+    if (seeThrough(dt)) moving = true;
     renderer.render(scene, camera);
     place();
     if (moving) wake();
+  }
+
+  // What stands between the camera and what the step is about (the part it looks at, and those it brings in,
+  // moves or lights: a satellite in its fairing, a piston in its cylinder, a row in front of the one being told
+  // about) fades to see through while the step is on.
+  const ray = new Raycaster(), toward = new Vector3();
+  function seeThrough(dt) {
+    const look = typeof state.view.look === 'string' && state.view.look && parts.has(state.view.look) ? state.view.look : null;
+    const about = [...new Set([look, ...state.fresh, ...state.lit])].filter(id => id && parts.has(id) && parts.get(id).part.k !== 'group' && seen(id)).slice(0, 6);
+    if (look && parts.get(look).part.k === 'group' && !about.includes(look)) about.unshift(look);
+    const shut = new Set();
+    if (about.length) scene.updateMatrixWorld();
+    for (const id of about) {
+      const area = bounds(id)?.clone();
+      if (!area) continue;
+      const center = area.getCenter(new Vector3());
+      ray.set(camera.position, toward.copy(center).sub(camera.position).normalize());
+      ray.far = camera.position.distanceTo(center);
+      for (const hit of ray.intersectObject(world, true)) {
+        const other = hit.object.userData.part;
+        if (other && other !== id && seen(other) && !lineage(model, other).includes(id) && !area.containsPoint(hit.point)) shut.add(other);
+      }
+    }
+    let fading = false;
+    for (const [id, entry] of parts) entry.holder.traverse(object => {
+      const look = object.material;
+      if (!object.isMesh || object.userData.part !== id || !look) return;
+      const base = look.userData.base ??= {opacity: look.opacity, transparent: look.transparent, depthWrite: look.depthWrite};
+      const goal = shut.has(id) ? Math.min(base.opacity, .16) : base.opacity;
+      if (Math.abs(look.opacity - goal) > .01) { look.opacity += (goal - look.opacity) * Math.min(1, Math.max(dt, .016) * 6); fading = true; } else look.opacity = goal;
+      const clear = look.opacity < base.opacity - .01;
+      // (A material that turns see-through, or back, is compiled again: an opaque one ignores its opacity.)
+      if (look.transparent !== (clear || base.transparent)) { look.transparent = clear || base.transparent; look.needsUpdate = true; }
+      look.depthWrite = !clear && base.depthWrite;
+    });
+    return fading;
   }
 
   // Names beside what the step brings in, moves or lights (and any label part that is up), at most four.
@@ -301,10 +343,11 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     let count = 0;
     // (Names that would sit on one another are moved down one by one.)
-    const taken = [];
+    const taken = [], said = new Set();
     for (const [id, entry] of parts) {
       if (!entry.label) continue;
-      const named = (state.fresh.has(id) || state.lit.has(id) || entry.part.k === 'label') && seen(id) && count < 4;
+      // (Parts that share a name, four cylinders, are named once.)
+      const named = (state.fresh.has(id) || state.lit.has(id) || entry.part.k === 'label') && seen(id) && count < 4 && !said.has(entry.part.h);
       let shown = false;
       if (named) {
         const area = entry.part.k === 'label' || entry.part.k === 'group' && !bounds(id) ? null : bounds(id);
@@ -318,7 +361,7 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
           taken.push({x, y, half});
           entry.label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
           entry.label.dataset.lit = String(state.lit.has(id));
-          shown = true; count++;
+          shown = true; count++; said.add(entry.part.h);
         }
       }
       entry.label.dataset.on = String(shown);

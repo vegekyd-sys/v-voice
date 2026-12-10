@@ -119,3 +119,30 @@ test('the writers are told about the model, in the cue form', () => {
   assert.match(CANVAS_CUE_INSTRUCTIONS, /^model {5}\{"id","t":"model".*"cue"\}\]\}/mu);
   assert.match(CANVAS_SCRIPT_INSTRUCTIONS, /3D 模型 model/u);
 });
+
+test('steps beyond the limit fold into their neighbours, so the end of the lesson stays', () => {
+  const parts = [{id: 'box', k: 'box', size: [1, 1, 1]}, {id: 'lid', k: 'box', size: [1, .1, 1], at: [0, 1, 0], hide: true}];
+  const items = Array.from({length: MODEL_LIMITS.steps + 6}, (_, index) => ({q: `第${index}句`, h: `步${index}`, view: {turn: index}}));
+  items[0].show = ['lid']; items[1].hide = ['lid']; items[1].move = [{id: 'box', at: [0, 2, 0]}];
+  const model = normalizeModel({parts, items});
+  assert.equal(model.items.length, MODEL_LIMITS.steps);
+  assert.deepEqual(model.items.at(-1).q, `第${items.length - 1}句`, 'the last step is kept');
+  assert.equal(model.items[0].q, '第0句', 'a folded step starts where its first half is anchored');
+  assert.deepEqual(model.items[0].hide, ['lid'], 'what the second half hides stays hidden');
+  assert.equal(model.items[0].show, undefined);
+  assert.deepEqual(model.items[0].move, [{id: 'box', at: [0, 2, 0]}]);
+  assert.equal(model.items[0].view.turn, 1, 'and it ends with the second half’s view');
+  assert.equal(new Set(model.items.map(item => item.id)).size, model.items.length);
+});
+
+test('a line with numbers written as .5 is still read, and strings keep their dots', async () => {
+  const {createLineParser} = await import('./board-scene.mjs');
+  const got = [];
+  const parser = createLineParser(value => got.push(value));
+  parser.feed('{"op":"put","block":{"t":"model","h":"半径 .5 米","parts":[{"id":"a","k":"cyl","r":.5,"len":-.25,"at":[.1, -.2,0]}]}}\n');
+  parser.end();
+  assert.equal(got.length, 1);
+  const part = got[0].block.parts[0];
+  assert.deepEqual([part.r, part.len, part.at], [0.5, -0.25, [0.1, -0.2, 0]]);
+  assert.equal(got[0].block.h, '半径 .5 米');
+});

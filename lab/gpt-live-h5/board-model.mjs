@@ -21,7 +21,7 @@ export const MODEL_KINDS = Object.freeze({
 export const MODEL_MATS = Object.freeze(['white', 'black', 'grey', 'steel', 'gold', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'brown', 'glass', 'glow', 'water', 'ground', 'concrete', 'earth']);
 // What is behind the model: daylight, a sunset, night, or black space with stars.
 export const MODEL_SKIES = Object.freeze(['day', 'dusk', 'night', 'space']);
-export const MODEL_LIMITS = Object.freeze({parts: 40, steps: 16, points: 24, list: 16, moves: 10, copies: 12});
+export const MODEL_LIMITS = Object.freeze({parts: 40, steps: 24, points: 24, list: 16, moves: 10, copies: 12});
 // The view before any step: a little to the side and a little above, the whole model in frame.
 export const DEFAULT_VIEW = Object.freeze({look: '', turn: 30, tilt: 15, zoom: 1});
 
@@ -124,6 +124,20 @@ function step(raw, index, known, paths) {
   return out.h || out.show || out.hide || out.lit || out.move || out.view ? out : null;
 }
 
+// Two steps as one: it starts where the first is anchored and ends as the second leaves things.
+function fold(first, second) {
+  const out = {...first, ...second, id: first.id};
+  if (first.q) out.q = first.q; else delete out.q;
+  if (first.h || second.h) out.h = first.h ?? second.h;
+  const list = (key, undo) => [...new Set([...(first[key] ?? []).filter(id => !(second[undo] ?? []).includes(id)), ...(second[key] ?? [])])].slice(0, MODEL_LIMITS.list);
+  for (const [key, undo] of [['show', 'hide'], ['hide', 'show'], ['lit', 'lit']]) { const ids = key === 'lit' ? list('lit', '') : list(key, undo); if (ids.length) out[key] = ids; else delete out[key]; }
+  const moves = new Map();
+  for (const move of [...(first.move ?? []), ...(second.move ?? [])]) moves.set(move.id, {...moves.get(move.id), ...move});
+  if (moves.size) out.move = [...moves.values()].slice(0, MODEL_LIMITS.moves);
+  if (first.view || second.view) out.view = {...first.view, ...second.view};
+  return out;
+}
+
 /** A model block's body as written by a model: {parts, items, bg?}, or null when there is nothing to show. */
 export function normalizeModel(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -136,8 +150,10 @@ export function normalizeModel(raw) {
   }
   if (!parts.some(item => item.k !== 'group' && item.k !== 'label' && item.k !== 'path')) return null;
   const seen = new Set();
-  const items = (Array.isArray(raw.items ?? raw.steps) ? (raw.items ?? raw.steps) : []).slice(0, MODEL_LIMITS.steps).map((item, index) => step(item, index, known, paths)).filter(Boolean)
-    .map((item, index) => { const id = seen.has(item.id) ? `s${index + 1}` : item.id; seen.add(id); return id === item.id ? item : {...item, id}; });
+  // (More steps than fit are folded into their neighbours from the start, so the end of the lesson is never lost.)
+  const written = (Array.isArray(raw.items ?? raw.steps) ? (raw.items ?? raw.steps) : []).slice(0, MODEL_LIMITS.steps * 3).map((item, index) => step(item, index, known, paths)).filter(Boolean);
+  for (let at = 0; written.length > MODEL_LIMITS.steps; at = at + 1 < written.length - 1 ? at + 1 : 0) written.splice(at, 2, fold(written[at], written[at + 1]));
+  const items = written.map((item, index) => { const id = seen.has(item.id) ? `s${index + 1}` : item.id; seen.add(id); return id === item.id ? item : {...item, id}; });
   const out = {parts, items};
   if (MODEL_SKIES.includes(raw.bg)) out.bg = raw.bg;
   return out;
