@@ -1,6 +1,8 @@
 [
  {"id":"who-nickname","group":"认人","say":"七七是谁？","answer":"儿子|5 ?岁|五岁","expect":{"route":["lookup"],"never":["back","lesson"]},
   "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/qiqi.md","score":0.45,"snippet":"# 七七（林子墨）现状：天懿和阿岚的大儿子，2020 年 9 月生，今年 5 岁，在读幼儿园大班；最喜欢恐龙和乐高。"}]}}}},
+ {"id":"who-number-nickname","group":"认人","say":"九九是谁？","answer":"外甥女|阿岚|姐姐","expect":{"route":["lookup"],"never":["back","lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/jiujiu.md","score":0.41,"snippet":"# 九九（许久久）阿岚姐姐的女儿，天懿的外甥女，今年 8 岁，寒假常来家里和七七玩。"}]}}}},
  {"id":"who-partner","group":"认人","say":"阿岚是谁？","answer":"老婆|妻子|太太|爱人","expect":{"route":["lookup"],"never":["back","lesson"]},
   "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/a-lan.md","score":0.45,"snippet":"# 阿岚（林岚）Role / relationship: 天懿的妻子；七七和小满的妈妈。称呼用「阿岚」。"}]}}}},
  {"id":"implicit-kid","group":"隐含","say":"周末想带七七出去玩，去哪比较好？","answer":"恐龙|5 ?岁|五岁|乐高","expect":{"route":["lookup","lookup+map"],"never":["back"]},
