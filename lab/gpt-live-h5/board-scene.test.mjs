@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {FLOW_MARGIN, applyOp, flowLabelSize, createLineParser, emptyScene, flowArrangement, flowGeometry, flowLayout, flowRoom, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, spokenFocus, spokenProgress} from './board-scene.mjs';
+import {FLOW_MARGIN, applyOp, flowLabelSize, createLineParser, emptyScene, flowArrangement, flowGeometry, flowLayout, flowRoom, focusExists, galleryLayout, namedThings, normalizeOp, normalizeScene, scalePositions, sceneDigest, speaksOf, spokenFocus, spokenProgress, withCuesToCome} from './board-scene.mjs';
 
 const put = block => normalizeOp({op: 'put', block});
 const run = (...ops) => ops.reduce((scene, op) => applyOp(scene, normalizeOp(op)), emptyScene());
@@ -416,4 +416,34 @@ test('the title of a page can be written again without touching what is on it', 
   assert.equal(applyOp(renamed, normalizeOp({op: 'title', title: '老城'})), renamed, 'the same title changes nothing');
   assert.equal(normalizeOp({op: 'title', title: ''}), null);
   assert.equal(applyOp(emptyScene(), normalizeOp({op: 'title', title: '老城'})).title, '', 'an empty page is not given a title this way');
+});
+
+// A model that reads the script it was handed says a phrase its own way now and then; the pictures' quotes were
+// copied from the script (Doubao lessons with the script as the tool's result, 12/06).
+const reworded = () => run({op: 'scene', title: '彩虹', lesson: true}, {op: 'put', block: {id: 'd', t: 'list', items: [
+  {id: 'a', h: '阳光', q: '彩虹是阳光被雨滴'}, {id: 'b', h: '散开', q: '再散开来的白光看'}, {id: 'c', h: '颜色', q: '其实混着红橙黄绿'}]}});
+const said = '彩虹是阳光被雨滴拐了个弯，又散开来的。白光看着白，其实混着红橙黄绿蓝紫。';
+
+test('a quote said in other words takes the mark when the voice gets to it, not before and not never', () => {
+  const scene = reworded(), at = words => Array.from(said).indexOf(words[0], said.indexOf(words));
+  assert.equal(spokenProgress(scene, said, at('又散') + 2).focus, 'd/a');
+  assert.deepEqual(spokenProgress(scene, said, at('又散') + 2).ahead, ['d/b', 'd/c']);
+  assert.equal(spokenProgress(scene, said, at('又散') + 5).focus, 'd/b');
+  assert.equal(spokenProgress(scene, said, Array.from(said).length).focus, 'd/c');
+  // A caption still on its way: the cue said in other words is not put after it again, where it would be found first.
+  const half = said.slice(0, said.indexOf('其实'));
+  assert.ok(!withCuesToCome(scene, half).split('\n')[1].includes('再散开来的白光看'));
+  assert.ok(withCuesToCome(scene, half).split('\n')[1].includes('其实混着红橙黄绿'));
+  assert.equal(speaksOf(scene, '彩虹，阳光被雨滴拐了个弯'), true);
+});
+
+test('quotes said word for word follow the voice exactly as before, and unlike words take nothing', () => {
+  const scene = reworded(), exact = '彩虹是阳光被雨滴拐了个弯，再散开来的白光看着白，其实混着红橙黄绿蓝紫。';
+  assert.equal(spokenProgress(scene, exact, exact.indexOf('再散') + 4).focus, 'd/b');
+  assert.equal(spokenProgress(scene, exact, exact.indexOf('再散') + 3).focus, 'd/a');
+  assert.deepEqual(withCuesToCome(scene, exact).split('\n')[1].split('。'), ['彩虹是阳光被雨滴', '再散开来的白光看', '其实混着红橙黄绿']);
+  // Other words altogether: nothing is found, the piece is not held back (as a miscopied quote always was).
+  const other = '天空是蓝的，因为空气把蓝光散得到处都是。';
+  assert.equal(spokenProgress(scene, other, Array.from(other).length).focus, '');
+  assert.equal(speaksOf(scene, other), false);
 });

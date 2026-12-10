@@ -6,7 +6,7 @@ import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createImprovShow} from './improv-live.mjs';
 import {createDirectVoiceService,directInstructions,routerNotes} from './session.mjs';
-import {traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
+import {traitsWith,traitsWithTrials,modelTraits as currentTraits} from './capabilities.mjs';
 import {SeedRealtimeBridge} from './seedrealtime-provider.mjs';
 import {GPT_LIVE_VOICE_CHOICES} from './gpt-live-provider.mjs';
 import {SEEDUPLEX_VOICES,SEEDUPLEX_VOICE_CHOICES,SEED_REALTIME_UPSTREAM} from '../seeduplex-realtime-provider.mjs';
@@ -16,7 +16,12 @@ import {VOICE_CAPABILITY_POLICY} from '../gpt-live-h5/capability-policy.mjs';
 async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}),model='grok',options={}) {
  // SeedRealtime's own adapter (until 12/06) is what most SeedRealtime tests below exercise: it stays the way back
  // (TRAIT_TRIALS seedrealtime-own-adapter). Tests of SeedRealtime as it runs now pass `traitsFor` themselves.
+ const ownTraits='traitsFor' in options;
  if(model==='seedrealtime'&&!('traitsFor' in options))options={...options,traitsFor:traitsWithTrials(['seedrealtime-own-adapter'])};
+ // The Doubao models read a lesson's script themselves since 12/06 (scriptAsResult). The tests below that do not
+ // pass `traitsFor` are of the service speaking the script (the way back, VOICE_MODEL_TRAITS scriptAsResult:false)
+ // and of the floor judge over it; the ones of the model's own reading pass their traits.
+ if(['seedrealtime','seeduplex'].includes(model)&&!ownTraits)options={...options,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:false}}),options.traitsFor??currentTraits)};
  const peers=[],audit=[],invocations=[];let sdkTask;
  class WS extends EventEmitter {constructor(url){super();this.url=url;this.readyState=1;this.sent=[];peers.push(this);setImmediate(()=>this.emit('open'));}
   send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
@@ -2161,6 +2166,31 @@ for(const [name,options,playing,expectEcho] of [
  assert.equal(f.audit.some(e=>e.type==='input.playback-echo-reply'&&e.responseId==='echo-answer'),expectEcho);
 });
 
+// The same judge for every model; what a model does with echo is its echo trait (echo-guard.mjs). V's whole line heard
+// back just after V stopped: SeedRealtime (echo.lines) answers it as the caller's, so it is echo and its answer is not
+// played; SeedDuplex's turns over V hold no such line, so there the same words stay the caller's. Invented words.
+for(const [model,options,expectEcho] of [['seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits},true],['seeduplex',{},false]])
+test(`${model}: V's whole line heard back after V stopped is ${expectEcho?'echo, its answer not played':'the caller\'s'} (echo trait)`,async t=>{
+ const f=await fixture(undefined,model,options);t.after(()=>f.service.dispose());
+ const pcm=Buffer.alloc(8);pcm.writeFloatLE(.1,0);pcm.writeFloatLE(.2,4);
+ const line='小船慢慢划到了对岸，岸边的灯塔亮了起来。';
+ f.event({type:'response.output_text.delta',response_id:'story',delta:line});
+ f.event({type:'response.output_text.done',response_id:'story',text:line});
+ f.event({type:'response.output_audio.started',response_id:'story'});f.event({type:'response.output_audio.delta',response_id:'story',delta:pcm.toString('base64')});
+ f.event({type:'response.done',response:{id:'story',status:'completed'}});
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+ f.event({type:'conversation.item.input_audio_transcription.started'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'小船慢慢划到了对岸，岸边的灯塔亮了起来'});
+ f.event({type:'response.output_text.delta',response_id:'echo-answer',delta:'是呀。'});
+ f.event({type:'response.output_audio.started',response_id:'echo-answer'});f.event({type:'response.output_audio.delta',response_id:'echo-answer',delta:pcm.toString('base64')});
+ const sent=f.client.sent;
+ assert.equal(sent.some(e=>e.type==='transcript'&&e.role==='user'),!expectEcho);
+ assert.equal(f.audit.some(e=>e.type==='input.playback-echo'),expectEcho);
+ assert.equal(f.audit.some(e=>e.type==='input.playback-echo-reply'&&e.responseId==='echo-answer'),expectEcho);
+ assert.equal(sent.filter(e=>e.type==='audio').length,expectEcho?1:2);
+});
+
 test('on a model without callHandoff, a hang-up still stops what the call was making',async t=>{
  const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
  const board=createBoardDirector({complete:async function*(){yield '{"op":"none"}\n';},stream:{instructions:'',refine:op=>op,cue:true}}),assets=createAssetShelf({director:board});
@@ -3650,9 +3680,11 @@ test('speech the voice service stopped making by itself is made again from that 
   assert(HALTED_SCRIPT.endsWith(rest),'the rest of the same script');assert.match(rest,/^第[二三]句/u,'from the start of the sentence where making stopped, a little early');
   assert(f.audit.some(e=>e.type==='speech.resumed'&&e.chars===Array.from(rest).length));
 });
+// (SeedRealtime reads its lessons itself, scriptAsResult; a lesson the service speaks is its way back, and every
+// script the service speaks still goes this way.)
 test('SeedRealtime: a lesson stopped before any of it was made is not said again over the answer to the caller who stopped it',async t=>{
   const lesson={available:true,prepare:async()=>({say:HALTED_SCRIPT})};
-  const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:currentTraits,lesson,floorJudge:async()=>({toV:true})});t.after(()=>f.service.dispose());
+  const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}})),lesson,floorJudge:async()=>({toV:true})});t.after(()=>f.service.dispose());
   const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
   f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
   f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
@@ -4227,6 +4259,90 @@ test('SeedRealtime on SeedDuplex\'s adapter: SeedDuplex\'s path, its own address
   assert.equal(f.service.sendImage(f.reservation.voiceSessionId,Buffer.from('jpeg')),true);
   assert(f.upstream.sent.some(e=>e.type==='input_image_buffer.append'));
 });
+// Trait scriptAsResult (a Candidate's, capabilities.mjs traitsWith): a Doubao lesson's call stays open until the
+// script is written and is answered with the script, which the model reads in its own turn; the service does not
+// speak it. The model's reading is still V's lesson to the service (the floor judge's `scripted` playback).
+// (SeedRealtime by default runs on SeedDuplex's adapter; on its own adapter, the rollback trial, the reading is also
+// marked as V's lesson for the floor judge.)
+for(const [model,trials] of [['seedrealtime',[]],['seedrealtime',['seedrealtime-own-adapter']],['seeduplex',[]]])test(`${model}${trials.length?' ('+trials+')':''} with scriptAsResult: the lesson call is answered with its script, read by the model`,async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,prepare:async()=>{await written;return {say:'海豚用回声找鱼。声音碰到鱼会弹回来。'};}};
+ const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:traitsWith(JSON.stringify({[model]:{scriptAsResult:true}}),traitsWithTrials(trials))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
+ await delay(40);
+ assert.equal(results().length,0,'not answered ("好，我讲讲") while the script is written');
+ release();
+ assert(await until(()=>results().length===1));
+ const given=JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text);
+ assert.equal(given.script,'海豚用回声找鱼。声音碰到鱼会弹回来。');assert.match(given.instruction,/逐字读完/u);
+ await delay(30);
+ assert.equal(results().length,1,'answered once');
+ assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/海豚/u.test(e.text)),'the service does not speak it');
+ if(trials.includes('seedrealtime-own-adapter')){
+  f.event({type:'response.created',question_id:'read'});
+  f.event({type:'response.output_audio.delta',response_id:'read-audio',question_id:'read',delta:Buffer.alloc(9600).toString('base64')});
+  assert(await until(()=>f.client.sent.some(e=>e.type==='audio'&&e.source==='injected-speech')),'the reading is V\'s lesson to the floor judge');
+  assert(f.audit.some(e=>e.type==='call.provider-status'&&e.stage==='script-read'));
+ }
+});
+// Without scriptAsResult a lesson's script reaches a model as it did before: Gemini 4 Live announces it as a notice,
+// not as a script to read word for word (that is scriptAsResult's, and not A/B'd for Gemini's lessons).
+test('Gemini 4 Live: a lesson script is announced as before scriptAsResult',async t=>{
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼。声音碰到鱼会弹回来。'})};
+ // (Gemini is ready once its setup is answered.)
+ const beforeAttach=({peers})=>{peers.push=function(ws){Array.prototype.push.call(this,ws);const send=ws.send.bind(ws);ws.send=raw=>{send(raw);if(JSON.parse(raw).setup)setImmediate(()=>ws.emit('message',Buffer.from(JSON.stringify({setupComplete:{}})),false));};return this.length;};};
+ const f=await fixture(undefined,'gemini-4-live',{apiKeys:{geminiLive:'test'},lesson,beforeAttach});
+ t.after(()=>f.service.dispose());
+ f.event({toolCall:{functionCalls:[{id:'lesson-call',name:'explain_on_board',args:{topic:'海豚怎么找鱼'}}]}});
+ const notice=()=>f.upstream.sent.find(e=>typeof e.realtimeInput?.text==='string'&&/海豚用回声找鱼/u.test(e.realtimeInput.text));
+ assert(await until(notice),'the script reaches Gemini');
+ assert.match(notice().realtimeInput.text,/简短播报这条消息/u);
+ assert.doesNotMatch(notice().realtimeInput.text,/逐字读/u);
+});
+// On production's own traits (no Candidate setting) a SeedRealtime lesson is the model's reading: the call is held and
+// answered with the script. SeedDuplex's is not yet: its call is answered at once and the service speaks the script.
+for(const [model,held] of [['seedrealtime',true],['seeduplex',false]])test(`${model} on production's traits ${held?'holds the lesson call for its script':'speaks the script itself'}`,async t=>{
+ const lesson={available:true,prepare:async()=>({say:'海豚用回声找鱼。声音碰到鱼会弹回来。'})};
+ const f=await fixture(undefined,model,{apiKeys:{seedrealtime:'test',seeduplex:'test'},lesson,traitsFor:currentTraits});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit'||e.type==='speech_text_buffer.append');
+ assert(await until(()=>held?results().length===1:spoken().length>0));
+ if(held)assert.equal(JSON.parse(results()[0].items.find(item=>item.call_id==='lesson-call').content[0].text).script,'海豚用回声找鱼。声音碰到鱼会弹回来。');
+ else assert(!results().some(e=>/海豚用回声找鱼/u.test(JSON.stringify(e))),'the script is not handed to the model');
+});
+test('scriptAsResult: a script that is not written answers the held call with "explain it yourself"',async t=>{
+ const lesson={available:true,prepare:async()=>null};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'讲讲海豚怎么找鱼'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+ const results=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id==='lesson-call'));
+ assert(await until(()=>results().length===1));
+ const given=JSON.parse(results()[0].items[0].content[0].text);
+ assert.equal(given.lessonUnavailable,true);assert.match(given.instruction,/自己直接/u);
+ assert(!f.upstream.sent.some(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.role==='user')),'no made-up caller turn');
+});
+// explains:'speech' on a function-tool model: no lesson tool; told to explain in its own words, and the page follows.
+test('a Doubao that explains in its own words has no lesson tool and is told to explain itself',async t=>{
+ const lesson={available:true,prepare:async()=>({say:'x'})};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,catalog:['memory_search','web_search','web_fetch','exec','process','openclaw_agent_control'],traitsFor:traitsWith(JSON.stringify({seedrealtime:{explains:'speech'}}))});
+ t.after(()=>f.service.dispose());
+ const session=f.upstream.sent.find(e=>e.type==='session.create').session;
+ assert(!session.tools.some(tool=>tool.name==='explain_on_board'));
+ assert.match(session.instructions,/你说的话会被自动配成屏幕上的图示/u);assert.doesNotMatch(session.instructions,/调用 explain_on_board 时只说/u);
+ assert.equal(f.service.unscripted(f.reservation.voiceSessionId),true);
+ const production=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson});
+ t.after(()=>production.service.dispose());
+ const before=production.upstream.sent.find(e=>e.type==='session.create').session;
+ assert(before.tools.some(tool=>tool.name==='explain_on_board'));assert.doesNotMatch(before.instructions,/你说的话会被自动配成屏幕上的图示/u);
+});
 
 test('recommend_places: offered with the places trait where lessons are, told to the model, and its script said like a lesson',async t=>{
  // Made-up places (test material only).
@@ -4293,4 +4409,30 @@ test('recommend_places: Grok, the one model not kept up to date, sends its provi
  // GPT Live's router is told the same routing when the call offers the tool.
  assert.match(routerNotes({places:true}),/recommend_places/u);
  assert(!routerNotes({}).includes('recommend_places'));
+});
+// The lite backend (lite-backend.mjs, VOICE_LESSON_THINK): a held model gets the answer's opening as soon as it is
+// written, and asks for the rest with the same tool; the rest reaches it even when it asks before the rest is written.
+test('lite backend: the opening answers the held call, and the rest answers the next call of the same turn',async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,think:{opening:2},prepare:async({onPart})=>{
+  onPart({kind:'discuss',say:'我建议先修稳定性。上周掉线最多。',sentences:['我建议先修稳定性。','上周掉线最多。']});
+  await written;
+  return {say:'我建议先修稳定性。上周掉线最多。新功能可以等。你觉得呢？',kind:'discuss',handoff:null,opened:2,rest:'新功能可以等。你觉得呢？'};}};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'下一步做什么好'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'下一步做什么'})}]});
+ const result=id=>{const e=f.upstream.sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id===id));return e&&JSON.parse(e.items.find(item=>item.call_id===id).content[0].text);};
+ assert(await until(()=>result('think-1')));
+ assert.equal(result('think-1').script,'我建议先修稳定性。上周掉线最多。');
+ assert.match(result('think-1').instruction,/再调用一次 explain_on_board/u);
+ // The model asks for the rest before it is written: the call waits for it.
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-2',name:'explain_on_board',arguments:JSON.stringify({topic:'接着说'})}]});
+ await delay(40);
+ assert.equal(result('think-2'),undefined);
+ release();
+ assert(await until(()=>result('think-2')));
+ assert.equal(result('think-2').script,'新功能可以等。你觉得呢？');
+ assert.doesNotMatch(result('think-2').instruction,/再调用一次/u);
+ assert(f.audit.some(e=>e.type==='lesson.continued'&&e.from==='think-1'&&e.chars>0));
 });
