@@ -13,7 +13,7 @@ import { entryStartup, startVoiceEntry, markVoiceTiming } from "./entry-startup.
 import { createAvatarTasks } from "./avatar-state.mjs";
 import { createAvatarReactions } from "./avatar-reactions.mjs";
 import { createAvatarTelemetry } from "./avatar-telemetry.mjs";
-import { createBoardClient, createLessonGate, createSpokenCursor, readEventStream, spokenRate } from "./board-client.mjs";
+import { createBoardClient, createLessonGate, createPageFollower, createSpokenCursor, readEventStream, spokenRate } from "./board-client.mjs";
 import { createAssetsClient } from "./board-assets-client.mjs";
 import { createMediaWarmer } from "./media-references.mjs";
 import { speaksOf, spokenProgress, unspoken, withCuesToCome } from "./board-scene.mjs";
@@ -1035,7 +1035,7 @@ async function startCall(options = {}) {
       isCurrent: () => call === active,
       // A new picture goes up together with where the voice is on it: set a
       // moment apart, a lesson showed whole for one frame before hiding.
-      onScene: (scene, canvas) => { if (call === active) { view.set({ board: scene, boardCanvas: canvas ?? null, boardSpoken: active.boardFollow?.(scene) ?? view.get().boardSpoken }); active.boardAssets?.scene(scene); } },
+      onScene: (scene, canvas) => { if (call === active) { const spoken = active.boardFollow?.(scene, canvas); view.set({ board: active.boardPage ?? scene, boardCanvas: canvas ?? null, boardSpoken: spoken ?? view.get().boardSpoken }); active.boardAssets?.scene(scene); } },
       observe: event => {
         // (A picture said to be wrong is being replaced: the shelf is asked until the new one is in.)
         if (event.type === 'swap') active.boardAssets?.poke();
@@ -1067,19 +1067,26 @@ async function startCall(options = {}) {
     if (active.board) {
       // Move the focus mark with V's voice. Relay calls know how much of the
       // reply's audio has played; elsewhere the caption itself is the clock.
-      const cursor = createSpokenCursor(), lessonGate = createLessonGate();
-      active.boardFollow = (scene = active.board.scene) => {
+      const cursor = createSpokenCursor(), lessonGate = createLessonGate(), pages = createPageFollower();
+      active.boardFollow = (scene = active.board.scene, canvas = active.board.canvas) => {
         const snapshot = presentation.snapshot();
         // Only the reply V is giving now: after the caller has spoken again,
         // audio such as a progress cue is not the earlier reply being re-read.
         const last = [...snapshot.history, ...snapshot.current].filter(item => !item.document && item.text?.trim()).sort((a, b) => a.at - b.at).at(-1);
-        const row = last?.role === 'assistant' ? last : null;
-        const spoken = lessonGate.view({ scene, text: row?.text ?? '', speaking: Boolean(row) && view.get().voice === 'speaking', speaksOf, unspoken,
+        const row = last?.role === 'assistant' ? last : null, speaking = Boolean(row) && view.get().voice === 'speaking';
+        const voiceAt = () => {
+          const stats = active.relay?.stats, textLength = Array.from(row.text).length;
+          return stats ? cursor.index({ key: row.key, textLength, outputBytes: stats.outputBytes, queuedBytes: stats.queuedOutputBytes, charsPerSecond: spokenRate(row.text) }) : textLength;
+        };
+        // (A script gone on on pages beside its own: the screen turns as the voice comes to each, also across a pause in the voice.)
+        const at = row ? voiceAt() : 0;
+        const page = pages.page({ scene, canvas, text: row?.text ?? '', index: at, complete: Boolean(row?.complete), over: Boolean(row?.complete) && !speaking && at >= Array.from(row.text).length });
+        active.boardPage = page;
+        const spoken = lessonGate.view({ scene: page, text: row?.text ?? '', speaking, speaksOf, unspoken,
           progress: () => {
-            const stats = active.relay?.stats, textLength = Array.from(row.text).length;
-            const index = stats ? cursor.index({ key: row.key, textLength, outputBytes: stats.outputBytes, queuedBytes: stats.queuedOutputBytes, charsPerSecond: spokenRate(row.text) }) : textLength;
+            const index = voiceAt();
             // (`said`: how far into this reply the voice is, for the line under a phone's page.)
-            return { ...spokenProgress(scene, scene.lesson && !row.complete ? withCuesToCome(scene, row.text) : row.text, index), said: index, reply: row.key };
+            return { ...spokenProgress(page, page.lesson && !row.complete ? withCuesToCome(page, row.text) : row.text, index), said: index, reply: row.key };
           } });
         return spoken;
       };
@@ -1087,6 +1094,7 @@ async function startCall(options = {}) {
         if (call !== active) return;
         const spoken = active.boardFollow();
         if (JSON.stringify(view.get().boardSpoken) !== JSON.stringify(spoken)) view.set({ boardSpoken: spoken });
+        if (active.boardPage && view.get().board !== active.boardPage) view.set({ board: active.boardPage });
       }, 400);
     }
     if (avatar) active.avatarReactions = createAvatarReactions({
@@ -1163,7 +1171,7 @@ async function startCall(options = {}) {
           if(value.type==='transcript'&&!(reservation.speakerRouting&&value.role==='user')) {
             active.relayTurns??={};
             const id=active.relayTurns[value.role]??=crypto.randomUUID();
-            renderTranscript(presentation.consume(value.final?{type:'turn.done',turn:{id,role:value.role,transcript:value.text,...(value.role==='user'&&typeof value.turnId==='string'?{sourceTurnId:value.turnId}:{})}}:
+            renderTranscript(presentation.consume(value.final?{type:'turn.done',turn:{id,role:value.role,transcript:value.text,...(value.role==='user'&&typeof value.turnId==='string'?{sourceTurnId:value.turnId}:{}),...(value.role==='assistant'&&value.source==='V-backend-summary'?{spoken:true}:{})}}:
               {type:'output_transcript.delta',turn_id:id,delta:value.text}));
             if(value.final)delete active.relayTurns[value.role];
             if(value.final&&value.role==='user')view.thinking();

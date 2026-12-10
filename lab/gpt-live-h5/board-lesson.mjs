@@ -6,12 +6,13 @@
 import {photoCount} from './board-photo.mjs';
 import {BOARD_INSTRUCTIONS} from './board-director.mjs';
 import {applyOp, emptyScene, loose, normalizeOp} from './board-scene.mjs';
+import {thinkInstructions, thoughtOf} from './lite-backend.mjs';
 
 const pieces = BOARD_INSTRUCTIONS.slice(BOARD_INSTRUCTIONS.indexOf('# 区块（block.t）'), BOARD_INSTRUCTIONS.indexOf('# 怎么画'));
 // The diagram kit (board-scene.mjs): the shapes a lesson is built from, beyond
 // the director's everyday blocks. Only the lesson writer is told about them.
 const KIT = `# 图示组件（讲解专用，优先用它们）
-先想清楚这件事是什么「形状」，再挑组件；一页用 2 到 3 个组件互相配合（一个讲结构，一个摆例子或数字，再加一张便签），不要整页都是 steps 或 list。
+先想清楚这件事是什么「形状」，再挑组件；一页用 3 到 6 个组件互相配合（讲结构的、摆例子或数字的、做比较的、配图的，再加一张便签），讲得丰富一些，不要整页都是 steps 或 list。
 tiles     {"id","t":"tiles","h"?,"items":[{"id","rows","cols","h"?,"icon"?,"tone"?,"lit"?,"q"}]} 数得清的东西摆成几排几列：4×4 的积木、12 个苹果分 3 堆。也可以只写 "n"（总数）和 "per"（一排几个）。icon 写一个表情就用它当每一格（🍎）；lit 是其中涂上色的个数（分数、一部分），lit:0 是空格子（留给对方猜）。讲数量、乘法、平方、分数、比例时，摆出来比写出来好懂。
 formula   {"id","t":"formula","h"?,"items":[{"id","h","d"?,"tone"?,"mark"?,"q"}]} 一行式子（一个 formula 只写一条，两条式子就用两个 formula），一段一段念：["x","×","x","=","9"]、["售价","=","成本","+","利润"]。h 是一小段（不超过 6 个字，符号单独一段），d 是它下面的小字解释，tone 给关键的一段涂色。讲公式、换算、句子结构、「A 加 B 等于 C」时用。
 timeline  {"id","t":"timeline","h"?,"items":[{"id","when","h","d"?,"img"?,"icon"?,"mark"?,"q"}]} 按时间排的几件事，when 写年份或时段（「1958」「上午」「第 2 天」）。讲来历、发展史、一天的行程用它，不要用 steps。
@@ -50,7 +51,7 @@ const HANGING = `# 画面怎么挂到讲稿上
 - 能配图的东西都配 img（角色、动物、地点、产品、食物、人物）；互相克制、循环、流向用 flow，把图放在节点上。flow 的边写成 ["起点id","终点id","两三个字的标注","q"]：标注像「打得过」「克」「变成」，第四项 q 是讲稿里讲到这条关系的那几个字，念到那里箭头才画出来。
 - 便签只写一句值得记住的话。不要写还没发生的事（「你猜对了」），也不要提前写出你最后那个问题的答案。
 - 强调重点：这一页最要紧的一两个数字、名字或结论，用 mark（ring 圈出、underline 划线、star 打星）标出来；一句话里最关键的几个字用 **两个星号** 包起来（「充电要 **半小时**」），页面会用荧光笔涂上。一页最多强调三处，处处强调等于没强调。
-- 一屏放得下：整页 2 到 3 个区块（最多 4 个），所有条目加起来不超过 12 个。h 不超过 8 个字，d 不超过 16 个字，能不写 d 就不写。内容多就挑最要紧的，或者用 "w":"half" 把两个区块并排。`;
+- 讲得丰富：整页 3 到 6 个区块（最多 8 个），所有条目加起来不超过 24 个。h 不超过 8 个字，d 不超过 16 个字，能不写 d 就不写。内容多就挑最要紧的，或者用 "w":"half" 把两个区块并排。`;
 /** For an answer V has already given in its own words: the same page, drawn to fit those words. */
 export const ILLUSTRATE_INSTRUCTIONS = `你是 V 的画面作者。V 在电话里刚回答了用户，你要给这段回答配一页手账画面。V 的声音正在念这段话，画面上的每样东西会在念到对应的字时出现。
 
@@ -69,7 +70,7 @@ ${HANGING.replaceAll('讲稿', 'said').replaceAll('say 里', 'said 里')}`;
 
 export const LESSON_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一个东西，你要一次写出「讲稿」和「讲稿每一句对应的画面」。讲稿会由你的声音一字不差地念出来；画面在一页手账上，念到哪里，挂在那里的东西就出现在页面上。
 
-输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复；source 为 "result" 时，reference 是你在后台刚替用户办完、查完的结果全文：这次就是把这份结果讲给用户听，先一句话说结论，再挑最要紧的几点讲，只讲结果里有的，不加结果里没有的事实，不念链接和文件名，before 里已经讲过的一句带过，完整内容用户可以在屏幕上打开，不用提醒他，例子、比方和最后的问题都换新的。
+输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复；source 为 "result" 时，reference 是你在后台刚替用户办完、查完的结果全文：这次就是把这份结果讲给用户听，先一句话说结论，再挑最要紧的几点讲，照结果自己的条理讲（见下面「讲办完的结果」），只讲结果里有的，不加结果里没有的事实，不念链接和文件名，before 里已经讲过的一句带过，完整内容用户可以在屏幕上打开，不用提醒他，例子、比方和最后的问题都换新的。
 
 只输出一个 JSON 对象，不要任何别的文字：
 {"title":"画面标题，不超过 12 个字","say":["第一句","第二句",…],"blocks":[区块,…]}
@@ -90,6 +91,16 @@ export const LESSON_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一
 - 知道他的名字就在第一句叫他。最后让他猜一个刚讲过就能答的问题。
 - 画面几乎全是图和摆出来的东西：每个东西一张图，数量用 tiles 摆出来，字只写名字和数字。对方说「摆给我看」「画给我看」时，一定要用 tiles 或 formula 真的摆出来，不要用文字描述怎么摆。
 
+# 讲办完的结果（source 为 "result"）
+- 还是像当面跟对方说话那样讲：口语，挑重点，用自己的话串起来；不照着结果一项项念，不像念报告。
+- 可以比平时长一点：8 到 12 句。多出来的几句用来补上对方接下来要用到、漏了会误事的信息：要预约或要提前买的，具体日期和时间，影响决定的价格或条件，还没定、还没办的事。
+- 有条理：结果全文本来就分好了几块、理好了先后（比如“查到的情况、纠正了什么、还没解决的、建议”），讲稿就沿用它的条理，不要拆成一串并列的事实。第一句说结论；紧接着告诉对方接下来分哪几块说（“有两件事变了，还有两个问题没解决”），能并进第一句就并进去；之后每换一块，开头点明是哪一块。这些提示用自己的话、跟着内容说，不要每次都是同一句套话。
+- 讲判断，不只报数：每块讲最要紧的一两点，把结果里的因果和判断一起讲出来（为什么、所以、但是、这意味着什么）；只是背景的数字，一句带过或不讲。
+- 句子跟着对方问的重点分：ask 和 topic 里对方最想要的（案例、例子、建议、对比、某个具体问题），给它最多的句子；要的是案例，就挑两三个最有意思的，每个讲清楚是谁、遇到什么、怎么做的、为什么值得一说，不要一句一个名字地带过。
+- 收尾：最后一两句一定留给结果里的建议或下一步，句数不够就压前面的细节，不要砍掉它；结果里写明还没做到、要对方决定或要对方做的事，要讲到。结论开头已经说过，结尾不用再来一句“一句话总结”。
+- 有好几个选项、好几天或好几站时，每个点到名字，细节只讲最推荐的一两个；其余的在屏幕上。
+- 画面给讲到的每个要点都配上图示，一页最多 8 个区块。
+
 ${pieces}
 ${KIT}
 ${HANGING}`;
@@ -99,7 +110,7 @@ ${HANGING}`;
 const speaking = LESSON_INSTRUCTIONS.slice(LESSON_INSTRUCTIONS.indexOf('# 语言'), LESSON_INSTRUCTIONS.indexOf('# 区块（block.t）'));
 export const SCRIPT_INSTRUCTIONS = `你是 V。用户在电话里请你讲解一个东西。你写「讲稿」，并给每一句配一条「画面提示」。讲稿会由你的声音一字不差地念出来；屏幕上有一页手账，由画面作者按你的讲稿和提示来画，念到哪一句，那一句的东西就出现。
 
-输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复，例子、比方和最后的问题都换新的。
+输入是一个 JSON：topic 是要讲什么；audience 是讲给谁听；ask 是用户的原话（语音识别，可能夹着旁人的话，只取和 topic 有关的要求）；reference 是可靠的参考资料（有的话），和它冲突的不要讲；today 是今天的日期：讲“现在、今年、最新”的情况（谁在队里、战绩、价格、谁在任、最新版本）只用 reference 里的内容，并以其中日期最近的为准；reference 里没有的近况不要凭印象补（你记得的可能是一两年前的事），宁可少讲，并说明只查到这些；before 是这通电话里你刚讲过的一段（有的话）：这次要接着它讲新的东西，或者按用户的要求换个讲法，不要原样重复，例子、比方和最后的问题都换新的；source 为 "result" 时，reference 是你刚替用户办完、查完的结果全文，按下面「讲办完的结果」来讲，画面提示这时可以有很多句写空字符串。
 
 只输出一个 JSON 对象，不要任何别的文字：
 {"title":"画面标题，不超过 12 个字","say":["第一句","第二句",…],"show":["第一句的画面提示","第二句的画面提示",…]}
@@ -108,11 +119,11 @@ ${speaking}# 画面提示 show
 - show 和 say 一样长，show 的第 i 条说第 i 句念出来时屏幕上该出现什么；这一句不需要新东西就写空字符串 ""。
 - 用一句大白话写清楚「用哪种图示、放什么」，不用写 JSON。可以用的图示：照片 photo、方块阵列 tiles（数得清的东西摆成几排几列）、式子 formula（一段一段的算式或「A = B + C」）、时间线 timeline、逐项对比 versus（两三样东西一项一项比）、两圈重叠 overlap（各有什么、共有什么）、分层 stack（谁托着谁）、示意图 draw（用线、方框、圆、椭圆、圆弧、扇形、平滑曲线、多边形、波浪线自己画：几何图形、实验装置、位置关系、轨道、构造，写清楚画哪几样、各在什么位置；也能画带坐标轴的函数图像和数据走势，写清楚公式或几个数据点、横竖轴是什么）、数轴 scale（按数值排在一条线上）、关系图 flow（谁克谁、谁影响谁，节点可带图）、步骤 steps、带图列表 list、大数字 stats、柱状 bars、便签 sticky。
 - 例子：「photo：猎鹰9号」「versus：电车/油车，加一行“补能”：家里慢充 / 三分钟加满，油车占优」「tiles：4 排每排 4 个方块，标“16 个”」「formula：4 × 4 = 16」「draw：坐标轴，横轴“年”、竖轴“钱”，画 1+0.1x（单利）和 1.1^x（复利）两条曲线」「timeline：加一项 1958，凸点定型」「flow：加节点 小火龙（配图），箭头 杰尼龟→小火龙 标“打得过”」「sticky：先看有没有充电桩」。
-- 先想清楚这件事的形状再挑图示，整页 2 到 3 种图示互相配合，不要全是步骤和列表。讲增长有多快、一个量怎么随另一个量变（函数、走势、供需、分布）时，用 draw 画坐标轴和曲线，写出公式或几个数据点，比一行行算式更一眼看懂。同一个图示可以跨好几句一点点长出来（每句加一行、一个节点、一组方块）。
+- 先想清楚这件事的形状再挑图示，整页 3 到 6 个图示互相配合（种类要有变化），不要全是步骤和列表。讲增长有多快、一个量怎么随另一个量变（函数、走势、供需、分布）时，用 draw 画坐标轴和曲线，写出公式或几个数据点，比一行行算式更一眼看懂。同一个图示可以跨好几句一点点长出来（每句加一行、一个节点、一组方块）。
 - 画面只能往上加东西，已经出现的不会再变。所以不要写「把空格子涂上色」「把便签换成…」「盒子打开」这种改动；要表现变化，就并排再放一组（先一组 3×3，再一组 4×4），或者在式子后面接着写。
 - 提示里的名字、数字要和这一句讲稿里说的一样；讲稿没说的东西不要让画面出现。照片只给真能拍到的东西，一页最多两张。要配图的东西写它最具体的名字（型号、人名、地名、角色名：「特斯拉 Model 3」而不是「电车」），讲稿里也直接叫这个名字。
 - 第一句就要有东西：给它配一张照片或第一个图示。最要紧的一两处写明「圈出」「打星」或「荧光笔标出某几个字」。
-- 一屏放得下：整页最多 3 个图示加一张便签。`;
+- 讲得丰富：整页 3 到 6 个图示（最多 7 个），可以再加一张便签。`;
 
 /** Read a script and its notes: {title, say, show}; null when unusable. */
 export function parseScript(text) {
@@ -155,10 +166,22 @@ const REFERENCES = [{match: /宝可梦|神奇宝贝|宠物小精灵|pok[eé]mon/
 先确认招式的属性和对方的全部属性；双属性的倍率相乘，其中一个免疫就是零。小拳石、大岩蛇都是岩石＋地面，电招对它们无效。换例子时逐对查表；三个例子不必凑成相克的循环。`}];
 export const lessonReference = text => REFERENCES.filter(item => item.match.test(String(text ?? ''))).map(item => item.text).join('\n');
 
+// A lesson is 6 to 10 sentences, a finished task's result 8 to 12. (Up to 30 was tried after call b154490d lost a
+// booking rule: on 12/08 it read like a report and ran three minutes.)
+const MAX_SENTENCES = 12;
 const latin = text => { const letters = text.replace(/[^\p{L}]/gu, ''); return letters.length > 0 && letters.replace(/[^A-Za-z]/gu, '').length / letters.length > .6; };
 // A sentence is cut at 60 characters, or 200 where it is written in Latin letters.
 // (What is said aloud carries no highlighter marks: V's backend once wrote **几分钱** into the script.)
-const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, 12).map(line => Array.from(line).slice(0, latin(line) ? 200 : 60).join(''));
+// A sentence longer than a line may be is cut where a clause ends, not inside a word. (Asked for 36 characters a
+// sentence, a discussion's writer wrote 61, and a cut at 60 left V saying 「不确定性不」.)
+const clipLine = (line, max) => {
+  const chars = Array.from(line);
+  if (chars.length <= max) return line;
+  const head = chars.slice(0, max);
+  const at = Math.max(...['。', '！', '？', '；', '，', '、', '：', '!', '?', ';', ',', ':'].map(mark => head.lastIndexOf(mark)));
+  return (at >= max / 2 ? head.slice(0, at + 1) : head).join('');
+};
+const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, MAX_SENTENCES).map(line => clipLine(line, latin(line) ? 200 : 120));
 /** The script as V is given it: sentences in Latin letters need a space between them. */
 export const spokenScript = lines => lines.reduce((all, line) => all + (all && /[A-Za-z0-9.,!?'")]$/u.test(all) && /^[A-Za-z0-9"'(]/u.test(line) ? ' ' : '') + line, '');
 const asks = line => /[？?]\s*$/u.test(line);
@@ -300,7 +323,7 @@ export const STREAM_INSTRUCTIONS = `你是 V 的画面作者。V 正在电话里
 - assistant_progress：V 说到一半。把 V 已经说出来的内容画上去。屏幕是空的或者是别的话题：先 scene 再 put。屏幕就是这个话题：只 put。可以先放一个只有头两项的区块，下次再把同一个 id 的区块整块重发、在后面接着加。V 这次没有说出新的可画的东西：none。
 - 每一项的 q 抄 V **第一次讲到这一项**的那句话里的字（有 notes 时就是对应那一行 say 的开头），不要抄结尾那句把所有项再点一遍名的总结（「一句话：A、B、C…」）：那样整页要等到最后才出现。
 - assistant_end：V 的话到齐了。把整页补全：补上没画到的条目，需要的话加一张便签（V 的结论或提醒）。V 最后如果下了结论、给了建议或做了选择（「所以…」「更适合…」「选…」「最要紧的是…」），用 mark 在页上对应的那一项落一笔（建议选的打勾或圈出，最要紧的打星），q 抄那句结论里的字。
-- 一页只有一屏：整页最多 3 个区块，外加一张便签。V 讲得多，就把内容归进这几个区块里（同一类的并成一个区块、每个区块挑最要紧的 3 到 5 项），不要 V 每讲一段就新开一个区块。照片算一个区块。
+- 一页讲得丰富：整页最多 7 个区块，外加一张便签。V 讲得多，就把内容归进这几个区块里（同一类的并成一个区块、每个区块挑最要紧的 3 到 5 项），不要 V 每讲一段就新开一个区块。照片算一个区块。
 - 快一点让第一样东西上屏：一个区块会有 3 项以上时，先发只含头两项的版本，紧接着再发一行完整的（同一个 id）。
 - 让每一句话在页面上都有动静：这句话引入了新东西就 put 上去；这句话是在回头说页上已有的东西、比较、下结论，就用 mark 在那样东西上落一笔。不要让 V 连着讲三四句而页面一动不动。
 - 更新已有区块时，已经在屏幕上的条目不许改：id、顺序、文字都保持原样，只能在后面追加。也不要删除或挪动已有的区块。画面只能长，不能变。
@@ -379,7 +402,12 @@ export function parseIllustration(text, said, taken = []) {
  */
 // Beside a picture from the caller's camera (prepare's `picture`).
 export const CAMERA_NOTE = '用户开着相机，后面附的是镜头的当前画面。用户说的「这个」「我手里的」「眼前的」指画面里的东西，以画面为准，topic 是 V 从画面认出的名字；屏幕上已有的作品和照片不是它。画面里看不清的细节不编。';
-export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0} = {}) {
+export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, resultMs = 14000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0, think = null} = {}) {
+  // `think` (lite-backend.mjs, VOICE_LESSON_THINK=1): the tool is V's one tool for depth. The writer also decides
+  // whether to explain, discuss, answer in a line or offer a hand-off, and is given the call's words and its lookups.
+  // {opening: n}: the first n sentences are handed over as soon as they are written (`onPart`), the rest when done.
+  const plainScript = scriptInstructions;
+  if (think) scriptInstructions = thinkInstructions(scriptInstructions);
   // Callers who are not the owner (`quiet`): how a lesson went is kept, what was asked and said is not.
   const hushed = new Set();
   const record = event => keep(hushed.has(event?.voiceSessionId) ? Object.fromEntries(['type', 'voiceSessionId', 'ok', 'writer', 'scripted', 'durationMs', 'failure', 'none', 'add', 'earlyMs', 'earlyKept'].filter(key => key in event).map(key => [key, event[key]])) : event);
@@ -388,12 +416,12 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
   // The caller is waiting, so both writers start at once. The first one's
   // work is used if it arrives within `preferMs`; after that whichever has
   // something usable. Nothing by `totalMs`: nothing.
-  async function race({owner, messages, signal, started, first: one, second: two, parse, preferMs: prefer, totalMs: total, kind = 'board.lesson-attempt', onText = null}) {
+  async function race({owner, messages, signal, started, first: one, second: two, parse, preferMs: prefer, totalMs: total, kind = 'board.lesson-attempt', onText = null, budget = null}) {
     const limit = new AbortController(), stop = () => limit.abort();
     if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
     const attempt = (write, name) => (async () => {
       let text = '', failure = '';
-      try { for await (const chunk of write({signal: limit.signal, messages})) { text += chunk; if (name === 'preferred') onText?.(text); } } catch (error) { failure = String(error?.message ?? error).slice(0, 240); }
+      try { for await (const chunk of write({signal: limit.signal, messages, ...(budget ? {budget} : {})})) { text += chunk; if (name === 'preferred') onText?.(text); } } catch (error) { failure = String(error?.message ?? error).slice(0, 240); }
       const made = parse(text);
       if (!made && !limit.signal.aborted) record({type: kind, voiceSessionId: owner, writer: name, ok: false, failure, chars: text.length, head: text.slice(0, 160)});
       return made ? {...made, writer: name} : null;
@@ -408,13 +436,17 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
   }
   return {
     available: Boolean(complete && director),
+    /** The lite backend's settings (lite-backend.mjs), or null: the lesson tool as before. */
+    think,
+    /** A task's result is about to be told: the page takes it as a new subject (board-director.mjs `subject`). */
+    subject: owner => director?.subject?.(owner),
     wantsPhotos: words=>Boolean(photoGallery && photoCount(words)),
     /** Returns the script to speak, or null when no lesson could be written. `ask` is the caller's own words. */
     /**
      * `picture` ({bytes, type}): what the caller's camera shows now, when the call's voice model is looking at it
      * (live-frame.mjs). The writer is given it beside the request: what "this" is, is in the picture.
      */
-    async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null} = {}) {
+    async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null, conversation = '', background = '', memory = '', web = '', onPart = null} = {}) {
       if(photoGallery && !result && photoCount(ask))return photoGallery({owner,ask,topic,signal});
       const started = now();
       if (quiet) { hushed.add(owner); if (hushed.size > 500) hushed.delete(hushed.values().next().value); }
@@ -425,11 +457,16 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       // for the same question would flash by before the lesson arrives.)
       if (!scripted) director.hold?.(owner); else director.expect?.(owner);
       const before = told.get(owner);
+      // (A finished task told as a script is a lesson as before: the writer is not asked to decide anything.)
+      const thinking = Boolean(think) && scripted && !result;
       const camera = picture?.bytes?.length && /^image\/(?:jpeg|png|webp)$/u.test(picture.type ?? '') ? picture : null;
       const withPicture = text => camera ? [{type: 'text', text}, {type: 'image_url', image_url: {url: `data:${camera.type};base64,${camera.bytes.toString('base64')}`}}] : text;
-      const messages = [{role: 'system', content: scripted ? scriptInstructions : LESSON_INSTRUCTIONS},
+      const messages = [{role: 'system', content: scripted ? (think && !thinking ? plainScript : scriptInstructions) : LESSON_INSTRUCTIONS},
         {role: 'user', content: withPicture(JSON.stringify({topic: String(topic ?? '').slice(0, 400), audience: String(audience ?? '').slice(0, 80) || '成年人', today: new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}),
           ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(before ? {before} : {}), ...(result ? {source: 'result'} : {}),
+          // (Thinking: the call so far and what was looked up for it; lite-backend.mjs THINK_HEAD says how each is used.)
+          ...(thinking && conversation ? {conversation: Array.from(String(conversation)).slice(-2400).join('')} : {}), ...(thinking && background ? {background: Array.from(String(background)).slice(0, 7000).join('')} : {}),
+          ...(thinking && memory ? {memory: Array.from(String(memory)).slice(0, 3000).join('')} : {}), ...(thinking && web ? {web: Array.from(String(web)).slice(0, 3000).join('')} : {}),
           // Things already made in this call that the lesson may show, and whether it may ask for a picture to be drawn (board-assets.mjs).
           ...(scripted && assets.length ? {assets} : {}), ...(scripted && make ? {make: true} : {}),
           // What was looked up for this lesson (a search, V's memory), then the standing references.
@@ -437,26 +474,44 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       // (`early`: once the script's first lines are written, its page is started from them while
       // the rest is still being written; then V's voice does not wait for a page. One writer only:
       // with two racing, the lines might be from the script that is not used.)
-      let sent = null;
-      const onText = scripted && early > 0 && !fallback ? text => {
-        if (sent || signal?.aborted) return;
+      let sent = null, opened = null;
+      const opening = thinking && onPart ? Math.max(0, Math.floor(Number(think.opening ?? 2)) || 0) : 0;
+      const onText = scripted && (early > 0 && !fallback || opening) ? text => {
+        if (signal?.aborted || sent && (opened || !opening)) return;
         const part = partialScript(text);
-        if (!part || part.say.length < early) return;
-        sent = {script: spokenScript(part.say), ms: now() - started};
-        director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true});
+        if (!part) return;
+        if (!sent && early > 0 && part.say.length >= early) {
+          sent = {script: spokenScript(part.say), ms: now() - started};
+          director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true, ...(result ? {result: true} : {})});
+        }
+        // The opening goes to the voice as soon as it is written, for a lesson or a discussion (an answer is a line or
+        // two and a hand-off needs its task, so those wait for the end). partialScript counts only lines whose say and
+        // show are both closed.
+        const kind = /"kind"\s*:\s*"([a-z]+)"/u.exec(text)?.[1];
+        if (opening && !opened && ['lesson', 'discuss'].includes(kind) && part.say.length >= opening) {
+          opened = {count: opening, kind, script: spokenScript(part.say.slice(0, opening)), ms: now() - started};
+          onPart({kind, say: opened.script, sentences: part.say.slice(0, opening)});
+        }
       } : null;
-      let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse: scripted ? parseScript : parseLesson, preferMs, totalMs, onText});
+      // A finished task told in full is a longer script: more tokens and more time to write it.
+      // Thinking: the strong writer takes longer for a long answer, and once its opening is spoken the rest must be its
+      // own; the fallback is used only if it fails (`thinkMs`).
+      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 2500} : thinking ? {preferMs: think.thinkMs ?? 16000, totalMs: (think.thinkMs ?? 16000) + 2000} : {preferMs, totalMs};
+      const parse = scripted ? (thinking ? text => { const script = parseScript(text); return script ? {...script, ...thoughtOf(text)} : null; } : parseScript) : parseLesson;
+      let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse, ...room, onText});
       // A single writer that came back with something unusable (a reply cut short, as in call 83315f5d) is asked once more.
-      if (!lesson && !fallback && !signal?.aborted && now() - started < preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse: scripted ? parseScript : parseLesson, preferMs, totalMs: preferMs});
+      if (!lesson && !fallback && !signal?.aborted && !opened && now() - started < room.preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse, preferMs: room.preferMs, totalMs: room.preferMs, budget: room.budget});
       const say = lesson ? spokenScript(lesson.say) : '';
       if (scripted) {
         record({type: 'board.lesson', voiceSessionId: owner, topic, audience, ask, ok: Boolean(lesson), writer: lesson?.writer ?? null, scripted: true, durationMs: now() - started, say: lesson?.say ?? null, show: lesson?.show ?? null,
-          ...(sent ? {earlyMs: sent.ms, earlyKept: Boolean(lesson) && say.startsWith(sent.script)} : {})});
+          ...(sent ? {earlyMs: sent.ms, earlyKept: Boolean(lesson) && say.startsWith(sent.script)} : {}), ...(thinking ? {kind: lesson?.kind ?? null, handoff: Boolean(lesson?.handoff)} : {}),
+          ...(opened ? {openingMs: opened.ms, openingKept: Boolean(lesson) && say.startsWith(opened.script)} : {})});
         if (!lesson) { director.expect?.(owner, 0); return null; }
         told.delete(owner); told.set(owner, {title: lesson.title, say});
         while (told.size > 200) told.delete(told.keys().next().value);
-        director.note(owner, {title: lesson.title, ask, script: say, lines: lesson.say.map((line, index) => ({say: line, show: lesson.show[index]}))});
-        return {say, sentences: lesson.say};
+        director.note(owner, {title: lesson.title, ask, script: say, lines: lesson.say.map((line, index) => ({say: line, show: lesson.show[index]})), ...(result ? {result: true} : {})});
+        // `rest`: what is still to be said after an opening already handed over (the sentences after it).
+        return {say, sentences: lesson.say, ...(thinking ? {kind: lesson.kind, handoff: lesson.handoff} : {}), ...(opened ? {opened: opened.count, rest: lesson.writer === 'preferred' ? spokenScript(lesson.say.slice(opened.count)) : ''} : {})};
       }
       record({type: 'board.lesson', voiceSessionId: owner, topic, audience, ask, ok: Boolean(lesson), writer: lesson?.writer ?? null, durationMs: now() - started, say: lesson?.say ?? null, drawn: lesson?.ops ?? null});
       if (!lesson) { director.release?.(owner); return null; }

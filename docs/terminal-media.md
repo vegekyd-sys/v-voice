@@ -11,7 +11,7 @@ This page covers the audio part, version 1. Fictional values only.
 The service decides per call which media a terminal uses, and says so in the reservation. A terminal declares
 what it can do; it never turns a feature on by itself.
 
-- The web page sends `input.codec` / `output.codec` after `ready` (as today).
+- The web page sends `input.codec` / `output.codec` after `ready`. Every page asks for both once its libopus loads (output was TV-only until 12-08: a slow link carried a third of the 384 kbit/s PCM and V broke up every second, call eb6f1e4b); a page whose libopus fails keeps PCM.
 - The App (native runtime) sends `nativeMediaVersion: 1` with the dial. A service that knows it answers with
   `nativeMedia` in the reservation; an older service sends nothing and the App keeps PCM.
 
@@ -43,6 +43,15 @@ what it can do; it never turns a feature on by itself.
 AudioToolbox's Opus decoder (`kAudioFormatOpus`, 480 frames per packet) leaves out the first 60 samples that
 libopus returns, so on the App a chunk's speech starts at sample 576, not 636. `OpusChunkDecoderTests` checks this
 against a chunk made by the service's own encoder.
+
+## Encoding note (service side)
+
+The decoders' contract above stays as it is; what fills those 636 samples is the service's choice
+(`opus-downlink.mjs`). libopus at 24 kHz and 24 kbit/s VOIP delays its output by 154 samples, so the encoder
+is primed with 482 samples and the chunk's first sample lands exactly at the cut. The primer is what really
+came before the chunk: the end of the previous chunk of the same reply, or silence for a new one. GPT Live
+hands V's voice on in 20 ms pieces, one chunk each; primed with a copy of each piece's own onset and two
+samples early, every seam was a step, heard as a hiss (12/09: PESQ-WB 1.9 → 3.8 on a replayed GPT Live call).
 
 ## Compatibility
 

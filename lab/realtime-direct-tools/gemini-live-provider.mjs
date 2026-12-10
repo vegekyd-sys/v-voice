@@ -278,9 +278,11 @@ export class GeminiLiveBridge {
     this.send({realtimeInput:{text:'这是 V 的通话播报。请' + wording + '，不要调用工具：' + notice.text + (notice.facts ? '\n（系统事实，不用逐字念，需要时用你自己的话自然提一句：' + notice.facts + '）' : '')}});
   }
 
-  beginBackgroundTool(id) {
+  beginBackgroundTool(id, _question, {facts, host = false} = {}) {
     this.adoptBackgroundTool(id);
-    this.submitToolResult(id,{accepted:true,status:'working',instruction:'如果本轮还没说过垫话，用当前对话语言简短确认正在处理。等真实结果回来再说结果。'});
+    // (A task the host handed on for the model has no call of the model's to answer.)
+    if (host) return;
+    this.submitToolResult(id,{accepted:true,status:'working',instruction:'如果本轮还没说过垫话，用当前对话语言简短确认正在处理'+(facts?'，同时照 afterCall 告诉来电者要告诉的':'')+'。等真实结果回来再说结果。',...(facts?{afterCall:facts}:{})});
   }
 
   adoptBackgroundTool(id) { this.backgroundTools.add(id); }
@@ -326,6 +328,8 @@ export class GeminiLiveBridge {
     return true;
   }
 
+  /** V's reply is open until the service's turnComplete (the turn-end signal every adapter gives, see SeedDuplex's). */
+  replyOpen() { return Boolean(this.response); }
   beginResponse() {
     if (this.response) return this.response;
     // A turn can finish generating while its PCM is still playing. If Google
@@ -372,7 +376,8 @@ export class GeminiLiveBridge {
     this.request.onInputSpeech?.(false,{recognized});
     this.request.onEvent?.({type:'input_audio_buffer.speech_stopped'});
     if (recognized) {
-      const playbackEcho = this.request.isPlaybackEcho?.(text) === true;
+      // V's own voice heard back (echo-guard.mjs, the call's judge): kept out of the model's turns and the caller's.
+      const playbackEcho = this.request.echo?.isEcho(text) === true;
       const caption = this.simplifyCaption(text,language);
       if (!playbackEcho) this.recordTurn('user',caption);
       this.request.onTranscript?.('user',caption,true,undefined,{turnId:id,playbackEcho});
@@ -451,6 +456,7 @@ export class GeminiLiveBridge {
       this.interrupted = false;
       this.nextNotice = null;
       if (!this.input?.ended) this.flushNotice();
+      if (response) this.request.onReplyClosed?.();
     }
   }
 

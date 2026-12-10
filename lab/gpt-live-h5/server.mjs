@@ -2,7 +2,7 @@
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
-import {modelTraits,RELAY_MODELS,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
+import {modelTraits,RELAY_MODELS,traitsWith,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
 import {NATIVE_FEATURES} from '../realtime-direct-tools/native-runtime.mjs';
 import {readJpegMark} from './frame-mark.mjs';
 import {LIVE_FRAME_LEND_MS} from '../realtime-direct-tools/live-frame.mjs';
@@ -57,8 +57,14 @@ import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subject
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
 import {createPendingClaimJudge,createRepeatJudge} from '../realtime-direct-tools/pending-claims.mjs';
 import {createFactsWriter} from '../realtime-direct-tools/host-speech.mjs';
+import {createTaskPromiseJudge} from '../realtime-direct-tools/task-promise.mjs';
+import {createTaskReplyWriter} from '../realtime-direct-tools/task-reply.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
+import {PLACE_NOTES,createPlaceRecommender} from './board-places.mjs';
+import {createPlaceSearch} from '../realtime-direct-tools/places.mjs';
+import {createMapToolSearch, createPlaceLookup} from '../realtime-direct-tools/place-lookup.mjs';
+import {inChina} from './place-links.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
 import {createBoardEye} from './board-eye.mjs';
 import {scenePictures,namedThings} from './board-scene.mjs';
@@ -1654,7 +1660,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // and the voice model is told what is on the caller's screen. On wherever the board streams (VOICE_BOARD_ASSETS=0 turns it off).
     const assetsOn=process.env.VOICE_BOARD_ASSETS!=='0'&&process.env.VOICE_BOARD_STREAM!=='0';
     const board=boardDirectorFromEnv(process.env,{audit:voiceAudit,prefetch:query=>photos?.find(query),...(canvas?{eye:complete=>createBoardEye({complete,find:query=>photos?.find(query)})}:{}),defer:process.env.VOICE_BOARD_STREAM==='0'&&process.env.VOICE_BOARD_LESSON_SOURCE!=='parallel',...(process.env.VOICE_BOARD_UNIFIED==='0'?{}:{illustrate:args=>lesson?.illustrate(args)??null,
-      ...(process.env.VOICE_BOARD_STREAM==='0'?{}:{stream:process.env.VOICE_BOARD_FOLLOW!=='word'?{instructions:(canvas?CANVAS_CUE_INSTRUCTIONS:CUE_INSTRUCTIONS)+(assetsOn?ASSET_NOTES+ASSET_MAKE_NOTES:''),refine:refineCueOp,turns:cueTurns,cue:true,...(canvas?{canvas:true}:{})}:{instructions:STREAM_INSTRUCTIONS+(assetsOn?ASSET_NOTES:''),refine:refineStreamOp}})})});
+      ...(process.env.VOICE_BOARD_STREAM==='0'?{}:{stream:process.env.VOICE_BOARD_FOLLOW!=='word'?{instructions:(canvas?CANVAS_CUE_INSTRUCTIONS:CUE_INSTRUCTIONS)+(assetsOn?ASSET_NOTES+ASSET_MAKE_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineCueOp,turns:cueTurns,cue:true,...(canvas?{canvas:true}:{})}:{instructions:STREAM_INSTRUCTIONS+(assetsOn?ASSET_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineStreamOp}})})});
     const assets=board&&assetsOn?createAssetShelf({director:board,...(process.env.VOICE_SELF_IMAGE==='0'?{}:{standing:[SELF_IMAGE]}),audit:event=>board.log?.(event),lookWaitMs:Math.max(0,Math.min(6000,Number(process.env.VOICE_BOARD_LOOK_WAIT_MS??0)||0)),makeLimit:Math.max(0,Math.min(6,Number(process.env.VOICE_BOARD_MAKE_MAX??3)||0)),
       // One look at each thing made, on the board's own model, so V can say what is really in it (VOICE_BOARD_LOOK=0: no look).
       see:process.env.VOICE_BOARD_LOOK==='0'?null:createAssetEye({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'700'})})}):null;
@@ -1672,10 +1678,29 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const routed=!(process.env.VOICE_BOARD_API_KEY??process.env.DEEPSEEK_API_KEY)&&Boolean(process.env.OPENROUTER_API_KEY);
     const lessonModel=process.env.VOICE_BOARD_LESSON_MODEL??(routed?'anthropic/claude-sonnet-5.5':''),lessonReasoning=process.env.VOICE_BOARD_LESSON_REASONING??(process.env.VOICE_BOARD_LESSON_MODEL?'':'low');
     const directorWriter=boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
-    lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,
+    // Places recommended in a call (docs/places.md; VOICE_PLACES=1): looked up with the board's image-search key,
+    // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
+    const placesWriter=process.env.VOICE_PLACES_MODEL?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:process.env.VOICE_PLACES_MODEL,VOICE_BOARD_REASONING:process.env.VOICE_PLACES_REASONING??'',VOICE_BOARD_MAX_TOKENS:'2000'})
+      :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):directorWriter;
+    // In China the places come from V's own map tool v_map (Amap; v-openclaw-platform apps/v-map), called through
+    // the call's Gateway like memory_search; elsewhere, or when it does not know the place, from Brave's local results.
+    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({map:createMapToolSearch(),brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
+      recommender:createPlaceRecommender({complete:placesWriter,director:board,pin:(query,url)=>photos?.pin?.(query,url)??false,record:board.log,
+        map:process.env.VOICE_AMAP_JS_KEY&&process.env.VOICE_AMAP_JS_CODE?{key:process.env.VOICE_AMAP_JS_KEY,code:process.env.VOICE_AMAP_JS_CODE}:null})}:null;
+    // The illustrator may put the places looked up in a call on its own pages (a map, cards; board-places.mjs PLACE_NOTES).
+    if(places)board.places=places.recommender.shelf;
+    // The lesson tool as the lite backend (lite-backend.mjs; VOICE_LESSON_THINK=1): V's one tool for depth, written by a
+    // strong model that answers fast (VOICE_LESSON_THINK_MODEL, through OpenRouter, thinking at VOICE_LESSON_THINK_REASONING)
+    // after one capped round of read-only lookups. VOICE_LESSON_THINK_OPENING: sentences handed over before the rest (0: all at once).
+    const think=process.env.VOICE_LESSON_THINK==='1'?{opening:Number(process.env.VOICE_LESSON_THINK_OPENING??2),
+      capMs:Number(process.env.VOICE_LESSON_THINK_WEB_MS??1500),memoryCapMs:Number(process.env.VOICE_LESSON_THINK_MEMORY_MS??3500)}:null;
+    const thinkWriter=think?boardCompletionFromEnv({...process.env,VOICE_BOARD_API_KEY:undefined,DEEPSEEK_API_KEY:undefined,
+      VOICE_BOARD_MODEL:process.env.VOICE_LESSON_THINK_MODEL??'anthropic/claude-sonnet-5.5',VOICE_BOARD_REASONING:process.env.VOICE_LESSON_THINK_REASONING??'medium',VOICE_BOARD_MAX_TOKENS:'4000'}):null;
+    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs OPENROUTER_API_KEY: the lesson tool stays as it was');
+    lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)
-      ...(lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
+      ...(thinkWriter?{complete:thinkWriter,fallback:directorWriter}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
     // How a lesson is made (to compare): "service" - written here, with what is looked up first;
     // "backend" - V's own agent writes it with its tools; "parallel" - no lesson tool at all,
     // V answers in its own words and the answer is illustrated as it is spoken.
@@ -1703,10 +1728,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // What V says about a wait, and its corrections for Doubao, are written from the facts by the board's fast text model
     // (host-speech.mjs; VOICE_BOARD=1 and its key). Without it nothing is said; VOICE_HOST_LINES=0 turns it off.
     const factsWriter=process.env.VOICE_HOST_LINES==='0'?null:createFactsWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'80'})});
+    // Whether a caller's turn asked for work the voice model never handed on (task-promise.mjs), for the `taskPromise: 'judged'`
+    // models. VOICE_TASK_PROMISE=0 turns it off; without the key nothing is judged.
+    const taskPromise=decisions&&process.env.VOICE_TASK_PROMISE!=='0'?createTaskPromiseJudge({evaluate:decisions}):null;
+    // What V says when the host hands such a turn on: written from the call by the board's quick text model
+    // (task-reply.mjs), never a fixed line. VOICE_TASK_REPLY=none: nothing is said, the page shows the task.
+    const taskReply=taskPromise&&process.env.VOICE_TASK_REPLY!=='none'?createTaskReplyWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'60'}),audit:event=>board?.log?.(event)}):null;
     // Gemini 4 Live's reasoning (VOICE_GEMINI_THINKING_LEVEL: MINIMAL, the default, or LOW/MEDIUM/HIGH).
-    // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path; production names none.
-    const traitsFor=traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(','));
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,assets,factsWriter,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
+    // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
+    const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,factsWriter,floorJudge,visualSubjects,mediaPromise,pendingClaims,resultRepeats,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',

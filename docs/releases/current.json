@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-seedrealtime-duplex-20261206",
-  "version": "voice-seedrealtime-duplex.20261206.1",
-  "entryCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
-  "deviceEntryCommit": "ac74defe9601efb76fbb2dfd12fef336ce52a734",
-  "filesSha256": "259fae86c886020c68505fb1c81c0ac2f39bfb831c38786dd47ed7f55c971899",
-  "registration": "voice-seedrealtime-duplex-20261206/release.json",
-  "previousEntryCommit": "efb24ec0bb3a7613627c96b40efb9803c02a3e25",
+  "release": "voice-lookup-echo-20261211",
+  "version": "voice-lookup-echo.20261211.1",
+  "entryCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
+  "deviceEntryCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
+  "filesSha256": "d3af98fea59cc609aa00c70f0c39f16179793f103f00d22142b5918e61b433a2",
+  "registration": "voice-lookup-echo-20261211/release.json",
+  "previousEntryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-06T19:55:00+08:00",
-  "runtimeDifference": "SeedRealtime 改走 SeedDuplex 的接入层并带相机；讲解、打断与 SeedDuplex 一致。"
+  "validatedAt": "2026-12-11T00:53:00+08:00",
+  "runtimeDifference": "语音 V 先查记忆再回答人和项目的问题，讨论交给轻后台查记忆和网页后给出有取舍的看法；本人链接通话在群里只发状态卡和电话纪要；回声判定统一到一处。SR 自己念讲稿的代码上线但在生产关闭。"
 }

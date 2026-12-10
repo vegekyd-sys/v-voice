@@ -1,7 +1,7 @@
 
 // Not a tool: what the voice model can say by itself (an explanation, a story, an opinion). Offered to
 // the router when the call has no lesson tool, so a delegation for such a thing has somewhere to go.
-export const GPT_LIVE_SELF_TOOL=Object.freeze({type:'function',name:'answer_directly',description:'不需要任何工具：让前台语音模型自己回答。用于讲解、科普、讲故事、看法和建议、常识，以及复述刚才已经查到的结果。凡是需要实时信息、用户自己的资料或实际操作的，不选这个。',parameters:{type:'object',properties:{},additionalProperties:false}});
+export const GPT_LIVE_SELF_TOOL=Object.freeze({type:'function',name:'answer_directly',description:'不需要任何工具：让前台语音模型自己回答。用于讲解、科普、讲故事、看法和建议、常识，以及复述刚才已经查到的结果。凡是需要实时信息、用户自己的资料或实际操作的，不选这个；话里有最近对话里没讲明的人（名字、小名、称呼）、用户的项目或安排，或者要答好得先知道这些的，也不选这个，先查记忆。',parameters:{type:'object',properties:{},additionalProperties:false}});
 
 // GPT Live has no function tools: it hands the backend one sentence in its own
 // words. The slow part of GPT Live One was answering every such sentence with
@@ -22,10 +22,10 @@ export function fallbackRoute(text,names,{userText}={}){
 // the router's own job is written here: picking one tool and writing its arguments.
 const ROUTER_PROMPT=`你是语音助手 V 的工具调度器。前台语音模型把用户刚说的一件要办的事交给你（通常就是用户的原话），你只选一个工具并填好参数，不回答问题、不解释。下面的“任务分工”等规则原本写给语音模型，现在由你替它做选择：其中“自己做/自己讲”对应 answer_directly，“交后台”对应 delegate_to_v。
 规则：
-- 问到用户自己的事（家人、偏好、以前说过或定过的事、项目历史）先查个人记忆。
+- 问到用户自己的事（家人、偏好、以前说过或定过的事、项目历史）先查个人记忆。话里出现最近对话里没讲明的人（名字、小名、“我儿子”这类称呼）、用户的公司、项目或计划，或者要给的建议得先知道这些（带孩子去哪玩、项目下一步怎么做），也先查个人记忆，不选 answer_directly。
 - web_search 的 query 写成适合搜索引擎的关键词，保留人名、公司名、日期和用户指定的条件；问“今天、现在、今年、本赛季、最新”的事时带上当天日期，并把“今年”写成具体年份。
 - 这句话是对刚才那件事的追问、纠正或补充（再看一下、具体多少、另一场呢、不对是……、查得怎么样了）时，结合“最近对话”把对象补全，沿用上一次用的工具并写出更具体的参数；绝不能改去查无关的东西（例如时间）。
-- memory_search 的 query 写成几个关键词（项目名、人名、事情的名字），去掉“帮我查一下”“呃”这类口头语；问的是某件事“现在怎么样、进展如何”，关键词里带上“进展 现状”。
+- memory_search 的 query 写成几个关键词（项目名、人名、事情的名字），去掉“帮我查一下”“呃”这类口头语；名字照用户说的原样写，再加一两个说明它是什么的词（是谁、家人、项目）——只写一个名字常常搜不准；问的是某件事“现在怎么样、进展如何”，关键词里带上“进展 现状”。
 - 用户话里的称呼照原样保留：语音转写可能把名字写成数字或同音字，不要把它改写成年龄、数量或别的意思。
 - 有 answer_directly、没有讲解工具时：讲解、科普、讲故事、看法、常识由前台自己讲，选 answer_directly；要讲的是今天的事或用户自己的事，先选搜索或记忆工具查资料（它拿到资料后自己讲）。
 - 有 answer_directly、没有讲解工具时，用户想看图、想多看几张（看的是现成的真实照片：景点、藏品、菜、动物、人物、产品）也选 answer_directly：页面会自己找照片贴出来，前台接着讲这些东西就行。创作工具只用于用户明确要新做一样东西（生成、画一张、做一张海报、把图做成视频）。
@@ -171,7 +171,14 @@ export function createDelegationRouter({complete=null,choose=null,now=()=>new Da
       try{
         const request={tools,system:[ROUTER_PROMPT,`当前上海时间：${now().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'})}。`,notes].filter(Boolean).join('\n'),
           user:[recent(history),screen&&`${String(screen).slice(0,4000)}（编号以此为准）`,`后台任务：${running?'有一件正在执行':'没有正在执行的'}`,`要办的事：${String(text).slice(0,2000)}`,userText&&userText!==text?`用户刚才的原话：${String(userText).slice(0,600)}`:''].filter(Boolean).join('\n')};
-        const filled=complete({...request,signal:full.signal});filled.catch(()=>{});
+        // While a background task runs, the agent cannot take a second one: falling back to it loses the
+        // request. A router answer that failed (most often its time ran out) is asked for once more then.
+        const ask=()=>complete({...request,signal:full.signal});
+        const filled=ask().catch(error=>{
+          if(!running||full.signal.aborted||!names.has('delegate_to_v'))throw error;
+          audit({type:'gpt-live.route-retried',message:String(error?.message??error).slice(0,300)});
+          return ask();
+        });filled.catch(()=>{});
         if(choose){
           const picked=await choose({...request,signal}).catch(()=>null),tool=picked&&tools.find(item=>item.name===picked.name);
           if(tool&&takesNothing(tool)&&picked.confidence>=SURE){stop();return done({name:tool.name,args:{},via:'decision'});}

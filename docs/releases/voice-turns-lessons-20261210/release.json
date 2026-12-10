@@ -1,0 +1,51 @@
+{
+  "version": "voice-turns-lessons.20261210.1",
+  "verifiedAt": "2026-12-10T14:49:00+08:00",
+  "sourceCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
+  "mergePRs": [
+    389,
+    385,
+    386,
+    387,
+    388
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
+  "filesSha256": "c2dce90f84055d89abe3ec874149295b8bd7f191bfde23329713ea31bc4e7598",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-10T14:47:39+08:00",
+  "configuration": [
+    "无配置变更。"
+  ],
+  "changes": [
+    "SeedRealtime 轮次（#385）：SR-only trait turnEnd:'forced'，来电者静默 2 s、V 没在说话、没有工具在跑时每轮发一次 input_audio_buffer.commit；V 说话时或刚说完时开的、跨分句复述 V 原话的轮次判为回声，SR 对它的回答（音频与工具调用）丢弃，被停下的讲解在 SR 不在回答、来电者静默 1.2 s 后续讲；挑选项的回答仍算来电者。其他模型不变。",
+    "讲解箭头（#386）：按实测节点尺寸从节点边缘画到节点边缘，层距按最高节点和标签留够，箭头在节点上方且不接收点击，过短箭头的标签放到两节点之外。",
+    "一段讲解一页、最多 8 块（#387）：只有任务结果满页时才在旁边开新页；PAGE_BLOCKS = BOARD_LIMITS.blocks = 8，讲解作者要求 3–6 块。",
+    "图示里的图片（#388）：只有列表去掉页面上已有的图片，流程图节点、步骤、对比保留；跳过节点的箭头链绕圆排布。",
+    "首页更新日志 voice-turns-lessons.20261210.1、CHANGELOG.md、App 内 H5 更新列表同批更新。"
+  ],
+  "acceptance": [
+    "Tianyi 12-10 真手机验收 SR 候选 srturn-fix4（085fc2bc）与讲解候选 flow-arrows-20261210，并要求上线。",
+    "发布审查后补的修复（#385 fb01b188：挑选项的回答不算回声、未出声讲解不抢 SR 回答续讲、回声工具窗口在来电者开口和重连时关闭；#386 55d2d92d 标签不压节点；#387 e1c0c293 prompt 图示数一致）在验收之后加入，#385 的用 -20/-30 dB 合成电话复测无回退。",
+    "#389 CI、main CI（f207e72e）通过；npm test 1984/1985（唯一失败的上行卡顿计时用例在当前 main 本地同样失败）；check:ios-shell、test:speaker-native、release_fleet_test、verify-package 通过。",
+    "两节点 f207e72e、filesSha256 一致且 ready、无进行中通话；发布未重启 Gateway（PID 3540718，12-10 13:01 起，与本次发布无关）；生产运行目录 changelog.mjs 含 voice-turns-lessons.20261210.1；发布后服务日志无错误。"
+  ],
+  "knownIssues": [
+    "SR 强制结束后约 5% 的轮次仍不结束，走 12 s 看门狗重连。",
+    "有回声时 SR 仍会停下讲解，讲解播出率没有改善。"
+  ],
+  "notVerified": [
+    "发布后生产的合成通话未打：生产入口要求本人飞书登录。",
+    "真机上 8 块讲解页面与新箭头布局未在 App 里看过。"
+  ]
+}

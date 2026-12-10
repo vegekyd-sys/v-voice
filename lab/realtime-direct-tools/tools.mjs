@@ -1,5 +1,6 @@
 import {IMPROV_TOOL} from './improv-live.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
+import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
 import {buildLarkReadArgv,calendarReadArgs} from './lark-readonly.mjs';
 import {VOICE_TASK_CONTROL_TOOL,validateVoiceTaskControl} from '../../lib/voice-task-control.mjs';
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
@@ -9,8 +10,8 @@ export const TOOLS=[
  {type:'function',name:'read',description:'直接读取工作目录中的文件。文件名区分大小写，AGENTS.md 是指引文件；可用 offset/limit 分页。',parameters:object({path:str,offset:{type:'integer',minimum:1,maximum:100000},limit:{type:'integer',minimum:1,maximum:300}},['path'])},
  {type:'function',name:'exec',description:'短、明确的原生执行操作。command 是完整命令，timeoutSeconds 是超时秒数。简单图片和短视频可直接执行 makaron edit / video create，并查询原任务；其他长任务或用户明确要求后端模型执行时用 delegate_to_v；本工具不调用后端语言模型。返回 running/sessionId 时用 process 跟进。外部写入需用户授权。',parameters:object({command:str,timeoutSeconds:{type:'integer',minimum:1,maximum:300}},['command'])},
  {type:'function',name:'process',description:'跟进本通电话发起的执行会话。poll 查询，timeout 最大5000毫秒；直接创作的生成或状态查询继续跟进原 sessionId，不因等待转后台。用户明确取消时用 cancel_task。不可管理其他电话的进程。',parameters:object({action:{type:'string',enum:['poll','log']},sessionId:str,timeout:{type:'integer',minimum:1,maximum:5000}},['action','sessionId'])},
- {type:'function',name:'memory_search',description:'搜索天懿的 V/OpenClaw 个人记忆。关于家庭、个人偏好、项目历史的问题先查实际记录。',parameters:object({query:str,maxResults:{type:'integer',minimum:1,maximum:8}},['query'])},
- {type:'function',name:'web_search',description:'通过 OpenClaw 搜索互联网，查询当前新闻、价格和公开资料。',parameters:object({query:str,count:{type:'integer',minimum:1,maximum:5}},['query'])},
+ {type:'function',name:'memory_search',description:'查天懿的个人记忆：V 记下的人（家人、同事、朋友、客户，按名字、小名或称呼都能查）、他的公司和项目、计划和安排、偏好、以前聊过和定过的事。一两秒就回来。来电者提到你在这通电话里还不知道的人、项目或安排，先查再答，不凭印象猜；听不懂来电者说的某个叫法（听着像数字、代号或一个普通的词），也先查，不先反问。query 写被问到的名字或称呼，照来电者说的原样（转写可能把名字写成数字或同音字），再加一两个说明它是什么的词（是谁、家人、项目、进展、行程）；只写一个名字常常搜不准。没查到可以换个说法再查一次。',parameters:object({query:str,maxResults:{type:'integer',minimum:1,maximum:8}},['query'])},
+ {type:'function',name:'web_search',description:'通过 OpenClaw 搜索互联网，查询当前新闻、价格、正在办的活动和展览、口碑和公开资料。',parameters:object({query:str,count:{type:'integer',minimum:1,maximum:5}},['query'])},
  {type:'function',name:'web_fetch',description:'通过 OpenClaw 读取搜索结果的公开网页，核对原文。',parameters:object({url:str},['url'])},
  {type:'function',name:'feishu_calendar',description:'查询天懿本人的飞书日程。默认查今天；不是微信日历。start/end 是上海时区 ISO 时间或 YYYY-MM-DD。只查询，不创建或修改。',parameters:object({start:str,end:str})},
  {type:'function',name:'lark_read',description:'在语音服务本地查询本人的飞书资料。只读白名单：calendar +agenda/+get/+search-event/+freebusy、contact +search-user、im +chat-search/+messages-search、drive +search、task +get-my-tasks。argv 是命令参数数组，不含 lark-cli；不传 --as/--format，系统固定 user/json。支持 --help 查询这些命令用法。禁止写入、发送、删除、授权或输出文件；写操作需用户明确授权后交 delegate_to_v。',parameters:object({argv:{type:'array',items:str,minItems:2,maxItems:42}},['argv'])},
@@ -24,6 +25,12 @@ export const TOOLS=[
 ];
 // Declared only where the call board's lesson mode is on (experiment).
 export const LESSON_TOOL={type:'function',name:'explain_on_board',description:'讲解画面。用户要你讲解、解释、讲讲、介绍、科普一个东西时调用：原理、流程、来历、是什么、为什么、谁克谁、有什么区别；用户说没听懂、搞不懂、让你换个简单的说法、换个例子、用某样东西来讲、再讲一遍，或者说“摆给我看”“画给我看”“演示一下”时也调用；用户要你找图、给他看图片、多来几张图、换一类图时也调用：屏幕上会放一组真实照片，不会生成图；问两样东西的关系、区别时也调用。讲稿和屏幕上的画面（带图片）会一起准备好，由你的声音逐句讲出来，画面跟着出现，所以讲解时不要另外去生成图片。调用后只说“好，我讲讲。”这一句（讲稿要等这句说完才开始念，多说一个字用户就多等一会儿），不要自己先讲一遍，也不要在讲完后重复。topic 写清要讲什么，保留用户的具体要求（比如“用传说宝可梦举例”“讲得更简单”）；audience 写讲给谁听（比如“5岁小朋友十二”“成年人”）。一两句话就能答完的问题、要讲的是今天的新闻、最新的产品、或者用户自己的项目和记录时也直接调用它：它会先去查，再讲，你不用自己先搜。一两句话就能答完的问题、闲聊、单纯查个事实（天气、日程、几点了）、让你做事或生成文件不要用。',parameters:object({topic:str,audience:str},['topic'])};
+// The lesson tool as V's one tool for depth (VOICE_LESSON_THINK=1, lab/gpt-live-h5/lite-backend.mjs): the same tool, also
+// for opinions, decisions, trade-offs and plans. A strong writer, given V's memory, what the caller is working on and the
+// web, decides whether to explain, discuss, answer in a line or offer to hand the thing to the backend; its words come back
+// as the result. The model says a short line of its own first (never a fixed one), then waits for them.
+export const THINK_TOOL={type:'function',name:'explain_on_board',description:'想一想、讲一讲：需要讲清楚或需要真正想一想时调用。讲解一个东西（原理、来历、为什么、有什么区别、看图）时用它；用户问你的看法、要你出主意、做判断、比较取舍、定计划、问下一步怎么做，或者在跟你讨论、反驳你、让你展开说时也用它。只问他身边的人是谁、近况，或他的项目、计划做到哪了，用 memory_search 自己查更快；要在这些事上出主意、做判断、讨论下一步时用它，它自己会查记忆里的进展。它会结合 V 的记忆、用户最近在做的事和网上的资料想好要说的话（讲解时还配好屏幕上的画面和图片），几秒后作为结果给你，你照着说。调用前先用你自己的话说一句很短的话（比如说你想一想、你来讲讲），只一句，不要说内容，也不要每次都用同一句。topic 写清要讲或要想的那件事，保留用户的前提、条件和具体要求；audience 写讲给谁听（比如“5岁的小朋友”“成年人”）。寒暄、闲聊、自我介绍、夸奖和感谢、单纯查一个公开的事实或当下的状态（天气、今天的日程、几点了、交给后台的任务做到哪了）、要你去办事或生成图片和文件时不要用。',parameters:object({topic:str,audience:str},['topic'])};
+export const THINK_ROUTING='找图给用户看（“找几张图”“给我看看”“多来几张”）用 explain_on_board，不要交给 delegate_to_v：后台会去生成图，用户要的是真实图片；只有用户明确要你画一张、生成一张时才交给后台。没有真的调用工具，就不要说“我去找”“在弄”“一会儿整理好给你”：要找就当场调用工具，做不到就直说。\n要讲清楚、要真正想一想的事（讲解，或者看法、判断、取舍、计划、下一步、和你讨论）调用 explain_on_board，它自己会查记忆和进展，不用先 memory_search；不要自己凭第一反应答一大段，也不要交给 delegate_to_v：它几秒钟就把想好的话给你。调用前用你自己的话说一句很短的话，不说内容；结果回来后照它说，它说的事实（名字、日期、数字、刚发生的事）一个都不要改。结果里建议交给后台的，问用户要不要；他同意了再调用 delegate_to_v。\n回答同一个问题只走一条路：要么 explain_on_board，要么 delegate_to_v 交给后台去办，不要两个都调。用户一句话里既要你讲或想、又另外要你办一件事（做文档、发消息、订日程）时，两件都要做：讲和想用 explain_on_board，要办的那件事用 delegate_to_v；没有真的调用工具，就不要说“文档在整理了”“已经在办了”。后台办完的结果回来时会自动配好讲稿和画面，你照着讲一遍即可，不要自己再总结一遍。\n不要自己先 web_search 或 memory_search 再去调用 explain_on_board：需要的资料它会自己查。寒暄、闲聊、一两句能答完的小问题、单纯查一个事实，直接回答或用别的工具。';
 // With the lesson tool on offer the model is told when to prefer it; and a
 // request to explain that it hands to the backend anyway is turned into a lesson.
 export const LESSON_ROUTING='找图给用户看（“找几张图”“给我看看”“多来几张”）用 explain_on_board，不要交给 delegate_to_v：后台会去生成图，用户要的是真实图片；只有用户明确要你画一张、生成一张时才交给后台。没有真的调用工具，就不要说“我去找”“在弄”“一会儿整理好给你”：要找就当场调用工具，做不到就直说。\n调用 explain_on_board 时只说“好，我讲讲。”这一句，不要加长（不要说“用小朋友能听懂的方式”“理清楚再讲”），不要预告要讲的内容，不要说“画面会跟着出来”。\n回答同一个问题只走一条路：要么 explain_on_board 讲解，要么 delegate_to_v 交给后台去查去办，不要为了回答同一个问题两个都调。用户一句话里既要你讲、又另外要你办一件事（做文档、发消息、订日程）时，两件都要做：讲解用 explain_on_board，要办的那件事用 delegate_to_v；没有真的调用工具，就不要说“文档在整理了”“已经在办了”。后台办完的结果回来时会自动配好讲稿和画面，你照着讲一遍即可，不要自己再总结一遍。\n讲解画面：用户请你讲解、解释、讲讲、介绍一个东西，问两样东西有什么关系或区别，或者说没听懂、要你换个简单的说法、换个例子再讲、要你摆给他看或画给他看时，调用 explain_on_board，由它准备讲稿和画面，你照着讲。这类请求不要自己直接讲一大段，不要交给 delegate_to_v，不要用 exec 生成图片，也不要自己先 web_search 或 memory_search（需要查资料时讲解工具会自己去查）。调用之后只说一句很短的话，然后等讲稿，不要自己先回答一遍。用户明确要一张生成的图、一个文件、要你去办一件事，或者只是问一个事实时，才用别的工具。讲解之后用户接着问的小问题（一两句能答完）直接回答。';
@@ -56,7 +63,7 @@ export function withExecutionLines(tool) {
   }}};
 }
 export function validateTool(name,args){
- let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
+ let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL,PLACES_TOOL,ROUTE_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
  if(Object.hasOwn(args??{},'use_camera_frame'))tool=withCameraFrame(tool);
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数必须是对象');
  // Realtime models sometimes serialize a whole number as text ("120"). Accept the

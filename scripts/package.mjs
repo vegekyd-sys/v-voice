@@ -22,7 +22,7 @@ names.push('lab/realtime-direct-tools/device-endpoint.mjs','lab/realtime-direct-
 // A line said for V from facts, in the call's own voice (session.mjs hostFromFacts).
 names.push('lab/realtime-direct-tools/host-speech.mjs');
 names.push('lab/realtime-direct-tools/device-location.mjs','lab/realtime-direct-tools/lookup-recovery.mjs','lab/realtime-direct-tools/native-runtime.mjs','lab/realtime-direct-tools/task-progress.mjs','lab/realtime-direct-tools/search-result.mjs');
-names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/local-executions.mjs');
+names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/task-promise.mjs','lab/realtime-direct-tools/task-reply.mjs','lab/realtime-direct-tools/local-executions.mjs');
 names.push('lab/realtime-direct-tools/native-interrupt.mjs','lab/realtime-direct-tools/native-duplex-policy.mjs');
 names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/realtime-direct-tools/pending-claims.mjs','lab/gpt-live-h5/model-choices.mjs');
 // Each creation's permission check, and the categories a failed tool call is audited with (12/06 Gateway stall).
@@ -53,13 +53,18 @@ names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-too
 // What the caller types, said aloud for a model that answers speech only (typedInput).
 names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');
+names.push('lab/realtime-direct-tools/echo-guard.mjs');
 names.push('lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
+// The hand-over between V on the phone and V in the backend.
+names.push('lab/realtime-direct-tools/call-handoff.mjs');
 // The call's current camera picture, for its tools (docs/capabilities/live-frame.md).
 names.push('lab/realtime-direct-tools/live-frame.mjs');
 // Which kind of camera frame a JPEG is (live, sharp, still the same), read by the server.
 names.push('lab/gpt-live-h5/frame-mark.mjs');
 names.push('lab/gpt-live-h5/upload-backpressure.mjs');
-names.push('lab/gpt-live-h5/camera-photo.mjs','lab/gpt-live-h5/assets/v-avatar.jpg','lab/gpt-live-h5/board-assets.mjs','lab/gpt-live-h5/board-assets-client.mjs','lab/gpt-live-h5/board-picture-size.mjs','lab/realtime-direct-tools/media-script.mjs','lab/realtime-direct-tools/material-check.mjs','lab/gpt-live-h5/board-scene.mjs','lab/gpt-live-h5/board-plot.mjs','lab/gpt-live-h5/board-director.mjs','lab/gpt-live-h5/board-client.mjs','lab/gpt-live-h5/board-sketch.mjs','lab/gpt-live-h5/board-photo.mjs','lab/gpt-live-h5/board-lesson.mjs','lab/gpt-live-h5/board-cue.mjs','lab/gpt-live-h5/board-clause.mjs','lab/gpt-live-h5/board-eye.mjs');
+names.push('lab/gpt-live-h5/camera-photo.mjs','lab/gpt-live-h5/assets/v-avatar.jpg','lab/gpt-live-h5/board-assets.mjs','lab/gpt-live-h5/board-assets-client.mjs','lab/gpt-live-h5/board-picture-size.mjs','lab/realtime-direct-tools/media-script.mjs','lab/realtime-direct-tools/material-check.mjs','lab/gpt-live-h5/board-scene.mjs','lab/gpt-live-h5/board-plot.mjs','lab/gpt-live-h5/board-director.mjs','lab/gpt-live-h5/board-client.mjs','lab/gpt-live-h5/board-sketch.mjs','lab/gpt-live-h5/board-photo.mjs','lab/gpt-live-h5/board-lesson.mjs','lab/gpt-live-h5/lite-backend.mjs','lab/gpt-live-h5/board-cue.mjs','lab/gpt-live-h5/board-clause.mjs','lab/gpt-live-h5/board-eye.mjs');
+// Places as an explanation (docs/places.md): the lookup, the tool's call, the writer and the cards' links.
+names.push('lab/realtime-direct-tools/places.mjs','lab/realtime-direct-tools/places-call.mjs','lab/realtime-direct-tools/place-lookup.mjs','lab/gpt-live-h5/board-places.mjs','lab/gpt-live-h5/place-links.mjs');
 // Every relative import of a packaged module must itself be packaged, so a
 // new file can never ship as a release that fails to start.
 // Browser URL aliases served by server.mjs: /voice/speaker-routing.mjs is

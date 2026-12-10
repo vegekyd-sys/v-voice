@@ -82,6 +82,12 @@ import VVoiceCore
         XCTAssertTrue(H5WebHost.trusted(URL(string: "vvoice-h5://app/index.html"), mainFrame: true))
         XCTAssertFalse(H5WebHost.trusted(URL(string: "https://example.invalid/index.html"), mainFrame: true))
         XCTAssertFalse(H5WebHost.trusted(URL(string: "vvoice-h5://app/index.html"), mainFrame: false))
+        for link in ["tel:+862155550101", "sms:10086", "mailto:a@example.invalid", "https://uri.amap.com/navigation?to=1,2", "iosamap://path", "maps://?q=x"] {
+            XCTAssertTrue(H5WebHost.outside(URL(string: link)), link)
+        }
+        for link in ["javascript:alert(1)", "file:///etc/hosts", "data:text/html,x", "about:blank", "vvoice-h5://app/index.html", "https://user:pass@example.invalid/"] {
+            XCTAssertFalse(H5WebHost.outside(URL(string: link)), link)
+        }
         XCTAssertNil(H5ResourceScheme.resourcePath(URL(string: "vvoice-h5://app/%2e%2e/secrets")!))
         XCTAssertNil(H5ResourceScheme.resourcePath(URL(string: "vvoice-h5://outside/index.html")!))
     }

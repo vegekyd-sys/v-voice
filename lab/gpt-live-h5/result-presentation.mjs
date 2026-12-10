@@ -42,6 +42,10 @@ export function speakableResult(text) {
   }
   return firstPerson(value);
 }
+/** A backend progress line in V's voice, or null if it may not be said yet. */
+export function speakableProgress(text) {
+  return typeof text === 'string' && text.trim() && !claimsCompletion(text) ? firstPerson(text.trim()) : null;
+}
 export function isSpokenBackendProgress(progress) {
   return typeof progress?.text === 'string' &&
     !/(?:https?:\/\/|!\[|(?:^|\n)\s*MEDIA:)/iu.test(progress.text);

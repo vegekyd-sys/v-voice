@@ -98,3 +98,19 @@ export const stageKey = stage => stage.steps ? `${stage.latest ?? '?'}|${stage.d
 
 // What is said about a stage is not made here: the stage (its step, the step's own subject, whether it failed) is a fact a
 // writer model is given (session.mjs `narrate`, host-speech.mjs 'progress'), and it decides whether and what to say.
+
+/**
+ * The answer to "做到哪了" while a task runs: what the backend has said so far and the step it is on, as a
+ * tool result the voice model words itself. A result of the model's own open call is the one thing SeedRealtime
+ * says in its own words (raw API 12/07: progress sent any other way was not spoken), so it is answered at once
+ * from what this service already holds, not after a round trip to the Gateway. No duration and no step count:
+ * those are not for the caller to hear.
+ */
+export function taskStatusResult(status) {
+  const recent = (status?.recent ?? []).map(line => line.said).filter(Boolean);
+  return {ok:true, active:true, status:'running', recent,
+    ...(status?.currentStep ? {currentStep:status.currentStep} : {}),
+    instruction:recent.length || status?.currentStep
+      ? '这是这件事此刻的真实进度，还没做完。用你自己的话一两句告诉来电者做到哪了：先说已经查到的，再说正在做的。不照念原句，不说已经做完，不报用了多久或第几步。'
+      : '这件事刚开始做，还没有可以说的发现。简短告诉来电者正在做，有发现会说，不编造进展。'};
+}

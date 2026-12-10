@@ -118,3 +118,14 @@ test('the router reads the screen beside the words, so a picture is named by its
   assert.match(seen[0].user,/屏幕素材现状：a1 图片「橘猫看雨」。最新的是 a1。（编号以此为准）\n后台任务/u);
   await route({text:'你好',tools:[tool('exec')]});assert(!/屏幕素材/u.test(seen[1].user));
 });
+test('while a background task runs, a router answer that timed out is asked for once more instead of handing the request to the busy agent',async()=>{
+  const events=[],tools=[tool('recommend_places'),tool('delegate_to_v')];let calls=0;
+  const route=createDelegationRouter({complete:async()=>{if(++calls===1)throw Error('This operation was aborted');return {name:'recommend_places',args:{query:'咖啡馆'}};},audit:e=>events.push(e)});
+  assert.deepEqual(await route({text:'帮我在附近找家咖啡馆',tools,running:true}),{name:'recommend_places',args:{query:'咖啡馆'},via:'model'});
+  assert.equal(calls,2);assert(events.some(e=>e.type==='gpt-live.route-retried'));
+  // With no task running, the agent can take it: no second ask.
+  calls=0;assert.equal((await route({text:'帮我在附近找家咖啡馆',tools})).via,'fallback');assert.equal(calls,1);
+  // A second failure still falls back.
+  let tries=0;const broken=createDelegationRouter({complete:async()=>{tries++;throw Error('HTTP 500');}});
+  assert.equal((await broken({text:'帮我在附近找家咖啡馆',tools,running:true})).via,'fallback');assert.equal(tries,2);
+});
