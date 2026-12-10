@@ -803,3 +803,16 @@ test('a scrap of V\'s playing line heard back is V\'s echo: shown as such, not r
   assert.deepEqual(f.text.at(-1),['user','明天去看电影吧',true,undefined,{turnId:'u2'}]);assert.equal(f.bridge.userTurns,1);
   f.bridge.close();
 });
+
+// F6: the session's own "hand it on" nudge is not the caller's turn, and this adapter does not nudge that turn again.
+test('the session\'s nudge reaches the model but is not routed, remembered or counted, and the promise judge here stands down',async()=>{
+  const judge=judging([['等我一下',{promise:.9}]]);const routed=[];
+  const f=await fixture({tools:END,route:async request=>{routed.push(request);return {name:'answer_directly',args:{}};},replyJudge:judge});await ready(f);
+  userSays(f,'u1','帮我把三家店的营业时间整理一下');await pause(5);const turns=f.bridge.userTurns,asked=routed.length;
+  f.bridge.sendUserMessage('（主机提示）这件事要交给后台去做。',{host:true});
+  assert(appends(f).some(a=>JSON.stringify(a).includes('交给后台去做')),'the model is told');
+  assert.equal(f.bridge.userTurns,turns);assert.equal(routed.length,asked);assert.equal(f.bridge.userText,'帮我把三家店的营业时间整理一下');
+  const before=appends(f).length;vSays(f,'a1','好的，等我一下。');await pause(2400);
+  assert.equal(appends(f).length,before,'no second nudge for the same turn');assert.equal(f.events.some(e=>e.diag?.stage==='promise-unkept'),false);
+  f.bridge.close();
+});

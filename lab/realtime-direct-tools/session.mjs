@@ -1147,7 +1147,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         // `looked`: V answered itself after quick lookups and that answer was judged not enough; the backend goes on from it.
         // (Or V answered a follow-up past what the backend's result says: it goes on from what V said, too.)
         const followOn=Boolean(looked?.length)||Boolean(said&&s.lastBackgroundResult);
-        if(traitsOf(s).typedTurns){audit({type:'task.promise-nudged',voiceSessionId:s.id,silent,...(followOn?{followOn:true}:{})});afterReply(s,()=>s.bridge.sendUserMessage?.(followOn?FOLLOW_ON_NUDGE:HAND_ON_NUDGE));return;}
+        if(traitsOf(s).typedTurns){audit({type:'task.promise-nudged',voiceSessionId:s.id,silent,...(followOn?{followOn:true}:{})});afterReply(s,()=>s.bridge.sendUserMessage?.(followOn?FOLLOW_ON_NUDGE:HAND_ON_NUDGE,{host:true}));return;}
         const callId=`host-task-${randomUUID()}`;s.hostTask={callId,turn:s.latestUserTurn};
         audit({type:'task.promise-started',voiceSessionId:s.id,callId,silent,...(followOn?{followOn:true}:{})});
         // ("开始做" alone is no task: the caller's last few turns are, the latest last. The backend also gets the excerpt.)
@@ -1560,6 +1560,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         audit({type:'provider.event',voiceSessionId:s.id,providerEventType:e.type,responseId:e.responseId});},
       onProtocolEvent:e=>{if(['response.created','response.output_text.delta','response.output_audio.started'].includes(e.type))s.replyDelivery?.begin(e.response_id??e.response?.id);audit({type:'provider.protocol',voiceSessionId:s.id,event:{...e,...(e.delta&&e.type?.includes('audio')?{delta:'[audio retained separately]'}:{})}});},
       onDiagnostic:e=>{if(!current(s))return;audit({type:'call.provider-status',voiceSessionId:s.id,...e});
+        // An adapter that judged this turn's promise itself and acted on it: the session's own check stands down.
+        if(e.stage==='promise-kept'||e.stage==='promise-unkept')s.taskRecovery?.handled();
         if(e.stage==='context-dropped'){request.instructions=request.withoutContext(request.instructions);
           if(recordHash){refusedRecords.set(s.sessionKey,{hash:recordHash,until:Date.now()+6*3600_000});while(refusedRecords.size>500)refusedRecords.delete(refusedRecords.keys().next().value);}}
         if(['reconnecting','recovered'].includes(e.stage))emit(s,{type:`provider.${e.stage}`});},

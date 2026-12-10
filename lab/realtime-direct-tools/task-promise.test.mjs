@@ -211,3 +211,11 @@ test('the judge with no lookup: a question only the caller can answer waits; V s
   assert.match(rubric,/不管来电者这句话识别成了什么（语音识别会错），都是是/u);
   assert.match(seen.state.facts,/没有调用任何工具/u);
 });
+
+// F6 (docs/research/model-unify-20261211): a turn the voice model's own adapter already acted on is not acted on again.
+test('a turn whose promise the adapter already acted on is neither judged nor handed on here; the next turn is', async () => {
+  const h=harness();
+  h.recovery.user('帮我把三家店的营业时间整理一下');h.recovery.handled();
+  await h.at(5000);await h.at(6000);assert.equal(h.asked.length,0);assert.equal(h.started.length,0);
+  h.recovery.user('再帮我比较一下这两本书');await h.at(10000);await h.at(10200);assert.equal(h.started.length,1);
+});

@@ -254,8 +254,11 @@ export class GptLiveBridge {
   // remembered and routed ahead (`speculate`). The model does not delegate for typed words (11/28: a typed
   // weather question twice got "好,我去看看" and nothing; the same question spoken was delegated), so what
   // the router chose for them is started when no delegation has come (`typed`).
-  sendUserMessage(text){
+  sendUserMessage(text,{host=false}={}){
     const words=String(text??'').trim();
+    // The session's own nudge for this turn (task-promise.mjs: "hand it on"): not the caller's words, so not
+    // their turn, not routed and not remembered; and this turn is not nudged a second time by the judge here.
+    if(host){clearTimeout(this.netTimer);this.nudged=true;this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});this.append(text);return;}
     this.userText=words;this.muted=false;this.userDoneAt=this.now();clearTimeout(this.netTimer);this.nudged=false;
     this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});
     if(words){this.userTurns=(this.userTurns??0)+1;this.remember('user',words);this.speculate(words,{typed:true});}
