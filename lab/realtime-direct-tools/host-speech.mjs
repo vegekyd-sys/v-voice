@@ -110,9 +110,11 @@ export function parseLine(text, maxChars = MAX_CHARS) {
 /** Runs `write` then `speak` under one cap; resolves {line, pcm, writerMs, ttsMs} or throws (timeout, error). */
 export async function writeAndSpeak({write, speak, request, capMs = HOST_LINE_CAP_MS, writerMs = HOST_WRITER_MS, now = () => performance.now()}) {
   const controller = new AbortController(), started = now();
-  const timer = setTimeout(() => controller.abort(Object.assign(Error('host line timed out'), {kind: 'timeout'})), capMs);timer.unref?.();
+  // (Not unref'd: both timers are always cleared when the line is done, and an unref'd one left a capped wait with nothing
+  // to keep it alive under Node 22's test runner, which cancelled it.)
+  const timer = setTimeout(() => controller.abort(Object.assign(Error('host line timed out'), {kind: 'timeout'})), capMs);
   const capped = (promise, ms) => new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(Object.assign(Error('host line timed out'), {kind: 'timeout'})), ms);t.unref?.();
+    const t = setTimeout(() => reject(Object.assign(Error('host line timed out'), {kind: 'timeout'})), ms);
     const abort = () => { clearTimeout(t); reject(controller.signal.reason); };
     controller.signal.addEventListener('abort', abort, {once: true});
     Promise.resolve(promise).then(v => { clearTimeout(t); controller.signal.removeEventListener('abort', abort); resolve(v); },
