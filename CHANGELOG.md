@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-11 — In a noisy place, SeedRealtime no longer silences V: noise storm gate (`voice-noise-gate.20261211.1`)
+
+On a production call from a taxi (12-11 09:48) SeedRealtime took the radio and navigation for the caller, opened a turn about every second and stopped V's speech each time to answer it: a lesson was never heard for 73 s, then the session failed. The service has no setting for this (raw protocol: `turn_detection` and `push_to_talk` ignored; muting or turning the line down cancels V's speech), so #406 gates the line in the Doubao adapter, only while noise holds V back (`lab/noise-storm-gate.mjs`, trait `noiseGate:'storm'` for SeedRealtime and SeedDuplex, `'off'` by `VOICE_MODEL_TRAITS`):
+
+- The caller's voice is learned from turns V answered (the loudest recent one). The gate starts after four unanswered scraps in 12 s, or when V is held back by 2 s of sound 6 dB under the caller — never on a quiet line (background at least 18 dB under the caller).
+- Frames under the threshold become a faint hiss (turning down is not enough: the recognizer evens out levels). A turn that passed nothing for 0.4 s on end is noise; its answer is dropped like an echo's and halted speech resumes at once.
+- The call log keeps the gate's stages (`noise-gate-on/off/held`, `noise-turn`; levels only).
+
+Synthetic App calls with made-up radio (questions only): without the gate 2/2 lessons never heard; with it lessons resumed within 0.3 s and played in full; quiet calls unchanged. Tianyi tested the candidate on a real phone with a TV on (12-11 13:49, 14:14): the first build dropped a soft sentence of the caller's, so the quiet-line rule was added; on the second call nothing was dropped and both lessons were told in full (the gate did not start). Not yet tested in a real taxi. Known issue, not from this change: on a quiet line SR sometimes opens a turn every 0.4 s for ~10 s (as on 12-08), and a resumed result can go unheard.
+
 ## 2026-12-11 — SeedRealtime stops re-answering the same sentence: #395 (one echo judge) reverted (`voice-lookup.20261211.2`)
 
 After `voice-lookup-echo.20261211.1` went live (00:51), production SeedRealtime calls began re-transcribing the same user sentence several times in a row (none on 12-09 and 12-10, 28 in the first hour), each one starting the reply again; the 01:10 call's periodic one-word inputs appeared in the same window. This release reverts the #395 merge (echo-guard.mjs and its use in the SeedDuplex adapter, session and Gemini provider) and keeps #391, #392, #394 and #351 as released. The root cause is being found with offline replay of those calls before #395 comes back.
