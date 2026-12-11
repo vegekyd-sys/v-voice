@@ -113,6 +113,7 @@ test('with the call\'s own context the writer gets the whole call and the earlie
   assert.equal(first.call, call);
   assert.match(first.earlier, /之前的记录/u);
   assert.equal('conversation' in first, false);
+  assert.deepEqual(Object.keys(first).slice(-2), ['call', 'ask'], 'what is happening now is nearest to the answer');
   assert.equal('before' in second, false, 'what was said before is in `call`, with whether it was heard');
   assert.match(THINK_HEAD, /call 是这通电话从开头到现在的经过/u);
   assert.match(THINK_HEAD, /earlier 是这通电话打来之前/u);

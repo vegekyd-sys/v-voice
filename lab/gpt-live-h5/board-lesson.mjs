@@ -461,8 +461,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       const thinking = Boolean(think) && scripted && !result;
       const camera = picture?.bytes?.length && /^image\/(?:jpeg|png|webp)$/u.test(picture.type ?? '') ? picture : null;
       const withPicture = text => camera ? [{type: 'text', text}, {type: 'image_url', image_url: {url: `data:${camera.type};base64,${camera.bytes.toString('base64')}`}}] : text;
-      const messages = [{role: 'system', content: scripted ? (think && !thinking ? plainScript : scriptInstructions) : LESSON_INSTRUCTIONS},
-        {role: 'user', content: withPicture(JSON.stringify({topic: String(topic ?? '').slice(0, 400), audience: String(audience ?? '').slice(0, 80) || '成年人', today: new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}),
+      let input = {topic: String(topic ?? '').slice(0, 400), audience: String(audience ?? '').slice(0, 80) || '成年人', today: new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}),
           // (With the call's own context, `call` holds every answer written in it and whether it was heard: no `before`.)
           ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(before && !(thinking && call) ? {before} : {}), ...(result ? {source: 'result'} : {}),
           // (Thinking: the call so far and what was looked up for it; lite-backend.mjs THINK_HEAD says how each is used.)
@@ -472,7 +471,12 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
           // Things already made in this call that the lesson may show, and whether it may ask for a picture to be drawn (board-assets.mjs).
           ...(scripted && assets.length ? {assets} : {}), ...(scripted && make ? {make: true} : {}),
           // What was looked up for this lesson (a search, V's memory), then the standing references.
-          ...([reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).length ? {reference: [reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).join('\n\n')} : {}), ...(camera ? {camera: CAMERA_NOTE} : {})}))}];
+          ...([reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).length ? {reference: [reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).join('\n\n')} : {}), ...(camera ? {camera: CAMERA_NOTE} : {})};
+      // With the call's own context the call comes last, then the caller's words: what came before and what was looked
+      // up is read first, and what is happening now is nearest to the answer.
+      if (thinking && call) { const {call: sofar, ask: words, ...rest} = input; input = {...rest, call: sofar, ...(words ? {ask: words} : {})}; }
+      const messages = [{role: 'system', content: scripted ? (think && !thinking ? plainScript : scriptInstructions) : LESSON_INSTRUCTIONS},
+        {role: 'user', content: withPicture(JSON.stringify(input))}];
       // (`early`: once the script's first lines are written, its page is started from them while
       // the rest is still being written; then V's voice does not wait for a page. One writer only:
       // with two racing, the lines might be from the script that is not used.)

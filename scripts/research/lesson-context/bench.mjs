@@ -14,10 +14,12 @@ import {pathToFileURL} from 'node:url';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 const runs = Number(args.runs ?? 2), judging = args.judge !== '0';
+// (`--arms shared`: one arm only, for a later version of the context, compared against an earlier run's base arm.)
+const armNames = (args.arms ?? 'base,shared').split(',');
 const load = async (root, path) => import(pathToFileURL(join(resolve(root), path)));
 const arms = {};
 for (const name of ['base', 'shared']) {
-  const root = args[name];
+  const root = args[name] ?? args.shared;
   arms[name] = {
     root,
     lesson: await load(root, 'lab/gpt-live-h5/board-lesson.mjs'),
@@ -37,6 +39,11 @@ const cases = readdirSync(args.cases).filter(name => name.endsWith('.private.jso
 // What the writer wrote at an earlier moment of the same call that was never said (the logs do not keep it): the
 // base arm's first answer there, the same text for both arms.
 const written = new Map();
+// (`--written <results.json>`: the unsaid answers as an earlier run wrote them, so a one-arm run sees the same ones.)
+if (args.written) for (const row of [JSON.parse(readFileSync(args.written, 'utf8'))].flatMap(value => value.results ?? value)) {
+  const say = row.arms?.base?.[0]?.say;
+  if (say) written.set(`${row.call}@${Number(row.id.split('-').at(-1))}`, say);
+}
 
 // The writer, as production builds it (server.mjs): the think writer with the director's model as its fallback.
 function writerFor(arm, {prime = null} = {}) {
@@ -112,11 +119,11 @@ async function answer(arm, c) {
 }
 
 const JUDGE = `你在评估一个电话语音助手 V 的回答质量。V 正在电话里和来电者讨论问题；在这一刻，V 的“讲解/讨论”模块写了一段话，由 V 念给来电者。
-给你：这通电话到这一刻为止的真实经过（逐字转写，括号里是 V 做过的事；“想好了但没说出来”的话来电者没有听到）、这通电话之前会话里的记录摘录、来电者刚说的话、真实通话里来电者接下来说的话（仅供你判断他想要什么），以及要评估的回答。
+给你：这通电话到这一刻为止的真实经过（逐字转写，括号里是 V 做过的事；“想好了但没说出来”的话来电者没有听到）、这通电话之前会话里的记录摘录、V 这一刻手上的资料（记忆、网页、日程，回答可以用）、来电者刚说的话、真实通话里来电者接下来说的话（仅供你判断他想要什么），以及要评估的回答。
 按下面几项打分，只输出 JSON：
 {"repeats_heard":0或1,   // 回答把这通电话里 V 已经说过、来电者已经听到的观点再说一遍，而没有往前推进
  "reraises_rejected":0或1, // 回答又拿出来电者已经否定、纠正或说不需要的方向（这通电话里或之前记录里）
- "context_error":0或1,     // 回答和已知经过对不上：把来电者没听到的话当成说过、说“没查到”其实这通电话里已经查到、搞错这通电话里已经确认的事实或称呼
+ "context_error":0或1,     // 回答和给你的材料对不上：把来电者没听到的话当成说过、说“没查到”其实已经查到、搞错已经确认的事实或称呼、或说出材料里都没有的具体事实（资料里有的事实不算错）
  "follows":1到5,           // 是否接着来电者刚才这句和讨论的走向回答
  "new_value":1到5,         // 是否给出具体、新的、有依据的内容
  "overall":1到5,           // 作为电话里这一刻的回答，整体好不好
@@ -127,7 +134,7 @@ async function judge(c, truth, said) {
   if (!key || !said) return null;
   const body = {model: process.env.VOICE_BENCH_JUDGE_MODEL ?? 'grok-4.7', reasoning_effort: 'low', response_format: {type: 'json_object'}, max_tokens: 800, messages: [
     {role: 'system', content: JUDGE},
-    {role: 'user', content: JSON.stringify({call: truth, earlier: Array.from(String(c.earlier ?? '')).slice(-3000).join(''), caller_now: c.ask, caller_next: c.next.map(n => n.text), answer: said})}]};
+    {role: 'user', content: JSON.stringify({call: truth, earlier: Array.from(String(c.earlier ?? '')).slice(-3000).join(''), materials: {background: c.prefetch, memory: c.gather.memory, web: c.gather.web}, caller_now: c.ask, caller_next: c.next.map(n => n.text), answer: said})}]};
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await fetch('https://api.x.ai/v1/chat/completions', {method: 'POST', signal: AbortSignal.timeout(90000), headers: {authorization: `Bearer ${key}`, 'content-type': 'application/json'}, body: JSON.stringify(body)});
@@ -140,12 +147,14 @@ async function judge(c, truth, said) {
 }
 
 const results = [];
-for (const c of cases) {
+// (`--rejudge <results.json>`: the answers of an earlier run graded again, with nothing written anew.)
+const earlierRun = args.rejudge ? [JSON.parse(readFileSync(args.rejudge, 'utf8'))].flatMap(value => value.results ?? value) : null;
+for (const c of earlierRun ? [] : cases) {
   const truth = sharedInput(c).truth;
   const row = {id: c.id, call: c.call, real: c.real, ask: c.ask, arms: {base: [], shared: []}};
-  for (let run = 0; run < runs; run++) for (const arm of run % 2 ? ['shared', 'base'] : ['base', 'shared']) {
+  for (let run = 0; run < runs; run++) for (const arm of (run % 2 ? ['shared', 'base'] : ['base', 'shared']).filter(name => armNames.includes(name))) {
     const made = await answer(arm, c).catch(error => ({ok: false, error: String(error?.message ?? error).slice(0, 200)}));
-    if (arm === 'base' && run === 0 && made.say) written.set(`${c.call}@${Math.round((c.pointAt - c.startedAt) / 1000)}`, made.say);
+    if (arm === 'base' && run === 0 && made.say && !args.written) written.set(`${c.call}@${Math.round((c.pointAt - c.startedAt) / 1000)}`, made.say);
     made.grade = judging ? await judge(c, truth, made.say) : null;
     row.arms[arm].push(made);
   }
@@ -155,9 +164,19 @@ for (const c of cases) {
   writeFileSync(args.out, JSON.stringify(results, null, 1), {mode: 0o600});
 }
 
+if (earlierRun) for (const row of earlierRun) {
+  const c = cases.find(item => item.id === row.id);
+  if (!c) continue;
+  const truth = sharedInput(c).truth;
+  for (const arm of armNames) for (const made of row.arms[arm] ?? []) made.grade = await judge(c, truth, made.say);
+  results.push(row);
+  console.log(row.id, 'graded again');
+  writeFileSync(args.out, JSON.stringify(results, null, 1), {mode: 0o600});
+}
+
 // The summary: rates of each flag, means of each score, input size and time, per arm.
 const summary = {};
-for (const arm of ['base', 'shared']) {
+for (const arm of armNames) {
   const all = results.flatMap(row => row.arms[arm]), graded = all.filter(r => r.grade);
   const mean = key => graded.length ? +(graded.reduce((n, r) => n + Number(r.grade[key] ?? 0), 0) / graded.length).toFixed(2) : null;
   const ms = all.filter(r => r.ok).map(r => r.ms).sort((a, b) => a - b);
