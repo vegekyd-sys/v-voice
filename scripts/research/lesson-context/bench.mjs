@@ -50,19 +50,20 @@ function writerFor(arm, {prime = null} = {}) {
   const {lesson, cue, assets, director} = arms[arm];
   const think = director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '4000'});
   const fallback = director.boardCompletionFromEnv({...env, VOICE_BOARD_MODEL: process.env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash', VOICE_BOARD_REASONING: '', VOICE_BOARD_MAX_TOKENS: '1600'});
-  const seen = [];
+  const seen = [], timing = {};
   let primed = prime;
   // (Priming: production's writer remembers its last answer in the call (`before`); the bench writer is new for each
   // moment, so it is told that answer once, with no model call, before the real one.)
   const wrap = complete => async function* (request) {
     if (primed) { const text = primed; primed = null; yield text; return; }
     seen.push(request.messages);
-    yield* complete(request);
+    // (When the first words of the answer came: with thinking on, after the thinking.)
+    for await (const chunk of complete(request)) { timing.first ??= Date.now(); yield chunk; }
   };
   const board = {streams: true, note() {}, expect() {}, hold() {}, release() {}, present() {}, subject() {}};
-  const writer = lesson.createLessonWriter({director: board, think: {opening: 0, thinkMs: 16000}, scriptInstructions: cue.CANVAS_SCRIPT_INSTRUCTIONS + assets.ASSET_SCRIPT_NOTES,
+  const writer = lesson.createLessonWriter({director: board, think: {opening: Number(args.opening ?? 0), thinkMs: Number(args.thinkMs ?? 16000)}, scriptInstructions: cue.CANVAS_SCRIPT_INSTRUCTIONS + assets.ASSET_SCRIPT_NOTES,
     complete: wrap(think), fallback: wrap(fallback), early: 0});
-  return {writer, seen};
+  return {writer, seen, timing};
 }
 
 // The moments before this one at which the writer answered, with what it wrote and whether it was heard.
@@ -106,15 +107,17 @@ function sharedInput(c) {
 async function answer(arm, c) {
   const last = arm === 'base' ? earlierAnswers(c).at(-1) : null;
   const prime = last ? JSON.stringify({kind: 'discuss', title: '前面的话', lines: [{say: last.say, show: ''}]}) : null;
-  const {writer, seen} = writerFor(arm, {prime});
+  const {writer, seen, timing} = writerFor(arm, {prime});
   const owner = `bench-${c.id}`;
   if (prime) await writer.prepare({owner, topic: '前面的话', ask: ''});
   const input = arm === 'base' ? baseInput(c) : {...sharedInput(c).view};
   const started = Date.now();
-  const made = await writer.prepare({owner, topic: c.topic, ask: c.ask, ...(arm === 'base' ? {conversation: input.conversation, background: input.background} : {call: input.call, earlier: input.earlier, background: c.prefetch}),
+  timing.first = undefined;
+  let openedAt = null, opening = null;
+  const made = await writer.prepare({onPart: Number(args.opening) > 0 ? part => { openedAt = Date.now(); opening = part.say; } : null,owner, topic: c.topic, ask: c.ask, ...(arm === 'base' ? {conversation: input.conversation, background: input.background} : {call: input.call, earlier: input.earlier, background: c.prefetch}),
     memory: c.gather.memory, web: c.gather.web});
   const messages = seen.at(-1) ?? [];
-  return {ms: Date.now() - started, kind: made?.kind ?? null, say: made?.say ?? null, ok: Boolean(made),
+  return {ms: Date.now() - started, firstMs: timing.first ? timing.first - started : null, openingMs: openedAt ? openedAt - started : null, opening, kind: made?.kind ?? null, say: made?.say ?? null, ok: Boolean(made),
     systemChars: Array.from(String(messages[0]?.content ?? '')).length, inputChars: Array.from(typeof messages[1]?.content === 'string' ? messages[1].content : JSON.stringify(messages[1]?.content ?? '')).length};
 }
 
@@ -184,7 +187,9 @@ for (const arm of armNames) {
     repeats_heard: mean('repeats_heard'), reraises_rejected: mean('reraises_rejected'), context_error: mean('context_error'),
     follows: mean('follows'), new_value: mean('new_value'), overall: mean('overall'),
     inputChars: Math.round(all.reduce((n, r) => n + (r.inputChars ?? 0), 0) / Math.max(1, all.length)), systemChars: all[0]?.systemChars,
-    msP50: ms[Math.floor(ms.length / 2)] ?? null, msP90: ms[Math.floor(ms.length * 0.9)] ?? null};
+    msP50: ms[Math.floor(ms.length / 2)] ?? null, msP90: ms[Math.floor(ms.length * 0.9)] ?? null,
+    // First words of the answer, and the opening handed to the voice (`--opening`), where there was one.
+    ...Object.fromEntries(['firstMs', 'openingMs'].flatMap(key => { const v = all.map(r => r[key]).filter(Number.isFinite).sort((x, y) => x - y); return [[`${key}P50`, v[Math.floor(v.length / 2)] ?? null], [`${key}P90`, v[Math.floor(v.length * 0.9)] ?? null], [`${key}N`, v.length]]; }))};
 }
 console.log(JSON.stringify(summary, null, 1));
 writeFileSync(args.out, JSON.stringify({summary, results}, null, 1), {mode: 0o600});
