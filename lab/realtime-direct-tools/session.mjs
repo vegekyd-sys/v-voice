@@ -212,6 +212,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     else s.bridge.speakProgress(text,{caption:true,source:'task-progress'});
     audit({type:'backend.progress-spoken',voiceSessionId:s.id,kind,text,elapsedMs:now-stage.admittedAt,completed:stage.completed,events:stage.events});
   };
+  // A reply of V's own that V stops itself (below): no caller cut in. An adapter that can drop it without telling the service
+  // does (`retireReply`): the Doubao services take response.cancel for the caller cutting in and open a caller turn that
+  // never ends (production 12-11: 7 of 7 stops, each reconnected once the phone went quiet).
+  const dropOwnReply=s=>{if(s.bridge.retireReply)s.bridge.retireReply();else s.bridge.handleBargeIn({confirmed:true});};
   // The model may not say the job is done before it is (call ca2433b7: "后台整理好了"
   // 16 s before the task ended, then its own impressions as the result). Its text
   // runs ahead of its audio, so this retires the reply before it is heard.
@@ -226,7 +230,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.lessonPending&&s.pending.has(s.lessonPending)&&Array.from(head).length>=(/^[\x00-\x7f]*$/u.test(head.slice(0,40))?170:64)){
       s.droppedReply=final?null:responseId??null;
       audit({type:'speech.lesson-preempt-cut',voiceSessionId:s.id,callId:s.lessonPending,responseId});
-      s.bridge.handleBargeIn({confirmed:true});
+      dropOwnReply(s);
       return true;
     }
     const working=Boolean(s.backgroundCallId)&&s.pending.has(s.backgroundCallId)&&Boolean(s.backend.stage());
@@ -234,7 +238,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!claimsCompletion(head.slice(0,60)))return false;
     s.correctionAt=Date.now();s.droppedReply=final?null:responseId??null;
     audit({type:'speech.premature-completion-cut',voiceSessionId:s.id,callId:s.backgroundCallId,responseId});
-    s.bridge.handleBargeIn({confirmed:true});
+    dropOwnReply(s);
     const timer=setTimeout(()=>{
       if(!current(s)||s.ending)return;
       s.narrationBusyUntil=Date.now()+NARRATION.startMs;

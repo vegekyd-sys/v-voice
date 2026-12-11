@@ -1611,7 +1611,12 @@ test('call ca2433b7: "整理好了" before the task ended is cut, corrected, and
  f.event({type:'response.output_audio.started',response_id:'made-up',tts_type:'default'});
  modelSays(f,'made-up','后台','整理','好了','，核心区别很明确：');
  assert(await until(()=>f.audit.some(e=>e.type==='speech.premature-completion-cut')),'the claim is caught from its text');
- assert(f.upstream.sent.some(x=>x.type==='response.cancel'),'the reply is cancelled upstream');
+ // Dropped here, not cancelled upstream: the Doubao services take a cancel for the caller cutting in and open a caller
+ // turn that never ends (production 12-11, a reconnect each time; scripts/candidate/seed-preempt-probe.mjs).
+ assert(!f.upstream.sent.some(x=>x.type==='response.cancel'),'the reply is not cancelled upstream');
+ assert(f.audit.some(e=>e.type==='audio.clear'&&e.reason==='reply-retired'&&e.retiredResponseId==='made-up'),'the reply is dropped on the phone');
+ // (The correction is read once the service has finished making the dropped reply.)
+ f.event({type:'response.output_audio.done',response_id:'made-up'});
  assert(await until(()=>heard(f).includes('等一下，这个我还没弄完，弄好了告诉你。')));
  modelSays(f,'made-up','耀中 YCIS 双母语打底');
  assert.equal(f.client.sent.some(e=>e.type==='transcript'&&e.text?.includes('耀中')),false,'the rest of the made-up answer never shows');
@@ -2014,6 +2019,33 @@ test('call 4132718f: while a lesson is being written V may say one short line, n
  assert(await until(()=>f.audit.some(e=>e.type==='speech.lesson-preempt-cut')),'its own full answer is stopped before it is heard');
  release();
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='explain_on_board')));
+});
+
+test('12-11: an answer V stops while a lesson is written is dropped without response.cancel, and the lesson is still read',async t=>{
+ // (Production 12-11, SeedRealtime and SeedDuplex: the cancel opened a caller turn 0.1–0.4 s later that never ended; the
+ // lesson was read over it and the call reconnected once the phone went quiet, every time.)
+ let release;const gate=new Promise(resolve=>{release=resolve;});
+ const lesson={available:true,prepare:async()=>{await gate;return {say:'电动车靠电池和电机跑，燃油车靠发动机烧油。'};}};
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson});t.after(()=>f.service.dispose());
+ const audio=(id,value)=>f.event({type:'response.output_audio.delta',response_id:id,delta:Buffer.from(new Float32Array([value]).buffer).toString('base64')});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'我们讨论一下电动车和油车怎么选'});
+ f.event({type:'response.output_audio.started',response_id:'own',tts_type:'default'});audio('own',.25);
+ f.event({type:'response.function_call_arguments.done',response_id:'own',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'电动车和油车怎么选'})}]});
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
+ modelSays(f,'own','我先说说我的看法：看你每天开多远、家里能不能装充电桩，','还有当地电价和油价，再看你更在意安静还是加油方便，这几样想清楚了基本就有答案。');
+ assert(await until(()=>f.audit.some(e=>e.type==='speech.lesson-preempt-cut')));
+ assert(!f.upstream.sent.some(e=>e.type==='response.cancel'),'no cancel goes upstream');
+ assert(f.audit.some(e=>e.type==='audio.clear'&&e.reason==='reply-retired'&&e.retiredResponseId==='own'),'the answer is cleared on the phone');
+ const before=f.client.sent.filter(e=>e.type==='audio').length;
+ audio('own',.5);
+ assert.equal(f.client.sent.filter(e=>e.type==='audio').length,before,'the rest of the answer, still being made upstream, is not played');
+ release();
+ // Read while the service is still making the dropped answer, the lesson would replace it and be closed unsaid (raw probe 12-11).
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='explain_on_board')));
+ await delay(100);
+ assert(!heard(f).some(x=>x.includes('电动车靠电池和电机跑')),'not read while the dropped answer is still being made');
+ f.event({type:'response.output_audio.done',response_id:'own'});
+ assert(await until(()=>heard(f).some(x=>x.includes('电动车靠电池和电机跑'))),'read once it is made');
 });
 
 test('call 83315f5d: when no script can be written V answers the question itself instead of stopping',async t=>{

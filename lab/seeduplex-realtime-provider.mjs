@@ -98,6 +98,13 @@ const TURN_END_SPEECH_MS = 2_000;
 // reconnects outside the night's turn storm came within 2 s of the phone finishing V's line, on turns open 19–50 s, before
 // any commit had been sent since V stopped; a commit brings the turn back in 72% of cases, ~2.2 s later on average.)
 const STUCK_AFTER_COMMIT_MS = 3_000;
+// A reply of V's that V dropped itself (retireReply()) is left for the service to finish making. Speech read out while it
+// is still being made is not said: the service replaces that reply with it and closes it at once, no audio (SeedRealtime
+// raw probe 12-11: a lesson committed 2 s after the drop, the answer still being made, was never heard). So it waits until
+// the reply has made nothing for RETIRED_SETTLE_MS (SeedRealtime makes one answer in pieces, the next 20 ms after a done),
+// and at most RETIRED_HOLD_MS from the drop.
+const RETIRED_SETTLE_MS = 400;
+const RETIRED_HOLD_MS = 12_000;
 // A turn is only taken for stuck once the caller has stopped speaking this long and the service still has not ended it
 // (it ends a finished sentence in about 1–1.6 s). One that stays open longer than STUCK_TURN_HARD_MS goes regardless.
 // (Synthetic call ff9ca87b, 12-08 23:2x: a 12-s request was cut by the reconnect as it ended and never heard at all.)
@@ -901,6 +908,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.request.onClearAudio?.("reconnecting");
     this.responseActive = false;
     this.modelSpeechOpen = false;
+    this.retiredMaking = null;
     this.replyWait = null;
     // What the old connection held open is gone with it: the caller's turn (nothing of it will be recognised now) and
     // V's reply (what waits for it to close, afterReply in session.mjs, need not wait any longer), and an echo's answer.
@@ -999,6 +1007,8 @@ export class SeeduplexRealtimeVoiceBridge {
 
   speakProgress(text, { caption = false, source = "V-backend-summary", resumes = 0 } = {}) {
     if (this.terminal || (!this.ready && !this.reconnecting)) return;
+    if (this.#retiredStillMade()) return void this.#holdSpeech({text, options: {caption, source, resumes}});
+    this.heldSpeech = null;
     this.pendingSpeechCaption = caption ? { text, source, started: false, responseId: null } : null;
     // What is read out, kept until all of it has been made into speech (see haltedSpeech()).
     this.script = Array.from(String(text ?? "")).length >= SCRIPT_MIN_CHARS ? { text: String(text), responseId: null, bytes: 0, lastAudioAt: 0, turnAt: 0, cancelled: false, resumes } : null;
@@ -1156,6 +1166,8 @@ export class SeeduplexRealtimeVoiceBridge {
 
   handleBargeIn({ confirmed = false } = {}) {
     if (!this.ready) return;
+    // (Speech held for a dropped reply is not said over the caller either.)
+    this.heldSpeech = null;
     const retiredResponseId=confirmed?(this.audioResponseId??this.responseOwnerId):undefined;
     if(retiredResponseId){this.retiredResponses.add(retiredResponseId);if(this.retiredResponses.size>256)this.retiredResponses.delete(this.retiredResponses.values().next().value);}
     // Flushing local playback is the whole barge-in, matching the GPT Live One
@@ -1176,6 +1188,54 @@ export class SeeduplexRealtimeVoiceBridge {
     // Once generation has finished, leave it to Seeduplex: a cancel then left
     // its ASR starting turns that never completed (device test 2026-10-18).
     if (this.injectedSpeech || (confirmed && this.responseActive)) this.#cancelUpstreamResponse(true);
+  }
+
+  /**
+   * V's own reply, stopped by us rather than by the caller (session.mjs: a long answer while a lesson is being written, a
+   * claim that a task is done before it is): it is dropped here and on the phone, and the service is left to finish making
+   * it. response.cancel is not sent: mid-answer, the service takes it as the caller cutting in and opens a caller turn
+   * 0.1–0.4 s later that never ends, so the stuck-turn watch reconnected the call once the phone went quiet (production
+   * 12-11: all 7 such stops, SeedRealtime and SeedDuplex; raw probes of 12-11, scripts/candidate/seed-preempt-probe.mjs).
+   * What V says next (speakProgress) replaces the dropped reply upstream by itself.
+   */
+  retireReply() {
+    if (!this.ready) return;
+    const retiredId = this.audioResponseId ?? this.responseOwnerId;
+    if (retiredId) { this.retiredResponses.add(retiredId); if (this.retiredResponses.size > 256) this.retiredResponses.delete(this.retiredResponses.values().next().value); }
+    // Still being made upstream (its output_audio.started has had no done): what V reads next waits for it (speakProgress).
+    const making = Boolean(this.modelSpeechOpen) && (this.modelSpeechOpen === true || !retiredId || this.modelSpeechOpen === retiredId);
+    this.retiredMaking = making ? {id: retiredId ?? null, making: true, doneAt: 0, until: Date.now() + (this.options.retiredHoldMs ?? RETIRED_HOLD_MS)} : null;
+    this.responseActive = false;
+    this.request.onClearAudio?.("reply-retired", retiredId ? {retiredResponseId: retiredId} : undefined);
+  }
+
+  // Whether a reply V dropped itself is still being made upstream (retireReply()).
+  #retiredStillMade() {
+    const r = this.retiredMaking;
+    if (!r) return false;
+    if (Date.now() > r.until) {
+      this.retiredMaking = null;
+      this.#diagnostic({stage: "retired-reply-hold-expired"});
+      return false;
+    }
+    if (r.making || Date.now() - r.doneAt < (this.options.retiredSettleMs ?? RETIRED_SETTLE_MS)) return true;
+    this.retiredMaking = null;
+    return false;
+  }
+
+  // Speech read out once the dropped reply is made (the latest only: each replaces the one before, as upstream).
+  #holdSpeech(speech) {
+    if (!this.heldSpeech) this.#diagnostic({stage: "speech-held-for-retired-reply"});
+    this.heldSpeech = speech;
+    if (this.heldSpeechTimer) return;
+    this.heldSpeechTimer = setInterval(() => {
+      if (this.terminal || !this.heldSpeech) { clearInterval(this.heldSpeechTimer); this.heldSpeechTimer = null; this.heldSpeech = null; return; }
+      if (this.#retiredStillMade()) return;
+      clearInterval(this.heldSpeechTimer); this.heldSpeechTimer = null;
+      const held = this.heldSpeech; this.heldSpeech = null;
+      this.speakProgress(held.text, held.options);
+    }, 100);
+    this.heldSpeechTimer.unref?.();
   }
 
   /**
@@ -1272,6 +1332,7 @@ export class SeeduplexRealtimeVoiceBridge {
 
   close() {
     this.nativeAsideCandidates.clear();
+    clearInterval(this.heldSpeechTimer); this.heldSpeech = null;
     if (this.terminal) return;
     this.noiseGate?.close();
     this.terminal = true;
@@ -1355,6 +1416,13 @@ export class SeeduplexRealtimeVoiceBridge {
     if (!replay && type === "response.created") this.voiceOwedAt ??= Date.now();
     if (!replay && (type === "response.done" || type === "response.canceled") && !this.turnOpen) this.voiceOwedAt = null;
     if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default" && (responseId ?? true);
+    // The reply V dropped itself, as the service goes on making it (retireReply()): a piece more, a piece made, closed.
+    const retired = this.retiredMaking;
+    if (!replay && retired && (!responseId || !retired.id || responseId === retired.id)) {
+      if (type === "response.output_audio.started" && event.tts_type === "default") retired.making = true;
+      else if (type === "response.output_audio.done") { retired.making = false; retired.doneAt = Date.now(); }
+      else if ((type === "response.done" || type === "response.canceled") && responseId) this.retiredMaking = null;
+    }
     if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type) &&
       (!responseId || this.modelSpeechOpen === true || this.modelSpeechOpen === responseId)) this.modelSpeechOpen = false;
     // Whether the service still holds a reply open, whoever's it is (before any reply is filtered out below).
