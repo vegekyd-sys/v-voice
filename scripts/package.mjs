@@ -26,6 +26,7 @@ names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/mode
 names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player.mjs','lab/realtime-direct-tools/improv-live.mjs');
 names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.mjs','lab/gpt-live-h5/entry-bootstrap.js');
 names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
+names.push('lab/noise-storm-gate.mjs');
 names.push('lab/gpt-live-h5/tv-host.mjs','lab/gpt-live-h5/tv-entry.bundle.mjs','lab/gpt-live-h5/tv-startup.bundle.mjs');
 names.push('lab/gpt-live-h5/model-traits.mjs','lab/gpt-live-h5/phone-echo-worker.js','lab/gpt-live-h5/phone-echo.mjs','lab/gpt-live-h5/tv-array-capture.mjs','lab/gpt-live-h5/tv-array-dsp.mjs','lab/gpt-live-h5/tv-array-worker.js','lab/gpt-live-h5/assets/tv-aec/webrtcaec3-0.3.0.js','lab/gpt-live-h5/assets/tv-aec/webrtcaec3-0.3.0.wasm','lab/gpt-live-h5/assets/tv-aec/license.js','lab/gpt-live-h5/assets/tv-aec/source.json');
 names.push('lab/gpt-live-h5/tv-opus.mjs','lab/realtime-direct-tools/opus-downlink.mjs','lab/realtime-direct-tools/uplink-lag.mjs');

@@ -64,6 +64,16 @@ test('Gemini call resumption is auditable without persisting the handle',async t
   assert.equal(rows[1].stage,'session-resumed');
   assert(!JSON.stringify(rows).includes('SECRET'));
 });
+test('the noise gate is auditable by its levels, never the line or the words',async t=>{
+  const f=await fixture(t);
+  assert(f.created('v1','seedrealtime'));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'noise-gate-on',why:'blocked',callerDb:74.5,noiseDb:65.4,thresholdDb:68.5,gatedPct:0,sinceMs:0,text:'SECRET',audio:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'noise-turn',chars:7,why:'SECRET'}));
+  await f.log.close();
+  const rows=await f.rows();
+  assert.deepEqual(rows.slice(1).map(r=>[r.stage,r.why,r.callerDb,r.thresholdDb,r.chars]),[['noise-gate-on','blocked',74.5,68.5,undefined],['noise-turn',undefined,undefined,undefined,7]]);
+  assert(!JSON.stringify(rows).includes('SECRET'));
+});
 test('Shanghai day rollover, process restart and close preserve append-only identities',async t=>{
   const f=await fixture(t);f.created();f.speech('user','before');f.tick(2000);f.speech('assistant','after');f.log.audit({type:'call.closed',voiceSessionId:'v1'});
   assert.equal(f.speech('assistant','late'),false);await f.log.close();

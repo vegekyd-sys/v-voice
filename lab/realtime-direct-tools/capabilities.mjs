@@ -68,6 +68,10 @@
  *                 after two seconds of quiet (seeduplex-realtime-provider.mjs, TURN_END_QUIET_MS). Makes up for a model's
  *                 own shortcoming: only SeedRealtime (production 12-06..09: 18 % of its caller turns stayed open past
  *                 12 s on SeedDuplex's adapter, against 2.5 % for SeedDuplex itself). SeedDuplex ends them itself.
+ * noiseGate:      'storm' — the model's own voice detection takes a noisy line (a taxi: radio, navigation) for the
+ *                 caller and stops V at every scrap it hears (12-11 call 16450357: 30 scraps in 73 s, the lesson never
+ *                 heard). While such a storm lasts the adapter turns down what is well below the caller's own voice
+ *                 (noise-storm-gate.mjs). 'off' leaves the line as it is. Both Doubao models (one transport).
  * places:         recommend_places (and show_route, the way somewhere on the map) is offered where there is a screen
  *                 (places-call.mjs): restaurants, hotels and the like
  *                 looked up, picked and told on the board as a small map and cards, the writer's script read as written
@@ -75,12 +79,12 @@
  *                 On for every model V keeps up to date (Tianyi, 12-06: one change, every model); Grok is not kept up.
  */
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss'}),
+  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',noiseGate:'storm'}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts)
   // and seedrealtime-provider.mjs are no longer used. Dialling again after a cut link (redial) came back on 12/08 with the
   // SeedDuplex adapter's own carry (the call's last lines, lastWords()/resume).
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced'}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',noiseGate:'storm'}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true,taskPromise:'judged',places:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
@@ -113,7 +117,7 @@ export function traitsWithTrials(names=[]){
  * taking part without a model's name in code. Only the traits below may be set, to the values listed; anything
  * else is refused, so a typo cannot quietly leave a Candidate on production's behaviour.
  */
-const OVERRIDABLE=Object.freeze({explains:['lesson','speech'],scriptAsResult:[true,false]});
+const OVERRIDABLE=Object.freeze({explains:['lesson','speech'],scriptAsResult:[true,false],noiseGate:['storm','off']});
 export function traitsWith(text,base=modelTraits){
   if(!text)return base;
   const parsed=JSON.parse(text),overrides={};

@@ -1877,3 +1877,67 @@ test("SeedRealtime: a tool its answer to V's echo calls before carrying an id is
   assert.deepEqual(tools, ["web_search"]);
   bridge.close();
 });
+
+test("a noisy line that holds V's lesson back is gated, and the model's answer to that noise is dropped like an echo's (noise-storm-gate.mjs)", async () => {
+  const run = async noiseGate => {
+    const socket = new FakeSocket(), stages = [], users = [], events = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd: true, noiseGate, inputSampleRate: 16_000,
+      isPlaybackEcho: () => false, onDiagnostic: (e) => stages.push(e), onEvent: (e) => events.push(e), onTranscript: (role, text, final, _source, meta) => { if (role === "user" && final) users.push({ text, echo: meta?.playbackEcho === true }); },
+      onAudio() {}, onInputSpeech() {}, onError: (e) => assert.fail(e.message), onClose() {} }, { createWebSocket: async () => socket });
+    const connect = bridge.connect(); await new Promise((r) => setImmediate(r)); socket.open(); socket.message({ type: "session.created" }); await connect;
+    const tone = (amplitude) => { const b = Buffer.alloc(640); for (let i = 0; i < 320; i++) b.writeInt16LE(Math.round(Math.sin(i / 3) * amplitude), i * 2); return b; };
+    try {
+      // The caller asks something at their own voice, and V answers it.
+      socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "q" });
+      for (let i = 0; i < 60; i++) bridge.sendAudio(tone(6000));
+      socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "q", transcript: "帮我看看明天的安排" });
+      socket.message({ type: "response.created", response_id: "a" });
+      socket.message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+      socket.message({ type: "response.output_audio.delta", response_id: "a", delta: floatAudio([.5]) });
+      socket.message({ type: "response.done", response_id: "a" });
+      // A lesson is read out; a radio, 12 dB under the caller, opens a turn over it and never pauses.
+      bridge.speakProgress("灯塔每晚把光扫过海面，一圈又一圈。守灯的人记下每艘经过的船，听着海浪声，天亮了才回屋去睡觉。");
+      socket.message({ type: "response.created", response_id: "lesson" });
+      socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "radio" });
+      // In real time, as a phone sends it: the gate counts what it hears from when V is held back.
+      for (let i = 0; i < 400 && !stages.some((e) => e.stage === "noise-gate-on"); i++) { bridge.sendAudio(tone(1500)); await new Promise((r) => setTimeout(r, 20)); }
+      socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "radio", transcript: "各位听众早上好，现在是交通广播时间" });
+      socket.message({ type: "response.created", response_id: "to-the-radio" });
+      const dropped = events.find((e) => e.type === "native.playback-echo-reply");
+      return { on: stages.find((e) => e.stage === "noise-gate-on"), noiseTurn: stages.some((e) => e.stage === "noise-turn"), users, dropped };
+    } finally { bridge.close(); }
+  };
+  const gated = await run(true);
+  assert.equal(gated.on?.why, "blocked");
+  assert.ok(gated.on.callerDb > gated.on.thresholdDb);
+  assert.equal(gated.noiseTurn, true);
+  assert.deepEqual(gated.users.map((u) => u.echo), [false, true], "the caller's question is theirs; the radio's words are not");
+  assert.deepEqual([gated.dropped?.responseId, gated.dropped?.noise], ["to-the-radio", true], "the answer to the radio is dropped, marked as noise for the session");
+  const plain = await run(false);
+  assert.equal(plain.on, undefined);
+  assert.deepEqual(plain.users.map((u) => u.echo), [false, false], "without the gate, as before");
+  assert.equal(plain.dropped, undefined);
+});
+
+test("a reply the service opened and never voiced, held back by a quieter turn, starts the noise gate (taxi call 16450357)", async () => {
+  const socket = new FakeSocket(), stages = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd: true, noiseGate: true, inputSampleRate: 16_000,
+    isPlaybackEcho: () => false, onDiagnostic: (e) => stages.push(e), onTranscript() {},
+    onAudio() {}, onInputSpeech() {}, onError: (e) => assert.fail(e.message), onClose() {} }, { createWebSocket: async () => socket });
+  const connect = bridge.connect(); await new Promise((r) => setImmediate(r)); socket.open(); socket.message({ type: "session.created" }); await connect;
+  const tone = (amplitude) => { const b = Buffer.alloc(640); for (let i = 0; i < 320; i++) b.writeInt16LE(Math.round(Math.sin(i / 3) * amplitude), i * 2); return b; };
+  try {
+    socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "q" });
+    for (let i = 0; i < 60; i++) bridge.sendAudio(tone(6000));
+    socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "q", transcript: "帮我看看明天的安排" });
+    socket.message({ type: "response.created", response_id: "a" });
+    socket.message({ type: "response.output_audio.delta", response_id: "a", delta: floatAudio([.5]) });
+    socket.message({ type: "response.done", response_id: "a" });
+    // The lesson's reply opens and starts, no sound comes; a radio keeps a turn open.
+    socket.message({ type: "response.created", response_id: "lesson" });
+    socket.message({ type: "response.output_audio.started", response_id: "lesson", tts_type: "default" });
+    socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "radio" });
+    for (let i = 0; i < 400 && !stages.some((e) => e.stage === "noise-gate-on"); i++) { bridge.sendAudio(tone(1500)); await new Promise((r) => setTimeout(r, 20)); }
+    assert.equal(stages.find((e) => e.stage === "noise-gate-on")?.why, "blocked");
+  } finally { bridge.close(); }
+});
