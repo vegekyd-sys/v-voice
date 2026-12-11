@@ -166,6 +166,8 @@ test('a writer through the AI gateway asks for the ultrafast model and names its
   assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.reasoning_effort ?? null]), [
     ['ai-gateway.vercel.sh', 'deepseek/deepseek-v4.1-flash-1017-ultrafast', 'Bearer gw', 'low'],
     ['ai-gateway.vercel.sh', 'deepseek/deepseek-v4.1-flash-1017-ultrafast', 'Bearer gw', null]]);
+  await drain(boardCompletionFromEnv({VOICE_BOARD: '1', VOICE_BOARD_API_KEY: 'ds', VOICE_BOARD_REASONING: 'low'}, {fetchImpl}));
+  assert.deepEqual([new URL(requests[2].url).host, requests[2].body.thinking, requests[2].body.reasoning_effort], ['api.deepseek.com', {type: 'enabled'}, 'low'], 'DeepSeek\'s own API thinks when asked');
 });
 
 test('a picture is not replaced while V is still mid-sentence', async () => {

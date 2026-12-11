@@ -987,7 +987,7 @@ export function boardCompletionFromEnv(env = process.env, {fetchImpl} = {}) {
       model: env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash-1017-ultrafast', extra: effort ? {reasoning_effort: effort} : {}}
     : direct
     ? {apiKey: direct, endpoint: env.VOICE_BOARD_ENDPOINT ?? 'https://api.deepseek.com/chat/completions',
-      model: env.VOICE_BOARD_MODEL ?? 'deepseek-flash', extra: {thinking: {type: 'disabled'}}}
+      model: env.VOICE_BOARD_MODEL ?? 'deepseek-flash', extra: effort ? {thinking: {type: 'enabled'}, reasoning_effort: effort} : {thinking: {type: 'disabled'}}}
     : env.OPENROUTER_API_KEY
       ? {apiKey: env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions',
         model: env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash',
