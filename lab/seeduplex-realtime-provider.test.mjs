@@ -1941,3 +1941,48 @@ test("a reply the service opened and never voiced, held back by a quieter turn, 
     assert.equal(stages.find((e) => e.stage === "noise-gate-on")?.why, "blocked");
   } finally { bridge.close(); }
 });
+
+test("a turn opened over V's line is ended with a commit once V stops, before it is taken for stuck; only one the commit does not end is reconnected", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = async ({ complete }) => {
+    const sockets = [], stages = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({
+      providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true, forcedTurnEnd: true,
+      onAudio() {}, onClearAudio() {}, onClose() {}, onError() {}, onToolCall() {},
+      onDiagnostic: (event) => stages.push({ ...event, at: Date.now() }),
+    }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0,
+      turnEndQuietMs: 120, turnEndSpeechMs: 120, stuckTurnMs: 150, stuckQuietMs: 150, stuckAfterCommitMs: 250,
+      speechStallMs: 60_000, replyStallMs: 60_000 });
+    const connecting = bridge.connect();
+    await tick();
+    sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+    await connecting;
+    const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+    const commits = () => sockets[0].sent.filter((event) => event.type === "input_audio_buffer.commit").length;
+    try {
+      // V's long answer plays on the phone; the service opens a caller turn on it and keeps it open past the stuck time.
+      bridge.playbackState(true);
+      sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+      await tick(400);
+      const stoppedAt = Date.now();
+      bridge.playbackState(false);
+      for (let i = 0; i < 100 && !commits(); i++) await tick(10);
+      const committed = commits();
+      if (complete) sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u", transcript: "" });
+      for (let i = 0; i < 80 && sockets.length < 2; i++) await tick(10);
+      const commitAt = stages.find((event) => event.stage === "turn-committed")?.at;
+      const stuckAt = stages.find((event) => event.stage === "turn-stuck")?.at;
+      return { committed, reconnected: sockets.length > 1, stoppedAt, commitAt, stuckAt };
+    } finally { clearInterval(frames); bridge.close(); }
+  };
+  // The commit ends it: no reconnect.
+  const ended = await run({ complete: true });
+  assert.equal(ended.committed, 1, "ended with a commit once V stopped");
+  assert.ok(ended.commitAt - ended.stoppedAt >= 100, "only once V has been quiet the turn-end time");
+  assert.equal(ended.reconnected, false);
+  // The commit does not end it: reconnected, but only after the commit had its time (was: the moment the phone stopped).
+  const stuck = await run({ complete: false });
+  assert.equal(stuck.committed, 1);
+  assert.ok(stuck.reconnected, "a turn the commit does not end is still reconnected");
+  assert.ok(stuck.stuckAt - stuck.commitAt >= 240, `reconnected ${stuck.stuckAt - stuck.commitAt} ms after the commit`);
+});

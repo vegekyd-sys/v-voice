@@ -91,8 +91,13 @@ const STUCK_TURN_MS = 12_000;
 // once the echo's answer is dropped, from the start if none of it was made (haltedSpeech()).
 const TURN_END_QUIET_MS = 2_000;
 // V's audio made this recently still counts as V speaking (the phone may not yet have said it is playing). A commit that
-// does not end the turn is not sent again: the stuck-turn watch takes over.
+// does not end the turn is not sent again until V has spoken since: the stuck-turn watch takes over.
 const TURN_END_SPEECH_MS = 2_000;
+// A turn that opened over V's line is ended this way once V has stopped too, before it is taken for stuck: the commit is
+// sent again if V spoke after the last one, and the reconnect waits this long after it. (Production 12-11: 8 of the 9
+// reconnects outside the night's turn storm came within 2 s of the phone finishing V's line, on turns open 19–50 s, before
+// any commit had been sent since V stopped; a commit brings the turn back in 72% of cases, ~2.2 s later on average.)
+const STUCK_AFTER_COMMIT_MS = 3_000;
 // A turn is only taken for stuck once the caller has stopped speaking this long and the service still has not ended it
 // (it ends a finished sentence in about 1–1.6 s). One that stays open longer than STUCK_TURN_HARD_MS goes regardless.
 // (Synthetic call ff9ca87b, 12-08 23:2x: a 12-s request was cut by the reconnect as it ended and never heard at all.)
@@ -777,13 +782,15 @@ export class SeeduplexRealtimeVoiceBridge {
       const script = this.script, held = script && !script.cancelled && script.turnAt && now - Math.max(script.turnAt, script.lastAudioAt || 0) >= SCRIPT_HALT_MS;
       if (held || (this.voiceOwedAt && now - Math.max(this.voiceOwedAt, turn.at) >= SCRIPT_HALT_MS)) this.noiseGate.blocked();
     }
-    if (this.request.forcedTurnEnd && turn && !turn.committed && this.ready && !this.reconnecting && !this.terminal &&
+    // When V was last heard: on the phone, or made upstream.
+    const vAt = Math.max(this.phoneQuietAt ?? 0, this.lastOutputAudioAt ?? 0);
+    if (this.request.forcedTurnEnd && turn && (!turn.committed || turn.committedAt < vAt) && this.ready && !this.reconnecting && !this.terminal &&
       now - turn.at >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
       now - (this.lastVoicedAt ?? 0) >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
       now - (this.lastOutputAudioAt ?? 0) >= (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS) &&
       now - (this.phoneQuietAt ?? 0) >= (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS) &&
       !this.phonePlaying && !this.pendingToolCalls.size && !this.toolBatches.length && !this.typedFlush && now - this.lastInputAt < 2_000) {
-      turn.committed = true;
+      turn.committed = true; turn.committedAt = now;
       this.#send({ type: "input_audio_buffer.commit" });
       // Opened over V's voice or just after it: what it heard may be V's own line coming back (checked when it is recognised).
       this.#diagnostic({ stage: "turn-committed", openMs: now - turn.at, overReply: Boolean(turn.overReply), overV: Boolean(turn.overReply || turn.nearV) });
@@ -793,7 +800,10 @@ export class SeeduplexRealtimeVoiceBridge {
     const quietMs = now - Math.max(this.lastVoicedAt ?? 0, turn?.at ?? 0);
     const quiet = quietMs > (this.options.stuckQuietMs ?? Math.min(STUCK_QUIET_MS, stuckMs));
     const idle = quietMs > (this.options.stuckIdleMs ?? Math.max(STUCK_IDLE_MS, Math.min(STUCK_QUIET_MS, stuckMs)));
-    const due = turn && now - turn.at > stuckMs && (turn.overReply ? quiet || now - turn.at > (this.options.stuckHardMs ?? STUCK_TURN_HARD_MS) : idle);
+    const hard = turn && now - turn.at > (this.options.stuckHardMs ?? STUCK_TURN_HARD_MS);
+    // A model whose turns we end (forcedTurnEnd): not stuck until a commit sent since V last spoke has had its time.
+    const commitTried = !this.request.forcedTurnEnd || (turn?.committedAt >= vAt && now - turn.committedAt >= (this.options.stuckAfterCommitMs ?? STUCK_AFTER_COMMIT_MS));
+    const due = turn && now - turn.at > stuckMs && (commitTried || hard) && (turn.overReply ? quiet || hard : idle);
     // Why a turn that looks stuck is left alone, once per turn (for reading a call afterwards).
     if (due && !turn.held && (this.phonePlaying || this.pendingToolCalls.size || this.toolBatches.length || now - this.lastInputAt >= 2_000)) {
       turn.held = true;
