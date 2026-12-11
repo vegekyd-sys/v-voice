@@ -1,3 +1,4 @@
+import { createNoiseStormGate } from "./noise-storm-gate.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { TOOL_RESULT_MAX_BYTES } from "./realtime-direct-tools/search-result.mjs";
 const BACKGROUND_ACK = "好，我去看看。";
@@ -397,6 +398,8 @@ export class SeeduplexRealtimeVoiceBridge {
     this.terminal = false;
     this.closeNotified = false;
     this.resampler = inputResampler(this.request);
+    // A noisy line (a taxi) whose noise the service keeps taking for the caller: gated while that lasts (noise-storm-gate.mjs).
+    this.noiseGate = request.noiseGate ? createNoiseStormGate({ onChange: info => this.#diagnostic({ stage: `noise-gate-${info.state}`, ...info, state: undefined }) }) : null;
     this.pendingInput = Buffer.alloc(0);
     this.toolBatches = [];
     this.seenToolCalls = new Map();
@@ -468,6 +471,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.voicedFrames = 0;
     this.ownAnswerDrop = null;
     this.turnOpen = null;
+    this.voiceOwedAt = null;
     this.closedTurn = null;
     // When V's own line, heard again, was recognised: the model's answer to it may call a tool with no id (forcedTurnEnd).
     this.echoAnswerAt = null;
@@ -698,7 +702,8 @@ export class SeeduplexRealtimeVoiceBridge {
     // Audio received while reconnecting belongs to an unavailable input stream.
     // Do not replay seconds of stale speech as a burst into the resumed session.
     if (this.reconnecting) return;
-    const converted = this.resampler.push(audio);
+    const resampled = this.resampler.push(audio);
+    const converted = this.noiseGate ? this.noiseGate.push(resampled) : resampled;
     if (!converted.length) return;
     if (this.inputStall) this.inputStall.bytes += converted.length;
     // When the caller last spoke, for the stuck-turn watch: a caller still speaking is never cut off.
@@ -765,6 +770,13 @@ export class SeeduplexRealtimeVoiceBridge {
     this.#videoTick();
     const now = Date.now();
     const turn = this.turnOpen;
+    // V has something to say and a caller turn holds it back: speech read out for us that stopped as the turn opened, or a
+    // reply the service opened that has not made a sound (taxi call 16450357, 12-11: the lesson's reply opened, its audio
+    // started and none came). The gate looks at who is "speaking" in that turn (noise-storm-gate.mjs).
+    if (this.noiseGate && turn && !this.reconnecting) {
+      const script = this.script, held = script && !script.cancelled && script.turnAt && now - Math.max(script.turnAt, script.lastAudioAt || 0) >= SCRIPT_HALT_MS;
+      if (held || (this.voiceOwedAt && now - Math.max(this.voiceOwedAt, turn.at) >= SCRIPT_HALT_MS)) this.noiseGate.blocked();
+    }
     if (this.request.forcedTurnEnd && turn && !turn.committed && this.ready && !this.reconnecting && !this.terminal &&
       now - turn.at >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
       now - (this.lastVoicedAt ?? 0) >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS) &&
@@ -853,6 +865,7 @@ export class SeeduplexRealtimeVoiceBridge {
   #recover(reason) {
     if (this.terminal || this.reconnectTimer) return;
     this.#clearInputCaption();
+    this.noiseGate?.reset();
     this.#diagnostic({stage:"upstream-error",...reason});
     if (!reason.recoverable) return this.#fail(new Error("豆包语音连接未完成，请重新拨号。"));
     const now = Date.now();
@@ -884,6 +897,7 @@ export class SeeduplexRealtimeVoiceBridge {
     this.echoAnswerAt = null;
     if (this.turnOpen) {
       this.turnOpen = null;
+      this.voiceOwedAt = null;
       if (this.request.nativeDuplex) this.request.onInputSpeech?.(false, {recognized: false});
       this.request.onEvent?.({direction: "server", type: "input_audio_buffer.speech_stopped"});
     }
@@ -1249,6 +1263,7 @@ export class SeeduplexRealtimeVoiceBridge {
   close() {
     this.nativeAsideCandidates.clear();
     if (this.terminal) return;
+    this.noiseGate?.close();
     this.terminal = true;
     this.ready = false;
     this.abortController.abort(new Error("Seeduplex session closed"));
@@ -1324,7 +1339,11 @@ export class SeeduplexRealtimeVoiceBridge {
     // when it came without one. The done of an answer it replaced, arriving late, leaves it open (call fa27bd3b, 12-08:
     // the answer before a tool call finished 0.3 s into the next, which then stopped after 2.3 s; with the watch closed,
     // the caller talked to a silent V for 113 s).
-    if (!replay && type === "response.output_audio.delta") this.lastOutputAudioAt = Date.now();
+    if (!replay && type === "response.output_audio.delta") { this.lastOutputAudioAt = Date.now(); this.voiceOwedAt = null; this.noiseGate?.replyAudio(); }
+    // A reply opened and silent so far (the noise gate's "V held back"): over at its first sound, or when it ends with no
+    // caller turn open (the service chose to say nothing).
+    if (!replay && type === "response.created") this.voiceOwedAt ??= Date.now();
+    if (!replay && (type === "response.done" || type === "response.canceled") && !this.turnOpen) this.voiceOwedAt = null;
     if (!replay && type === "response.output_audio.started") this.modelSpeechOpen = event.tts_type === "default" && (responseId ?? true);
     if (!replay && ["response.output_audio.done", "response.done", "response.canceled"].includes(type) &&
       (!responseId || this.modelSpeechOpen === true || this.modelSpeechOpen === responseId)) this.modelSpeechOpen = false;
@@ -1341,7 +1360,10 @@ export class SeeduplexRealtimeVoiceBridge {
     // 12-08 22:38: a progress line done upstream in a second, still playing on the page; the turn opened over it never finished,
     // V was silent 130 s and the finished result stayed held).
     // The caller speaking again: a tool call after this is not the echo's answer's (end_call said by the caller, 4 s on).
-    if (!replay && type === "conversation.item.input_audio_transcription.started") this.echoAnswerAt = null;
+    if (!replay && type === "conversation.item.input_audio_transcription.started") { this.echoAnswerAt = null; this.noiseGate?.turnStarted(); }
+    // A turn the noise gate found was noise, not the caller (noise-storm-gate.mjs): its answer is dropped like an echo's.
+    if (!replay && type === "conversation.item.input_audio_transcription.completed") this.noiseTurn = this.noiseGate?.turnCompleted(optionalString(event.transcript) ?? optionalString(event.text) ?? "") === true;
+    if (!replay && type === "conversation.item.input_audio_transcription.failed") this.noiseGate?.turnCompleted("");
     if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen || this.phonePlaying),
       nearV: Date.now() - Math.max(this.phoneQuietAt ?? 0, this.lastOutputAudioAt ?? 0) < (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS)};
     if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) { this.closedTurn = this.turnOpen; this.turnOpen = null; }
@@ -1377,14 +1399,15 @@ export class SeeduplexRealtimeVoiceBridge {
     }
     if(this.request.nativeDuplex&&responseId&&!replay&&this.playbackEchoAt!==null&&type?.startsWith('response.')&&!this.#knownNativeResponse(responseId)){
       const echoReply=Date.now()-this.playbackEchoAt<=PLAYBACK_ECHO_REPLY_MS;
-      this.playbackEchoAt=null;
+      const noise=this.noiseEcho===true;
+      this.playbackEchoAt=null;this.noiseEcho=false;
       if(echoReply){
         // V's own voice heard again: its reply is not one the caller waits for (12-08 candidates: left open 13–16 s).
         this.replyWait = null;
         this.retiredResponses.add(responseId);if(this.retiredResponses.size>256)this.retiredResponses.delete(this.retiredResponses.values().next().value);
         // SeedRealtime's audio carries no response id: without this its answer played on as the line before it (12-09).
         if(this.request.forcedTurnEnd)this.nativeTtsResponseId=responseId;
-        this.request.onEvent?.({direction:'server',type:'native.playback-echo-reply',responseId});return;
+        this.request.onEvent?.({direction:'server',type:'native.playback-echo-reply',responseId,...(noise?{noise:true}:{})});return;
       }
     }
     if(this.request.nativeDuplex&&responseId&&!replay){
@@ -1549,7 +1572,10 @@ export class SeeduplexRealtimeVoiceBridge {
       const overV = this.request.forcedTurnEnd && Boolean(this.closedTurn?.overReply || this.closedTurn?.nearV);
       this.closedTurn = null;
       this.echoAnswerAt = null;
-      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(this.request.isPlaybackEcho?.(spoken)||overV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
+      const noiseTurn = this.noiseTurn; this.noiseTurn = false;
+      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(noiseTurn||this.request.isPlaybackEcho?.(spoken)||overV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
+        this.noiseEcho = noiseTurn;
+        if (noiseTurn) this.#diagnostic({stage: "noise-turn", chars: Array.from(spoken).length});
         this.playbackEchoAt=Date.now();
         if (this.request.forcedTurnEnd) this.echoAnswerAt = this.playbackEchoAt;
         this.request.onEvent?.({direction:'server',type:'native.playback-echo',preservedResponseId:this.audioResponseId});
