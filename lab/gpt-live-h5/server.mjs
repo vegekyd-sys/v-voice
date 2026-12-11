@@ -1683,9 +1683,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // after one capped round of read-only lookups. VOICE_LESSON_THINK_OPENING: sentences handed over before the rest (0: all at once).
     const think=process.env.VOICE_LESSON_THINK==='1'?{opening:Number(process.env.VOICE_LESSON_THINK_OPENING??2),
       capMs:Number(process.env.VOICE_LESSON_THINK_WEB_MS??1500),memoryCapMs:Number(process.env.VOICE_LESSON_THINK_MEMORY_MS??3500)}:null;
-    const thinkWriter=think?boardCompletionFromEnv({...process.env,VOICE_BOARD_API_KEY:undefined,DEEPSEEK_API_KEY:undefined,
-      VOICE_BOARD_MODEL:process.env.VOICE_LESSON_THINK_MODEL??'deepseek/deepseek-v4.1-flash',VOICE_BOARD_REASONING:process.env.VOICE_LESSON_THINK_REASONING??'none',VOICE_BOARD_MAX_TOKENS:'4000'}):null;
-    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs OPENROUTER_API_KEY: the lesson tool stays as it was');
+    // (VOICE_LESSON_THINK_GATEWAY_API_KEY: the writer through Vercel AI Gateway instead of OpenRouter; with it
+    // VOICE_LESSON_THINK_MODEL defaults to the gateway's ultrafast DeepSeek Flash.)
+    const thinkGateway=process.env.VOICE_LESSON_THINK_GATEWAY_API_KEY;
+    const thinkWriter=think?boardCompletionFromEnv({...process.env,VOICE_BOARD_API_KEY:undefined,DEEPSEEK_API_KEY:undefined,VOICE_BOARD_GATEWAY_API_KEY:thinkGateway||undefined,
+      VOICE_BOARD_GATEWAY_ENDPOINT:process.env.VOICE_LESSON_THINK_GATEWAY_ENDPOINT,
+      VOICE_BOARD_MODEL:process.env.VOICE_LESSON_THINK_MODEL??(thinkGateway?'deepseek/deepseek-v4.1-flash-1017-ultrafast':'deepseek/deepseek-v4.1-flash'),VOICE_BOARD_REASONING:process.env.VOICE_LESSON_THINK_REASONING??'none',VOICE_BOARD_MAX_TOKENS:'4000'}):null;
+    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs OPENROUTER_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY: the lesson tool stays as it was');
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)

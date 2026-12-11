@@ -45,10 +45,23 @@ if (args.written) for (const row of [JSON.parse(readFileSync(args.written, 'utf8
   if (say) written.set(`${row.call}@${Number(row.id.split('-').at(-1))}`, say);
 }
 
+function cliCompletion(model, thinking) {
+  return async function* ({messages, signal}) {
+    const prompt = messages.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n\n');
+    const {execFile} = await import('node:child_process');
+    const text = await new Promise((done, fail) => execFile('sudo', ['-n', '-u', 'openclaw', 'bash', '-lc', `cd /tmp; openclaw infer model run --gateway --model ${model} --thinking ${thinking} --json --prompt "$0"`, prompt],
+      {signal, maxBuffer: 1 << 22, timeout: 120000}, (error, stdout) => error ? fail(error) : done(stdout)));
+    const value = JSON.parse(text.slice(text.indexOf('{')));
+    yield value.outputs?.[0]?.text ?? '';
+  };
+}
+
 // The writer, as production builds it (server.mjs): the think writer with the director's model as its fallback.
 function writerFor(arm, {prime = null} = {}) {
   const {lesson, cue, assets, director} = arms[arm];
-  const think = director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '4000'});
+  // (`--cli-model <provider/model>`: the writer is a model OpenClaw holds the key for, run through its CLI as the service
+  // user; `--cli-thinking`: its thinking level. The CLI's own start-up adds seconds, so time such runs from the Gateway log.)
+  const think = args['cli-model'] ? cliCompletion(args['cli-model'], args['cli-thinking'] ?? 'off') : director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '4000'});
   const fallback = director.boardCompletionFromEnv({...env, VOICE_BOARD_MODEL: process.env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash', VOICE_BOARD_REASONING: '', VOICE_BOARD_MAX_TOKENS: '1600'});
   const seen = [], timing = {};
   let primed = prime;
@@ -117,6 +130,8 @@ async function answer(arm, c) {
   const made = await writer.prepare({onPart: Number(args.opening) > 0 ? part => { openedAt = Date.now(); opening = part.say; } : null,owner, topic: c.topic, ask: c.ask, ...(arm === 'base' ? {conversation: input.conversation, background: input.background} : {call: input.call, earlier: input.earlier, background: c.prefetch}),
     memory: c.gather.memory, web: c.gather.web});
   const messages = seen.at(-1) ?? [];
+  // (`--dump <dir>`: the writer's input for each moment, to time other models on the same words.)
+  if (args.dump) writeFileSync(`${args.dump}/${c.id}.${arm}.prompt.txt`, messages.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n\n'), {mode: 0o600});
   return {ms: Date.now() - started, firstMs: timing.first ? timing.first - started : null, openingMs: openedAt ? openedAt - started : null, opening, kind: made?.kind ?? null, say: made?.say ?? null, ok: Boolean(made),
     systemChars: Array.from(String(messages[0]?.content ?? '')).length, inputChars: Array.from(typeof messages[1]?.content === 'string' ? messages[1].content : JSON.stringify(messages[1]?.content ?? '')).length};
 }

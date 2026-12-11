@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {BOARD_INSTRUCTIONS, boardDirectorFromEnv, boardRequest, boundedBoardRequest, createBoardDirector, mayAskForLesson, createChatCompletionStream, nameLanguage, LANGUAGE_INSTRUCTIONS} from './board-director.mjs';
+import {BOARD_INSTRUCTIONS, boardCompletionFromEnv, boardDirectorFromEnv, boardRequest, boundedBoardRequest, createBoardDirector, mayAskForLesson, createChatCompletionStream, nameLanguage, LANGUAGE_INSTRUCTIONS} from './board-director.mjs';
 
 const lines = (...ops) => ops.map(op => JSON.stringify(op)).join('\n');
 const scripted = (...replies) => {
@@ -156,6 +156,16 @@ test('the board is off unless the flag and a credential are both present', async
     ['openrouter.ai', 'deepseek/deepseek-v4.1-flash', 'Bearer router'],
     ['openrouter.ai', 'vendor/other', 'Bearer router']]);
   assert.deepEqual([requests[0].body.thinking, requests[1].body.reasoning], [{type: 'disabled'}, {enabled: false}]);
+});
+
+test('a writer through the AI gateway asks for the ultrafast model and names its thinking effort', async () => {
+  const requests = [], fetchImpl = async (url, init) => { requests.push({url, body: JSON.parse(init.body), key: init.headers.authorization}); return {ok: false, status: 500}; };
+  const drain = async complete => { try { for await (const _ of complete({messages: [{role: 'user', content: 'x'}]})); } catch {} };
+  await drain(boardCompletionFromEnv({VOICE_BOARD: '1', VOICE_BOARD_GATEWAY_API_KEY: 'gw', OPENROUTER_API_KEY: 'router', VOICE_BOARD_REASONING: 'low'}, {fetchImpl}));
+  await drain(boardCompletionFromEnv({VOICE_BOARD: '1', VOICE_BOARD_GATEWAY_API_KEY: 'gw'}, {fetchImpl}));
+  assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.reasoning_effort ?? null]), [
+    ['ai-gateway.vercel.sh', 'deepseek/deepseek-v4.1-flash-1017-ultrafast', 'Bearer gw', 'low'],
+    ['ai-gateway.vercel.sh', 'deepseek/deepseek-v4.1-flash-1017-ultrafast', 'Bearer gw', null]]);
 });
 
 test('a picture is not replaced while V is still mid-sentence', async () => {
