@@ -446,7 +446,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
      * `picture` ({bytes, type}): what the caller's camera shows now, when the call's voice model is looking at it
      * (live-frame.mjs). The writer is given it beside the request: what "this" is, is in the picture.
      */
-    async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null, conversation = '', background = '', memory = '', web = '', onPart = null} = {}) {
+    async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null, conversation = '', call = '', earlier = '', background = '', memory = '', web = '', onPart = null} = {}) {
       if(photoGallery && !result && photoCount(ask))return photoGallery({owner,ask,topic,signal});
       const started = now();
       if (quiet) { hushed.add(owner); if (hushed.size > 500) hushed.delete(hushed.values().next().value); }
@@ -463,9 +463,11 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       const withPicture = text => camera ? [{type: 'text', text}, {type: 'image_url', image_url: {url: `data:${camera.type};base64,${camera.bytes.toString('base64')}`}}] : text;
       const messages = [{role: 'system', content: scripted ? (think && !thinking ? plainScript : scriptInstructions) : LESSON_INSTRUCTIONS},
         {role: 'user', content: withPicture(JSON.stringify({topic: String(topic ?? '').slice(0, 400), audience: String(audience ?? '').slice(0, 80) || '成年人', today: new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}),
-          ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(before ? {before} : {}), ...(result ? {source: 'result'} : {}),
+          // (With the call's own context, `call` holds every answer written in it and whether it was heard: no `before`.)
+          ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(before && !(thinking && call) ? {before} : {}), ...(result ? {source: 'result'} : {}),
           // (Thinking: the call so far and what was looked up for it; lite-backend.mjs THINK_HEAD says how each is used.)
-          ...(thinking && conversation ? {conversation: Array.from(String(conversation)).slice(-2400).join('')} : {}), ...(thinking && background ? {background: Array.from(String(background)).slice(0, 7000).join('')} : {}),
+          ...(thinking && call ? {call: String(call)} : thinking && conversation ? {conversation: Array.from(String(conversation)).slice(-2400).join('')} : {}),
+          ...(thinking && earlier ? {earlier: String(earlier)} : {}), ...(thinking && background ? {background: Array.from(String(background)).slice(0, 7000).join('')} : {}),
           ...(thinking && memory ? {memory: Array.from(String(memory)).slice(0, 3000).join('')} : {}), ...(thinking && web ? {web: Array.from(String(web)).slice(0, 3000).join('')} : {}),
           // Things already made in this call that the lesson may show, and whether it may ask for a picture to be drawn (board-assets.mjs).
           ...(scripted && assets.length ? {assets} : {}), ...(scripted && make ? {make: true} : {}),

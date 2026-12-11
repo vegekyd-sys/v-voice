@@ -47,10 +47,11 @@ test('lookups run side by side; the web and memory each wait only up to their ow
     if (name === 'web_search') return later(args.query.startsWith('慢') ? 200 : 5, {details: {results: [{title: '网页', url: 'https://example.net/', snippet: '摘要'}]}});
     return later(5, {events: []});
   };
-  const lookups = createLiteLookups({invoke, record: event => events.push(event), context: () => '用户：周末去哪\nV：去公园', capMs: 30, memoryCapMs: 80, prefetchMs: 100, today: () => '2030-01-02'});
+  const lookups = createLiteLookups({invoke, record: event => events.push(event), capMs: 30, memoryCapMs: 80, prefetchMs: 100, today: () => '2030-01-02'});
   assert.match(lookups.background('call'), /^$/u);
   await lookups.prefetch('call');
-  assert.match(lookups.background('call'), /^【这通电话所在会话的最近记录】用户：周末去哪\nV：去公园\n【memory_search】/u);
+  // (The conversation record is the call's own context now, call-context.mjs: the background is the lookups alone.)
+  assert.match(lookups.background('call'), /^【memory_search】/u);
   assert.equal(events[0].type, 'lesson.prefetch');
   const found = await lookups.gather('call', {topic: '番茄', ask: '番茄怎么种'});
   assert.match(found.memory, /片段/u, 'memory past the web\'s cap but within its own is used');
@@ -97,4 +98,22 @@ test('thinking: the writer is told the call and its lookups, and hands the openi
   assert.equal(parts.length, 1);
   assert.equal(once.opened, undefined);
   assert.equal(once.say, '我觉得先修稳定性。上周掉线投诉最多。新功能可以等一等。你觉得呢？');
+});
+
+test('with the call\'s own context the writer gets the whole call and the earlier record apart, and no `before`', async () => {
+  const asked = [];
+  const director = {streams: true, note: () => {}, expect: () => {}};
+  const written = JSON.stringify({kind: 'discuss', title: '先做哪个', lines: [{say: '先修稳定性。', show: ''}, {say: '你觉得呢？', show: ''}]});
+  const writer = createLessonWriter({director, scriptInstructions: '讲解规范', think: {opening: 0},
+    complete: async function* ({messages}) { asked.push(messages); yield written; }});
+  const call = '[00:05] 来电者：下一步做什么\n[00:09] V：先修稳定性。';
+  await writer.prepare({owner: 'c2', topic: '下一步', ask: '下一步做什么', call, earlier: '（以下是之前的记录）\nV：语音通话纪要：…', background: '背景'});
+  await writer.prepare({owner: 'c2', topic: '还有呢', ask: '还有呢', call: call + '\n[00:20] 来电者：还有呢', earlier: '', background: '背景'});
+  const first = JSON.parse(asked[0][1].content), second = JSON.parse(asked[1][1].content);
+  assert.equal(first.call, call);
+  assert.match(first.earlier, /之前的记录/u);
+  assert.equal('conversation' in first, false);
+  assert.equal('before' in second, false, 'what was said before is in `call`, with whether it was heard');
+  assert.match(THINK_HEAD, /call 是这通电话从开头到现在的经过/u);
+  assert.match(THINK_HEAD, /earlier 是这通电话打来之前/u);
 });

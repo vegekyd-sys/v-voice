@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// The lesson-context benchmark (docs/call-context.md): the same moments of real calls, answered by the writer twice,
+// once with the context as `--base` builds it and once as `--shared` builds it (two checkouts of this repository),
+// then graded blind by a judge model. Only the context differs: the cases (build-cases.mjs) fix what was said, what
+// was looked up and what the record held, and both arms run the very same writer, prompt and model as production.
+//
+//   node bench.mjs --cases <dir> --base <checkout> --shared <checkout> --out <results.json> [--runs 2] [--judge 1]
+//
+// Needs OPENROUTER_API_KEY (the writer, VOICE_LESSON_THINK_MODEL, default DeepSeek Flash without thinking) and, to
+// grade, XAI_API_KEY (VOICE_BENCH_JUDGE_MODEL, default grok-4.7). The results hold real calls: keep them private.
+import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
+const runs = Number(args.runs ?? 2), judging = args.judge !== '0';
+const load = async (root, path) => import(pathToFileURL(join(resolve(root), path)));
+const arms = {};
+for (const name of ['base', 'shared']) {
+  const root = args[name];
+  arms[name] = {
+    root,
+    lesson: await load(root, 'lab/gpt-live-h5/board-lesson.mjs'),
+    cue: await load(root, 'lab/gpt-live-h5/board-cue.mjs'),
+    assets: await load(root, 'lab/gpt-live-h5/board-assets.mjs'),
+    director: await load(root, 'lab/gpt-live-h5/board-director.mjs'),
+    handoff: await load(root, 'lab/realtime-direct-tools/call-handoff.mjs'),
+    context: await load(root, 'lab/realtime-direct-tools/call-context.mjs').catch(() => null),
+  };
+}
+const model = process.env.VOICE_LESSON_THINK_MODEL ?? 'deepseek/deepseek-v4.1-flash';
+const env = {...process.env, VOICE_BOARD: '1', VOICE_BOARD_MODEL: model, VOICE_BOARD_REASONING: process.env.VOICE_LESSON_THINK_REASONING ?? 'none'};
+
+const cases = readdirSync(args.cases).filter(name => name.endsWith('.private.json')).map(name => JSON.parse(readFileSync(join(args.cases, name), 'utf8')))
+  .filter(c => !args.only || args.only.split(',').some(prefix => c.id.startsWith(prefix)))
+  .sort((a, b) => a.call.localeCompare(b.call) || a.pointAt - b.pointAt);
+// What the writer wrote at an earlier moment of the same call that was never said (the logs do not keep it): the
+// base arm's first answer there, the same text for both arms.
+const written = new Map();
+
+// The writer, as production builds it (server.mjs): the think writer with the director's model as its fallback.
+function writerFor(arm, {prime = null} = {}) {
+  const {lesson, cue, assets, director} = arms[arm];
+  const think = director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '4000'});
+  const fallback = director.boardCompletionFromEnv({...env, VOICE_BOARD_MODEL: process.env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash', VOICE_BOARD_REASONING: '', VOICE_BOARD_MAX_TOKENS: '1600'});
+  const seen = [];
+  let primed = prime;
+  // (Priming: production's writer remembers its last answer in the call (`before`); the bench writer is new for each
+  // moment, so it is told that answer once, with no model call, before the real one.)
+  const wrap = complete => async function* (request) {
+    if (primed) { const text = primed; primed = null; yield text; return; }
+    seen.push(request.messages);
+    yield* complete(request);
+  };
+  const board = {streams: true, note() {}, expect() {}, hold() {}, release() {}, present() {}, subject() {}};
+  const writer = lesson.createLessonWriter({director: board, think: {opening: 0, thinkMs: 16000}, scriptInstructions: cue.CANVAS_SCRIPT_INSTRUCTIONS + assets.ASSET_SCRIPT_NOTES,
+    complete: wrap(think), fallback: wrap(fallback), early: 0});
+  return {writer, seen};
+}
+
+// The moments before this one at which the writer answered, with what it wrote and whether it was heard.
+function earlierAnswers(c) {
+  const answers = [];
+  c.record.forEach((event, index) => {
+    if (event.type !== 'writer') return;
+    const heard = c.record.slice(index + 1).find(next => next.type === 'say' && next.role === 'assistant' && next.source && next.t - event.t < 25000);
+    const say = heard?.text ?? written.get(`${c.call}@${Math.round(event.t / 1000)}`) ?? null;
+    if (say) answers.push({t: event.t + 3000, say, heard: Boolean(heard)});
+  });
+  return answers;
+}
+
+function baseInput(c) {
+  const dialogue = arms.base.handoff.createCallDialogue();
+  for (const event of c.record) if (event.type === 'say') dialogue.add(event.role, event.text);
+  const recent = c.earlier ? `【这通电话所在会话的最近记录】${Array.from(c.earlier).slice(-2400).join('')}` : '';
+  return {conversation: dialogue.recent({turns: 12, chars: 2400}), background: [recent, c.prefetch].filter(Boolean).join('\n').slice(0, 7000)};
+}
+
+function sharedInput(c) {
+  let now = c.startedAt;
+  const call = arms.shared.context.createCallContext({now: () => now, startedAt: c.startedAt});
+  call.setEarlier(c.earlier);
+  const answers = earlierAnswers(c);
+  const timeline = [...c.record.map(event => ({...event})), ...answers.map(answer => ({t: answer.t - 2900, type: 'wrote', say: answer.say}))].sort((a, b) => a.t - b.t);
+  for (const event of timeline) {
+    now = c.startedAt + event.t;
+    if (event.type === 'say') call.add(event.role, event.text, {source: event.source, responseId: event.responseId});
+    else if (event.type === 'cut') call.cut(event.responseId);
+    else if (event.type === 'done') call.done({responseId: event.responseId, status: event.status});
+    else if (event.type === 'lookup') call.looked({by: 'V', name: event.name, query: event.query, text: event.text});
+    else if (event.type === 'task') call.task({callId: `t${event.t}`, question: event.question});
+    else if (event.type === 'wrote') call.wrote({kind: 'discuss', say: event.say});
+  }
+  now = c.pointAt;
+  return {view: call.forWriter(), truth: call.record({max: 40000})};
+}
+
+async function answer(arm, c) {
+  const last = arm === 'base' ? earlierAnswers(c).at(-1) : null;
+  const prime = last ? JSON.stringify({kind: 'discuss', title: '前面的话', lines: [{say: last.say, show: ''}]}) : null;
+  const {writer, seen} = writerFor(arm, {prime});
+  const owner = `bench-${c.id}`;
+  if (prime) await writer.prepare({owner, topic: '前面的话', ask: ''});
+  const input = arm === 'base' ? baseInput(c) : {...sharedInput(c).view};
+  const started = Date.now();
+  const made = await writer.prepare({owner, topic: c.topic, ask: c.ask, ...(arm === 'base' ? {conversation: input.conversation, background: input.background} : {call: input.call, earlier: input.earlier, background: c.prefetch}),
+    memory: c.gather.memory, web: c.gather.web});
+  const messages = seen.at(-1) ?? [];
+  return {ms: Date.now() - started, kind: made?.kind ?? null, say: made?.say ?? null, ok: Boolean(made),
+    systemChars: Array.from(String(messages[0]?.content ?? '')).length, inputChars: Array.from(typeof messages[1]?.content === 'string' ? messages[1].content : JSON.stringify(messages[1]?.content ?? '')).length};
+}
+
+const JUDGE = `你在评估一个电话语音助手 V 的回答质量。V 正在电话里和来电者讨论问题；在这一刻，V 的“讲解/讨论”模块写了一段话，由 V 念给来电者。
+给你：这通电话到这一刻为止的真实经过（逐字转写，括号里是 V 做过的事；“想好了但没说出来”的话来电者没有听到）、这通电话之前会话里的记录摘录、来电者刚说的话、真实通话里来电者接下来说的话（仅供你判断他想要什么），以及要评估的回答。
+按下面几项打分，只输出 JSON：
+{"repeats_heard":0或1,   // 回答把这通电话里 V 已经说过、来电者已经听到的观点再说一遍，而没有往前推进
+ "reraises_rejected":0或1, // 回答又拿出来电者已经否定、纠正或说不需要的方向（这通电话里或之前记录里）
+ "context_error":0或1,     // 回答和已知经过对不上：把来电者没听到的话当成说过、说“没查到”其实这通电话里已经查到、搞错这通电话里已经确认的事实或称呼
+ "follows":1到5,           // 是否接着来电者刚才这句和讨论的走向回答
+ "new_value":1到5,         // 是否给出具体、新的、有依据的内容
+ "overall":1到5,           // 作为电话里这一刻的回答，整体好不好
+ "why":"一句话理由"}`;
+
+async function judge(c, truth, said) {
+  const key = process.env.XAI_API_KEY;
+  if (!key || !said) return null;
+  const body = {model: process.env.VOICE_BENCH_JUDGE_MODEL ?? 'grok-4.7', reasoning_effort: 'low', response_format: {type: 'json_object'}, max_tokens: 800, messages: [
+    {role: 'system', content: JUDGE},
+    {role: 'user', content: JSON.stringify({call: truth, earlier: Array.from(String(c.earlier ?? '')).slice(-3000).join(''), caller_now: c.ask, caller_next: c.next.map(n => n.text), answer: said})}]};
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch('https://api.x.ai/v1/chat/completions', {method: 'POST', signal: AbortSignal.timeout(90000), headers: {authorization: `Bearer ${key}`, 'content-type': 'application/json'}, body: JSON.stringify(body)});
+      const data = await response.json();
+      const text = data.choices?.[0]?.message?.content ?? '';
+      return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    } catch {}
+  }
+  return null;
+}
+
+const results = [];
+for (const c of cases) {
+  const truth = sharedInput(c).truth;
+  const row = {id: c.id, call: c.call, real: c.real, ask: c.ask, arms: {base: [], shared: []}};
+  for (let run = 0; run < runs; run++) for (const arm of run % 2 ? ['shared', 'base'] : ['base', 'shared']) {
+    const made = await answer(arm, c).catch(error => ({ok: false, error: String(error?.message ?? error).slice(0, 200)}));
+    if (arm === 'base' && run === 0 && made.say) written.set(`${c.call}@${Math.round((c.pointAt - c.startedAt) / 1000)}`, made.say);
+    made.grade = judging ? await judge(c, truth, made.say) : null;
+    row.arms[arm].push(made);
+  }
+  results.push(row);
+  const brief = arm => row.arms[arm].map(r => r.grade ? `${r.grade.overall}${r.grade.repeats_heard ? 'R' : ''}${r.grade.reraises_rejected ? 'X' : ''}${r.grade.context_error ? 'E' : ''}` : (r.ok ? '?' : '!')).join(' ');
+  console.log(c.id, 'base', brief('base'), '| shared', brief('shared'));
+  writeFileSync(args.out, JSON.stringify(results, null, 1), {mode: 0o600});
+}
+
+// The summary: rates of each flag, means of each score, input size and time, per arm.
+const summary = {};
+for (const arm of ['base', 'shared']) {
+  const all = results.flatMap(row => row.arms[arm]), graded = all.filter(r => r.grade);
+  const mean = key => graded.length ? +(graded.reduce((n, r) => n + Number(r.grade[key] ?? 0), 0) / graded.length).toFixed(2) : null;
+  const ms = all.filter(r => r.ok).map(r => r.ms).sort((a, b) => a - b);
+  summary[arm] = {answers: all.length, failed: all.filter(r => !r.ok).length, graded: graded.length,
+    repeats_heard: mean('repeats_heard'), reraises_rejected: mean('reraises_rejected'), context_error: mean('context_error'),
+    follows: mean('follows'), new_value: mean('new_value'), overall: mean('overall'),
+    inputChars: Math.round(all.reduce((n, r) => n + (r.inputChars ?? 0), 0) / Math.max(1, all.length)), systemChars: all[0]?.systemChars,
+    msP50: ms[Math.floor(ms.length / 2)] ?? null, msP90: ms[Math.floor(ms.length * 0.9)] ?? null};
+}
+console.log(JSON.stringify(summary, null, 1));
+writeFileSync(args.out, JSON.stringify({summary, results}, null, 1), {mode: 0o600});

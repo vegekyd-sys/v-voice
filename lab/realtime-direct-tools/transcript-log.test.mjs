@@ -400,3 +400,11 @@ test('the lite backend keeps its timings and kinds, never a query or what was fo
  assert.deepEqual([rows[2].kind,rows[2].chars],['discuss',42]);
  assert.deepEqual([rows[3].from,rows[3].kind,rows[3].waitMs],['c1',undefined,121]);
 });
+
+test('what the writer was given from the call context is kept as sizes and counts, never words',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'lesson.context',voiceSessionId:'v1',callId:'c1',callChars:5200,earlierChars:1800,backgroundChars:3000,memoryChars:2400,webChars:0,turns:22,callerTurns:11,cut:2,scripts:2,unsaid:1,lookups:4,tasks:0,call:'SECRET',ask:'SECRET'}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual([rows[1].type,rows[1].callChars,rows[1].unsaid,rows[1].lookups],['lesson.context',5200,1,4]);
+});
