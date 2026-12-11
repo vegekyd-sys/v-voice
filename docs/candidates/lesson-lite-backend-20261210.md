@@ -16,8 +16,8 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `VOICE_LESSON_THINK` | 不开 | `1` 开启 |
-| `VOICE_LESSON_THINK_MODEL` | `anthropic/claude-sonnet-5.5` | 走 OpenRouter（需要 `OPENROUTER_API_KEY`），没有就保持原讲解 |
-| `VOICE_LESSON_THINK_REASONING` | `medium` | |
+| `VOICE_LESSON_THINK_MODEL` | `deepseek/deepseek-v4.1-flash` | 走 OpenRouter（需要 `OPENROUTER_API_KEY`），没有就保持原讲解。12-11 起不用 Sonnet 5.5（天懿：太贵），生产同为 DeepSeek Flash |
+| `VOICE_LESSON_THINK_REASONING` | `none`（不思考） | `low`/`medium`/`high` 打开思考 |
 | `VOICE_LESSON_THINK_OPENING` | `2` | 先交出去的句数；`0` 写完再一起交 |
 | `VOICE_LESSON_THINK_WEB_MS` | `1500` | 只查网页时（来电者没有记忆）最多等多久；同时查记忆时和记忆等一样久 |
 | `VOICE_LESSON_THINK_MEMORY_MS` | `3500` | 记忆检索最多等多久 |
@@ -56,7 +56,7 @@ GPT Live 1.1 默认 `explains:'speech'`（没有讲解工具）。要让它也�
 | gpt-6.2-sol medium | 3.5 / 6.9 s | 9.0 / 18.9 s |
 | claude-haiku-5.5 | 1.3 / 2.0 s | 3.8 / 5.6 s |
 
-强模型里 Sonnet 5.5 medium 第一句最快，内容也最具体，选它。deepseek-flash 不用来想。
+强模型里 Sonnet 5.5 medium 第一句最快，内容也最具体，12-10 曾选它；12-11 天懿真机试过 DeepSeek Flash 认为可用，Sonnet 太贵，改用 DeepSeek Flash（不思考）。
 
 深度主要取决于记忆有没有按时到：记忆在上限内返回的题，回答能引用真实的进展和用户自己说过的话，并且会反驳；记忆晚到的题，只能靠会话记录，容易偏题。V 上 `memory_search` 约 2.8–3.0 s，所以记忆的上限设 3.5 s；`web_search` 1.1–1.9 s，常常过不了 1.5 s，既然本来就要等记忆，网页和记忆等一样久，不多花时间。
 

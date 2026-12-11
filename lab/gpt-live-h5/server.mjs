@@ -1662,13 +1662,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const scriptMode=process.env.VOICE_MEDIA_SCRIPT??(assets?'vision':'off');
     const pictureData=async(url,signal)=>{const response=await fetch(url,{signal});const type=String(response.headers.get('content-type')??'').split(';')[0].trim();if(!response.ok||!/^image\/(png|jpe?g|webp)$/u.test(type))return '';const bytes=Buffer.from(await response.arrayBuffer());return bytes.length&&bytes.length<=4*1024*1024?`data:${type};base64,${bytes.toString('base64')}`:'';};
     const videoScript=assets&&['text','vision'].includes(scriptMode)?createVideoScriptWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1400'}),vision:scriptMode==='vision',look:pictureData,audit:event=>board.log?.(event)}):null;
-    // Lesson mode (experiment): its own flag. Through OpenRouter the writer is
-    // a stronger model thinking briefly: on real calls it was the only one
-    // tried that kept its facts straight (which Pokemon beats which), in about
-    // four seconds. The director's model is the fallback, and the writer where
-    // only a direct key is provisioned.
-    const routed=!(process.env.VOICE_BOARD_API_KEY??process.env.DEEPSEEK_API_KEY)&&Boolean(process.env.OPENROUTER_API_KEY);
-    const lessonModel=process.env.VOICE_BOARD_LESSON_MODEL??(routed?'anthropic/claude-sonnet-5.5':''),lessonReasoning=process.env.VOICE_BOARD_LESSON_REASONING??(process.env.VOICE_BOARD_LESSON_MODEL?'':'low');
+    // Lesson mode (experiment): its own flag. The director's model (DeepSeek Flash) writes lessons unless
+    // VOICE_BOARD_LESSON_MODEL names another; there is no stronger default (Tianyi 12-11: Sonnet 5.5 costs too much).
+    const lessonModel=process.env.VOICE_BOARD_LESSON_MODEL??'',lessonReasoning=process.env.VOICE_BOARD_LESSON_REASONING??'';
     const directorWriter=boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
     // Places recommended in a call (docs/places.md; VOICE_PLACES=1): looked up with the board's image-search key,
     // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
@@ -1682,12 +1678,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // The illustrator may put the places looked up in a call on its own pages (a map, cards; board-places.mjs PLACE_NOTES).
     if(places)board.places=places.recommender.shelf;
     // The lesson tool as the lite backend (lite-backend.mjs; VOICE_LESSON_THINK=1): V's one tool for depth, written by a
-    // strong model that answers fast (VOICE_LESSON_THINK_MODEL, through OpenRouter, thinking at VOICE_LESSON_THINK_REASONING)
+    // fast model (VOICE_LESSON_THINK_MODEL, through OpenRouter; DeepSeek Flash without thinking by default, Tianyi 12-11:
+    // Sonnet 5.5 costs too much; VOICE_LESSON_THINK_REASONING low/medium/high turns thinking on)
     // after one capped round of read-only lookups. VOICE_LESSON_THINK_OPENING: sentences handed over before the rest (0: all at once).
     const think=process.env.VOICE_LESSON_THINK==='1'?{opening:Number(process.env.VOICE_LESSON_THINK_OPENING??2),
       capMs:Number(process.env.VOICE_LESSON_THINK_WEB_MS??1500),memoryCapMs:Number(process.env.VOICE_LESSON_THINK_MEMORY_MS??3500)}:null;
     const thinkWriter=think?boardCompletionFromEnv({...process.env,VOICE_BOARD_API_KEY:undefined,DEEPSEEK_API_KEY:undefined,
-      VOICE_BOARD_MODEL:process.env.VOICE_LESSON_THINK_MODEL??'anthropic/claude-sonnet-5.5',VOICE_BOARD_REASONING:process.env.VOICE_LESSON_THINK_REASONING??'medium',VOICE_BOARD_MAX_TOKENS:'4000'}):null;
+      VOICE_BOARD_MODEL:process.env.VOICE_LESSON_THINK_MODEL??'deepseek/deepseek-v4.1-flash',VOICE_BOARD_REASONING:process.env.VOICE_LESSON_THINK_REASONING??'none',VOICE_BOARD_MAX_TOKENS:'4000'}):null;
     if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs OPENROUTER_API_KEY: the lesson tool stays as it was');
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
