@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-lookup-20261211-3",
-  "version": "voice-lookup.20261211.3",
-  "entryCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
-  "deviceEntryCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
-  "filesSha256": "ee81dc52f14afc2d1ae205be15e2db2f4f8027020fbe853a3cf7b498e727c271",
-  "registration": "voice-lookup-20261211-3/release.json",
-  "previousEntryCommit": "115c8709c1df5cdd44fbc91d796625af87219b14",
+  "release": "voice-noise-gate-20261211",
+  "version": "voice-noise-gate.20261211.1",
+  "entryCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
+  "deviceEntryCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
+  "filesSha256": "dc36eaffab8652899f289c368e237b57f6dd6dbdc079d5af306fec5ad5854c2b",
+  "registration": "voice-noise-gate-20261211/release.json",
+  "previousEntryCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-11T03:00:00+08:00",
-  "runtimeDifference": "撤回 #395 回声判定统一（SR 不再把同一句重复转写、反复重答）；保留先查再答、轻后台讨论、本人链接通话纪要；首页更新日志写明讨论更扎实。SR 自己念讲稿仍在生产关闭。"
+  "validatedAt": "2026-12-11T14:40:00+08:00",
+  "runtimeDifference": "豆包接入层加噪声风暴闸门：线路吵、噪声挡住 V 时，比来电者小很多的声音不再送给豆包，被停的讲解马上续播；线路安静时从不启用。SR 自己念讲稿仍在生产关闭。"
 }
