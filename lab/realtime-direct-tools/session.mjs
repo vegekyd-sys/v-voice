@@ -121,6 +121,10 @@ export const SPEAKER_SURFACE = '回答要简短口语化。不能把内容放到
 // How long an overlapped read may wait for its own dial's admission.
 const PREFETCH_VALID_MS=10000;
 const REPLY_CLOSE_WAIT_MS=10000;
+// A lesson waits until V has finished what it is saying, however long (V may answer at length by itself while the lesson
+// is written): read over it, the service stopped V mid-sentence; on SeedRealtime, read while V's answer was still being
+// made, it was closed without a word (raw probe 12-11). At most this long.
+const LESSON_AFTER_V_MS=45000;
 const SPEAKER_LONG_RESULT_NOTICE = '完整内容比较长，需要的话我可以整理成文档发到飞书。';
 const HELD_RESULT_NOTICE='刚才交代的那个任务已经有结果了，等会儿再细说。';
 export function speakerSpokenText(presentation) {
@@ -214,7 +218,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   // A reply of V's own that V stops itself (below): no caller cut in. An adapter that can drop it without telling the service
   // does (`retireReply`): the Doubao services take response.cancel for the caller cutting in and open a caller turn that
-  // never ends (production 12-11: 7 of 7 stops, each reconnected once the phone went quiet).
+  // never ends (production 12-11: 7 of 7 such stops, each reconnected once the phone went quiet).
   const dropOwnReply=s=>{if(s.bridge.retireReply)s.bridge.retireReply();else s.bridge.handleBargeIn({confirmed:true});};
   // The model may not say the job is done before it is (call ca2433b7: "后台整理好了"
   // 16 s before the task ended, then its own impressions as the result). Its text
@@ -224,15 +228,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(s.replyId!==responseId){s.replyId=responseId;s.replyHead='';}
     const head=final?text:(s.replyHead+text);
     s.replyHead=final?'':head.slice(0,200);
-    // A lesson is being written for this request. One short line while it is
-    // (“好，我想想怎么讲”) is welcome; answering the whole question meanwhile is
-    // not: the lesson would cut in half a minute of talk later (call 4132718f at 223 s).
-    if(s.lessonPending&&s.pending.has(s.lessonPending)&&Array.from(head).length>=(/^[\x00-\x7f]*$/u.test(head.slice(0,40))?170:64)){
-      s.droppedReply=final?null:responseId??null;
-      audit({type:'speech.lesson-preempt-cut',voiceSessionId:s.id,callId:s.lessonPending,responseId});
-      dropOwnReply(s);
-      return true;
-    }
+    // (V answering at length by itself while a lesson is written is no longer cut: cut, it sounded like a stop, and on the
+    // Doubao models the cancel left a caller turn that never ended, reconnected each time (12-11). The lesson waits for V
+    // to finish instead: LESSON_AFTER_V_MS.)
     const working=Boolean(s.backgroundCallId)&&s.pending.has(s.backgroundCallId)&&Boolean(s.backend.stage());
     if(!working||s.correctionAt&&Date.now()-s.correctionAt<NARRATION.idleMs||Date.now()-(s.nativeResultAt??0)<20000)return false;
     if(!claimsCompletion(head.slice(0,60)))return false;
@@ -1355,14 +1353,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             s.mediaRecovery?.started();
             // Today's news, or the caller's own projects: looked up first, with the tool
             // the model asked for or the one the words call for.
-            s.lessonPending=call.callId;
             // (experiment) V's backend agent writes the lesson itself, with its own memory and tools.
             if(lesson.source==='backend'&&!s.backend.snapshot()){
               const startedAt=Date.now();let script=null;
               try{const reply=await s.backend.run({question:lesson.brief({owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text}),context:'',callId:call.callId,signal:controller.signal});
                 script=lesson.accept({owner:s.id,text:reply?.result,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,startedAt});}
               catch(error){audit({type:'lesson.backend-failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});lesson.accept({owner:s.id,text:'',topic:call.args.topic,startedAt});}
-              if(s.lessonPending===call.callId)s.lessonPending=null;
               if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true,...(held&&script?{script:true}:{})});}
               else if(held)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
               result={lessonDelivered:Boolean(script),writer:'backend'};
@@ -1378,19 +1374,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
               const onPart=held&&Number(lesson.think.opening)>0?part=>{
                 if(opened||!current(s)||s.epoch!==epoch||controller.signal.aborted)return;
                 let resolve;const ready=new Promise(done=>{resolve=done;});
-                // (From here the model is saying the answer, so it is no longer a lesson pending: the guard against the model
-                // answering at length by itself while one is written would cut the opening as it is said.)
                 opened=part;restSlot=s.thinkRest={turn,callId:call.callId,kind:part.kind,ready,resolve,at:Date.now()};
-                if(s.lessonPending===call.callId)s.lessonPending=null;
                 audit({type:'lesson.opening',voiceSessionId:s.id,callId:call.callId,kind:part.kind,chars:Array.from(part.say).length});
                 ownerBridge.completeBackgroundTool(call.callId,{result:part.say},{spokenText:part.say,displayedFullResult:true,script:true,sayAs:sayAs(part.kind,{more:true})});
               }:null;
               try{script=await lesson.prepare({quiet:Boolean(s.unidentified||s.publicVoice||s.actorScoped),owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,signal:controller.signal,
                 conversation:s.dialogue?.recent({turns:12,chars:2400})??'',background:found.background,memory:found.memory,web:found.web,onPart,
                 ...(shown?{picture:{bytes:shown.bytes,type:shown.type}}:{}),...(shelfFor(s)?{assets:assets.digest(s.id),make:assets.canMake(s.id)&&!asksOnlyToFind(s.latestUserTurn?.text)}:{})});
-                if(script&&!held&&!opened)await quiet(s,8000);}
+                if(script&&!held&&!opened)await quiet(s,LESSON_AFTER_V_MS);}
               catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
-              finally{if(s.lessonPending===call.callId)s.lessonPending=null;}
               const handoff=script?.handoff??null;
               if(opened){
                 // Kept for the model's next call; an answer that failed after its opening simply has no more.
@@ -1423,9 +1415,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
               // V finishes the line it is on ("好，我想想怎么讲") before the lesson starts: cut off mid-sentence it sounded like two people.
               // (Not a held call: the model reads the script in the same turn as that line, after it; and its turn stays
               // open while the call waits, so this waited the whole 8 s every time.)
-              if(script&&!held)await quiet(s,8000);}
+              if(script&&!held)await quiet(s,LESSON_AFTER_V_MS);}
             catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
-            finally{if(s.lessonPending===call.callId)s.lessonPending=null;}
             if(current(s)&&s.epoch===epoch){
               // (`script` only for a held call: it is what the model is handed to read. Unheld, each model announces a script as
               // it did before scriptAsResult; Gemini reads a `script` notice word for word, which is not A/B'd for lessons.)

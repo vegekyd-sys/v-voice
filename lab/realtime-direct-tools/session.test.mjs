@@ -2003,27 +2003,9 @@ test('call 649709d0: a lesson about today looks it up first; a search made for a
  assert(!f.client.sent.some(e=>e.type==='end.accepted'));
 });
 
-test('call 4132718f: while a lesson is being written V may say one short line, not answer the question itself',async t=>{
- let release;const gate=new Promise(resolve=>{release=resolve;});
- const lesson={available:true,prepare:async()=>{await gate;return {say:'电动车靠电池和电机跑。'};}};
- const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson});t.after(()=>f.service.dispose());
- f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'给我讲解一下电动汽车和普通汽车的区别'});
- f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'电动汽车和燃油车的区别'})}]});
- assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
- f.event({type:'response.output_audio.started',response_id:'ack',tts_type:'default'});
- modelSays(f,'ack','好，我从最实际的角度讲。');
- await delay(10);
- assert(!f.audit.some(e=>e.type==='speech.lesson-preempt-cut'),'a short line is let through');
- f.event({type:'response.output_audio.started',response_id:'own',tts_type:'default'});
- modelSays(f,'own','简单说最核心的：普通车靠烧汽油或者柴油，有发动机，要加油；','电动车靠电池供电，有电机，要充电。加油几分钟满，充电快则半小时慢则几小时；油车跑远了随便找加油站。');
- assert(await until(()=>f.audit.some(e=>e.type==='speech.lesson-preempt-cut')),'its own full answer is stopped before it is heard');
- release();
- assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='explain_on_board')));
-});
-
-test('12-11: an answer V stops while a lesson is written is dropped without response.cancel, and the lesson is still read',async t=>{
- // (Production 12-11, SeedRealtime and SeedDuplex: the cancel opened a caller turn 0.1–0.4 s later that never ended; the
- // lesson was read over it and the call reconnected once the phone went quiet, every time.)
+test('V answering at length while a lesson is written is not cut; the lesson follows once V has finished (12-11)',async t=>{
+ // (Call 4132718f cut such an answer so the lesson would not cut in later. Cut, it sounded like a stop, and on the Doubao
+ // models the cancel opened a caller turn that never ended: production 12-11, a reconnect each time.)
  let release;const gate=new Promise(resolve=>{release=resolve;});
  const lesson={available:true,prepare:async()=>{await gate;return {say:'电动车靠电池和电机跑，燃油车靠发动机烧油。'};}};
  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{lesson});t.after(()=>f.service.dispose());
@@ -2033,19 +2015,16 @@ test('12-11: an answer V stops while a lesson is written is dropped without resp
  f.event({type:'response.function_call_arguments.done',response_id:'own',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'电动车和油车怎么选'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.call'&&e.name==='explain_on_board')));
  modelSays(f,'own','我先说说我的看法：看你每天开多远、家里能不能装充电桩，','还有当地电价和油价，再看你更在意安静还是加油方便，这几样想清楚了基本就有答案。');
- assert(await until(()=>f.audit.some(e=>e.type==='speech.lesson-preempt-cut')));
- assert(!f.upstream.sent.some(e=>e.type==='response.cancel'),'no cancel goes upstream');
- assert(f.audit.some(e=>e.type==='audio.clear'&&e.reason==='reply-retired'&&e.retiredResponseId==='own'),'the answer is cleared on the phone');
- const before=f.client.sent.filter(e=>e.type==='audio').length;
  audio('own',.5);
- assert.equal(f.client.sent.filter(e=>e.type==='audio').length,before,'the rest of the answer, still being made upstream, is not played');
  release();
- // Read while the service is still making the dropped answer, the lesson would replace it and be closed unsaid (raw probe 12-11).
- assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='explain_on_board')));
- await delay(100);
- assert(!heard(f).some(x=>x.includes('电动车靠电池和电机跑')),'not read while the dropped answer is still being made');
- f.event({type:'response.output_audio.done',response_id:'own'});
- assert(await until(()=>heard(f).some(x=>x.includes('电动车靠电池和电机跑'))),'read once it is made');
+ await delay(300);
+ assert(!f.audit.some(e=>e.type==='tool.delivered'&&e.name==='explain_on_board'),'the written lesson waits');
+ assert(!f.upstream.sent.some(e=>e.type==='response.cancel'),'nothing is cancelled upstream');
+ assert(!f.client.sent.some(e=>e.type==='audio.clear'),'V is not stopped on the phone');
+ assert.equal(f.client.sent.filter(e=>e.type==='audio').length,2,"all of V's answer plays");
+ assert(!heard(f).some(x=>x.includes('电动车靠电池和电机跑')),'the lesson is not read over V');
+ f.event({type:'response.output_audio.done',response_id:'own'});f.event({type:'response.done',response:{id:'own',status:'completed'}});
+ assert(await until(()=>heard(f).some(x=>x.includes('电动车靠电池和电机跑'))),'it follows once V has finished');
 });
 
 test('call 83315f5d: when no script can be written V answers the question itself instead of stopping',async t=>{
