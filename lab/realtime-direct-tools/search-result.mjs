@@ -58,6 +58,25 @@ export function memoryDigest(details,{whole=false}={}){
 }
 
 export const shanghaiDate=(now=new Date())=>now.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+const WEEKDAYS=['日','一','二','三','四','五','六'];
+/** "2026-12-12 星期六 10:46" in Shanghai: what "now" is for the caller. */
+export function shanghaiNow(now=new Date()){
+  const day=new Date(now.toLocaleString('en-US',{timeZone:'Asia/Shanghai'}));
+  return `${shanghaiDate(now)} 星期${WEEKDAYS[day.getDay()]} ${now.toLocaleTimeString('sv-SE',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'})}`;
+}
+const dayText=(now,offset)=>{const [y,m,d]=shanghaiDate(new Date(now.getTime()+offset*86400000)).split('-').map(Number);return `${y}年${m}月${d}日`;};
+/**
+ * A search engine reads "今天NBA赛程" with no idea which day that is, and answers with whatever schedule page ranks
+ * (12-12: two wrong schedules in a row). The caller's relative day is written as the Shanghai date it means.
+ */
+export function anchoredQuery(text,now=new Date()){
+  return String(text??'').replace(/今天|今日|今晚|明天|明晚|昨天|昨晚/gu,word=>{
+    const offset=word.startsWith('明')?1:word.startsWith('昨')?-1:0;
+    return dayText(now,offset)+(word.endsWith('晚')?'晚上':'');
+  }).trim();
+}
+/** Said beside a web search result: which day it is for the caller, and that a page's date may be another place's. */
+export const searchDateNote=(now=new Date())=>`现在是北京时间 ${shanghaiNow(now)}。网页上的日期可能是当地日期（比如美国比北京晚 13–16 小时），说给用户时按北京时间讲；以日期最近的资料为准。`;
 /** A search or memory result as a few plain lines, or null when it is not one. */
 export function searchResultText(name,result,options={}){
   const value=compactSearchResult(name,result),details=value?.details&&typeof value.details==='object'?value.details:value;
@@ -68,6 +87,9 @@ export function searchResultText(name,result,options={}){
  * season's pages, and a lesson was written from them. The year is written out and the month added.
  */
 export function datedQuery(text,now=new Date()){
+  // A relative day ("今天") is already a whole date once anchored: nothing more to add.
+  const anchored=anchoredQuery(text,now);
+  if(anchored!==String(text??'').trim())return anchored.slice(0,200);
   const [year,month]=shanghaiDate(now).split('-'),query=String(text??'').replace(/今年/gu,`${year}年`).trim();
   return /\b20\d\d\b/u.test(query.replace(`${year}年`,''))?query:`${query} ${year}年${Number(month)}月 最新`.slice(0,200);
 }
