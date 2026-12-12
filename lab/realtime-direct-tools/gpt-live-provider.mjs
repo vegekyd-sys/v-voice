@@ -303,13 +303,13 @@ export class GptLiveBridge {
   cancelPendingResponse(){this.handleBargeIn();}
   // The long job runs on; the model says it has started and keeps talking.
   // `facts` (call-handoff.mjs): what happens to the task after the call, for the model to tell in its own words.
-  beginBackgroundTool(callId,_question,{facts}={}){
+  beginBackgroundTool(callId,_question,{facts,thinking}={}){
     const entry=this.delegations.get(callId);
     this.background.add(callId);
     if(!entry||entry.state==='done')return;
     entry.state='background';
     // A fact, not a line to say: the model has already answered that it is on it.
-    this.append(entry.name==='explain_on_board'?'讲解稿正在准备，几秒后给你。稿子到之前不要自己讲内容，也不用再说话。':'已受理，正在办，完成后会有结果。你已经答应过了，不用再说一遍；结果回来之前不能说办好了、查到了、有结果了，之后正常聊天。'+(facts?String(facts):''),{...this.on(callId),channel:'commentary'});
+    this.append(entry.name==='explain_on_board'?thinking??'讲解稿正在准备，几秒后给你。稿子到之前不要自己讲内容，也不用再说话。':'已受理，正在办，完成后会有结果。你已经答应过了，不用再说一遍；结果回来之前不能说办好了、查到了、有结果了，之后正常聊天。'+(facts?String(facts):''),{...this.on(callId),channel:'commentary'});
   }
   adoptBackgroundTool(callId){this.background.add(callId);}
   // The task has finished and what it found is being written up to be told.

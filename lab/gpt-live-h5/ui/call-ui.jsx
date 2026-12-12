@@ -7,6 +7,7 @@ import {createPortal, flushSync} from 'react-dom';
 import {clock, resolveStatus, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
 import {Board, ConversationPhotos} from './board.jsx';
+import {ReportReplay} from './board-replay.jsx';
 import {frameJpeg} from '../camera-photo.mjs';
 import {previewImageUrl} from '../media-references.mjs';
 import {Camera} from './camera.jsx';
@@ -433,7 +434,7 @@ function SessionSheet({state,actions}) {
  if(!value)return null;
  const report=value.report, binding=value.kind==='binding';
  const conversation=value.conversation??state.conversation;
- return createPortal(<dialog ref={dialog} className={`session-dialog${binding?' binding-dialog':''}`} aria-labelledby="sessionSheetTitle" onCancel={actions.closeSessionSheet}>
+ return createPortal(<dialog ref={dialog} className={`session-dialog${binding?' binding-dialog':''}${value.board?' report-replay-dialog':''}`} aria-labelledby="sessionSheetTitle" onCancel={actions.closeSessionSheet}>
   <header><div><span className="session-eyebrow">{binding?'V Voice for iPhone':'通话记录'}</span><h2 id="sessionSheetTitle">{binding?'在 iPhone 继续。':report?.name??'完整对话'}</h2></div><button type="button" aria-label="关闭" onClick={actions.closeSessionSheet}>×</button></header>
   <div className="session-dialog-body">
    {value.error&&<p role="alert" className="session-error">{value.error}</p>}
@@ -456,10 +457,12 @@ function SessionSheet({state,actions}) {
     </div>
    </>:<>
     {value.busy&&<p role="status">正在读取通话…</p>}
-    {report&&<><p className="session-muted">{new Date(report.startedAt).toLocaleString('zh-CN')} · {clock(report.durationMs)} · {report.endedAt?'通话已结束':'通话进行中'}</p>
+    {report&&(value.board?<ReportReplay report={report} record={value.board} loadPhoto={value.loadPhoto}><p className="session-muted">{new Date(report.startedAt).toLocaleString('zh-CN')} · {clock(report.durationMs)} · {report.endedAt?'通话已结束':'通话进行中'}</p>
+     <section className="call-report-summary"><h3>这通电话聊了什么</h3><p>{report.summary}</p>{report.pendingTasks&&<p className="session-muted">部分任务仍在后台处理，请以会话后续结果为准。</p>}</section>
+     </ReportReplay>:<><p className="session-muted">{new Date(report.startedAt).toLocaleString('zh-CN')} · {clock(report.durationMs)} · {report.endedAt?'通话已结束':'通话进行中'}</p>
      <section className="call-report-summary"><h3>这通电话聊了什么</h3><p>{report.summary}</p>{report.pendingTasks&&<p className="session-muted">部分任务仍在后台处理，请以会话后续结果为准。</p>}</section>
      <h3 className="report-transcript-heading">完整对话</h3><div className="report-transcript">{report.turns.map(row=><article key={row.id} data-role={row.role}><span>{row.role==='user'?'你':'V'}{row.interrupted?' · 被打断':''}</span><p>{row.text}</p></article>)}{!report.turns.length&&<p className="session-muted">没有可保存的对话。</p>}</div>
-    </>}
+    </>)}
    </>}
   </div>
  </dialog>,document.body);

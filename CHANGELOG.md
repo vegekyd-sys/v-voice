@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-12 — Discussions stay with the writer; one acknowledgement; dated searches; goodbye ends the call (`voice-discussion.20261212.1`)
+
+Combines #408, #409, #410, #411, #412, #413, #414, #415, #416 and #418 in `claude/combined-20261212`. Checked on the combined candidate with synthetic SeedRealtime and GPT Live 1.1 calls (questions only) and by Tianyi on a real phone (12-12 13:01, 14:59).
+
+- Discussion mode (#412, #418): the writer is V thinking for itself, with the call's own context. Once a discussion has started, the voice model gets a silent note to hand follow-ups back to the writer; if the voice model only acknowledged a discussion turn without calling it, the host starts the writer (`discussion.started`). The begin result tells the model to say one short line and not answer itself; a model that answers anyway (80+ characters) has the script dropped (`lesson.superseded`). Synthetic SR call: 5/5 discussion turns went to the writer, script about 8 s after the question, no doubles.
+- Lessons are never cut for V's own answer (#408, #411); a lesson halted by a wordless turn resumes at once and the model is told it was not finished (#415).
+- Search (#414): the voice prompt carries the Shanghai date and time and asks for concrete dates in time-sensitive queries; web results carry a note to convert foreign local dates to Beijing time. `search.trace` logs queries and result titles.
+- Goodbye (#416): the per-turn judge also asks whether the caller is saying goodbye (0.8); if the model did not end the call, the host does (`host-farewell`). The Decisions evaluator now asks each question in its own request (it only ever sent the first).
+- Board (#409, #410): no flicker between two zoom levels; a call's board is kept with its report and replayed beside the conversation.
+- Call minutes on DeepSeek's own API without thinking (#413).
+- Production config: `VOICE_LESSON_THINK_GATEWAY_API_KEY` set and `VOICE_LESSON_THINK_REASONING=high`, as on the candidate.
+- Known issues: background TV speech can be taken as the caller; memory can steer a discussion's angle; the host can start the writer after V asked the caller a question; foreign sports schedules can still be mixed up across dates; a places lookup ignored a location that had been found.
+
 ## 2026-12-11 — In a noisy place, SeedRealtime no longer silences V: noise storm gate (`voice-noise-gate.20261211.1`)
 
 On a production call from a taxi (12-11 09:48) SeedRealtime took the radio and navigation for the caller, opened a turn about every second and stopped V's speech each time to answer it: a lesson was never heard for 73 s, then the session failed. The service has no setting for this (raw protocol: `turn_detection` and `push_to_talk` ignored; muting or turning the line down cancels V's speech), so #406 gates the line in the Doubao adapter, only while noise holds V back (`lab/noise-storm-gate.mjs`, trait `noiseGate:'storm'` for SeedRealtime and SeedDuplex, `'off'` by `VOICE_MODEL_TRAITS`):

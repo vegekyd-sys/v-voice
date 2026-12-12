@@ -36,11 +36,11 @@ async function fixture(t,extra={}) {
 
 test('a task verdict keeps which question was asked and the lookup names, nothing V or the caller said',async t=>{
  const f=await fixture(t);f.created();
- assert(f.log.audit({type:'task.promise-judged',voiceSessionId:'v1',handOn:true,silent:false,followOn:true,looked:['web_search','SECRET words',7],probability:0.94,ms:347,said:'SECRET'}));
+ assert(f.log.audit({type:'task.promise-judged',voiceSessionId:'v1',handOn:true,silent:false,followOn:true,looked:['web_search','SECRET words',7],probability:0.94,farewell:false,farewellProbability:0.12,ms:347,said:'SECRET'}));
  assert(f.log.audit({type:'task.promise-started',voiceSessionId:'v1',callId:'host-task-1',silent:false,followOn:true,request:'SECRET'}));
  await f.log.close();const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
- assert.equal(rows[1].followOn,true);assert.deepEqual(rows[1].looked,['web_search']);assert.equal(rows[1].probability,0.94);
+ assert.equal(rows[1].followOn,true);assert.deepEqual(rows[1].looked,['web_search']);assert.equal(rows[1].probability,0.94);assert.equal(rows[1].farewell,false);assert.equal(rows[1].farewellProbability,0.12);
  assert.equal(rows[2].followOn,true);
 });
 
@@ -198,9 +198,18 @@ test('where a background result went is recorded without its content',async t=>{
 
 test('ending diagnostics retain only fixed lifecycle stages',async t=>{
  const f=await fixture(t);f.created();
- for(const stage of ['farewell-requested','farewell-unavailable'])assert(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage,text:'SECRET',apiKey:'SECRET'}));
+ for(const stage of ['farewell-requested','farewell-unavailable','host-farewell'])assert(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage,text:'SECRET',apiKey:'SECRET'}));
  assert.equal(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage:'SECRET'}),false);
- await f.log.close();const rows=await f.rows();assert.equal(rows.filter(r=>r.type==='call.ending').length,2);assert(!JSON.stringify(rows).includes('SECRET'));
+ await f.log.close();const rows=await f.rows();assert.equal(rows.filter(r=>r.type==='call.ending').length,3);assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
+test('a search trace keeps the words searched and the titles and dates found, never the passages',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'search',name:'web_search',query:'2026年12月12日赛程',results:[{title:'赛程表',site:'example',published:'2026-12-11',snippet:'SECRET'}],apiKey:'SECRET'}));
+ assert.equal(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'x',name:'exec',asked:'SECRET'}),false);
+ await f.log.close();const row=(await f.rows()).find(r=>r.type==='search.trace');
+ assert.equal(row.query,'2026年12月12日赛程');assert.deepEqual(row.results,[{title:'赛程表',site:'example',published:'2026-12-11'}]);
+ assert(!JSON.stringify(row).includes('SECRET'));
 });
 
 test('search timing keeps bounded scalar metadata without results or arbitrary debug fields',async t=>{
@@ -399,4 +408,24 @@ test('the lite backend keeps its timings and kinds, never a query or what was fo
  assert.deepEqual(rows[1].lookups,[{name:'memory_search',ms:2100,chars:900},{late:true},{name:'web_search',ms:40,failed:true}]);assert.equal(rows[1].ms,2101);
  assert.deepEqual([rows[2].kind,rows[2].chars],['discuss',42]);
  assert.deepEqual([rows[3].from,rows[3].kind,rows[3].waitMs],['c1',undefined,121]);
+});
+
+test('what the writer was given from the call context is kept as sizes and counts, never words',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'lesson.context',voiceSessionId:'v1',callId:'c1',callChars:5200,earlierChars:1800,backgroundChars:3000,memoryChars:2400,webChars:0,turns:22,callerTurns:11,cut:2,scripts:2,unsaid:1,lookups:4,tasks:0,call:'SECRET',ask:'SECRET'}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual([rows[1].type,rows[1].callChars,rows[1].unsaid,rows[1].lookups],['lesson.context',5200,1,4]);
+});
+
+test('discussion mode is kept as flags and numbers, never words',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'discussion.on',voiceSessionId:'v1',chars:120,topic:'SECRET'}));
+ assert(f.log.audit({type:'discussion.turn',voiceSessionId:'v1',turn:2,discussion:true,probability:0.9,ms:300,toWriter:false,turnText:'SECRET'}));
+ assert(f.log.audit({type:'discussion.started',voiceSessionId:'v1',callId:'host-lesson-1',said:true,turn:'SECRET'}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual([rows[1].type,rows[1].chars],['discussion.on',120]);
+ assert.deepEqual([rows[2].turn,rows[2].discussion,rows[2].probability,rows[2].ms,rows[2].toWriter],[2,true,0.9,300,false]);
+ assert.deepEqual([rows[3].type,rows[3].callId,rows[3].said],['discussion.started','host-lesson-1',true]);
 });

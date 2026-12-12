@@ -2567,3 +2567,25 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-source { grid-column: 3; justify-self: end; font-size: 11px; color: var(--faint); white-space: nowrap; }
 /* A short phone: the map gives way, so the card being spoken fits under it above the call's own captions. */
 @media (max-height: 760px) { .board-place-map { max-height: 22vh; } .board-place-amap { max-height: 30vh; min-height: 170px; } }
+
+/* A call's board looked back at beside its conversation (ui/board-replay.jsx). */
+.report-replay-dialog{width:min(1120px,calc(100vw - 20px))}
+.report-replay-dialog .session-dialog-body{padding:0}
+.report-replay{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);height:min(74dvh,780px)}
+.report-replay-board{position:relative;display:flex;min-width:0;min-height:0;border-right:1px solid #e9e4ed;background:#fdfbf8}
+.report-replay-board>.board{flex:1 1 auto}
+.report-replay-board .board-close{visibility:hidden}
+.report-replay-empty{margin:auto;color:#958a9e;font-size:13px}
+.report-replay-play{position:absolute;right:14px;bottom:14px;z-index:3;min-width:64px;min-height:36px;border:0;border-radius:999px;padding:6px 16px;background:#6b4b91;color:#fff;box-shadow:0 6px 18px #6b4b9140}
+.report-replay-play[aria-pressed=true]{background:#41374d}
+.report-replay-talk{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 22px 45%}
+.report-replay-talk .report-transcript article{cursor:pointer}
+.report-replay-talk .report-transcript article>p{transition:box-shadow .2s}
+.report-replay-talk .report-transcript article[data-reading]>p{box-shadow:0 0 0 2px #e2457a66}
+.report-replay-mark{align-self:center;font-size:12px;color:#7b5c9c;background:#f0eaf6;border-radius:999px;padding:2px 12px;margin-top:4px}
+@media (max-width:760px){
+ .report-replay{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,48%) minmax(0,1fr);height:76dvh}
+ .report-replay-board{border-right:0;border-bottom:1px solid #e9e4ed}
+ .report-replay-talk{padding:12px 16px 45%}
+}
+@media (prefers-reduced-motion:reduce){.report-replay-talk .report-transcript article>p{transition:none}}

@@ -128,6 +128,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // Which tool a GPT Live delegation became and how it was decided; never the words.
     if(event.type==='gpt-live.routed')return enqueue({...owner,type:event.type,name:typeof event.name==='string'?event.name.slice(0,80):null,via:['decision','model','fallback','none'].includes(event.via)?event.via:'none',...(Number.isSafeInteger(event.elapsedMs)&&event.elapsedMs>=0?{elapsedMs:event.elapsedMs}:{}),...(event.ahead===true?{ahead:true}:{}),...(typeof event.said==='string'?{said:event.said.slice(0,200)}:{})});
+    // The words of a search and the titles and dates it came back with (Tianyi 12-12: a wrong answer about "today"
+    // has to be traceable to what was searched). Never the passages themselves.
+    if(event.type==='search.trace'){
+      if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;
+      const text=(value,max)=>typeof value==='string'?Array.from(value).slice(0,max).join(''):undefined;
+      const results=(Array.isArray(event.results)?event.results:[]).slice(0,8).map(row=>Object.fromEntries(Object.entries({title:text(row?.title,120),site:text(row?.site,60),published:text(row?.published,40),path:text(row?.path,120)}).filter(([,v])=>v)));
+      return enqueue({...owner,type:event.type,name:event.name,callId:event.callId.slice(0,160),query:text(event.query,300),results});
+    }
     if(event.type==='tool.search-metrics'){
       if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;
       const safe={name:event.name,callId:event.callId.slice(0,160)};
@@ -168,6 +176,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof item?.name==='string'&&/^[a-z_]{1,40}$/u.test(item.name)?{name:item.name}:{}),...(ms(item?.ms)!==undefined?{ms:ms(item.ms)}:{}),
         ...(ms(item?.chars)!==undefined?{chars:ms(item.chars)}:{}),...(item?.late===true?{late:true}:{}),...(item?.failed?{failed:true}:{})}))});
     }
+    // What the writer was given from the call's one context (call-context.mjs): sizes and counts, never words.
+    if(event.type==='lesson.context'&&typeof event.callId==='string'){
+      const safe={callId:event.callId.slice(0,80)};
+      for(const key of ['callChars','earlierChars','backgroundChars','memoryChars','webChars','turns','callerTurns','cut','scripts','unsaid','lookups','tasks'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      return enqueue({...owner,type:event.type,...safe});
+    }
     if(['lesson.opening','lesson.continued','speech.lesson-preempt-cut'].includes(event.type)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,80),
       ...(typeof event.from==='string'?{from:event.from.slice(0,80)}:{}),...(['lesson','discuss','answer','handoff'].includes(event.kind)?{kind:event.kind}:{}),
       ...(Number.isFinite(event.chars)?{chars:Math.max(0,Math.round(event.chars))}:{}),...(Number.isFinite(event.waitMs)?{waitMs:Math.max(0,Math.round(event.waitMs))}:{})});
@@ -202,7 +216,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // "做到哪了" answered from this call's own task lines: how many, and whether a step was known. No words.
     if(event.type==='backend.status-answered')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,160)}:{}),lines:Number.isSafeInteger(event.lines)&&event.lines>=0?Math.min(event.lines,8):0,step:event.step===true,...(event.finished===true?{finished:true}:{})});
     if(event.type==='call.ending'){
-      if(!['farewell-requested','farewell-unavailable'].includes(event.stage))return false;
+      // (host-*: the host ended the call itself: a long silence, a call too long, or a goodbye V did not act on.)
+      if(!['farewell-requested','farewell-unavailable','host-silence','host-max-duration','host-farewell'].includes(event.stage))return false;
       return enqueue({...owner,type:event.type,stage:event.stage});
     }
     if(event.type==='speech.control'){
@@ -243,7 +258,20 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // (Calls 0ff21072 and d9ea18f2, 12/09: without them, a hand-on after V's own web search read as one after no lookup.)
     if(event.type==='task.promise-judged')return enqueue({...owner,type:event.type,handOn:event.handOn===true,silent:event.silent===true,
       ...(typeof event.followOn==='boolean'?{followOn:event.followOn}:{}),
+      ...(typeof event.farewell==='boolean'?{farewell:event.farewell,farewellProbability:Number.isFinite(event.farewellProbability)&&event.farewellProbability>=0&&event.farewellProbability<=1?event.farewellProbability:null}:{}),
       ...(Array.isArray(event.looked)?{looked:event.looked.filter(name=>typeof name==='string'&&/^[a-z_]{1,40}$/u.test(name)).slice(0,8)}:{}),
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    // Discussion mode (discussion.mjs): when it went on, and for each caller turn after it whether it was judged a
+    // discussion turn and whether it went to explain_on_board. Numbers and flags only.
+    if(event.type==='discussion.on')return enqueue({...owner,type:event.type,...(Number.isSafeInteger(event.chars)?{chars:event.chars}:{})});
+    if(event.type==='lesson.duplicate')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
+    if(event.type==='lesson.superseded')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),
+      ...(Number.isSafeInteger(event.ownChars)?{ownChars:event.ownChars}:{}),...(Number.isSafeInteger(event.scriptChars)?{scriptChars:event.scriptChars}:{})});
+    if(['discussion.started','discussion.nudged'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.said==='boolean'?{said:event.said}:{})});
+    if(event.type==='discussion.turn')return enqueue({...owner,type:event.type,toWriter:event.toWriter===true,...(event.started===true?{started:true}:{}),
+      discussion:typeof event.discussion==='boolean'?event.discussion:null,...(Number.isSafeInteger(event.turn)?{turn:event.turn}:{}),
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(['task.promise-started','task.promise-nudged','task.promise-adopted'].includes(event.type))return enqueue({...owner,type:event.type,

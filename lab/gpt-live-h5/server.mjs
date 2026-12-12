@@ -28,6 +28,7 @@ import { createAvatarReactionSelector, avatarEvaluatorFromEnv } from "./avatar-d
 import { AVATAR_FILES, taskActivity } from "./avatar-state.mjs";
 import { createVoiceAccess, REMEMBERED_TTL_MS } from "./access.mjs";
 import {createConversationCalls,callIdValid,callSummarizerFromEnv} from '../../lib/conversation-calls.mjs';
+import {createBoardHistory} from './board-history.mjs';
 import {readRelayUsage} from '../../lib/relay-usage.mjs';
 import {createIosBindings,iosAppDownload,IosBindingAuthorizationError} from '../../lib/ios-bindings.mjs';
 import { createConversationEntries } from "../../lib/conversation-entries.mjs";
@@ -51,10 +52,12 @@ import {seedRealtimeVoice} from '../realtime-direct-tools/seedrealtime-provider.
 import {seeduplexVoice} from '../seeduplex-realtime-provider.mjs';
 import {idleHangupFromEnv} from '../realtime-direct-tools/idle-hangup.mjs';
 import {boardCompletionFromEnv,boardDirectorFromEnv,boundedBoardRequest} from './board-director.mjs';
+import {lessonWriterFromEnv} from './lite-backend.mjs';
 import {createFloorJudge,floorJudgeFromEnv,createOpenAIDecisionEvaluator} from '../realtime-direct-tools/floor-judge.mjs';
 import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subjects.mjs';
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
 import {createTaskPromiseJudge} from '../realtime-direct-tools/task-promise.mjs';
+import {createDiscussionJudge} from '../realtime-direct-tools/discussion.mjs';
 import {createTaskReplyWriter} from '../realtime-direct-tools/task-reply.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
@@ -238,6 +241,12 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       models:entryModels(binding).map(m=>m.id==='gpt-live'?{...m,available:false}:m)}:binding.callerIdentity?{accountLabel:binding.callerIdentity.displayName||'飞书账号已连接',accountLoginHref:phoneLogin?.confirmation?`${basePath}/feishu/confirm?phone=${encodeURIComponent(binding.id)}`:`${basePath}/feishu?phone=${encodeURIComponent(binding.id)}&retry=1`}:{}),...(binding.cliManaged?{iosBindingAvailable:false,accountLoginHref:null,confirmationAvailable:false}:{})};
   };
   const callReports=createConversationCalls({gateway,directory:callReportsDirectory,publicOrigin,basePath,summarize:callSummarize,audit:callControlAudit});
+  // A call that has a report keeps its board with it (board-history.mjs): the report's page shows the
+  // board as it was at each line. A call with no report (a guest's) keeps nothing, as before.
+  const boardHistory=board&&callReportsDirectory?createBoardHistory({directory:join(callReportsDirectory,'boards'),board,photos:boardPhotos,assets:boardAssets,audit:callControlAudit}):null;
+  const beginReport=(binding,target,ownerId,options)=>{const report=callReports.begin(binding,target,ownerId,options);if(report)boardHistory?.watch(ownerId);return report;};
+  // (The board is kept first: letting it go drops it from the director.)
+  const forgetBoard=id=>{void boardHistory?.finish(id);board?.forget(id);};
   const accessors = new Map();
   const entryAccess = binding => {
     if (!hosted) return null;
@@ -342,7 +351,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   // something takes its audio, a page whose network went. What it had on the board is kept for it a little
   // while and goes on with the next session; a hang-up, or no redial in time, lets it go.
   const CARRY_MS = 120000;
-  const letGo = (context, id) => { if (context.lost && (!id || context.lost.id === id)) { clearTimeout(context.lost.timer); board?.forget(context.lost.id); context.lost = null; } };
+  const letGo = (context, id) => { if (context.lost && (!id || context.lost.id === id)) { clearTimeout(context.lost.timer); forgetBoard(context.lost.id); context.lost = null; } };
   const keepForRedial = (context, id) => {
     letGo(context);
     const timer = setTimeout(() => letGo(context, id), CARRY_MS); timer.unref?.();
@@ -352,7 +361,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     const lost = context.lost; if (!lost) return;
     clearTimeout(lost.timer); context.lost = null;
     const carried = board?.adopt?.(id, lost.id) === true;
-    if (!carried) board?.forget(lost.id);
+    if (carried) boardHistory?.adopt(id, lost.id); else forgetBoard(lost.id);
     callControlAudit({type:'call.carried',voiceSessionId:id,from:lost.id,board:carried});
   };
   const close = async (context = local, {redial = false, why = 'requested'} = {}) => {
@@ -366,7 +375,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if(old)speakerRouting?.close(old.reservation.voiceSessionId);
     if (old) visual.forget(old.reservation.voiceSessionId);
     // (A new dial while the last call was never hung up: that call is being connected again.)
-    if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); board?.forget(old.reservation.voiceSessionId); } }
+    if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); forgetBoard(old.reservation.voiceSessionId); } }
     if (old?.direct) await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : why);
     else if (old) await (old.gateway??gateway).request("talk.client.close", { sessionKey: old.sessionKey, voiceSessionId: old.reservation.voiceSessionId });
     if(old)rememberClosedCall(context,old.reservation.voiceSessionId);
@@ -382,7 +391,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(!old?.direct||directVoice.hasSession(old.reservation.voiceSessionId))continue;
       old.improv?.close();
       visual.forget(old.reservation.voiceSessionId);
-      if(board?.adopt&&directVoice.lostCall?.(old.reservation.voiceSessionId))keepForRedial(context,old.reservation.voiceSessionId);else board?.forget(old.reservation.voiceSessionId);
+      if(board?.adopt&&directVoice.lostCall?.(old.reservation.voiceSessionId))keepForRedial(context,old.reservation.voiceSessionId);else forgetBoard(old.reservation.voiceSessionId);
       rememberClosedCall(context,old.reservation.voiceSessionId);
       context.active=null;
       const owner=context.avatarOwners?.get(old.reservation.voiceSessionId);if(owner)owner.endedAt=Date.now();
@@ -493,7 +502,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const inputPolicy = params.inputPolicy ?? 'speaker';
         const improv = params.improvLive === true && !params.nativeRuntimeVersion && improvAllowed(binding) ? createImprovShow({run:director,story:process.env.VOICE_IMPROV_STORY!=='0'}) : null;
         // Tianyi's own entries pay for media like the session's background tasks do: with the owner's account.
-        const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>callReports.begin(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{})});
+        const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{})});
         context.active={improv,sessionKey,gateway:callGateway,reservation,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie,meta};
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
         carryOn(context,reservation.voiceSessionId);
@@ -503,7 +512,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         return reply(200,reservation);
       }
       const reservation = await callGateway.request("talk.client.create", { sessionKey, provider: gptProvider, model: "gpt-live-1-codex", voice: "sol", mode: "realtime", transport: "webrtc", brain: "agent-consult", capabilities: ["voice-transcript"] }, { timeoutMs: 45000 });
-      const replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:reservation.voiceSessionId,audit:callControlAudit,callReport:callReports.begin(binding,replyTarget,reservation.voiceSessionId,reportOptions),onStatus:value=>{for(const response of context.listeners)response.write(`data: ${JSON.stringify({type:'reply.sync',voiceSessionId:reservation.voiceSessionId,...value})}\n\n`);}});
+      const replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:reservation.voiceSessionId,audit:callControlAudit,callReport:beginReport(binding,replyTarget,reservation.voiceSessionId,reportOptions),onStatus:value=>{for(const response of context.listeners)response.write(`data: ${JSON.stringify({type:'reply.sync',voiceSessionId:reservation.voiceSessionId,...value})}\n\n`);}});
       const taskDelivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:reservation.voiceSessionId,replyDelivery,
         ...(gptProvider==='v-voice-gpt-live'?{readNativeResult:runId=>callGateway.request('voice.product.task-result',{clientSecret:reservation.clientSecret,runId},{timeoutMs:10000})}:{}),
         audit:callControlAudit,onIdle:()=>{nativeTaskOwners.delete(taskDelivery);if(nativeTasks.get(reservation.voiceSessionId)===taskDelivery)nativeTasks.delete(reservation.voiceSessionId);}});
@@ -1040,6 +1049,16 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       } else if (!String(req.headers.cookie ?? "").split(/;\s*/u).includes(`v_live_experiment=${cookie}`)) return json(res, 401, { error: "请先打开实验页面" });
       releaseClosedDirectCalls();
       context.touchedAt = Date.now();
+      if(req.method==='GET'&&/^\/api\/calls\/[a-f0-9-]{36}\/board(?:-photo)?$/u.test(pathname)){
+        // The board a call left (board-history.mjs), for the same readers as its report, and its photographs.
+        const [id,what]=pathname.slice('/api/calls/'.length).split('/'),report=boardHistory?await callReports.load(binding,id):null;
+        const record=report?await boardHistory.read(report.ownerId):null;
+        if(!record)return json(res,404,{error:'这通电话没有保存的画板。'});
+        if(what==='board'){const {voiceSessionId:_,...kept}=record;return json(res,200,kept);}
+        const name=url.searchParams.get('name')??'',found=Object.values(record.photos??{}).includes(name)?await boardHistory.photo(report.ownerId,name):null;
+        if(!found)return json(res,404,{error:'没有这张照片。'});
+        res.writeHead(200,{'content-type':found.type,'cache-control':'private, max-age=86400','content-length':found.bytes.length});res.end(found.bytes);return;
+      }
       if(req.method==='GET'&&pathname.startsWith('/api/calls/')){
         const report=await callReports.read(binding,pathname.slice('/api/calls/'.length));return json(res,report?200:404,report??{error:'没有这通电话的记录，或当前会话无权查看。'});
       }
@@ -1595,7 +1614,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     for(const delivery of nativeTaskOwners)delivery.dispose();nativeTaskOwners.clear();nativeTasks.clear();
     for(const client of dialSockets.clients)client.terminate();dialSockets.close();
     await directVoice?.dispose({drain});
-    await iosBindings?.flush();await callReports.flush();
+    await iosBindings?.flush();await boardHistory?.flush();await callReports.flush();
     speakerRouting?.dispose();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   } };
@@ -1678,18 +1697,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // The illustrator may put the places looked up in a call on its own pages (a map, cards; board-places.mjs PLACE_NOTES).
     if(places)board.places=places.recommender.shelf;
     // The lesson tool as the lite backend (lite-backend.mjs; VOICE_LESSON_THINK=1): V's one tool for depth, written by a
-    // fast model (VOICE_LESSON_THINK_MODEL, through OpenRouter; DeepSeek Flash without thinking by default, Tianyi 12-11:
-    // Sonnet 5.5 costs too much; VOICE_LESSON_THINK_REASONING low/medium/high turns thinking on)
+    // fast model, on Vercel AI Gateway's ultrafast DeepSeek Flash or DeepSeek's own API, never OpenRouter
+    // (lessonWriterFromEnv; without thinking unless VOICE_LESSON_THINK_REASONING names an effort; Tianyi 12-11: Sonnet 5.5
+    // costs too much, 12-12: no OpenRouter, the gateway may be used)
     // after one capped round of read-only lookups. VOICE_LESSON_THINK_OPENING: sentences handed over before the rest (0: all at once).
     const think=process.env.VOICE_LESSON_THINK==='1'?{opening:Number(process.env.VOICE_LESSON_THINK_OPENING??2),
       capMs:Number(process.env.VOICE_LESSON_THINK_WEB_MS??1500),memoryCapMs:Number(process.env.VOICE_LESSON_THINK_MEMORY_MS??3500)}:null;
-    const thinkWriter=think?boardCompletionFromEnv({...process.env,VOICE_BOARD_API_KEY:undefined,DEEPSEEK_API_KEY:undefined,
-      VOICE_BOARD_MODEL:process.env.VOICE_LESSON_THINK_MODEL??'deepseek/deepseek-v4.1-flash',VOICE_BOARD_REASONING:process.env.VOICE_LESSON_THINK_REASONING??'none',VOICE_BOARD_MAX_TOKENS:'4000'}):null;
-    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs OPENROUTER_API_KEY: the lesson tool stays as it was');
+    const thinkWriter=think?lessonWriterFromEnv(process.env):null;
+    // (Its fallback, written beside it and used if it fails or runs out of time: DeepSeek's own API without thinking,
+    // which for a gateway writer is another provider; none without a DeepSeek key.)
+    const thinkFallback=thinkWriter?lessonWriterFromEnv({...process.env,VOICE_LESSON_THINK_REASONING:'none'},{maxTokens:1600,route:'deepseek'}):null;
+    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs VOICE_LESSON_THINK_GATEWAY_API_KEY or a DeepSeek key (VOICE_LESSON_THINK_API_KEY, VOICE_BOARD_API_KEY): the lesson tool stays as it was');
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)
-      ...(thinkWriter?{complete:thinkWriter,fallback:directorWriter}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
+      ...(thinkWriter?{complete:thinkWriter,...(thinkFallback?{fallback:thinkFallback}:{})}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
     // How a lesson is made (to compare): "service" - written here, with what is looked up first;
     // "backend" - V's own agent writes it with its tools; "parallel" - no lesson tool at all,
     // V answers in its own words and the answer is illustrated as it is spoken.
@@ -1713,6 +1735,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Whether a caller's turn asked for work the voice model never handed on (task-promise.mjs), for the `taskPromise: 'judged'`
     // models. VOICE_TASK_PROMISE=0 turns it off; without the key nothing is judged.
     const taskPromise=decisions&&process.env.VOICE_TASK_PROMISE!=='0'?createTaskPromiseJudge({evaluate:decisions}):null;
+    // Whether a caller's turn during a discussion was one V should have thought about (discussion.mjs): logged only, to
+    // see how often the voice model answers such a turn itself. VOICE_DISCUSSION_JUDGE=0 turns it off.
+    const discussionJudge=decisions&&process.env.VOICE_DISCUSSION_JUDGE!=='0'?createDiscussionJudge({evaluate:decisions}):null;
     // What V says when the host hands such a turn on: written from the call by the board's quick text model
     // (task-reply.mjs), never a fixed line. VOICE_TASK_REPLY=none: nothing is said, the page shows the task.
     const taskReply=taskPromise&&process.env.VOICE_TASK_REPLY!=='none'?createTaskReplyWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'60'}),audit:event=>board?.log?.(event)}):null;
@@ -1720,7 +1745,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
