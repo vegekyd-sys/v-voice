@@ -3,7 +3,7 @@ import { markedFrame } from "./frame-mark.mjs";
 import {warmTvOpus} from "./tv-opus.mjs";
 import {createImprovPlayer} from "./improv-player.mjs";
 import {phoneModelOptions} from "./model-options.mjs";
-import {installTvHost,tvDefaultModel} from "./tv-host.mjs";
+import {installTvHost,tvDefaultModel,tvDoubao} from "./tv-host.mjs";
 import {captureTvArray,hasTvArrayCapture,warmTvAudio,tvArraySupportsModel} from "./tv-array-capture.mjs";
 import {createFeishuConfirmation} from "./feishu-confirmation-client.mjs";
 import {feishuDesktopContainer,feishuWindowLink,feishuWindowPage,microphoneDeniedMessage} from "./feishu-desktop.mjs";
@@ -175,7 +175,7 @@ function primeTvDial(id){
   if(desktopRequest)return desktopRequest.id===id;
   const state=view.get();
   if(!liveReady||call||starting||state.confirmation||state.confirmOnDial||standbySocket?.readyState!==1||
-      !desktopDeviceActions||state.model!=='seeduplex'||webDialVersion!==2)return false;
+      !desktopDeviceActions||!tvDoubao(state.model)||webDialVersion!==2)return false;
   // The permission-checked Home click owns this dial. Only the socket starts
   // here. Recording and playback still belong to the foreground service.
   const params = callParameters(state.model, desktopDeviceActions);
@@ -1408,8 +1408,9 @@ function applyEntryStatus(status) {
     boardAvailable = status.board === true;
     const phoneOptions = phoneModelOptions(status, view.get().model);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));
-    const model = tvHost ? tvDefaultModel(models).model : phoneOptions.model;
-    if(tvHost&&!tvDefaultModel(models).available){liveReady=false;entryError='豆包暂不可用，请稍后重试。';}
+    const tvChoice = tvHost && tvDefaultModel(models, status.defaultModel);
+    const model = tvChoice ? tvChoice.model : phoneOptions.model;
+    if(tvChoice&&!tvChoice.available){liveReady=false;entryError='豆包暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
     const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];

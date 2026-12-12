@@ -8,6 +8,15 @@ test('TV defaults to Doubao and reports unavailable rather than choosing Grok',(
   assert.deepEqual(tvDefaultModel([{id:'grok',available:true}]),{model:'seeduplex',available:false});
 });
 
+test('TV follows the online Doubao default with a compatible fallback only',()=>{
+  const models=['gpt-live-11','seeduplex','seedrealtime'].map(id=>({id,available:true}));
+  assert.deepEqual(tvDefaultModel(models,'seedrealtime'),{model:'seedrealtime',available:true});
+  assert.equal(tvDefaultModel(models,'gpt-live-11').model,'seeduplex');
+  models[2].available=false;
+  assert.equal(tvDefaultModel(models,'seedrealtime').model,'seeduplex');
+  assert.deepEqual(tvDefaultModel([{id:'seedrealtime',available:true}]),{model:'seedrealtime',available:true});
+});
+
 test('native launch dials once after readiness and never redials a replay or an active call',()=>{
   const {api,view,calls}=fixture('?tv=1&tvShell=1');
   const id='launch-12345678';
@@ -219,6 +228,21 @@ test('overlay layout changes preserve call ownership and avoid blank intermediat
   assert.equal(window.document.documentElement.dataset.tvRevealed,undefined);
   api.reveal();assert.equal(window.document.documentElement.dataset.tvRevealed,'true');
   assert.deepEqual(calls,['dial']);
+});
+
+test('a single physical arrow changes enlarged media without moving focus or leaving the call',()=>{
+  const {api, view, window, calls} = fixture('?tv=1&tvShell=1&tvOverlay=1');
+  view.set({call:'connected'});
+  api.setLayout('full', api.snapshot);
+  const clicks = [];
+  const viewer = {querySelector: selector => ({click:()=>clicks.push(selector)})};
+  const close = window.document.activeElement = {closest: selector => selector === '.board-viewer' ? viewer : null};
+  assert.equal(api.navigate('right'),true);
+  assert.equal(api.navigate('left'),true);
+  assert.deepEqual(clicks,['.board-viewer-turn[data-way="on"]','.board-viewer-turn[data-way="back"]']);
+  assert.equal(window.document.activeElement,close);
+  assert.equal(api.snapshot.layout,'full');
+  assert.deepEqual(calls,[]);
 });
 
 test('Back closes enlarged media before collapsing the connected overlay to the desktop',()=>{

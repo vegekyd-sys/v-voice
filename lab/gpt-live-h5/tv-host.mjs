@@ -1,7 +1,13 @@
 import {resolveStatus} from './call-view.mjs';
+import {modelTraits} from './model-traits.mjs';
 
-export function tvDefaultModel(models = []) {
-  return {model:'seeduplex', available:models.some(model=>model.id==='seeduplex'&&model.available===true)};
+// Home dials Doubao only. Its newer models share the same relay and PCM reference.
+export const tvDoubao = id => id === 'seeduplex' || modelTraits(id).transport === 'seeduplex';
+
+export function tvDefaultModel(models = [], preferred) {
+  const usable = id => tvDoubao(id) && models.some(m => m.id === id && m.available === true);
+  const model = [preferred, 'seeduplex', 'seedrealtime'].find(usable);
+  return {model: model ?? 'seeduplex', available: Boolean(model)};
 }
 
 // A projection of the shared page, never a second call engine or an identity bridge.
@@ -286,6 +292,16 @@ export function installTvHost({view, window, actions, onError = () => {}}) {
       // The compact window is still an Activity. Explicitly hand idle navigation
       // back to Home; consuming it here traps the remote on a dead portrait.
       if(shell&&view.get().call==='idle'&&layout!=='full')return 'exit';
+      // Android consumes the physical arrows before the viewer gets a keydown.
+      // Use its existing controls without stealing horizontal focus from the action bar.
+      if (direction === 'left' || direction === 'right') {
+        const viewer = document.activeElement?.closest?.('.board-viewer');
+        if (viewer && !document.activeElement.closest('.board-viewer-bar')) {
+          const way = direction === 'left' ? 'back' : 'on';
+          const turn = viewer.querySelector(`.board-viewer-turn[data-way="${way}"]`);
+          if (turn) { turn.click(); return true; }
+        }
+      }
       if(direction==='right'&&document.activeElement?.id==='steerText') {document.getElementById?.('steer')?.focus({preventScroll:true});return true;}
       if(direction==='left'&&document.activeElement?.id==='steer') {document.getElementById?.('steerText')?.focus({preventScroll:true});return true;}
       if(view.get().reading) {

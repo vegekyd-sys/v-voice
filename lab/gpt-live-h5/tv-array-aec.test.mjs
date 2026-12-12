@@ -33,7 +33,7 @@ for(const channels of [4,6])test(`${channels}-channel actual DSP removes referen
 
 test('TV array capture only offers models with rendered PCM reference support',async()=>{
  const {tvArraySupportsModel}=await import('./tv-array-capture.mjs');
- assert(tvArraySupportsModel('seeduplex'));assert(tvArraySupportsModel('grok'));
+ assert(tvArraySupportsModel('seeduplex'));assert(tvArraySupportsModel('seedrealtime'));assert(tvArraySupportsModel('grok'));
  assert.equal(tvArraySupportsModel('gpt-live'),false);assert.equal(tvArraySupportsModel('unknown'),false);
 });
 

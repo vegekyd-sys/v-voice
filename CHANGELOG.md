@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-12 — TV call recovery and media navigation (candidate)
+
+- TV Home follows the service's compatible Doubao default on both the prewarmed and ordinary dial paths. SeedRealtime uses the same TV microphone array and buffered output as SeedDuplex.
+- Retry a failed TV shell module load once before a call exists. The guard never initiates a dial.
+- Carry forward the TV video changes from #347. Only one generated video uses a player at a time. Left and right switch enlarged items directly and Back returns to the board.
+
 ## 2026-12-12 — Discussions stay with the writer; one acknowledgement; dated searches; goodbye ends the call (`voice-discussion.20261212.1`)
 
 Combines #408, #409, #410, #411, #412, #413, #414, #415, #416 and #418 in `claude/combined-20261212`. Checked on the combined candidate with synthetic SeedRealtime and GPT Live 1.1 calls (questions only) and by Tianyi on a real phone (12-12 13:01, 14:59).
