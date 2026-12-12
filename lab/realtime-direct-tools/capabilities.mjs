@@ -87,6 +87,12 @@ export const MODEL_TRAITS=Object.freeze({
   seedrealtime:Object.freeze({tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',noiseGate:'storm'}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true,taskPromise:'judged',places:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
+  // Ultra as the voice model (ultra-voice-provider.mjs): streaming ASR, the lesson writer's model answering every turn
+  // with the call's tools, and V's voice from TTS. It reports the caller's turns itself, so the floor judge and the
+  // yield weigh what is said over a script; a script is said as written (TTS does not reword it). Lessons go through
+  // explain_on_board as for every model; the whole script at once (scriptAsResult off) until the opening hand-over is
+  // worked out for a model that would have to call the tool again for the rest.
+  ultra:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,taskPromise:'judged',places:true}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});

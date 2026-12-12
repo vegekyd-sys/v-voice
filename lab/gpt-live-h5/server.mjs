@@ -1720,7 +1720,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    // Ultra as the voice model (VOICE_ULTRA=1; ultra-voice-provider.mjs): the lesson writer's gateway key, the ASR key the
+    // native interrupt lane uses, and the realtime key's TTS in V's voices. Thinking low by default (12-12: first words
+    // 0.43-0.58 s on short answers against 0.99-1.06 s with the provider's default effort).
+    const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
+      const {createUltraChat,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
+      const effort=['low','medium','high'].includes(process.env.VOICE_ULTRA_REASONING)?process.env.VOICE_ULTRA_REASONING:process.env.VOICE_ULTRA_REASONING==='none'?null:'low';
+      const chat=createUltraChat({apiKey:process.env.VOICE_ULTRA_GATEWAY_API_KEY??process.env.VOICE_LESSON_THINK_GATEWAY_API_KEY,effort,...(process.env.VOICE_ULTRA_MODEL?{model:process.env.VOICE_ULTRA_MODEL}:{})});
+      const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
+      const asrKey=process.env.VOLCENGINE_ASR_API_KEY;
+      if(!chat||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
+      const number=(name,fallback)=>Number.isFinite(Number(process.env[name]))&&process.env[name]!==''?Number(process.env[name]):fallback;
+      return {chat,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
+    })():null;
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,ultra:ultraVoice,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
