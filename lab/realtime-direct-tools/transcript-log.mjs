@@ -168,6 +168,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof item?.name==='string'&&/^[a-z_]{1,40}$/u.test(item.name)?{name:item.name}:{}),...(ms(item?.ms)!==undefined?{ms:ms(item.ms)}:{}),
         ...(ms(item?.chars)!==undefined?{chars:ms(item.chars)}:{}),...(item?.late===true?{late:true}:{}),...(item?.failed?{failed:true}:{})}))});
     }
+    // What the writer was given from the call's one context (call-context.mjs): sizes and counts, never words.
+    if(event.type==='lesson.context'&&typeof event.callId==='string'){
+      const safe={callId:event.callId.slice(0,80)};
+      for(const key of ['callChars','earlierChars','backgroundChars','memoryChars','webChars','turns','callerTurns','cut','scripts','unsaid','lookups','tasks'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      return enqueue({...owner,type:event.type,...safe});
+    }
     if(['lesson.opening','lesson.continued','speech.lesson-preempt-cut'].includes(event.type)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,80),
       ...(typeof event.from==='string'?{from:event.from.slice(0,80)}:{}),...(['lesson','discuss','answer','handoff'].includes(event.kind)?{kind:event.kind}:{}),
       ...(Number.isFinite(event.chars)?{chars:Math.max(0,Math.round(event.chars))}:{}),...(Number.isFinite(event.waitMs)?{waitMs:Math.max(0,Math.round(event.waitMs))}:{})});

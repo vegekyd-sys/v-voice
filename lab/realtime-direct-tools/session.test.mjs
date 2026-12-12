@@ -709,7 +709,7 @@ for(const handoff of [true,false])test(`a delegated task ${handoff?'carries the 
  for(let n=0;n<100&&!f.invocations.some(x=>x.question);n++)await delay(2);
  const prompt=f.invocations.find(x=>x.question).question;
  assert.equal(prompt.includes('编号丁：预算不超过三千块'),handoff,'the earlier condition reaches the backend only through the excerpt');
- assert.equal(prompt.includes('本通电话最近的对话'),handoff);
+ assert.equal(prompt.includes('这通电话到现在的经过'),handoff);
  assert.equal(prompt.includes('也可能已经挂断'),handoff);
  assert.equal(prompt.includes('用户正在电话那头等'),!handoff);
  const ack=f.upstream.sent.map(e=>JSON.stringify(e)).find(x=>x.includes('accepted')&&x.includes('working'));

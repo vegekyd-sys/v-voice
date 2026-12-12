@@ -51,6 +51,8 @@ names.push('lab/realtime-direct-tools/playback-echo.mjs');
 names.push('lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
 // The hand-over between V on the phone and V in the backend.
 names.push('lab/realtime-direct-tools/call-handoff.mjs');
+// The call's one record that the voice model, the lesson writer and backend V each see a view of (docs/call-context.md).
+names.push('lab/realtime-direct-tools/call-context.mjs');
 // The call's current camera picture, for its tools (docs/capabilities/live-frame.md).
 names.push('lab/realtime-direct-tools/live-frame.mjs');
 // Which kind of camera frame a JPEG is (live, sharp, still the same), read by the server.
