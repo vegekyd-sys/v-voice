@@ -119,7 +119,7 @@ test('with the call\'s own context the writer gets the whole call and the earlie
   assert.match(THINK_HEAD, /earlier 是这通电话打来之前/u);
 });
 
-test('the writer is DeepSeek\'s own API and nothing else, thinking only when an effort is named', async () => {
+test('the writer is DeepSeek\'s own API, never OpenRouter, thinking only when an effort is named', async () => {
   const requests = [], fetchImpl = async (url, init) => { requests.push({url, body: JSON.parse(init.body), key: init.headers.authorization}); return {ok: false, status: 500}; };
   const drain = async complete => { try { for await (const _ of complete({messages: [{role: 'user', content: 'x'}]})); } catch {} };
   assert.equal(lessonWriterFromEnv({OPENROUTER_API_KEY: 'router'}, {fetchImpl}), null, 'no OpenRouter, whatever is configured');
@@ -131,4 +131,19 @@ test('the writer is DeepSeek\'s own API and nothing else, thinking only when an 
     ['api.deepseek.com', 'deepseek-flash', 'Bearer board', 'disabled', null, 4000],
     ['api.deepseek.com', 'deepseek-flash', 'Bearer own', 'enabled', 'low', 4000],
     ['api.deepseek.com', 'deepseek-pro', 'Bearer ds', 'disabled', null, 1600]]);
+});
+
+test('with a gateway key the writer is the gateway\'s ultrafast model, and its fallback stays on DeepSeek\'s own API', async () => {
+  const requests = [], fetchImpl = async (url, init) => { requests.push({url, body: JSON.parse(init.body), key: init.headers.authorization}); return {ok: false, status: 500}; };
+  const drain = async complete => { try { for await (const _ of complete({messages: [{role: 'user', content: 'x'}]})); } catch {} };
+  // Production's settings name an OpenRouter-style model for DeepSeek; the gateway does not take it.
+  const env = {OPENROUTER_API_KEY: 'router', VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_MODEL: 'deepseek/deepseek-v4.1-flash', VOICE_LESSON_THINK_REASONING: 'low'};
+  await drain(lessonWriterFromEnv(env, {fetchImpl}));
+  await drain(lessonWriterFromEnv({...env, VOICE_LESSON_THINK_REASONING: 'none'}, {fetchImpl, maxTokens: 1600, route: 'deepseek'}));
+  await drain(lessonWriterFromEnv({VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw', VOICE_LESSON_THINK_GATEWAY_MODEL: 'vendor/other'}, {fetchImpl}));
+  assert.equal(lessonWriterFromEnv({VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw'}, {route: 'deepseek'}), null, 'no DeepSeek key: no fallback');
+  assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.reasoning_effort ?? null, r.body.thinking?.type ?? null]), [
+    ['ai-gateway.vercel.sh', 'deepseek/deepseek-v4.1-flash-1017-ultrafast', 'Bearer gw', 'low', null],
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer board', null, 'disabled'],
+    ['ai-gateway.vercel.sh', 'vendor/other', 'Bearer gw', null, null]]);
 });

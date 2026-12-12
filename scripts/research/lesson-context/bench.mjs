@@ -32,8 +32,8 @@ for (const name of ['base', 'shared']) {
     context: await load(root, 'lab/realtime-direct-tools/call-context.mjs').catch(() => null),
   };
 }
-// The writer as each checkout's server.mjs builds it: DeepSeek's own API (lessonWriterFromEnv, VOICE_LESSON_THINK_REASONING)
-// where the checkout has it, with the same API without thinking beside it; an older checkout's OpenRouter writer otherwise,
+// The writer as each checkout's server.mjs builds it: lessonWriterFromEnv (Vercel AI Gateway with its key, else DeepSeek's
+// own API; VOICE_LESSON_THINK_REASONING) where the checkout has it, with DeepSeek's API without thinking beside it; an older checkout's OpenRouter writer otherwise,
 // with the board's writer beside it.
 const env = {...process.env, VOICE_BOARD: '1'};
 const routerEnv = {...env, VOICE_BOARD_API_KEY: undefined, DEEPSEEK_API_KEY: undefined, VOICE_BOARD_MODEL: process.env.VOICE_LESSON_THINK_MODEL ?? 'deepseek/deepseek-v4.1-flash', VOICE_BOARD_REASONING: process.env.VOICE_LESSON_THINK_REASONING ?? 'none'};
@@ -68,7 +68,7 @@ function writerFor(arm, {prime = null} = {}) {
   // user; `--cli-thinking`: its thinking level. The CLI's own start-up adds seconds, so time such runs from the Gateway log.)
   const own = lite.lessonWriterFromEnv;
   const think = args['cli-model'] ? cliCompletion(args['cli-model'], args['cli-thinking'] ?? 'off') : own ? own(env) : director.boardCompletionFromEnv({...routerEnv, VOICE_BOARD_MAX_TOKENS: '4000'});
-  const fallback = own ? own({...env, VOICE_LESSON_THINK_REASONING: 'none'}, {maxTokens: 1600}) : director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '1600'});
+  const fallback = own ? own({...env, VOICE_LESSON_THINK_REASONING: 'none'}, {maxTokens: 1600, route: 'deepseek'}) : director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '1600'});
   const seen = [], timing = {};
   let primed = prime;
   // (Priming: production's writer remembers its last answer in the call (`before`); the bench writer is new for each

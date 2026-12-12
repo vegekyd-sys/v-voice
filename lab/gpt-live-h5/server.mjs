@@ -1679,20 +1679,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // The illustrator may put the places looked up in a call on its own pages (a map, cards; board-places.mjs PLACE_NOTES).
     if(places)board.places=places.recommender.shelf;
     // The lesson tool as the lite backend (lite-backend.mjs; VOICE_LESSON_THINK=1): V's one tool for depth, written by a
-    // fast model on DeepSeek's own API only (lessonWriterFromEnv: DeepSeek Flash, without thinking unless
-    // VOICE_LESSON_THINK_REASONING names an effort; Tianyi 12-11: Sonnet 5.5 costs too much, 12-12: no OpenRouter)
+    // fast model, on Vercel AI Gateway's ultrafast DeepSeek Flash or DeepSeek's own API, never OpenRouter
+    // (lessonWriterFromEnv; without thinking unless VOICE_LESSON_THINK_REASONING names an effort; Tianyi 12-11: Sonnet 5.5
+    // costs too much, 12-12: no OpenRouter, the gateway may be used)
     // after one capped round of read-only lookups. VOICE_LESSON_THINK_OPENING: sentences handed over before the rest (0: all at once).
     const think=process.env.VOICE_LESSON_THINK==='1'?{opening:Number(process.env.VOICE_LESSON_THINK_OPENING??2),
       capMs:Number(process.env.VOICE_LESSON_THINK_WEB_MS??1500),memoryCapMs:Number(process.env.VOICE_LESSON_THINK_MEMORY_MS??3500)}:null;
     const thinkWriter=think?lessonWriterFromEnv(process.env):null;
-    // (Its fallback, written beside it and used if it fails or runs out of time: the same API without thinking, never
-    // another provider.)
-    const thinkFallback=thinkWriter?lessonWriterFromEnv({...process.env,VOICE_LESSON_THINK_REASONING:'none'},{maxTokens:1600}):null;
-    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs a DeepSeek key (VOICE_LESSON_THINK_API_KEY or VOICE_BOARD_API_KEY): the lesson tool stays as it was');
+    // (Its fallback, written beside it and used if it fails or runs out of time: DeepSeek's own API without thinking,
+    // which for a gateway writer is another provider; none without a DeepSeek key.)
+    const thinkFallback=thinkWriter?lessonWriterFromEnv({...process.env,VOICE_LESSON_THINK_REASONING:'none'},{maxTokens:1600,route:'deepseek'}):null;
+    if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs VOICE_LESSON_THINK_GATEWAY_API_KEY or a DeepSeek key (VOICE_LESSON_THINK_API_KEY, VOICE_BOARD_API_KEY): the lesson tool stays as it was');
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)
-      ...(thinkWriter?{complete:thinkWriter,fallback:thinkFallback}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
+      ...(thinkWriter?{complete:thinkWriter,...(thinkFallback?{fallback:thinkFallback}:{})}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
     // How a lesson is made (to compare): "service" - written here, with what is looked up first;
     // "backend" - V's own agent writes it with its tools; "parallel" - no lesson tool at all,
     // V answers in its own words and the answer is illustrated as it is spoken.

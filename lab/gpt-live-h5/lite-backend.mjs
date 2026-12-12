@@ -135,20 +135,31 @@ The conversation record the call loaded when it began is not part of these: it r
  * Nothing waits past its cap; what came back in time is used, and every timing is recorded.
  */
 /**
- * The writer's model: DeepSeek's own API, and nothing else (Tianyi 12-12: no OpenRouter, it costs too much). Its key
- * is VOICE_LESSON_THINK_API_KEY, else the board's (VOICE_BOARD_API_KEY, DEEPSEEK_API_KEY); with none there is no
- * writer and the lesson tool stays as it was. VOICE_LESSON_THINK_MODEL names a DeepSeek model (deepseek-flash by
- * default; a vendor/model name from another provider is not one). VOICE_LESSON_THINK_REASONING low/medium/high turns
- * thinking on: it adds about 7 s before the first word (12-12, four real lesson inputs: 4.3-9.8 s in all, against
- * about 2.5 s without).
+ * The writer's model, never through OpenRouter (Tianyi 12-12: it costs too much).
+ * - VOICE_LESSON_THINK_GATEWAY_API_KEY: Vercel AI Gateway (Tianyi 12-12: it may be used), the ultrafast DeepSeek Flash
+ *   (deepseek/deepseek-v4.1-flash-1017-ultrafast). It writes a lesson in 2-3 s even with thinking on. On the 12-11
+ *   bench it scored 2.95-3.00 against 2.88 for DeepSeek Flash without thinking: it repeated itself less but made up more.
+ * - otherwise DeepSeek's own API, with VOICE_LESSON_THINK_API_KEY or the board's key (VOICE_BOARD_API_KEY,
+ *   DEEPSEEK_API_KEY): deepseek-flash. Thinking there adds about 7 s (12-12, four real lesson inputs: 4.3-9.8 s in all,
+ *   against about 2.5 s without).
+ * With neither key there is no writer and the lesson tool stays as it was. The model: VOICE_LESSON_THINK_GATEWAY_MODEL
+ * on the gateway; VOICE_LESSON_THINK_MODEL on DeepSeek's API, where a vendor/model name (OpenRouter's style, which
+ * production's settings still hold) is not a DeepSeek model and deepseek-flash is used. VOICE_LESSON_THINK_REASONING
+ * low/medium/high turns thinking on. `route`: 'deepseek' for that route whatever keys there are (the fallback beside a
+ * gateway writer is on another provider).
  */
-export function lessonWriterFromEnv(env = process.env, {fetchImpl, maxTokens = 4000} = {}) {
-  const apiKey = env.VOICE_LESSON_THINK_API_KEY || env.VOICE_BOARD_API_KEY || env.DEEPSEEK_API_KEY;
-  if (!apiKey) return null;
-  const named = String(env.VOICE_LESSON_THINK_MODEL ?? '').trim();
+export function lessonWriterFromEnv(env = process.env, {fetchImpl, maxTokens = 4000, route = null} = {}) {
+  const gatewayKey = env.VOICE_LESSON_THINK_GATEWAY_API_KEY, deepseekKey = env.VOICE_LESSON_THINK_API_KEY || env.VOICE_BOARD_API_KEY || env.DEEPSEEK_API_KEY;
+  const gateway = Boolean(gatewayKey) && route !== 'deepseek';
+  if (!gateway && !deepseekKey) return null;
+  const named = String(env.VOICE_LESSON_THINK_MODEL ?? '').trim(), gatewayModel = String(env.VOICE_LESSON_THINK_GATEWAY_MODEL ?? '').trim();
   const effort = ['low', 'medium', 'high'].includes(env.VOICE_LESSON_THINK_REASONING) ? env.VOICE_LESSON_THINK_REASONING : null;
-  return createChatCompletionStream({apiKey, endpoint: 'https://api.deepseek.com/chat/completions', model: named && !named.includes('/') ? named : 'deepseek-flash',
-    extra: effort ? {thinking: {type: 'enabled'}, reasoning_effort: effort} : {thinking: {type: 'disabled'}}, maxTokens, ...(fetchImpl ? {fetchImpl} : {})});
+  const chosen = gateway
+    ? {apiKey: gatewayKey, endpoint: 'https://ai-gateway.vercel.sh/v1/chat/completions', model: gatewayModel || 'deepseek/deepseek-v4.1-flash-1017-ultrafast',
+      extra: effort ? {reasoning_effort: effort} : {}}
+    : {apiKey: deepseekKey, endpoint: 'https://api.deepseek.com/chat/completions', model: named && !named.includes('/') ? named : 'deepseek-flash',
+      extra: effort ? {thinking: {type: 'enabled'}, reasoning_effort: effort} : {thinking: {type: 'disabled'}}};
+  return createChatCompletionStream({...chosen, maxTokens, ...(fetchImpl ? {fetchImpl} : {})});
 }
 
 export function createLiteLookups({invoke, can = () => true, record = () => {}, now = Date.now, capMs = 1500, memoryCapMs = 3500, prefetchMs = 20000, today = () => new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'})} = {}) {

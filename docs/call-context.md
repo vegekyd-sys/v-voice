@@ -114,13 +114,18 @@ ultra 是通过 OpenClaw 命令行跑的：它的 key 在 OpenClaw 里只写，�
 - ultra 很快，开思考也只要 2 秒多，重复也少了；但会编出更多材料里没有的细节，思考档位调高也没有改善。
 - 质量最好的仍然是 OpenRouter 开思考，但要 10 秒。
 
-### 讲解模型只走 DeepSeek 官方（2026-12-12 起）
+### 讲解模型不走 OpenRouter（2026-12-12 起）
 
-Tianyi 12-12：不再用 OpenRouter，太烧钱。讲解模型（`lite-backend.mjs` 的 `lessonWriterFromEnv`）只连 `api.deepseek.com`，代码里没有别的去处，什么配置都改不回 OpenRouter：
+Tianyi 12-12 的决定：不再用 OpenRouter，太烧钱；Vercel AI Gateway 可以用。讲解模型由 `lite-backend.mjs` 的 `lessonWriterFromEnv` 构造，代码里只有下面两条路，任何配置都回不到 OpenRouter：
 
-- key：`VOICE_LESSON_THINK_API_KEY`；没有就用画板的 `VOICE_BOARD_API_KEY` 或 `DEEPSEEK_API_KEY`。都没有时没有讲解模型，讲解工具保持原样。
-- 模型：`VOICE_LESSON_THINK_MODEL`，默认 `deepseek-flash`。带 `/` 的名字（OpenRouter 的写法，比如线上现在配的 `deepseek/deepseek-v4.1-flash`）不是 DeepSeek 的模型名，照旧用 `deepseek-flash`。
-- 思考：`VOICE_LESSON_THINK_REASONING`，`low`/`medium`/`high` 打开，默认关。开了大约多等 7 秒：12-12 用 4 个真实讲解输入测 low，整段写完 4.3–9.8 s；不开约 2.5 s。
-- 兜底：同一个 API 不开思考，和主写手同时起跑；主写手失败或超时就用它。
+- **Vercel AI Gateway**：配了 `VOICE_LESSON_THINK_GATEWAY_API_KEY` 就走这条。
+  - 模型由 `VOICE_LESSON_THINK_GATEWAY_MODEL` 指定，默认 `deepseek/deepseek-v4.1-flash-1017-ultrafast`。
+  - 开思考整段也只要 2–3 s。
+- **DeepSeek 官方 API**：没有 gateway key 时走这条。
+  - key 依次找 `VOICE_LESSON_THINK_API_KEY`、`VOICE_BOARD_API_KEY`、`DEEPSEEK_API_KEY`。
+  - 模型由 `VOICE_LESSON_THINK_MODEL` 指定，默认 `deepseek-flash`。带 `/` 的名字（OpenRouter 的写法，线上配置里现在就是这样写的）不是 DeepSeek 的模型名，会改用 `deepseek-flash`。
+  - 开思考大约多等 7 秒：12-12 用 4 个真实讲解输入测思考 low，整段写完 4.3–9.8 s；不开约 2.5 s。
+- **思考**：由 `VOICE_LESSON_THINK_REASONING` 控制，`low`/`medium`/`high` 打开，默认关。两条路都按这个设置。
+- **兜底**：DeepSeek 官方 API，不开思考，和主写手同时起跑；主写手失败或超时就用它。没有 DeepSeek key 时就没有兜底。
 
 本节之前的对比里，OpenRouter 和 ultra 两列是研究时的数据，代码里已经不再有这两条路。
