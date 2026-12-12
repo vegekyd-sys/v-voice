@@ -32,7 +32,7 @@ test('reservation cancellation stays silent; unavailable summary retains full di
  const live=calls.begin(binding,target,'live');live.ready();live.user('我要安排一场会议');live.close();live.close();await calls.flush();assert.equal(sent.filter(a=>a.message).length,2);const report=await calls.read(binding,live.id);assert.equal(report.turns[0].text,'我要安排一场会议');assert.equal(report.summaryState,'unavailable');assert.match(report.summary,/暂时未生成摘要/);
 });
 test('summary request is bounded, has no tools and rejects truncated completion',async()=>{
- let payload;const summarize=callSummarizerFromEnv({XAI_API_KEY:'test',VOICE_CALL_SUMMARY_MODEL:'test-model'},{fetchImpl:async(_,options)=>{payload=JSON.parse(options.body);return{ok:true,json:async()=>({choices:[{finish_reason:'length',message:{content:'half'}}]})};}});
+ let payload;const summarize=callSummarizerFromEnv({VOICE_BOARD_API_KEY:'test',VOICE_CALL_SUMMARY_MODEL:'deepseek-flash'},{fetchImpl:async(_,options)=>{payload=JSON.parse(options.body);return{ok:true,json:async()=>({choices:[{finish_reason:'length',message:{content:'half'}}]})};}});
  await assert.rejects(summarize({turns:[{role:'user',text:'测试'}]}),/summary-invalid/);assert.equal(payload.tools,undefined);assert.equal(payload.max_tokens,1600);
 });
 
@@ -71,19 +71,26 @@ test('live counter uses elapsed time; a slow tick cannot overwrite ended duratio
 });
 
 
-test('short summaries request low reasoning and retry a timeout once without losing input',async()=>{
- const requests=[];let waits=0;
- const summarize=callSummarizerFromEnv({XAI_API_KEY:'fixture',VOICE_CALL_SUMMARY_MODEL:'grok-4.7'},{wait:async()=>{waits++;},fetchImpl:async(_,options)=>{
-  requests.push(JSON.parse(options.body));if(requests.length===1)throw Object.assign(Error('provider timeout'),{name:'TimeoutError'});
+test('summaries go to DeepSeek official without thinking and retry a timeout once without losing input',async()=>{
+ const requests=[],urls=[];let waits=0;
+ // An older setting (grok-4.7) is not sent to DeepSeek: it falls back to deepseek-flash.
+ const summarize=callSummarizerFromEnv({VOICE_BOARD_API_KEY:'fixture',VOICE_CALL_SUMMARY_MODEL:'grok-4.7',VOICE_CALL_SUMMARY_REASONING_EFFORT:'low'},{wait:async()=>{waits++;},fetchImpl:async(_,options)=>{
+  urls.push(_);requests.push(JSON.parse(options.body));if(requests.length===1)throw Object.assign(Error('provider timeout'),{name:'TimeoutError'});
   return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'brief',title:'通话已接通',lead:'能听到，声音清楚。',sections:[]})}}]})};
  }});
  assert.deepEqual(await summarize({turns:[{role:'user',text:'请整理通话要点'}]}),{kind:'brief',title:'通话已接通',lead:'能听到，声音清楚。',sections:[]});
- assert.equal(requests.length,2);assert.equal(waits,1);assert.equal(requests[0].reasoning_effort,'low');
+ assert.equal(requests.length,2);assert.equal(waits,1);assert.equal(requests[0].reasoning_effort,undefined);assert.deepEqual(requests[0].thinking,{type:'disabled'});
+ assert.equal(requests[0].model,'deepseek-flash');assert.deepEqual(urls,['https://api.deepseek.com/chat/completions','https://api.deepseek.com/chat/completions']);
  assert.deepEqual(requests[0].messages,requests[1].messages);assert.equal(requests[1].tools,undefined);
+});
+test('minutes never use an xAI key or an override URL, and stay off without a DeepSeek key or a model setting',()=>{
+ assert.equal(callSummarizerFromEnv({XAI_API_KEY:'fixture',OPENROUTER_API_KEY:'fixture',VOICE_CALL_SUMMARY_MODEL:'grok-4.7'}),null);
+ assert.equal(callSummarizerFromEnv({VOICE_BOARD_API_KEY:'fixture'}),null);
+ assert.equal(typeof callSummarizerFromEnv({DEEPSEEK_API_KEY:'fixture',VOICE_CALL_SUMMARY_MODEL:'deepseek-flash',VOICE_CALL_SUMMARY_URL:'https://elsewhere.example'}),'function');
 });
 test('summary failures are bounded and permanent errors are not retried',async()=>{
  for(const status of [401,503]){
-  let requests=0;const summarize=callSummarizerFromEnv({XAI_API_KEY:'fixture',VOICE_CALL_SUMMARY_MODEL:'grok-4.7'},{wait:async()=>{},fetchImpl:async()=>{requests++;return{ok:false,status};}});
+  let requests=0;const summarize=callSummarizerFromEnv({DEEPSEEK_API_KEY:'fixture',VOICE_CALL_SUMMARY_MODEL:'deepseek-flash'},{wait:async()=>{},fetchImpl:async()=>{requests++;return{ok:false,status};}});
   await assert.rejects(summarize({turns:[{role:'user',text:'测试'}]}),e=>e.message==='summary-http-'+status&&e.attempts===(status===401?1:2));
   assert.equal(requests,status===401?1:2);
  }
