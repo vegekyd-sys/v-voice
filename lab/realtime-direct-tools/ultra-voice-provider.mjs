@@ -312,13 +312,15 @@ function createOrderedSpeech({speak, speaker, emit, started, failed, after = nul
 const ECHO_START_MS = 600, ECHO_END_MS = 700;
 
 /** Told with words said while V was still speaking (its reply may not all have been heard yet). */
-export const ULTRA_FLOOR_NOTE = '（上面这句是对方在你还在说话的时候说的，你刚才那段话可能还没说完。他只是在听你说、跟着应一声，没要你停、没在回答你、也没问别的，就只回复一个「-」，你会接着把话说完；他在回答你的问题、要你停下、问你别的、或者要你换个说法，就直接回应他。）';
+// (A synthetic call, 12-13: told "asking you to stop" is for V, Ultra took a 「可以」 over its explanation for "enough" and hung up.)
+const FLOOR_CHOICE = '他只是在听你说、跟着应一声（嗯、对、好、可以），没在回答你刚问的、也没问别的，就只回复一个「-」，你会接着把这段话说完；他在回答你的问题、问你别的、或者要你换个说法、别往下讲了，就直接回应他。这句话不是要挂电话：除非他明确说再见，不要结束通话';
+export const ULTRA_FLOOR_NOTE = `（上面这句是对方在你还在说话的时候说的，你刚才那段话可能还没说完。${FLOOR_CHOICE}）`;
 /** The same, with where V was: what the caller had heard of V's speech and what was still to come. */
 export function ultraFloorNote(position) {
   const said = String(position?.said ?? '').trim(), ahead = String(position?.ahead ?? '').trim();
   if (!said && !ahead) return ULTRA_FLOOR_NOTE;
   const tail = Array.from(said).slice(-40).join(''), next = Array.from(ahead).slice(0, 40).join('');
-  return `（上面这句是对方在你还在说话的时候说的：你刚说到「${tail}」${next ? `，后面「${next}${Array.from(ahead).length > 40 ? '…' : ''}」还没说出口` : ''}。他只是在听你说、跟着应一声（嗯、对、好），没要你停、没在回答你、也没问别的，就只回复一个「-」，你会接着把这段话说完；他在回答你的问题、要你停下、问你别的、或者要你换个说法，就直接回应他。）`;
+  return `（上面这句是对方在你还在说话的时候说的：你刚说到「${tail}」${next ? `，后面「${next}${Array.from(ahead).length > 40 ? '…' : ''}」还没说出口` : ''}。${FLOOR_CHOICE}）`;
 }
 
 export class UltraVoiceBridge {
