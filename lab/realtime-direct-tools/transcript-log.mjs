@@ -255,7 +255,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // Discussion mode (discussion.mjs): when it went on, and for each caller turn after it whether it was judged a
     // discussion turn and whether it went to explain_on_board. Numbers and flags only.
     if(event.type==='discussion.on')return enqueue({...owner,type:event.type,...(Number.isSafeInteger(event.chars)?{chars:event.chars}:{})});
-    if(event.type==='discussion.turn')return enqueue({...owner,type:event.type,toWriter:event.toWriter===true,
+    if(['discussion.started','discussion.nudged'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.said==='boolean'?{said:event.said}:{})});
+    if(event.type==='discussion.turn')return enqueue({...owner,type:event.type,toWriter:event.toWriter===true,...(event.started===true?{started:true}:{}),
       discussion:typeof event.discussion==='boolean'?event.discussion:null,...(Number.isSafeInteger(event.turn)?{turn:event.turn}:{}),
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
