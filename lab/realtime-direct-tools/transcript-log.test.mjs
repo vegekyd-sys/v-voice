@@ -203,6 +203,15 @@ test('ending diagnostics retain only fixed lifecycle stages',async t=>{
  await f.log.close();const rows=await f.rows();assert.equal(rows.filter(r=>r.type==='call.ending').length,2);assert(!JSON.stringify(rows).includes('SECRET'));
 });
 
+test('a search trace keeps the words searched and the titles and dates found, never the passages',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'search',name:'web_search',query:'2026年12月12日赛程',results:[{title:'赛程表',site:'example',published:'2026-12-11',snippet:'SECRET'}],apiKey:'SECRET'}));
+ assert.equal(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'x',name:'exec',asked:'SECRET'}),false);
+ await f.log.close();const row=(await f.rows()).find(r=>r.type==='search.trace');
+ assert.equal(row.query,'2026年12月12日赛程');assert.deepEqual(row.results,[{title:'赛程表',site:'example',published:'2026-12-11'}]);
+ assert(!JSON.stringify(row).includes('SECRET'));
+});
+
 test('search timing keeps bounded scalar metadata without results or arbitrary debug fields',async t=>{
  const f=await fixture(t);f.created();
  assert(f.log.audit({type:'tool.search-metrics',voiceSessionId:'v1',callId:'search',name:'memory_search',gatewayMs:2100,searchMs:1975,originalBytes:729,deliveredBytes:269,compacted:true,hits:0,toolMs:-1,managerMs:'SECRET',query:'SECRET',result:{secret:'SECRET'},debug:{text:'SECRET'}}));

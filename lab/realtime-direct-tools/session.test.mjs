@@ -1216,14 +1216,18 @@ test('native replacement propagates a scoped clear before first new PCM, drops o
  assert(f.audit.some(e=>e.type==='audio.clear'&&e.reason==='response-replaced'&&e.retiredResponseId==='old'));
 });
 
-test('native search delivers one complete result copy and records only timing metadata',async t=>{
- const details={results:[{title:'fixture',url:'https://example.com',snippet:'完整信息'}],debug:{searchMs:30,hits:1}};
+test('native search delivers one complete result copy with the date it is read on, and records timing and a trace',async t=>{
+ const details={results:[{title:'fixture',url:'https://example.com',snippet:'完整信息',published:'2026-12-11'}],debug:{searchMs:30,hits:1}};
  const original={content:[{type:'text',text:JSON.stringify(details,null,2)}],details};
  const f=await fixture(async()=>({ok:true,output:original}),'seeduplex');t.after(()=>f.service.dispose());
- f.event({type:'response.function_call_arguments.done',items:[{call_id:'search',name:'web_search',arguments:JSON.stringify({query:'fixture'})}]});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'search',name:'web_search',arguments:JSON.stringify({query:'fixture 赛程'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered')));
  const item=f.upstream.sent.find(e=>e.items?.some(i=>i.call_id==='search'&&i.role==='tool')).items[0];
- assert.deepEqual(JSON.parse(item.content[0].text),details);
+ const delivered=JSON.parse(item.content[0].text);
+ assert.match(delivered.now,/^现在是北京时间 20\d\d-\d\d-\d\d 星期. \d\d:\d\d。/u);
+ const {now,...rest}=delivered;assert.deepEqual(rest,details);
+ const trace=f.audit.find(e=>e.type==='search.trace');
+ assert.equal(trace.query,'fixture 赛程');assert.deepEqual(trace.results,[{title:'fixture',site:undefined,published:'2026-12-11',path:undefined}]);
  const metrics=f.audit.find(e=>e.type==='tool.search-metrics');assert(metrics.compacted);assert.equal(metrics.hits,1);assert(metrics.deliveredBytes<metrics.originalBytes);assert.equal(metrics.result,undefined);
 });
 

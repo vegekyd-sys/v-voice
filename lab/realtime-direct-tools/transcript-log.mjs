@@ -128,6 +128,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // Which tool a GPT Live delegation became and how it was decided; never the words.
     if(event.type==='gpt-live.routed')return enqueue({...owner,type:event.type,name:typeof event.name==='string'?event.name.slice(0,80):null,via:['decision','model','fallback','none'].includes(event.via)?event.via:'none',...(Number.isSafeInteger(event.elapsedMs)&&event.elapsedMs>=0?{elapsedMs:event.elapsedMs}:{}),...(event.ahead===true?{ahead:true}:{}),...(typeof event.said==='string'?{said:event.said.slice(0,200)}:{})});
+    // The words of a search and the titles and dates it came back with (Tianyi 12-12: a wrong answer about "today"
+    // has to be traceable to what was searched). Never the passages themselves.
+    if(event.type==='search.trace'){
+      if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;
+      const text=(value,max)=>typeof value==='string'?Array.from(value).slice(0,max).join(''):undefined;
+      const results=(Array.isArray(event.results)?event.results:[]).slice(0,8).map(row=>Object.fromEntries(Object.entries({title:text(row?.title,120),site:text(row?.site,60),published:text(row?.published,40),path:text(row?.path,120)}).filter(([,v])=>v)));
+      return enqueue({...owner,type:event.type,name:event.name,callId:event.callId.slice(0,160),query:text(event.query,300),results});
+    }
     if(event.type==='tool.search-metrics'){
       if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;
       const safe={name:event.name,callId:event.callId.slice(0,160)};
