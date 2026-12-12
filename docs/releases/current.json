@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-noise-gate-20261211",
-  "version": "voice-noise-gate.20261211.1",
-  "entryCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
-  "deviceEntryCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
-  "filesSha256": "dc36eaffab8652899f289c368e237b57f6dd6dbdc079d5af306fec5ad5854c2b",
-  "registration": "voice-noise-gate-20261211/release.json",
-  "previousEntryCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
+  "release": "voice-discussion-20261212",
+  "version": "voice-discussion.20261212.1",
+  "entryCommit": "c6f65cb6354a248560d97cc8831a231a15ac7bff",
+  "deviceEntryCommit": "c6f65cb6354a248560d97cc8831a231a15ac7bff",
+  "filesSha256": "fcc16be03e8941dcffda26ff85a58a39f99c3ac4855459a177534ce9956cd0cf",
+  "registration": "voice-discussion-20261212/release.json",
+  "previousEntryCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-11T14:40:00+08:00",
-  "runtimeDifference": "豆包接入层加噪声风暴闸门：线路吵、噪声挡住 V 时，比来电者小很多的声音不再送给豆包，被停的讲解马上续播；线路安静时从不启用。SR 自己念讲稿仍在生产关闭。"
+  "validatedAt": "2026-12-12T15:45:00+08:00",
+  "runtimeDifference": "讨论交给讲稿模型（Ultra，思考 high）并一路接着聊，模型只应一声；搜索带北京日期；拜拜由主机兜底挂断；讲解不被切断；画板不闪并随纪要回放；纪要走 DeepSeek 官方。"
 }

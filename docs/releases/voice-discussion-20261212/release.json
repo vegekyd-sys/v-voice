@@ -1,0 +1,58 @@
+{
+  "version": "voice-discussion.20261212.1",
+  "verifiedAt": "2026-12-12T15:45:00+08:00",
+  "sourceCommit": "c6f65cb6354a248560d97cc8831a231a15ac7bff",
+  "mergePRs": [
+    420
+  ],
+  "includedBranches": [
+    "#408",
+    "#409",
+    "#410",
+    "#411",
+    "#412",
+    "#413",
+    "#414",
+    "#415",
+    "#416",
+    "#418"
+  ],
+  "previousRunningCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
+  "filesSha256": "fcc16be03e8941dcffda26ff85a58a39f99c3ac4855459a177534ce9956cd0cf",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-12T15:39:58+08:00",
+  "configuration": [
+    "web rtc-h5.env：新增 VOICE_LESSON_THINK_GATEWAY_API_KEY（讲稿走 Vercel AI Gateway 的 ultrafast DeepSeek Flash），VOICE_LESSON_THINK_REASONING 由 none 改为 high，与候选一致；VOICE_MODEL_TRAITS 不变。改前的文件在 V 上留有备份。"
+  ],
+  "changes": [
+    "讨论模式（#412、#418）：讨论由讲稿模型接着答，追问继续交给它；模型只应一声，自己答了的讲稿不再重念。",
+    "讲解不被切断、卡住，被无声话轮打断后马上续讲（#408、#411、#415）。",
+    "搜索带北京日期，日志记搜索词和结果标题（#414）；说拜拜由主机兜底挂断，Decisions 判定每个问题单独请求（#416）。",
+    "画板不再闪（#409），通话画板随纪要保存并可回放（#410）；纪要走 DeepSeek 官方（#413）。"
+  ],
+  "acceptance": [
+    "合成 App 来电（只问问题）：SeedRealtime 5/5 讨论轮交给讲稿模型、问完约 8 秒开讲、没有说两遍、第一声拜拜挂断、纪要送达；GPT Live 1.1 无报错，5 个讨论轮里 3 个交给讲稿模型，拜拜挂断。合成通话不等于真机验收。",
+    "Tianyi 用真手机打了两通候选（12-12 13:01、14:59），第二通画板回放已保存。",
+    "#420 CI、main CI（c6f65cb6）通过；两个节点都运行 c6f65cb6 且就绪；Gateway 没有重启；正式包里的 changelog.mjs 和 app-bundle.mjs 都有新条目。"
+  ],
+  "knownIssues": [
+    "电视里的人声会被当成来电者在说话。",
+    "记忆会把讨论的角度带偏。",
+    "V 反问来电者之后，主机仍可能让讲稿模型开讲。",
+    "国外赛程仍可能把不同日期混在一起。",
+    "地点查询没用上已经拿到的位置。"
+  ],
+  "notVerified": [
+    "上线后的真机通话；首页更新日志没有通过 HTTPS 打开核对。"
+  ]
+}
