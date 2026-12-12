@@ -264,7 +264,9 @@ async function cameraRun() {
       await until(()=>now()-stressStart>=step.atMs||ws.readyState!==WebSocket.OPEN,Math.max(1,step.atMs-(now()-stressStart)+100));
       if(ws.readyState!==WebSocket.OPEN)break;
       event('itinerary.step',step);
-      if(step.camera==='on')void camera();
+      if(step.camera==='on'){running=true;void camera();}
+      // The caller stops sharing (a model that hands its call to a seeing voice only while the camera is on).
+      if(step.camera==='off'){running=false;clearTimeout(frameTask);}
       if(step.proactive!==undefined){proactive=await toggle(step.proactive)?step.proactive:proactive;event('proactive',{on:proactive});}
       if(step.scene){if(!cameraData.frames[step.scene])throw Error('Unknown synthetic scene');scene=step.scene;}
       if(step.voice){if(speech)throw Error('Overlapping synthetic speech');await voice(step.voice);}

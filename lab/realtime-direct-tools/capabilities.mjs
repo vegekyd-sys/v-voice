@@ -38,6 +38,7 @@
  *                 a makaron command written into exec does not fit.
  * directVision:   the model takes the camera's frames and photos itself (input images); without it a photo is
  *                 described by a vision model and reaches the model as screen text.
+ *                 Ultra sees through SeedRealtime: it has the call while the camera is shared (camera-handover.mjs).
  * sharpFrames:    the model also gets the camera's sharp frame of a still picture (960 px, camera-photo.mjs), not only
  *                 its 640 px live frames: it reads small print better from it (SeedRealtime, made-up cards of 12/03:
  *                 Chinese at 1.1 % of the picture's height 0/3 at 640 px, 3/3 at 960 px). Tools get it either way.
@@ -98,7 +99,7 @@ export const MODEL_TRAITS=Object.freeze({
   // turn with the call's tools, and V's voice from TTS. It is the one who explains (explains:'speech'): no lesson tool
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
-  ultra:Object.freeze({tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,taskPromise:'judged',places:true}),
+  ultra:Object.freeze({tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,taskPromise:'judged',places:true}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});

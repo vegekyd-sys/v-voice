@@ -382,6 +382,24 @@ test('an utterance whose partials were all V heard back is V\'s, whatever its fi
   assert.equal(h.transcripts.find(t => t.role === 'user').playbackEcho, true);
 });
 
+test('held while another voice has the call: nothing heard is answered; given back, it knows what was said', async () => {
+  const h = harness({replies: [[{type: 'text', text: '是一只杯子。'}]]});
+  await h.bridge.connect();
+  assert.equal(h.bridge.idle(), true);
+  h.bridge.hold(true);
+  h.say('你看这是什么');
+  await settle();
+  assert.equal(h.requests.length, 0);
+  h.bridge.recall([{role: 'user', text: '你看这是什么'}, {role: 'assistant', text: '这是一只陶瓷杯。'}], '（开着摄像头时的对话）');
+  h.bridge.hold(false);
+  h.say('它是什么颜色');
+  await settle();
+  assert.equal(h.requests.length, 1);
+  const sent = h.requests[0].messages.map(m => m.content);
+  assert.ok(sent.includes('这是一只陶瓷杯。') && sent.includes('（开着摄像头时的对话）'));
+  assert.ok(h.bridge.recentTurns(16).some(t => t.role === 'assistant' && t.text === '这是一只陶瓷杯。'), 'and tells the next voice too');
+});
+
 test('a half-said sentence is waited on and answered with what follows', async () => {
   const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '可以，下午三点。'}]]});
   await h.bridge.connect();

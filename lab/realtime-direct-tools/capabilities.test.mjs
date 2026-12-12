@@ -84,7 +84,8 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   const {iphoneBrowserEcho}=await import('../gpt-live-h5/phone-echo.mjs');
   const iphone={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'};
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>iphoneBrowserEcho(m,iphone)),['gemini-4-live']);
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime','gemini-4-live']);
+  // (Ultra through SeedRealtime, which has its call while the camera is shared: camera-handover.mjs.)
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime','gemini-4-live','ultra']);
   // A model only reads sharp frames if it looks at frames at all.
   for(const m of Object.keys(MODEL_TRAITS))if(modelTraits(m).sharpFrames)assert.equal(modelTraits(m).directVision,true,m);
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live']);

@@ -361,7 +361,8 @@ export class UltraVoiceBridge {
   // ---- The caller's speech -------------------------------------------------------------------------------------
 
   heard(event) {
-    if (this.closed) return;
+    // (Held while another voice has the call, camera-handover.mjs: the line is still heard, so the recognizer stays open.)
+    if (this.closed || this.held) { this.finalEnd = Math.max(this.finalEnd, ...(event.body?.result?.utterances ?? []).filter(u => u.definite === true && Number.isFinite(u.end_time)).map(u => u.end_time)); return; }
     for (const utterance of event.body?.result?.utterances ?? []) {
       const text = clean(utterance.text), end = utterance.end_time;
       if (!text || !Number.isFinite(end) || end <= this.finalEnd) continue;
@@ -774,6 +775,35 @@ export class UltraVoiceBridge {
 
   replyOpen() { return Boolean(this.response?.live); }
   playbackState(speaking) { this.clientPlaying = speaking === true; }
+
+  // ---- Handing the call to another voice and back (camera-handover.mjs) ---------------------------------------
+
+  /** Whether nothing is going on: no caller turn being heard, no answer being said or waited on. */
+  idle() {
+    return !this.input && !this.response?.live && !this.clientPlaying && !this.queue.length && ![...this.calls.values()].some(call => call.result === null);
+  }
+
+  /** Another voice has the call (`on`): what is heard is not answered here until it is given back. */
+  hold(on) {
+    this.held = on === true;
+    if (!this.held) return;
+    if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
+    this.input = null; this.floor = null; this.mergeNext = null;
+  }
+
+  /** The conversation's last turns, for the voice that takes the call over. */
+  recentTurns(limit = 16) {
+    return this.history.filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+      .slice(-limit).map(m => ({role: m.role, text: m.content.slice(0, 600)}));
+  }
+
+  /** What was said while another voice had the call: part of this conversation from now on. */
+  recall(turns, note = '') {
+    const kept = (Array.isArray(turns) ? turns : []).filter(t => typeof t?.text === 'string' && t.text.trim());
+    if (note) this.history.push({role: 'system', content: note});
+    for (const t of kept) this.history.push({role: t.role === 'user' ? 'user' : 'assistant', content: t.text});
+    this.trimHistory();
+  }
 
   handleBargeIn({confirmed = false} = {}) {
     if (confirmed) this.clearResponse('barge-in');

@@ -102,6 +102,7 @@ export function toolChoicePolicy({sessionBound=false,publicVoice=false}={}){
 const CALL_ENDING = '通话控制：用户对你说“好了，那我们就聊到这里”“今天先这样，下次再聊”“拜拜啦”等结束这通电话的告别，是 end_call 工具请求，不是普通闲聊。必须在当前这一轮调用 end_call({})，收到成功结果后简短告别，系统等真实告别音频播放完再关闭。只说“拜拜”“随时叫我”而不调用工具不算完成；不要等待用户再说一句“挂断”。“你能挂断吗”的功能讨论、转述别人说拜拜、结束一个话题但继续问问题、仅取消后台任务，都不表示结束电话。';
 const HOST_CALL_ENDING='通话控制由主机负责：主机独立判断多人发言是否结束电话，并播放告别后关闭。你不能自行调用end_call，也不要另行发起挂断。“拜拜，对了……”后还有问题时继续回答最新问题；对旁人道别、引用、否定挂断时正常继续。后台任务与电话生命周期独立，明确取消后台任务仍实际调用既有取消工具，不因挂断而取消任务。';
 
+import {createCameraHandover} from './camera-handover.mjs';
 import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALTIME_VOICES, seedRealtimeVoice} from './seedrealtime-provider.mjs';
 
 import {createCallDialogue,handoffFacts} from './call-handoff.mjs';
@@ -117,7 +118,7 @@ export const DIRECT_MODELS = [
   {id:'gpt-live-11',label:GPT_LIVE_LABEL,model:GPT_LIVE_MODEL,voice:GPT_LIVE_VOICE},
   // Ultra (the lesson writer's model) answering every turn, with streaming ASR and V's voice from TTS
   // (ultra-voice-provider.mjs). Listed only where it is configured (`ultra`).
-  {id:'ultra',label:'Ultra 讲解模型',model:ULTRA_MODEL,voice:'xiaohe',optIn:true},
+  {id:'ultra',label:'ultra',model:ULTRA_MODEL,voice:'xiaohe',optIn:true},
 ];
 // A household speaker has no screen. Keep the shared policy, but never offer a
 // display it cannot provide; long results stay spoken summaries.
@@ -334,7 +335,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
   if(gptLive)gptLive={...gptLive,voice:gptLiveVoice(gptLive.voice)};
   const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&ultra?.asrKey):id==='grok'&&Boolean(apiKeys.grok);
-  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(m.id==='gpt-live-11'?{model:gptLive?.model??m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:m.id==='gpt-live-11'?'subscription':'api',nativeTransport:'gateway-relay'}));
+  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&apiKeys.seedrealtime?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(m.id==='gpt-live-11'?{model:gptLive?.model??m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:m.id==='gpt-live-11'?'subscription':'api',nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   const emit=(s,value)=>{
     if(!current(s))return;
@@ -1676,11 +1677,35 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     if(!current(s))return;
     // The first upstream connection may reuse the socket opened during admission.
     const createWebSocket=async(url,options)=>{const warm=s.preconnect?.take();s.preconnect=null;return warm??new wsModule.WebSocket(url,options);};
+    // Ultra's bridge. Ultra cannot see: while the camera is shared, SeedRealtime has the call, and Ultra again once it is off (camera-handover.mjs).
+    const ultraBridge=owned=>{
+      const voiceOptions={...ultra,speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
+      if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
+      let handover=null;
+      const primary=new UltraVoiceBridge({...owned,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);
+      handover=createCameraHandover({primary,quiet:()=>!s.userSpeaking&&!s.playing,log:e=>audit({type:'call.provider-status',voiceSessionId:s.id,...e}),
+        openVision:turns=>{
+          let seeing=null;const gated={};
+          for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')gated[key]=(...args)=>{
+            if(key==='onError'||key==='onClose'){handover.lost(seeing,key==='onError'?'vision-error':'vision-closed');return;}
+            if(key==='onReady')return;
+            if(key==='onToolCall')handover.owns(args[0]?.callId,seeing);
+            if(!handover.isActive(seeing))return;
+            if(key==='onTranscript'&&args[2]===true)handover.heard(args[0],args[1]);
+            return value(...args);
+          };
+          const earlier=turns.length?'\n\n这通电话到现在的对话（你是接着聊的，不要打招呼，也不要重复说过的话）：'+JSON.stringify(turns):'';
+          seeing=new SeedRealtimeBridge({...owned,...gated,instructions:owned.instructions+'\n\n用户刚打开了摄像头，你现在能看到画面。'+earlier,voice:SEED_REALTIME_VOICE},
+            {createWebSocket:(url,options)=>new wsModule.WebSocket(url,options),apiKey:apiKeys.seedrealtime});
+          return seeing;
+        }});
+      return handover.bridge;
+    };
     const makeBridge=(instructions=request.instructions,wrap)=>{
       const generation=wrap?null:s.providerGeneration=(s.providerGeneration??0)+1;
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
-      if(s.model==='ultra')return new UltraVoiceBridge(owned,{...ultra,speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe});
+      if(s.model==='ultra')return ultraBridge(owned);
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
