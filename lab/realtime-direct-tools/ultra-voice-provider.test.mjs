@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -24,7 +24,7 @@ function harness({replies = [], playbackEcho = () => false, scripted = () => fal
     })();
   };
   const speak = async (text, {onPcm, signal}) => { await tick(ttsMs); if (!signal?.aborted) onPcm(Buffer.from(Array.from(text).map((_, i) => i % 256))); };
-  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}), ...(options.floorAnswer ? {onFloorAnswer: options.floorAnswer} : {}),
+  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}), ...(options.hintRules ? {boardHintRules: options.hintRules} : {}), ...(options.floorAnswer ? {onFloorAnswer: options.floorAnswer} : {}),
     inputSampleRate: 16000,
     onEvent: e => events.push(e), onAudio: (pcm, meta) => audio.push({pcm, ...meta}), onTranscript: (role, text, final, source, meta) => transcripts.push({role, text, final, source, ...meta}),
     onToolCall: call => calls.push(call), onClearAudio: (reason, meta) => clears.push({reason, ...meta}), onResponseDone: e => done.push(e),
@@ -219,6 +219,24 @@ test('with a board that takes hints, Ultra writes them; they reach the board and
   // Without such a board (or with a lesson tool) there are no hint rules.
   assert.ok(!harness({tools: [SEARCH]}).bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
   assert.ok(!harness({options: {boardNotes: () => {}}}).bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
+});
+
+test('the board\'s own hint rules, when the call has them, follow the frame in place of the short ones', () => {
+  const h = harness({tools: [SEARCH], options: {boardNotes: () => {}, hintRules: '# 画面提示 show\n- 虚构的规则'}});
+  assert.ok(h.bridge.instructions.includes(`${ULTRA_BOARD_HINT_FRAME}\n# 画面提示 show\n- 虚构的规则`));
+  assert.ok(!h.bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
+});
+
+test('a long answer written without hints gets Ultra a reminder for the answers after it', async () => {
+  const h = harness({tools: [SEARCH], options: {boardNotes: () => {}}, replies: [[{type: 'text', text: '火车先是马拉的。后来装上了蒸汽机。再后来用上了电。'}], [{type: 'text', text: '好的。'}]]});
+  await h.bridge.connect();
+  h.say('火车怎么来的');
+  await settle();
+  assert.equal(h.bridge.history.at(-1).role, 'system');
+  assert.match(h.bridge.history.at(-1).content, /画面提示/u);
+  h.say('谢谢');
+  await settle();
+  assert.equal(h.bridge.history.filter(m => m.role === 'system').length, 1, 'a short answer is not reminded');
 });
 
 test('a short answer with no hints sends the board nothing', async () => {

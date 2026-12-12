@@ -55,12 +55,18 @@ export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
  * Only for a call whose board takes them (request.onBoardNotes). Never said: see createHintSplitter.
  */
 export const ULTRA_BOARD_HINT_RULES = `# 画面提示
-屏幕上有一页手账，画面作者按你说的话来画。讲解、介绍、比较、讲故事、找图给对方看时（不是闲聊、不是一两句的简短回答），在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。
+屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。
 - 用一句大白话写「用哪种图示、放什么」：照片 photo（真能拍到的东西，写最具体的名字：型号、人名、地名、角色名，说话时也叫这个名字）、图集（对方要看图、多来几张时：「图集：某某的四张图」）、方块阵列 tiles、式子 formula、时间线 timeline、逐项对比 versus、两圈重叠 overlap、分层 stack、示意图 draw（线、圆、方框、曲线自己画：构造、位置关系、坐标轴和曲线）、数轴 scale、关系图 flow、步骤 steps、带图列表 list、大数字 stats、柱状 bars、便签 sticky。
 - 例子：「他是猎鹰9号的设计者。〔photo：猎鹰9号〕」「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」「钱是越滚越快的。〔draw：坐标轴，画单利直线和复利曲线〕」。
-- 第一句就配一张照片或第一个图示；整段配三四个不同种类的图示（照片、示意图、对比、数字搭配着用），不要全是步骤和列表，也不要全是同一种。单张 photo 一段最多两张；对方要看图时用一条「图集：…」，不要每句一张 photo。同一个图示可以跨几句一点点长出来（〔timeline：加一项 1969 登月〕）。这句不需要新东西就不写方括号。
+- 第一句就配一张照片或第一个图示；整段配三四个不同种类的图示（照片、示意图、对比、数字搭配着用），不要全是步骤和列表，也不要全是同一种。单张 photo 一段最多两张；对方要看图时用一条「图集：…」，不要每句一张 photo。同一个图示可以跨几句一点点长出来（〔timeline：加一项 1969 登月〕）。
 - 一句一个，紧跟在那句话后面，不要攒到最后一起写。
 - 拍不到、搜不到的画面（想象的场景、故事里的情节），整段又没有照片时，可以有一句写「现画：要画的画面」，写清主体、动作和风格；一次回答最多一张。`;
+/**
+ * The frame put before the lesson writer's own hint rules (request.boardHintRules, board-lesson.mjs voiceHintRules):
+ * when to write hints and how they are written inline. The rules that follow are the writer's, word for word.
+ */
+export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
+屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
@@ -311,7 +317,7 @@ export class UltraVoiceBridge {
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
     this.boardNotes = !lessonTool && typeof request.onBoardNotes === 'function';
-    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? ULTRA_BOARD_HINT_RULES : ''].filter(Boolean).join('\n\n');
+    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new Map();
     this.backgroundTools = new Set();
@@ -581,6 +587,9 @@ export class UltraVoiceBridge {
     for (const piece of [...chunker.push(rest), ...chunker.flush()]) response.speech.add(piece);
     const lines = hints.flush();
     if (!failure) notes(lines, false);
+    // A long answer written without hints was drawn a sentence at a time, as a list (a 12-12 probe: one answer in four).
+    // Ultra is reminded once, for the answers after it.
+    const unhinted = this.boardNotes && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
     if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
     if (failure) {
@@ -597,6 +606,7 @@ export class UltraVoiceBridge {
     }
     if (response.floor && !response.floorAnswered) { response.floorAnswered = true; this.request.onFloorAnswer?.(Boolean(spoken || calls)); }
     if (spoken || calls) this.history.push({role: 'assistant', content: spoken, ...(calls ? {tool_calls: calls.map(call => ({id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'}}))} : {})});
+    if (unhinted && spoken) { this.history.push({role: 'system', content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
     const base = speculation?.startedAt ?? started;
     const report = {stage: 'ultra-turn', responseId: response.id, speculated: Boolean(speculation), ...(speculation && speechEnd ? {speculatedBeforeEndMs: Math.round(speechEnd - speculation.startedAt)} : {}),
       firstReasoningMs: firstReasoning === null ? null : Math.round(firstReasoning - base), firstTextMs: firstText === null ? null : Math.round(firstText - base),

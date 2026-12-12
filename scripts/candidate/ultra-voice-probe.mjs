@@ -9,6 +9,11 @@ const {UltraVoiceBridge, createUltraChat, createUltraSpeech} = await import(dir 
 const {TOOLS} = await import(dir + '/lab/realtime-direct-tools/tools.mjs');
 const {V_FRONTEND_PERSONA} = await import(dir + '/lab/gpt-live-h5/persona.mjs');
 const {V_ONE_VOICE_POLICY} = await import(dir + '/lab/gpt-live-h5/one-voice-policy.mjs');
+const {voiceHintRules} = await import(dir + '/lab/gpt-live-h5/board-lesson.mjs');
+const {CANVAS_SCRIPT_INSTRUCTIONS} = await import(dir + '/lab/gpt-live-h5/board-cue.mjs');
+const {ASSET_SCRIPT_NOTES} = await import(dir + '/lab/gpt-live-h5/board-assets.mjs');
+// The hint rules a call with the canvas board and its pictures gives Ultra (server.mjs scriptInstructions).
+const boardHintRules = voiceHintRules(CANVAS_SCRIPT_INSTRUCTIONS + ASSET_SCRIPT_NOTES);
 const now = () => performance.now();
 async function caller(text) {
   const r = await fetch('https://openspeech.bytedance.com/api/v3/tts/unidirectional', {method: 'POST',
@@ -27,7 +32,7 @@ const log = []; let firstAudio = new Map(), currentTurn = null;
 const bridge = new UltraVoiceBridge({instructions, tools, inputSampleRate: 16000,
   onAudio: (pcm, meta) => { if (currentTurn && !currentTurn.firstAudio) currentTurn.firstAudio = now(); },
   onTranscript: (role, text, final) => { if (final) log.push({role, text}); },
-  onBoardNotes: notes => { if (!notes.partial) log.push({board: notes}); },
+  onBoardNotes: notes => { if (!notes.partial) log.push({board: notes}); }, boardHintRules,
   onToolCall: call => { log.push({tool: call.name, args: call.args}); setTimeout(() => {
     bridge.submitToolResult(call.callId, {result: call.name === 'web_search' ? '（虚构搜索结果）明天上海多云，最高十二度，最低五度。' : '（虚构）没有找到相关记忆。'}); }, 700); },
   onResponseDone: () => {}, onClearAudio: (reason) => log.push({clear: reason}),
@@ -37,7 +42,7 @@ const bridge = new UltraVoiceBridge({instructions, tools, inputSampleRate: 16000
    speculateMs: Number(speculateArg), endWindowMs: Number(windowArg)});
 await bridge.connect();
 // As on a call with explains:'speech': no lesson tool, Ultra explains in its own words, with picture hints for the board.
-const lines = ['你好呀，你今天过得怎么样？', '彩虹为什么是弯的？', '复利和单利有什么区别？', '给我看看大熊猫长什么样'];
+const lines = ['彩虹为什么是弯的？', '复利和单利有什么区别？', '给小朋友讲个小恐龙找妈妈的故事吧', '火车是怎么发展出来的？'];
 const pcms = await Promise.all(lines.map(caller));
 const silence = Buffer.alloc(640);
 const results = [];
