@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createLessonWriter} from './board-lesson.mjs';
-import {THINK_HEAD, createLiteLookups, lookupText, sayAs, thoughtOf} from './lite-backend.mjs';
+import {THINK_HEAD, createLiteLookups, lessonWriterFromEnv, lookupText, sayAs, thoughtOf} from './lite-backend.mjs';
 
 // Every fixture here is invented.
 
@@ -117,4 +117,18 @@ test('with the call\'s own context the writer gets the whole call and the earlie
   assert.equal('before' in second, false, 'what was said before is in `call`, with whether it was heard');
   assert.match(THINK_HEAD, /call 是这通电话从开头到现在的经过/u);
   assert.match(THINK_HEAD, /earlier 是这通电话打来之前/u);
+});
+
+test('the writer is DeepSeek\'s own API and nothing else, thinking only when an effort is named', async () => {
+  const requests = [], fetchImpl = async (url, init) => { requests.push({url, body: JSON.parse(init.body), key: init.headers.authorization}); return {ok: false, status: 500}; };
+  const drain = async complete => { try { for await (const _ of complete({messages: [{role: 'user', content: 'x'}]})); } catch {} };
+  assert.equal(lessonWriterFromEnv({OPENROUTER_API_KEY: 'router'}, {fetchImpl}), null, 'no OpenRouter, whatever is configured');
+  // Production's settings today name an OpenRouter model: on DeepSeek's API that is deepseek-flash.
+  await drain(lessonWriterFromEnv({OPENROUTER_API_KEY: 'router', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_MODEL: 'deepseek/deepseek-v4.1-flash', VOICE_LESSON_THINK_REASONING: 'none'}, {fetchImpl}));
+  await drain(lessonWriterFromEnv({VOICE_LESSON_THINK_API_KEY: 'own', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_REASONING: 'low', VOICE_BOARD_ENDPOINT: 'https://elsewhere.invalid/chat'}, {fetchImpl}));
+  await drain(lessonWriterFromEnv({DEEPSEEK_API_KEY: 'ds', VOICE_LESSON_THINK_MODEL: 'deepseek-pro'}, {fetchImpl, maxTokens: 1600}));
+  assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.thinking?.type, r.body.reasoning_effort ?? null, r.body.max_tokens]), [
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer board', 'disabled', null, 4000],
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer own', 'enabled', 'low', 4000],
+    ['api.deepseek.com', 'deepseek-pro', 'Bearer ds', 'disabled', null, 1600]]);
 });

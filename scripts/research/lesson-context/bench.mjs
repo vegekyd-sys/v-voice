@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // The lesson-context benchmark (docs/call-context.md): the same moments of real calls, answered by the writer twice,
 // once with the context as `--base` builds it and once as `--shared` builds it (two checkouts of this repository),
-// then graded blind by a judge model. Only the context differs: the cases (build-cases.mjs) fix what was said, what
-// was looked up and what the record held, and both arms run the very same writer, prompt and model as production.
+// then graded blind by a judge model. The cases (build-cases.mjs) fix what was said, what was looked up and what the
+// record held; each arm runs its checkout's own writer, prompt and model (from 12-12 the writer is DeepSeek's own API,
+// before that OpenRouter: compare two checkouts with the same writer to see the context alone).
 //
 //   node bench.mjs --cases <dir> --base <checkout> --shared <checkout> --out <results.json> [--runs 2] [--judge 1]
 //
-// Needs OPENROUTER_API_KEY (the writer, VOICE_LESSON_THINK_MODEL, default DeepSeek Flash without thinking) and, to
+// Needs the writer's DeepSeek key (VOICE_BOARD_API_KEY; an older checkout's writer needs OPENROUTER_API_KEY) and, to
 // grade, XAI_API_KEY (VOICE_BENCH_JUDGE_MODEL, default grok-4.7). The results hold real calls: keep them private.
 import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -26,12 +27,16 @@ for (const name of ['base', 'shared']) {
     cue: await load(root, 'lab/gpt-live-h5/board-cue.mjs'),
     assets: await load(root, 'lab/gpt-live-h5/board-assets.mjs'),
     director: await load(root, 'lab/gpt-live-h5/board-director.mjs'),
+    lite: await load(root, 'lab/gpt-live-h5/lite-backend.mjs'),
     handoff: await load(root, 'lab/realtime-direct-tools/call-handoff.mjs'),
     context: await load(root, 'lab/realtime-direct-tools/call-context.mjs').catch(() => null),
   };
 }
-const model = process.env.VOICE_LESSON_THINK_MODEL ?? 'deepseek/deepseek-v4.1-flash';
-const env = {...process.env, VOICE_BOARD: '1', VOICE_BOARD_MODEL: model, VOICE_BOARD_REASONING: process.env.VOICE_LESSON_THINK_REASONING ?? 'none'};
+// The writer as each checkout's server.mjs builds it: DeepSeek's own API (lessonWriterFromEnv, VOICE_LESSON_THINK_REASONING)
+// where the checkout has it, with the same API without thinking beside it; an older checkout's OpenRouter writer otherwise,
+// with the board's writer beside it.
+const env = {...process.env, VOICE_BOARD: '1'};
+const routerEnv = {...env, VOICE_BOARD_API_KEY: undefined, DEEPSEEK_API_KEY: undefined, VOICE_BOARD_MODEL: process.env.VOICE_LESSON_THINK_MODEL ?? 'deepseek/deepseek-v4.1-flash', VOICE_BOARD_REASONING: process.env.VOICE_LESSON_THINK_REASONING ?? 'none'};
 
 const cases = readdirSync(args.cases).filter(name => name.endsWith('.private.json')).map(name => JSON.parse(readFileSync(join(args.cases, name), 'utf8')))
   .filter(c => !args.only || args.only.split(',').some(prefix => c.id.startsWith(prefix)))
@@ -58,11 +63,12 @@ function cliCompletion(model, thinking) {
 
 // The writer, as production builds it (server.mjs): the think writer with the director's model as its fallback.
 function writerFor(arm, {prime = null} = {}) {
-  const {lesson, cue, assets, director} = arms[arm];
+  const {lesson, cue, assets, director, lite} = arms[arm];
   // (`--cli-model <provider/model>`: the writer is a model OpenClaw holds the key for, run through its CLI as the service
   // user; `--cli-thinking`: its thinking level. The CLI's own start-up adds seconds, so time such runs from the Gateway log.)
-  const think = args['cli-model'] ? cliCompletion(args['cli-model'], args['cli-thinking'] ?? 'off') : director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '4000'});
-  const fallback = director.boardCompletionFromEnv({...env, VOICE_BOARD_MODEL: process.env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash', VOICE_BOARD_REASONING: '', VOICE_BOARD_MAX_TOKENS: '1600'});
+  const own = lite.lessonWriterFromEnv;
+  const think = args['cli-model'] ? cliCompletion(args['cli-model'], args['cli-thinking'] ?? 'off') : own ? own(env) : director.boardCompletionFromEnv({...routerEnv, VOICE_BOARD_MAX_TOKENS: '4000'});
+  const fallback = own ? own({...env, VOICE_LESSON_THINK_REASONING: 'none'}, {maxTokens: 1600}) : director.boardCompletionFromEnv({...env, VOICE_BOARD_MAX_TOKENS: '1600'});
   const seen = [], timing = {};
   let primed = prime;
   // (Priming: production's writer remembers its last answer in the call (`before`); the bench writer is new for each
@@ -74,7 +80,7 @@ function writerFor(arm, {prime = null} = {}) {
     for await (const chunk of complete(request)) { timing.first ??= Date.now(); yield chunk; }
   };
   const board = {streams: true, note() {}, expect() {}, hold() {}, release() {}, present() {}, subject() {}};
-  const writer = lesson.createLessonWriter({director: board, think: {opening: Number(args.opening ?? 0), thinkMs: Number(args.thinkMs ?? 16000)}, scriptInstructions: cue.CANVAS_SCRIPT_INSTRUCTIONS + assets.ASSET_SCRIPT_NOTES,
+  const writer = lesson.createLessonWriter({director: board, record: event => { if (event?.type === 'board.lesson') timing.writer = event.writer ?? null; }, think: {opening: Number(args.opening ?? 0), thinkMs: Number(args.thinkMs ?? 16000)}, scriptInstructions: cue.CANVAS_SCRIPT_INSTRUCTIONS + assets.ASSET_SCRIPT_NOTES,
     complete: wrap(think), fallback: wrap(fallback), early: 0});
   return {writer, seen, timing};
 }
@@ -125,14 +131,14 @@ async function answer(arm, c) {
   if (prime) await writer.prepare({owner, topic: '前面的话', ask: ''});
   const input = arm === 'base' ? baseInput(c) : {...sharedInput(c).view};
   const started = Date.now();
-  timing.first = undefined;
+  timing.first = undefined; timing.writer = undefined;
   let openedAt = null, opening = null;
   const made = await writer.prepare({onPart: Number(args.opening) > 0 ? part => { openedAt = Date.now(); opening = part.say; } : null,owner, topic: c.topic, ask: c.ask, ...(arm === 'base' ? {conversation: input.conversation, background: input.background} : {call: input.call, earlier: input.earlier, background: c.prefetch}),
     memory: c.gather.memory, web: c.gather.web});
   const messages = seen.at(-1) ?? [];
   // (`--dump <dir>`: the writer's input for each moment, to time other models on the same words.)
   if (args.dump) writeFileSync(`${args.dump}/${c.id}.${arm}.prompt.txt`, messages.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n\n'), {mode: 0o600});
-  return {ms: Date.now() - started, firstMs: timing.first ? timing.first - started : null, openingMs: openedAt ? openedAt - started : null, opening, kind: made?.kind ?? null, say: made?.say ?? null, ok: Boolean(made),
+  return {ms: Date.now() - started, firstMs: timing.first ? timing.first - started : null, writer: timing.writer ?? null, openingMs: openedAt ? openedAt - started : null, opening, kind: made?.kind ?? null, say: made?.say ?? null, ok: Boolean(made),
     systemChars: Array.from(String(messages[0]?.content ?? '')).length, inputChars: Array.from(typeof messages[1]?.content === 'string' ? messages[1].content : JSON.stringify(messages[1]?.content ?? '')).length};
 }
 
@@ -198,7 +204,7 @@ for (const arm of armNames) {
   const all = results.flatMap(row => row.arms[arm]), graded = all.filter(r => r.grade);
   const mean = key => graded.length ? +(graded.reduce((n, r) => n + Number(r.grade[key] ?? 0), 0) / graded.length).toFixed(2) : null;
   const ms = all.filter(r => r.ok).map(r => r.ms).sort((a, b) => a - b);
-  summary[arm] = {answers: all.length, failed: all.filter(r => !r.ok).length, graded: graded.length,
+  summary[arm] = {answers: all.length, failed: all.filter(r => !r.ok).length, graded: graded.length, fellBack: all.filter(r => r.writer && r.writer !== 'preferred').length,
     repeats_heard: mean('repeats_heard'), reraises_rejected: mean('reraises_rejected'), context_error: mean('context_error'),
     follows: mean('follows'), new_value: mean('new_value'), overall: mean('overall'),
     inputChars: Math.round(all.reduce((n, r) => n + (r.inputChars ?? 0), 0) / Math.max(1, all.length)), systemChars: all[0]?.systemChars,

@@ -978,16 +978,9 @@ export function createChatCompletionStream({apiKey, model, endpoint, extra = {},
 export function boardCompletionFromEnv(env = process.env, {fetchImpl} = {}) {
   if (env.VOICE_BOARD !== '1') return null;
   const direct = env.VOICE_BOARD_API_KEY ?? env.DEEPSEEK_API_KEY;
-  // An OpenAI-compatible gateway (Vercel AI Gateway by default), for a model only it serves: the lesson writer's
-  // ultrafast DeepSeek Flash, which thinks in about the time OpenRouter's takes to write without thinking.
-  const gateway = env.VOICE_BOARD_GATEWAY_API_KEY;
-  const effort = ['low', 'medium', 'high'].includes(env.VOICE_BOARD_REASONING) ? env.VOICE_BOARD_REASONING : null;
-  const provider = gateway
-    ? {apiKey: gateway, endpoint: env.VOICE_BOARD_GATEWAY_ENDPOINT ?? 'https://ai-gateway.vercel.sh/v1/chat/completions',
-      model: env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash-1017-ultrafast', extra: effort ? {reasoning_effort: effort} : {}}
-    : direct
+  const provider = direct
     ? {apiKey: direct, endpoint: env.VOICE_BOARD_ENDPOINT ?? 'https://api.deepseek.com/chat/completions',
-      model: env.VOICE_BOARD_MODEL ?? 'deepseek-flash', extra: effort ? {thinking: {type: 'enabled'}, reasoning_effort: effort} : {thinking: {type: 'disabled'}}}
+      model: env.VOICE_BOARD_MODEL ?? 'deepseek-flash', extra: {thinking: {type: 'disabled'}}}
     : env.OPENROUTER_API_KEY
       ? {apiKey: env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions',
         model: env.VOICE_BOARD_MODEL ?? 'deepseek/deepseek-v4.1-flash',

@@ -14,6 +14,8 @@
 // Nothing here picks a kind or a lookup by keyword: the lookups run for every call that may use them, and the
 // writer decides from them what to say.
 
+import {createChatCompletionStream} from './board-director.mjs';
+
 /** What the writer is told before the lesson's own rules (the call's script instructions follow it). */
 export const THINK_HEAD = `你是 V，正在电话里和用户说话。遇到要讲清楚、要真正想一想的事，电话里的语音会停下来等你：你想好以后写出 V 接下来要说的话，由它用 V 的声音说出来。你的话就是 V 的话，用第一人称；不要提到你是怎么被叫来的，不要说「前台」「交给我」「我来想」这类幕后的事。
 
@@ -132,6 +134,23 @@ The conversation record the call loaded when it began is not part of these: it r
  * own context (call-context.mjs `forWriter`).
  * Nothing waits past its cap; what came back in time is used, and every timing is recorded.
  */
+/**
+ * The writer's model: DeepSeek's own API, and nothing else (Tianyi 12-12: no OpenRouter, it costs too much). Its key
+ * is VOICE_LESSON_THINK_API_KEY, else the board's (VOICE_BOARD_API_KEY, DEEPSEEK_API_KEY); with none there is no
+ * writer and the lesson tool stays as it was. VOICE_LESSON_THINK_MODEL names a DeepSeek model (deepseek-flash by
+ * default; a vendor/model name from another provider is not one). VOICE_LESSON_THINK_REASONING low/medium/high turns
+ * thinking on: it adds about 7 s before the first word (12-12, four real lesson inputs: 4.3-9.8 s in all, against
+ * about 2.5 s without).
+ */
+export function lessonWriterFromEnv(env = process.env, {fetchImpl, maxTokens = 4000} = {}) {
+  const apiKey = env.VOICE_LESSON_THINK_API_KEY || env.VOICE_BOARD_API_KEY || env.DEEPSEEK_API_KEY;
+  if (!apiKey) return null;
+  const named = String(env.VOICE_LESSON_THINK_MODEL ?? '').trim();
+  const effort = ['low', 'medium', 'high'].includes(env.VOICE_LESSON_THINK_REASONING) ? env.VOICE_LESSON_THINK_REASONING : null;
+  return createChatCompletionStream({apiKey, endpoint: 'https://api.deepseek.com/chat/completions', model: named && !named.includes('/') ? named : 'deepseek-flash',
+    extra: effort ? {thinking: {type: 'enabled'}, reasoning_effort: effort} : {thinking: {type: 'disabled'}}, maxTokens, ...(fetchImpl ? {fetchImpl} : {})});
+}
+
 export function createLiteLookups({invoke, can = () => true, record = () => {}, now = Date.now, capMs = 1500, memoryCapMs = 3500, prefetchMs = 20000, today = () => new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'})} = {}) {
   const background = new Map();
   const timed = async (name, args, timeoutMs) => {
