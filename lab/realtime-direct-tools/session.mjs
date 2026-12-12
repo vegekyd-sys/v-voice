@@ -8,7 +8,7 @@ import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
 import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
-import {DISCUSSION_NONE,DISCUSSION_NUDGE,THINKING_ACK,THINKING_NOTE,THINKING_QUIET,createDiscussionWatch,discussionContext} from './discussion.mjs';
+import {DISCUSSION_NONE,DISCUSSION_NUDGE,OWN_ANSWER_CHARS,THINKING_ACK,THINKING_AGAIN,THINKING_NOTE,THINKING_QUIET,createDiscussionWatch,discussionContext} from './discussion.mjs';
 import {createTaskTurnRecovery,HAND_ON_NUDGE,HOST_HANDOFF_CONTEXT,FOLLOW_ON_NUDGE,followOnContext} from './task-promise.mjs';
 import {createLocalExecutions,LOCAL_EXECUTION_POLICY,executionFinishedLine,executionResultFacts} from './local-executions.mjs';
 import {VOICE_OPERATION_CONSENT_POLICY,VOICE_CALENDAR_SERVICE_POLICY} from '../../lib/voice-operation-policy.mjs';
@@ -1362,7 +1362,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           else{
           // The voice model sometimes asks twice for one request (call c2c47e58:
           // the second lesson replaced the first while V was reading it).
-          if(s.lessonFor&&s.lessonFor===(s.latestUserTurn??s)){audit({type:'lesson.duplicate',voiceSessionId:s.id,callId:call.callId});result=s.lessonFailedFor===s.lessonFor?{lessonUnavailable:true,instruction:'讲稿这次没有准备好。请你现在自己直接把这个问题讲清楚，不要再调用本工具，也不要提讲稿或画面。'}:{alreadyExplaining:true,instruction:'这段讲解已经在准备或正在讲。不要再调用，也不要自己再讲一遍。'};}
+          if(s.lessonFor&&s.lessonFor===(s.latestUserTurn??s)){audit({type:'lesson.duplicate',voiceSessionId:s.id,callId:call.callId});result=s.lessonFailedFor===s.lessonFor?{lessonUnavailable:true,instruction:'讲稿这次没有准备好。请你现在自己直接把这个问题讲清楚，不要再调用本工具，也不要提讲稿或画面。'}:{alreadyExplaining:true,instruction:lesson.think?THINKING_AGAIN:'这段讲解已经在准备或正在讲。不要再调用，也不要自己再讲一遍。'};}
           else{
             s.lessonFor=s.latestUserTurn??s;
             // `scriptAsResult`: the call stays open until the script is written, and the script is its result (the model reads it).
@@ -1377,6 +1377,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
             // Today's news, or the caller's own projects: looked up first, with the tool
             // the model asked for or the one the words call for.
             s.lessonPending=call.callId;
+            // What V says of its own while this is thought about (lesson.superseded below).
+            s.ownAnswer={callId:call.callId,chars:0};
             // (experiment) V's backend agent writes the lesson itself, with its own memory and tools.
             if(lesson.source==='backend'&&!s.backend.snapshot()){
               const startedAt=Date.now();let script=null;
@@ -1427,6 +1429,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                 restSlot.resolve(rest);
                 if(!rest&&s.thinkRest===restSlot)s.thinkRest=null;
               }
+              // V answered the question itself while it was being thought about (told not to, 12-12 14:06): the answer is not
+              // said after it, which the caller would hear as the same thing twice, half a minute late.
+              else if(current(s)&&s.epoch===epoch&&script&&!held&&(s.ownAnswer?.callId===call.callId?s.ownAnswer.chars:0)>=OWN_ANSWER_CHARS){
+                audit({type:'lesson.superseded',voiceSessionId:s.id,callId:call.callId,ownChars:s.ownAnswer.chars,scriptChars:Array.from(script.say).length});
+                if(['discuss','lesson'].includes(script.kind))s.setDiscussion?.(call.args.topic);
+                ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
+              }
               else if(current(s)&&s.epoch===epoch){
                 if(script)s.dialogue?.wrote({kind:script.kind,say:script.say});
                 if(script&&['discuss','lesson'].includes(script.kind))s.setDiscussion?.(call.args.topic);
@@ -1436,7 +1445,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
                   ownerBridge.sendUserMessage?.(`（这次没有想好。请你现在自己直接回答我刚才的问题，不要再调用讲解工具，也不要提讲稿或画面：${String(s.latestUserTurn?.text??call.args.topic).slice(-200)}）`);}
               }
               else if(held)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
-              result={lessonDelivered:Boolean(script),kind:script?.kind??opened?.kind??null,...(opened?{opening:true}:{})};
+              result={lessonDelivered:Boolean(script),kind:script?.kind??opened?.kind??null,...(opened?{opening:true}:{})};if(s.ownAnswer?.callId===call.callId)s.ownAnswer=null;
             }else{
             const lookup=call.research??(name=>name&&allowedTools.has(name)&&s.toolNames?.has(name)?{name,args:{query:name==='web_search'?datedQuery(String(call.args.topic).slice(0,160)):String(call.args.topic).slice(0,200)}}:null)(lessonResearch(`${call.args.topic} ${s.latestUserTurn?.text??''}`));
             let reference='';
@@ -1637,7 +1646,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
         if(final)s.dialogue?.add(role,text,{source,responseId:metadata.responseId});
-        if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
+        if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);if(s.ownAnswer)s.ownAnswer.chars+=Array.from(String(text).trim()).length;s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
         if(role==='assistant'&&!source&&String(text??'').trim())s.spokeThisTurn=true;
         if(role==='user'&&final)s.spokeThisTurn=false;
         if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user(text);s.taskRecovery?.user(text);s.discussion?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}

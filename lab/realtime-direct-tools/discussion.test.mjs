@@ -7,6 +7,7 @@ test('the discussion line names the topic, cut short, and V as the one who think
   assert.equal(Array.from(discussionContext('长'.repeat(200)).match(/「(.*)」/u)[1]).length, 80);
   assert.match(discussionContext('x'), /调用 explain_on_board/u);
   assert.doesNotMatch(DISCUSSION_NONE + THINKING_ACK, /它/u);
+  assert.doesNotMatch(THINKING_ACK, /由你接着说|你正在自己想/u);
 });
 
 test('the judge asks one question and reads its probability; a failure or a timeout is no verdict', async () => {

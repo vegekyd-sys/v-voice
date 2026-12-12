@@ -4424,7 +4424,7 @@ test('lite backend: V thinks for itself, then the voice model is told a discussi
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'产品下一步'})}]});
  const result=id=>{const e=f.upstream.sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id===id));return e&&JSON.parse(e.items.find(item=>item.call_id===id).content[0].text);};
  assert(await until(()=>result('think-1')));
- assert.match(result('think-1').instruction,/你正在自己想/u);
+ assert.match(result('think-1').instruction,/不要自己回答这个问题/u);
  assert.doesNotMatch(result('think-1').instruction,/稍后播报/u);
  assert(await until(()=>f.audit.some(e=>e.type==='discussion.on')));
  const note=()=>f.upstream.sent.find(e=>e.type==="conversation.item.create"&&e.items?.some(item=>/讨论状态/u.test(item.content?.[0]?.text??"")));
@@ -4457,7 +4457,7 @@ test('lite backend: V acknowledges once, and a discussion turn V only acknowledg
  f.event({type:'response.output_text.delta',response_id:'r1',delta:'好，我想一想。'});
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'产品下一步'})}]});
  assert(await until(()=>result('think-1')));
- assert.match(result('think-1').instruction,/已经应过一声了，现在不用再说话/u);
+ assert.match(result('think-1').instruction,/已经应过一声了：现在停下/u);
  f.event({type:'response.done',response:{id:'r1',status:'completed'}});
  assert(await until(()=>f.audit.some(e=>e.type==='discussion.on')));
  // A discussion turn V only acknowledged: the host starts the writer with the caller's words.
@@ -4484,4 +4484,29 @@ test('lite backend: V acknowledges once, and a discussion turn V only acknowledg
  assert(await until(()=>f.audit.filter(e=>e.type==='discussion.turn').length>=3,3000));
  assert.deepEqual(f.audit.filter(e=>e.type==='discussion.turn').map(e=>[e.turn,e.discussion,e.toWriter,e.started??false]),[[1,true,true,true],[2,false,false,false],[3,true,false,false]]);
  assert.equal(topics.length,2);
+});
+// A synthetic call on the candidate (12-12 14:06): told it was thinking, SeedRealtime answered the question itself in the same
+// reply; the writer's answer was then read after it, the same thing twice. It is not said after such an answer.
+test('lite backend: an answer V gave itself while the writer worked is not followed by the writer\'s',async t=>{
+ let release;const written=new Promise(resolve=>release=resolve);
+ const lesson={available:true,think:{opening:0},prepare:async()=>{await written;return {say:'我建议先做素材体检，再谈搜索。',kind:'discuss',handoff:null};}};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}}))});
+ t.after(()=>f.service.dispose());
+ const result=id=>{const e=f.upstream.sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id===id));return e&&JSON.parse(e.items.find(item=>item.call_id===id).content[0].text);};
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'这个产品下一步怎么做'});
+ f.event({type:'response.created',response:{id:'r1'}});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'产品下一步'})}]});
+ assert(await until(()=>result('think-1')));
+ // A second call for the same turn: told it is already being thought about, and not to answer it.
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-2',name:'explain_on_board',arguments:JSON.stringify({topic:'产品下一步'})}]});
+ assert(await until(()=>result('think-2')));
+ assert.match(result('think-2').instruction,/已经在想了.*不要自己回答这个问题/u);
+ f.event({type:'response.output_text.done',response_id:'r1',text:'我想一想。想清楚了，别把搜索做得更准，真正能让客户掏钱的是对着脚本盘出素材缺口，告诉剪辑该补拍什么，所以下一步先做一键体检报告，再按报告卖补拍和整理的服务，先拿两家老客户试一个月看看效果。'});
+ f.event({type:'response.done',response:{id:'r1',status:'completed'}});
+ release();
+ // (Where V's own long answer is still cut while a lesson is written, the writer's answer is said instead; where it is
+ // not cut (#411), the writer's answer is not said after it. Either way the caller hears one answer.)
+ assert(await until(()=>f.audit.some(e=>['lesson.superseded','speech.lesson-preempt-cut'].includes(e.type)),4000));
+ const cut=f.audit.some(e=>e.type==='speech.lesson-preempt-cut');
+ if(!cut){await delay(200);assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/素材体检/u.test(e.text??'')));}
 });
