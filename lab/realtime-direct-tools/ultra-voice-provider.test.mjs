@@ -460,6 +460,18 @@ test('a caller telling something with pauses: V lets a pause be, answers the pie
   assert.equal(h.requests.length, before + 2);
 });
 
+test('words Ultra waited on ("…") are answered after all when nothing more comes', async () => {
+  const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '那这手牌挺可惜的。'}]]});
+  await h.bridge.connect();
+  h.say('然后河牌是一张A');
+  await settle();
+  assert.equal(h.requests.length, 1);
+  await tick(3700); await settle();
+  assert.equal(h.requests.length, 2);
+  assert.match(h.requests[1].messages.at(-1).content, /停了好一会儿/u);
+  assert.equal(h.bridge.mergeNext, null);
+});
+
 test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
   const h = harness({playbackEcho: (text, {after = false} = {}) => after && text.startsWith('声音碰到鱼会弹回来')});
   await h.bridge.connect();
