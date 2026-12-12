@@ -1636,7 +1636,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             });
           } else undo();
         }
-        emit(s,{type:'transcript',role,text,final,...(source?{source}:{}),...(role==='user'&&metadata.turnId?{turnId:metadata.turnId}:{})});audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId});
+        const caption=()=>emit(s,{type:'transcript',role,text,final,...(source?{source}:{}),...(role==='user'&&metadata.turnId?{turnId:metadata.turnId}:{})});
+        // V's words go to the phone (and its board) with their audio, for a model that writes far ahead of it (capabilities.mjs).
+        if(role==='assistant'&&s.downlink&&traitsOf(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId});
         };
         if(role==='assistant'&&!source)floorGate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },

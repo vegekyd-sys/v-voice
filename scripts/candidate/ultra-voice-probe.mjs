@@ -41,6 +41,24 @@ const bridge = new UltraVoiceBridge({instructions, tools, inputSampleRate: 16000
   {chat: createUltraChat({apiKey: env.VOICE_LESSON_THINK_GATEWAY_API_KEY, effort: 'low'}), speak: createUltraSpeech({apiKey: env.VOLCENGINE_REALTIME_API_KEY}), asrKey: env.VOLCENGINE_ASR_API_KEY,
    speculateMs: Number(speculateArg), endWindowMs: Number(windowArg)});
 await bridge.connect();
+// PROBE_RESULT=1: a long report back from the backend (invented), told whole the way session.mjs hands it over.
+if (process.env.PROBE_RESULT === '1') {
+  const report = ['## 两个前提', '- 两天都避开周一：两座博物馆周一闭馆。', '- 西湖游船和雷峰塔要提前一天在网上订票。',
+    '## 第一天：断桥 → 白堤 → 孤山 → 雷峰塔', '**08:30** 断桥看晨景，沿白堤走到孤山，约 40 分钟。', '**10:00–11:30 浙江省博物馆孤山馆区**，看河姆渡的陶器。',
+    '**12:00** 楼外楼吃午饭，点西湖醋鱼和龙井虾仁。', '**14:00–15:30** 苏堤骑车，6 座桥一路往南。', '**16:30–18:00 雷峰塔**，日落时登塔看西湖。',
+    '## 第二天：灵隐寺 → 龙井村 → 河坊街', '**08:00–10:30 灵隐寺和飞来峰**，石窟造像有 300 多尊。', '**11:00** 龙井村喝茶，吃农家菜。',
+    '**14:00–16:00 中国茶叶博物馆**，免费，不用预约。', '**18:00** 河坊街和南宋御街逛夜市。', '## 没核到的', '游船当天的班次和票价，要出发前一天再看。'].join('\n');
+  bridge.history.push({role: 'user', content: '帮我安排一下杭州两天怎么玩'});
+  bridge.adoptBackgroundTool('R1');
+  const started = now();
+  bridge.completeBackgroundTool('R1', {result: report}, {spokenText: report, displayedFullResult: true, whole: true, shown: true});
+  const until = now() + 60000;
+  while (now() < until) { bridge.sendAudio(Buffer.alloc(640)); await new Promise(r => setTimeout(r, 20)); }
+  bridge.close();
+  console.log(JSON.stringify({result: true, reportChars: report.length, ms: Math.round(now() - started)}));
+  for (const item of log) console.log(JSON.stringify(item));
+  process.exit(0);
+}
 // As on a call with explains:'speech': no lesson tool, Ultra explains in its own words, with picture hints for the board.
 const lines = ['彩虹为什么是弯的？', '复利和单利有什么区别？', '给小朋友讲个小恐龙找妈妈的故事吧', '火车是怎么发展出来的？'];
 const pcms = await Promise.all(lines.map(caller));

@@ -12,9 +12,9 @@ const LESSON = {type: 'function', name: 'explain_on_board', parameters: {type: '
 function harness({replies = [], playbackEcho = () => false, scripted = () => false, ttsMs = 1, options = {}, tools = [SEARCH, LESSON]} = {}) {
   const events = [], audio = [], transcripts = [], calls = [], clears = [], done = [], requests = [];
   let asrOptions = null;
-  const chat = ({messages, tools, signal}) => {
+  const chat = ({messages, tools, signal, maxTokens}) => {
     const script = replies[requests.length] ?? [{type: 'text', text: '好的。'}];
-    requests.push({messages, tools, signal});
+    requests.push({messages, tools, signal, maxTokens});
     return (async function* () {
       for (const item of script) {
         if (item.wait) { await tick(item.wait); continue; }
@@ -318,6 +318,31 @@ test('a lesson: V says its short line, nothing more until the script, which is s
   assert.equal(lesson.source, 'injected-speech');
   assert.ok(h.audio.some(a => a.source === 'injected-speech'));
   assert.equal(h.bridge.history.at(-1).content, '阳光照进小水滴。光在里面拐了个弯，就分成了七种颜色。');
+});
+
+test('a report to tell whole: Ultra tells it in its own words with hints, and the board takes it as a result', async () => {
+  const notes = [];
+  const h = harness({tools: [SEARCH], options: {boardNotes: n => notes.push(n)}, replies: [
+    [{type: 'text', text: '好，我去查。'}, {type: 'tools', calls: [{id: 'T1', name: 'web_search', arguments: '{"query":"虚构小镇两日游"}'}]}],
+    [{type: 'text', text: '两天就够了。〔timeline：第一天 / 第二天〕第一天看老街。〔photo：虚构小镇 老街〕'}]]});
+  await h.bridge.connect();
+  h.say('帮我排个两天的行程');
+  await settle();
+  h.bridge.beginBackgroundTool('T1', '两日游');
+  await settle();
+  h.bridge.completeBackgroundTool('T1', {result: '## 第一天\n- 08:30 老街'}, {spokenText: '## 第一天\n- 08:30 老街', displayedFullResult: true, whole: true, shown: true});
+  await settle();
+  assert.equal(h.requests.length, 2);
+  const last = h.requests.at(-1);
+  assert.equal(last.maxTokens, 4800);
+  assert.match(last.messages.at(-1).content, /完整讲给用户[\s\S]*画面提示/u);
+  assert.ok(last.messages.some(m => m.role === 'system' && m.content.includes('## 第一天\n- 08:30 老街')), 'the report, as it was written');
+  const said = h.transcripts.filter(t => t.role === 'assistant' && t.final).at(-1);
+  assert.equal(said.text, '两天就够了。第一天看老街。');
+  assert.equal(said.source, undefined, 'said as V\'s own answer, not read out');
+  assert.deepEqual(notes.at(-1).lines.map(line => line.show), ['timeline：第一天 / 第二天', 'photo：虚构小镇 老街']);
+  assert.equal(notes.at(-1).result, true);
+  assert.ok(notes.every(n => n.result === true));
 });
 
 test('a half-said sentence is waited on and answered with what follows', async () => {

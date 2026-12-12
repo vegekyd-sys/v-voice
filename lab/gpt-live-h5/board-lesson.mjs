@@ -547,17 +547,17 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
      * the board takes them as a lesson's notes and draws the page as richly as for a script. `partial`: the first
      * lines, while the rest is written. Returns whether the board took them.
      */
-    narrate({owner, ask = '', title = '', lines = [], partial = false} = {}) {
+    narrate({owner, ask = '', title = '', lines = [], partial = false, result = false} = {}) {
       if (!owner || director?.streams !== true || !complete) return false;
-      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, MAX_SENTENCES);
+      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, result ? MAX_SENTENCES * 2 : MAX_SENTENCES);
       if (!kept.some(line => line.show)) return false;
       const words = spokenScript(kept.map(line => line.say));
       if (!partial) {
-        record({type: 'board.lesson', voiceSessionId: owner, ask, ok: true, writer: 'voice', scripted: true, say: kept.map(line => line.say), show: kept.map(line => line.show)});
+        record({type: 'board.lesson', voiceSessionId: owner, ask, ok: true, writer: 'voice', scripted: true, ...(result ? {result: true} : {}), say: kept.map(line => line.say), show: kept.map(line => line.show)});
         told.delete(owner); told.set(owner, {title: String(title ?? ''), say: words});
         while (told.size > 200) told.delete(told.keys().next().value);
       }
-      director.note(owner, {title: String(title ?? '').slice(0, 40), ask, script: words, lines: kept, ...(partial ? {partial: true} : {})});
+      director.note(owner, {title: String(title ?? '').slice(0, 40), ask, script: words, lines: kept, ...(partial ? {partial: true} : {}), ...(result ? {result: true} : {})});
       return true;
     },
     /**

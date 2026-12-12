@@ -65,6 +65,12 @@ export const ULTRA_BOARD_HINT_RULES = `# 画面提示
  * The frame put before the lesson writer's own hint rules (request.boardHintRules, board-lesson.mjs voiceHintRules):
  * when to write hints and how they are written inline. The rules that follow are the writer's, word for word.
  */
+/** A result told whole gets room for it: the tokens of a long answer with its hints, and the report it is told from. */
+const RESULT_TOKENS = 4800, RESULT_CHARS = 8000;
+/** How Ultra tells a whole report (the same asks as GPT Live's, gpt-live-provider.mjs `whole`). */
+export function resultNote({board = false, shown = true} = {}) {
+  return `结果有了，完整内容在上面${shown ? '，屏幕上也有' : ''}。现在用你自己的话把它完整讲给用户：第一句说结论；接着说要分哪几块讲，然后按结果原来的条理一块一块讲，每块开头点明讲的是哪块，带上具体的数字、名字和日期；最后一两句讲结果里的建议或下一步。不要只挑一两句，不要说“详细的放屏幕上了”，来源和限制一句带过。这次可以讲长一些，十到二十句。时间写成说话的样子（“早上八点半”），不要念符号和列表记号。${board ? '每句后面照样紧跟〔画面提示〕，这是一页讲解，图示种类要有变化。' : ''}`;
+}
 export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
 屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
 
@@ -187,14 +193,14 @@ export function chatTools(tools = []) {
  */
 export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens = 2400} = {}) {
   if (!apiKey) return null;
-  return async function* chat({messages, tools = [], signal}) {
+  return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens}) {
     const controller = new AbortController(), abort = () => controller.abort();
     if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
     const timer = setTimeout(abort, timeoutMs);
     try {
       const response = await fetchImpl(endpoint, {method: 'POST', signal: controller.signal,
         headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
-        body: JSON.stringify({model, messages, stream: true, temperature: 0.6, max_tokens: maxTokens, stream_options: {include_usage: true},
+        body: JSON.stringify({model, messages, stream: true, temperature: 0.6, max_tokens: budget, stream_options: {include_usage: true},
           ...(effort ? {reasoning_effort: effort} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
       if (!response.ok || !response.body) throw Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
       const decoder = new TextDecoder(), calls = new Map();
@@ -547,7 +553,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({speechEnd = null, speculation = null, note = null, floor = false} = {}) {
+  async runTurn({speechEnd = null, speculation = null, note = null, floor = false, result = false} = {}) {
     if (this.closed) return;
     const response = this.beginResponse({replace: speechEnd !== null, floor});
     response.turn = true;
@@ -558,11 +564,11 @@ export class UltraVoiceBridge {
     const notes = (lines, partial) => {
       if (!this.boardNotes || !lines.some(line => line.show) || response.behind) return;
       noted = true;
-      this.request.onBoardNotes({title: hints.title, ask, lines, partial});
+      this.request.onBoardNotes({title: hints.title, ask, lines, partial, ...(result ? {result: true} : {})});
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null;
     try {
-      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal});
+      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal, ...(result ? {maxTokens: RESULT_TOKENS} : {})});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         if (!response.live) break;
@@ -668,6 +674,15 @@ export class UltraVoiceBridge {
     if (typeof full === 'string' && full !== spoken) this.history.push({role: 'system', content: `刚才工具的完整结果（要点已经说给用户了，之后回答时可以用）：${full.slice(0, 6000)}`});
     const handoff = options.handoff ?? result?.handoff;
     if (handoff) this.history.push({role: 'system', content: `用户同意交给后台时，调用 delegate_to_v，question 和 context 用这个：${JSON.stringify(handoff)}`});
+    // A report to tell whole (session.mjs `whole`, a voice that explains in its own words): Ultra tells it, with a picture
+    // hint for each line, and the board draws it as a result's lesson, a page after another (call afc9c664, 12-12: a
+    // two-day itinerary read out word for word for two minutes; the page filled after forty seconds and stopped there).
+    if (options.whole === true && options.script !== true) {
+      this.history.push({role: 'system', content: `刚才任务的完整结果${options.shown === false ? '' : '（屏幕上也有）'}：\n${String(spoken).trim().slice(0, RESULT_CHARS)}`});
+      this.queue.push({note: resultNote({board: this.boardNotes, shown: options.shown !== false}), result: true});
+      this.flushQueue();
+      return;
+    }
     this.speakProgress(spoken, {source: options.script === true ? 'injected-speech' : 'V-backend-summary'});
   }
 
@@ -688,7 +703,7 @@ export class UltraVoiceBridge {
     const item = this.queue[0];
     if (busy || (item.note !== undefined || item.turn) && toolsOpen) return;
     this.queue.shift();
-    if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null}); return; }
+    if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null, result: item.result === true}); return; }
     const response = this.beginResponse({source: item.source});
     this.history.push({role: 'assistant', content: item.text});
     const chunker = createSpeechChunker();
