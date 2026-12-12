@@ -252,6 +252,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       ...(Array.isArray(event.looked)?{looked:event.looked.filter(name=>typeof name==='string'&&/^[a-z_]{1,40}$/u.test(name)).slice(0,8)}:{}),
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    // Discussion mode (discussion.mjs): when it went on, and for each caller turn after it whether it was judged a
+    // discussion turn and whether it went to explain_on_board. Numbers and flags only.
+    if(event.type==='discussion.on')return enqueue({...owner,type:event.type,...(Number.isSafeInteger(event.chars)?{chars:event.chars}:{})});
+    if(event.type==='discussion.turn')return enqueue({...owner,type:event.type,toWriter:event.toWriter===true,
+      discussion:typeof event.discussion==='boolean'?event.discussion:null,...(Number.isSafeInteger(event.turn)?{turn:event.turn}:{}),
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(['task.promise-started','task.promise-nudged','task.promise-adopted'].includes(event.type))return enqueue({...owner,type:event.type,
       ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.silent==='boolean'?{silent:event.silent}:{}),...(event.followOn===true?{followOn:true}:{})});
     // A wordless turn stopped holding V's output; speech the voice service stopped making was resumed or given up.
