@@ -118,7 +118,7 @@ export const DIRECT_MODELS = [
   {id:'gpt-live-11',label:GPT_LIVE_LABEL,model:GPT_LIVE_MODEL,voice:GPT_LIVE_VOICE},
   // Ultra (the lesson writer's model) answering every turn, with streaming ASR and V's voice from TTS
   // (ultra-voice-provider.mjs). Listed only where it is configured (`ultra`).
-  {id:'ultra',label:'ultra',model:ULTRA_MODEL,voice:'xiaohe',optIn:true},
+  {id:'ultra',label:'Ultra',model:ULTRA_MODEL,voice:'xiaohe',optIn:true},
 ];
 // A household speaker has no screen. Keep the shared policy, but never offer a
 // display it cannot provide; long results stay spoken summaries.

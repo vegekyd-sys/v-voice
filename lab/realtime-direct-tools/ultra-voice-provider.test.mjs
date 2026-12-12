@@ -134,22 +134,16 @@ test('the caller speaking over V stops V; a short backchannel and V\'s own echo 
   assert.ok(h.bridge.history.some(m => m.role === 'assistant' && m.content.includes('被打断')) || h.bridge.mergeNext === '讲讲计划');
 });
 
-test('a short sound while V speaks is the caller listening: V goes on and nothing answers it', async () => {
-  const h = harness({replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 150}, {type: 'text', text: '然后第二件。'}]]});
+test('a short word over V is never dropped: over V\'s speech Ultra weighs it, V going on meanwhile', async () => {
+  const h = harness({scripted: () => true, replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 150}, {type: 'text', text: '然后第二件。'}], [{type: 'text', text: '好，那就这么定。'}]]});
   await h.bridge.connect();
   h.say('讲讲计划');
   await tick(20);
-  h.say('嗯');
+  h.say('可以');
   await tick(10);
-  assert.equal(h.clears.length, 0);
-  assert.equal(h.requests.length, 1);
-  assert.deepEqual(h.transcripts.filter(t => t.role === 'user').map(t => [t.text, Boolean(t.backchannel)]), [['讲讲计划', false], ['嗯', true]]);
-  await settle(); await tick(200);
-  assert.equal(h.done[0].status, 'completed');
-  // With V quiet, the same sound is a turn (an answer to V's question).
-  h.say('嗯');
-  await settle();
-  assert.equal(h.requests.length, 2);
+  assert.equal(h.clears.length, 0, 'V goes on while it is weighed');
+  assert.equal(h.requests.length, 2, 'Ultra is asked about it');
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'user').map(t => [t.text, Boolean(t.backchannel || t.playbackEcho)]), [['讲讲计划', false], ['可以', false]]);
 });
 
 test('a short burst over V said all at once ("嘿嘿嘿") goes to the floor judge, not straight over V', async () => {
@@ -372,9 +366,10 @@ test('wordless drop: words with no voice under them neither stop V nor are answe
   assert.ok(h.transcripts.find(t => t.role === 'user' && t.text === '那它们晚上呢').voice.voicedMs >= 100);
 });
 
-test('an utterance whose partials were all V heard back is V\'s, whatever its final words', async () => {
-  const h = harness({playbackEcho: text => text === '声音碰到鱼会弹回来'});
+test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
+  const h = harness({playbackEcho: (text, {after = false} = {}) => after && text.startsWith('声音碰到鱼会弹回来')});
   await h.bridge.connect();
+  h.bridge.playbackState(true);
   h.bridge.heard({body: {result: {utterances: [{text: '声音碰到鱼会弹回来', end_time: 900, definite: false}]}}});
   h.bridge.heard({body: {result: {utterances: [{text: '声音碰到鱼会弹回来了', end_time: 1000, definite: true}]}}});
   await settle();

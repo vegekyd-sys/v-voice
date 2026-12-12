@@ -381,8 +381,9 @@ export class UltraVoiceBridge {
   }
 
   partial(text, {start = null} = {}) {
-    // (An utterance whose partials were all V's own voice heard back is V's, whatever its final words: call 1b2f4566.)
-    if (this.request.isPlaybackEcho?.(text) === true) { if (!this.input) { this.echoed = true; this.echoOverV = true; } return; }
+    // Only a clause of V's heard back is taken for V's voice. A scrap of a few characters is never: 「对」「可以」「行」 said
+    // over V were dropped as V's own (12-12, ten caller lines in one day, a request to V among them); like any words over V,
+    // they are Ultra's to weigh (floorOverSpeech: its reply, or "-" for listening).
     // A line opened over V's voice or just after it can be V's last words heard back, a whole clause of them (12-12: V
     // reading places was cut by its own next words): weighed against V's last lines, it does not stop V.
     const overV = this.input ? this.input.overV : this.echoOverV || this.speaking() || this.now() - this.stoppedAt < ECHO_START_MS;
@@ -442,24 +443,21 @@ export class UltraVoiceBridge {
 
   utteranceEnded(text, {start = null, end = null} = {}) {
     const input = this.input ?? {id: randomUUID()};
-    const echoed = !this.input && this.echoed === true;
     const overV = (this.input ? this.input.overV : this.echoOverV || this.speaking() || this.now() - this.stoppedAt < ECHO_START_MS) &&
       (this.speaking() || this.now() - this.stoppedAt < ECHO_END_MS);
-    this.input = null; this.echoed = false; this.echoOverV = false;
+    this.input = null; this.echoOverV = false;
     const speculation = this.speculation; this.speculation = null;
     clearTimeout(speculation?.timer);
     this.request.onInputCaption?.('');
-    const echo = echoed || this.request.isPlaybackEcho?.(text) === true || overV && this.request.isPlaybackEcho?.(text, {after: true}) === true;
+    const echo = overV && this.request.isPlaybackEcho?.(text, {after: true}) === true;
     const from = input.start ?? start, evidence = this.voiced(from, end, true);
     const voice = evidence ? {voicedMs: evidence.voicedMs, runMs: evidence.runMs} : null;
     // Words with no voice under them: noise the recognizer wrote words for. Kept in the log, never a turn.
     const wordless = !echo && this.wordless === 'drop' && evidence?.voice === false;
     if (!echo && evidence?.voice === false) this.request.onDiagnostic?.({stage: 'wordless-turn', chars: count(text), voicedMs: evidence.voicedMs, runMs: evidence.runMs, frames: evidence.frames});
-    // A short sound while V speaks ("嗯", "呵呵"): the caller listening, not a turn. V goes on and nothing answers it.
-    const backchannel = !echo && !this.floor && !this.mergeNext && count(text) < this.bargeInChars && this.speaking();
-    this.request.onInputSpeech?.(false, {recognized: !echo && !backchannel && !wordless});
+    this.request.onInputSpeech?.(false, {recognized: !echo && !wordless});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
-    if (echo || backchannel || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : wordless ? {wordless: true, voice} : {backchannel: true})}); return; }
+    if (echo || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})}); return; }
     // Words over V too short to have stopped it while they were said ("嘿嘿嘿" all at once): weighed now, as they would have been.
     if (!echo && !input.bargedIn && !this.floor && this.response?.live && this.request.scriptedPlaying?.() === true) this.floor = {held: this.response};
     const speechEnd = this.now();
