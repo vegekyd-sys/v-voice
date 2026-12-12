@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-12 — TV call recovery and media navigation (candidate)
+
+- TV Home follows the service's compatible Doubao default on both the prewarmed and ordinary dial paths. SeedRealtime uses the same TV microphone array and buffered output as SeedDuplex.
+- Retry a failed TV shell module load once before a call exists. The guard never initiates a dial.
+- Carry forward the TV video changes from #347. Only one generated video uses a player at a time. Left and right switch enlarged items directly and Back returns to the board.
+
 ## 2026-12-11 — In a noisy place, SeedRealtime no longer silences V: noise storm gate (`voice-noise-gate.20261211.1`)
 
 On a production call from a taxi (12-11 09:48) SeedRealtime took the radio and navigation for the caller, opened a turn about every second and stopped V's speech each time to answer it: a lesson was never heard for 73 s, then the session failed. The service has no setting for this (raw protocol: `turn_detection` and `push_to_talk` ignored; muting or turning the line down cancels V's speech), so #406 gates the line in the Doubao adapter, only while noise holds V back (`lab/noise-storm-gate.mjs`, trait `noiseGate:'storm'` for SeedRealtime and SeedDuplex, `'off'` by `VOICE_MODEL_TRAITS`):

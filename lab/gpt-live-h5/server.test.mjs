@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {runInNewContext} from "node:vm";
 import { createLiveH5Server ,callAttemptLimit} from "./server.mjs";
 import {createDirectVoiceService} from '../realtime-direct-tools/session.mjs';
 import {SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
@@ -504,6 +505,20 @@ test('TV entry uses bundled engine without changing identity snapshot or other t
  assert.match(tv,/id="voiceEntryStatus"/);assert.match(tv,/src="\.\/tv-startup.bundle.mjs\?v=[a-f0-9]{64}"/);
  assert.match(tv,/data-tv-presented="false"/);
  const normal=await (await fetch(f.url+'/')).text();assert.match(normal,/src="\.\/app-bundle.mjs\?v=/);
+ assert.doesNotMatch(normal,/tv-entry-guard/);
+ assert.doesNotMatch(await (await fetch(f.url+'/?tv=1')).text(),/tv-entry-guard/);
+ assert.equal(tv.match(/<script data-tv-boot /g)?.length,2);
+ const guard=tv.match(/<script id="tv-entry-guard">(.+?)<\/script>/s)[1];
+ const sessionStorage=new Map();let reloads=0,timeout,failed;
+ const ctx={window:{addEventListener:(_,cb)=>{failed=cb;}},location:{reload:()=>reloads++},
+   setTimeout:cb=>{timeout=cb;},sessionStorage:{getItem:k=>sessionStorage.get(k),setItem:(k,v)=>sessionStorage.set(k,v)}};
+ runInNewContext(guard,ctx);
+ ctx.window.vVoiceTV={};timeout();assert.equal(reloads,0);
+ delete ctx.window.vVoiceTV;
+ failed({target:{matches:()=>false}});assert.equal(reloads,0);
+ failed({target:{matches:selector=>selector==='script[data-tv-boot]'}});timeout();assert.equal(reloads,1);
+ runInNewContext(guard,ctx);timeout();assert.equal(reloads,1);
+ sessionStorage.clear();timeout();assert.equal(reloads,2);
  assert.match(tv,/as="fetch" type="application\/wasm"/);
  const dsp=await fetch(f.url+'/assets/tv-aec/webrtcaec3-0.3.0.wasm');assert.match(dsp.headers.get('cache-control'),/immutable/);
  const versioned=tv.match(/src="\.\/(tv-entry\.bundle\.mjs\?v=[a-f0-9]{64})"/)[1];

@@ -2,7 +2,7 @@ import {modelTraits,RELAY_MODELS} from "./model-traits.mjs";
 import {phoneModelOptions} from "./model-options.mjs";
 import {createFeishuConfirmation} from "./feishu-confirmation-client.mjs";
 import {feishuDesktopContainer,feishuWindowLink,feishuWindowPage,microphoneDeniedMessage} from "./feishu-desktop.mjs";
-import {installTvHost} from "./tv-host.mjs";
+import {installTvHost, tvDoubao, tvDefaultModel} from "./tv-host.mjs";
 import {browserDeviceActions,createBrowserDeviceAdapter} from "./device-location.mjs";
 import {createCallerContext} from "./caller-context.mjs";
 import assert from "node:assert/strict";
@@ -125,7 +125,7 @@ async function fixture(t, options = {}) {
     createMediaWarmer: () => options.mediaWarmer ?? { warm() {}, stop() {} },
     createCallView: (...values) => (view = createCallView(...values)), VOICE_SLOTS, mountCallUi: (...values) => options.mountCallUi?.(...values),
     ...(options.localStorage ? { localStorage: options.localStorage } : {}),
-    modelTraits, RELAY_MODELS, phoneModelOptions, installTvHost, createFeishuConfirmation, feishuDesktopContainer, feishuWindowLink, feishuWindowPage, microphoneDeniedMessage, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,
+    modelTraits, RELAY_MODELS, phoneModelOptions, installTvHost, tvDoubao, tvDefaultModel, createFeishuConfirmation, feishuDesktopContainer, feishuWindowLink, feishuWindowPage, microphoneDeniedMessage, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,
     createRelayAudio: values => options.relayFactory(values),
     mountAvatar: () => options.avatar,
     createAvatarReactions: () => options.reactions,
@@ -203,6 +203,13 @@ test('a ready TV Home socket sends the current Doubao call settings on its first
     assert.equal(endpoint.searchParams.get('voice'),'taozi');
     f.context.discardDesktopRequest();
   }
+  f.view.set({model:'seedrealtime', seedRealtime:{voice:'realtime-voice'}});
+  vm.runInContext('standbySocket={readyState:1}', f.context);
+  assert.ok(f.context.primeTvDial('realtime-tap'));
+  assert.equal(endpoint.searchParams.get('model'),'seedrealtime');
+  assert.equal(endpoint.searchParams.get('voice'),'realtime-voice');
+  assert.equal(endpoint.searchParams.get('inputPolicy'),null);
+  f.context.discardDesktopRequest();
 });
 
 test("dial stays unavailable until the real entry check finishes; no session starts while waiting", async t => {

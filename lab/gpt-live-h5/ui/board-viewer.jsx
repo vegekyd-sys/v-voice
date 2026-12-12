@@ -18,7 +18,7 @@ const ACTS = {
  * `items`: the page's pictures in order, [{kind: 'image'|'video', src, name, asset?, query?}].
  * `works`: the call's shelf as the page has it ({photos, picked, pick, act, save}); any part may be missing.
  */
-export function Viewer({items, start, onClose, works = null}) {
+export function Viewer({items, start, onClose, works = null, tv = false}) {
   const [index, setIndex] = useState(Math.max(0, Math.min(items.length - 1, start)));
   const [shape, setShape] = useState(null);
   const [saved, setSaved] = useState('');
@@ -44,6 +44,15 @@ export function Viewer({items, start, onClose, works = null}) {
   // A video is started as it comes up: the tap that opened it (or turned to it) is what lets it play
   // where nothing plays by itself. Refused, its own controls are there to start it.
   useEffect(() => { const video = film.current; if (video) Promise.resolve(video.play()).catch(() => {}); }, [index]);
+  useEffect(() => {
+    const video = film.current;
+    if (!tv || !video) return;
+    return () => {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [index, tv]);
   // Where the App plays the sound (`film`), the picture here is silent and has controls of this page's own.
   const sound = works?.film ?? null, silent = Boolean(sound) || works?.autoSound === false;
   useEffect(() => { const video = film.current; if (!video || !sound) return; return () => sound.off(video); }, [index]);
@@ -76,7 +85,8 @@ export function Viewer({items, start, onClose, works = null}) {
     <div className="board-enlarged board-viewer" role="dialog" aria-modal="true" aria-label={item.name ? `看图：${item.name}` : '看图'} onClick={onClose} onTouchStart={down} onTouchEnd={up}>
       <figure onClick={event => event.stopPropagation()}>
         {item.kind === 'video'
-          ? <video key={item.src} ref={film} src={item.src} data-asset={item.asset || undefined} controls={!silent} muted={silent} autoPlay loop playsInline
+          ? <video key={tv ? index : item.src} ref={film} src={item.src} data-asset={item.asset || undefined} controls={!silent} muted={silent} autoPlay loop playsInline
+              onLoadedData={tv && item.asset ? () => works?.shown?.(item.asset) : undefined}
               onClick={silent ? event => { event.stopPropagation(); const video = event.currentTarget; if (video.paused) video.play().catch(() => {}); else video.pause(); } : undefined} onLoadedMetadata={event => { const {videoWidth: width, videoHeight: height} = event.currentTarget; if (width && height) setShape({ratio: width / height, most: width * 2}); }}
               data-shaped={shape ? 'true' : undefined} style={shape ? {'--ratio': shape.ratio, '--most': shape.most + 'px'} : undefined} />
           : <img key={item.src} src={item.src} alt={item.name} data-shaped={shape ? 'true' : undefined} onClick={onClose}

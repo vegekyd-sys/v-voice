@@ -93,6 +93,25 @@ const PAGE_FEATURES = Object.freeze({
 });
 export const callAttemptLimit = binding => binding.permissionProfile === 'unidentified' ? 6 : 30;
 
+// Inline before the TV modules: a missing bundle cannot run its own recovery.
+// sessionStorage is scoped to this WebView. Never repeat a dial or reload a live host.
+function guardTvEntry() {
+  const key = 'voice.tv.entryRetried';
+  function recover() {
+    if (window.vVoiceTV) return;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch { return; }
+    location.reload();
+  }
+  window.addEventListener('error', event => {
+    if (event.target?.matches?.('script[data-tv-boot]')) recover();
+  }, true);
+  // Leave time for one fresh navigation before the shell's 30 second timeout.
+  setTimeout(recover, 12000);
+}
+
 export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '' }) {
   let agentControl = null;
   if (!['native','speaker'].includes(phoneInputPolicy)) throw new Error('Invalid phone input policy');
@@ -976,6 +995,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
             html=html.replace('src="./entry-startup.mjs"',`src="${startupUrl}"`);
             html=html.replace('</head>',`<link rel="modulepreload" href="${startupUrl}"><link rel="modulepreload" href="${engineUrl}"></head>`);
             html=html.replace('src="./app.js"',`src="${engineUrl}"`);
+            if(url.searchParams.get('tvShell')==='1'){
+              html=html.replace('<head>',`<head><script id="tv-entry-guard">(${guardTvEntry})();</script>`)
+                .replaceAll('<script type="module" src="./tv-', '<script data-tv-boot type="module" src="./tv-');
+            }
           } else {
           // Only public application code is cacheable. HTML, inline account
           // status, login/SDK exchanges and every API keep their existing gate

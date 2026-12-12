@@ -53,7 +53,7 @@ export function Work({block, view}) {
   const settle = (width, height) => { if (width > 0 && height > 0) setShape(Math.min(2.4, Math.max(.5, width / height))); };
   // (`inline: false`: where no video may start by itself, the frame holds its picture with a play mark and the
   // video plays in the viewer. It used to wait for the video here, and waited for ever: 11/22 01:49.)
-  const still = view.inline === false;
+  const still = view.inline === false || view.deferVideo === true;
   const playing = !still && shown?.kind === 'video' && shown.state === 'ready' ? shown.id : '';
   // From the start, once, with its sound; without it again when it ends or another video is heard.
   // (Not while it is going back to its start by itself: WebKit then stays at the end, and is over at once.)
@@ -90,9 +90,20 @@ export function Work({block, view}) {
     video.addEventListener('playing', sound);
     video.addEventListener('ended', again);
     void hush();
-    return () => { live = false; asked.current = false; view.film?.off(video); video.removeEventListener('playing', sound); video.removeEventListener('ended', again); };
+    return () => {
+      live = false;
+      asked.current = false;
+      view.film?.off(video);
+      video.removeEventListener('playing', sound);
+      video.removeEventListener('ended', again);
+      if (view.tvVideo) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+    };
   }, [playing]);
-  const stillReady = still && shown?.kind === 'video' && shown.state === 'ready' ? shown.id : '';
+  const stillReady = view.inline === false && shown?.kind === 'video' && shown.state === 'ready' ? shown.id : '';
   useEffect(() => { if (stillReady) view.shown?.(stillReady); }, [stillReady]);
   // A thing just asked for is brought into view on its page (up and down only: the strip of pages is the board's to move).
   const making = shown?.state === 'making' ? shown.id : '';
@@ -124,6 +135,7 @@ export function Work({block, view}) {
   // (A video that waits for a tap counts as arrived: the frame can be tapped, and shows what it was made from.)
   const waiting = shown.state === 'ready' && shown.kind === 'video' && (still || held === shown.id);
   const ready = shown.state === 'ready', loaded = ready && (fetched === shown.id || waiting);
+  const openable = loaded || ready && shown.kind === 'video' && view.tvVideo;
   const under = (!loaded || waiting) && shown.state !== 'failed' && source?.kind === 'image' && source.url ? source.url : '';
   const picked = view.picked === shown.id && shown.state === 'ready';
   // A version goes by the name the thing was given when it was first looked at.
@@ -133,15 +145,15 @@ export function Work({block, view}) {
   // A tap looks at it large, like any picture on the page; looked at is picked (board-viewer.jsx).
   // (The tap is also what lets a waiting video start: it is started here, silent, inside the tap itself.)
   const open = event => {
-    if (!loaded) return;
-    if (waiting && !still && film.current) { const video = film.current; video.muted = true; video.loop = true; Promise.resolve(video.play()).then(() => setHeld(''), () => {}); }
+    if (!openable) return;
+    if (waiting && !still && !view.tvVideo && film.current) { const video = film.current; video.muted = true; video.loop = true; Promise.resolve(video.play()).then(() => setHeld(''), () => {}); }
     view.enlarge?.(event.currentTarget);
   };
   return (
     <figure className="board-work" data-state={shown.state} data-kind={shown.kind} data-picked={picked || undefined}>
       <div className="board-work-frame" ref={frame} style={{'--shape': shape || ratio(shown.aspect) || (shown.kind === 'video' ? 16 / 9 : 4 / 3)}}
-        role={loaded ? 'button' : undefined} tabIndex={loaded ? 0 : undefined} aria-label={loaded ? `放大：${name}` : undefined}
-        data-enlarge={loaded ? 'true' : undefined} data-kind={shown.kind} data-src={still && shown.kind === 'video' || shown.kind === 'image' && ready ? shown.url : undefined} data-asset={shown.id} data-name={name}
+        role={openable ? 'button' : undefined} tabIndex={openable ? 0 : undefined} aria-label={openable ? `放大：${name}` : undefined}
+        data-enlarge={openable ? 'true' : undefined} data-kind={shown.kind} data-src={ready && (shown.kind === 'image' || shown.kind === 'video' && (still || view.tvVideo)) ? shown.url : undefined} data-asset={shown.id} data-name={name}
         onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(event); } }}>
         {under && <img className="board-work-under" src={previewImageUrl(under)} alt="" decoding="async" onError={event => previewFallback(event.currentTarget, under)} onLoad={event => settle(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />}
         {waiting && <div className="board-work-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg><p>点一下播放</p></div>}
@@ -163,7 +175,8 @@ export function Work({block, view}) {
         {ready && shown.kind === 'video' && !still && (
           <video key={shown.id} ref={film} className="board-work-print" data-loaded={loaded && !waiting || undefined} src={shown.url} muted loop autoPlay playsInline preload="auto"
             onLoadedMetadata={event => settle(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
-            onLoadedData={() => { setFetched(shown.id); view.shown?.(shown.id); }} />
+            onLoadedData={() => { setFetched(shown.id); view.shown?.(shown.id); }}
+            onError={view.tvVideo ? () => setHeld(shown.id) : undefined} />
         )}
         {shown.state === 'failed' && <div className="board-work-failed"><p>{shown.kind === 'video' ? '这段没做成' : '这张没画成'}</p></div>}
         {loaded && !waiting && shown.kind === 'video' && (
