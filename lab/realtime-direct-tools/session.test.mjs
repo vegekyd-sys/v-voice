@@ -3492,6 +3492,12 @@ test('a lesson does not wait out a phone that reports speaking with nothing left
   assert(Date.now()-started<4000,'not the 8 s cap');
 });
 
+test('SeedRealtime: a reply\'s end with no reply begun before it is no crash',async t=>{
+  // (12-12: a SeedRealtime opened mid-call ended a reply it never began; the throw took the whole service down.)
+  const {bridge}=seedBridge(t);
+  assert.doesNotThrow(()=>bridge.receive({type:'response.done',question_id:'q'}));
+});
+
 test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',async t=>{
   const {bridge,sent}=seedBridge(t);
   const appended=()=>sent.filter(e=>e.type==='input_audio_buffer.append').length;

@@ -586,7 +586,8 @@ export class SeedRealtimeBridge {
         }
         break;
       case 'response.done':
-        if (this.spoken?.id === this.audioResponseId) this.spoken.generated = true;
+        // (A reply with no audio, before any reply had some, has neither: 12-12, a SeedRealtime opened mid-call.)
+        if (this.spoken && this.spoken.id === this.audioResponseId) this.spoken.generated = true;
         if (this.responseActive) { r.onResponseDone?.({status:'completed',...meta}); r.onReplyClosed?.(); }
         this.responseActive = false;
         this.hostResponse = null;
