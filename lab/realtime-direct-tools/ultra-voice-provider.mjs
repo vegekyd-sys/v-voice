@@ -29,11 +29,21 @@ const OUTPUT_RATE = 24000;
 /** How a reply is to be written when every word of it is said aloud as written. The bridge's own, like a model's persona. */
 export const ULTRA_SPEECH_RULES = `# 你在打电话
 你写的每一个字都会马上用 V 的声音念给对方听，所以：
-- 像当面聊天一样说话：口语，一次说一两句，第一句要短，先接住对方的话或者先给结论。对方还想听，自然会接着问。
+- 像当面聊天一样说话：口语，第一句要短，先接住对方的话或者先给结论。寒暄、确认、一句话能答的，就说一两句。
 - 不用列表、编号、标题、括号注释、表情、markdown、网址和代码；数字、日期、时间、单位写成口语里怎么说。
 - 要调用工具时，先用你自己的话说一句很短的话（不说内容，也不要每次一样），再调用；结果回来后接着把结果说出来，前面说过的不要再说。
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：听着明显没说完、还要接着说，就只回复一个「…」，等他说完；听不清就简短问一句，不要瞎猜。
 - 角色是 system 的插话是这通电话的情况说明，不是对方说的。`;
+
+/**
+ * Where the call offers no lesson tool (MODEL_TRAITS explains:'speech'), Ultra is the one who explains and thinks:
+ * every word of a lesson, an opinion or a plan is its own, and the board draws along with what it says.
+ */
+export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
+没有别的模型替你讲，也没有讲稿：对方要你讲解、解释、介绍一个东西，或者问你的看法、要你出主意、比较取舍、定计划、跟你讨论、说没听懂要你换个讲法时，你自己想清楚，直接讲。
+- 先一句话说结论，再一条一条讲，一句只讲一件事，用具体的名字、数字和例子，一般六到十二句讲完；讨论时说清你的判断和理由，也说出不确定的地方。给小朋友讲就直接对他说，用他认识的东西打比方。
+- 屏幕会按你说的话自动配上图示，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把要点的名字说出来，画面就能跟上你。
+- 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
@@ -85,7 +95,7 @@ export function chatTools(tools = []) {
  * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
  * at the end when it called any, and {type:'usage', usage}.
  */
-export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens = 1200} = {}) {
+export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens = 2400} = {}) {
   if (!apiKey) return null;
   return async function* chat({messages, tools = [], signal}) {
     const controller = new AbortController(), abort = () => controller.abort();
@@ -211,7 +221,9 @@ export class UltraVoiceBridge {
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
     this.tools = chatTools(request.tools);
-    this.instructions = [request.instructions, ULTRA_SPEECH_RULES].filter(Boolean).join('\n\n');
+    // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
+    const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
+    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new Map();
     this.backgroundTools = new Set();
@@ -576,6 +588,16 @@ export class UltraVoiceBridge {
   updateTerminalContext(text, previous) {
     if (previous && this.instructions.includes(previous)) this.instructions = this.instructions.replace(previous, () => text);
     else this.instructions += '\n' + text;
+  }
+
+  /**
+   * What the page put up on the caller's question before V answered, in order (session.mjs boardOpening). The board's
+   * marks follow V's words by these names, so V is told them, to name them in that order. A reply already under way
+   * has them from its next round on.
+   */
+  boardOpening(names) {
+    const shown = (Array.isArray(names) ? names : []).map(clean).filter(name => name && Array.from(name).length <= 24).slice(0, 6);
+    if (shown.length && !this.closed) this.history.push({role: 'system', content: `屏幕上已经按这个顺序放好了：${shown.join('、')}。讲到它们时按这个顺序，用这些名字。`});
   }
 
   replyOpen() { return Boolean(this.response?.live); }

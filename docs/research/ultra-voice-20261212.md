@@ -85,3 +85,18 @@ These are cloud-PCM measurements. They are not a call and not a phone or speaker
   - Ultra runs once per turn, with cached prefixes.
   - TTS is billed per character.
   - It has not been measured against SeedRealtime's per-minute price.
+
+
+## Ultra explains in its own words (12-12)
+
+Tianyi's aim is two layers, not three: Ultra is both the voice and the one who explains, and backend V does the work.
+The first candidate still handed lessons to `explain_on_board` and a second writer, so a lesson was two model calls
+and a wait for the whole script. Now `ultra` has `explains:'speech'`:
+
+- the call offers no `explain_on_board`; Ultra explains, gives opinions and plans in its own words (`ULTRA_OWN_WORDS_RULES`);
+- the board draws along with what V says (the page's `assistant_progress` / `assistant_end` runs), as for a model
+  that explains itself; what the page puts up on the question is told to Ultra (`boardOpening`) so it names those things in order;
+- lookups are Ultra's own `memory_search` / `web_search` calls; `delegate_to_v` only for real tasks.
+
+Probe (cloud PCM, invented lines, stubbed tools): an explanation of about eleven sentences started 1.34 s after the
+caller stopped; an opinion question made two `memory_search` calls and was then discussed.

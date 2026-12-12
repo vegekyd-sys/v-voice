@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, chatTools, createUltraChat, ULTRA_SPEECH_RULES} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createSpeechChunker, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
 
 // Invented call content only.
-function harness({replies = [], playbackEcho = () => false, scripted = () => false, ttsMs = 1, options = {}} = {}) {
+const SEARCH = {type: 'function', name: 'web_search', description: '上网查', parameters: {type: 'object', properties: {query: {type: 'string'}}}};
+const LESSON = {type: 'function', name: 'explain_on_board', parameters: {type: 'object'}};
+function harness({replies = [], playbackEcho = () => false, scripted = () => false, ttsMs = 1, options = {}, tools = [SEARCH, LESSON]} = {}) {
   const events = [], audio = [], transcripts = [], calls = [], clears = [], done = [], requests = [];
   let asrOptions = null;
   const chat = ({messages, tools, signal}) => {
@@ -22,7 +24,7 @@ function harness({replies = [], playbackEcho = () => false, scripted = () => fal
     })();
   };
   const speak = async (text, {onPcm, signal}) => { await tick(ttsMs); if (!signal?.aborted) onPcm(Buffer.from(Array.from(text).map((_, i) => i % 256))); };
-  const request = {instructions: '你是 V。', tools: [{type: 'function', name: 'web_search', description: '上网查', parameters: {type: 'object', properties: {query: {type: 'string'}}}}, {type: 'function', name: 'explain_on_board', parameters: {type: 'object'}}],
+  const request = {instructions: '你是 V。', tools,
     inputSampleRate: 16000,
     onEvent: e => events.push(e), onAudio: (pcm, meta) => audio.push({pcm, ...meta}), onTranscript: (role, text, final, source, meta) => transcripts.push({role, text, final, source, ...meta}),
     onToolCall: call => calls.push(call), onClearAudio: (reason, meta) => clears.push({reason, ...meta}), onResponseDone: e => done.push(e),
@@ -51,6 +53,25 @@ test('tools reach Ultra as chat functions; the speech rules follow the call inst
   const h = harness();
   assert.ok(h.bridge.instructions.startsWith('你是 V。'));
   assert.ok(h.bridge.instructions.endsWith(ULTRA_SPEECH_RULES));
+});
+
+test('without a lesson tool Ultra is told to explain and discuss in its own words', () => {
+  const h = harness({tools: [SEARCH]});
+  assert.ok(h.bridge.instructions.includes(ULTRA_SPEECH_RULES));
+  assert.ok(h.bridge.instructions.endsWith(ULTRA_OWN_WORDS_RULES));
+  assert.equal(modelTraits('ultra').explains, 'speech');
+});
+
+test('what the page put up on the question reaches the next answer, in order', async () => {
+  const h = harness({tools: [SEARCH]});
+  await h.bridge.connect();
+  h.bridge.boardOpening(['太阳', '月亮', '地球', '', 'x'.repeat(30)]);
+  h.say('月亮为什么有圆缺');
+  await settle();
+  const notes = h.requests[0].messages.filter(m => m.role === 'system').map(m => m.content);
+  assert.ok(notes.some(note => note.includes('太阳、月亮、地球') && !note.includes('xxxx')));
+  h.bridge.boardOpening([]);
+  assert.equal(h.bridge.history.filter(m => m.role === 'system').length, 1);
 });
 
 test('a caller turn is answered and said in order, with its words recorded', async () => {
@@ -237,7 +258,7 @@ test('ultra is a relay model that reports its own turns and takes tools as funct
   assert.ok(RELAY_MODELS.includes('ultra'));
   const traits = modelTraits('ultra');
   assert.equal(traits.tools, 'function');
-  assert.equal(traits.explains, 'lesson');
+  assert.equal(traits.explains, 'speech');
   assert.equal(traits.providerTurnEvents, true);
   assert.equal(traits.typedTurns, true);
   assert.equal(traits.hostToolSpeech, false);
