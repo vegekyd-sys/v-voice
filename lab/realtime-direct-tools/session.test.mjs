@@ -932,6 +932,13 @@ test('a request the model met with silence is handed on by the host, in the call
  await delay(100);
  assert.equal(f.audit.filter(e=>e.type==='backend.started').length,1,'never a second task');
 });
+test('a goodbye the model answers without end_call is ended by the host with a farewell (call 67f6f929)',async t=>{
+ const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async()=>({handOn:false,probability:0.05,farewell:true,farewellProbability:0.93,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'好，那先这样，回头聊。'});
+ assert(await until(()=>f.audit.some(e=>e.type==='call.ending'&&e.stage==='host-farewell')),'the host ends the call');
+ assert(f.client.sent.some(e=>e.type==='end.accepted'));
+ assert.equal(f.audit.filter(e=>e.type==='backend.started').length,0,'nothing handed on');
+});
 test('a first host hand-on whose result goes to the group has its line told what happens after the call (call 70fdf5bb)',async t=>{
  const written=[];const replyTarget={channel:'feishu',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_after',accountId:'lab',to:'oc_after'};
  const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},replyTarget,sessionKey:replyTarget.sessionKey,sessionBound:true,narration:{...FAST_NARRATION,firstMs:60000},taskPromise:async()=>({handOn:true,probability:0.9,ms:5}),taskPromiseTiming:{silentMs:50,settleMs:50},taskReply:async input=>{written.push(input);return '';}});t.after(()=>f.service.dispose());

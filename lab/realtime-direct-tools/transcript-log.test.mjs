@@ -36,11 +36,11 @@ async function fixture(t,extra={}) {
 
 test('a task verdict keeps which question was asked and the lookup names, nothing V or the caller said',async t=>{
  const f=await fixture(t);f.created();
- assert(f.log.audit({type:'task.promise-judged',voiceSessionId:'v1',handOn:true,silent:false,followOn:true,looked:['web_search','SECRET words',7],probability:0.94,ms:347,said:'SECRET'}));
+ assert(f.log.audit({type:'task.promise-judged',voiceSessionId:'v1',handOn:true,silent:false,followOn:true,looked:['web_search','SECRET words',7],probability:0.94,farewell:false,farewellProbability:0.12,ms:347,said:'SECRET'}));
  assert(f.log.audit({type:'task.promise-started',voiceSessionId:'v1',callId:'host-task-1',silent:false,followOn:true,request:'SECRET'}));
  await f.log.close();const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
- assert.equal(rows[1].followOn,true);assert.deepEqual(rows[1].looked,['web_search']);assert.equal(rows[1].probability,0.94);
+ assert.equal(rows[1].followOn,true);assert.deepEqual(rows[1].looked,['web_search']);assert.equal(rows[1].probability,0.94);assert.equal(rows[1].farewell,false);assert.equal(rows[1].farewellProbability,0.12);
  assert.equal(rows[2].followOn,true);
 });
 
@@ -198,9 +198,9 @@ test('where a background result went is recorded without its content',async t=>{
 
 test('ending diagnostics retain only fixed lifecycle stages',async t=>{
  const f=await fixture(t);f.created();
- for(const stage of ['farewell-requested','farewell-unavailable'])assert(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage,text:'SECRET',apiKey:'SECRET'}));
+ for(const stage of ['farewell-requested','farewell-unavailable','host-farewell'])assert(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage,text:'SECRET',apiKey:'SECRET'}));
  assert.equal(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage:'SECRET'}),false);
- await f.log.close();const rows=await f.rows();assert.equal(rows.filter(r=>r.type==='call.ending').length,2);assert(!JSON.stringify(rows).includes('SECRET'));
+ await f.log.close();const rows=await f.rows();assert.equal(rows.filter(r=>r.type==='call.ending').length,3);assert(!JSON.stringify(rows).includes('SECRET'));
 });
 
 test('a search trace keeps the words searched and the titles and dates found, never the passages',async t=>{
