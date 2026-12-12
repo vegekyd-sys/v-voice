@@ -390,7 +390,9 @@ export class UltraVoiceBridge {
     // (Whether it is V's is told when it ends: an echo ends with V's voice.)
     if (overV && this.request.isPlaybackEcho?.(text, {after: true}) === true) { if (!this.input) this.echoOverV = true; return; }
     if (!this.input) {
-      this.input = {id: randomUUID(), text: '', overV};
+      // Whether the session weighs these words as said over V's speech (its floor opens as they begin): V's speech is
+      // often all made and only playing on the phone, so it is asked now, not whether a reply is still being made.
+      this.input = {id: randomUUID(), text: '', overV, overSpeech: this.speaking() && this.request.scriptedPlaying?.() === true};
       this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
       this.request.onInputSpeech?.(true);
     }
@@ -408,7 +410,7 @@ export class UltraVoiceBridge {
    */
   bargeIn() {
     if (!this.speaking()) return;
-    if (this.request.scriptedPlaying?.() === true) { this.floor = {held: this.response}; return; }
+    if (this.input?.overSpeech || this.request.scriptedPlaying?.() === true) { this.floor = {held: this.response}; return; }
     this.clearResponse('barge-in');
   }
 
@@ -459,7 +461,9 @@ export class UltraVoiceBridge {
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
     if (echo || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})}); return; }
     // Words over V too short to have stopped it while they were said ("嘿嘿嘿" all at once): weighed now, as they would have been.
-    if (!echo && !input.bargedIn && !this.floor && this.response?.live && this.request.scriptedPlaying?.() === true) this.floor = {held: this.response};
+    // (12-12: with V's sentence made but still playing, the words were answered as a new turn while the session waited
+    // on Ultra's word on them, and cut V after its 4 s wait.)
+    if (!echo && !input.bargedIn && !this.floor && (input.overSpeech || this.speaking() && this.request.scriptedPlaying?.() === true)) this.floor = {held: this.response};
     const speechEnd = this.now();
     this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(voice ? {voice} : {})});
     // Words that continue a half-said sentence V waited on ("…"), or that came over an answer cut before it said
@@ -473,7 +477,7 @@ export class UltraVoiceBridge {
     this.trimHistory();
     // Over a script the floor judge weighs these words: V's reading goes on until it says they were for V.
     const floor = this.floor; this.floor = null;
-    void this.runTurn({speechEnd, floor: Boolean(floor?.held?.live), ...(adopt ? {speculation} : {})});
+    void this.runTurn({speechEnd, floor: Boolean(floor), ...(adopt ? {speculation} : {})});
   }
 
   dropLastUser() {

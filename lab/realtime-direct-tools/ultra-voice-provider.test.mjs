@@ -366,6 +366,21 @@ test('wordless drop: words with no voice under them neither stop V nor are answe
   assert.ok(h.transcripts.find(t => t.role === 'user' && t.text === '那它们晚上呢').voice.voicedMs >= 100);
 });
 
+test('words over V\'s speech already made but still playing are weighed as said over it, not answered as a new turn', async () => {
+  const answers = [];
+  const h = harness({scripted: () => true, options: {}, replies: [[{type: 'text', text: '先说第一件事。然后第二件。'}], [{type: 'text', text: '好，那我接着说。'}]]});
+  h.bridge.request.onFloorAnswer = toV => answers.push(toV);
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await settle();
+  assert.equal(h.bridge.response?.live ?? false, false, 'V\'s reply is all made');
+  h.bridge.playbackState(true);
+  h.say('可以');
+  await settle();
+  assert.deepEqual(answers, [true], 'Ultra\'s reply is its word on them, at once');
+  assert.equal(h.clears.filter(c => c.reason === 'response-replaced').length, 0, 'V is not cut before the session rules');
+});
+
 test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
   const h = harness({playbackEcho: (text, {after = false} = {}) => after && text.startsWith('声音碰到鱼会弹回来')});
   await h.bridge.connect();
