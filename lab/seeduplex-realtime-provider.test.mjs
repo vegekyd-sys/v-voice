@@ -2039,3 +2039,33 @@ test("a turn opened over V's line is ended with a commit once V stops, before it
   assert.ok(stuck.reconnected, "a turn the commit does not end is still reconnected");
   assert.ok(stuck.stuckAt - stuck.commitAt >= 240, `reconnected ${stuck.stuckAt - stuck.commitAt} ms after the commit`);
 });
+
+test("a turn left open while V speaks on longer than the hard limit is still ended with a commit first (call 67f6f929: a lesson made again over it)", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sockets = [], stages = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({
+    providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true, forcedTurnEnd: true,
+    onAudio() {}, onClearAudio() {}, onClose() {}, onError() {}, onToolCall() {},
+    onDiagnostic: (event) => stages.push(event),
+  }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0,
+    turnEndQuietMs: 120, turnEndSpeechMs: 120, stuckTurnMs: 150, stuckQuietMs: 150, stuckAfterCommitMs: 250, stuckHardMs: 300,
+    speechStallMs: 60_000, replyStallMs: 60_000 });
+  const connecting = bridge.connect();
+  await tick();
+  sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+  await connecting;
+  const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+  try {
+    // The turn opens on nothing and V speaks on over it for longer than the hard limit (a lesson made again over it).
+    bridge.playbackState(true);
+    sockets[0].message({ type: "conversation.item.input_audio_transcription.started", item_id: "u" });
+    await tick(600);
+    bridge.playbackState(false);
+    for (let i = 0; i < 100 && !stages.some((e) => e.stage === "turn-committed") && sockets.length < 2; i++) await tick(10);
+    assert.equal(sockets.length, 1, "not reconnected the moment V stops");
+    assert.ok(stages.some((e) => e.stage === "turn-committed"), "the commit comes first");
+    sockets[0].message({ type: "conversation.item.input_audio_transcription.completed", item_id: "u", transcript: "" });
+    await tick(400);
+    assert.equal(sockets.length, 1, "and ends it");
+  } finally { clearInterval(frames); bridge.close(); }
+});

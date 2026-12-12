@@ -291,15 +291,23 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // Speech stopped before any of it was made (unheard) never reached the phone: the voice service says whether it was
     // overtaken, which it knows only once another answer's audio comes. Until the caller's words have had time to bring
     // an answer (lastUserAt) and none is being made (responseActive), it is not said again over that answer or a 「等一下」.
+    // A turn that stopped it with nothing of the caller's voice in it (quietTurn: a model whose turns we end, the line
+    // quiet since it opened) does not hold it back: the rest is made at once, the turn left open and its words, if any
+    // come, judged against the rest (the floor follows it). Ended first, it was answered and the rest waited 5 s on a
+    // quiet phone (call 67f6f929). The caller's voice in it: the model is told now that the speech was cut off, before
+    // it answers them (tellHaltedSpeech).
     const halted=s.bridge?.haltedSpeech?.();
     if(halted){
+      const quiet=halted.quietTurn===true,follow=quiet&&s.floor?.state==='heard'&&s.floor.responseId===halted.responseId;
       if(s.phoneResponseId!==halted.responseId&&!halted.unheard){s.bridge.dropHaltedSpeech?.();audit({type:'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId});}
-      else if(current(s)&&!s.ending&&!s.playing&&!(s.floor&&s.floor.state!=='dropped')&&!(s.userSpeaking&&!wordless)&&!s.pending.size&&
-        !(halted.unheard&&(s.responseActive||Date.now()-s.lastUserAt<1200))){
+      else if(current(s)&&!s.ending&&!s.playing&&!(s.floor&&s.floor.state!=='dropped'&&!follow)&&!(s.userSpeaking&&!wordless&&!quiet)&&!s.pending.size&&
+        !(halted.unheard&&(s.responseActive||!quiet&&Date.now()-s.lastUserAt<1200))){
         const chars=s.bridge.resumeHaltedSpeech?.();
-        audit({type:chars?'speech.resumed':'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId,...(chars?{chars}:{})});
+        if(chars&&follow)s.floor.follows=true;
+        audit({type:chars?'speech.resumed':'speech.halted-dropped',voiceSessionId:s.id,responseId:halted.responseId,...(chars?{chars,...(quiet?{quietTurn:true}:{})}:{})});
         if(chars)return;
       }
+      else if(halted.callerHeard&&s.userSpeaking&&s.bridge.tellHaltedSpeech?.())audit({type:'speech.halted-told',voiceSessionId:s.id,responseId:halted.responseId,unheard:Boolean(halted.unheard)});
     }
     if(!current(s)||s.ending||s.responseActive||s.playing||s.userSpeaking&&!room||Date.now()-s.lastUserAt<1200||Date.now()<s.narrationBusyUntil||speakerRouting?.awaitingResponse?.(s.id))return;
     if(room&&s.backendResult){audit({type:'backend.result-over-room',voiceSessionId:s.id});const {resolve}=s.backendResult;s.backendResult=null;s.progress=null;resolve();return;}
@@ -554,6 +562,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   const judgeFloor=(s,heard,turnId)=>{
     const floor=s.floor;if(!floor||floor.state!=='heard')return;
     floor.state='judging';clearTimeout(floor.timer);floor.heard=heard;floor.turnId=turnId;
+    // Following speech made again over the turn (deferred: quietTurn): where that speech is now.
+    if(floor.followed&&s.playing){const now=s.playback.snapshot({chars:Array.from(s.playbackText.text).length});if(now)floor.position=now;}
     const {said,ahead}=splitSpoken(s.playbackText.text,floor.position.playedMs,floor.position.totalMs);
     // Before it: the request this speech answers, then what was said over it and judged not for V (the
     // caller's latest turn would be the last such line, standing in for the request; one asking again
@@ -608,6 +618,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     emit(s,{type:'input.speech.ignored',preservedResponseId:floor.responseId,...(floor.heard?{reason:'not-addressed',text:floor.heard,...(floor.turnId?{turnId:floor.turnId}:{})}:{})});
   };
   // `responseId`: whose output this is (the speech still playing passes straight through).
+  // Speech made again over the turn the floor waits on (deferred: quietTurn): its first audio is what the floor now keeps
+  // playing and weighs the turn's words against.
+  const followFloor=(s,metadata)=>{const floor=s.floor;if(!floor?.follows||metadata?.source!=='injected-speech'||metadata.responseId==null||metadata.responseId===floor.responseId)return;
+    floor.responseId=metadata.responseId;floor.follows=false;floor.followed=true;};
   // Whether floorGate would hold or drop output of `responseId` now.
   const floorHolds=(s,responseId)=>Boolean(responseId!=null&&s.droppedReplies?.has(responseId)||s.floor&&!(responseId!=null&&responseId===s.floor.responseId));
   const floorGate=(s,kind,responseId,deliver,call)=>{
@@ -1575,7 +1589,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       },
       onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
       onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
-      onAudio:(audio,metadata)=>floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);})),
+      onAudio:(audio,metadata)=>(followFloor(s,metadata),floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);}))),
       onTranscript:(role,text,final,source,metadata={})=>{
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.

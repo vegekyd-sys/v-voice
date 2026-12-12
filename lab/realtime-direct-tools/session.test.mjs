@@ -3720,6 +3720,74 @@ test('speech stopped by the service is not resumed once V has answered the calle
   assert.equal(f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').length,1,'not made again');
   assert(f.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('没有讲完')));
 });
+// SeedRealtime as it runs now (its turns ended by us, the service reading the lesson): a lesson is being played, and the
+// recognizer opens a caller turn over it, which stops the service making it (haltedSpeech()). Made-up words throughout.
+const srHalted=async(t,{toV=false,voice=false}={})=>{
+  const lesson={available:true,prepare:async()=>({say:HALTED_SCRIPT})};
+  const f=await fixture(async()=>({ok:true,output:{}}),'seedrealtime',{apiKeys:{seedrealtime:'test'},traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}})),lesson,floorJudge:async()=>({toV})});t.after(()=>f.service.dispose());
+  const commits=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚怎么找鱼'});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson-call',name:'explain_on_board',arguments:JSON.stringify({topic:'海豚怎么找鱼'})}]});
+  assert(await until(()=>commits().includes(HALTED_SCRIPT)));
+  f.event({type:'response.created',response:{}});f.event({type:'response.output_audio.started',response_id:'lesson',tts_type:'chat_tts_text'});
+  for(let i=0;i<2;i++)f.event({type:'response.output_audio.delta',response_id:'lesson',delta:Buffer.alloc(48000*6).toString('base64')});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  // 1.1 s in, the recognizer opens a turn, and the service makes no more of the lesson (it says so with no done).
+  await delay(300);
+  f.event({type:'response.canceled'});f.event({type:'conversation.item.input_audio_transcription.started'});
+  // The caller's line: nothing (a loud room the phone's own noise suppression took out), or the caller speaking.
+  const frame=Buffer.alloc(960);if(voice)for(let i=0;i<480;i++)frame.writeInt16LE(i%2?4000:-4000,i*2);
+  const mic=setInterval(()=>f.client.emit('message',frame,true),20);t.after(()=>clearInterval(mic));
+  return {f,commits,stopMic:()=>clearInterval(mic)};
+};
+test('call 67f6f929: a lesson stopped by a turn with nothing of the caller in it is made on at once, the turn left open',async t=>{
+  const {f,commits}=await srHalted(t);
+  // The phone plays out what it had (as in the call, the test says when).
+  await delay(2600);
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  const quietAt=Date.now();
+  assert(await until(()=>commits().length===2,4000),'the rest is made again');
+  assert(Date.now()-quietAt<1200,'as soon as the phone is quiet, not once the turn has ended and been answered');
+  assert(!f.upstream.sent.some(e=>e.type==='input_audio_buffer.commit'),'the turn is not ended first: its answer would replace the rest');
+  const rest=commits()[1];assert(HALTED_SCRIPT.endsWith(rest)&&rest.length<HALTED_SCRIPT.length);
+  assert(f.audit.some(e=>e.type==='speech.resumed'&&e.quietTurn===true));
+  assert(!f.upstream.sent.some(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('讲稿播出情况')),'nothing was cut off for the model to be told');
+  // The rest plays while the turn is still open.
+  const before=f.client.sent.filter(e=>e.type==='audio').length;
+  f.event({type:'response.created',response:{}});f.event({type:'response.output_audio.started',response_id:'rest',tts_type:'chat_tts_text'});
+  f.event({type:'response.output_audio.delta',response_id:'rest',delta:Buffer.alloc(9600).toString('base64')});
+  assert(await until(()=>f.client.sent.filter(e=>e.type==='audio').length>before),'the rest is heard');
+});
+test('call 67f6f929: words that come in that turn are judged against the rest being said; said to V, the rest stops',async t=>{
+  const {f,commits,stopMic}=await srHalted(t,{toV:true});
+  await delay(2600);
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>commits().length===2,4000));
+  f.event({type:'response.created',response:{}});f.event({type:'response.output_audio.started',response_id:'rest',tts_type:'chat_tts_text'});
+  f.event({type:'response.output_audio.delta',response_id:'rest',delta:Buffer.alloc(48*8000).toString('base64')});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  stopMic();
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'等一下，先说别的'});
+  assert(await until(()=>f.audit.some(e=>e.type==='floor.judged'&&e.outcome==='cut')));
+  assert(f.client.sent.some(e=>e.type==='audio.clear'&&e.reason==='addressed'&&e.retiredResponseId==='rest'),'the rest is what stops');
+});
+test('call 67f6f929: the caller speaking in the turn that stopped a lesson, the model is told it was cut off before it answers them',async t=>{
+  const {f,commits,stopMic}=await srHalted(t,{voice:true,toV:true});
+  const told=()=>f.upstream.sent.findIndex(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('讲稿播出情况'));
+  await delay(2600);
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:false})),false);
+  assert(await until(()=>told()>=0,3000),'told while the caller is still speaking');
+  assert.equal(commits().length,1,'not made again over the caller');
+  assert(f.audit.some(e=>e.type==='speech.halted-told'));
+  stopMic();
+  // Their words, then the model's answer to them: the rest is not made again over it, and the model is not told twice.
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'那你说说要做什么'});
+  f.event({type:'response.created',response:{}});f.event({type:'response.output_audio.started',response_id:'answer',tts_type:'default'});
+  f.event({type:'response.output_audio.delta',response_id:'answer',delta:Buffer.alloc(9600).toString('base64')});
+  assert(await until(()=>f.audit.some(e=>e.type==='speech.halted-dropped'),4000));
+  assert.equal(commits().length,1);
+  assert.equal(f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('讲稿播出情况')).length,1);
+});
 test('App media: every relay model gets Opus and uplink shedding unless the service leaves it out; older Apps keep PCM',async t=>{
  // Older App: no media declaration, nothing changes.
  const old=await fixture(undefined,'grok',{nativeRuntimeVersion:1});t.after(()=>old.service.dispose());
