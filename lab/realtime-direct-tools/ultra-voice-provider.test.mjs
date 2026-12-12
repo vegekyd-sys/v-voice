@@ -436,6 +436,29 @@ test('a short word as V\'s speech ends waits for it to end, then is answered: V 
   assert.equal(h.requests.length, 3);
 });
 
+test('a caller telling something with pauses: V lets a pause be, answers the pieces together, a question at once', async () => {
+  let clock = 0;
+  const h = harness({options: {now: () => clock}, replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '…'}], [{type: 'text', text: '…'}], [{type: 'text', text: '然后呢？'}], [{type: 'text', text: '是三条。'}]]});
+  await h.bridge.connect();
+  const piece = async (text, gap) => { clock += gap; h.say(text, {final: false}); h.say(text); await settle(); };
+  await piece('今天有一手牌', 0);
+  await piece('我拿到两张', 800);
+  await piece('然后翻牌出来', 900);
+  // Telling: twice gone on within a moment. The next piece waits.
+  const before = h.requests.length;
+  await piece('又是一张', 700);
+  assert.equal(h.requests.length, before, 'waited on');
+  await piece('同花', 600);
+  await tick(1200); await settle();
+  assert.equal(h.requests.length, before + 1, 'answered once, for both');
+  assert.ok(h.requests.at(-1).messages.filter(m => m.role === 'user').at(-1).content.endsWith('又是一张，同花'));
+  // A question is answered at once.
+  clock += 500;
+  h.say('你说这是什么牌？', {final: false}); h.say('你说这是什么牌？');
+  await settle();
+  assert.equal(h.requests.length, before + 2);
+});
+
 test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
   const h = harness({playbackEcho: (text, {after = false} = {}) => after && text.startsWith('声音碰到鱼会弹回来')});
   await h.bridge.connect();

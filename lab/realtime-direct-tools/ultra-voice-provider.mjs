@@ -318,6 +318,9 @@ const FLOOR_CHOICE = '他只是在听你说、跟着应一声（嗯、对、好�
 export const ULTRA_TAIL_NOTE = '（上面这句是对方在你快说完的时候说的，你那段话已经完整说完了。他只是跟着应一声（嗯、对、好），就只回复一个「-」，后面一个字都不要再写；他在回答你、问你别的、或者要你换个说法，就直接回应他。不要把你刚说过的话再说一遍。）';
 // (12-13, Tianyi's call: a 「对」 a second before V's answer ended cut it, and V said its last sentence again.)
 const TAIL_WAIT_MS = 2500;
+// Telling something with pauses: the caller went on within RESUME_MS of their own words' end, twice in TELLING_WINDOW_MS.
+// Then a pause gets PATIENCE_MS more before V answers (12-13: the caller went on 0.4–1 s after most of their pauses).
+const RESUME_MS = 1600, TELLING_WINDOW_MS = 30_000, PATIENCE_MS = 1100;
 export const ULTRA_FLOOR_NOTE = `（上面这句是对方在你还在说话的时候说的，你刚才那段话可能还没说完。${FLOOR_CHOICE}）`;
 /** The same, with where V was: what the caller had heard of V's speech and what was still to come. */
 export function ultraFloorNote(position) {
@@ -335,7 +338,7 @@ export class UltraVoiceBridge {
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
   constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, now = () => performance.now()} = {}) {
-    this.stoppedAt = -Infinity; this.playbackWaiters = [];
+    this.stoppedAt = -Infinity; this.playbackWaiters = []; this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, now});
     // Words over V's speech are weighed by V's own reply to them (session.mjs judgeFloor): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
@@ -406,6 +409,15 @@ export class UltraVoiceBridge {
     // (Whether it is V's is told when it ends: an echo ends with V's voice.)
     if (overV && this.request.isPlaybackEcho?.(text, {after: true}) === true) { if (!this.input) this.echoOverV = true; return; }
     if (!this.input) {
+      // The caller going on a moment after their own words ended: telling something with pauses, not done. Words waited
+      // on (a pause in what they tell) are answered together with these.
+      const now = this.now();
+      if (now - this.lastFinalAt < RESUME_MS) this.resumes.push(now);
+      if (this.pendingTurn) {
+        clearTimeout(this.pendingTurn.timer); this.pendingTurn.speculation?.controller?.abort();
+        this.request.onDiagnostic?.({stage: 'ultra-patience', waitedMs: Math.round(now - this.pendingTurn.at), resumed: true});
+        this.pendingTurn = null; this.mergeNext = this.lastUserText();
+      }
       // Whether the session weighs these words as said over V's speech (its floor opens as they begin): V's speech is
       // often all made and only playing on the phone, so it is asked now, not whether a reply is still being made.
       this.input = {id: randomUUID(), text: '', overV, overSpeech: this.speaking() && this.request.scriptedPlaying?.() === true};
@@ -496,6 +508,7 @@ export class UltraVoiceBridge {
     this.trimHistory();
     // Over a script the floor judge weighs these words: V's reading goes on until it says they were for V.
     const floor = this.floor; this.floor = null;
+    this.lastFinalAt = this.now();
     // Over the end of V's speech (made, still playing, too little left for the session to weigh words over it): it is
     // let end, then the words are answered, "-" for a listener's sound. V is neither cut nor made to say it again.
     if (!floor && !input.bargedIn && this.clientPlaying && !this.response?.live) {
@@ -508,6 +521,21 @@ export class UltraVoiceBridge {
       return;
     }
     this.turnSeq = (this.turnSeq ?? 0) + 1;
+    // A caller telling something with pauses (they went on right after their own words twice lately): V lets a pause
+    // be a pause, and answers once it is clearly theirs to end (Tianyi's call, 12-13: telling a hand of cards, every
+    // 「呃」 got a 「嗯，你说」 that the next words cut, 15 times in a minute). A question is answered at once.
+    const patience = floor ? 0 : this.patience(text);
+    if (patience) {
+      const turn = this.turnSeq, at = this.now();
+      this.pendingTurn = {at, speculation: adopt ? speculation : null, timer: setTimeout(() => {
+        if (this.pendingTurn?.at !== at || this.turnSeq !== turn || this.closed) return;
+        this.pendingTurn = null;
+        this.request.onDiagnostic?.({stage: 'ultra-patience', waitedMs: patience, resumed: false});
+        void this.runTurn({speechEnd, ...(adopt ? {speculation} : {})});
+      }, patience)};
+      this.pendingTurn.timer.unref?.();
+      return;
+    }
     void this.runTurn({speechEnd, floor: Boolean(floor), ...(adopt ? {speculation} : {})});
   }
 
@@ -835,6 +863,13 @@ export class UltraVoiceBridge {
     if (!this.clientPlaying) for (const done of this.playbackWaiters.splice(0)) done();
   }
 
+  /** How long to let the caller's pause be before answering `text`: a while when they are telling something, else none. */
+  patience(text) {
+    const now = this.now();
+    this.resumes = this.resumes.filter(at => now - at < TELLING_WINDOW_MS);
+    return this.resumes.length >= 2 && !/[？?]\s*$/u.test(text) ? PATIENCE_MS : 0;
+  }
+
   /** Resolves once the phone has stopped playing V's speech, or after `ms`. */
   playbackEnded(ms) {
     if (!this.clientPlaying) return Promise.resolve();
@@ -854,6 +889,7 @@ export class UltraVoiceBridge {
     if (!this.held) return;
     if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
     this.input = null; this.floor = null; this.mergeNext = null;
+    if (this.pendingTurn) { clearTimeout(this.pendingTurn.timer); this.pendingTurn = null; }
   }
 
   /** The conversation's last turns, for the voice that takes the call over. */
@@ -902,6 +938,7 @@ export class UltraVoiceBridge {
     if (this.closed) return;
     this.closed = true; this.ready = false;
     clearTimeout(this.speculation?.timer); this.speculation?.controller?.abort();
+    clearTimeout(this.pendingTurn?.timer); this.pendingTurn = null;
     if (this.response) { this.response.live = false; this.response.controller.abort(); void this.response.speech.abort(); }
     this.asr?.close();
     this.request.onClose?.('completed');
