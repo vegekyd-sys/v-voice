@@ -8,7 +8,7 @@ import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
 import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
-import {DISCUSSION_NONE,THINKING_ACK,THINKING_NOTE,createDiscussionWatch,discussionContext} from './discussion.mjs';
+import {DISCUSSION_NONE,DISCUSSION_NUDGE,THINKING_ACK,THINKING_NOTE,THINKING_QUIET,createDiscussionWatch,discussionContext} from './discussion.mjs';
 import {createTaskTurnRecovery,HAND_ON_NUDGE,HOST_HANDOFF_CONTEXT,FOLLOW_ON_NUDGE,followOnContext} from './task-promise.mjs';
 import {createLocalExecutions,LOCAL_EXECUTION_POLICY,executionFinishedLine,executionResultFacts} from './local-executions.mjs';
 import {VOICE_OPERATION_CONSENT_POLICY,VOICE_CALENDAR_SERVICE_POLICY} from '../../lib/voice-operation-policy.mjs';
@@ -269,6 +269,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     s.lookup?.tick();
     s.mediaRecovery?.tick();
     s.taskRecovery?.tick();
+    s.discussion?.tick();
     if(s.heldResult)contextHeld(s);
     if(s.backendResult&&s.backgroundBridge&&s.backgroundBridge!==s.bridge){
       // A persona being connected may still turn out to be the requester again.
@@ -1164,10 +1165,21 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     // A turn that asked for work the voice model never handed on (task-promise.mjs): judged by a decision model, then
     // a model that takes typed turns is told to hand it on, and the host hands it on for one that does not.
     // Discussion mode (discussion.mjs): what V has thought through in this call, and an observation of each caller turn after it.
-    if(lesson?.think&&lessonTools(s).length)s.discussion=createDiscussionWatch({judge:s.unidentified||s.publicVoice?null:discussionJudge,dialogue:()=>s.dialogue?.recent()??'',audit:event=>audit({...event,voiceSessionId:s.id})});
+    // A turn judged to carry the discussion on, to which V only said a short line and called nothing, is thought about
+    // anyway: the host starts the writer with the caller's words (a model that takes typed turns is told to call it).
+    if(lesson?.think&&lessonTools(s).length)s.discussion=createDiscussionWatch({judge:s.unidentified||s.publicVoice?null:discussionJudge,dialogue:()=>s.dialogue?.recent()??'',audit:event=>audit({...event,voiceSessionId:s.id}),
+      state:()=>({current:current(s),ending:Boolean(s.ending),busy:Boolean(s.lessonPending||s.pending.size),replyOpen:Boolean(s.bridge?.replyOpen?.()),userSpeaking:Boolean(s.userSpeaking)}),
+      start:({turn,said})=>{
+        if(!current(s)||!s.bridge)return;
+        s.taskRecovery?.started('explain_on_board');
+        if(traitsOf(s).typedTurns){audit({type:'discussion.nudged',voiceSessionId:s.id,said:Boolean(said)});afterReply(s,()=>s.bridge.sendUserMessage?.(DISCUSSION_NUDGE));return;}
+        const callId=`host-lesson-${randomUUID()}`;
+        audit({type:'discussion.started',voiceSessionId:s.id,callId,said:Boolean(said)});
+        void onToolCall({callId,name:'explain_on_board',args:{topic:String(turn).slice(0,400)},hostStarted:'discussion'});
+      }});
     if(traitsOf(s).taskPromise==='judged'&&taskPromise&&!s.unidentified&&!s.publicVoice)s.taskRecovery=createTaskTurnRecovery({...taskPromiseTiming,judge:taskPromise,dialogue:()=>s.dialogue?.recent()??'',known:()=>s.lastBackgroundResult?.result??'',
       state:()=>({current:current(s),ending:Boolean(s.ending),routed:Boolean(s.speakerRouting),background:Boolean(s.backend?.snapshot()||s.backgroundCallId),
-        pending:s.pending.size,playing:s.playing,userSpeaking:s.userSpeaking}),
+        pending:s.pending.size+(s.discussion?.holds()?1:0),playing:s.playing,userSpeaking:s.userSpeaking}),
       start:input=>startHandOn(input),
       end:()=>hostEnd(s,'farewell'),
       audit:event=>audit({...event,voiceSessionId:s.id})});
@@ -1195,6 +1207,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     const onToolCall=async call=>{
       if(!current(s))return;
       if(!call.hostStarted)s.taskRecovery?.started(call.name,call.args);
+      if(!call.hostStarted&&call.name!=='explain_on_board')s.discussion?.acted();
       // The host handed this turn's task on a moment ago and the model now asks for the same: it is the one running.
       if(call.name==='delegate_to_v'&&!call.hostStarted&&s.hostTask&&s.hostTask.turn===s.latestUserTurn&&s.backend.snapshot()){
         audit({type:'task.promise-adopted',voiceSessionId:s.id,callId:call.callId});
@@ -1379,9 +1392,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
           else{
             s.lessonFor=s.latestUserTurn??s;
             // `scriptAsResult`: the call stays open until the script is written, and the script is its result (the model reads it).
-            const held=traitsOf(s).scriptAsResult===true;
-            // (With the lite backend it is V thinking: "结果稍后播报" had the model speak of someone else it waited for, 12-12.)
-            ownerBridge.beginBackgroundTool(call.callId,call.args.topic,held?{hold:true}:lesson.think?{instruction:THINKING_ACK,thinking:THINKING_NOTE}:undefined);lessonHandled=true;
+            // (A lesson the host started has no call of the model's to hold: the service says it.)
+            const held=traitsOf(s).scriptAsResult===true&&!call.hostStarted;
+            // (With the lite backend it is V thinking: "结果稍后播报" had the model speak of someone else it waited for; and a
+            // model that had said its line before calling said a second one when told to "短短应一声", 12-12.)
+            ownerBridge.beginBackgroundTool(call.callId,call.args.topic,call.hostStarted?{host:true}:held?{hold:true}:lesson.think?{instruction:s.spokeThisTurn?THINKING_QUIET:THINKING_ACK,thinking:THINKING_NOTE}:undefined);lessonHandled=true;
             // The pictures V has just promised ("配上图"，"画面版") are this lesson's: without this the
             // unfulfilled-promise check told the model to start a creation as the script began.
             s.mediaRecovery?.started();
@@ -1642,7 +1657,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
         if(final)s.dialogue?.add(role,text,{source,responseId:metadata.responseId});
-        if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
+        if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
+        if(role==='assistant'&&!source&&String(text??'').trim())s.spokeThisTurn=true;
+        if(role==='user'&&final)s.spokeThisTurn=false;
         if(role==='user'){if(final){s.lookup.answered();s.mediaRecovery?.user(text);s.taskRecovery?.user(text);s.discussion?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
         // Speech from the caller while the call is being hung up is a change of mind, unless the voice path
         // can tell that it is only their own goodbye (a judgement it makes, never a list of words).

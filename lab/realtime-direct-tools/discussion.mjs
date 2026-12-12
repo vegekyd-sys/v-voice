@@ -9,16 +9,34 @@
 // Tianyi (12-12): no host-made pause, no audio held while a model decides. The voice model is told, in its context,
 // that a discussion is on and that it is V who thinks: it answers a follow-up by thinking again, saying only a short
 // line of its own while it does. Whether that works is measured, not assumed: each caller turn while a discussion is
-// on is judged afterwards by a decision model (observation only) and logged with whether it went to the writer.
+// on is judged by a decision model and logged with whether it went to the writer.
+//
+// The next candidate call (12-12, 13:01) showed two things. The voice model said its short line before calling and then a
+// second one when the tool's result told it to "短短应一声": every thought was announced twice. So the line it gets
+// depends on whether it already spoke this turn (THINKING_QUIET). And twice it said it would think about a discussion turn
+// and called nothing: once the backend took the turn instead (31 s against the writer's 4), once there were 17 s of
+// silence. The judge had both right (0.98). So when the judge says a turn carries the discussion on and V's reply closed
+// having said no more than a short line, the host starts the writer with the caller's words (`start`): V has already
+// said its line, so nothing is held and no pause is made. A reply that answered at length is left alone.
 
 /** The line in the voice model's instructions while nothing is being discussed. */
 export const DISCUSSION_NONE = '讨论：现在没有正在讨论的话题。';
 
 /** The same line once V has thought a topic through with explain_on_board. */
-export const discussionContext = topic => `讨论：你和用户正在讨论「${Array.from(String(topic ?? '').replace(/\s+/gu, ' ').trim()).slice(0, 80).join('')}」，刚才那段是你调用 explain_on_board 想好了再说的。他接着这件事追问、反驳、要你多想一点、换个角度时，也先调用 explain_on_board 想一想再答，开口只用你自己的话短短应一声；确认、闲聊、查一个事实、告别，照常直接回答。`;
+// (The call comes first: "先……想一想，开口只用……应一声" was read by the voice model as a line to say, and twice it said
+// the line and called nothing, 12-12 13:01.)
+export const discussionContext = topic => `讨论：你和用户正在讨论「${Array.from(String(topic ?? '').replace(/\s+/gu, ' ').trim()).slice(0, 80).join('')}」，刚才那段是你调用 explain_on_board 想好了再说的。他接着这件事追问、反驳、要你多想一点、换个角度时，就再调用 explain_on_board 去想；说要想一想而不调用，就什么也不会发生。确认、闲聊、查一个事实、告别，照常直接回答。`;
+
+/** What a model that takes typed turns is told when it said it would think and called nothing (not the caller speaking). */
+export const DISCUSSION_NUDGE = '系统执行检查（不是新的用户请求）：来电者刚才是在接着讨论往下谈，你还没有调用 explain_on_board 去想。现在调用它，topic 写来电者刚才的话；不用再说话。';
+
+/** A reply this short is a line said while thinking, not an answer (a thinking line said twice was 29-58 characters, 12-12). */
+export const SHORT_REPLY_CHARS = 60;
 
 /** What the voice model is told while V thinks: it is V thinking, not someone it waits for. */
 export const THINKING_ACK = '你正在自己想这件事，几秒后想好的话会回到这里，由你接着说。现在只用你自己的话短短应一声，不说内容，说完就停。';
+/** The same when V has already said its line this turn: it says nothing more until the answer is back. */
+export const THINKING_QUIET = '你刚才已经应过一声了，现在不用再说话。你正在自己想这件事，几秒后想好的话会回到这里，由你接着说。';
 /** For a model that has already said its line before calling (GPT Live). */
 export const THINKING_NOTE = '你正在自己想这件事，几秒后想好的话会回到这里，由你接着说。在那之前不要自己讲内容，也不用再说话。';
 
@@ -28,7 +46,9 @@ const QUESTION = Object.freeze({
 });
 
 /** `evaluate(state, {discussion: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */
-export function createDiscussionJudge({evaluate, threshold = 0.5, timeoutMs = 2500, now = () => performance.now()} = {}) {
+// (Threshold 0.4: on the 12-12 calls and probes, discussion turns scored 0.43-0.99 and "哎。" 0.05; two plain follow-ups,
+// "有没有更厉害的" and "还有什么人群可以去试", scored 0.44 and 0.43.)
+export function createDiscussionJudge({evaluate, threshold = 0.4, timeoutMs = 2500, now = () => performance.now()} = {}) {
   if (typeof evaluate !== 'function') throw Error('a decision evaluator is required');
   return async function judge({topic = '', turn = '', dialogue = ''} = {}) {
     const started = now(), controller = new AbortController();
@@ -48,17 +68,19 @@ export function createDiscussionJudge({evaluate, threshold = 0.5, timeoutMs = 25
 }
 
 /**
- * The call's discussion: what is being discussed, and an observation of each caller turn while it is on. Nothing here
- * holds, drops or routes anything. `user(text)` for each final caller turn, `thought()` when explain_on_board is called,
- * `discussed(topic)` when V has said what it thought, `close()` at the end of the call. Each turn is logged once both
- * its verdict and its outcome are known: `discussion.turn` {discussion, probability, ms, toWriter}.
+ * The call's discussion: what is being discussed, and each caller turn while it is on. `user(text)` for each final
+ * caller turn, `said(text)` for what V says in its own reply, `thought()` when explain_on_board is called, `discussed(topic)`
+ * when V has said what it thought, `tick()` often, `close()` at the end of the call. `start({turn})` (optional) is called at
+ * most once a turn, when the turn was judged to carry the discussion on, V's reply has closed (`state().replyOpen` false),
+ * it said no more than a short line and nothing called the writer. Each turn is logged once its verdict and its outcome
+ * are known: `discussion.turn` {discussion, probability, ms, toWriter, started}.
  */
-export function createDiscussionWatch({judge = null, audit = () => {}, dialogue = () => ''} = {}) {
+export function createDiscussionWatch({judge = null, audit = () => {}, dialogue = () => '', start = null, state = () => ({}), shortChars = SHORT_REPLY_CHARS} = {}) {
   let topic = null, open = null, turns = 0;
   const report = entry => {
     if (entry.reported || !entry.done || entry.verdict === undefined) return;
     entry.reported = true;
-    audit({type: 'discussion.turn', turn: entry.n, discussion: entry.verdict?.discussion ?? null, probability: entry.verdict?.probability ?? null, ms: entry.verdict?.ms ?? null, toWriter: entry.toWriter});
+    audit({type: 'discussion.turn', turn: entry.n, discussion: entry.verdict?.discussion ?? null, probability: entry.verdict?.probability ?? null, ms: entry.verdict?.ms ?? null, toWriter: entry.toWriter, ...(entry.started ? {started: true} : {})});
   };
   const finish = () => { if (!open) return; open.done = true; report(open); open = null; };
   return {
@@ -68,12 +90,26 @@ export function createDiscussionWatch({judge = null, audit = () => {}, dialogue 
       finish();
       const value = String(text ?? '').trim();
       if (!topic || !value) return;
-      const entry = open = {n: ++turns, toWriter: false, done: false, verdict: judge ? undefined : null};
+      const entry = open = {n: ++turns, text: value, said: '', toWriter: false, started: false, done: false, verdict: judge ? undefined : null};
       if (!judge) return;
       Promise.resolve().then(() => judge({topic, turn: value, dialogue: String(dialogue() ?? '')})).catch(() => null)
         .then(verdict => { entry.verdict = verdict ?? null; report(entry); });
     },
     thought() { if (open) open.toWriter = true; },
+    /** V used another tool this turn (a lookup, a hand-on): its reply is its own, and is left alone. */
+    acted() { if (open) open.acted = true; },
+    said(text) { if (open && !open.toWriter) open.said += String(text ?? '').trim(); },
+    /** Whether this turn may still be taken by the writer: another check (task-promise.mjs) waits for it. */
+    holds() { return Boolean(start && open && !open.toWriter && !open.started && !open.acted && open.verdict === undefined); },
+    tick() {
+      const entry = open;
+      if (!start || !entry || entry.toWriter || entry.started || entry.acted || entry.verdict?.discussion !== true) return;
+      const now = state() ?? {};
+      if (now.current === false || now.ending || now.busy || now.replyOpen || now.userSpeaking) return;
+      if (Array.from(entry.said).length > shortChars) return;
+      entry.started = entry.toWriter = true;
+      start({turn: entry.text, said: entry.said});
+    },
     close() { finish(); },
   };
 }

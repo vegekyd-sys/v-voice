@@ -50,3 +50,31 @@ test('without a judge, nothing is logged', () => {
   watch.discussed('t'); watch.user('x'); watch.close();
   assert.deepEqual(audit, [{type: 'discussion.turn', turn: 1, discussion: null, probability: null, ms: null, toWriter: false}]);
 });
+
+test('the host takes a discussion turn V only acknowledged, once its reply has closed; not one it answered, or where it looked something up', async () => {
+  const started = [], audit = [];
+  let replyOpen = true;
+  const watch = createDiscussionWatch({audit: e => audit.push(e), judge: async () => ({discussion: true, probability: 0.9, ms: 1}), state: () => ({replyOpen}), start: input => started.push(input)});
+  watch.discussed('t');
+  watch.user('还有呢');
+  assert.equal(watch.holds(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(watch.holds(), false);
+  watch.said('我再想想。');
+  watch.tick();
+  assert.equal(started.length, 0, 'not while the reply is open');
+  replyOpen = false;
+  watch.tick(); watch.tick();
+  assert.deepEqual(started, [{turn: '还有呢', said: '我再想想。'}]);
+  watch.user('那为什么');
+  await new Promise(resolve => setImmediate(resolve));
+  watch.said('因为'.repeat(40));
+  watch.tick();
+  watch.user('查一下');
+  await new Promise(resolve => setImmediate(resolve));
+  watch.acted();
+  watch.tick();
+  watch.close();
+  assert.equal(started.length, 1);
+  assert.deepEqual(audit.map(e => [e.turn, e.toWriter, e.started ?? false]), [[1, true, true], [2, false, false], [3, false, false]]);
+});

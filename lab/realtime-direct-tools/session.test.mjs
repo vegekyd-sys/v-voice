@@ -4523,11 +4523,55 @@ test('lite backend: V thinks for itself, then the voice model is told a discussi
  // Nothing is judged before the discussion; after it, each turn is, and logged once the next one starts.
  assert.equal(judged.length,0);
  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'more',transcript:'还有更好的办法吗'});
- f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ok',transcript:'好的'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ok',transcript:'行，就这样'});
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-2',name:'explain_on_board',arguments:JSON.stringify({topic:'好的'})}]});
  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'bye',transcript:'拜拜'});
  assert(await until(()=>f.audit.filter(e=>e.type==='discussion.turn').length>=2));
  const turns=f.audit.filter(e=>e.type==='discussion.turn');
  assert.deepEqual(turns.map(e=>[e.turn,e.discussion,e.toWriter]),[[1,true,false],[2,false,true]]);
  assert.equal(judged[0].topic,'产品下一步');
+});
+// The next candidate call (12-12 13:01): V said its line before calling, then a second one when told to "短短应一声"; and
+// twice it said it would think about a discussion turn and called nothing. V acknowledges once, and such a turn is taken
+// by the writer, started by the host with the caller's words.
+test('lite backend: V acknowledges once, and a discussion turn V only acknowledged is thought about by the host',async t=>{
+ const topics=[];
+ const lesson={available:true,think:{opening:0},prepare:async({topic})=>{topics.push(topic);return {say:`关于「${topic}」，我建议先做最小的一步。`,kind:'discuss',handoff:null};}};
+ const discussionJudge=async({turn})=>({discussion:!/就这样/u.test(turn),probability:/就这样/u.test(turn)?0.1:0.95,ms:5});
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,discussionJudge,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}}))});
+ t.after(()=>f.service.dispose());
+ const result=id=>{const e=f.upstream.sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id===id));return e&&JSON.parse(e.items.find(item=>item.call_id===id).content[0].text);};
+ // V speaks its line, then calls: it is not told to speak again.
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'我们讨论一下产品下一步'});
+ f.event({type:'response.created',response:{id:'r1'}});
+ f.event({type:'response.output_text.delta',response_id:'r1',delta:'好，我想一想。'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'产品下一步'})}]});
+ assert(await until(()=>result('think-1')));
+ assert.match(result('think-1').instruction,/已经应过一声了，现在不用再说话/u);
+ f.event({type:'response.done',response:{id:'r1',status:'completed'}});
+ assert(await until(()=>f.audit.some(e=>e.type==='discussion.on')));
+ // A discussion turn V only acknowledged: the host starts the writer with the caller's words.
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'more',transcript:'还有更好的办法吗'});
+ f.event({type:'response.created',response:{id:'r2'}});
+ f.event({type:'response.output_text.done',response_id:'r2',text:'我再想想。'});
+ f.event({type:'response.done',response:{id:'r2',status:'completed'}});
+ assert(await until(()=>f.audit.some(e=>e.type==='discussion.started'),3000));
+ assert(await until(()=>topics.length===2,3000));
+ assert.equal(topics[1],'还有更好的办法吗');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&String(e.callId).startsWith('host-lesson-')),3000));
+ // A short confirmation is not.
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ok',transcript:'行，就这样'});
+ f.event({type:'response.created',response:{id:'r3'}});
+ f.event({type:'response.output_text.done',response_id:'r3',text:'好。'});
+ f.event({type:'response.done',response:{id:'r3',status:'completed'}});
+ // A turn V answered at length is left alone too.
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'why',transcript:'为什么要先做这一步'});
+ f.event({type:'response.created',response:{id:'r4'}});
+ f.event({type:'response.output_text.done',response_id:'r4',text:'因为最小的一步最快能看到用户会不会回来，两周就有数据，做错了也只浪费两周，而且这一步做完以后，后面的每个功能都能直接用上它留下的数据和用户反馈。'});
+ f.event({type:'response.done',response:{id:'r4',status:'completed'}});
+ await delay(400);
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'bye',transcript:'拜拜'});
+ assert(await until(()=>f.audit.filter(e=>e.type==='discussion.turn').length>=3,3000));
+ assert.deepEqual(f.audit.filter(e=>e.type==='discussion.turn').map(e=>[e.turn,e.discussion,e.toWriter,e.started??false]),[[1,true,true,true],[2,false,false,false],[3,true,false,false]]);
+ assert.equal(topics.length,2);
 });
