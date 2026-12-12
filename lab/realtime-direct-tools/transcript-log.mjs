@@ -134,7 +134,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;
       const text=(value,max)=>typeof value==='string'?Array.from(value).slice(0,max).join(''):undefined;
       const results=(Array.isArray(event.results)?event.results:[]).slice(0,8).map(row=>Object.fromEntries(Object.entries({title:text(row?.title,120),site:text(row?.site,60),published:text(row?.published,40),path:text(row?.path,120)}).filter(([,v])=>v)));
-      return enqueue({...owner,type:event.type,name:event.name,callId:event.callId.slice(0,160),asked:text(event.asked,300),sent:text(event.sent,300),results});
+      return enqueue({...owner,type:event.type,name:event.name,callId:event.callId.slice(0,160),query:text(event.query,300),results});
     }
     if(event.type==='tool.search-metrics'){
       if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;

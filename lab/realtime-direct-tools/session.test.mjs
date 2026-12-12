@@ -1219,18 +1219,15 @@ test('native replacement propagates a scoped clear before first new PCM, drops o
 test('native search delivers one complete result copy with the date it is read on, and records timing and a trace',async t=>{
  const details={results:[{title:'fixture',url:'https://example.com',snippet:'完整信息',published:'2026-12-11'}],debug:{searchMs:30,hits:1}};
  const original={content:[{type:'text',text:JSON.stringify(details,null,2)}],details};
- const invoked=[];
- const f=await fixture(async(params,method)=>{if(method==='tools.invoke')invoked.push(params.args);return {ok:true,output:original};},'seeduplex');t.after(()=>f.service.dispose());
- f.event({type:'response.function_call_arguments.done',items:[{call_id:'search',name:'web_search',arguments:JSON.stringify({query:'今天NBA赛程'})}]});
+ const f=await fixture(async()=>({ok:true,output:original}),'seeduplex');t.after(()=>f.service.dispose());
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'search',name:'web_search',arguments:JSON.stringify({query:'fixture 赛程'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered')));
- // The relative day goes to the search engine as a date.
- assert.doesNotMatch(invoked.at(-1).query,/今天/u);assert.match(invoked.at(-1).query,/^20\d\d年\d{1,2}月\d{1,2}日NBA赛程$/u);
  const item=f.upstream.sent.find(e=>e.items?.some(i=>i.call_id==='search'&&i.role==='tool')).items[0];
  const delivered=JSON.parse(item.content[0].text);
  assert.match(delivered.now,/^现在是北京时间 20\d\d-\d\d-\d\d 星期. \d\d:\d\d。/u);
  const {now,...rest}=delivered;assert.deepEqual(rest,details);
  const trace=f.audit.find(e=>e.type==='search.trace');
- assert.equal(trace.asked,'今天NBA赛程');assert.equal(trace.sent,invoked.at(-1).query);assert.deepEqual(trace.results,[{title:'fixture',site:undefined,published:'2026-12-11',path:undefined}]);
+ assert.equal(trace.query,'fixture 赛程');assert.deepEqual(trace.results,[{title:'fixture',site:undefined,published:'2026-12-11',path:undefined}]);
  const metrics=f.audit.find(e=>e.type==='tool.search-metrics');assert(metrics.compacted);assert.equal(metrics.hits,1);assert(metrics.deliveredBytes<metrics.originalBytes);assert.equal(metrics.result,undefined);
 });
 
@@ -1991,7 +1988,7 @@ test('call 649709d0: a lesson about today looks it up first; a search made for a
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲解一下今天黄仁勋的事情'});
  f.call('explain_on_board',{topic:'今天黄仁勋的事情'},'direct');
  assert(await until(()=>prepared.length===1));
- assert.equal(searched.length,1,'the lesson searched before it was written');assert.match(searched[0],/^20\d\d年\d{1,2}月\d{1,2}日黄仁勋的事情$/u,'with the date a search engine cannot guess');
+ assert.equal(searched.length,1,'the lesson searched before it was written');assert.match(searched[0],/^今天黄仁勋的事情 20\d\d年\d{1,2}月 最新$/u,'with the year and month a search engine cannot guess');
  assert.match(prepared[0].reference,/英伟达公告/u);
  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'你先网上查一查，再给我讲解一下苹果折叠屏和竞品的比较'});
  f.call('web_search',{query:'苹果折叠屏 竞品 对比'},'searching');

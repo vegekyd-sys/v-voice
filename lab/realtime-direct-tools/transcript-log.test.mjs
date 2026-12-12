@@ -205,10 +205,10 @@ test('ending diagnostics retain only fixed lifecycle stages',async t=>{
 
 test('a search trace keeps the words searched and the titles and dates found, never the passages',async t=>{
  const f=await fixture(t);f.created();
- assert(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'search',name:'web_search',asked:'今天赛程',sent:'2026年12月12日赛程',results:[{title:'赛程表',site:'example',published:'2026-12-11',snippet:'SECRET'}],apiKey:'SECRET'}));
+ assert(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'search',name:'web_search',query:'2026年12月12日赛程',results:[{title:'赛程表',site:'example',published:'2026-12-11',snippet:'SECRET'}],apiKey:'SECRET'}));
  assert.equal(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'x',name:'exec',asked:'SECRET'}),false);
  await f.log.close();const row=(await f.rows()).find(r=>r.type==='search.trace');
- assert.equal(row.asked,'今天赛程');assert.equal(row.sent,'2026年12月12日赛程');assert.deepEqual(row.results,[{title:'赛程表',site:'example',published:'2026-12-11'}]);
+ assert.equal(row.query,'2026年12月12日赛程');assert.deepEqual(row.results,[{title:'赛程表',site:'example',published:'2026-12-11'}]);
  assert(!JSON.stringify(row).includes('SECRET'));
 });
 
