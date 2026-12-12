@@ -57,13 +57,17 @@
 export const LOOKUPS=new Set(['memory_search','web_search','web_fetch','read','feishu_calendar','lark_read','current_time']);
 const lookup=(name,args)=>LOOKUPS.has(name)||name==='openclaw_agent_control'&&args?.mode==='status';
 
-export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=()=>'',known=()=>'',now=Date.now,settleMs=1500,silentMs=4000}) {
+// Call 67f6f929 (candidate, 12-12, SeedRealtime, Tianyi): "好，那就这样啊，拜拜。" was met with "好，那补日程就定成样板。" and no
+// end_call; the call ended only when he said goodbye a second time. The same judge, in the same request, is asked whether
+// the caller was saying goodbye (`farewell`): if so and V did not end the call, the host ends it (`end`) as it does after a
+// long silence. V ending it itself (end_call is a tool call) is never judged.
+export function createTaskTurnRecovery({state,judge,start,end=null,audit=()=>{},dialogue=()=>'',known=()=>'',now=Date.now,settleMs=1500,silentMs=4000}) {
   if(typeof judge!=='function')throw Error('a task judge is required');
-  let turn=0,request='',userAt=0,busyAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict,looked=[],playedAt=-Infinity;
+  let turn=0,request='',userAt=0,busyAt=0,said=null,saidAt=0,invoked=false,attempted=false,verdict,farewell=false,looked=[],playedAt=-Infinity;
   return {
     user(text=''){
       const value=String(text??'').trim();if(!value)return;
-      turn++;request=value;userAt=now();busyAt=0;said=null;invoked=false;attempted=false;verdict=undefined;looked=[];
+      turn++;request=value;userAt=now();busyAt=0;said=null;invoked=false;attempted=false;verdict=undefined;farewell=false;looked=[];
     },
     /** A tool call in this turn: the model acted on it, unless it only looked something up (then V's answer is judged). */
     // (What V said before a lookup, "我查一下", is not its answer: the answer is what it says once the lookup is back.)
@@ -92,14 +96,17 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
         const asked={turn};verdict=null;
         Promise.resolve().then(()=>judge({request,said:said??'',dialogue:String(dialogue()??''),looked:[...looked],known:String(known()??'')})).catch(()=>null).then(answer=>{
           if(asked.turn!==turn)return;
-          verdict=answer?.handOn===true;
-          audit({type:'task.promise-judged',handOn:verdict,silent:!said,followOn:looked.length>0,...(looked.length?{looked:[...looked]}:{}),probability:answer?.probability??null,ms:answer?.ms??null});
+          verdict=answer?.handOn===true;farewell=Boolean(end)&&answer?.farewell===true;
+          audit({type:'task.promise-judged',handOn:verdict,silent:!said,followOn:looked.length>0,...(looked.length?{looked:[...looked]}:{}),probability:answer?.probability??null,
+            ...(answer&&'farewell' in answer?{farewell:answer.farewell===true,farewellProbability:answer.farewellProbability??null}:{}),ms:answer?.ms??null});
         });
         return;
       }
-      if(verdict!==true)return;
+      if(verdict!==true&&!farewell)return;
       attempted=true;
-      start({request,said:said??'',silent:!said,...(looked.length?{looked:[...looked]}:{})});
+      // (Ending the call does not stop a task: one asked for in the same breath as goodbye is still handed on.)
+      if(verdict===true)start({request,said:said??'',silent:!said,...(looked.length?{looked:[...looked]}:{})});
+      if(farewell)end({request,said:said??''});
     },
     /** This turn may still be handed on: a check of V's line for a promised picture waits for the verdict. */
     holds(){return Boolean(request)&&!invoked&&!attempted&&verdict!==false;},
@@ -109,6 +116,11 @@ export function createTaskTurnRecovery({state,judge,start,audit=()=>{},dialogue=
 const HAND_ON_QUESTION=Object.freeze({
   predicate:'来电者刚才这句话是不是要 V 去做一件要花时间、要查或要办的事（查资料、规划、调研、比较、整理、找东西、写或发东西），而 V 到现在还没有开始做？',
   instructions:'V 是通话里的语音助手，要花时间的事由它交给后台去做。request 是来电者刚才的话（语音识别，可能有错字），said 是 V 之后说的话，为空表示 V 一句话都没说。dialogue 是最近几轮对话，最后是这句话和 V 的回答；来电者的话要连着前面看：“做吧”“开始做”“有做吗”“再重新做一下”“按冬天来”接在一件要做的事后面，就是要做那件事。facts 是系统确知的事实：这一轮 V 没有把任何事交出去，后台现在也没有在做的事，所以 V 说“已经在做了”“正在查”“我重新做”都不是真的开始了。来电者要查、要规划、要找、要整理、要重做或改一件具体的事，或说了“交给后台”“后台来查”，而 V 没说话、只答应了、说在做却没有真的开始，都是是。来电者问工作、项目、代码、某个人做得怎么样这类只有查了才知道的事，V 这一轮没调用任何工具，却说查到了、给出了具体情况或数字，那是凭空说的，也是是；known 是这通电话里后台已经交回的结果，V 照 known 里写了的内容回答追问是有根据的，是否；V 说出 known 里没写的情况（比如 known 只说做完了，V 却说已经发出去了；known 没给原因，V 却说了原因或新的数字），仍是凭空说的，是是。来电者只是打招呼、问 V 听不听得见、闲聊、问常识或知识而 V 已经直接答完、说谢谢或再见、要做图片或视频，都是否。V 说了做不了、在问清楚条件，也是否：V 问来电者只有他自己知道的事（家在哪、哪一天、几个人、选哪个），哪怕顺口说了“告诉我我马上帮你查”，也是在等来电者回答，是否。V 说已经交出去了、已经在核、已经在查、交给后台了，而 facts 说这一轮没有交出任何事、也没有在做的事，不管来电者这句话识别成了什么（语音识别会错），都是是。但来电者问工作、项目、生产、代码这类此刻的数量或情况，V 说手上没有、让来电者自己去找或发报表、数据，这些后台能去群消息、表格和记录里查，是是。',
+});
+
+const FAREWELL_QUESTION=Object.freeze({
+  predicate:'来电者刚才这句话是不是在跟 V 告别、要结束这通电话？',
+  instructions:'request 是来电者刚才的话（语音识别，可能有错字），said 是 V 之后说的话，dialogue 是最近几轮对话。来电者明显在收尾、道别、表示这通电话可以挂了，答是；只是结束一个话题接着聊、谈论挂断这个功能、转述别人的告别、或者道别后又提了新问题，答否。V 这一轮没有挂断电话。',
 });
 
 const FACTS='这一轮 V 没有调用任何工具，没有把任何事交出去；后台现在没有在做的事。';
@@ -125,7 +137,7 @@ const FOLLOW_ON_QUESTION=Object.freeze({
 const followOnFacts=looked=>`这一轮 V 只用了快速查询（${looked.join('、')}），然后自己回答了；没有把任何事交给后台，后台现在也没有在做的事。`;
 
 /** `evaluate(state, {handOn: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */
-export function createTaskPromiseJudge({evaluate,threshold=0.6,followOnThreshold=0.8,timeoutMs=2500,now=()=>performance.now()}={}) {
+export function createTaskPromiseJudge({evaluate,threshold=0.6,followOnThreshold=0.8,farewellThreshold=0.8,timeoutMs=2500,now=()=>performance.now()}={}) {
   if(typeof evaluate!=='function')throw Error('a decision evaluator is required');
   return async function judge({request='',said='',dialogue='',looked=[],known=''}={}) {
     const started=now(),controller=new AbortController(),followOn=looked.length>0;
@@ -134,13 +146,14 @@ export function createTaskPromiseJudge({evaluate,threshold=0.6,followOnThreshold
       const raw=await Promise.race([
         evaluate({purpose:followOn?'判断 V 快速查完回答后，是不是说了要接着查、核对、去办或交后台，或来电者已经要 V 深挖，却没有交出去。不评判回答够不够。只做判断，不生成回复，不执行任何操作。':'判断来电者要 V 做的一件事是不是还没有交出去。只做判断，不生成回复，不执行任何操作。',
           request:String(request??'').slice(0,400),said:String(said??'').slice(0,followOn?900:300),dialogue:String(dialogue??'').slice(-900),...(followOn?{looked:looked.join('、')}:{}),facts:(followOn?followOnFacts(looked):FACTS)+(known?KNOWN_FACT:''),...(known?{known:String(known).slice(0,1500)}:{})},
-          {handOn:{type:'noul',...(followOn?FOLLOW_ON_QUESTION:HAND_ON_QUESTION)}},controller.signal),
+          {handOn:{type:'noul',...(followOn?FOLLOW_ON_QUESTION:HAND_ON_QUESTION)},farewell:{type:'noul',...FAREWELL_QUESTION}},controller.signal),
         new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);}),
       ]);
-      const answer=raw?.answers?.handOn,value=answer?.type==='noul'?answer.noul:null;
-      const probability=Number.isFinite(value)&&value>=0&&value<=1?value:null;
-      return {handOn:probability==null?null:probability>=(followOn?followOnThreshold:threshold),probability,ms:Math.round(now()-started)};
-    } catch { return {handOn:null,probability:null,ms:Math.round(now()-started)}; } finally { clearTimeout(timer); }
+      const noul=answer=>{const value=answer?.type==='noul'?answer.noul:null;return Number.isFinite(value)&&value>=0&&value<=1?value:null;};
+      const probability=noul(raw?.answers?.handOn),farewellProbability=noul(raw?.answers?.farewell);
+      return {handOn:probability==null?null:probability>=(followOn?followOnThreshold:threshold),probability,
+        farewell:farewellProbability!=null&&farewellProbability>=farewellThreshold,farewellProbability,ms:Math.round(now()-started)};
+    } catch { return {handOn:null,probability:null,farewell:false,farewellProbability:null,ms:Math.round(now()-started)}; } finally { clearTimeout(timer); }
   };
 }
 

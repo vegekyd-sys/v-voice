@@ -1503,5 +1503,20 @@ async function revokeIosBinding(id){
 }
 async function openCallReport(id){
  const key=++sessionSheetRevision;view.set({sessionSheet:{kind:'report',key,busy:true}});
- try{const report=await sessionRequest('calls/'+encodeURIComponent(id));updateSessionSheet({busy:false,report},key);}catch(e){updateSessionSheet({busy:false,error:e.message},key);}
+ try{const report=await sessionRequest('calls/'+encodeURIComponent(id));updateSessionSheet({busy:false,report},key);
+  // (The board the call left, when it kept one: shown beside the conversation, as it was at each line. See ui/board-replay.jsx.)
+  const board=await sessionRequest('calls/'+encodeURIComponent(id)+'/board').catch(()=>null);
+  if(board?.frames?.length)updateSessionSheet({board,loadPhoto:reportPhotos(id,board)},key);
+ }catch(e){updateSessionSheet({busy:false,error:e.message},key);}
+}
+// The photographs kept with a call's board, by what the board searched for: the board component's `loadPhoto`.
+function reportPhotos(id,record){
+ const asked=new Map(),gone=new Set();
+ const load=query=>{
+  const name=record.photos?.[query];if(!name)return Promise.resolve(null);
+  if(!asked.has(query))asked.set(query,fetch(apiUrl('calls/'+encodeURIComponent(id)+'/board-photo')+'&name='+encodeURIComponent(name),{credentials:'same-origin'})
+   .then(async response=>{if(response.ok)return URL.createObjectURL(await response.blob());gone.add(query);return null;}).catch(()=>null));
+  return asked.get(query);
+ };
+ return Object.assign(load,{missing:query=>!record.photos?.[query]||gone.has(query),version:()=>0});
 }

@@ -506,6 +506,9 @@ test('TV entry uses bundled engine without changing identity snapshot or other t
  assert.match(tv,/data-tv-presented="false"/);
  const normal=await (await fetch(f.url+'/')).text();assert.match(normal,/src="\.\/app-bundle.mjs\?v=/);
  assert.doesNotMatch(normal,/tv-entry-guard/);
+ const native=await (await fetch(f.url+'/?tv=1&tvShell=1&tvBoot=native')).text();
+ assert.doesNotMatch(native,/tv-entry-guard|data-tv-boot/);
+ assert.match(native,/tv-entry.bundle.mjs/);
  assert.doesNotMatch(await (await fetch(f.url+'/?tv=1')).text(),/tv-entry-guard/);
  assert.equal(tv.match(/<script data-tv-boot /g)?.length,2);
  const guard=tv.match(/<script id="tv-entry-guard">(.+?)<\/script>/s)[1];
