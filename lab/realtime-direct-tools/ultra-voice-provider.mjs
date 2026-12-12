@@ -320,7 +320,9 @@ export const ULTRA_TAIL_NOTE = '（上面这句是对方在你快说完的时候
 const TAIL_WAIT_MS = 2500;
 // Telling something with pauses: the caller went on within RESUME_MS of their own words' end, twice in TELLING_WINDOW_MS.
 // Then a pause gets PATIENCE_MS more before V answers (12-13: the caller went on 0.4–1 s after most of their pauses).
-const RESUME_MS = 1600, TELLING_WINDOW_MS = 30_000, PATIENCE_MS = 1100;
+const RESUME_MS = 1600, TELLING_WINDOW_MS = 30_000, PATIENCE_MS = 1500;
+/** Told with a piece of what the caller is telling: whether to wait for the rest is Ultra's to judge. */
+export const ULTRA_TELLING_NOTE = '（对方正在一段一段地给你讲一件事，中间会停下来想一想。上面这段要是还没讲完（停在半截、后面显然还有），就只回复一个「…」，等他接着讲；讲完了一个完整的意思、或者在问你，再回应，回应要短，一两句，别抢着替他讲下去。）';
 export const ULTRA_FLOOR_NOTE = `（上面这句是对方在你还在说话的时候说的，你刚才那段话可能还没说完。${FLOOR_CHOICE}）`;
 /** The same, with where V was: what the caller had heard of V's speech and what was still to come. */
 export function ultraFloorNote(position) {
@@ -527,11 +529,12 @@ export class UltraVoiceBridge {
     const patience = floor ? 0 : this.patience(text);
     if (patience) {
       const turn = this.turnSeq, at = this.now();
-      this.pendingTurn = {at, speculation: adopt ? speculation : null, timer: setTimeout(() => {
+      if (speculation) speculation.controller?.abort();
+      this.pendingTurn = {at, speculation: null, timer: setTimeout(() => {
         if (this.pendingTurn?.at !== at || this.turnSeq !== turn || this.closed) return;
         this.pendingTurn = null;
         this.request.onDiagnostic?.({stage: 'ultra-patience', waitedMs: patience, resumed: false});
-        void this.runTurn({speechEnd, ...(adopt ? {speculation} : {})});
+        void this.runTurn({speechEnd, note: ULTRA_TELLING_NOTE});
       }, patience)};
       this.pendingTurn.timer.unref?.();
       return;

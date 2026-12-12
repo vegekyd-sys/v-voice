@@ -449,8 +449,9 @@ test('a caller telling something with pauses: V lets a pause be, answers the pie
   await piece('又是一张', 700);
   assert.equal(h.requests.length, before, 'waited on');
   await piece('同花', 600);
-  await tick(1200); await settle();
+  await tick(1600); await settle();
   assert.equal(h.requests.length, before + 1, 'answered once, for both');
+  assert.match(h.requests.at(-1).messages.at(-1).content, /一段一段地/u);
   assert.ok(h.requests.at(-1).messages.filter(m => m.role === 'user').at(-1).content.endsWith('又是一张，同花'));
   // A question is answered at once.
   clock += 500;
