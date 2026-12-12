@@ -4411,3 +4411,33 @@ test('lite backend: the opening answers the held call, and the rest answers the 
  assert.doesNotMatch(result('think-2').instruction,/再调用一次/u);
  assert(f.audit.some(e=>e.type==='lesson.continued'&&e.from==='think-1'&&e.chars>0));
 });
+// Discussion mode (discussion.mjs, 12-12): while V thinks it is told it is V thinking, not
+// someone it waits for; once it has said what it thought, the voice model is told a discussion is on; and each caller
+// turn after that is judged and logged with whether it went to the writer, without holding anything.
+test('lite backend: V thinks for itself, then the voice model is told a discussion is on and each turn after it is observed',async t=>{
+ const lesson={available:true,think:{opening:0},prepare:async()=>({say:'我建议先把挂断后的那一段做实。',kind:'discuss',handoff:null})};
+ const judged=[];
+ const discussionJudge=async input=>{judged.push(input);return {discussion:/更好/u.test(input.turn),probability:/更好/u.test(input.turn)?0.9:0.1,ms:5};};
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson,discussionJudge,traitsFor:traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}}))});
+ t.after(()=>f.service.dispose());
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'我们讨论一下产品下一步'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-1',name:'explain_on_board',arguments:JSON.stringify({topic:'产品下一步'})}]});
+ const result=id=>{const e=f.upstream.sent.find(e=>e.type==='conversation.item.create'&&e.items?.some(item=>item.call_id===id));return e&&JSON.parse(e.items.find(item=>item.call_id===id).content[0].text);};
+ assert(await until(()=>result('think-1')));
+ assert.match(result('think-1').instruction,/你正在自己想/u);
+ assert.doesNotMatch(result('think-1').instruction,/稍后播报/u);
+ assert(await until(()=>f.audit.some(e=>e.type==='discussion.on')));
+ const note=()=>f.upstream.sent.find(e=>e.type==="conversation.item.create"&&e.items?.some(item=>/讨论状态/u.test(item.content?.[0]?.text??"")));
+ assert(await until(note,3000));
+ assert.match(note().items.map(item=>item.content[0].text).join('\n'),/正在讨论「产品下一步」/u);
+ // Nothing is judged before the discussion; after it, each turn is, and logged once the next one starts.
+ assert.equal(judged.length,0);
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'more',transcript:'还有更好的办法吗'});
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ok',transcript:'好的'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'think-2',name:'explain_on_board',arguments:JSON.stringify({topic:'好的'})}]});
+ f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'bye',transcript:'拜拜'});
+ assert(await until(()=>f.audit.filter(e=>e.type==='discussion.turn').length>=2));
+ const turns=f.audit.filter(e=>e.type==='discussion.turn');
+ assert.deepEqual(turns.map(e=>[e.turn,e.discussion,e.toWriter]),[[1,true,false],[2,false,true]]);
+ assert.equal(judged[0].topic,'产品下一步');
+});

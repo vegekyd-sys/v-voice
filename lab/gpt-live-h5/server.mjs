@@ -56,6 +56,7 @@ import {createFloorJudge,floorJudgeFromEnv,createOpenAIDecisionEvaluator} from '
 import {createVisualSubjectsJudge} from '../realtime-direct-tools/visual-subjects.mjs';
 import {createMediaPromiseJudge} from '../realtime-direct-tools/media-turn-recovery.mjs';
 import {createTaskPromiseJudge} from '../realtime-direct-tools/task-promise.mjs';
+import {createDiscussionJudge} from '../realtime-direct-tools/discussion.mjs';
 import {createTaskReplyWriter} from '../realtime-direct-tools/task-reply.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
@@ -1717,6 +1718,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Whether a caller's turn asked for work the voice model never handed on (task-promise.mjs), for the `taskPromise: 'judged'`
     // models. VOICE_TASK_PROMISE=0 turns it off; without the key nothing is judged.
     const taskPromise=decisions&&process.env.VOICE_TASK_PROMISE!=='0'?createTaskPromiseJudge({evaluate:decisions}):null;
+    // Whether a caller's turn during a discussion was one V should have thought about (discussion.mjs): logged only, to
+    // see how often the voice model answers such a turn itself. VOICE_DISCUSSION_JUDGE=0 turns it off.
+    const discussionJudge=decisions&&process.env.VOICE_DISCUSSION_JUDGE!=='0'?createDiscussionJudge({evaluate:decisions}):null;
     // What V says when the host hands such a turn on: written from the call by the board's quick text model
     // (task-reply.mjs), never a fixed line. VOICE_TASK_REPLY=none: nothing is said, the page shows the task.
     const taskReply=taskPromise&&process.env.VOICE_TASK_REPLY!=='none'?createTaskReplyWriter({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'60'}),audit:event=>board?.log?.(event)}):null;
@@ -1724,7 +1728,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',

@@ -632,10 +632,11 @@ export class SeedRealtimeBridge {
     this.send({type:'conversation.item.create',items:[...batch.values()]});
   }
   // `hold`: the call stays open and is answered when the work is done (a lesson whose script is its result).
-  beginBackgroundTool(callId,question,{hold=false}={}) {
+  // `instruction`: what the model is told while the work runs (V thinking for itself, discussion.mjs THINKING_ACK).
+  beginBackgroundTool(callId,question,{hold=false,instruction=null}={}) {
     this.adoptBackgroundTool(callId,question);
     if (hold) { this.heldTools.add(callId); return; }
-    this.submitToolResult(callId,{accepted:true,status:'working',instruction:'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
+    this.submitToolResult(callId,{accepted:true,status:'working',instruction:instruction??'只用一句短话确认已开始，结果稍后播报。不要先自行讲解或复述问题。'});
   }
   adoptBackgroundTool(callId,question) { this.backgroundTools.set(callId,question); }
   /** V's reply is open from response.created to its done or cancel (the turn-end signal every adapter gives, see SeedDuplex's). */
@@ -917,11 +918,12 @@ export class SeedRealtimeBridge {
     // Silent context: V's own note, never a user turn. The screen changes many
     // times during a lesson; only the latest state is sent, while the model is
     // idle and at most every few seconds.
-    this.pendingContext = notice + '（当前状态）：' + next;
+    // (One line per notice: the screen changes many times during a lesson, and must not push out another notice.)
+    (this.pendingContext ??= new Map()).set(notice, notice + '（当前状态）：' + next);
     this.flushContext();
   }
   flushContext() {
-    if (!this.pendingContext || !this.ready || this.closed) return;
+    if (!this.pendingContext?.size || !this.ready || this.closed) return;
     const now = performance.now();
     // (Nor while the phone still plays what the model has finished making: a note then was followed, 2-3 s
     // later, by the model canceling that line and opening a turn on silence, 12/01 Candidate trace.)
@@ -931,7 +933,7 @@ export class SeedRealtimeBridge {
       return;
     }
     this.contextAt = now;
-    const text = this.pendingContext;
+    const text = [...this.pendingContext.values()].join('\n');
     this.pendingContext = null;
     this.note(text);
   }

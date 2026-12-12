@@ -408,3 +408,13 @@ test('what the writer was given from the call context is kept as sizes and count
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert.deepEqual([rows[1].type,rows[1].callChars,rows[1].unsaid,rows[1].lookups],['lesson.context',5200,1,4]);
 });
+
+test('discussion mode is kept as flags and numbers, never words',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'discussion.on',voiceSessionId:'v1',chars:120,topic:'SECRET'}));
+ assert(f.log.audit({type:'discussion.turn',voiceSessionId:'v1',turn:2,discussion:true,probability:0.9,ms:300,toWriter:false,turnText:'SECRET'}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual([rows[1].type,rows[1].chars],['discussion.on',120]);
+ assert.deepEqual([rows[2].turn,rows[2].discussion,rows[2].probability,rows[2].ms,rows[2].toWriter],[2,true,0.9,300,false]);
+});

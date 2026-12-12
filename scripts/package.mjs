@@ -53,6 +53,8 @@ names.push('lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tool
 names.push('lab/realtime-direct-tools/call-handoff.mjs');
 // The call's one record that the voice model, the lesson writer and backend V each see a view of (docs/call-context.md).
 names.push('lab/realtime-direct-tools/call-context.mjs');
+// Discussion mode: the voice model told a discussion is on, and each turn after it observed (discussion.mjs).
+names.push('lab/realtime-direct-tools/discussion.mjs');
 // The call's current camera picture, for its tools (docs/capabilities/live-frame.md).
 names.push('lab/realtime-direct-tools/live-frame.mjs');
 // Which kind of camera frame a JPEG is (live, sharp, still the same), read by the server.

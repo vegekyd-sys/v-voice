@@ -932,7 +932,7 @@ export class SeeduplexRealtimeVoiceBridge {
 
   setMediaTimestamp(_timestamp) {}
 
-  beginBackgroundTool(callId, question, {facts, host = false, hold = false} = {}) {
+  beginBackgroundTool(callId, question, {facts, host = false, hold = false, instruction = null} = {}) {
     // Finish the native function immediately; the host owns the async job.
     // Keeping a native continuation open suppresses later conversational turns.
     this.backgroundTools.set(callId, question);
@@ -943,6 +943,8 @@ export class SeeduplexRealtimeVoiceBridge {
     // (`hold`, trait scriptAsResult: a lesson's call stays open for the few seconds its script takes, and the script
     // is its result, said by the model in its own turn.)
     if (hold) { (this.heldTools ??= new Set()).add(callId); return; }
+    // `instruction`: what the model is told while V thinks (discussion.mjs THINKING_ACK): V itself, not someone it waits for.
+    if (instruction) { this.submitToolResult(callId, {accepted:true,status:"working",instruction}, {backgroundAck:true}); return; }
     // `facts`: what happens to the task after the call (call-handoff.mjs), only for models with that trait.
     this.submitToolResult(callId, {accepted:true,status:"working",message:BACKGROUND_ACK,instruction:(facts?"用一两句简短的话自然回应，接下这件事，同时照 afterCall 告诉来电者要告诉的；":"只用一句极短的话自然回应（比如“好，我去看看”），")+"不提后台或交接，不复述计划。之后正常回应用户聊天。事情还在做，结果回来之前不能说好了、查到了、有结果了。",...(facts?{afterCall:facts}:{})}, {backgroundAck:true});
   }

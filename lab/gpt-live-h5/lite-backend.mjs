@@ -74,7 +74,9 @@ const SAY = Object.freeze({
   handoff: '这是你对这件事的处理意见。照着说给用户，问他要不要交给后台去做；他同意了，就调用 delegate_to_v，question 和 context 用 handoff 里的。他没同意之前不要调用，也不要说已经在办。',
 });
 const MORE = '这只是开头，后面的话正在写。说完这几句，紧接着再调用一次 explain_on_board（topic 写“接着说”），后面的会作为结果给你，接着说下去；中间不要停下来问用户，也不要自己补内容。用户在你说的时候插话，就先回应他，不用再取后面的。';
-const DONE = Object.freeze({lesson: '读完不要再调用讲解工具。', discuss: '说完就停，等用户接话。不要再调用讲解工具。', answer: '说完就停。不要再调用讲解工具。', handoff: ''});
+// (Scoped to this answer: "不要再调用讲解工具" was read as never again, and the next follow-up in the discussion was
+// answered without thinking; a candidate call, 12-12. discussion.mjs tells the model a discussion goes on.)
+const DONE = Object.freeze({lesson: '读完就停，这一段不用再调用讲解工具去补。', discuss: '说完就停，等用户接话；这一段不用再调用讲解工具去补。', answer: '说完就停，这一段不用再调用讲解工具去补。', handoff: ''});
 export const sayAs = (kind, {more = false} = {}) => {
   const known = Object.hasOwn(SAY, kind) ? kind : 'lesson';
   return [SAY[known], more ? MORE : DONE[known]].filter(Boolean).join('');
