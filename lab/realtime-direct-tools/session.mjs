@@ -564,8 +564,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     if(asksOnlyToGoOn(heard)){audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,toV:false,probability:null,ms:0,outcome:'dropped',reason:'go-on',held:floor.held.length});asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);return;}
     const recent=[asked.request,...asked.passed].filter(Boolean).slice(-4).map(text=>({role:'user',text}));
     // A judge that does not answer in time is no judgement: the model's answer goes through.
-    let timer;const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
-    void Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late]).then(verdict=>{clearTimeout(timer);
+    let timer;
+    const rule=verdict=>{clearTimeout(timer);
       const stale=!current(s)||s.floor!==floor;
       // Said to V: the speech stops now, not once the model has finished looking things up (it often
       // calls a tool or two first: 4–10 s on the 11/24–25 requests). No judgement: as before.
@@ -577,7 +577,18 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(outcome==='cut'||outcome==='fallback'&&traitsOf(s).providerTurnEvents===true){keepCutRest(s,floor.position);stopSpeech(s,floor.responseId);openFloor(s);s.bridge?.floorVerdict?.('cut');return;}
       if(outcome==='fallback'){openFloor(s);if(s.yieldWait)armYield(s,speechYield?.addressedMs);return;}
       asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);
-    });
+    };
+    // A model that answers words over its own speech itself (Ultra, floorOverSpeech) is its own judge: it knows the whole
+    // call, and it answers side talk with nothing. Its reply says whether the words were for V (onFloorAnswer); the
+    // separate judge, told V was reading a lesson, passed over a child's requests to V (call 9d53969a).
+    if(traitsOf(s).floorOverSpeech===true&&s.bridge?.answersFloor===true){
+      const started=Date.now();
+      floor.answer=toV=>{if(!floor.answer)return;floor.answer=null;rule({toV,ms:Date.now()-started});};
+      timer=setTimeout(()=>floor.answer?.(null),Math.max(speechYield?.judgeMs??3000,4000));timer.unref?.();
+      return;
+    }
+    const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
+    void Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late]).then(rule);
   };
   // "接着说"/"断了" after V's scripted speech was cut (a lesson, or places said like one): the rest of that
   // script, not a new one written from the topic alone (call 6462905b: a second, different story after 11 s).
@@ -1574,6 +1585,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       isPlaybackEcho:(text,{after=false}={})=>playbackEchoGuard&&s.surface==='phone'&&(after?playbackEchoAfterLike(text,s.playbackText.recent):s.playing===true&&playbackEchoLike(text,s.playbackText.text)),
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
+      // The model's own reply to words said over its speech: whether they were for V (see judgeFloor).
+      onFloorAnswer:toV=>{if(current(s))s.floor?.answer?.(toV===true?true:toV===false?false:null);},
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
       ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
@@ -1630,7 +1643,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{s.audioDelivery?.finish('clear');s.playback.cleared(metadata?.retiredResponseId);endYield(s,metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
       onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.audioDelivery?.finish('segment-done');s.responseActive=false;}),
       onReplyClosed:()=>replyClosed(s),
-      onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{s.audioDelivery?.finish('done');if(e.status==='completed')s.playback.generated(e.responseId);void s.replyDelivery?.finish(e);s.responseActive=false;s.narrationBusyUntil=0;if(e.status==='completed'){const ended=()=>emit(s,{type:'audio.done',...(e.responseId?{responseId:e.responseId}:{})});if(s.downlink)s.downlink.after(e.responseId,ended);else ended();}audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
+      onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{s.audioDelivery?.finish('done');
+        // (A paced model's audio is still being sent when it is done: all of it is on the phone only once the downlink has sent it.
+        // Marked at once, the phone seemed to have a second left of any answer, and the floor judge never weighed side talk over Ultra: call 66e60049.)
+        if(e.status==='completed'){if(s.downlink)s.downlink.after(e.responseId,()=>s.playback.generated(e.responseId));else s.playback.generated(e.responseId);}void s.replyDelivery?.finish(e);s.responseActive=false;s.narrationBusyUntil=0;if(e.status==='completed'){const ended=()=>emit(s,{type:'audio.done',...(e.responseId?{responseId:e.responseId}:{})});if(s.downlink)s.downlink.after(e.responseId,ended);else ended();}audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
         // (A voice path that hears the caller still speaking is waited for: what they are saying may undo the hang-up.)
         const ending=s.ending,after=()=>{if(!current(s)||s.ending!==ending)return;ending.completed=true;emit(s,{type:'end.after-playback',callId:ending.callId});};
         const held=s.bridge?.endingHeld?.();const finish=()=>s.downlink?s.downlink.after(e.responseId,after):after();if(typeof held?.then==='function')void held.then(finish,finish);else finish();

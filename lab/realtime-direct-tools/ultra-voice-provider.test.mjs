@@ -24,7 +24,7 @@ function harness({replies = [], playbackEcho = () => false, scripted = () => fal
     })();
   };
   const speak = async (text, {onPcm, signal}) => { await tick(ttsMs); if (!signal?.aborted) onPcm(Buffer.from(Array.from(text).map((_, i) => i % 256))); };
-  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}),
+  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}), ...(options.floorAnswer ? {onFloorAnswer: options.floorAnswer} : {}),
     inputSampleRate: 16000,
     onEvent: e => events.push(e), onAudio: (pcm, meta) => audio.push({pcm, ...meta}), onTranscript: (role, text, final, source, meta) => transcripts.push({role, text, final, source, ...meta}),
     onToolCall: call => calls.push(call), onClearAudio: (reason, meta) => clears.push({reason, ...meta}), onResponseDone: e => done.push(e),
@@ -149,6 +149,36 @@ test('a short sound while V speaks is the caller listening: V goes on and nothin
   h.say('嗯');
   await settle();
   assert.equal(h.requests.length, 2);
+});
+
+test('a short burst over V said all at once ("嘿嘿嘿") goes to the floor judge, not straight over V', async () => {
+  const h = harness({scripted: () => true, replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 200}, {type: 'text', text: '然后第二件。'}], [{type: 'text', text: '-'}]]});
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await tick(20);
+  h.say('嘿嘿嘿');
+  await tick(10);
+  assert.equal(h.clears.length, 0, 'V is not cut while the judge weighs it');
+  assert.equal(h.requests.length, 2);
+  h.bridge.floorVerdict('dropped');
+  await settle(); await tick(250);
+  assert.equal(h.done[0].status, 'completed');
+});
+
+test('over V\'s speech, V\'s own reply says whether the words were for it: words for V, or "-" for side talk', async () => {
+  for (const [reply, toV] of [['好，换一台蓝色的。', true], ['-', false]]) {
+    const answers = [];
+    const h = harness({scripted: () => true, options: {floorAnswer: value => answers.push(value)},
+      replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 200}, {type: 'text', text: '然后第二件。'}], [{type: 'text', text: reply}]]});
+    assert.equal(h.bridge.answersFloor, true);
+    await h.bridge.connect();
+    h.say('讲讲计划');
+    await tick(20);
+    h.say('换成蓝色的那台吧');
+    await settle();
+    assert.deepEqual(answers, [toV]);
+  }
+  assert.equal(harness().bridge.answersFloor, false);
 });
 
 test('words not said to V ("-") are not answered and not joined to the next turn', async () => {

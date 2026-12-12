@@ -34,7 +34,8 @@ export const ULTRA_SPEECH_RULES = `# 你在打电话
 - 要调用工具时，先用你自己的话说一句很短的话（不说内容，也不要每次一样），再调用；结果回来后接着把结果说出来，前面说过的不要再说。
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：听着明显没说完、还要接着说，就只回复一个「…」，等他说完；听不清就简短问一句，不要瞎猜。
 - 电话那头可能不止一个人：明显不是对你说的话（旁边的人互相说话、喊爸爸妈妈、跟别人说的），只回复一个「-」，不出声；拿不准是不是对你说的，就当是对你说的。
-- 角色是 system 的插话是这通电话的情况说明，不是对方说的。`;
+- 角色是 system 的插话是这通电话的情况说明，不是对方说的。
+- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。工具失败了就简单说一句没成，问对方要不要换个办法。`;
 
 /**
  * Where the call offers no lesson tool (MODEL_TRAITS explains:'speech'), Ultra is the one who explains and thinks:
@@ -45,6 +46,7 @@ export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
 - 简短：先一句话说结论，再挑最要紧的两三点，一句只讲一件事，一共三到五句、一百来字就停。不要把查到的数字、日期、细节都念出来，只留对方最想知道的那一两个。讨论时说清你的判断和一条最关键的理由。对方想听更多，自然会接着问，那时再往下讲。
 - 讲故事、陪小朋友玩也一样：一段只讲一小步，留给对方接话。给小朋友讲就直接对他说，用他认识的东西打比方。
 - 屏幕会按你说的话自动配上图示和真实照片，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把东西的名字说出来，画面就能跟上你。对方要看某样东西的图（“找出来看看”“给我看看”），直接说出它们的名字讲两句，屏幕会自己找真实照片贴上；只有对方明确要你画一张、生成一张新图时，才用生成图片的工具或交给 delegate_to_v。
+- 做图、改图：对方说不对、不好看、不够帅、要更怎样时，改动要大到一眼看得出来，在命令里把要变的地方写具体；整张都不满意就重新做一张，不要在原图上微调。对方说“这两台”“第二张”这种指法，按屏幕素材现状里的编号和先后对上再做，要几样东西就让画面里有几样。图做好后只说 media.see 里真有的东西；没有 see 就只说做好了、请对方看看，不要说你以为改了哪里。
 - 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。`;
 
 /**
@@ -57,6 +59,7 @@ export const ULTRA_BOARD_HINT_RULES = `# 画面提示
 - 用一句大白话写「用哪种图示、放什么」：照片 photo（真能拍到的东西，写最具体的名字：型号、人名、地名、角色名，说话时也叫这个名字）、图集（对方要看图、多来几张时：「图集：某某的四张图」）、方块阵列 tiles、式子 formula、时间线 timeline、逐项对比 versus、两圈重叠 overlap、分层 stack、示意图 draw（线、圆、方框、曲线自己画：构造、位置关系、坐标轴和曲线）、数轴 scale、关系图 flow、步骤 steps、带图列表 list、大数字 stats、柱状 bars、便签 sticky。
 - 例子：「他是猎鹰9号的设计者。〔photo：猎鹰9号〕」「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」「钱是越滚越快的。〔draw：坐标轴，画单利直线和复利曲线〕」。
 - 第一句就配一张照片或第一个图示；整段配三四个不同种类的图示（照片、示意图、对比、数字搭配着用），不要全是步骤和列表，也不要全是同一种。单张 photo 一段最多两张；对方要看图时用一条「图集：…」，不要每句一张 photo。同一个图示可以跨几句一点点长出来（〔timeline：加一项 1969 登月〕）。这句不需要新东西就不写方括号。
+- 一句一个，紧跟在那句话后面，不要攒到最后一起写。
 - 拍不到、搜不到的画面（想象的场景、故事里的情节），整段又没有照片时，可以有一句写「现画：要画的画面」，写清主体、动作和风格；一次回答最多一张。`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
@@ -109,7 +112,7 @@ export function createHintSplitter() {
   let speech = '', inside = false, hint = '', title = '';
   const lines = [];
   const close = () => {
-    const show = clean(hint), say = clean(unmark(speech));
+    const show = clean(hint).replace(/^画面提示\s*[：:]\s*/u, ''), say = clean(unmark(speech));
     if (!lines.length && !SPEAKABLE.test(say) && /^标题\s*[：:]/u.test(show)) title = show.replace(/^标题\s*[：:]\s*/u, '').slice(0, 40);
     else if (SPEAKABLE.test(say)) lines.push({say, show: show.slice(0, 200)});
     else if (lines.length && show) lines.at(-1).show = clean(`${lines.at(-1).show} ${show}`).slice(0, 200);
@@ -299,6 +302,8 @@ export class UltraVoiceBridge {
    */
   constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, now = () => performance.now()} = {}) {
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, now});
+    // Words over V's speech are weighed by V's own reply to them (session.mjs judgeFloor): side talk gets "-", nothing said.
+    this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
     this.tools = chatTools(request.tools);
@@ -399,6 +404,8 @@ export class UltraVoiceBridge {
     this.request.onInputSpeech?.(false, {recognized: !echo && !backchannel});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
     if (echo || backchannel) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {backchannel: true})}); return; }
+    // Words over V too short to have stopped it while they were said ("嘿嘿嘿" all at once): weighed now, as they would have been.
+    if (!echo && !input.bargedIn && !this.floor && this.response?.live && this.request.scriptedPlaying?.() === true) this.floor = {held: this.response};
     const speechEnd = this.now();
     this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id});
     // Words that continue a half-said sentence V waited on ("…"), or that came over an answer cut before it said
@@ -563,6 +570,7 @@ export class UltraVoiceBridge {
           const split = hints.push(kept.text);
           text += split.speech;
           for (const piece of chunker.push(split.speech)) response.speech.add(piece);
+          if (response.floor && !response.floorAnswered && SPEAKABLE.test(text)) { response.floorAnswered = true; this.request.onFloorAnswer?.(true); }
           if (!noted && split.lines.some(line => line.show)) notes(hints.lines, true);
         }
       }
@@ -587,6 +595,7 @@ export class UltraVoiceBridge {
       this.mergeNext = this.lastUserText();
       spoken = '';
     }
+    if (response.floor && !response.floorAnswered) { response.floorAnswered = true; this.request.onFloorAnswer?.(Boolean(spoken || calls)); }
     if (spoken || calls) this.history.push({role: 'assistant', content: spoken, ...(calls ? {tool_calls: calls.map(call => ({id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'}}))} : {})});
     const base = speculation?.startedAt ?? started;
     const report = {stage: 'ultra-turn', responseId: response.id, speculated: Boolean(speculation), ...(speculation && speechEnd ? {speculatedBeforeEndMs: Math.round(speechEnd - speculation.startedAt)} : {}),

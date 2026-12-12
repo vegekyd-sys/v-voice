@@ -2549,22 +2549,23 @@ async function speechOverPlayback(t,floorJudge,{judgeMs=2000,tool=false,playing=
  return {f,audio,cleared:()=>f.client.sent.some(e=>e.type==='audio.clear'),released:()=>f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.preservedResponseId==='lesson')};
 }
 test('floorOverSpeech: words over V\'s own answer (no script) wait for the judge; not for V, V plays on',async t=>{
- for(const over of [true,false]){
+ for(const [over,paced] of [[true,false],[false,false],[true,true]]){
   const asked=[];
   const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{floorJudge:async input=>{asked.push(input);return {toV:false,ms:3};},
-   speechYield:{decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:2000},traitsFor:model=>({...currentTraits(model),...(over?{floorOverSpeech:true}:{})})});
+   speechYield:{decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:2000},traitsFor:model=>({...currentTraits(model),...(over?{floorOverSpeech:true}:{}),...(paced?{providerTurnEvents:true}:{})})});
   t.after(()=>f.service.dispose());
   const seconds=n=>Buffer.alloc(48000*n).toString('base64');
   f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'海豚怎么找鱼'});
   f.event({type:'response.created',response:{id:'answer'}});
   f.event({type:'response.output_text.delta',response_id:'answer',delta:'海豚用回声找鱼，声音碰到鱼会弹回来。'});
-  f.event({type:'response.output_audio.started',response_id:'answer'});f.event({type:'response.output_audio.delta',response_id:'answer',delta:seconds(6)});
+  f.event({type:'response.output_audio.started',response_id:'answer'});for(let i=0;i<24;i++)f.event({type:'response.output_audio.delta',response_id:'answer',delta:seconds(0.25)});
   f.event({type:'response.done',response:{id:'answer',status:'completed'}});
   f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
   f.event({type:'conversation.item.input_audio_transcription.started'});
   f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'爸爸你看这个'});
   await delay(30);
-  assert.equal(asked.length,over?1:0,over?'the judge weighs words over any of V\'s speech':'without the trait, only a script is weighed');
+  // (Paced, as Ultra's audio is: most of the answer is still waiting to be sent when the model is done with it.)
+  assert.equal(asked.length,over?1:0,over?`the judge weighs words over any of V\'s speech${paced?', paced too':''}`:'without the trait, only a script is weighed');
   if(over){
    assert.equal(f.client.sent.some(e=>e.type==='audio.clear'),false,'V is not cut');
    assert(f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.preservedResponseId==='answer'),'the phone plays on');
