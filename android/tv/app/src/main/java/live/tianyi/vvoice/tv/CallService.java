@@ -27,7 +27,8 @@ public final class CallService extends Service {
     static void entryFinished(){entryVisible=false;if(current!=null)current.handler.postDelayed(()->{if(current!=null&&!current.standby&&!entryVisible)current.resize(current.mode);},current.adopted?0:250);}
     private WindowManager windows;
     private WindowManager.LayoutParams window;
-    private boolean standby, configChanged;
+    private boolean standby, configChanged, startupFailed;
+    private final Runnable surfaceTimeout = () -> entryFailed("TV_SURFACE_TIMEOUT");
     private final Runnable expireStandby=()->{if(standby)stopSelf();};
     static boolean running(){return current!=null;}
     static void configChanging(){new Handler(android.os.Looper.getMainLooper()).post(DesktopPage::discard);CallService s=current;if(s!=null)s.handler.post(()->{s.configChanged=true;if(s.standby)s.stopSelf();});}
@@ -38,7 +39,7 @@ public final class CallService extends Service {
     private long lastDiagnosticsAt;
     private final String launcherPackage="live.tianyi.familytv.dev";
     private final Handler handler=new Handler();
-    private WebView web;
+    private DesktopPage.Page web;
     private PortraitFlight flight;
     private boolean adopted;
     private android.widget.FrameLayout surface;
@@ -69,7 +70,7 @@ public final class CallService extends Service {
         personal=personalUrl!=null;
         DesktopPage.Page page=DesktopPage.take(personalUrl);
         boolean preloaded=adopted=page!=null;
-        if(!preloaded)page=new DesktopPage.Page(this,personalUrl);
+        if(!preloaded)page=new DesktopPage.Page(this,personal ? personalUrl : local);
         flight=page.flight=new PortraitFlight(windows,page);
         page.resized=this::acknowledgeLayout;
         page.finishCue=this::finishStartupCue;
@@ -80,6 +81,7 @@ public final class CallService extends Service {
         web.setClipToOutline(true);
         arrayCapture.foreground(true);
         web.setSystemUiVisibility(5894);
+        web.boot.onFailure(() -> entryFailed("TV_PAGE_UNAVAILABLE"));
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){stopSelf();return true;}
             @Override public void onPageStarted(WebView w,String u,android.graphics.Bitmap icon){arrayCapture.invalidate();surfaceAnnounced=false;visualPending=false;hostPresented=false;nativeFocusPending=false;pageFocusReady=false;pageVersion++;audioPageProvisioned=false;nativeMicReady=false;web.setAlpha(0);web.setFocusable(false);surface.requestFocus();web.setBackgroundColor(Color.TRANSPARENT);}
@@ -102,12 +104,10 @@ public final class CallService extends Service {
                 });
             }
             @Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){
-                if(r.isForMainFrame()){
-                    resize("medium");
-                    getSharedPreferences("diagnostics",0).edit().putString("failure_code","TV_PAGE_UNAVAILABLE").apply();
-                    android.widget.Toast.makeText(CallService.this,"V 暂时连接不上，请稍后重试",android.widget.Toast.LENGTH_LONG).show();
-                    stopSelf();
-                }
+                if (visible) web.boot.error(r, e.getErrorCode(), false);
+            }
+            @Override public void onReceivedHttpError(WebView w, WebResourceRequest r, WebResourceResponse response) {
+                if (visible) web.boot.error(r, response.getStatusCode(), true);
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
@@ -121,13 +121,34 @@ public final class CallService extends Service {
         });
         resize("medium");
         if(preloaded)prepareAudioPage(web.getUrl());
-        else web.loadUrl(personal?personalUrl:local);
+        else web.boot.load();
         IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
         registerReceiver(systemEvents,filter,Context.RECEIVER_NOT_EXPORTED);
         IntentFilter query=new IntentFilter("live.tianyi.vvoice.tv.QUERY_SURFACE");
         registerReceiver(surfaceQuery,query,"live.tianyi.familytv.permission.VOICE_SURFACE",null,Context.RECEIVER_EXPORTED);
         handler.post(poll);
-        handler.postDelayed(()->{if(!standby&&!surfaceAnnounced){getSharedPreferences("diagnostics",0).edit().putString("failure_code","TV_SURFACE_TIMEOUT").apply();android.widget.Toast.makeText(this,"V 暂时连接不上，请稍后重试",android.widget.Toast.LENGTH_LONG).show();stopSelf();}},30000);
+        handler.postDelayed(surfaceTimeout, 30000);
+    }
+    private void entryFailed(String code) {
+        if (!visible || standby || surfaceAnnounced || closing || hadCall) return;
+        startupFailed = true;
+        closing = true;
+        pendingLaunch = null;
+        web.boot.ready();
+        handler.removeCallbacks(poll);
+        getSharedPreferences("diagnostics",0).edit().putString("failure_code", code).apply();
+        // Some TVs suppress all application toasts. Use the existing companion window.
+        android.widget.TextView notice = new android.widget.TextView(this);
+        notice.setText("暂时连不上 V，请稍后重试");
+        notice.setTextColor(Color.WHITE);
+        notice.setTextSize(16);
+        notice.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xe6292931);
+        bg.setCornerRadius(dp(20));
+        notice.setBackground(bg);
+        surface.addView(notice, new android.widget.FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM));
+        handler.postDelayed(this::stopSelf, 2200);
     }
     private void prepareAudioPage(String url){
         if(audioPageProvisioned||!EntryPolicy.trusted(url))return;
@@ -142,18 +163,19 @@ public final class CallService extends Service {
         visualPending=true;long page=pageVersion;
         String expected="{owner:"+JSONObject.quote(projectionOwner)+",generation:"+generation+"}";
         web.evaluateJavascript("typeof window.vVoiceTV?.present==='function'?window.vVoiceTV.present("+expected+"):true",value->{
-            if(!visible||page!=pageVersion)return;
+            if(!visible||startupFailed||page!=pageVersion)return;
             if("true".equals(value)){hostPresented=true;revealPaintedPage(page);}else visualPending=false;
         });
     }
     private void revealPaintedPage(long page){
         web.postVisualStateCallback(page,new WebView.VisualStateCallback(){@Override public void onComplete(long requestId){
-            if(!visible||page!=pageVersion)return;
+            if(!visible||startupFailed||page!=pageVersion)return;
             web.setBackgroundColor(Color.TRANSPARENT);web.setAlpha(1);visualPending=false;
             // Keep Home underneath until the now-visible WebView has crossed a
             // compositor frame. Hiding it in the alpha callback leaves a gap.
             web.postOnAnimation(()->web.postOnAnimation(()->{
-                if(!visible||page!=pageVersion)return;
+                if(!visible||startupFailed||page!=pageVersion)return;
+                handler.removeCallbacks(surfaceTimeout);
                 surfaceAnnounced=true;announce(true);
                 prepareNativeFocus();
                 web.evaluateJavascript("window.vVoiceTV?.reveal?.()",null);
@@ -166,7 +188,7 @@ public final class CallService extends Service {
         // Entry authentication can finish after the avatar paints. Do not focus
         // the WebView while all shared controls are still disabled (body focus).
         web.evaluateJavascript("(()=>{window.vVoiceTV?.focusPrimary?.();return Boolean(window.vVoiceTV?.snapshot?.focus)})()",value->{
-            if(!visible||page!=pageVersion)return;
+            if(!visible||startupFailed||page!=pageVersion)return;
             nativeFocusPending=false;
             if(interactive&&"true".equals(value)){pageFocusReady=true;if("full".equals(mode)){web.setFocusableInTouchMode(true);web.requestFocus();}}
         });
@@ -270,6 +292,7 @@ public final class CallService extends Service {
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null){stopSelf();return START_NOT_STICKY;}
+        if(startupFailed)return START_NOT_STICKY;
         if(standby)resumeStandby();
         if("END".equals(intent.getAction())){action("end");handler.postDelayed(this::stopSelf,300);return START_NOT_STICKY;}
         closing=false;idleSince=0;
@@ -286,12 +309,14 @@ public final class CallService extends Service {
     }
     private final Runnable poll=new Runnable(){public void run(){
         if(!visible||standby)return;
+        long polledPage=pageVersion;
         web.evaluateJavascript("JSON.stringify(window.vVoiceTV?{...window.vVoiceTV.snapshot,surfaceReady:Boolean(document.querySelector('.call-page .avatar #avatar')?.naturalWidth&&!document.documentElement.dataset.tvTransition)}:null)",value->{
-            if(!visible||standby)return;
+            if(!visible||standby||startupFailed||polledPage!=pageVersion)return;
             try{
                 Object raw=new JSONTokener(value).nextValue();if(!(raw instanceof String))return;
                 JSONObject p=new JSONObject((String)raw);String owner=p.getString("owner");
                 if(owner.length()>100||p.optInt("version")!=1)return;
+                web.boot.ready();
                 if(!owner.equals(projectionOwner)){projectionOwner=owner;generation=revision=-1;}
                 long g=p.getLong("generation"),r=p.getLong("revision");if(g<generation||(g==generation&&r<revision))return;
                 generation=g;revision=r;

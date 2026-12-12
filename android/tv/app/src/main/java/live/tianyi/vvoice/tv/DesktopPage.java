@@ -18,6 +18,11 @@ public final class DesktopPage extends BroadcastReceiver {
     static final class Page extends WebView {
         final String entry;
         final TvArrayCapture capture;
+        final EntryRecovery boot;
+        @Override public void destroy() {
+            boot.ready();
+            super.destroy();
+        }
         Runnable resized, finishCue;
         PortraitFlight flight;
         String launchId;
@@ -27,6 +32,7 @@ public final class DesktopPage extends BroadcastReceiver {
         Page(Context context, String entry) {
             super(context.getApplicationContext());
             this.entry = entry;
+            boot = new EntryRecovery(this, entry);
             capture = new TvArrayCapture(getContext(), this);
             addJavascriptInterface(capture, "VTVArray");
             addJavascriptInterface(new Object() {
@@ -85,17 +91,27 @@ public final class DesktopPage extends BroadcastReceiver {
                 return !EntryPolicy.trusted(request.getUrl().toString());
             }
             @Override public void onPageFinished(WebView view, String url) {
-                if (idle == page && EntryPolicy.trusted(url)) state = "loaded";
+                if (idle != page || !EntryPolicy.trusted(url)) return;
+                page.evaluateJavascript("Boolean(window.vVoiceTV)", result -> {
+                    if (idle == page && "true".equals(result)) {
+                        state = "loaded";
+                        page.boot.ready();
+                    }
+                });
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (idle == page) discard();
                 return true;
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (idle == page && request.isForMainFrame()) discard();
+                if (idle == page) page.boot.error(request, error.getErrorCode(), false);
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (idle == page) page.boot.error(request, response.getStatusCode(), true);
             }
         });
-        page.loadUrl(entry);
+        page.boot.onFailure(() -> { if (idle == page) discard(); });
+        page.boot.load();
     }
     static String userDial(Context context) {
         Page page=idle;
