@@ -1589,6 +1589,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       onFloorAnswer:toV=>{if(current(s))s.floor?.answer?.(toV===true?true:toV===false?false:null);},
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
       ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});},boardHintRules:lesson.hintRules||''}:{}),
+      ...(traitsOf(s).wordless?{wordless:traitsOf(s).wordless}:{}),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       // (Every recognised word, shown or not, is evidence the caller is speaking: a turn with words is not a room.)
@@ -1608,6 +1609,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(role==='user'&&metadata.own){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,own:true,turnId:metadata.turnId});return;}
         // A short sound over V the bridge took for listening ("嗯"): kept in the log, never a turn of the caller's.
         if(role==='user'&&metadata.backchannel){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,backchannel:true,turnId:metadata.turnId});return;}
+        // Words the recognizer wrote with no voice under them (speech-evidence.mjs): kept in the log, never a turn of the caller's.
+        if(role==='user'&&metadata.wordless){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,wordless:true,turnId:metadata.turnId});return;}
         if(role==='user'&&final&&text.trim())s.callerTurns=(s.callerTurns??0)+1;
         s.activityAt=Date.now();
         // What the phone plays: an answer the floor holds is not playing (and once dropped never will),

@@ -47,6 +47,8 @@
  * captionsWithAudio: V's words reach the phone with their audio, not when they are written: a model that writes a
  *                 two-minute answer in thirty seconds otherwise has the board draw all of it, and fill its page,
  *                 while V is still on the first part (call afc9c664, 12-12). Needs paced audio (providerTurnEvents).
+ * wordless:       words the recognizer wrote with no voice under them (speech-evidence.mjs): 'drop' — they neither
+ *                 stop V nor are answered, and stay in the log; 'log' — recorded only (Ultra's own check).
  * redial:         after a lost link the page dials again and hands the model the call so far:
  *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
  * proactiveSpeech: the model can speak up on its own about what it sees change, with no words from the caller
@@ -96,7 +98,7 @@ export const MODEL_TRAITS=Object.freeze({
   // turn with the call's tools, and V's voice from TTS. It is the one who explains (explains:'speech'): no lesson tool
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
-  ultra:Object.freeze({tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,taskPromise:'judged',places:true}),
+  ultra:Object.freeze({tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,taskPromise:'judged',places:true}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});

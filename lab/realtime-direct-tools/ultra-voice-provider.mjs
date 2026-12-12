@@ -14,6 +14,7 @@
 // turns itself (providerTurnEvents), so the floor judge, the yield and the lesson hand-over in session.mjs apply to it
 // unchanged, and a lesson's script is said word for word because nothing between the writer and the speaker rewords it.
 
+import {createSpeechEvidence} from './speech-evidence.mjs';
 import {randomUUID} from 'node:crypto';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
@@ -318,6 +319,10 @@ export class UltraVoiceBridge {
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
+    // Words with no voice under them (the phone rubbing on clothes, 12-12 call 1b2f4566): checked against the sound
+    // itself (speech-evidence.mjs). 'drop': they neither stop V nor are answered; 'log': only recorded; 'off'.
+    this.wordless = ['drop', 'log', 'off'].includes(request.wordless) ? request.wordless : 'log';
+    this.evidence = this.wordless === 'off' ? null : createSpeechEvidence({sampleRate: 16000});
     this.tools = chatTools(request.tools);
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
@@ -348,7 +353,9 @@ export class UltraVoiceBridge {
 
   sendAudio(pcm) {
     if (!this.ready || this.closed) return;
-    this.asr.append(this.resampler ? this.resampler.push(pcm) : pcm);
+    const audio = this.resampler ? this.resampler.push(pcm) : pcm;
+    this.evidence?.push(audio);
+    this.asr.append(audio);
   }
 
   // ---- The caller's speech -------------------------------------------------------------------------------------
@@ -358,13 +365,17 @@ export class UltraVoiceBridge {
     for (const utterance of event.body?.result?.utterances ?? []) {
       const text = clean(utterance.text), end = utterance.end_time;
       if (!text || !Number.isFinite(end) || end <= this.finalEnd) continue;
-      if (utterance.definite === true) { this.finalEnd = end; this.utteranceEnded(text); }
-      else this.partial(text);
+      // (A first utterance at the stream's start comes without start_time: a zero is left out. Taking it as 0 only ever
+      // looks at more of the line, so a missing time can keep words, never drop them.)
+      const start = Number.isFinite(utterance.start_time) ? utterance.start_time : 0;
+      if (utterance.definite === true) { this.finalEnd = end; this.utteranceEnded(text, {start, end}); }
+      else this.partial(text, {start});
     }
   }
 
-  partial(text) {
-    if (this.request.isPlaybackEcho?.(text) === true) return;
+  partial(text, {start = null} = {}) {
+    // (An utterance whose partials were all V's own voice heard back is V's, whatever its final words: call 1b2f4566.)
+    if (this.request.isPlaybackEcho?.(text) === true) { if (!this.input) this.echoed = true; return; }
     if (!this.input) {
       this.input = {id: randomUUID(), text: ''};
       this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
@@ -373,7 +384,8 @@ export class UltraVoiceBridge {
     if (text === this.input.text) return;
     this.input.text = text;
     this.request.onInputCaption?.(text);
-    if (!this.input.bargedIn && count(text) >= this.bargeInChars) { this.input.bargedIn = true; this.bargeIn(); }
+    if (start !== null) this.input.start ??= start;
+    if (!this.input.bargedIn && count(text) >= this.bargeInChars && this.voiced(this.input.start, this.evidence?.at() ?? 0) !== false) { this.input.bargedIn = true; this.bargeIn(); }
     this.speculate(text);
   }
 
@@ -388,6 +400,18 @@ export class UltraVoiceBridge {
   }
 
   speaking() { return Boolean(this.response?.live) || this.clientPlaying; }
+
+  /**
+   * Whether a voice was under the stretch of the caller's line the recognizer put words on: false only when it was
+   * checked, in 'drop' mode, and there was none; null when it cannot be told (no times). V is stopped or answered
+   * otherwise. `measure` gives the evidence for the record.
+   */
+  voiced(start, end, measure = false) {
+    if (!this.evidence || start === null || !Number.isFinite(end) || end <= start) return null;
+    const evidence = this.evidence.between(start, end);
+    if (measure) return evidence;
+    return this.wordless === 'drop' ? evidence.voice : null;
+  }
 
   /** A partial that has stopped changing starts the answer early; a final text that differs throws it away. */
   speculate(text) {
@@ -404,18 +428,23 @@ export class UltraVoiceBridge {
     speculation.timer.unref?.();
   }
 
-  utteranceEnded(text) {
+  utteranceEnded(text, {start = null, end = null} = {}) {
     const input = this.input ?? {id: randomUUID()};
-    this.input = null;
+    const echoed = !this.input && this.echoed === true;
+    this.input = null; this.echoed = false;
     const speculation = this.speculation; this.speculation = null;
     clearTimeout(speculation?.timer);
     this.request.onInputCaption?.('');
-    const echo = this.request.isPlaybackEcho?.(text) === true;
+    const echo = echoed || this.request.isPlaybackEcho?.(text) === true;
+    const from = input.start ?? start, evidence = this.voiced(from, end, true);
+    if (evidence) this.request.onDiagnostic?.({stage: 'ultra-voice-evidence', turnId: input.id, voicedMs: evidence.voicedMs, runMs: evidence.runMs, peakDb: evidence.peakDb, voice: evidence.voice, mode: this.wordless, ...(echoed ? {echoedPartials: true} : {})});
+    // Words with no voice under them: noise the recognizer wrote words for. Kept in the log, never a turn.
+    const wordless = !echo && this.wordless === 'drop' && evidence?.voice === false;
     // A short sound while V speaks ("嗯", "呵呵"): the caller listening, not a turn. V goes on and nothing answers it.
     const backchannel = !echo && !this.floor && !this.mergeNext && count(text) < this.bargeInChars && this.speaking();
-    this.request.onInputSpeech?.(false, {recognized: !echo && !backchannel});
+    this.request.onInputSpeech?.(false, {recognized: !echo && !backchannel && !wordless});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
-    if (echo || backchannel) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {backchannel: true})}); return; }
+    if (echo || backchannel || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : wordless ? {wordless: true} : {backchannel: true})}); return; }
     // Words over V too short to have stopped it while they were said ("嘿嘿嘿" all at once): weighed now, as they would have been.
     if (!echo && !input.bargedIn && !this.floor && this.response?.live && this.request.scriptedPlaying?.() === true) this.floor = {held: this.response};
     const speechEnd = this.now();

@@ -24,7 +24,7 @@ function harness({replies = [], playbackEcho = () => false, scripted = () => fal
     })();
   };
   const speak = async (text, {onPcm, signal}) => { await tick(ttsMs); if (!signal?.aborted) onPcm(Buffer.from(Array.from(text).map((_, i) => i % 256))); };
-  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}), ...(options.hintRules ? {boardHintRules: options.hintRules} : {}), ...(options.floorAnswer ? {onFloorAnswer: options.floorAnswer} : {}),
+  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}), ...(options.hintRules ? {boardHintRules: options.hintRules} : {}), ...(options.wordless ? {wordless: options.wordless} : {}), ...(options.floorAnswer ? {onFloorAnswer: options.floorAnswer} : {}),
     inputSampleRate: 16000,
     onEvent: e => events.push(e), onAudio: (pcm, meta) => audio.push({pcm, ...meta}), onTranscript: (role, text, final, source, meta) => transcripts.push({role, text, final, source, ...meta}),
     onToolCall: call => calls.push(call), onClearAudio: (reason, meta) => clears.push({reason, ...meta}), onResponseDone: e => done.push(e),
@@ -36,6 +36,7 @@ function harness({replies = [], playbackEcho = () => false, scripted = () => fal
   return {bridge, events, audio, transcripts, calls, clears, done, requests, say, asrOptions: () => asrOptions};
 }
 
+import {rub, vowel, pcm, reseed} from '../../scripts/candidate/noise-sounds.mjs';
 test('the chunker says the first clause early and later ones by sentence', () => {
   const chunker = createSpeechChunker();
   assert.deepEqual(chunker.push('好呀，我在'), []);
@@ -343,6 +344,39 @@ test('a report to tell whole: Ultra tells it in its own words with hints, and th
   assert.deepEqual(notes.at(-1).lines.map(line => line.show), ['timeline：第一天 / 第二天', 'photo：虚构小镇 老街']);
   assert.equal(notes.at(-1).result, true);
   assert.ok(notes.every(n => n.result === true));
+});
+
+test('wordless drop: words with no voice under them neither stop V nor are answered; words with a voice are', async () => {
+  reseed(7);
+  const h = harness({options: {wordless: 'drop'}, replies: [[{type: 'text', text: '海豚用回声找鱼，声音碰到鱼会弹回来，它们就知道鱼在哪。'}], [{type: 'text', text: '好的。'}]], ttsMs: 40});
+  await h.bridge.connect();
+  h.say('海豚怎么找鱼');
+  await tick(5);
+  assert.ok(h.bridge.speaking());
+  const utterance = (text, start, end, definite) => h.bridge.heard({body: {result: {utterances: [{text, start_time: start, end_time: end, definite}]}}});
+  h.bridge.sendAudio(pcm(rub(2, -20)));
+  utterance('你看这个怎么样', 0, 1500, false);
+  assert.equal(h.clears.length, 0, 'rubbing does not stop V');
+  utterance('你看这个怎么样啊', 0, 2000, true);
+  await settle();
+  assert.equal(h.requests.length, 1, 'and is not answered');
+  const dropped = h.transcripts.find(t => t.role === 'user' && t.text === '你看这个怎么样啊');
+  assert.equal(dropped.wordless, true);
+  assert.ok(h.events.some(e => e.diagnostic?.stage === 'ultra-voice-evidence' && e.diagnostic.voice === false));
+  h.bridge.sendAudio(pcm(vowel(1.2, -24, 160)));
+  utterance('那它们晚上呢', 2000, 3200, true);
+  await settle();
+  assert.equal(h.requests.length, 2, 'a voice is answered');
+});
+
+test('an utterance whose partials were all V heard back is V\'s, whatever its final words', async () => {
+  const h = harness({playbackEcho: text => text === '声音碰到鱼会弹回来'});
+  await h.bridge.connect();
+  h.bridge.heard({body: {result: {utterances: [{text: '声音碰到鱼会弹回来', end_time: 900, definite: false}]}}});
+  h.bridge.heard({body: {result: {utterances: [{text: '声音碰到鱼会弹回来了', end_time: 1000, definite: true}]}}});
+  await settle();
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.transcripts.find(t => t.role === 'user').playbackEcho, true);
 });
 
 test('a half-said sentence is waited on and answered with what follows', async () => {
