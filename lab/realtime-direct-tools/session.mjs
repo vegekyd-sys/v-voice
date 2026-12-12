@@ -1610,7 +1610,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // A short sound over V the bridge took for listening ("嗯"): kept in the log, never a turn of the caller's.
         if(role==='user'&&metadata.backchannel){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,backchannel:true,turnId:metadata.turnId});return;}
         // Words the recognizer wrote with no voice under them (speech-evidence.mjs): kept in the log, never a turn of the caller's.
-        if(role==='user'&&metadata.wordless){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,wordless:true,turnId:metadata.turnId});return;}
+        if(role==='user'&&metadata.wordless){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,wordless:true,turnId:metadata.turnId,...(metadata.voice?{voice:metadata.voice}:{})});return;}
         if(role==='user'&&final&&text.trim())s.callerTurns=(s.callerTurns??0)+1;
         s.activityAt=Date.now();
         // What the phone plays: an answer the floor holds is not playing (and once dropped never will),
@@ -1641,7 +1641,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         }
         const caption=()=>emit(s,{type:'transcript',role,text,final,...(source?{source}:{}),...(role==='user'&&metadata.turnId?{turnId:metadata.turnId}:{})});
         // V's words go to the phone (and its board) with their audio, for a model that writes far ahead of it (capabilities.mjs).
-        if(role==='assistant'&&s.downlink&&traitsOf(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId});
+        if(role==='assistant'&&s.downlink&&traitsOf(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId,...(role==='user'&&metadata.voice?{voice:metadata.voice}:{})});
         };
         if(role==='assistant'&&!source)floorGate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },

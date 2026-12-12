@@ -6,6 +6,9 @@ import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
 
 /** Text and whitelisted connection diagnostics. No PCM, protocol or credentials. */
+const ms=value=>Number.isSafeInteger(value)&&value>=0&&value<=600_000;
+/** A turn's voice evidence as logged: two durations in ms, or nothing. */
+const voiceOf=voice=>voice&&typeof voice==='object'&&ms(voice.voicedMs)&&ms(voice.runMs)?{voicedMs:voice.voicedMs,runMs:voice.runMs}:null;
 export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},maxPending=256}={}) {
   if(!directory||!path.isAbsolute(directory))throw Error('An absolute private transcript directory is required');
   const captureId=randomUUID(),owners=new Map(),closedOwners=new Map();
@@ -94,7 +97,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn','wordless-turn'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -118,6 +121,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         for(const key of ['callerDb','noiseDb','thresholdDb','heardDb','turnDb'])if(Number.isFinite(event[key])&&event[key]>=0&&event[key]<=120)safe[key]=event[key];
         for(const key of ['gatedPct','sinceMs','frames','words','callers','heldBack','chars'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       }
+      // Words recognised with no voice under them (speech-evidence.mjs): how many, and how much voice there was; never words.
+      if(event.stage==='wordless-turn')for(const key of ['chars','voicedMs','runMs','frames'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       if(event.stage==='visual-subjects'){
         for(const key of ['withV','withCamera'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
         for(const key of ['added','images'])if(Array.isArray(event[key]))safe[key]=event[key].filter(kind=>['camera','v','other'].includes(kind)).slice(0,4);
@@ -226,6 +231,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.turnId==='string'?{turnId:event.turnId.slice(0,160)}:{}),
         ...(event.playbackEcho===true?{playbackEcho:true}:{}),
         ...(event.own===true?{own:true}:{}),
+        ...(event.wordless===true?{wordless:true}:{}),
+        // The voice under the caller's words (speech-evidence.mjs): milliseconds, never audio.
+        ...(voiceOf(event.voice)?{voice:voiceOf(event.voice)}:{}),
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
     // A tool call's own arguments, written only when the service was started to audit them (synthetic comparisons).

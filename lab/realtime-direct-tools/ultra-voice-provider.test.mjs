@@ -363,11 +363,13 @@ test('wordless drop: words with no voice under them neither stop V nor are answe
   assert.equal(h.requests.length, 1, 'and is not answered');
   const dropped = h.transcripts.find(t => t.role === 'user' && t.text === '你看这个怎么样啊');
   assert.equal(dropped.wordless, true);
-  assert.ok(h.events.some(e => e.diagnostic?.stage === 'ultra-voice-evidence' && e.diagnostic.voice === false));
+  assert.ok(h.events.some(e => e.diagnostic?.stage === 'wordless-turn' && e.diagnostic.voicedMs < 100));
+  assert.ok(dropped.voice && dropped.voice.voicedMs < 100);
   h.bridge.sendAudio(pcm(vowel(1.2, -24, 160)));
   utterance('那它们晚上呢', 3300, 4300, true);
   await settle();
   assert.equal(h.requests.length, 2, 'a voice is answered');
+  assert.ok(h.transcripts.find(t => t.role === 'user' && t.text === '那它们晚上呢').voice.voicedMs >= 100);
 });
 
 test('an utterance whose partials were all V heard back is V\'s, whatever its final words', async () => {

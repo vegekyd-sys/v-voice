@@ -437,18 +437,19 @@ export class UltraVoiceBridge {
     this.request.onInputCaption?.('');
     const echo = echoed || this.request.isPlaybackEcho?.(text) === true;
     const from = input.start ?? start, evidence = this.voiced(from, end, true);
-    if (evidence) this.request.onDiagnostic?.({stage: 'ultra-voice-evidence', turnId: input.id, voicedMs: evidence.voicedMs, runMs: evidence.runMs, peakDb: evidence.peakDb, voice: evidence.voice, mode: this.wordless, ...(echoed ? {echoedPartials: true} : {})});
+    const voice = evidence ? {voicedMs: evidence.voicedMs, runMs: evidence.runMs} : null;
     // Words with no voice under them: noise the recognizer wrote words for. Kept in the log, never a turn.
     const wordless = !echo && this.wordless === 'drop' && evidence?.voice === false;
+    if (!echo && evidence?.voice === false) this.request.onDiagnostic?.({stage: 'wordless-turn', chars: count(text), voicedMs: evidence.voicedMs, runMs: evidence.runMs, frames: evidence.frames});
     // A short sound while V speaks ("嗯", "呵呵"): the caller listening, not a turn. V goes on and nothing answers it.
     const backchannel = !echo && !this.floor && !this.mergeNext && count(text) < this.bargeInChars && this.speaking();
     this.request.onInputSpeech?.(false, {recognized: !echo && !backchannel && !wordless});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
-    if (echo || backchannel || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : wordless ? {wordless: true} : {backchannel: true})}); return; }
+    if (echo || backchannel || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : wordless ? {wordless: true, voice} : {backchannel: true})}); return; }
     // Words over V too short to have stopped it while they were said ("嘿嘿嘿" all at once): weighed now, as they would have been.
     if (!echo && !input.bargedIn && !this.floor && this.response?.live && this.request.scriptedPlaying?.() === true) this.floor = {held: this.response};
     const speechEnd = this.now();
-    this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id});
+    this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(voice ? {voice} : {})});
     // Words that continue a half-said sentence V waited on ("…"), or that came over an answer cut before it said
     // anything: answered together with the words before them, which they replace in the conversation.
     const merged = this.mergeNext ? `${this.mergeNext}${/[\p{P}]$/u.test(this.mergeNext) ? '' : '，'}${text}` : text;
