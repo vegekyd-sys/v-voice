@@ -46,7 +46,9 @@ const QUESTION = Object.freeze({
 });
 
 /** `evaluate(state, {discussion: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */
-export function createDiscussionJudge({evaluate, threshold = 0.5, timeoutMs = 2500, now = () => performance.now()} = {}) {
+// (Threshold 0.4: on the 12-12 calls and probes, discussion turns scored 0.43-0.99 and "哎。" 0.05; two plain follow-ups,
+// "有没有更厉害的" and "还有什么人群可以去试", scored 0.44 and 0.43.)
+export function createDiscussionJudge({evaluate, threshold = 0.4, timeoutMs = 2500, now = () => performance.now()} = {}) {
   if (typeof evaluate !== 'function') throw Error('a decision evaluator is required');
   return async function judge({topic = '', turn = '', dialogue = ''} = {}) {
     const started = now(), controller = new AbortController();
