@@ -398,6 +398,44 @@ test('words over V\'s speech reach Ultra with where V was in it', async () => {
   assert.equal(h.clears.length, 0);
 });
 
+test('a reply to words over V that starts with "-" is "-": nothing of what follows is said or kept', async () => {
+  const answers = [];
+  const h = harness({scripted: () => true, replies: [[{type: 'text', text: '先说第一件事。然后第二件。'}], [{type: 'text', text: '-'}, {type: 'text', text: ' 先说第一件事。然后第二件。'}]]});
+  h.bridge.request.onFloorAnswer = toV => answers.push(toV);
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await settle();
+  const before = h.audio.length;
+  h.bridge.playbackState(true);
+  h.say('嗯', {final: false});
+  h.say('嗯');
+  await settle();
+  assert.deepEqual(answers, [false]);
+  assert.equal(h.audio.length, before, 'nothing said again');
+  assert.equal(h.bridge.history.filter(m => m.role === 'assistant').length, 1);
+});
+
+test('a short word as V\'s speech ends waits for it to end, then is answered: V is neither cut nor repeats', async () => {
+  const h = harness({replies: [[{type: 'text', text: '这就是全部了。'}], [{type: 'text', text: '-'}], [{type: 'text', text: '好，那我们接着聊。'}]]});
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await settle();
+  h.bridge.playbackState(true);
+  h.say('对');
+  await settle();
+  assert.equal(h.clears.length, 0, 'V is not cut');
+  assert.equal(h.requests.length, 1, 'nothing answered while V still speaks');
+  h.bridge.playbackState(false);
+  await settle();
+  assert.equal(h.requests.length, 2);
+  assert.match(h.requests[1].messages.at(-1).content, /快说完的时候/u);
+  assert.equal(h.bridge.history.filter(m => m.role === 'assistant').length, 1, 'a listener\'s 「对」 gets nothing');
+  // With V quiet, words are answered at once.
+  h.say('可以');
+  await settle();
+  assert.equal(h.requests.length, 3);
+});
+
 test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
   const h = harness({playbackEcho: (text, {after = false} = {}) => after && text.startsWith('声音碰到鱼会弹回来')});
   await h.bridge.connect();
