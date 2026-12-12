@@ -10,8 +10,12 @@
 //   VOICE_TEST_ALLOW_PAID=1 VOICE_TEST_ENTRY_FILE=<entry-link.private> VOICE_TEST_AUDIO_DIR=<dir with q1..qN.pcm, 24 kHz>
 //   VOICE_TEST_OUT=<dir> VOICE_TEST_PLAYWRIGHT_MODULE=<playwright-core> VOICE_TEST_CHROMIUM=/usr/bin/google-chrome
 //   node places-shots.mjs <kbps|0> <questions> [model]
+// The call is written down in the shared minute ledger and cut at its cap (call-budget.mjs, docs/call-budget.md):
+//   VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90]; without [model], VOICE_CALL_MODEL
+//   names the page's default model.
 const {chromium} = await import(process.env.VOICE_TEST_PLAYWRIGHT_MODULE ?? 'playwright');
 import {readFile, writeFile} from 'node:fs/promises';
+import {reserveCall} from './call-budget.mjs';
 
 const {VOICE_TEST_ENTRY_FILE: entryFile, VOICE_TEST_AUDIO_DIR: dir, VOICE_TEST_OUT: out} = process.env;
 if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !entryFile || !dir || !out) throw Error('Explicit paid Candidate entry file, audio directory and output directory required');
@@ -95,11 +99,13 @@ const layout = () => page.evaluate(() => {
 });
 
 const page = await ctx.newPage(), errors = [], result = {kbps: Number(kbps), model: model || 'default', turns: [], errors};
+let callBudget = null;
 page.on('pageerror', e => errors.push(e.message));
 try {
   await page.goto(entry);
   await page.locator('#start').waitFor({state: 'visible', timeout: 30000});
   await page.waitForFunction(() => !document.querySelector('#start')?.disabled, {}, {timeout: 30000});
+  callBudget = reserveCall({model: model || undefined, entryFile, script: 'places-shots', onLimit: () => page.locator('#stop').click({timeout: 2000}).catch(() => {})});
   await page.locator('#start').click();
   await page.waitForFunction(() => document.querySelector('#stop')?.getAttribute('aria-label') === '结束通话', {}, {timeout: 40000});
   await page.waitForTimeout(6000);
@@ -131,6 +137,7 @@ try {
 } finally {
   await page.locator('#stop').click({timeout: 2000}).catch(() => {});
   await page.waitForTimeout(800);
+  callBudget?.finish(result.failure ? 'failed' : 'done');
   await writeFile(`${out}/result.json`, JSON.stringify(result, null, 1), {mode: 0o600});
   await browser.close();
 }

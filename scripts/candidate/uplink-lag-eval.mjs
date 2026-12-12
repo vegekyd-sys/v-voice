@@ -13,8 +13,12 @@
 //
 // variant: `new` the page as it is; `pcm` without libopus (raw PCM, the service's lag guard on);
 // `old` without libopus and without the page's lag marks (the page before this change).
+// The call is written down in the shared minute ledger and cut at its cap (call-budget.mjs, docs/call-budget.md):
+//   VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90] — `minutes` is cut to the cap;
+//   without [model], VOICE_CALL_MODEL names the page's default model.
 const {chromium} = await import(process.env.VOICE_TEST_PLAYWRIGHT_MODULE ?? 'playwright');
 import {readFile, writeFile} from 'node:fs/promises';
+import {reserveCall} from './call-budget.mjs';
 
 const {VOICE_TEST_ENTRY_FILE: entryFile, VOICE_TEST_AUDIO_DIR: dir, VOICE_TEST_OUT: out} = process.env;
 if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !entryFile || !dir || !out) throw Error('Explicit paid Candidate entry file, audio directory and output path required');
@@ -95,6 +99,7 @@ await ctx.addInitScript(({bytesPerSecond, dropMarks}) => {
 const page = await ctx.newPage(), errors = [];
 page.on('pageerror', e => errors.push(e.message));
 const result = {variant, kbps: Number(kbps), minutes: Number(minutes), model: model || 'default', turns: [], errors};
+let callBudget = null;
 try {
   await page.goto(entry);
   await page.locator('#start').waitFor({state: 'visible', timeout: 30000});
@@ -104,11 +109,12 @@ try {
     await page.locator('#modelTrigger').click();
     await page.locator('#modelMenu button', {hasText: {'gpt-live-11': '1.1', seeduplex: '豆包', grok: 'Grok'}[model] ?? model}).first().click();
   }
+  callBudget = reserveCall({model: model || undefined, entryFile, script: 'uplink-lag-eval', onLimit: () => page.locator('#stop').click({timeout: 2000}).catch(() => {})});
   await page.locator('#start').click();
   await page.waitForFunction(() => document.querySelector('#stop')?.getAttribute('aria-label') === '结束通话', {}, {timeout: 40000});
   const connectedAt = await page.evaluate(() => performance.now());
   await page.waitForTimeout(6000); // the greeting
-  const deadline = Date.now() + Number(minutes) * 60000;
+  const deadline = Date.now() + Math.min(Number(minutes) * 60000, (callBudget.maxSeconds - 20) * 1000);
   for (let i = 0; Date.now() < deadline; i++) {
     const q = questions[i % questions.length];
     await page.evaluate(({pcm, name}) => window.__probe.say(pcm, name), q);
@@ -137,6 +143,7 @@ try {
 } finally {
   await page.locator('#stop').click({timeout: 2000}).catch(() => {});
   await page.waitForTimeout(800);
+  callBudget?.finish(result.failure ? 'failed' : 'done');
   await writeFile(out, JSON.stringify(result, null, 1), {mode: 0o600});
   await browser.close();
 }
