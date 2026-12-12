@@ -807,7 +807,9 @@ export class SeeduplexRealtimeVoiceBridge {
     const quietMs = now - Math.max(this.lastVoicedAt ?? 0, turn?.at ?? 0);
     const quiet = quietMs > (this.options.stuckQuietMs ?? Math.min(STUCK_QUIET_MS, stuckMs));
     const idle = quietMs > (this.options.stuckIdleMs ?? Math.max(STUCK_IDLE_MS, Math.min(STUCK_QUIET_MS, stuckMs)));
-    const hard = turn && now - turn.at > (this.options.stuckHardMs ?? STUCK_TURN_HARD_MS);
+    // (A turn left open while V's speech is made again over it, haltedSpeech() quietTurn, is not held against it: from V's
+    // last speech, the commit comes first.)
+    const hard = turn && now - Math.max(turn.at, this.request.forcedTurnEnd ? vAt : 0) > (this.options.stuckHardMs ?? STUCK_TURN_HARD_MS);
     // A model whose turns we end (forcedTurnEnd): not stuck until a commit sent since V last spoke has had its time.
     const commitTried = !this.request.forcedTurnEnd || (turn?.committedAt >= vAt && now - turn.committedAt >= (this.options.stuckAfterCommitMs ?? STUCK_AFTER_COMMIT_MS));
     const due = turn && now - turn.at > stuckMs && (commitTried || hard) && (turn.overReply ? quiet || hard : idle);
@@ -1029,15 +1031,26 @@ export class SeeduplexRealtimeVoiceBridge {
    * call 6442feca (12-09, places6), a 194-character places script stopped after 5.9 s of audio, no turn, no done, and
    * the caller sat through 19 s of quiet until he asked why. `{responseId, said, remaining}`:
    * the speech, the end of what was made, and the rest from the sentence where making stopped; or null.
+   * `quietTurn`: a model whose turns we end (forcedTurnEnd) and the turn that stopped it has had nothing of the caller's
+   * voice on the line (no frame above VOICE_RMS) for TURN_END_QUIET_MS: the rest can be made at once with the turn left
+   * open. SeedRealtime makes it in full then (raw probe 12-12), and a turn ended first is answered as the caller's, the
+   * rest cancelled unheard (same probe). Call 67f6f929 (12-12, a loud room): a turn opened on nothing 1.1 s into a lesson,
+   * the phone went quiet 4 s later and stayed quiet 5 s, until the turn was ended and its answer judged not for V.
    */
   haltedSpeech() {
     const script = this.script, now = Date.now();
+    const turn = this.turnOpen;
+    const quietTurn = Boolean(this.request.forcedTurnEnd && turn && script?.turnAt &&
+      now - Math.max(this.lastVoicedAt ?? 0, turn.at) >= (this.options.turnEndQuietMs ?? TURN_END_QUIET_MS));
+    // `callerHeard`: the caller's voice is in that turn (a frame above VOICE_RMS since a second before it opened: the
+    // service says a turn has opened a second or so after the sound).
+    const callerHeard = Boolean(turn && (this.lastVoicedAt ?? 0) >= turn.at - 1_000);
     // Stopped before any of it was made (SeedRealtime: its recognizer opened a turn as the speech began, synthetic calls of
     // 12-09: 7 lessons of 10 under -20 dB echo, 2 of 10 on production code, never heard at all): all of it is still to
     // be said, unless another answer was heard first. SeedDuplex's speech is left as it was.
     if (script && !script.cancelled && !script.bytes && this.request.forcedTurnEnd && script.turnAt) {
       if (script.overtaken) { this.script = null; return null; }
-      return now - script.turnAt < SCRIPT_HALT_MS ? null : { responseId: script.responseId, said: "", remaining: script.text, unheard: true };
+      return now - script.turnAt < SCRIPT_HALT_MS ? null : { responseId: script.responseId, said: "", remaining: script.text, unheard: true, quietTurn, callerHeard };
     }
     if (!script?.responseId || script.cancelled || !script.bytes || now - script.lastAudioAt < (script.turnAt ? SCRIPT_HALT_MS : SCRIPT_STALL_MS)) return null;
     const chars = Array.from(script.text);
@@ -1048,7 +1061,28 @@ export class SeeduplexRealtimeVoiceBridge {
     while (cut > 0 && !SENTENCE_END.test(chars[cut - 1])) cut -= 1;
     const remaining = chars.slice(cut).join("").trim();
     if (Array.from(remaining).length < SCRIPT_MIN_REST) { this.script = null; return null; }
-    return { responseId: script.responseId, said: chars.slice(Math.max(0, cut - 40), cut).join(""), remaining };
+    return { responseId: script.responseId, said: chars.slice(Math.max(0, cut - 40), cut).join(""), remaining, quietTurn, callerHeard };
+  }
+
+  /**
+   * The model is told now that halted speech (haltedSpeech()) was cut off, once: the caller's words that stopped it may be
+   * answered as soon as they are recognised, and an answer made believing the whole of it was heard took up where it
+   * would have ended (call 67f6f929: the caller asked what the lesson was about and was answered its closing question;
+   * the note came 0.4 s after the answer began). If it is resumed after all, the rest is said after this note.
+   */
+  tellHaltedSpeech() {
+    const halted = this.haltedSpeech();
+    if (!halted || !this.ready || this.script.told) return false;
+    this.script.told = true;
+    this.#tellHalted(halted);
+    return true;
+  }
+
+  #tellHalted(halted) {
+    this.#send({type:"conversation.item.create",items:[
+      {role:"user",content:[{type:"input_text",text:halted.unheard?"讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿一句都没有播出，来电者没有听到。":`讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿没有讲完，只讲到「${halted.said}」为止，后面的内容来电者没有听到。`}]},
+      {role:"assistant",content:[{type:"input_text",text:"知道了。不说那段已经讲完；来电者要听后面的，就接着讲没讲到的部分。"}]},
+    ]});
   }
 
   /** Has the service make the rest of halted speech (haltedSpeech()), as new speech; the number of characters, or 0. */
@@ -1066,13 +1100,10 @@ export class SeeduplexRealtimeVoiceBridge {
 
   /** V has gone on to something else: halted speech is not resumed, and the model is told where it ended. */
   dropHaltedSpeech() {
-    const halted = this.haltedSpeech();
+    const halted = this.haltedSpeech(), told = this.script?.told;
     this.script = null;
-    if (!halted || !this.ready) return;
-    this.#send({type:"conversation.item.create",items:[
-      {role:"user",content:[{type:"input_text",text:halted.unheard?"讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿一句都没有播出，来电者没有听到。":`讲稿播出情况（不是用户发言，不要求回复）：刚才那段讲稿没有讲完，只讲到「${halted.said}」为止，后面的内容来电者没有听到。`}]},
-      {role:"assistant",content:[{type:"input_text",text:"知道了。不说那段已经讲完；来电者要听后面的，就接着讲没讲到的部分。"}]},
-    ]});
+    if (!halted || !this.ready || told) return;
+    this.#tellHalted(halted);
   }
 
   updateTerminalContext(text, previous, {notice='设备状态通知', reply='后续设备请求以这份当前状态为准；不自动重试此前被拒绝的操作。'} = {}) {
