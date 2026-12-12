@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -133,6 +133,58 @@ test('the caller speaking over V stops V; a short backchannel and V\'s own echo 
   assert.ok(h.bridge.history.some(m => m.role === 'assistant' && m.content.includes('被打断')) || h.bridge.mergeNext === '讲讲计划');
 });
 
+test('a short sound while V speaks is the caller listening: V goes on and nothing answers it', async () => {
+  const h = harness({replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 150}, {type: 'text', text: '然后第二件。'}]]});
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await tick(20);
+  h.say('嗯');
+  await tick(10);
+  assert.equal(h.clears.length, 0);
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'user').map(t => [t.text, Boolean(t.backchannel)]), [['讲讲计划', false], ['嗯', true]]);
+  await settle(); await tick(200);
+  assert.equal(h.done[0].status, 'completed');
+  // With V quiet, the same sound is a turn (an answer to V's question).
+  h.say('嗯');
+  await settle();
+  assert.equal(h.requests.length, 2);
+});
+
+test('words not said to V ("-") are not answered and not joined to the next turn', async () => {
+  const h = harness({replies: [[{type: 'text', text: '-'}], [{type: 'text', text: '好的。'}]]});
+  await h.bridge.connect();
+  h.say('爸爸你看这个');
+  await settle();
+  assert.equal(h.audio.length, 0);
+  assert.equal(h.bridge.mergeNext, null);
+  h.say('今天几号');
+  await settle();
+  assert.deepEqual(h.requests[1].messages.at(-1), {role: 'user', content: '今天几号'});
+});
+
+test('thinking that leaks into the text is never said', async () => {
+  const f = createThoughtFilter();
+  assert.deepEqual([f.push('</system用户问的是按钮。'), f.push('我要查。</thi'), f.push('nk我查一下。')].map(o => o.text).join(''), '我查一下。');
+  assert.equal(f.leaked, true);
+  const open = createThoughtFilter();
+  assert.equal(open.push('<think>先想想').text + open.flush(), '');
+  assert.equal(open.leaked, true);
+  const plain = createThoughtFilter();
+  assert.equal(plain.push('一加一<').text + plain.push('二吗？').text + plain.flush(), '一加一<二吗？');
+  assert.equal(plain.leaked, false);
+  const late = createThoughtFilter();
+  assert.equal(late.push('好的。').text, '好的。');
+  assert.deepEqual(late.push('我想一下</think>查到了。'), {text: '查到了。', reset: true});
+  const h = harness({replies: [[{type: 'text', text: '</system用户问按钮。'}, {type: 'text', text: '要查。</think'}, {type: 'text', text: '我查一下。'}]]});
+  await h.bridge.connect();
+  h.say('按哪个键');
+  await settle();
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['我查一下。']);
+  assert.equal(h.bridge.history.at(-1).content, '我查一下。');
+  assert.ok(h.events.some(e => e.diagnostic?.stage === 'ultra-thought-dropped'));
+});
+
 test('a tool round: the short line is said, the call goes out, and the answer follows it without cutting it', async () => {
   const h = harness({replies: [
     [{type: 'text', text: '好，我查一下。'}, {type: 'tools', calls: [{id: 'c1', name: 'web_search', arguments: '{"query":"周末天气"}'}]}],
@@ -259,6 +311,7 @@ test('ultra is a relay model that reports its own turns and takes tools as funct
   const traits = modelTraits('ultra');
   assert.equal(traits.tools, 'function');
   assert.equal(traits.explains, 'speech');
+  assert.equal(traits.floorOverSpeech, true);
   assert.equal(traits.providerTurnEvents, true);
   assert.equal(traits.typedTurns, true);
   assert.equal(traits.hostToolSpeech, false);

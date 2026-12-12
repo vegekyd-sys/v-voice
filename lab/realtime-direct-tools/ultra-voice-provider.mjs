@@ -33,6 +33,7 @@ export const ULTRA_SPEECH_RULES = `# 你在打电话
 - 不用列表、编号、标题、括号注释、表情、markdown、网址和代码；数字、日期、时间、单位写成口语里怎么说。
 - 要调用工具时，先用你自己的话说一句很短的话（不说内容，也不要每次一样），再调用；结果回来后接着把结果说出来，前面说过的不要再说。
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：听着明显没说完、还要接着说，就只回复一个「…」，等他说完；听不清就简短问一句，不要瞎猜。
+- 电话那头可能不止一个人：明显不是对你说的话（旁边的人互相说话、喊爸爸妈妈、跟别人说的），只回复一个「-」，不出声；拿不准是不是对你说的，就当是对你说的。
 - 角色是 system 的插话是这通电话的情况说明，不是对方说的。`;
 
 /**
@@ -84,6 +85,36 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
   return {
     push(text) { buffer += text; return take(); },
     flush() { const rest = clean(unmark(buffer)); buffer = ''; if (!SPEAKABLE.test(rest)) return []; first = false; return [rest]; },
+  };
+}
+
+/**
+ * Keeps Ultra's thinking out of what is said. Its reasoning comes in a field of its own, but a reply can still carry
+ * it as text, closed by a "</think" tag (12-12 candidate call: the thinking, tag and all, was read out). Text that
+ * opens with a tag is held until the tag closes, and only what follows it is said; one that never closes is dropped.
+ * A tag that turns up later throws away what was not said yet (`reset`).
+ */
+export function createThoughtFilter() {
+  const CLOSE = /<\/think>?/giu, OPENING = /^\s*</u, PREFIX = '</think>';
+  let raw = '', given = 0, held = false, leaked = false;
+  const tailHeld = text => { const at = text.lastIndexOf('<'); return at >= 0 && PREFIX.startsWith(text.slice(at).toLowerCase()) ? text.length - at : 0; };
+  return {
+    get leaked() { return leaked; },
+    push(text) {
+      raw += text;
+      if (given === 0 && !held && OPENING.test(raw)) held = true;
+      let reset = false, close = null;
+      for (const match of raw.matchAll(CLOSE)) if (match.index + match[0].length > given || held) close = match;
+      if (close) { leaked = true; held = false; reset = given > 0; raw = raw.slice(close.index + close[0].length); given = 0; }
+      if (held) return {text: '', reset};
+      const upTo = raw.length - tailHeld(raw);
+      const out = raw.slice(given, Math.max(given, upTo)); given = Math.max(given, upTo);
+      return {text: out, reset};
+    },
+    flush() {
+      if (held) { leaked = leaked || raw.trim().length > 0; raw = ''; return ''; }
+      const out = raw.slice(given); given = raw.length; return out;
+    },
   };
 }
 
@@ -278,7 +309,10 @@ export class UltraVoiceBridge {
     this.speculate(text);
   }
 
-  /** The caller is saying something over V: V stops, unless a script plays and the floor judge weighs the words. */
+  /**
+   * The caller is saying something over V: V stops, unless the floor judge weighs the words (session.mjs: over a
+   * script, and over all of V's speech for a model with the floorOverSpeech trait); V then goes on until it rules.
+   */
   bargeIn() {
     if (!this.speaking()) return;
     if (this.request.scriptedPlaying?.() === true) { this.floor = {held: this.response}; return; }
@@ -309,9 +343,11 @@ export class UltraVoiceBridge {
     clearTimeout(speculation?.timer);
     this.request.onInputCaption?.('');
     const echo = this.request.isPlaybackEcho?.(text) === true;
-    this.request.onInputSpeech?.(false, {recognized: !echo});
+    // A short sound while V speaks ("嗯", "呵呵"): the caller listening, not a turn. V goes on and nothing answers it.
+    const backchannel = !echo && !this.floor && !this.mergeNext && count(text) < this.bargeInChars && this.speaking();
+    this.request.onInputSpeech?.(false, {recognized: !echo && !backchannel});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
-    if (echo) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, playbackEcho: true}); return; }
+    if (echo || backchannel) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {backchannel: true})}); return; }
     const speechEnd = this.now();
     this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id});
     // Words that continue a half-said sentence V waited on ("…"), or that came over an answer cut before it said
@@ -451,7 +487,8 @@ export class UltraVoiceBridge {
     if (this.closed) return;
     const response = this.beginResponse({replace: speechEnd !== null, floor});
     response.turn = true;
-    const chunker = createSpeechChunker(), started = this.now();
+    const thought = createThoughtFilter(), started = this.now();
+    let chunker = createSpeechChunker();
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null;
     try {
       const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal});
@@ -463,18 +500,26 @@ export class UltraVoiceBridge {
         else if (item.type === 'tools') calls = item.calls;
         else if (item.type === 'text') {
           firstText ??= this.now();
-          text += item.text;
-          for (const piece of chunker.push(item.text)) response.speech.add(piece);
+          const kept = thought.push(item.text);
+          if (kept.reset) { chunker = createSpeechChunker(); text = ''; }
+          text += kept.text;
+          for (const piece of chunker.push(kept.text)) response.speech.add(piece);
         }
       }
     } catch (error) { failure = error; }
     if (!response.live) return;
-    for (const piece of chunker.flush()) response.speech.add(piece);
+    const rest = thought.flush();
+    text += rest;
+    for (const piece of [...chunker.push(rest), ...chunker.flush()]) response.speech.add(piece);
+    if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
     if (failure) {
       this.request.onDiagnostic?.({stage: 'ultra-failed', message: String(failure?.message ?? failure).slice(0, 160)});
       // Something rather than silence: the call goes on, and the caller can say it again.
       if (!spoken && !calls) response.speech.add('抱歉，我这边刚才卡了一下，你能再说一遍吗？');
+    } else if (!calls && /^[-－—–]+$/u.test(spoken)) {
+      // "-" alone: the words were not said to V (side talk in the room). Nothing is said, and nothing is merged.
+      spoken = '';
     } else if (!calls && !SPEAKABLE.test(spoken)) {
       // "…" alone: the caller had not finished. Nothing is said; their next words are answered with these.
       this.mergeNext = this.lastUserText();
