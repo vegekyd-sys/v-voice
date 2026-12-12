@@ -311,6 +311,9 @@ function createOrderedSpeech({speak, speaker, emit, started, failed, after = nul
 // goes on past that is speaking for themself, V's words or not (a child saying 「好吃好吃」 again after V asked what was good).
 const ECHO_START_MS = 600, ECHO_END_MS = 700;
 
+/** Told with words said while V was still speaking (its reply may not all have been heard yet). */
+export const ULTRA_FLOOR_NOTE = '（上面这句是对方在你还在说话的时候说的，你刚才那段话可能还没说完。他只是在听你说、跟着应一声，没要你停、没在回答你、也没问别的，就只回复一个「-」，你会接着把话说完；他在回答你的问题、要你停下、问你别的、或者要你换个说法，就直接回应他。）';
+
 export class UltraVoiceBridge {
   /**
    * `chat`: createUltraChat(...); `speak`: createUltraSpeech(...); `createAsr(options)`: a VolcAsrStream (by default
@@ -471,7 +474,7 @@ export class UltraVoiceBridge {
     const merged = this.mergeNext ? `${this.mergeNext}${/[\p{P}]$/u.test(this.mergeNext) ? '' : '，'}${text}` : text;
     if (this.mergeNext) this.dropLastUser();
     this.mergeNext = null;
-    const adopt = speculation?.stream && words(speculation.text) === words(text) && merged === text && !this.calls.size;
+    const adopt = speculation?.stream && words(speculation.text) === words(text) && merged === text && !this.calls.size && !this.floor;
     if (speculation && !adopt) speculation.controller?.abort();
     this.history.push({role: 'user', content: merged});
     this.trimHistory();
@@ -601,6 +604,9 @@ export class UltraVoiceBridge {
    */
   async runTurn({speechEnd = null, speculation = null, note = null, floor = false, result = false} = {}) {
     if (this.closed) return;
+    // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
+    // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
+    if (floor && !note) note = ULTRA_FLOOR_NOTE;
     const response = this.beginResponse({replace: speechEnd !== null, floor});
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
