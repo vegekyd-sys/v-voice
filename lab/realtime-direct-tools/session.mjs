@@ -106,6 +106,7 @@ import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALT
 
 import {createCallDialogue,handoffFacts} from './call-handoff.mjs';
 import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
+import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';
 
 export const DIRECT_MODELS = [
   {id:'seeduplex',label:'豆包 SeedDuplex',model:'1.2.6.1',voice:'xiaohe'},
@@ -114,6 +115,9 @@ export const DIRECT_MODELS = [
   {id:'grok',label:grokVoiceLabel(GROK_VOICE_MODEL),model:GROK_VOICE_MODEL,voice:'eve'},
   // GPT Live 1.1 on the ChatGPT (Codex) login; its delegations are answered by this call's own tools.
   {id:'gpt-live-11',label:GPT_LIVE_LABEL,model:GPT_LIVE_MODEL,voice:GPT_LIVE_VOICE},
+  // Ultra (the lesson writer's model) answering every turn, with streaming ASR and V's voice from TTS
+  // (ultra-voice-provider.mjs). Listed only where it is configured (`ultra`).
+  {id:'ultra',label:'Ultra 讲解模型',model:ULTRA_MODEL,voice:'xiaohe',optIn:true},
 ];
 // A household speaker has no screen. Keep the shared policy, but never offer a
 // display it cannot provide; long results stay spoken summaries.
@@ -149,7 +153,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -329,8 +333,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
   };
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
   if(gptLive)gptLive={...gptLive,voice:gptLiveVoice(gptLive.voice)};
-  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='grok'&&Boolean(apiKeys.grok);
-  const models=()=>DIRECT_MODELS.filter(m=>!m.directVision||configured(m.id)).map(m=>({...m,...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(m.id==='gpt-live-11'?{model:gptLive?.model??m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:m.id==='gpt-live-11'?'subscription':'api',nativeTransport:'gateway-relay'}));
+  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&ultra?.asrKey):id==='grok'&&Boolean(apiKeys.grok);
+  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(m.id==='gpt-live-11'?{model:gptLive?.model??m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:m.id==='gpt-live-11'?'subscription':'api',nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   const emit=(s,value)=>{
     if(!current(s))return;
@@ -776,7 +780,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
     if(!configured(model))throw Error(`${spec.label} 尚未配置语音凭据`);
     // (Doubao: the caller's own choice on a phone page. An entry that sends none keeps the default, and so does a
     // speaker or a robot: a device record's `voice` may name another model's voice and was never applied to Doubao.)
-    const selectedVoice=model===GEMINI_LIVE_MODEL&&surface==='phone'?geminiLiveVoice(voice??spec.voice):model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):model==='gpt-live-11'&&voice!==undefined&&voice!==null?gptLiveVoice(voice):model==='seeduplex'&&surface==='phone'&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
+    const selectedVoice=model===GEMINI_LIVE_MODEL&&surface==='phone'?geminiLiveVoice(voice??spec.voice):model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):model==='gpt-live-11'&&voice!==undefined&&voice!==null?gptLiveVoice(voice):(model==='seeduplex'&&surface==='phone'||model==='ultra')&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
     const publicVoice=Boolean(unidentified&&callGateway?.publicVoice===true);
     if(unidentified){
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
@@ -1651,6 +1655,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       const generation=wrap?null:s.providerGeneration=(s.providerGeneration??0)+1;
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
+      if(s.model==='ultra')return new UltraVoiceBridge(owned,{...ultra,speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe});
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});

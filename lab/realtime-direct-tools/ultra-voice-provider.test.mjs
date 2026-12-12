@@ -1,0 +1,266 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {UltraVoiceBridge, createSpeechChunker, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES} from './ultra-voice-provider.mjs';
+import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
+
+const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+
+// Invented call content only.
+const SEARCH = {type: 'function', name: 'web_search', description: '上网查', parameters: {type: 'object', properties: {query: {type: 'string'}}}};
+const LESSON = {type: 'function', name: 'explain_on_board', parameters: {type: 'object'}};
+function harness({replies = [], playbackEcho = () => false, scripted = () => false, ttsMs = 1, options = {}, tools = [SEARCH, LESSON]} = {}) {
+  const events = [], audio = [], transcripts = [], calls = [], clears = [], done = [], requests = [];
+  let asrOptions = null;
+  const chat = ({messages, tools, signal}) => {
+    const script = replies[requests.length] ?? [{type: 'text', text: '好的。'}];
+    requests.push({messages, tools, signal});
+    return (async function* () {
+      for (const item of script) {
+        if (item.wait) { await tick(item.wait); continue; }
+        if (signal?.aborted) return;
+        yield item;
+      }
+    })();
+  };
+  const speak = async (text, {onPcm, signal}) => { await tick(ttsMs); if (!signal?.aborted) onPcm(Buffer.from(Array.from(text).map((_, i) => i % 256))); };
+  const request = {instructions: '你是 V。', tools,
+    inputSampleRate: 16000,
+    onEvent: e => events.push(e), onAudio: (pcm, meta) => audio.push({pcm, ...meta}), onTranscript: (role, text, final, source, meta) => transcripts.push({role, text, final, source, ...meta}),
+    onToolCall: call => calls.push(call), onClearAudio: (reason, meta) => clears.push({reason, ...meta}), onResponseDone: e => done.push(e),
+    isPlaybackEcho: playbackEcho, scriptedPlaying: scripted, onDiagnostic: e => events.push({diagnostic: e})};
+  const bridge = new UltraVoiceBridge(request, {chat, speak, speculateMs: 0, now: () => performance.now(), ...options,
+    createAsr: o => { asrOptions = o; return {connect: async () => {}, append: () => {}, close: () => {}}; }});
+  let end = 0;
+  const say = (text, {final = true} = {}) => { end += 1000; bridge.heard({body: {result: {utterances: [{text, definite: final, end_time: final ? end : end + 500}]}}}); if (!final) end -= 1000; };
+  return {bridge, events, audio, transcripts, calls, clears, done, requests, say, asrOptions: () => asrOptions};
+}
+
+test('the chunker says the first clause early and later ones by sentence', () => {
+  const chunker = createSpeechChunker();
+  assert.deepEqual(chunker.push('好呀，我在'), []);
+  assert.deepEqual(chunker.push('呢。今天想聊'), ['好呀，我在呢。']);
+  assert.deepEqual(chunker.push('点什么？'), []);
+  assert.deepEqual(chunker.flush(), ['今天想聊点什么？']);
+  const first = createSpeechChunker();
+  assert.deepEqual(first.push('我觉得可以先不推迟，'), ['我觉得可以先不推迟，']);
+  assert.deepEqual(createSpeechChunker().push('**先说结论**：可以。'), ['先说结论：']);
+  assert.deepEqual(createSpeechChunker().flush(), []);
+});
+
+test('tools reach Ultra as chat functions; the speech rules follow the call instructions', () => {
+  assert.deepEqual(chatTools([{type: 'function', name: 'end_call', description: '挂断', parameters: {type: 'object'}}]), [{type: 'function', function: {name: 'end_call', description: '挂断', parameters: {type: 'object'}}}]);
+  const h = harness();
+  assert.ok(h.bridge.instructions.startsWith('你是 V。'));
+  assert.ok(h.bridge.instructions.endsWith(ULTRA_SPEECH_RULES));
+});
+
+test('without a lesson tool Ultra is told to explain and discuss in its own words', () => {
+  const h = harness({tools: [SEARCH]});
+  assert.ok(h.bridge.instructions.includes(ULTRA_SPEECH_RULES));
+  assert.ok(h.bridge.instructions.endsWith(ULTRA_OWN_WORDS_RULES));
+  assert.equal(modelTraits('ultra').explains, 'speech');
+});
+
+test('what the page put up on the question reaches the next answer, in order', async () => {
+  const h = harness({tools: [SEARCH]});
+  await h.bridge.connect();
+  h.bridge.boardOpening(['太阳', '月亮', '地球', '', 'x'.repeat(30)]);
+  h.say('月亮为什么有圆缺');
+  await settle();
+  const notes = h.requests[0].messages.filter(m => m.role === 'system').map(m => m.content);
+  assert.ok(notes.some(note => note.includes('太阳、月亮、地球') && !note.includes('xxxx')));
+  h.bridge.boardOpening([]);
+  assert.equal(h.bridge.history.filter(m => m.role === 'system').length, 1);
+});
+
+test('a caller turn is answered and said in order, with its words recorded', async () => {
+  const h = harness({replies: [[{type: 'reasoning'}, {type: 'text', text: '可以呀，'}, {type: 'text', text: '我们先看看日程。'}, {type: 'usage', usage: {prompt_tokens: 100, completion_tokens: 20}}]]});
+  await h.bridge.connect();
+  assert.equal(h.asrOptions().endWindowMs, 400);
+  h.say('明天下午有空吗', {final: false});
+  h.say('明天下午有空吗');
+  await settle();
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(h.requests[0].messages.at(-1), {role: 'user', content: '明天下午有空吗'});
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'user').map(t => t.text), ['明天下午有空吗']);
+  const assistant = h.transcripts.filter(t => t.role === 'assistant');
+  assert.deepEqual(assistant.filter(t => !t.final).map(t => t.text), ['可以呀，我们先看看日程。']);
+  assert.equal(assistant.find(t => t.final).text, '可以呀，我们先看看日程。');
+  assert.ok(h.audio.length >= 1);
+  assert.equal(h.done.at(-1).status, 'completed');
+  const report = h.events.find(e => e.diagnostic?.stage === 'ultra-turn').diagnostic;
+  assert.equal(report.chars, 12);
+  assert.ok(Number.isFinite(report.speechEndToFirstAudioMs));
+  assert.deepEqual(h.bridge.history.map(m => m.role), ['user', 'assistant']);
+});
+
+test('a partial that stays the same starts the answer; a different final starts it again', async () => {
+  const h = harness({options: {speculateMs: 5}, replies: [[{type: 'text', text: '第一种。'}], [{type: 'text', text: '第二种。'}]]});
+  await h.bridge.connect();
+  h.say('周末去哪', {final: false});
+  await tick(20);
+  assert.equal(h.requests.length, 1);
+  h.say('周末去哪？');
+  await settle();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.events.find(e => e.diagnostic?.stage === 'ultra-turn').diagnostic.speculated, true);
+
+  h.say('那下周呢', {final: false});
+  await tick(20);
+  assert.equal(h.requests.length, 2);
+  h.say('那下周呢去哪里');
+  await settle();
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.requests[1].signal.aborted, true);
+  assert.deepEqual(h.requests[2].messages.at(-1), {role: 'user', content: '那下周呢去哪里'});
+});
+
+test('the caller speaking over V stops V; a short backchannel and V\'s own echo do not', async () => {
+  const h = harness({playbackEcho: text => text === '我们先', replies: [[{type: 'text', text: '我们先说第一件事。'}, {wait: 200}, {type: 'text', text: '然后第二件。'}]]});
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await tick(20);
+  assert.equal(h.bridge.replyOpen(), true);
+  h.say('嗯', {final: false});
+  h.say('我们先', {final: false});
+  assert.equal(h.clears.length, 0);
+  h.say('等一下我想', {final: false});
+  assert.equal(h.clears.length, 1);
+  assert.equal(h.clears[0].reason, 'barge-in');
+  await settle();
+  assert.equal(h.done[0].status, 'cancelled');
+  assert.ok(h.bridge.history.some(m => m.role === 'assistant' && m.content.includes('被打断')) || h.bridge.mergeNext === '讲讲计划');
+});
+
+test('a tool round: the short line is said, the call goes out, and the answer follows it without cutting it', async () => {
+  const h = harness({replies: [
+    [{type: 'text', text: '好，我查一下。'}, {type: 'tools', calls: [{id: 'c1', name: 'web_search', arguments: '{"query":"周末天气"}'}]}],
+    [{type: 'text', text: '周末是晴天。'}]]});
+  await h.bridge.connect();
+  h.say('周末天气怎么样');
+  await settle();
+  assert.deepEqual(h.calls, [{callId: 'c1', name: 'web_search', args: {query: '周末天气'}}]);
+  h.bridge.submitToolResult('c1', {result: '晴'});
+  await settle();
+  assert.equal(h.requests.length, 2);
+  const messages = h.requests[1].messages;
+  assert.equal(messages.at(-2).tool_calls[0].function.name, 'web_search');
+  assert.deepEqual(messages.at(-1), {role: 'tool', tool_call_id: 'c1', content: '{"result":"晴"}'});
+  assert.equal(h.clears.length, 0);
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['好，我查一下。', '周末是晴天。']);
+});
+
+test('a tool still running when the caller speaks is sent as running, so the request stays valid', async () => {
+  const h = harness({replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c2', name: 'web_search', arguments: '{}'}]}], [{type: 'text', text: '好的。'}]]});
+  await h.bridge.connect();
+  h.say('查一下');
+  await settle();
+  h.say('顺便看看明天');
+  await settle();
+  const messages = h.requests[1].messages;
+  const at = messages.findIndex(m => m.tool_calls);
+  assert.equal(messages[at + 1].role, 'tool');
+  assert.match(messages[at + 1].content, /running/);
+  assert.deepEqual(messages.at(-1), {role: 'user', content: '顺便看看明天'});
+});
+
+test('a lesson: V says its short line, nothing more until the script, which is said word for word', async () => {
+  const h = harness({replies: [[{type: 'text', text: '我想想怎么讲。'}, {type: 'tools', calls: [{id: 'L1', name: 'explain_on_board', arguments: '{"topic":"彩虹"}'}]}]]});
+  await h.bridge.connect();
+  h.say('彩虹是怎么来的');
+  await settle();
+  h.bridge.beginBackgroundTool('L1', '彩虹');
+  await settle();
+  assert.equal(h.requests.length, 1);
+  h.bridge.completeBackgroundTool('L1', {result: '阳光照进小水滴。光在里面拐了个弯，就分成了七种颜色。'}, {spokenText: '阳光照进小水滴。光在里面拐了个弯，就分成了七种颜色。', script: true});
+  await settle();
+  assert.equal(h.requests.length, 1);
+  const lesson = h.transcripts.filter(t => t.role === 'assistant' && t.final).at(-1);
+  assert.equal(lesson.text, '阳光照进小水滴。光在里面拐了个弯，就分成了七种颜色。');
+  assert.equal(lesson.source, 'injected-speech');
+  assert.ok(h.audio.some(a => a.source === 'injected-speech'));
+  assert.equal(h.bridge.history.at(-1).content, '阳光照进小水滴。光在里面拐了个弯，就分成了七种颜色。');
+});
+
+test('a half-said sentence is waited on and answered with what follows', async () => {
+  const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '可以，下午三点。'}]]});
+  await h.bridge.connect();
+  h.say('帮我约一下那个');
+  await settle();
+  assert.equal(h.audio.length, 0);
+  h.say('明天下午的会');
+  await settle();
+  assert.deepEqual(h.requests[1].messages.filter(m => m.role === 'user').map(m => m.content), ['帮我约一下那个，明天下午的会']);
+});
+
+test('over a script the floor judge decides: dropped words leave it playing, words for V cut it', async () => {
+  let scripted = false;
+  const h = harness({scripted: () => scripted, ttsMs: 40, replies: [[{wait: 50}, {type: 'text', text: '你说。'}], [{wait: 50}, {type: 'text', text: '好的，你说。'}]]});
+  await h.bridge.connect();
+  h.bridge.speakProgress('从前有一座山。山上有一座庙。庙里有个老和尚。', {source: 'injected-speech'});
+  scripted = true;
+  const script = h.bridge.response;
+  h.say('你看这个颜色', {final: false});
+  assert.equal(h.clears.length, 0);
+  h.say('你看这个颜色');
+  await tick(5);
+  h.bridge.floorVerdict('dropped');
+  await settle();
+  assert.equal(h.clears.length, 0);
+  assert.equal(h.bridge.history.at(-1).role, 'system');
+
+  await tick(200);
+  h.bridge.speakProgress('第二段讲稿。接着往下讲。', {source: 'injected-speech'});
+  const second = h.bridge.response;
+  assert.equal(second.source, 'injected-speech');
+  h.say('停一下我有个问题', {final: false});
+  h.say('停一下我有个问题');
+  await tick(5);
+  h.bridge.floorVerdict('cut');
+  assert.equal(second.live, false);
+  assert.equal(h.clears.at(-1).reason, 'addressed');
+  assert.ok(script);
+});
+
+test('a host line waits for V\'s reply, and progress lines replace each other', async () => {
+  const h = harness({replies: [[{type: 'text', text: '我在听。'}, {wait: 30}]]});
+  await h.bridge.connect();
+  h.say('你好');
+  await tick(2);
+  h.bridge.speakProgress('第一步做完了。', {source: 'task-progress'});
+  h.bridge.speakProgress('第二步做完了。', {source: 'task-progress'});
+  await settle(); await tick(40); await settle();
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['我在听。', '第二步做完了。']);
+});
+
+test('Ultra streams text and gathers tool calls from the gateway\'s chunks', async () => {
+  const lines = [
+    {choices: [{delta: {reasoning: '想'}}]},
+    {choices: [{delta: {content: '好，'}}]},
+    {choices: [{delta: {tool_calls: [{index: 0, id: 'x1', function: {name: 'web_', arguments: '{"q'}}]}}]},
+    {choices: [{delta: {tool_calls: [{index: 0, function: {name: 'search', arguments: '":1}'}}]}}]},
+    {usage: {prompt_tokens: 9, completion_tokens: 3}, choices: []},
+  ].map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n';
+  let sent = null;
+  const chat = createUltraChat({apiKey: 'test-key', effort: 'low', fetchImpl: async (url, init) => { sent = {url, body: JSON.parse(init.body), auth: init.headers.authorization}; return new Response(lines); }});
+  const items = [];
+  for await (const item of chat({messages: [{role: 'user', content: '嗨'}], tools: chatTools([{name: 'web_search'}])})) items.push(item);
+  assert.equal(sent.body.reasoning_effort, 'low');
+  assert.equal(sent.body.stream, true);
+  assert.equal(sent.auth, 'Bearer test-key');
+  assert.deepEqual(items.map(i => i.type), ['reasoning', 'text', 'usage', 'tools']);
+  assert.deepEqual(items.at(-1).calls, [{id: 'x1', name: 'web_search', arguments: '{"q":1}'}]);
+  assert.equal(createUltraChat({}), null);
+});
+
+test('ultra is a relay model that reports its own turns and takes tools as functions', () => {
+  assert.ok(RELAY_MODELS.includes('ultra'));
+  const traits = modelTraits('ultra');
+  assert.equal(traits.tools, 'function');
+  assert.equal(traits.explains, 'speech');
+  assert.equal(traits.providerTurnEvents, true);
+  assert.equal(traits.typedTurns, true);
+  assert.equal(traits.hostToolSpeech, false);
+  assert.equal(traits.nativeDuplex, false);
+});
