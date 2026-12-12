@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
+import { rub, vowel, floor, pcm, reseed } from "../scripts/candidate/noise-sounds.mjs";
 import {
   Pcm24To16Resampler,
   nativeListeningAside,
@@ -1970,6 +1971,68 @@ test("a noisy line that holds V's lesson back is gated, and the model's answer t
   assert.equal(plain.on, undefined);
   assert.deepEqual(plain.users.map((u) => u.echo), [false, false], "without the gate, as before");
   assert.equal(plain.dropped, undefined);
+});
+
+test("words with no voice under them (a phone rubbing on clothes) are logged with their voice evidence; with wordless:'drop' they are not the caller's and their answer is dropped (speech-evidence.mjs)", async () => {
+  const run = async wordless => {
+    reseed(21);
+    const socket = new FakeSocket(), stages = [], users = [], events = [], speech = [];
+    const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd: true, inputSampleRate: 16_000, ...(wordless ? { wordless } : {}),
+      isPlaybackEcho: () => false, onDiagnostic: (e) => stages.push(e), onEvent: (e) => events.push(e), onTranscript: (role, text, final, _source, meta) => { if (role === "user" && final) users.push({ text, ...meta }); },
+      onAudio() {}, onInputSpeech: (active, detail) => { if (!active) speech.push(detail?.recognized); }, onError: (e) => assert.fail(e.message), onClose() {} }, { createWebSocket: async () => socket });
+    const connect = bridge.connect(); await new Promise((r) => setImmediate(r)); socket.open(); socket.message({ type: "session.created" }); await connect;
+    const send = (samples) => { const bytes = pcm(samples); for (let at = 0; at < bytes.length; at += 640) bridge.sendAudio(bytes.subarray(at, at + 640)); };
+    try {
+      // The caller asks something: a voice under the words.
+      send(floor(0.5)); socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "q" });
+      send(vowel(1.2, -24, 140)); send(floor(0.3));
+      socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "q", transcript: "帮我看看明天的安排" });
+      socket.message({ type: "response.created", response_id: "a" });
+      socket.message({ type: "response.output_audio.delta", response_id: "a", delta: floatAudio([.5]) });
+      socket.message({ type: "response.done", response_id: "a" });
+      // The phone rubs on clothes, and the service recognises a sentence in it.
+      socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "rub" });
+      send(rub(1.6, -14));
+      socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "rub", transcript: "我们去河边捡贝壳吧" });
+      socket.message({ type: "response.created", response_id: "to-the-rubbing" });
+      return { users, stages, speech, dropped: events.find((e) => e.type === "native.playback-echo-reply") };
+    } finally { bridge.close(); }
+  };
+  const logged = await run(undefined);
+  assert.deepEqual(logged.users.map((u) => [u.text, u.wordless === true, u.playbackEcho === true]), [["帮我看看明天的安排", false, false], ["我们去河边捡贝壳吧", false, false]], "as before: both are the caller's");
+  assert.ok(logged.users[0].voice.voicedMs >= 800, JSON.stringify(logged.users[0].voice));
+  assert.ok(logged.users[1].voice.voicedMs < 100, JSON.stringify(logged.users[1].voice));
+  assert.equal(logged.dropped, undefined);
+  assert.equal(logged.stages.some((e) => e.stage === "wordless-turn"), false);
+  const dropped = await run("drop");
+  assert.deepEqual(dropped.users.map((u) => [u.text, u.wordless === true, u.playbackEcho === true]), [["帮我看看明天的安排", false, false], ["我们去河边捡贝壳吧", true, false]], "the rubbing's words are not the caller's");
+  assert.deepEqual(dropped.speech, [true, false], "the session is told nothing was recognised");
+  assert.deepEqual([dropped.dropped?.responseId, dropped.dropped?.noise], ["to-the-rubbing", true], "the answer to it is dropped, as for a noise turn");
+  const stage = dropped.stages.find((e) => e.stage === "wordless-turn");
+  assert.equal(stage.chars, 9);
+  assert.ok(stage.voicedMs < 100 && stage.frames >= 25, JSON.stringify(stage));
+});
+
+test("with wordless:'drop', a caller who speaks softly or briefly is still the caller; a turn the line did not carry is not judged", async () => {
+  reseed(22);
+  const socket = new FakeSocket(), users = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({ providerConfig: { apiKey: "fixture" }, nativeDuplex: true, forcedTurnEnd: true, inputSampleRate: 16_000, wordless: "drop",
+    isPlaybackEcho: () => false, onDiagnostic() {}, onTranscript: (role, text, final, _source, meta) => { if (role === "user" && final) users.push({ text, ...meta }); },
+    onAudio() {}, onInputSpeech() {}, onError: (e) => assert.fail(e.message), onClose() {} }, { createWebSocket: async () => socket });
+  const connect = bridge.connect(); await new Promise((r) => setImmediate(r)); socket.open(); socket.message({ type: "session.created" }); await connect;
+  const send = (samples) => { const bytes = pcm(samples); for (let at = 0; at < bytes.length; at += 640) bridge.sendAudio(bytes.subarray(at, at + 640)); };
+  try {
+    socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "soft" });
+    send(vowel(0.8, -48, 130)); send(floor(0.3));
+    socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "soft", transcript: "你好" });
+    socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "hm" });
+    send(rub(0.6, -20)); send(vowel(0.25, -26, 200));
+    socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "hm", transcript: "嗯" });
+    // No audio came for this one (a stalled uplink): nothing to judge by, so it stays the caller's.
+    socket.message({ type: "conversation.item.input_audio_transcription.started", item_id: "gap" });
+    socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "gap", transcript: "继续" });
+    assert.deepEqual(users.map((u) => [u.text, u.wordless === true]), [["你好", false], ["嗯", false], ["继续", false]]);
+  } finally { bridge.close(); }
 });
 
 test("a reply the service opened and never voiced, held back by a quieter turn, starts the noise gate (taxi call 16450357)", async () => {

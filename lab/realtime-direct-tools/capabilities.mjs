@@ -72,6 +72,14 @@
  *                 caller and stops V at every scrap it hears (12-11 call 16450357: 30 scraps in 73 s, the lesson never
  *                 heard). While such a storm lasts the adapter turns down what is well below the caller's own voice
  *                 (noise-storm-gate.mjs). 'off' leaves the line as it is. Both Doubao models (one transport).
+ * wordless:       what is done with a caller turn whose words have no voice under them (speech-evidence.mjs: nothing periodic
+ *                 in what the service was sent for that turn). Every recognizer sometimes writes words for a sound that is
+ *                 not speech: a phone rubbing on clothes brought whole sentences on the Ultra candidate (12-12), SeedRealtime
+ *                 recognised a fluent answer on a quiet uplink (12-08, d1b04a4d). 'log' — the turn is logged with its voice
+ *                 evidence and taken as the caller's, as before; 'drop' — it is not the caller's: its answer is dropped like
+ *                 the answer to a noise turn, and halted speech goes on (both Doubao models, one transport). 'log' until
+ *                 a real-phone call has tried 'drop' (a Candidate sets it with VOICE_MODEL_TRAITS).
+ *                 docs/research/voice-noise-hallucination-20261212.md has what was found and measured.
  * places:         recommend_places (and show_route, the way somewhere on the map) is offered where there is a screen
  *                 (places-call.mjs): restaurants, hotels and the like
  *                 looked up, picked and told on the board as a small map and cards, the writer's script read as written
@@ -79,12 +87,12 @@
  *                 On for every model V keeps up to date (Tianyi, 12-06: one change, every model); Grok is not kept up.
  */
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',noiseGate:'storm'}),
+  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',noiseGate:'storm',wordless:'log'}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts)
   // and seedrealtime-provider.mjs are no longer used. Dialling again after a cut link (redial) came back on 12/08 with the
   // SeedDuplex adapter's own carry (the call's last lines, lastWords()/resume).
-  seedrealtime:Object.freeze({tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',noiseGate:'storm'}),
+  seedrealtime:Object.freeze({tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',noiseGate:'storm',wordless:'log'}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true,taskPromise:'judged',places:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
@@ -117,7 +125,7 @@ export function traitsWithTrials(names=[]){
  * taking part without a model's name in code. Only the traits below may be set, to the values listed; anything
  * else is refused, so a typo cannot quietly leave a Candidate on production's behaviour.
  */
-const OVERRIDABLE=Object.freeze({explains:['lesson','speech'],scriptAsResult:[true,false],noiseGate:['storm','off']});
+const OVERRIDABLE=Object.freeze({explains:['lesson','speech'],scriptAsResult:[true,false],noiseGate:['storm','off'],wordless:['log','drop']});
 export function traitsWith(text,base=modelTraits){
   if(!text)return base;
   const parsed=JSON.parse(text),overrides={};
