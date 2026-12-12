@@ -25,7 +25,7 @@ export const DISCUSSION_NONE = '讨论：现在没有正在讨论的话题。';
 /** The same line once V has thought a topic through with explain_on_board. */
 // (The call comes first: "先……想一想，开口只用……应一声" was read by the voice model as a line to say, and twice it said
 // the line and called nothing, 12-12 13:01.)
-export const discussionContext = topic => `讨论：你和用户正在讨论「${Array.from(String(topic ?? '').replace(/\s+/gu, ' ').trim()).slice(0, 80).join('')}」，刚才那段是你调用 explain_on_board 想好了再说的。他接着这件事追问、反驳、要你多想一点、换个角度时，就再调用 explain_on_board 去想；说要想一想而不调用，就什么也不会发生。确认、闲聊、查一个事实、告别，照常直接回答。`;
+export const discussionContext = topic => `讨论：你和用户正在讨论「${Array.from(String(topic ?? '').replace(/\s+/gu, ' ').trim()).slice(0, 80).join('')}」，刚才那段是你调用 explain_on_board 想好了再说的。他接着这件事追问、反驳、说出自己的看法、要你多想一点、换个角度时，不要自己先回答：调用 explain_on_board 去想，调用前只应一声。确认、闲聊、查一个事实、告别，照常直接回答。`;
 
 /** What a model that takes typed turns is told when it said it would think and called nothing (not the caller speaking). */
 export const DISCUSSION_NUDGE = '系统执行检查（不是新的用户请求）：来电者刚才是在接着讨论往下谈，你还没有调用 explain_on_board 去想。现在调用它，topic 写来电者刚才的话；不用再说话。';
@@ -33,12 +33,25 @@ export const DISCUSSION_NUDGE = '系统执行检查（不是新的用户请求�
 /** A reply this short is a line said while thinking, not an answer (a thinking line said twice was 29-58 characters, 12-12). */
 export const SHORT_REPLY_CHARS = 60;
 
-/** What the voice model is told while V thinks: it is V thinking, not someone it waits for. */
-export const THINKING_ACK = '你正在自己想这件事，几秒后想好的话会回到这里，由你接着说。现在只用你自己的话短短应一声，不说内容，说完就停。';
+/**
+ * What V said of its own while the writer worked, past which the writer's answer is not said after it: the caller
+ * would hear the same thing twice (12-12 14:06). A line said while thinking is far shorter.
+ */
+export const OWN_ANSWER_CHARS = 80;
+
+/**
+ * What the voice model is told while V thinks: no one else it waits for, and nothing for it to answer itself.
+ * (A synthetic call on the candidate, 12-12 14:06: told "你正在自己想这件事……由你接着说", SeedRealtime acted the thinking
+ * out in the same reply, "……想清楚了，……", and answered the question itself; the writer's answer was then read after it,
+ * 25-38 s late, and once it called the tool a second time. It is told plainly that the answer will be said for it.)
+ */
+export const THINKING_ACK = '想好的话几秒后会用你的声音直接说给用户。现在只用你自己的话短短应一声（不说内容），然后停下：不要自己回答这个问题，也不要再调用工具。';
 /** The same when V has already said its line this turn: it says nothing more until the answer is back. */
-export const THINKING_QUIET = '你刚才已经应过一声了，现在不用再说话。你正在自己想这件事，几秒后想好的话会回到这里，由你接着说。';
+export const THINKING_QUIET = '想好的话几秒后会用你的声音直接说给用户。你已经应过一声了：现在停下，不要再说话，不要自己回答这个问题，也不要再调用工具。';
+/** The result of a second call for the same turn (the voice model called twice, 12-12 14:06, then answered itself). */
+export const THINKING_AGAIN = '这件事已经在想了，想好的话几秒后会用你的声音直接说给用户。不要再调用，也不要自己回答这个问题；现在不用再说话。';
 /** For a model that has already said its line before calling (GPT Live). */
-export const THINKING_NOTE = '你正在自己想这件事，几秒后想好的话会回到这里，由你接着说。在那之前不要自己讲内容，也不用再说话。';
+export const THINKING_NOTE = '想好的话几秒后就给你。在那之前不要自己讲内容，也不用再说话。';
 
 const QUESTION = Object.freeze({
   predicate: '来电者这句话是不是在接着 V 刚才想好说出来的那段看法往下讨论（追问、反驳、要 V 多想一点、换个角度、提出新的条件），需要 V 再想一想才答得好？确认、附和、闲聊、只查一个事实、叫停、告别都答否。',
