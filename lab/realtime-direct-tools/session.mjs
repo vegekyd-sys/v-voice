@@ -1137,6 +1137,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},grokModel=
       state:()=>({current:current(s),ending:Boolean(s.ending),routed:Boolean(s.speakerRouting),background:Boolean(s.backend?.snapshot()||s.backgroundCallId),
         pending:s.pending.size,playing:s.playing,userSpeaking:s.userSpeaking}),
       start:input=>startHandOn(input),
+      end:()=>hostEnd(s,'farewell'),
       audit:event=>audit({...event,voiceSessionId:s.id})});
     function startHandOn({request,said,silent,looked}){
         if(!current(s)||!s.bridge||!s.toolNames?.has('delegate_to_v'))return;

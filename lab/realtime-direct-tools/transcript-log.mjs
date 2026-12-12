@@ -202,7 +202,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // "做到哪了" answered from this call's own task lines: how many, and whether a step was known. No words.
     if(event.type==='backend.status-answered')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,160)}:{}),lines:Number.isSafeInteger(event.lines)&&event.lines>=0?Math.min(event.lines,8):0,step:event.step===true,...(event.finished===true?{finished:true}:{})});
     if(event.type==='call.ending'){
-      if(!['farewell-requested','farewell-unavailable'].includes(event.stage))return false;
+      // (host-*: the host ended the call itself: a long silence, a call too long, or a goodbye V did not act on.)
+      if(!['farewell-requested','farewell-unavailable','host-silence','host-max-duration','host-farewell'].includes(event.stage))return false;
       return enqueue({...owner,type:event.type,stage:event.stage});
     }
     if(event.type==='speech.control'){
@@ -243,6 +244,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // (Calls 0ff21072 and d9ea18f2, 12/09: without them, a hand-on after V's own web search read as one after no lookup.)
     if(event.type==='task.promise-judged')return enqueue({...owner,type:event.type,handOn:event.handOn===true,silent:event.silent===true,
       ...(typeof event.followOn==='boolean'?{followOn:event.followOn}:{}),
+      ...(typeof event.farewell==='boolean'?{farewell:event.farewell,farewellProbability:Number.isFinite(event.farewellProbability)&&event.farewellProbability>=0&&event.farewellProbability<=1?event.farewellProbability:null}:{}),
       ...(Array.isArray(event.looked)?{looked:event.looked.filter(name=>typeof name==='string'&&/^[a-z_]{1,40}$/u.test(name)).slice(0,8)}:{}),
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
