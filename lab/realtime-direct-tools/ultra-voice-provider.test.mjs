@@ -436,40 +436,62 @@ test('a short word as V\'s speech ends waits for it to end, then is answered: V 
   assert.equal(h.requests.length, 3);
 });
 
-test('a caller telling something with pauses: V lets a pause be, answers the pieces together, a question at once', async () => {
+test('a caller telling something with pauses: the answer is made in the pause, heard once it lasts, withdrawn if they go on', async () => {
   let clock = 0;
-  const h = harness({options: {now: () => clock}, replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '…'}], [{type: 'text', text: '…'}], [{type: 'text', text: '然后呢？'}], [{type: 'text', text: '是三条。'}]]});
+  const h = harness({options: {now: () => clock}, replies: [[{type: 'text', text: '嗯。'}], [{type: 'text', text: '嗯。'}], [{type: 'text', text: '翻牌是什么？'}], [{type: 'text', text: '同花听牌了？'}], [{type: 'text', text: '三条。'}]]});
   await h.bridge.connect();
   const piece = async (text, gap) => { clock += gap; h.say(text, {final: false}); h.say(text); await settle(); };
   await piece('今天有一手牌', 0);
   await piece('我拿到两张', 800);
+  // Telling: twice gone on within a moment. The answer to this piece is made, and held.
+  const heard = h.audio.length;
   await piece('然后翻牌出来', 900);
-  // Telling: twice gone on within a moment. The next piece waits.
-  const before = h.requests.length;
-  await piece('又是一张', 700);
-  assert.equal(h.requests.length, before, 'waited on');
-  await piece('同花', 600);
+  assert.equal(h.requests.length, 3);
+  assert.match(h.requests[2].messages.at(-1).content, /一段一段地/u);
+  assert.equal(h.audio.length, heard, 'held');
+  // They go on: it is withdrawn unheard, and the pieces are answered together.
+  await piece('又是一张同花', 700);
+  assert.equal(h.requests.length, 4);
+  assert.ok(h.requests[3].messages.filter(m => m.role === 'user').at(-1).content.endsWith('然后翻牌出来，又是一张同花'));
+  assert.ok(!h.requests[3].messages.some(m => m.role === 'assistant' && m.content.includes('翻牌是什么')));
+  assert.equal(h.audio.length, heard);
+  // The pause lasts: the answer is heard.
   await tick(1600); await settle();
-  assert.equal(h.requests.length, before + 1, 'answered once, for both');
-  assert.match(h.requests.at(-1).messages.at(-1).content, /一段一段地/u);
-  assert.ok(h.requests.at(-1).messages.filter(m => m.role === 'user').at(-1).content.endsWith('又是一张，同花'));
+  assert.ok(h.audio.length > heard);
+  assert.ok(h.transcripts.some(line => line.role === 'assistant' && line.final && line.text === '同花听牌了？'));
   // A question is answered at once.
   clock += 500;
+  const asked = h.audio.length;
   h.say('你说这是什么牌？', {final: false}); h.say('你说这是什么牌？');
   await settle();
-  assert.equal(h.requests.length, before + 2);
+  assert.equal(h.requests.length, 5);
+  assert.ok(h.audio.length > asked);
 });
 
-test('words Ultra waited on ("…") are answered after all when nothing more comes', async () => {
+test('words Ultra waited on ("…") are answered after all when nothing more comes, and not when more does', async () => {
   const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '那这手牌挺可惜的。'}]]});
   await h.bridge.connect();
   h.say('然后河牌是一张A');
   await settle();
-  assert.equal(h.requests.length, 1);
-  await tick(3700); await settle();
+  // Made at once, heard once they have been quiet a while.
   assert.equal(h.requests.length, 2);
   assert.match(h.requests[1].messages.at(-1).content, /停了好一会儿/u);
+  assert.equal(h.audio.length, 0);
+  await tick(3100); await settle();
+  assert.ok(h.audio.length > 0);
   assert.equal(h.bridge.mergeNext, null);
+
+  const more = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '那这手牌挺可惜的。'}], [{type: 'text', text: '诈唬成功了？'}]]});
+  await more.bridge.connect();
+  more.say('然后河牌是一张A');
+  await settle();
+  await tick(1000);
+  more.say('他就弃牌了', {final: false}); more.say('他就弃牌了');
+  await settle();
+  await tick(3100); await settle();
+  assert.equal(more.requests.length, 3);
+  assert.ok(more.requests[2].messages.filter(m => m.role === 'user').at(-1).content.endsWith('然后河牌是一张A，他就弃牌了'));
+  assert.ok(!more.transcripts.some(line => line.text?.includes('可惜')));
 });
 
 test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
@@ -540,14 +562,15 @@ test('held while another voice has the call: nothing heard is answered; given ba
 });
 
 test('a half-said sentence is waited on and answered with what follows', async () => {
-  const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '可以，下午三点。'}]]});
+  const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '约什么？'}], [{type: 'text', text: '可以，下午三点。'}]]});
   await h.bridge.connect();
   h.say('帮我约一下那个');
   await settle();
   assert.equal(h.audio.length, 0);
   h.say('明天下午的会');
   await settle();
-  assert.deepEqual(h.requests[1].messages.filter(m => m.role === 'user').map(m => m.content), ['帮我约一下那个，明天下午的会']);
+  assert.deepEqual(h.requests.at(-1).messages.filter(m => m.role === 'user').map(m => m.content), ['帮我约一下那个，明天下午的会']);
+  assert.ok(!h.transcripts.some(line => line.text?.includes('约什么')));
 });
 
 test('over a script the floor judge decides: dropped words leave it playing, words for V cut it', async () => {
