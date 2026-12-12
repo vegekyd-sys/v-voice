@@ -27,6 +27,7 @@ const log = []; let firstAudio = new Map(), currentTurn = null;
 const bridge = new UltraVoiceBridge({instructions, tools, inputSampleRate: 16000,
   onAudio: (pcm, meta) => { if (currentTurn && !currentTurn.firstAudio) currentTurn.firstAudio = now(); },
   onTranscript: (role, text, final) => { if (final) log.push({role, text}); },
+  onBoardNotes: notes => { if (!notes.partial) log.push({board: notes}); },
   onToolCall: call => { log.push({tool: call.name, args: call.args}); setTimeout(() => {
     bridge.submitToolResult(call.callId, {result: call.name === 'web_search' ? '（虚构搜索结果）明天上海多云，最高十二度，最低五度。' : '（虚构）没有找到相关记忆。'}); }, 700); },
   onResponseDone: () => {}, onClearAudio: (reason) => log.push({clear: reason}),
@@ -35,8 +36,8 @@ const bridge = new UltraVoiceBridge({instructions, tools, inputSampleRate: 16000
   {chat: createUltraChat({apiKey: env.VOICE_LESSON_THINK_GATEWAY_API_KEY, effort: 'low'}), speak: createUltraSpeech({apiKey: env.VOLCENGINE_REALTIME_API_KEY}), asrKey: env.VOLCENGINE_ASR_API_KEY,
    speculateMs: Number(speculateArg), endWindowMs: Number(windowArg)});
 await bridge.connect();
-// As on a call with explains:'speech': no lesson tool, Ultra explains and discusses in its own words.
-const lines = ['你好呀，你今天过得怎么样？', '彩虹为什么是弯的？', '你觉得我们下周的发布要不要推迟一点？'];
+// As on a call with explains:'speech': no lesson tool, Ultra explains in its own words, with picture hints for the board.
+const lines = ['你好呀，你今天过得怎么样？', '彩虹为什么是弯的？', '复利和单利有什么区别？', '给我看看大熊猫长什么样'];
 const pcms = await Promise.all(lines.map(caller));
 const silence = Buffer.alloc(640);
 const results = [];

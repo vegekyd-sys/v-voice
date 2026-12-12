@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -24,7 +24,7 @@ function harness({replies = [], playbackEcho = () => false, scripted = () => fal
     })();
   };
   const speak = async (text, {onPcm, signal}) => { await tick(ttsMs); if (!signal?.aborted) onPcm(Buffer.from(Array.from(text).map((_, i) => i % 256))); };
-  const request = {instructions: '你是 V。', tools,
+  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}),
     inputSampleRate: 16000,
     onEvent: e => events.push(e), onAudio: (pcm, meta) => audio.push({pcm, ...meta}), onTranscript: (role, text, final, source, meta) => transcripts.push({role, text, final, source, ...meta}),
     onToolCall: call => calls.push(call), onClearAudio: (reason, meta) => clears.push({reason, ...meta}), onResponseDone: e => done.push(e),
@@ -161,6 +161,43 @@ test('words not said to V ("-") are not answered and not joined to the next turn
   h.say('今天几号');
   await settle();
   assert.deepEqual(h.requests[1].messages.at(-1), {role: 'user', content: '今天几号'});
+});
+
+test('picture hints are split from the words: each closes a line, a leading title names the page', () => {
+  const h = createHintSplitter();
+  const out = [h.push('〔标题：彩虹〕彩虹是阳光'), h.push('被水滴折射。〔photo：雨后彩'), h.push('虹〕所以是弯的。〔draw：圆弧〕'), h.push('就这样。')];
+  assert.equal(out.map(o => o.speech).join(''), '彩虹是阳光被水滴折射。所以是弯的。就这样。');
+  assert.deepEqual(out[2].lines, [{say: '彩虹是阳光被水滴折射。', show: 'photo：雨后彩虹'}, {say: '所以是弯的。', show: 'draw：圆弧'}]);
+  assert.equal(h.title, '彩虹');
+  assert.deepEqual(h.flush().at(-1), {say: '就这样。', show: ''});
+  const open = createHintSplitter();
+  assert.equal(open.push('好的。〔photo：没写完').speech, '好的。');
+  assert.deepEqual(open.flush(), [{say: '好的。', show: ''}]);
+});
+
+test('with a board that takes hints, Ultra writes them; they reach the board and are never said', async () => {
+  const noted = [];
+  const h = harness({tools: [SEARCH], options: {boardNotes: notes => noted.push(notes)},
+    replies: [[{type: 'text', text: '彩虹是阳光被水滴折射。〔photo：雨后彩虹〕'}, {wait: 20}, {type: 'text', text: '所以看起来是弯的。〔draw：圆弧〕'}]]});
+  assert.ok(h.bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
+  await h.bridge.connect();
+  h.say('彩虹为什么是弯的');
+  await settle(); await tick(40);
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['彩虹是阳光被水滴折射。所以看起来是弯的。']);
+  assert.ok(!h.bridge.history.at(-1).content.includes('〔'));
+  assert.deepEqual(noted.map(n => [n.partial, n.lines.length, n.ask]), [[true, 1, '彩虹为什么是弯的'], [false, 2, '彩虹为什么是弯的']]);
+  // Without such a board (or with a lesson tool) there are no hint rules.
+  assert.ok(!harness({tools: [SEARCH]}).bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
+  assert.ok(!harness({options: {boardNotes: () => {}}}).bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
+});
+
+test('a short answer with no hints sends the board nothing', async () => {
+  const noted = [];
+  const h = harness({tools: [SEARCH], options: {boardNotes: notes => noted.push(notes)}, replies: [[{type: 'text', text: '四十二。'}]]});
+  await h.bridge.connect();
+  h.say('十七加二十五');
+  await settle();
+  assert.equal(noted.length, 0);
 });
 
 test('thinking that leaks into the text is never said', async () => {

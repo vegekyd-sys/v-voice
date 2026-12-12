@@ -1574,6 +1574,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       isPlaybackEcho:(text,{after=false}={})=>playbackEchoGuard&&s.surface==='phone'&&(after?playbackEchoAfterLike(text,s.playbackText.recent):s.playing===true&&playbackEchoLike(text,s.playbackText.text)),
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
+      // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
+      ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       // (Every recognised word, shown or not, is evidence the caller is speaking: a turn with words is not a room.)

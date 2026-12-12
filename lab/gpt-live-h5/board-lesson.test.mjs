@@ -289,3 +289,16 @@ test('a long spoken line is kept whole up to 120 characters, and a longer one is
   const cut = parseScript(JSON.stringify({title: '下一步', say: ['先说结论。', runaway, '你觉得呢？'], show: ['', '', '']})).say[1];
   assert.equal(cut, '一'.repeat(70) + '，');
 });
+
+test('an answer V wrote with its own picture hints goes on the board as a lesson\'s notes', () => {
+  const events = [], records = [];
+  const director = {streams: true, note: (id, notes) => events.push([id, notes.script, notes.lines.length, Boolean(notes.partial)])};
+  const writer = createLessonWriter({director, record: e => records.push(e), complete: async function* () {}});
+  assert.equal(writer.narrates, true);
+  assert.equal(writer.narrate({owner: 'c', ask: '彩虹为什么是弯的', lines: [{say: '彩虹是光。', show: 'photo：彩虹'}], partial: true}), true);
+  assert.equal(writer.narrate({owner: 'c', ask: '彩虹为什么是弯的', lines: [{say: '彩虹是光。', show: 'photo：彩虹'}, {say: '所以是弯的。', show: ''}]}), true);
+  assert.equal(writer.narrate({owner: 'c', lines: [{say: '好的。', show: ''}]}), false, 'no hint, nothing to draw from');
+  assert.deepEqual(events, [['c', '彩虹是光。', 1, true], ['c', '彩虹是光。所以是弯的。', 2, false]]);
+  assert.deepEqual(records.map(e => [e.type, e.writer]), [['board.lesson', 'voice']]);
+  assert.equal(createLessonWriter({director: {streams: false, note() {}}, complete: async function* () {}}).narrates, false);
+});

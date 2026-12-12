@@ -47,6 +47,18 @@ export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
 - 屏幕会按你说的话自动配上图示和真实照片，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把东西的名字说出来，画面就能跟上你。对方要看某样东西的图（“找出来看看”“给我看看”），直接说出它们的名字讲两句，屏幕会自己找真实照片贴上；只有对方明确要你画一张、生成一张新图时，才用生成图片的工具或交给 delegate_to_v。
 - 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。`;
 
+/**
+ * Picture hints, as the lesson writer gives them (board-lesson.mjs SCRIPT_INSTRUCTIONS): with them the board draws an
+ * answer as richly as a lesson (diagrams, photographs, a page of pictures, a picture drawn), not only lists and steps.
+ * Only for a call whose board takes them (request.onBoardNotes). Never said: see createHintSplitter.
+ */
+export const ULTRA_BOARD_HINT_RULES = `# 画面提示
+屏幕上有一页手账，画面作者按你说的话来画。讲解、介绍、比较、讲故事、找图给对方看时（不是闲聊、不是一两句的简短回答），在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。
+- 用一句大白话写「用哪种图示、放什么」：照片 photo（真能拍到的东西，写最具体的名字：型号、人名、地名、角色名，说话时也叫这个名字）、图集（对方要看图、多来几张时：「图集：某某的四张图」）、方块阵列 tiles、式子 formula、时间线 timeline、逐项对比 versus、两圈重叠 overlap、分层 stack、示意图 draw（线、圆、方框、曲线自己画：构造、位置关系、坐标轴和曲线）、数轴 scale、关系图 flow、步骤 steps、带图列表 list、大数字 stats、柱状 bars、便签 sticky。
+- 例子：「他是猎鹰9号的设计者。〔photo：猎鹰9号〕」「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」「钱是越滚越快的。〔draw：坐标轴，画单利直线和复利曲线〕」。
+- 第一句就配一张照片或第一个图示；整段配三四个不同种类的图示（照片、示意图、对比、数字搭配着用），不要全是步骤和列表，也不要全是同一种。单张 photo 一段最多两张；对方要看图时用一条「图集：…」，不要每句一张 photo。同一个图示可以跨几句一点点长出来（〔timeline：加一项 1969 登月〕）。这句不需要新东西就不写方括号。
+- 拍不到、搜不到的画面（想象的场景、故事里的情节），整段又没有照片时，可以有一句写「现画：要画的画面」，写清主体、动作和风格；一次回答最多一张。`;
+
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
 const SPEAKABLE = /[\p{L}\p{N}]/u;
@@ -85,6 +97,43 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
   return {
     push(text) { buffer += text; return take(); },
     flush() { const rest = clean(unmark(buffer)); buffer = ''; if (!SPEAKABLE.test(rest)) return []; first = false; return [rest]; },
+  };
+}
+
+/**
+ * Splits a streamed reply into what is said and its picture hints (ULTRA_BOARD_HINT_RULES): a hint in 〔…〕 (or 【…】)
+ * closes a line, whose words are what was said since the hint before. push(text) → {speech, lines}; flush() → the
+ * last words, a line of their own with no hint; a hint left open is dropped. A leading 〔标题：…〕 is the page's title.
+ */
+export function createHintSplitter() {
+  let speech = '', inside = false, hint = '', title = '';
+  const lines = [];
+  const close = () => {
+    const show = clean(hint), say = clean(unmark(speech));
+    if (!lines.length && !SPEAKABLE.test(say) && /^标题\s*[：:]/u.test(show)) title = show.replace(/^标题\s*[：:]\s*/u, '').slice(0, 40);
+    else if (SPEAKABLE.test(say)) lines.push({say, show: show.slice(0, 200)});
+    else if (lines.length && show) lines.at(-1).show = clean(`${lines.at(-1).show} ${show}`).slice(0, 200);
+    speech = ''; hint = '';
+  };
+  return {
+    get title() { return title; },
+    get lines() { return lines.slice(); },
+    push(text) {
+      let said = '';
+      const before = lines.length;
+      for (const char of String(text ?? '')) {
+        if (inside) { if (char === '〕' || char === '】') { inside = false; close(); } else hint += char; }
+        else if (char === '〔' || char === '【') inside = true;
+        else { said += char; speech += char; }
+      }
+      return {speech: said, lines: lines.slice(before)};
+    },
+    flush() {
+      inside = false; hint = '';
+      const say = clean(unmark(speech)); speech = '';
+      if (SPEAKABLE.test(say)) lines.push({say, show: ''});
+      return lines.slice();
+    },
   };
 }
 
@@ -255,7 +304,9 @@ export class UltraVoiceBridge {
     this.tools = chatTools(request.tools);
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
-    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES].filter(Boolean).join('\n\n');
+    // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
+    this.boardNotes = !lessonTool && typeof request.onBoardNotes === 'function';
+    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? ULTRA_BOARD_HINT_RULES : ''].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new Map();
     this.backgroundTools = new Set();
@@ -487,8 +538,15 @@ export class UltraVoiceBridge {
     if (this.closed) return;
     const response = this.beginResponse({replace: speechEnd !== null, floor});
     response.turn = true;
-    const thought = createThoughtFilter(), started = this.now();
-    let chunker = createSpeechChunker();
+    const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
+    let chunker = createSpeechChunker(), hints = createHintSplitter(), noted = false;
+    // The picture hints go to the board as a lesson's notes: the first as soon as a line has one (the page is
+    // started while V speaks its first words), all of them once the answer is written.
+    const notes = (lines, partial) => {
+      if (!this.boardNotes || !lines.some(line => line.show) || response.behind) return;
+      noted = true;
+      this.request.onBoardNotes({title: hints.title, ask, lines, partial});
+    };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null;
     try {
       const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal});
@@ -501,16 +559,20 @@ export class UltraVoiceBridge {
         else if (item.type === 'text') {
           firstText ??= this.now();
           const kept = thought.push(item.text);
-          if (kept.reset) { chunker = createSpeechChunker(); text = ''; }
-          text += kept.text;
-          for (const piece of chunker.push(kept.text)) response.speech.add(piece);
+          if (kept.reset) { chunker = createSpeechChunker(); hints = createHintSplitter(); text = ''; }
+          const split = hints.push(kept.text);
+          text += split.speech;
+          for (const piece of chunker.push(split.speech)) response.speech.add(piece);
+          if (!noted && split.lines.some(line => line.show)) notes(hints.lines, true);
         }
       }
     } catch (error) { failure = error; }
     if (!response.live) return;
-    const rest = thought.flush();
+    const rest = hints.push(thought.flush()).speech;
     text += rest;
     for (const piece of [...chunker.push(rest), ...chunker.flush()]) response.speech.add(piece);
+    const lines = hints.flush();
+    if (!failure) notes(lines, false);
     if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
     if (failure) {

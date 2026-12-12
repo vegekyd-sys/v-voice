@@ -521,6 +521,26 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       director.present(owner, lesson.ops, Math.round(Array.from(say).length / (latin(say) ? 13 : 5) * 1000) + 8000);
       return {say, sentences: lesson.say};
     },
+    /** Whether the board draws an answer from its speaker's own picture hints (`narrate`). */
+    narrates: Boolean(director?.streams === true && complete),
+    /**
+     * An answer V wrote with a picture hint for each line (a voice model that explains in its own words, Ultra):
+     * the board takes them as a lesson's notes and draws the page as richly as for a script. `partial`: the first
+     * lines, while the rest is written. Returns whether the board took them.
+     */
+    narrate({owner, ask = '', title = '', lines = [], partial = false} = {}) {
+      if (!owner || director?.streams !== true || !complete) return false;
+      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, MAX_SENTENCES);
+      if (!kept.some(line => line.show)) return false;
+      const words = spokenScript(kept.map(line => line.say));
+      if (!partial) {
+        record({type: 'board.lesson', voiceSessionId: owner, ask, ok: true, writer: 'voice', scripted: true, say: kept.map(line => line.say), show: kept.map(line => line.show)});
+        told.delete(owner); told.set(owner, {title: String(title ?? ''), say: words});
+        while (told.size > 200) told.delete(told.keys().next().value);
+      }
+      director.note(owner, {title: String(title ?? '').slice(0, 40), ask, script: words, lines: kept, ...(partial ? {partial: true} : {})});
+      return true;
+    },
     /**
      * The other way to write a lesson (experiment): V's own backend agent, with
      * its memory and tools, is handed the writer's instructions as a brief and
