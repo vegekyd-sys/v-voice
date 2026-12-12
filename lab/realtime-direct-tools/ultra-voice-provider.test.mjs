@@ -382,6 +382,44 @@ test('an utterance whose partials were all V heard back is V\'s, whatever its fi
   assert.equal(h.transcripts.find(t => t.role === 'user').playbackEcho, true);
 });
 
+test('a clause of V\'s heard back over V or just after it is V\'s: V is not stopped and nothing answers it', async () => {
+  const after = (text, {after: last = false} = {}) => last && text.startsWith('想便宜点可以去城南');
+  const h = harness({playbackEcho: after});
+  await h.bridge.connect();
+  h.bridge.playbackState(true);
+  h.bridge.heard({body: {result: {utterances: [{text: '想便宜点可以去城南', end_time: 900, definite: false}]}}});
+  h.bridge.heard({body: {result: {utterances: [{text: '想便宜点可以去城南一家', end_time: 1000, definite: true}]}}});
+  await settle();
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.clears.length, 0, 'V goes on');
+  assert.equal(h.transcripts.find(t => t.role === 'user').playbackEcho, true);
+  // Just after V stopped, the same.
+  h.bridge.playbackState(false);
+  h.bridge.heard({body: {result: {utterances: [{text: '想便宜点可以去城南亦家', end_time: 2000, definite: true}]}}});
+  await settle();
+  assert.equal(h.requests.length, 0);
+  // Long after V stopped, the same words are the caller's (V's last lines are not compared).
+  const late = harness({playbackEcho: after, options: {now: () => 0}});
+  await late.bridge.connect();
+  late.bridge.playbackState(true);
+  late.bridge.playbackState(false);
+  late.bridge.now = () => 5000;
+  late.bridge.heard({body: {result: {utterances: [{text: '想便宜点可以去城南一家', end_time: 1000, definite: true}]}}});
+  await settle();
+  assert.equal(late.requests.length, 1);
+  // Begun over V but going on well after V stopped: the caller's, even in V's words (a child saying them again).
+  let clock = 0;
+  const longer = harness({playbackEcho: after, options: {now: () => clock}});
+  await longer.bridge.connect();
+  longer.bridge.playbackState(true);
+  longer.bridge.heard({body: {result: {utterances: [{text: '想便宜点可以去城南', end_time: 900, definite: false}]}}});
+  longer.bridge.playbackState(false);
+  clock = 900;
+  longer.bridge.heard({body: {result: {utterances: [{text: '想便宜点可以去城南一家', end_time: 1000, definite: true}]}}});
+  await settle();
+  assert.equal(longer.requests.length, 1);
+});
+
 test('held while another voice has the call: nothing heard is answered; given back, it knows what was said', async () => {
   const h = harness({replies: [[{type: 'text', text: '是一只杯子。'}]]});
   await h.bridge.connect();

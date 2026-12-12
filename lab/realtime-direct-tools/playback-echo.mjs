@@ -8,9 +8,31 @@
 // characters are in that reply. A real interruption is longer, unrelated, or an explicit
 // request to stop, which always interrupts.
 
-/** Units: each CJK character on its own, other letters/digits as words. */
+import {pinyin} from 'pinyin-pro';
+
+// The recognizer writes what it heard, and a loud speaker's echo is heard well enough to be written with other
+// characters of the same sound: a name in V's greeting, a shop's name in V's reading of places, each came back with
+// one character of the same sound written another way (12-12), and neither was taken for V's own voice. So a Chinese
+// character is compared by its sound (toneless
+// pinyin, read in its run so 银行 and 行了 differ), never by how it was written: 三点 and 四点 still differ.
+
+/** V's or the caller's words as units, each with where it starts in the text: a CJK character's toneless sound on its
+ * own (or the character, `written`), other letters/digits as words. */
+function soundUnits(text, {written = false} = {}) {
+  const raw = String(text ?? '').toLowerCase(), out = [];
+  for (const m of raw.matchAll(/\p{Script=Han}+|[\p{L}\p{N}]+/gu)) {
+    if (!/\p{Script=Han}/u.test(m[0])) { out.push({unit: m[0], index: m.index, length: m[0].length}); continue; }
+    const chars = Array.from(m[0]), sounds = written ? chars : pinyin(m[0], {type: 'array', toneType: 'none'});
+    let at = m.index;
+    chars.forEach((char, i) => { out.push({unit: sounds.length === chars.length && sounds[i] ? sounds[i] : char, index: at, length: char.length}); at += char.length; });
+  }
+  return out;
+}
+
+/** Units: each CJK character on its own, as written, other letters/digits as words. A scrap of a few characters is
+ * compared by how it was written: by sound, 「行」 or 「可以」 would be in nearly any reply of V's. */
 function units(text) {
-  return String(text ?? '').toLowerCase().match(/\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? [];
+  return soundUnits(text, {written: true}).map(item => item.unit);
 }
 
 const EXPLICIT_INTERRUPTION = /停|等等|等一下|等会|别说|不对|不是|暂停|闭嘴|打住|够了|行了|算了|不用了|\bstop\b|\bwait\b|hold on/iu;
@@ -30,11 +52,11 @@ export function playbackEchoLike(heard, playing, {maxUnits = PLAYBACK_ECHO_MAX_U
 
 /** V's line as units, each with where it sits: whether a clause (，。？…) or a sentence (。？！…) ends before it. */
 function lineUnits(text) {
-  const out = []; let last = 0;
-  for (const m of String(text ?? '').toLowerCase().matchAll(/\p{Script=Han}|[\p{L}\p{N}]+/gu)) {
-    const gap = String(text).slice(last, m.index);
-    out.push({unit: m[0], clause: !out.length || CLAUSE_END.test(gap), sentence: !out.length || SENTENCE_END.test(gap)});
-    last = m.index + m[0].length;
+  const out = [], raw = String(text ?? '').toLowerCase(); let last = 0;
+  for (const {unit, index, length} of soundUnits(raw)) {
+    const gap = raw.slice(last, index);
+    out.push({unit, clause: !out.length || CLAUSE_END.test(gap), sentence: !out.length || SENTENCE_END.test(gap)});
+    last = index + length;
   }
   return out;
 }
@@ -50,7 +72,9 @@ const CLAUSE_END = /[，。！？；：、,.!?;:\n]/u, SENTENCE_END = /[。！�
  * that ends a sentence, or longer than an option of a question is. A caller picking up a word or two of V's is not echo, nor is one answering V's question
  * with an option from it (「你想要大会议室还是小会议室？」 → 「我想要大会议室」, 「小会议室吧」): a phrase inside a clause. */
 export function playbackEchoAfterLike(heard, played, {minCover = 0.8, minRun = 3} = {}) {
-  const said = units(heard), line = lineUnits(played);
+  const heardUnits = soundUnits(heard), said = heardUnits.map(item => item.unit), line = lineUnits(played);
+  // What was heard as it was written: a request to stop is found in the words, not their sounds.
+  const written = (from, to) => heardUnits.slice(from, to).map(item => String(heard).toLowerCase().slice(item.index, item.index + item.length));
   // A scrap after V has stopped is the caller's: the end of a sentence the service cut in two (「成的」, 12-09), a 「我」 or
   // a 「好」; compared with V's last lines it would nearly always match.
   if (said.length <= PLAYBACK_ECHO_MAX_UNITS || !line.length) return false;
@@ -75,7 +99,7 @@ export function playbackEchoAfterLike(heard, played, {minCover = 0.8, minRun = 3
   for (let i = 0; i < said.length;) {
     let n = 1, kind = find(i, 1);
     while (i + n < said.length) { const next = find(i, n + 1); if (!next) break; n += 1; kind = next; }
-    if (n >= minRun && kind) { covered += n; if (kind === 2) more = true; } else rest.push(...said.slice(i, i + n));
+    if (n >= minRun && kind) { covered += n; if (kind === 2) more = true; } else rest.push(...written(i, i + n));
     i += n;
   }
   // A request to stop is the caller's even inside V's words; one that is V's own (「不是蜜，是花蜜」) is not.

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createPlaybackText,playbackEchoLike} from './playback-echo.mjs';
+import {createPlaybackText,playbackEchoAfterLike,playbackEchoLike} from './playback-echo.mjs';
 
 // Invented replies and utterances; no words from real calls.
 const reply = '海边的灯塔晚上会一闪一闪地亮，给远处的船指路。';
@@ -83,4 +83,16 @@ test('after V stopped, a caller answering V\'s question with an option from it i
   assert.equal(playbackEchoAfterLike('帮你看一下明天下午三点的会议室', rooms), true);
   assert.equal(playbackEchoAfterLike('也可以做糖醋排骨你想学哪个', dishes), true);
   assert.equal(playbackEchoAfterLike('现在是上海时间晚上9:46', '周末去看展吧。现在是上海时间晚上九点四十六分。'), true);
+});
+
+test('V\'s words heard back written with other characters of the same sound are still V\'s; other words are not', () => {
+  // A name in V's greeting and a shop in V's list, each written another way by the recognizer.
+  assert.equal(playbackEchoAfterLike('小雨，我在呢。', '晓宇，我在呢，怎么啦？'), true);
+  assert.equal(playbackEchoAfterLike('想便宜点可以去城南一家。', '附近有三家。想便宜点可以去城南亦家，人均四十。'), true);
+  // A scrap of a few characters is compared as written: by sound 「行」 would be in nearly any reply.
+  assert.equal(playbackEchoLike('行', '我们先去星湖公园散步。'), false);
+  // A correction differs in sound, not only in writing: the caller's.
+  assert.equal(playbackEchoAfterLike('明天下午四点开会', '好的，明天下午三点开会。'), false);
+  // A character read two ways is read in its words.
+  assert.equal(playbackEchoAfterLike('银行几点关门呀', '行了，银行五点关门。'), false);
 });

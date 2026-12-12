@@ -306,6 +306,11 @@ function createOrderedSpeech({speak, speaker, emit, started, failed, after = nul
   };
 }
 
+// V's words heard back begin while V's voice plays and end with it: a line that began this soon after V stopped (the
+// phone reports its playback a little late) and ended no later than this after can be V's last words. A caller who
+// goes on past that is speaking for themself, V's words or not (a child saying 「好吃好吃」 again after V asked what was good).
+const ECHO_START_MS = 600, ECHO_END_MS = 700;
+
 export class UltraVoiceBridge {
   /**
    * `chat`: createUltraChat(...); `speak`: createUltraSpeech(...); `createAsr(options)`: a VolcAsrStream (by default
@@ -314,6 +319,7 @@ export class UltraVoiceBridge {
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
   constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, now = () => performance.now()} = {}) {
+    this.stoppedAt = -Infinity;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, now});
     // Words over V's speech are weighed by V's own reply to them (session.mjs judgeFloor): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
@@ -376,9 +382,14 @@ export class UltraVoiceBridge {
 
   partial(text, {start = null} = {}) {
     // (An utterance whose partials were all V's own voice heard back is V's, whatever its final words: call 1b2f4566.)
-    if (this.request.isPlaybackEcho?.(text) === true) { if (!this.input) this.echoed = true; return; }
+    if (this.request.isPlaybackEcho?.(text) === true) { if (!this.input) { this.echoed = true; this.echoOverV = true; } return; }
+    // A line opened over V's voice or just after it can be V's last words heard back, a whole clause of them (12-12: V
+    // reading places was cut by its own next words): weighed against V's last lines, it does not stop V.
+    const overV = this.input ? this.input.overV : this.echoOverV || this.speaking() || this.now() - this.stoppedAt < ECHO_START_MS;
+    // (Whether it is V's is told when it ends: an echo ends with V's voice.)
+    if (overV && this.request.isPlaybackEcho?.(text, {after: true}) === true) { if (!this.input) this.echoOverV = true; return; }
     if (!this.input) {
-      this.input = {id: randomUUID(), text: ''};
+      this.input = {id: randomUUID(), text: '', overV};
       this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
       this.request.onInputSpeech?.(true);
     }
@@ -432,11 +443,13 @@ export class UltraVoiceBridge {
   utteranceEnded(text, {start = null, end = null} = {}) {
     const input = this.input ?? {id: randomUUID()};
     const echoed = !this.input && this.echoed === true;
-    this.input = null; this.echoed = false;
+    const overV = (this.input ? this.input.overV : this.echoOverV || this.speaking() || this.now() - this.stoppedAt < ECHO_START_MS) &&
+      (this.speaking() || this.now() - this.stoppedAt < ECHO_END_MS);
+    this.input = null; this.echoed = false; this.echoOverV = false;
     const speculation = this.speculation; this.speculation = null;
     clearTimeout(speculation?.timer);
     this.request.onInputCaption?.('');
-    const echo = echoed || this.request.isPlaybackEcho?.(text) === true;
+    const echo = echoed || this.request.isPlaybackEcho?.(text) === true || overV && this.request.isPlaybackEcho?.(text, {after: true}) === true;
     const from = input.start ?? start, evidence = this.voiced(from, end, true);
     const voice = evidence ? {voicedMs: evidence.voicedMs, runMs: evidence.runMs} : null;
     // Words with no voice under them: noise the recognizer wrote words for. Kept in the log, never a turn.
@@ -774,7 +787,7 @@ export class UltraVoiceBridge {
   }
 
   replyOpen() { return Boolean(this.response?.live); }
-  playbackState(speaking) { this.clientPlaying = speaking === true; }
+  playbackState(speaking) { if (this.clientPlaying && speaking !== true) this.stoppedAt = this.now(); this.clientPlaying = speaking === true; }
 
   // ---- Handing the call to another voice and back (camera-handover.mjs) ---------------------------------------
 
