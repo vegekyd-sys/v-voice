@@ -101,3 +101,16 @@ test('a camera shared only a moment closes the seeing voice before it has the ca
   assert.equal(t.vision().closed, true);
   assert.equal(t.primary.held, false);
 });
+
+test('a still picture keeps the camera on: its repeats and held-back frames count, and go to the seeing voice', async () => {
+  const t = setup();
+  t.frame(); await t.advance(0);
+  let repeats = 0, held = 0;
+  t.vision().repeatImage = () => { repeats++; return true; };
+  t.vision().holdFrame = () => { held++; };
+  for (let i = 0; i < 20; i++) { t.h.bridge.cameraSeen(); if (i % 2) t.h.bridge.repeatImage(); else t.h.bridge.holdFrame(Buffer.from('j')); await t.advance(2000); }
+  assert.equal(t.h.active, 'vision', '40 s of a still picture: the camera is still on');
+  assert.equal(repeats + held, 20);
+  for (let i = 0; i < 6; i++) await t.advance(2500);
+  assert.equal(t.h.active, 'primary');
+});

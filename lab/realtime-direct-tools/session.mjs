@@ -1915,6 +1915,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // that sharp frame). Tools always take the sharp frame; the model only when its traits say it reads it better.
     sendImage(id,jpeg,options){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).directVision!==true)return false;
+      // The camera is on, whatever this upload is (a voice that has the call only while it is: camera-handover.mjs).
+      s.bridge?.cameraSeen?.();
       const still=options?.still===true,kind=still?'live':['detail','same'].includes(options?.kind)?options.kind:'live';
       if(kind==='same'){
         // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.

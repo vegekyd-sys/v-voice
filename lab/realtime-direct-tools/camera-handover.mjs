@@ -80,6 +80,11 @@ export function createCameraHandover({primary, openVision, quiet = () => true, n
       schedule();
       return vision.sendImage?.(jpeg, options) === true;
     },
+    // Any upload from the camera, a still picture's repeat included (session.sendImage): it is still on.
+    cameraSeen() { if (!closed) { lastFrameAt = now(); schedule(); } },
+    // The same picture again, or a frame held back for the caller's audio: the seeing voice's, whether or not it has the call yet.
+    repeatImage(...args) { return vision?.repeatImage?.(...args); },
+    holdFrame(...args) { return vision?.holdFrame?.(...args); },
     submitToolResult(id, result) { return ownerOf(id).submitToolResult(id, result); },
     beginBackgroundTool(id, ...rest) { return ownerOf(id).beginBackgroundTool?.(id, ...rest); },
     adoptBackgroundTool(id, ...rest) { owners.set(id, active); return active.adoptBackgroundTool?.(id, ...rest); },
