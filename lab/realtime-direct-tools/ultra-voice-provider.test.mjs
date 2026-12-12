@@ -468,6 +468,24 @@ test('a caller telling something with pauses: the answer is made in the pause, h
   assert.ok(h.audio.length > asked);
 });
 
+test('words over V that Ultra let be are weighed again once V has finished, and answered if they were to V', async () => {
+  let scripted = true;
+  const h = harness({scripted: () => scripted, replies: [[{type: 'text', text: '-'}], [{type: 'text', text: '那河牌你跟了吗？'}]]});
+  await h.bridge.connect();
+  h.bridge.playbackState(true);
+  h.say('河牌出了张A', {final: false}); h.say('河牌出了张A');
+  await settle();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.audio.length, 0);
+  scripted = false; h.bridge.playbackState(false);
+  await settle();
+  assert.equal(h.requests.length, 2);
+  assert.match(h.requests[1].messages.at(-1).content, /已经说完了/u);
+  assert.equal(h.audio.length, 0, 'held a moment');
+  await tick(1300); await settle();
+  assert.ok(h.audio.length > 0);
+});
+
 test('words Ultra waited on ("…") are answered after all when nothing more comes, and not when more does', async () => {
   const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '那这手牌挺可惜的。'}]]});
   await h.bridge.connect();

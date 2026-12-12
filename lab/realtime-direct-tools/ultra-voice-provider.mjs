@@ -318,6 +318,11 @@ const FLOOR_CHOICE = '他只是在听你说、跟着应一声（嗯、对、好�
 export const ULTRA_TAIL_NOTE = '（上面这句是对方在你快说完的时候说的，你那段话已经完整说完了。他只是跟着应一声（嗯、对、好），就只回复一个「-」，后面一个字都不要再写；他在回答你、问你别的、或者要你换个说法，就直接回应他。不要把你刚说过的话再说一遍。）';
 // (12-13, Tianyi's call: a 「对」 a second before V's answer ended cut it, and V said its last sentence again.)
 const TAIL_WAIT_MS = 2500;
+/** Told once V's speech has ended, with words said over it that Ultra let be ("-"): now they may be answered. */
+export const ULTRA_AFTER_NOTE = '（你刚才那段话已经说完了，上面是他在你说话的时候说的。他是在回答你、接着跟你讲事情、或者问你，就回应他，简短，一两句；他只是跟着应一声、或者在跟旁边的人说话，就只回复一个「-」，后面一个字都不要再写。不要把你刚说过的话再说一遍。）';
+// (A replay of the 12-13 call: V asked how he played the river while he went on telling it; his words over the question
+// got "-", and once it ended V said nothing more.)
+const AFTER_SPEECH_WAIT_MS = 60_000, AFTER_SPEECH_HOLD_MS = 1200;
 // Telling something with pauses: the caller went on within RESUME_MS of their own words' end, twice in TELLING_WINDOW_MS.
 // Then a pause gets PATIENCE_MS more before V answers (12-13: the caller went on 0.4–1 s after most of their pauses).
 const RESUME_MS = 1600, TELLING_WINDOW_MS = 30_000, PATIENCE_MS = 1500, REST_AFTER_FINAL_MS = 3000;
@@ -683,7 +688,7 @@ export class UltraVoiceBridge {
       noted = true;
       this.request.onBoardNotes({title: hints.title, ask, lines, partial, ...(result ? {result: true} : {})});
     };
-    let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false;
+    let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
       const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal, ...(result ? {maxTokens: RESULT_TOKENS} : {})});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
@@ -719,7 +724,7 @@ export class UltraVoiceBridge {
     const unhinted = this.boardNotes && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
     if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
-    if (dashed) spoken = '';
+    if (dashed) { spoken = ''; letBe = response.floor; }
     else if (failure) {
       this.request.onDiagnostic?.({stage: 'ultra-failed', message: String(failure?.message ?? failure).slice(0, 160)});
       // Something rather than silence: the call goes on, and the caller can say it again.
@@ -751,6 +756,7 @@ export class UltraVoiceBridge {
     if (calls?.length) { response.toolsCalled = true; for (const call of calls) this.callTool(call, Boolean(spoken)); }
     await this.finishResponse(response, response.live ? 'completed' : 'cancelled');
     if (waitRest) this.awaitRest();
+    if (letBe) void this.answerAfterSpeech(response.behind);
     if (speechEnd !== null && response.firstAudioAt) report.speechEndToFirstAudioMs = Math.round(response.firstAudioAt - speechEnd);
     this.request.onDiagnostic?.(report);
   }
@@ -890,6 +896,17 @@ export class UltraVoiceBridge {
     this.mergeNext = null;
     const holdMs = Math.max(1, Math.round(this.lastFinalAt + REST_AFTER_FINAL_MS - this.now()));
     void this.runTurn({note: ULTRA_REST_NOTE, holdMs});
+  }
+
+  /** Words over V's speech that Ultra let be: weighed again once it has ended, and answered if they were to V. */
+  async answerAfterSpeech(speech) {
+    const turn = this.turnSeq;
+    // The speech they were said over may still be being made (a floor reply runs beside it), then playing on the phone.
+    if (speech?.live) await speech.speech.done;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await this.playbackEnded(AFTER_SPEECH_WAIT_MS);
+    if (this.closed || this.held || this.input || this.turnSeq !== turn || this.response?.live) return;
+    void this.runTurn({note: ULTRA_AFTER_NOTE, listening: true, holdMs: AFTER_SPEECH_HOLD_MS});
   }
 
   /** A held answer the caller went on over: it goes unheard, and their words wait for what they say next. */
