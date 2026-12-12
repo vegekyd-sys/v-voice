@@ -33,7 +33,7 @@ test('reservation cancellation stays silent; unavailable summary retains full di
 });
 test('summary request is bounded, has no tools and rejects truncated completion',async()=>{
  let payload;const summarize=callSummarizerFromEnv({VOICE_BOARD_API_KEY:'test',VOICE_CALL_SUMMARY_MODEL:'deepseek-flash'},{fetchImpl:async(_,options)=>{payload=JSON.parse(options.body);return{ok:true,json:async()=>({choices:[{finish_reason:'length',message:{content:'half'}}]})};}});
- await assert.rejects(summarize({turns:[{role:'user',text:'测试'}]}),/summary-invalid/);assert.equal(payload.tools,undefined);assert.equal(payload.max_tokens,1600);
+ await assert.rejects(summarize({turns:[{role:'user',text:'测试'}]}),/summary-invalid/);assert.equal(payload.tools,undefined);assert.equal(payload.max_tokens,16000);
 });
 
 test('same status receipt updates after a delayed start; close never posts a second status',async()=>{
@@ -71,7 +71,7 @@ test('live counter uses elapsed time; a slow tick cannot overwrite ended duratio
 });
 
 
-test('summaries go to DeepSeek official without thinking and retry a timeout once without losing input',async()=>{
+test('summaries go to DeepSeek official with thinking and retry a timeout once without losing input',async()=>{
  const requests=[],urls=[];let waits=0;
  // An older setting (grok-4.7) is not sent to DeepSeek: it falls back to deepseek-flash.
  const summarize=callSummarizerFromEnv({VOICE_BOARD_API_KEY:'fixture',VOICE_CALL_SUMMARY_MODEL:'grok-4.7',VOICE_CALL_SUMMARY_REASONING_EFFORT:'low'},{wait:async()=>{waits++;},fetchImpl:async(_,options)=>{
@@ -79,7 +79,7 @@ test('summaries go to DeepSeek official without thinking and retry a timeout onc
   return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'brief',title:'通话已接通',lead:'能听到，声音清楚。',sections:[]})}}]})};
  }});
  assert.deepEqual(await summarize({turns:[{role:'user',text:'请整理通话要点'}]}),{kind:'brief',title:'通话已接通',lead:'能听到，声音清楚。',sections:[]});
- assert.equal(requests.length,2);assert.equal(waits,1);assert.equal(requests[0].reasoning_effort,undefined);assert.deepEqual(requests[0].thinking,{type:'disabled'});
+ assert.equal(requests.length,2);assert.equal(waits,1);assert.equal(requests[0].reasoning_effort,'low');assert.deepEqual(requests[0].thinking,{type:'enabled'});
  assert.equal(requests[0].model,'deepseek-flash');assert.deepEqual(urls,['https://api.deepseek.com/chat/completions','https://api.deepseek.com/chat/completions']);
  assert.deepEqual(requests[0].messages,requests[1].messages);assert.equal(requests[1].tools,undefined);
 });
