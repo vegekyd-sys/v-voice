@@ -28,6 +28,7 @@ import { createAvatarReactionSelector, avatarEvaluatorFromEnv } from "./avatar-d
 import { AVATAR_FILES, taskActivity } from "./avatar-state.mjs";
 import { createVoiceAccess, REMEMBERED_TTL_MS } from "./access.mjs";
 import {createConversationCalls,callIdValid,callSummarizerFromEnv} from '../../lib/conversation-calls.mjs';
+import {createBoardHistory} from './board-history.mjs';
 import {readRelayUsage} from '../../lib/relay-usage.mjs';
 import {createIosBindings,iosAppDownload,IosBindingAuthorizationError} from '../../lib/ios-bindings.mjs';
 import { createConversationEntries } from "../../lib/conversation-entries.mjs";
@@ -238,6 +239,12 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       models:entryModels(binding).map(m=>m.id==='gpt-live'?{...m,available:false}:m)}:binding.callerIdentity?{accountLabel:binding.callerIdentity.displayName||'飞书账号已连接',accountLoginHref:phoneLogin?.confirmation?`${basePath}/feishu/confirm?phone=${encodeURIComponent(binding.id)}`:`${basePath}/feishu?phone=${encodeURIComponent(binding.id)}&retry=1`}:{}),...(binding.cliManaged?{iosBindingAvailable:false,accountLoginHref:null,confirmationAvailable:false}:{})};
   };
   const callReports=createConversationCalls({gateway,directory:callReportsDirectory,publicOrigin,basePath,summarize:callSummarize,audit:callControlAudit});
+  // A call that has a report keeps its board with it (board-history.mjs): the report's page shows the
+  // board as it was at each line. A call with no report (a guest's) keeps nothing, as before.
+  const boardHistory=board&&callReportsDirectory?createBoardHistory({directory:join(callReportsDirectory,'boards'),board,photos:boardPhotos,assets:boardAssets,audit:callControlAudit}):null;
+  const beginReport=(binding,target,ownerId,options)=>{const report=callReports.begin(binding,target,ownerId,options);if(report)boardHistory?.watch(ownerId);return report;};
+  // (The board is kept first: letting it go drops it from the director.)
+  const forgetBoard=id=>{void boardHistory?.finish(id);board?.forget(id);};
   const accessors = new Map();
   const entryAccess = binding => {
     if (!hosted) return null;
@@ -342,7 +349,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   // something takes its audio, a page whose network went. What it had on the board is kept for it a little
   // while and goes on with the next session; a hang-up, or no redial in time, lets it go.
   const CARRY_MS = 120000;
-  const letGo = (context, id) => { if (context.lost && (!id || context.lost.id === id)) { clearTimeout(context.lost.timer); board?.forget(context.lost.id); context.lost = null; } };
+  const letGo = (context, id) => { if (context.lost && (!id || context.lost.id === id)) { clearTimeout(context.lost.timer); forgetBoard(context.lost.id); context.lost = null; } };
   const keepForRedial = (context, id) => {
     letGo(context);
     const timer = setTimeout(() => letGo(context, id), CARRY_MS); timer.unref?.();
@@ -352,7 +359,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     const lost = context.lost; if (!lost) return;
     clearTimeout(lost.timer); context.lost = null;
     const carried = board?.adopt?.(id, lost.id) === true;
-    if (!carried) board?.forget(lost.id);
+    if (carried) boardHistory?.adopt(id, lost.id); else forgetBoard(lost.id);
     callControlAudit({type:'call.carried',voiceSessionId:id,from:lost.id,board:carried});
   };
   const close = async (context = local, {redial = false, why = 'requested'} = {}) => {
@@ -366,7 +373,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if(old)speakerRouting?.close(old.reservation.voiceSessionId);
     if (old) visual.forget(old.reservation.voiceSessionId);
     // (A new dial while the last call was never hung up: that call is being connected again.)
-    if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); board?.forget(old.reservation.voiceSessionId); } }
+    if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); forgetBoard(old.reservation.voiceSessionId); } }
     if (old?.direct) await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : why);
     else if (old) await (old.gateway??gateway).request("talk.client.close", { sessionKey: old.sessionKey, voiceSessionId: old.reservation.voiceSessionId });
     if(old)rememberClosedCall(context,old.reservation.voiceSessionId);
@@ -382,7 +389,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(!old?.direct||directVoice.hasSession(old.reservation.voiceSessionId))continue;
       old.improv?.close();
       visual.forget(old.reservation.voiceSessionId);
-      if(board?.adopt&&directVoice.lostCall?.(old.reservation.voiceSessionId))keepForRedial(context,old.reservation.voiceSessionId);else board?.forget(old.reservation.voiceSessionId);
+      if(board?.adopt&&directVoice.lostCall?.(old.reservation.voiceSessionId))keepForRedial(context,old.reservation.voiceSessionId);else forgetBoard(old.reservation.voiceSessionId);
       rememberClosedCall(context,old.reservation.voiceSessionId);
       context.active=null;
       const owner=context.avatarOwners?.get(old.reservation.voiceSessionId);if(owner)owner.endedAt=Date.now();
@@ -493,7 +500,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const inputPolicy = params.inputPolicy ?? 'speaker';
         const improv = params.improvLive === true && !params.nativeRuntimeVersion && improvAllowed(binding) ? createImprovShow({run:director,story:process.env.VOICE_IMPROV_STORY!=='0'}) : null;
         // Tianyi's own entries pay for media like the session's background tasks do: with the owner's account.
-        const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>callReports.begin(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{})});
+        const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{})});
         context.active={improv,sessionKey,gateway:callGateway,reservation,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie,meta};
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
         carryOn(context,reservation.voiceSessionId);
@@ -503,7 +510,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         return reply(200,reservation);
       }
       const reservation = await callGateway.request("talk.client.create", { sessionKey, provider: gptProvider, model: "gpt-live-1-codex", voice: "sol", mode: "realtime", transport: "webrtc", brain: "agent-consult", capabilities: ["voice-transcript"] }, { timeoutMs: 45000 });
-      const replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:reservation.voiceSessionId,audit:callControlAudit,callReport:callReports.begin(binding,replyTarget,reservation.voiceSessionId,reportOptions),onStatus:value=>{for(const response of context.listeners)response.write(`data: ${JSON.stringify({type:'reply.sync',voiceSessionId:reservation.voiceSessionId,...value})}\n\n`);}});
+      const replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:reservation.voiceSessionId,audit:callControlAudit,callReport:beginReport(binding,replyTarget,reservation.voiceSessionId,reportOptions),onStatus:value=>{for(const response of context.listeners)response.write(`data: ${JSON.stringify({type:'reply.sync',voiceSessionId:reservation.voiceSessionId,...value})}\n\n`);}});
       const taskDelivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:reservation.voiceSessionId,replyDelivery,
         ...(gptProvider==='v-voice-gpt-live'?{readNativeResult:runId=>callGateway.request('voice.product.task-result',{clientSecret:reservation.clientSecret,runId},{timeoutMs:10000})}:{}),
         audit:callControlAudit,onIdle:()=>{nativeTaskOwners.delete(taskDelivery);if(nativeTasks.get(reservation.voiceSessionId)===taskDelivery)nativeTasks.delete(reservation.voiceSessionId);}});
@@ -1040,6 +1047,16 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       } else if (!String(req.headers.cookie ?? "").split(/;\s*/u).includes(`v_live_experiment=${cookie}`)) return json(res, 401, { error: "请先打开实验页面" });
       releaseClosedDirectCalls();
       context.touchedAt = Date.now();
+      if(req.method==='GET'&&/^\/api\/calls\/[a-f0-9-]{36}\/board(?:-photo)?$/u.test(pathname)){
+        // The board a call left (board-history.mjs), for the same readers as its report, and its photographs.
+        const [id,what]=pathname.slice('/api/calls/'.length).split('/'),report=boardHistory?await callReports.load(binding,id):null;
+        const record=report?await boardHistory.read(report.ownerId):null;
+        if(!record)return json(res,404,{error:'这通电话没有保存的画板。'});
+        if(what==='board'){const {voiceSessionId:_,...kept}=record;return json(res,200,kept);}
+        const name=url.searchParams.get('name')??'',found=Object.values(record.photos??{}).includes(name)?await boardHistory.photo(report.ownerId,name):null;
+        if(!found)return json(res,404,{error:'没有这张照片。'});
+        res.writeHead(200,{'content-type':found.type,'cache-control':'private, max-age=86400','content-length':found.bytes.length});res.end(found.bytes);return;
+      }
       if(req.method==='GET'&&pathname.startsWith('/api/calls/')){
         const report=await callReports.read(binding,pathname.slice('/api/calls/'.length));return json(res,report?200:404,report??{error:'没有这通电话的记录，或当前会话无权查看。'});
       }
@@ -1595,7 +1612,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     for(const delivery of nativeTaskOwners)delivery.dispose();nativeTaskOwners.clear();nativeTasks.clear();
     for(const client of dialSockets.clients)client.terminate();dialSockets.close();
     await directVoice?.dispose({drain});
-    await iosBindings?.flush();await callReports.flush();
+    await iosBindings?.flush();await boardHistory?.flush();await callReports.flush();
     speakerRouting?.dispose();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   } };

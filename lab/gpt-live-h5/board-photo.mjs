@@ -505,6 +505,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       while (pinned.size > 400) pinned.delete(pinned.keys().next().value);
       return true;
     },
+    /** The picture already held for a query (in memory or kept on disk), without looking for one: null when there is none. */
+    async cached(query) { const key = clean(query); return key ? await held(key).catch(() => null) ?? null : null; },
     /** The picture for a query, or null when nothing suitable is found. */
     async find(query, {signal, search: searchNow = search} = {}) {
       const key = clean(query);
