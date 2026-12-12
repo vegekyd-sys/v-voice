@@ -66,7 +66,7 @@ public final class DesktopPage extends BroadcastReceiver {
             File file = new File(context.getFilesDir(), "entry.json");
             String url = new JSONObject(new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8)).getString("personalUrl");
             if (EntryPolicy.trusted(url) && url.startsWith("https://"))
-                return android.net.Uri.parse(url).buildUpon().appendQueryParameter("tv","1").appendQueryParameter("tvShell","1")
+                return android.net.Uri.parse(url).buildUpon().appendQueryParameter("tv","1").appendQueryParameter("tvShell","1").appendQueryParameter("tvBoot","native")
                     .appendQueryParameter("tvSurface","1").appendQueryParameter("tvOverlay","1").build().toString();
         } catch (Exception ignored) {}
         return null;
