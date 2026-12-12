@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {compactSearchResult,plainText as plain,searchDigest,memoryDigest,shanghaiDate,TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {processExited} from './tools.mjs';
 import {GptLivePeer} from './gpt-live-peer.mjs';
+import {createSpeechEvidence} from './speech-evidence.mjs';
 import {GPT_LIVE_SELF_TOOL} from './gpt-live-router.mjs';
 
 // GPT Live 1.1 through the ChatGPT (Codex) login. That login is admitted over
@@ -235,7 +236,8 @@ export class GptLiveBridge {
   target(callId){const entry=this.delegations.get(callId);return entry&&entry.state!=='done'?this.on(callId):{};}
   // A call this service started itself has no delegation on the wire: what it yields is said to the session.
   on(callId){return this.delegations.get(callId)?.own?{}:{delegationId:callId};}
-  sendAudio(bytes){if(!this.ready||this.closed)return;this.peer?.sendAudio(bytes);if(this.ending)this.listen(bytes);}
+  // (The voice in the caller's line, speech-evidence.mjs: each recognised turn is logged with how much of it there was.)
+  sendAudio(bytes){if(!this.ready||this.closed)return;this.peer?.sendAudio(bytes);(this.voiceEvidence??=createSpeechEvidence({sampleRate:this.request.inputSampleRate===16000?16000:24000})).push(bytes);if(this.ending)this.listen(bytes);}
   // Is the caller audibly saying something? Asked only while the call is being hung up (`endingHeld`):
   // a run of loud audio, not one click.
   listen(bytes){
@@ -362,7 +364,7 @@ export class GptLiveBridge {
       // The caller is talking over V: whatever is still queued on the phone is dropped.
       // The caller began before V's opening line was said: the line is withdrawn, or it would be spoken in place of the answer.
       if(this.greeting?.tries&&!this.spoke&&!this.heard){clearTimeout(this.greetingTimer);this.append('对方已经先开口了：不用再单独打招呼，直接回应他刚说的话。',{channel:'commentary'});}
-      this.userSpeaking=true;this.heard=true;this.userText='';this.request.onInputSpeech?.(true);
+      this.userSpeaking=true;this.heard=true;this.userText='';this.request.onInputSpeech?.(true);this.userHeardFrom??=(this.voiceEvidence?.at()??0)-1500;
       if(!this.userTurn){let done;const settled=new Promise(resolve=>{done=resolve;});this.userTurn={done,settled};}
       // (While the call is being hung up the goodbye is left to play: the caller's own "拜拜" over it is not an interruption.)
       if(!this.ending&&(this.turnOpen||this.now()-this.turnDoneAt<TAIL_MS)){this.request.onClearAudio?.('barge-in',{retiredResponseId:this.turnId});this.muted=true;this.bargeAt=this.now();}
@@ -392,13 +394,14 @@ export class GptLiveBridge {
       const role=event.turn?.role,id=event.turn?.id,transcript=gptLiveText(event.turn?.transcript);
       if(role==='user'){
         this.userSpeaking=false;this.userDoneAt=this.now();this.userTurn?.done();this.userTurn=null;
+        const heard=this.voiceEvidence&&this.userHeardFrom!==undefined?this.voiceEvidence.between(this.userHeardFrom,this.voiceEvidence.at()):null;this.userHeardFrom=undefined;
         // A cough or a noise, transcribed as a marker and nothing else, is not something the caller said.
         // So is a lone machine identifier (call d39ea957, 12-09: "stream_start" as the caller's line while V spoke):
         // recognised speech never comes out as words joined by underscores.
         if(!transcript.replace(/[\s\p{P}\p{S}]/gu,'')||SERVICE_MARKER.test(transcript)){this.request.onInputSpeech?.(false,{recognized:false});return;}
         this.userText=transcript;this.userTurns=(this.userTurns??0)+1;this.remember('user',transcript);this.speculate(transcript);
         clearTimeout(this.netTimer);this.nudged=false;
-        this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id});
+        this.request.onTranscript?.('user',transcript,true,undefined,{turnId:id,...(heard?{voice:{voicedMs:heard.voicedMs,runMs:heard.runMs}}:{})});
         this.request.onInputSpeech?.(false,{recognized:true});
       }
       if(role==='assistant'){

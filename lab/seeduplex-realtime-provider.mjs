@@ -1,4 +1,5 @@
 import { createNoiseStormGate } from "./noise-storm-gate.mjs";
+import { createSpeechEvidence, FRAME_MS as EVIDENCE_FRAME_MS } from "./realtime-direct-tools/speech-evidence.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { TOOL_RESULT_MAX_BYTES } from "./realtime-direct-tools/search-result.mjs";
 const BACKGROUND_ACK = "好，我去看看。";
@@ -135,6 +136,10 @@ const STILL_MS = 10_000;
 // opened itself (a real utterance has dozens; the model's own turns come on a silent line). Level per frame, not words.
 const OWN_TURN_MAX_VOICED = 5;
 const VOICE_RMS = 600;
+// A caller turn's words are checked against the voice in what the service was sent for it (speech-evidence.mjs): from
+// this long before the service said the turn opened (it says so a second or so after the sound) until it completed.
+// Judged only over at least WORDLESS_MIN_MS of audio (a turn the line did not carry is not judged).
+const WORDLESS_LOOKBACK_MS = 1_500, WORDLESS_MIN_MS = 500;
 
 // The native model sometimes represents "do not join this side conversation"
 // as an aside. It is a listening disposition, not a new spoken answer. Keep
@@ -412,6 +417,11 @@ export class SeeduplexRealtimeVoiceBridge {
     this.resampler = inputResampler(this.request);
     // A noisy line (a taxi) whose noise the service keeps taking for the caller: gated while that lasts (noise-storm-gate.mjs).
     this.noiseGate = request.noiseGate ? createNoiseStormGate({ onChange: info => this.#diagnostic({ stage: `noise-gate-${info.state}`, ...info, state: undefined }) }) : null;
+    // Whether a voice is in what the service is sent (speech-evidence.mjs): each recognised turn is logged with it, and
+    // with trait wordless:'drop' a turn with words and no voice under them (a phone rubbing on clothes, 12-12) is not the
+    // caller's: its answer is dropped like the answer to a noise turn.
+    this.voiceEvidence = createSpeechEvidence({ sampleRate: 16_000 });
+    this.wordlessDrop = request.wordless === "drop";
     this.pendingInput = Buffer.alloc(0);
     this.toolBatches = [];
     this.seenToolCalls = new Map();
@@ -717,6 +727,7 @@ export class SeeduplexRealtimeVoiceBridge {
     const resampled = this.resampler.push(audio);
     const converted = this.noiseGate ? this.noiseGate.push(resampled) : resampled;
     if (!converted.length) return;
+    this.voiceEvidence.push(converted);
     if (this.inputStall) this.inputStall.bytes += converted.length;
     // When the caller last spoke, for the stuck-turn watch: a caller still speaking is never cut off.
     let energy = 0;
@@ -1475,7 +1486,7 @@ export class SeeduplexRealtimeVoiceBridge {
     // A turn the noise gate found was noise, not the caller (noise-storm-gate.mjs): its answer is dropped like an echo's.
     if (!replay && type === "conversation.item.input_audio_transcription.completed") this.noiseTurn = this.noiseGate?.turnCompleted(optionalString(event.transcript) ?? optionalString(event.text) ?? "") === true;
     if (!replay && type === "conversation.item.input_audio_transcription.failed") this.noiseGate?.turnCompleted("");
-    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen || this.phonePlaying),
+    if (!replay && type === "conversation.item.input_audio_transcription.started") this.turnOpen ??= {at: Date.now(), heardFrom: Math.max(this.voiceEvidence.at() - WORDLESS_LOOKBACK_MS, this.lastTurnHeardTo ?? 0), overReply: Boolean(this.upstreamReplyOpen || this.modelSpeechOpen || this.phonePlaying),
       nearV: Date.now() - Math.max(this.phoneQuietAt ?? 0, this.lastOutputAudioAt ?? 0) < (this.options.turnEndSpeechMs ?? TURN_END_SPEECH_MS)};
     if (!replay && (type === "conversation.item.input_audio_transcription.completed" || type === "conversation.item.input_audio_transcription.failed")) { this.closedTurn = this.turnOpen; this.turnOpen = null; }
     if (!replay && (type === "response.done" || type === "response.canceled") && this.upstreamReplyOpen) { this.upstreamReplyOpen = false; this.request.onReplyClosed?.(); }
@@ -1675,7 +1686,17 @@ export class SeeduplexRealtimeVoiceBridge {
       // The first utterance recognised after a typed message was committed is that message.
       this.typedTranscript = this.typedTurns > 0;
       if (this.typedTranscript) this.typedTurns -= 1;
-      if(this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:Boolean(spoken?.trim()),...(this.typedTranscript?{typed:true}:{})});
+      // The voice under the words (speech-evidence.mjs): logged with them; with wordless:'drop', words with no voice under
+      // them at all are not the caller's (a typed message's speech and a turn the model opened itself are judged elsewhere).
+      // (From where the last turn's audio ended at the earliest: the caller's own words just before are not this turn's voice.)
+      const heard = !replay && this.closedTurn && spoken ? this.voiceEvidence.between(this.closedTurn.heardFrom, this.voiceEvidence.at()) : null;
+      if (!replay) this.lastTurnHeardTo = this.voiceEvidence.at();
+      this.turnVoice = heard && !this.typedTranscript ? {voicedMs: heard.voicedMs, runMs: heard.runMs} : null;
+      const wordless = Boolean(this.wordlessDrop && this.request.nativeDuplex && heard && !this.typedTranscript && !this.#ownTurn() &&
+        heard.frames * EVIDENCE_FRAME_MS >= WORDLESS_MIN_MS && !heard.voice);
+      this.turnWordless = wordless;
+      if (wordless) this.#diagnostic({stage: "wordless-turn", chars: Array.from(spoken).length, voicedMs: heard.voicedMs, runMs: heard.runMs, frames: heard.frames});
+      if(this.request.nativeDuplex)this.request.onInputSpeech?.(false,{recognized:Boolean(spoken?.trim())&&!wordless,...(this.typedTranscript?{typed:true}:{})});
       // V's own voice, heard again from a loud phone speaker while its reply still plays: the
       // reply goes on, and the model's answer to the echo is never played.
       // A turn that opened over V or just after it, for a model that does not tell V's voice from the caller's
@@ -1684,8 +1705,8 @@ export class SeeduplexRealtimeVoiceBridge {
       this.closedTurn = null;
       this.echoAnswerAt = null;
       const noiseTurn = this.noiseTurn; this.noiseTurn = false;
-      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(noiseTurn||this.request.isPlaybackEcho?.(spoken)||overV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
-        this.noiseEcho = noiseTurn;
+      if(this.request.nativeDuplex&&spoken&&!this.typedTranscript&&(noiseTurn||wordless||this.request.isPlaybackEcho?.(spoken)||overV&&this.request.isPlaybackEcho?.(spoken,{after:true}))){
+        this.noiseEcho = noiseTurn || wordless;
         if (noiseTurn) this.#diagnostic({stage: "noise-turn", chars: Array.from(spoken).length});
         this.playbackEchoAt=Date.now();
         if (this.request.forcedTurnEnd) this.echoAnswerAt = this.playbackEchoAt;
@@ -1780,7 +1801,8 @@ export class SeeduplexRealtimeVoiceBridge {
       }
       else if (text) {
         this.toolNoticeUsed = false;
-        this.request.onTranscript?.("user", text, true, undefined, {turnId: event.item_id ?? event.turn_id, ...(this.playbackEchoAt !== null ? {playbackEcho: true} : {})});
+        this.request.onTranscript?.("user", text, true, undefined, {turnId: event.item_id ?? event.turn_id, ...(this.turnVoice ? {voice: this.turnVoice} : {}),
+          ...(this.turnWordless ? {wordless: true} : this.playbackEchoAt !== null ? {playbackEcho: true} : {})});
       }
       if (this.profile?.vision) this.voicedFrames = 0;
     }

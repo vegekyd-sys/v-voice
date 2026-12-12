@@ -74,6 +74,19 @@ test('the noise gate is auditable by its levels, never the line or the words',as
   assert.deepEqual(rows.slice(1).map(r=>[r.stage,r.why,r.callerDb,r.thresholdDb,r.chars]),[['noise-gate-on','blocked',74.5,68.5,undefined],['noise-turn',undefined,undefined,undefined,7]]);
   assert(!JSON.stringify(rows).includes('SECRET'));
 });
+test('the voice under the caller\'s words is logged as two durations, and words with none as wordless; never audio',async t=>{
+  const f=await fixture(t);
+  assert(f.created('v1','seedrealtime'));
+  assert(f.log.audit({type:'transcript',voiceSessionId:'v1',role:'user',text:'帮我看看明天的安排',final:true,voice:{voicedMs:1180,runMs:420,pcm:'SECRET'}}));
+  assert(f.log.audit({type:'transcript',voiceSessionId:'v1',role:'user',text:'我们去河边捡贝壳吧',final:true,wordless:true,voice:{voicedMs:0,runMs:0}}));
+  assert(f.log.audit({type:'transcript',voiceSessionId:'v1',role:'user',text:'嗯',final:true,voice:{voicedMs:-5,runMs:'SECRET'}}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'wordless-turn',chars:8,voicedMs:0,runMs:0,frames:80,text:'SECRET'}));
+  await f.log.close();
+  const rows=await f.rows();
+  assert.deepEqual(rows.slice(1,4).map(r=>[r.text,r.voice,r.wordless]),[['帮我看看明天的安排',{voicedMs:1180,runMs:420},undefined],['我们去河边捡贝壳吧',{voicedMs:0,runMs:0},true],['嗯',undefined,undefined]]);
+  assert.deepEqual([rows[4].stage,rows[4].chars,rows[4].voicedMs,rows[4].frames],['wordless-turn',8,0,80]);
+  assert(!JSON.stringify(rows).includes('SECRET'));
+});
 test('Shanghai day rollover, process restart and close preserve append-only identities',async t=>{
   const f=await fixture(t);f.created();f.speech('user','before');f.tick(2000);f.speech('assistant','after');f.log.audit({type:'call.closed',voiceSessionId:'v1'});
   assert.equal(f.speech('assistant','late'),false);await f.log.close();

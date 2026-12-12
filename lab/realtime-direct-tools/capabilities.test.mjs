@@ -107,3 +107,9 @@ test('a Candidate sets only the lesson traits, and only to their values; unset i
   assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{explains:'retell'}})),/cannot be set/u);
   assert.throws(()=>traitsWith(JSON.stringify({doubao:{explains:'speech'}})),/Unknown model/u);
 });
+test('wordless turns are only logged on production; a Candidate may drop them for the Doubao models',()=>{
+  for(const m of ['seeduplex','seedrealtime'])assert.equal(modelTraits(m).wordless,'log',m);
+  for(const m of ['gemini-4-live','gpt-live-11','grok'])assert.equal(modelTraits(m).wordless,undefined,m);
+  assert.equal(traitsWith(JSON.stringify({seedrealtime:{wordless:'drop'}}))('seedrealtime').wordless,'drop');
+  assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{wordless:'ignore'}})),/cannot be set/u);
+});
