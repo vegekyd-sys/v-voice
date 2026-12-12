@@ -381,6 +381,23 @@ test('words over V\'s speech already made but still playing are weighed as said 
   assert.equal(h.clears.filter(c => c.reason === 'response-replaced').length, 0, 'V is not cut before the session rules');
 });
 
+test('words over V\'s speech reach Ultra with where V was in it', async () => {
+  const h = harness({scripted: () => true, replies: [[{type: 'text', text: '先说第一件事。然后第二件。'}], [{type: 'text', text: '-'}]]});
+  h.bridge.request.spokenSoFar = () => ({said: '先说第一件事。', ahead: '然后第二件。'});
+  h.bridge.request.onFloorAnswer = () => {};
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await settle();
+  h.bridge.playbackState(true);
+  h.say('嗯', {final: false});
+  h.say('嗯');
+  await settle();
+  const note = h.requests[1].messages.at(-1);
+  assert.equal(note.role, 'system');
+  assert.match(note.content, /你刚说到「先说第一件事。」，后面「然后第二件。」还没说出口/u);
+  assert.equal(h.clears.length, 0);
+});
+
 test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
   const h = harness({playbackEcho: (text, {after = false} = {}) => after && text.startsWith('声音碰到鱼会弹回来')});
   await h.bridge.connect();

@@ -1586,6 +1586,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       isPlaybackEcho:(text,{after=false}={})=>playbackEchoGuard&&s.surface==='phone'&&(after?playbackEchoAfterLike(text,s.playbackText.recent):s.playing===true&&playbackEchoLike(text,s.playbackText.text)),
       // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
       scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
+      // How far the phone has got in V's speech (said, still ahead): a model that answers words said over it is told where it was.
+      spokenSoFar:()=>{const position=current(s)&&stillPlaying(s);return position?splitSpoken(s.playbackText.text,position.playedMs,position.totalMs):null;},
       // The model's own reply to words said over its speech: whether they were for V (see judgeFloor).
       onFloorAnswer:toV=>{if(current(s))s.floor?.answer?.(toV===true?true:toV===false?false:null);},
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.

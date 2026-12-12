@@ -313,6 +313,13 @@ const ECHO_START_MS = 600, ECHO_END_MS = 700;
 
 /** Told with words said while V was still speaking (its reply may not all have been heard yet). */
 export const ULTRA_FLOOR_NOTE = '（上面这句是对方在你还在说话的时候说的，你刚才那段话可能还没说完。他只是在听你说、跟着应一声，没要你停、没在回答你、也没问别的，就只回复一个「-」，你会接着把话说完；他在回答你的问题、要你停下、问你别的、或者要你换个说法，就直接回应他。）';
+/** The same, with where V was: what the caller had heard of V's speech and what was still to come. */
+export function ultraFloorNote(position) {
+  const said = String(position?.said ?? '').trim(), ahead = String(position?.ahead ?? '').trim();
+  if (!said && !ahead) return ULTRA_FLOOR_NOTE;
+  const tail = Array.from(said).slice(-40).join(''), next = Array.from(ahead).slice(0, 40).join('');
+  return `（上面这句是对方在你还在说话的时候说的：你刚说到「${tail}」${next ? `，后面「${next}${Array.from(ahead).length > 40 ? '…' : ''}」还没说出口` : ''}。他只是在听你说、跟着应一声（嗯、对、好），没要你停、没在回答你、也没问别的，就只回复一个「-」，你会接着把这段话说完；他在回答你的问题、要你停下、问你别的、或者要你换个说法，就直接回应他。）`;
+}
 
 export class UltraVoiceBridge {
   /**
@@ -396,6 +403,7 @@ export class UltraVoiceBridge {
       // Whether the session weighs these words as said over V's speech (its floor opens as they begin): V's speech is
       // often all made and only playing on the phone, so it is asked now, not whether a reply is still being made.
       this.input = {id: randomUUID(), text: '', overV, overSpeech: this.speaking() && this.request.scriptedPlaying?.() === true};
+      if (this.input.overSpeech) this.input.position = this.request.spokenSoFar?.() ?? null;
       this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
       this.request.onInputSpeech?.(true);
     }
@@ -467,6 +475,8 @@ export class UltraVoiceBridge {
     // (12-12: with V's sentence made but still playing, the words were answered as a new turn while the session waited
     // on Ultra's word on them, and cut V after its 4 s wait.)
     if (!echo && !input.bargedIn && !this.floor && (input.overSpeech || this.speaking() && this.request.scriptedPlaying?.() === true)) this.floor = {held: this.response};
+    // Where V was in its speech when these words came, for Ultra's word on them.
+    this.floorPosition = this.floor ? input.position ?? this.request.spokenSoFar?.() ?? null : null;
     const speechEnd = this.now();
     this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(voice ? {voice} : {})});
     // Words that continue a half-said sentence V waited on ("…"), or that came over an answer cut before it said
@@ -606,7 +616,7 @@ export class UltraVoiceBridge {
     if (this.closed) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
-    if (floor && !note) note = ULTRA_FLOOR_NOTE;
+    if (floor && !note) note = ultraFloorNote(this.floorPosition ?? null);
     const response = this.beginResponse({replace: speechEnd !== null, floor});
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
