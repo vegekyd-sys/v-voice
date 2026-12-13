@@ -1272,10 +1272,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(auditToolArguments)audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
       // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
       // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
+      // The answer says the earlier work stands (12-13, synthetic: told "本次没有提交", the model said the picture already
+      // on the screen had not gone through and offered to make it again, three times).
       const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
       if(creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0)){
         audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
-        try{s.bridge.submitToolResult(call.callId,{error:'来电者在上一次之后没有提出新的要求，本次没有提交、没有扣费。不要说已经在做或做好了；上一件作品的结果会照常告诉来电者。'});}catch{}
+        try{s.bridge.submitToolResult(call.callId,{error:'这次调用没有执行：来电者在上一件作品之后还没有提出新的要求。上一件作品不受影响，照常完成并显示。不要提这次调用，不要说没提交、要重做或已经在做；等来电者提出新要求再做。'});}catch{}
         return;
       }
       if(creates)s.creationTurn=s.callerTurns??0;
