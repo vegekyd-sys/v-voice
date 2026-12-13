@@ -1771,7 +1771,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       const primary=new UltraVoiceBridge({...owned,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);
       handover=createCameraHandover({primary,quiet:()=>!s.userSpeaking&&!s.playing,callerSpeaking:()=>s.userSpeaking===true,switched:to=>{s.seeing=to==='vision';voiceSwitched(s);},
         bytesPerMs:(s.inputSampleRate??24000)*2/1000,log:e=>audit({type:'call.provider-status',voiceSessionId:s.id,...e}),
-        openVision:turns=>{
+        openVision:(turns,{proactive=false}={})=>{
           let seeing=null;const gated={};
           for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')gated[key]=(...args)=>{
             if(key==='onError'||key==='onClose'){handover.lost(seeing,key==='onError'?'vision-error':'vision-closed');return;}
@@ -1801,7 +1801,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             instructions:ownInstructions+(ownInstructions.includes(NATIVE_DUPLEX_POLICY)?'':NATIVE_DUPLEX_POLICY)+'\n\n用户打开了摄像头，你现在能看到画面。',
             providerConfig:{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}},
             {createWebSocket:(url,options)=>new wsModule.WebSocket(url,options),profile:{...SEED_REALTIME_PROFILE,speaker:SEED_REALTIME_VOICE},
-              resume:{callLog,proactive:false,lead:'这通电话一直在聊，用户刚打开了摄像头，现在由你接着聊，你能看到画面。到现在说过的话（按顺序）：',
+              resume:{callLog,proactive,lead:'这通电话一直在聊，用户刚打开了摄像头，现在由你接着聊，你能看到画面。到现在说过的话（按顺序）：',
                 tail:'接着这些往下说：不打招呼，不重复已经说过的话；用户说的“这个”“你看”，指的是画面里的东西。'}});
           return seeing;
         }});

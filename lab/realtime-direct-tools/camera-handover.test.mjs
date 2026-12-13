@@ -144,3 +144,16 @@ test('the frame that opened the seeing voice is shown to it once it is ready', a
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(shown, ['first']);
 });
+
+test('主动说话 switched on with the camera reaches the seeing voice: at its opening, or at once if it is open', async () => {
+  let options = null, switched = [];
+  const primary = fakeVoice('ultra');
+  const h = createCameraHandover({primary, quiet: () => true, now: () => 0, setTimer: () => ({unref() {}}), clearTimer: () => {},
+    openVision: (turns, o) => { options = o; const v = fakeVoice('seedrealtime'); v.setProactive = async on => { switched.push(on); return on; }; return v; }});
+  assert.equal(await h.bridge.setProactive(true), true, 'taken before the seeing voice is open');
+  h.bridge.sendImage(Buffer.from('jpeg'));
+  assert.deepEqual(options, {proactive: true});
+  assert.deepEqual(switched, [], 'opened with it, not switched after');
+  assert.equal(await h.bridge.setProactive(false), false);
+  assert.deepEqual(switched, [false]);
+});

@@ -29,7 +29,7 @@ export const CAMERA_HANDOVER = Object.freeze({
 export function createCameraHandover({primary, openVision, quiet = () => true, callerSpeaking = () => false, switched = () => {}, bytesPerMs = 48,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log = () => {}, pace = CAMERA_HANDOVER} = {}) {
   let active = primary, vision = null, visionReady = false, lastFrameAt = -Infinity, timer = null, closed = false, said = [];
-  let recent = [], recentBytes = 0, frame = null;
+  let recent = [], recentBytes = 0, frame = null, proactive = false;
   const owners = new Map();
   const cameraOn = () => now() - lastFrameAt < pace.offMs;
   const idle = bridge => quiet() && (typeof bridge.idle === 'function' ? bridge.idle() : !bridge.responseActive);
@@ -90,7 +90,7 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
       lastFrameAt = now();
       frame = {jpeg, options};
       if (!vision) {
-        const opened = vision = openVision(primary.recentTurns?.(pace.turns) ?? []);
+        const opened = vision = openVision(primary.recentTurns?.(pace.turns) ?? [], {proactive});
         log({stage: 'camera-handover', step: 'vision-opening'});
         Promise.resolve(opened.connect()).then(() => {
           if (vision !== opened || closed) return;
@@ -110,6 +110,14 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
     playbackState(speaking) {
       primary.playbackState?.(speaking);
       if (vision && active === vision) vision.playbackState?.(speaking);
+    },
+    // 主动说话 (the camera's switch, on by default while it is shared): the seeing voice's, now or once it is opened.
+    // (12-13, Tianyi's call: asked to call out the digits he held up, it said it would, and answered only when asked.)
+    async setProactive(on) {
+      proactive = on === true;
+      if (!vision?.setProactive) return proactive;
+      const now = await vision.setProactive(proactive);
+      return now === true;
     },
     // Any upload from the camera, a still picture's repeat included (session.sendImage): it is still on.
     cameraSeen() { if (!closed) { lastFrameAt = now(); schedule(); } },
