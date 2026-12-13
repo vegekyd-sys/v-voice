@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-20261213",
-  "version": "voice-ultra.20261213.1",
-  "entryCommit": "a634321ba604b85948dc586c20193b717c632e82",
-  "deviceEntryCommit": "a634321ba604b85948dc586c20193b717c632e82",
-  "filesSha256": "01f90e3b4f690e2190b647d12765188e17c5622220e4ab3a890eff022d5fc2db",
-  "registration": "voice-ultra-20261213/release.json",
-  "previousEntryCommit": "c6f65cb6354a248560d97cc8831a231a15ac7bff",
+  "release": "voice-natural-turns-20261213",
+  "version": "voice-natural-turns.20261213.1",
+  "entryCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "deviceEntryCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "filesSha256": "c224ab8f3d3d8f50f637c92054037fddb263123e4b7de9a7e4a9a4e13d5dcc3e",
+  "registration": "voice-natural-turns-20261213/release.json",
+  "previousEntryCommit": "a634321ba604b85948dc586c20193b717c632e82",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-13T12:02:00+08:00",
-  "runtimeDifference": "V 的默认语音模型换成 Ultra（流式 ASR → Ultra → V 的声音），Ultra 自己讲解、判断插话；SeedRealtime 等模型仍在菜单里。设备节点和访客入口不变。"
+  "validatedAt": "2026-12-13T19:31:26+08:00",
+  "runtimeDifference": "Ultra 支持在查询和画图期间接话、改口，开关相机时与 SeedRealtime 交接。GPT Live 1.1 和 SeedRealtime 改进打断后的衔接。个人入口仍默认 Ultra，访客及上海设备的模型范围未变。"
 }
