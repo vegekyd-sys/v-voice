@@ -735,7 +735,8 @@ export class UltraVoiceBridge {
       }
     } catch (error) { failure = error; }
     // What Ultra made of words over V's speech (or after it): its kind only, never its words.
-    const weighed = kind => { if (response.floor || response.listening) this.request.onDiagnostic?.({stage: 'ultra-floor', kind, after: !response.floor, ms: Math.round(this.now() - started), ...(failure ? {status: Number(String(failure?.message ?? '').match(/HTTP (\d{3})/u)?.[1] ?? 0)} : {})}); };
+    // (Whether it was over V's speech is taken from how the round began: the verdict turns a floor reply into a plain one.)
+    const weighed = kind => { if (floor || listening) this.request.onDiagnostic?.({stage: 'ultra-floor', kind, after: !floor, ms: Math.round(this.now() - started), ...(failure ? {status: Number(String(failure?.message ?? '').match(/HTTP (\d{3})/u)?.[1] ?? 0)} : {})}); };
     if (!response.live) { weighed('stopped'); return; }
     if (dashed) calls = null;
     const rest = dashed ? '' : hints.push(thought.flush()).speech;
