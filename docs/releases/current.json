@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-noise-gate-20261211",
-  "version": "voice-noise-gate.20261211.1",
-  "entryCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
-  "deviceEntryCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
-  "filesSha256": "dc36eaffab8652899f289c368e237b57f6dd6dbdc079d5af306fec5ad5854c2b",
-  "registration": "voice-noise-gate-20261211/release.json",
-  "previousEntryCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
+  "release": "voice-ultra-20261213",
+  "version": "voice-ultra.20261213.1",
+  "entryCommit": "a634321ba604b85948dc586c20193b717c632e82",
+  "deviceEntryCommit": "a634321ba604b85948dc586c20193b717c632e82",
+  "filesSha256": "01f90e3b4f690e2190b647d12765188e17c5622220e4ab3a890eff022d5fc2db",
+  "registration": "voice-ultra-20261213/release.json",
+  "previousEntryCommit": "c6f65cb6354a248560d97cc8831a231a15ac7bff",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-11T14:40:00+08:00",
-  "runtimeDifference": "豆包接入层加噪声风暴闸门：线路吵、噪声挡住 V 时，比来电者小很多的声音不再送给豆包，被停的讲解马上续播；线路安静时从不启用。SR 自己念讲稿仍在生产关闭。"
+  "validatedAt": "2026-12-13T12:02:00+08:00",
+  "runtimeDifference": "V 的默认语音模型换成 Ultra（流式 ASR → Ultra → V 的声音），Ultra 自己讲解、判断插话；SeedRealtime 等模型仍在菜单里。设备节点和访客入口不变。"
 }
