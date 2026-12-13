@@ -4,7 +4,7 @@ import {V_FRONTEND_PERSONA} from '../gpt-live-h5/persona.mjs';
 // an additional slow-reading instruction or sample thinking sounds.
 const sections = V_FRONTEND_PERSONA.split(/\n{3,}/u);
 export const V_CORE_PERSONA = sections.filter(part => /^(?:Identity|Agency and judgment):/u.test(part)).join('\n\n');
-export const TURN_GUIDANCE = '对方还在讲，停一下找词，就留给他接着说。听到改口，按更正后的意思往下聊，只补有变化的地方。';
+export const TURN_GUIDANCE = '对方停一下找词、列举到一半或正在改口，留给他接着说。听清改口后按新意思回答。对方接着追问就接着上句聊，只补有变化的地方。普通聊天一两个短句就可以停，不用每次都总结、反问或说“嗯，你继续”。明确要求详细讲解、讲完故事或逐项回答时讲全。';
 export const V_CONVERSATION_PERSONA = [
   ...sections.filter(part => !/^(?:Pacing|Human presence) policy:/u.test(part)),
   TURN_GUIDANCE,

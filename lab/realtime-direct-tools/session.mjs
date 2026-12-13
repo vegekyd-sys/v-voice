@@ -960,7 +960,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           const cleanup=work.then(()=>{},()=>{});cleanup.outlives=Boolean(shelved.id);cleanup.afterCall=afterCall;s.localCleanups.add(cleanup);
           cleanup.then(()=>{s.localCleanups.delete(cleanup);if(s.closed&&!s.backend.snapshot()&&![...s.localCleanups].some(w=>w.afterCall))detached.delete(s);});
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
-          const output=await work;
+          // Actual execution, not a model's claim or a status query. The voice
+          // that owns this call may acknowledge a long wait or a screen receipt.
+          const voice = /^\s*makaron\s+edit\b/u.test(command) && !mediaStatusQuestion(requestToken.text) ? s.toolOwners.get(callId) : null;
+          voice?.toolActivity?.(callId, 'image');
+          const output=await work.finally(() => voice?.toolActivity?.(callId, 'finished'));
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
@@ -980,6 +984,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             finishing?.catch(()=>{});
             const presentation=await s.mediaDeliveries.get(url);
             audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'published',shown:presentation?.shown===true,ackMs:Date.now()-publishedAt});
+            if (kind === 'image' && presentation?.shown === true && current(s) && !executionSignal.aborted) voice?.toolActivity?.(callId, 'shown');
             const fact=finishing?await finishing:null;
             if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
             if(fact)return {...output,media:{...output.media,id:fact.id,...(fact.name?{name:fact.name}:{}),...(fact.from?{from:fact.from}:{}),...(fact.references?{references:fact.references}:{}),...(fact.see?{see:fact.see}:{})},presentation:{...presentation,shown:presentation.shown||assets.shown(s.id,fact.id)},
@@ -993,6 +998,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(name==='process'&&args.action!=='list'&&!s.processes.has(args.sessionId))throw Error('只能管理本次电话发起的执行会话');
       if(name==='exec')args={...args,yieldMs:1000,...(!s.actorScoped&&Object.keys(toolEnvironment).length?{env:{...args.env,...toolEnvironment}}:{})};
       audit({type:'tool.invoke',voiceSessionId:s.id,callId,name,args});
+      if (name === 'memory_search') s.toolOwners.get(callId)?.toolActivity?.(callId, 'memory');
       const invokedAt=performance.now();
       const result=await s.gateway.request('tools.invoke',{agentId:s.agentId,sessionKey:s.sessionKey,name,args},{timeoutMs:180000});
       const gatewayMs=performance.now()-invokedAt;

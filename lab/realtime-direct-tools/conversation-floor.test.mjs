@@ -150,6 +150,112 @@ test('Ultra decides an interruption even when the line ends between the first an
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+test('a correction crossing the floor deadline owns the only lookup and the only reply', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  const old = Promise.withResolvers(), prompts = [], issued = [];
+  const {s, floor, heard, events} = await ultra(t, async function* ({messages}) {
+    const i = prompts.push(messages);
+    if (i === 1) await old.promise;
+    if (i <= 2) yield {type:'tools', calls:[{id:i === 1 ? 'old' : 'corrected', name:'web_search', arguments:'{}'}]};
+    else yield {type:'text',text:'成都周末晴。'};
+  });
+  s.bridge.request.onToolCall = call => floor.gate(s, 'tool', null, () => issued.push(call.callId), call);
+  // Same boundary as a long, split interruption. No intermediate ASR update is required.
+  s.bridge.utteranceEnded('查一下周末的天气');
+  t.mock.timers.tick(579);
+  s.bridge.partial('换');
+  old.resolve();
+  await flush();
+  t.mock.timers.tick(3421);
+  await flush();
+  assert.deepEqual(issued, []);
+  assert.deepEqual(heard, []);
+  assert.equal(events.filter(e=>e.type==='audio.clear').length, 0);
+  t.mock.timers.tick(291);
+  s.bridge.utteranceEnded('换个城市，成都');
+  await flush();
+  assert.deepEqual(issued, ['corrected']);
+  assert.equal(prompts[1].findLast(m=>m.role==='user').content, '查一下周末的天气，换个城市，成都');
+  s.bridge.submitToolResult('old', {result:'stale'});
+  s.bridge.submitToolResult('corrected', {result:'晴'});
+  await flush();
+  t.mock.timers.tick(12000);
+  await flush();
+  assert.equal(prompts.length, 3);
+  assert.equal(heard.filter(kind=>kind==='audio').length, 1);
+  assert.equal(events.filter(e=>e.type==='audio.clear').length, 1);
+});
+
+test('a silent draft outside playback cannot start a tool over a new partial either', async t => {
+  const old = Promise.withResolvers(), prompts = [];
+  const {s, heard} = await ultra(t, async function* ({messages}) {
+    if (prompts.push(messages) === 1) {
+      await old.promise;
+      yield {type:'tools', calls:[{id:'old', name:'web_search', arguments:'{}'}]};
+    } else yield {type:'text',text:'好，先不查。'};
+  });
+  s.playing = false;
+  s.bridge.playbackState(false);
+  s.bridge.utteranceEnded('查一下天气');
+  s.bridge.partial('等');
+  old.resolve();
+  await flush();
+  assert(!heard.includes('tool'));
+  s.bridge.utteranceEnded('等下先别查了');
+  await flush();
+  assert(!heard.includes('tool'));
+  assert.equal(prompts[1].findLast(m=>m.role==='user').content, '查一下天气，等下先别查了');
+  assert.equal(heard.filter(kind=>kind==='audio').length, 1);
+});
+
+for (const playing of [true,false]) test('a lost ASR final can never authorize an obsolete tool, playing='+playing, async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'], now: 10000});
+  const pending = Promise.withResolvers();
+  const {s, heard} = await ultra(t, async function* () {
+    await pending.promise;
+    yield {type:'tools',calls:[{id:'stale',name:'web_search',arguments:'{}'}]};
+  });
+  s.playing = playing;
+  s.bridge.playbackState(playing);
+  s.bridge.now = Date.now;
+  s.bridge.utteranceEnded('帮我查一下');
+  s.bridge.partial('我');
+  const draft = s.bridge.response;
+  pending.resolve();
+  await flush();
+  for (const changed of ['我想', '我想先', '我想先说']) {
+    t.mock.timers.tick(3500);
+    s.bridge.partial(changed);
+    await flush();
+    assert.ok(draft.inputWait);
+    assert.ok(!heard.includes('tool'));
+  }
+  t.mock.timers.tick(1501);
+  await flush();
+  assert.equal(draft.inputWait, null);
+  assert.ok(!heard.includes('tool'));
+  assert.equal(s.bridge.toolsOut(), false);
+});
+
+test('handing over a call retires a paused tool draft silently', async t => {
+  const pending = Promise.withResolvers();
+  const {s, heard} = await ultra(t, async function* () {
+    await pending.promise;
+    yield {type:'tools',calls:[{id:'stale',name:'web_search',arguments:'{}'}]};
+  });
+  s.playing = false;
+  s.bridge.playbackState(false);
+  s.bridge.utteranceEnded('查一下');
+  s.bridge.partial('等');
+  pending.resolve();
+  await flush();
+  s.bridge.hold(true);
+  await flush();
+  s.bridge.hold(false);
+  assert.ok(!heard.includes('tool'));
+  assert.equal(s.bridge.replyOpen(), false);
+});
+
 test('a correction arriving before Ultra has judged the first words cancels that unheard round and its tool', async t => {
   let finishFirst;
   const initial = new Promise(resolve => { finishFirst = resolve; });

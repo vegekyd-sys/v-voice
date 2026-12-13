@@ -449,6 +449,22 @@ test('discussion mode is kept as flags and numbers, never words',async t=>{
  assert.deepEqual([rows[3].type,rows[3].callId,rows[3].said],['discussion.started','host-lesson-1',true]);
 });
 
+test('input costs include abandoned drafts, never the words or audio', async t => {
+ const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,
+   pausedDraft:true,toolPending:'SECRET',recognized:false,text:'SECRET',raw:'SECRET',pcm:'SECRET'};
+ assert(f.log.audit(row));
+ for(const n of [-1,1001,2.5,'4',null])assert.equal(f.log.audit({...row,draftsStarted:n}),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows.length,2);
+ assert.equal(rows[1].draftsStarted,4);
+ assert.equal(rows[1].pausedDraft,true);
+ assert.equal(rows[1].recognized,false);
+ assert.equal(rows[1].toolPending,undefined);
+});
+
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
  const f=await fixture(t);f.created('v1','ultra');
  const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,

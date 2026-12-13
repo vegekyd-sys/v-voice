@@ -97,6 +97,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
+      if(event.stage==='ultra-input'){
+        if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
+        const safe={stage:event.stage,draftsStarted:event.draftsStarted};
+        for(const key of ['pausedDraft','toolPending','recognized'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        return enqueue({...owner,type:event.type,...safe});
+      }
       // Only timings/counts for Ultra's ASR final -> bridge audio path. A
       // cancelled draft can cost synthesis even though no word is played.
       if(event.stage==='ultra-turn'||event.stage==='ultra-held-withdrawn'){

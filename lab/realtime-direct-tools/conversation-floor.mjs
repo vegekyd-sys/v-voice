@@ -1,5 +1,12 @@
 import {splitSpoken} from './playback-position.mjs';
 
+// A changed ASR partial buys quiet time, never an unlimited extension.
+// Share the limit between a new answer and one over a playing line.
+export function correctionDelay(elapsedMs, judgeMs = 0) {
+  const quiet = Math.max(judgeMs, 4000);
+  return Math.max(0, Math.min(quiet, 3 * quiet - elapsedMs));
+}
+
 // A short "go on" lets the playing line finish. Anything else (including a
 // correction, or "let ME continue") must get a real decision. ASR sometimes
 // prefixes this request with a fragment of the very line on the speaker.
@@ -199,13 +206,22 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
     // use the independent judge. Either route has one cancellable deadline.
     const own = traitsOf(s).floorOverSpeech === true && s.bridge?.answersFloor === true;
     const timeout = speechYield?.judgeMs ?? 3000;
-    floor.timer = setTimeout(() => rule(null), own ? Math.max(timeout, 4000) : timeout);
-    floor.timer.unref?.();
     if (own) {
       const started = Date.now();
+      // A model deadline is not the caller's deadline. Each changed partial of
+      // a correction gets the same quiet window. Bound even a broken stream
+      // that keeps rewriting the partial, and never change the other judges.
+      floor.extend = () => {
+        clearTimeout(floor.timer);
+        floor.timer = setTimeout(() => rule(null), correctionDelay(Date.now() - started, timeout));
+        floor.timer.unref?.();
+      };
+      floor.extend();
       floor.answer = toV => rule({toV, ms: Date.now() - started});
       return;
     }
+    floor.timer = setTimeout(() => rule(null), timeout);
+    floor.timer.unref?.();
     const {said, ahead} = splitSpoken(s.playbackText.text, position.playedMs, position.totalMs);
     const recent = [asked.request, ...asked.passed].filter(Boolean).slice(-4).map(text => ({role: 'user', text}));
     void Promise.resolve().then(() => floorJudge({said, ahead, heard, recent})).then(rule, () => rule(null));
@@ -239,6 +255,7 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
     const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
     return {
       awaitingFloorAnswer,
+      onFloorInputProgress() { if (awaitingFloorAnswer()) s.floor.extend(); },
       scriptedPlaying: () => Boolean(floorJudge && current(s) && !s.speakerRouting && stillPlaying(s)),
       spokenSoFar() {
         const position = current(s) && stillPlaying(s);

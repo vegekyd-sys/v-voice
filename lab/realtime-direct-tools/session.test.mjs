@@ -4454,6 +4454,8 @@ test('a Doubao that explains in its own words has no lesson tool and is told to 
  const session=f.upstream.sent.find(e=>e.type==='session.create').session;
  assert(!session.tools.some(tool=>tool.name==='explain_on_board'));
  assert.match(session.instructions,/你说的话会被自动配成屏幕上的图示/u);assert.doesNotMatch(session.instructions,/调用 explain_on_board 时只说/u);
+ assert.doesNotMatch(session.instructions,/六到十句|当面讲课/u);
+ assert.match(session.instructions,/详细讲解、完整清单或故事时按要求讲全/u);
  assert.equal(f.service.unscripted(f.reservation.voiceSessionId),true);
  const production=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson});
  t.after(()=>production.service.dispose());

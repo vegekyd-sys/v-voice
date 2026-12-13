@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME, ULTRA_RESULT_NOTE} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -114,6 +114,7 @@ test('a partial that stays the same starts the answer; a different final starts 
   await settle();
   assert.equal(h.requests.length, 3);
   assert.equal(h.requests[1].signal.aborted, true);
+  assert.deepEqual(h.events.filter(e=>e.diagnostic?.stage==='ultra-input').map(e=>e.diagnostic.draftsStarted), [1,1]);
   assert.deepEqual(h.requests[2].messages.at(-1), {role: 'user', content: '那下周呢去哪里'});
 });
 
@@ -339,6 +340,334 @@ test('a tool result after V already answered with the call: "-" says nothing, an
   await settle();
   assert.equal(h.requests.length, 2);
   assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['双击机身的键就行。']);
+});
+
+const searchRound = [{type:'tools',calls:[{id:'pending',name:'web_search',arguments:'{"query":"天气"}'}]}];
+const wordsOf = h => h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text);
+const advance = async (t, ms = 0) => {
+  t.mock.timers.tick(ms);
+  await new Promise(resolve => setImmediate(resolve));
+};
+
+test('acoustic pauses start one draft; neither active speech nor a lagging fragment starts a request', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  const h = harness({options: {now: Date.now, speculateMs: 100}, replies: [searchRound]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  const voice = () => h.bridge.sendAudio(pcm(vowel(0.2, -24, 160)));
+  const quiet = () => h.bridge.sendAudio(Buffer.alloc(320 * 20));
+  voice();
+  h.bridge.partial('查一', {start:0, end:200});
+  await advance(t, 100);
+  assert.equal(h.requests.length, 0, 'still talking');
+  voice();
+  quiet();
+  await advance(t, 100);
+  assert.equal(h.requests.length, 0, 'newer words are already in the audio');
+  h.bridge.partial('查一下天气', {start:0, end:400});
+  await advance(t, 100);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.calls.length, 0);
+  h.bridge.utteranceEnded('查一下天气。', {start:0, end:400});
+  await advance(t);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.requests.length, 1);
+});
+
+test('a final during voiced audio always goes through immediately, even on short utterances', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  const h = harness({options: {now:Date.now, speculateMs:100}});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.bridge.sendAudio(pcm(vowel(0.2, -25, 160)));
+  h.bridge.partial('好', {start:0, end:200});
+  await advance(t, 100);
+  assert.equal(h.requests.length, 0);
+  h.bridge.utteranceEnded('好。', {start:0, end:200});
+  assert.equal(h.requests.length, 1);
+  await advance(t);
+  await advance(t, 1);
+  h.bridge.sendAudio(Buffer.alloc(6400));
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(wordsOf(h), ['好的。']);
+});
+
+for (const streaming of [true,false]) test('a correction between written words and first sound retracts the unheard draft, streaming='+streaming, async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h = harness({options:{now:Date.now}, ttsMs:300, replies:[
+    [{type:'text',text:'那我先查一查杭州。'}, ...(streaming ? [{wait:200}, ...searchRound] : [])],
+    [{type:'text',text:'好，改成成都。'}],
+  ]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查一下杭州。');
+  await advance(t);
+  await advance(t,100);
+  h.say('不',{final:false});
+  await advance(t,300);
+  assert.deepEqual(wordsOf(h), []);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.audio.length, 0);
+  h.say('不，改成成都。');
+  await advance(t);
+  await advance(t,300);
+  assert.deepEqual(wordsOf(h), ['好，改成成都。']);
+  assert.equal(h.requests.length, 2);
+  assert.deepEqual(h.requests[1].messages.filter(m=>m.role==='user').map(m=>m.content), ['查一下杭州。不，改成成都。']);
+  assert.equal(h.requests[1].messages.some(m=>m.role==='assistant'),false);
+  assert.equal(h.calls.length, 0);
+});
+
+test('a result arriving in the middle of a follow-up listens to the final, then answers both once', async t => {
+  const h = harness({replies:[searchRound, [{type:'text',text:'成都周五晴。'}]]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查查成都天气');
+  await settle();
+  h.say('我指', {final:false});
+  h.bridge.submitToolResult('pending',{result:'周五晴'});
+  await settle();
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(wordsOf(h), []);
+  h.say('我指周五');
+  await settle();
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].messages.findLast(m=>m.role==='user').content, '我指周五');
+  assert.match(h.requests[1].messages.find(m=>m.role==='tool').content, /周五晴/);
+  assert.deepEqual(wordsOf(h), ['成都周五晴。']);
+});
+
+test('a long-running tool leaves the conversation open and its late result follows, never races, a reply', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h = harness({options:{now:Date.now},replies:[searchRound,
+    [{wait:550},{type:'text', text:'带把伞就行。'}], [{type:'text', text:'对了，成都周五有雨。'}]]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查一下成都的天气');
+  await advance(t);
+  await advance(t, 5000);
+  h.say('那我现在怎么收拾行李？');
+  await advance(t);
+  assert.equal(h.requests.length, 2, 'the tool is already slow, no additional wait');
+  assert.match(h.requests[1].messages.find(m=>m.role==='tool').content, /running/);
+  await advance(t,100);
+  h.bridge.submitToolResult('pending',{result:'周五有雨'});
+  await advance(t);
+  assert.equal(h.requests.length, 2, 'do not run two simultaneous answers');
+  await advance(t,450);
+  await advance(t,1);
+  await advance(t,1);
+  assert.equal(h.requests.length, 3);
+  assert.ok(h.requests[2].messages.some(m=>m.role==='assistant'&&m.content==='带把伞就行。'));
+  assert.deepEqual(wordsOf(h), ['带把伞就行。','对了，成都周五有雨。']);
+  assert.equal(h.calls.length, 1);
+  await advance(t, 12000);
+  assert.equal(h.requests.length, 3);
+});
+
+test('a fast result can join the new question, but cannot hold it for seconds', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h = harness({options:{now:Date.now},replies:[searchRound,[{type:'text',text:'当然。'}]]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查一下天气');
+  await advance(t);
+  h.say('能聊点别的吗？');
+  await advance(t, 150);
+  assert.equal(h.requests.length, 1);
+  await advance(t, 350);
+  assert.equal(h.requests.length, 2);
+  await advance(t, 1);
+  assert.deepEqual(wordsOf(h), ['当然。']);
+});
+
+test('an interruption and the result that came while hearing it produce one answer, not another result turn', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h = harness({options:{now: Date.now}, scripted:()=>true, replies:[
+    [{type:'text',text:'我查一下天气。'}, ...searchRound], [{type:'text',text:'周五下雨。'}],
+  ]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('那天气呢？');
+  await advance(t);
+  await advance(t,1);
+  h.bridge.playbackState(true);
+  h.say('等等',{final:false});
+  h.bridge.submitToolResult('pending', {result:'周五下雨'});
+  await advance(t);
+  h.say('等等，我是说周五。');
+  await advance(t);
+  h.bridge.playbackState(false);
+  await advance(t,1);
+  await advance(t,1);
+  assert.equal(h.requests.length, 2);
+  assert.deepEqual(wordsOf(h), ['我查一下天气。','周五下雨。']);
+});
+
+test('a fresh lookup answers while an earlier picture is still rendering; each parallel set answers once', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  const h = harness({options: {now: Date.now}, replies: [
+    [{type:'tools',calls:[{id:'image', name:'create_visual', arguments:'{}'}]}],
+    [{type:'tools',calls:['today','tomorrow'].map(id=>({id, name:'web_search', arguments:'{}'}))}],
+    [{type:'text',text:'今天晴，明天有雨。'}],
+    [{type:'text',text:'好，图也出来了。'}],
+  ]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('画一只小猫。');
+  await advance(t);
+  await advance(t, 5000);
+  h.say('顺便查一下今明两天的天气？');
+  await advance(t);
+  h.bridge.submitToolResult('tomorrow', {result:'雨'});
+  await advance(t);
+  assert.equal(h.requests.length, 2);
+  h.bridge.submitToolResult('today', {result:'晴'});
+  await advance(t);
+  await advance(t, 1);
+  assert.deepEqual(wordsOf(h), ['今天晴，明天有雨。']);
+  assert.equal(h.bridge.toolsOut(), true);
+  h.bridge.submitToolResult('image', {result:'图片已显示'});
+  await advance(t);
+  await advance(t, 1);
+  assert.deepEqual(wordsOf(h), ['今天晴，明天有雨。','好，图也出来了。']);
+  assert.equal(h.requests.length, 4);
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.bridge.toolsOut(), false);
+});
+
+test('repeated in-flight call IDs do not dispatch twice or strand the original answer', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h = harness({options:{now:Date.now}, replies:[
+    [{type:'tools', calls:[...searchRound[0].calls,...searchRound[0].calls]}],
+    searchRound, [{type:'text',text:'查到了，周五晴。'}],
+  ]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查个天气。');
+  await advance(t);
+  await advance(t, 2000);
+  h.say('查到了吗？');
+  await advance(t);
+  assert.equal(h.calls.length, 1);
+  h.bridge.submitToolResult('pending', {result:'晴'});
+  await advance(t);
+  await advance(t, 1);
+  assert.deepEqual(wordsOf(h), ['查到了，周五晴。']);
+  assert.equal(h.bridge.toolsOut(), false);
+  assert.equal(h.requests[2].messages.filter(m=>m.role==='tool').length, 1);
+});
+
+test('a wait expiring during an echo still answers the real question exactly once', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h = harness({options:{now:Date.now}, playbackEcho:text=>text==='扬声器回声', replies:[
+    searchRound, [{type:'text',text:'好，先聊别的。'}], [{type:'text',text:'- 好，先聊别的。'}],
+  ]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查个天气。');
+  await advance(t);
+  h.say('可以先聊别的吗？');
+  await advance(t, 200);
+  h.bridge.playbackState(true);
+  h.say('扬', {final:false});
+  await advance(t, 300);
+  h.bridge.playbackState(false);
+  h.say('扬声器回声');
+  await advance(t);
+  await advance(t, 1);
+  assert.deepEqual(wordsOf(h), ['好，先聊别的。']);
+  h.bridge.submitToolResult('pending', {result:'晴'});
+  await advance(t);
+  await advance(t, 1);
+  assert.deepEqual(wordsOf(h), ['好，先聊别的。']);
+});
+
+test('for a long memory lookup only one truthful aside is heard, including parallel calls', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  const h = harness({options: {now: Date.now}, replies: [
+    [{type:'tools', calls: ['a', 'b'].map(id => ({id, name:'memory_search', arguments:'{}'}))}],
+    [{type:'text', text:'之前选的是周五。'}],
+  ]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('我们上次约的是哪天？');
+  await advance(t);
+  h.bridge.toolActivity('a', 'memory');
+  h.bridge.toolActivity('b', 'memory');
+  await advance(t, 1000);
+  assert.equal(h.audio.length, 0);
+  await advance(t, 400);
+  await advance(t, 1);
+  assert.equal(h.audio.length, 1);
+  assert.equal(h.audio[0].source, 'tool-progress');
+  assert.match(wordsOf(h)[0], /记录/u);
+  h.bridge.submitToolResult('a', {result:'周五'});
+  h.bridge.submitToolResult('b', {result:'周五'});
+  await advance(t);
+  await advance(t, 1);
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].messages.at(-1).content, ULTRA_RESULT_NOTE);
+  assert.equal(wordsOf(h).length, 2);
+  assert.deepEqual(h.clears, []);
+});
+
+for (const event of ['fast', 'ready', 'talk', 'close', 'held']) test('a pending aside never delays the answer or talks over a caller: '+event, async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  const h = harness({options: {now: Date.now}, ttsMs: 500, replies: [
+    [{type:'tools', calls:[{id:'a', name:'memory_search', arguments:'{}'}]}],
+    [{type:'text', text:'约的是周五。'}],
+  ]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('上次约的是哪天？');
+  await advance(t);
+  h.bridge.toolActivity('a', 'memory');
+  await advance(t, event === 'fast' ? 300 : 1400);
+  if (event === 'talk') h.say('等一下', {final:false});
+  if (event === 'close') h.bridge.close();
+  if (event === 'held') h.bridge.hold(true);
+  h.bridge.submitToolResult('a', {result:'周五'});
+  await advance(t);
+  await advance(t, 500);
+  assert.deepEqual(wordsOf(h), ['fast','ready'].includes(event) ? ['约的是周五。'] : []);
+  assert.equal(h.bridge.recentTurns().some(m=>m.role==='assistant' && /记录/u.test(m.text)), false);
+  assert.deepEqual(h.clears, []);
+  assert.ok(!h.audio.some(a => a.source === 'tool-progress'));
+});
+
+test('a picture can be discussed while it is being made and confirmed only when actually shown', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  const h = harness({options: {now: Date.now}, replies: [
+    [{type:'text',text:'好，换成蓝色。'}, {type:'tools',calls:[{id:'a',name:'create_visual',arguments:'{}'}]}],
+    [{type:'text',text:'屋顶现在是深蓝色的。'}],
+  ]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('把屋顶改成蓝色');
+  await advance(t);
+  h.bridge.toolActivity('a', 'image');
+  await advance(t, 1);
+  await advance(t, 7800);
+  assert.deepEqual(wordsOf(h), ['好，换成蓝色。']);
+  await advance(t, 500);
+  await advance(t, 1);
+  assert.match(wordsOf(h)[1], /还在/u);
+  assert.ok(!wordsOf(h).some(s => /好了|出来了/u.test(s)));
+  await advance(t, 5800);
+  h.bridge.toolActivity('a', 'finished');
+  await advance(t, 110);
+  assert.equal(wordsOf(h).length, 2);
+  h.bridge.toolActivity('a', 'shown');
+  await advance(t, 1);
+  await advance(t, 1);
+  assert.match(wordsOf(h)[2], /图出来了/u);
+  h.bridge.submitToolResult('a', {result:'深蓝屋顶'});
+  await advance(t);
+  await advance(t, 1);
+  assert.equal(wordsOf(h)[3], '屋顶现在是深蓝色的。');
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.calls.length, 1);
 });
 
 test('a lesson: V says its short line, nothing more until the script, which is said word for word', async () => {
