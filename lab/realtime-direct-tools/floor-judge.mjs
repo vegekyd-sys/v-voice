@@ -109,8 +109,9 @@ const OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions';
  */
 export function createOpenAIDecisionEvaluator({apiKey, model = 'gpt-6-luna', fetchImpl = fetch} = {}) {
   if (!apiKey) throw Error('an OpenAI key is required');
-  return async (state, questions, signal) => {
-    const [[name, question]] = Object.entries(questions);
+  // Each question is its own request, all at once: one request carries one question's guidance as developer text, and
+  // a second question in it went unasked (12-12: the goodbye question beside the hand-on one was never sent).
+  const ask = async (state, name, question, signal) => {
     const response = await fetchImpl(OPENAI_DECISIONS_URL, {method: 'POST', signal, headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
       // The judgement guidance goes in as developer text and the predicate stays one short question:
       // on the 39 replay cases this separates requests (min 0.91) from side talk better than putting
@@ -121,7 +122,16 @@ export function createOpenAIDecisionEvaluator({apiKey, model = 'gpt-6-luna', fet
     if (!response.ok) throw Error(`decisions HTTP ${response.status}`);
     const answer = (await response.json())?.answers?.find(item => item?.name === name && item.type === 'predicate');
     const noul = Number(answer?.probability);
-    return {answers: {[name]: {type: 'noul', noul: Number.isFinite(noul) ? noul : NaN}}};
+    return [name, {type: 'noul', noul: Number.isFinite(noul) ? noul : NaN}];
+  };
+  return async (state, questions, signal) => {
+    const entries = Object.entries(questions);
+    // The first question is the one the caller depends on: it fails the call; a later one that fails is only missing.
+    const [first, ...rest] = await Promise.all(entries.map(([name, question], index) => {
+      const asked = ask(state, name, question, signal);
+      return index ? asked.catch(() => null) : asked;
+    }));
+    return {answers: Object.fromEntries([first, ...rest].filter(Boolean))};
   };
 }
 

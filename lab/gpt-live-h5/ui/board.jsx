@@ -7,6 +7,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
+import {createZoomHold, fitZoom} from '../board-fit.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
 import {callLink, distanceLabel, routeLink, sketchMap} from '../place-links.mjs';
@@ -1197,12 +1198,12 @@ function useFit(scroller, page, key) {
     // Measuring at zoom 1 and fitting again forces layout. Remember the fitted
     // geometry so the observer notification from our own resize does not refit it.
     let fitted;
+    const hold = createZoomHold();
     const geometry = () => [outer.clientWidth, outer.clientHeight,
       ...Array.from(inner.children, child => child.offsetWidth + 'x' + child.offsetHeight)].join('/');
     const fit = () => {
       if (fitted === geometry()) return;
       const wide = outer.clientWidth >= 640, least = wide ? .62 : .78, edge = getComputedStyle(outer), room = outer.clientHeight - (parseFloat(edge.paddingTop) || 0) - (parseFloat(edge.paddingBottom) || 0);
-      let zoom = 1;
       // How a page with a canvas is laid out, by the panel's own shape (not the window's: on a desktop the
       // panel is half the window): lying on its side, the canvas on the left and the written blocks beside it;
       // wide but upright, the canvas on top and the blocks two abreast under it; narrow, one under another.
@@ -1215,14 +1216,13 @@ function useFit(scroller, page, key) {
       inner.style.setProperty('--zoom', '1'); inner.style.zoom = '1';
       // Three main blocks in one column leave half a wide panel empty: they go two abreast from the start.
       if (wide && !(dense.key === key && dense.on) && inner.querySelectorAll(':scope > .board-block[data-size="wide"]').length >= 3) { setDense({key, on: true}); return; }
-      for (let pass = 0; pass < 4; pass++) {
-        const height = inner.getBoundingClientRect().height;
-        if (height <= room + 1 || zoom <= least) break;
-        // Two columns before small print.
-        if (pass === 0 && wide && height > room * 1.25 && !(dense.key === key && dense.on) && inner.querySelectorAll(':scope > .board-block[data-size="wide"]').length >= 2) { setDense({key, on: true}); return; }
-        zoom = Math.max(least, zoom * Math.max(.72, Math.sqrt(room / height) * .99));
-        inner.style.zoom = String(zoom); inner.style.setProperty('--zoom', String(zoom));
-      }
+      // Two columns before small print.
+      const full = inner.getBoundingClientRect().height;
+      if (wide && full > room * 1.25 && !(dense.key === key && dense.on) && inner.querySelectorAll(':scope > .board-block[data-size="wide"]').length >= 2) { setDense({key, on: true}); return; }
+      const draw = zoom => { inner.style.zoom = String(zoom); inner.style.setProperty('--zoom', String(zoom)); };
+      const asked = fitZoom({room, least, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
+      // (Held: a flow that stands up when drawn full size made the page flip between two sizes, see board-fit.mjs.)
+      draw(hold.settle(`${outer.clientWidth}x${room}`, asked));
       fitted = geometry();
     };
     fit();
@@ -1244,7 +1244,7 @@ function useFit(scroller, page, key) {
           for (const node of record.removedNodes) if (node.nodeType === 1) observer.unobserve(node);
           for (const node of record.addedNodes) if (node.nodeType === 1) observer.observe(node);
         }
-        fitted = null;
+        fitted = null; hold.reset();
         later();
       });
       pieces.observe(inner, {childList:true});

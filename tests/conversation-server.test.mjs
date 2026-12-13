@@ -12,10 +12,10 @@ async function fixture(t,options={}){
  const calls=[];let serial=0;
  const bridge=createLiveH5Server({enableGrok:true,basePath:'/voice',publicOrigin:origin,accessToken:'legacy'.repeat(8),conversationEntries:options.entries??entries,callSummarize:options.summarize??(async()=>'讨论了计划。'),personalReply:options.personalReply,feishuAccounts:options.feishuAccounts??{},
  gateway:{request:async(method,args)=>{calls.push({method,args});if(method==='sessions.describe')return {session:options.resolve?options.resolve(args):{key:args.key,agentId:'makaron'}};if(method==='send'&&options.omitReceiptChat)return {messageId:'om_fixture'};if(method==='send')return {messageId:'om_fixture',chatId:args.to.startsWith('ou_')?'oc_dm_fixture':args.to};if(method==='tools.invoke')return {ok:true,output:{details:{ok:true,messageId:args.args.messageId}}};return method==='talk.client.create'?{voiceSessionId:'native-'+(++serial),model:'gpt-live-1-codex',transport:'webrtc',offerUrl:'/plugins/openai/realtime/calls'}:{ok:true};}},
- directVoice:{models:()=>[],reserve:async args=>{calls.push({method:'direct.reserve',args});return {voiceSessionId:'direct-'+(++serial),provider:args.model};},close:async()=>{},handleEvent:()=>{},dispose:async()=>{},...options.directVoice},offer:options.offer??(async()=> '')});
+ directVoice:{models:()=>[],reserve:async args=>{calls.push({method:'direct.reserve',args});return {voiceSessionId:'direct-'+(++serial),provider:args.model};},close:async()=>{},handleEvent:()=>{},dispose:async()=>{},...options.directVoice},offer:options.offer??(async()=> ''),...options.server});
  await new Promise(r=>bridge.server.listen(0,'127.0.0.1',r));t.after(()=>bridge.dispose());
  const request=(id,path,cookie,body)=>new Promise((resolve,reject)=>{
- const req=httpRequest({hostname:'127.0.0.1',port:bridge.server.address().port,path:`/voice/api/${path}${id?'?phone='+id:''}`,method:body===undefined?'GET':'POST',headers:{host:new URL(origin).host,origin,...(cookie?{cookie}:{}),'content-type':'application/json'}},res=>resolve(new Response(Readable.toWeb(res),{status:res.statusCode,headers:res.headers})));req.on('error',reject);req.end(body===undefined?undefined:JSON.stringify(body));});
+ const req=httpRequest({hostname:'127.0.0.1',port:bridge.server.address().port,path:`/voice/api/${path}${id?(path.includes('?')?'&':'?')+'phone='+id:''}`,method:body===undefined?'GET':'POST',headers:{host:new URL(origin).host,origin,...(cookie?{cookie}:{}),'content-type':'application/json'}},res=>resolve(new Response(Readable.toWeb(res),{status:res.statusCode,headers:res.headers})));req.on('error',reject);req.end(body===undefined?undefined:JSON.stringify(body));});
  const login=async entry=>{const r=await request(entry.id,'access','',{access:entry.accessToken});assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0];};
  const html=(id,cookie)=>new Promise((resolve,reject)=>{
   const req=httpRequest({hostname:'127.0.0.1',port:bridge.server.address().port,path:`/voice/${id?'?phone='+id:''}`,headers:{host:new URL(origin).host,...(cookie?{cookie}:{})}},res=>resolve(new Response(Readable.toWeb(res),{status:res.statusCode,headers:res.headers})));req.on('error',reject);req.end();});
@@ -135,6 +135,39 @@ for(const kind of ['group','dm'])test(`${kind} call uses lifecycle cards and sum
  f.bridge.emit(event);assert.equal(f.calls.filter(c=>c.method==='send').length,2);
  const direct=await f.request(scopedEntries[0].id,'session',cookie,{model:'seeduplex',replySync:false,replyTarget:{to:'oc_foreign'}});assert.equal(direct.status,200);
  assert.equal(f.calls.find(c=>c.method==='direct.reserve').args.replyTarget.to,scopedEntries[0].sessionKey.split(':').at(-1));
+});
+
+test('a call keeps its board with its report: its own conversation reads it and its photographs, another cannot',async t=>{
+ const {mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+ const dir=await mkdtemp(join(tmpdir(),'voice-board-history-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ // An invented page: one note and one photograph.
+ const page={serial:1,rev:3,title:'水壶怎么烧开',blocks:[{id:'a',t:'sticky',text:'冷水'},{id:'b',t:'photo',query:'电水壶'}],focus:'a',pending:null};
+ const forgotten=[];
+ const board={available:true,run:async()=>({reason:'none'}),scene:()=>page,canvas:()=>forgotten.length?{zones:[],active:''}:{zones:[page],active:'z1'},forget:id=>forgotten.push(id)};
+ const enabled=entries.map(e=>({...e,replySync:true}));
+ const f=await fixture(t,{entries:enabled,feishuAccounts:{accounts:{lab:{appId:'existing-account'}}},server:{board,callReportsDirectory:dir,
+  boardPhotos:{cached:async query=>query==='电水壶'?{type:'image/png',bytes:Buffer.from('kettle')}:null,find:async()=>null}}});
+ const cookie=await f.login(enabled[0]);
+ const first=await(await f.request(enabled[0].id,'session',cookie,{})).json();
+ await f.request(enabled[0].id,'offer',cookie,{voiceSessionId:first.voiceSessionId,sdp:'v=0\r\n'});
+ await f.request(enabled[0].id,'call-control-input',cookie,{voiceSessionId:first.voiceSessionId,revision:1,turnId:'u1',text:'水壶怎么烧开',final:true});
+ await f.request(enabled[0].id,'close',cookie,first);
+ for(let i=0;f.bridge.releaseReadiness().backgroundTasks&&i<100;i++)await new Promise(r=>setTimeout(r,2));
+ assert.deepEqual(forgotten,[first.voiceSessionId],'kept before the director let it go');
+ const card=JSON.parse(f.calls.filter(c=>c.method==='send').at(-1).args.message);
+ const id=new URL(card.body.elements.at(-1).behaviors[0].default_url).searchParams.get('call');
+ let kept;for(let i=0;i<100;i++){kept=await f.request(enabled[0].id,`calls/${id}/board`,cookie);if(kept.status===200)break;await new Promise(r=>setTimeout(r,5));}
+ assert.equal(kept.status,200);
+ const record=await kept.json();
+ assert.equal(record.frames.length,1);assert.equal(record.voiceSessionId,undefined);
+ assert.deepEqual(record.pages[record.frames[0].zones[0]].blocks.map(b=>b.id),['a','b']);
+ const name=record.photos['电水壶'];assert.match(name,/^[0-9a-f]{32}\.png$/u);
+ const photo=await f.request(enabled[0].id,`calls/${id}/board-photo?name=${name}`,cookie);
+ assert.equal(photo.status,200);assert.equal(photo.headers.get('content-type'),'image/png');assert.equal(await photo.text(),'kettle');
+ assert.equal((await f.request(enabled[0].id,`calls/${id}/board-photo?name=${'0'.repeat(32)}.png`,cookie)).status,404);
+ const foreign=await f.login(enabled[1]);
+ assert.equal((await f.request(enabled[1].id,`calls/${id}/board`,foreign)).status,404);
+ assert.equal((await f.request(enabled[1].id,`calls/${id}/board-photo?name=${name}`,foreign)).status,404);
 });
 
 for(const model of ['seeduplex','grok','gpt-live'])test(`legacy personal ${model} shares reply routing without changing its session or tool identity`,async t=>{

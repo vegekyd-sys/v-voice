@@ -5,6 +5,8 @@ export const IDLE_HANGUP_DEFAULTS = Object.freeze({idleMs: 120_000, maxCallMs: 3
 export const IDLE_FAREWELL = Object.freeze({
   silence: '好像没人在说话了，我先挂了，有事再叫我。',
   'max-duration': '这通电话聊了快一个小时了，我先挂了，有事再打给我。',
+  // The caller said goodbye and V answered without ending the call (task-promise.mjs).
+  farewell: '好，拜拜，下次聊。',
 });
 
 // One place to tune every client: VOICE_IDLE_HANGUP_MS / VOICE_MAX_CALL_MS

@@ -29,6 +29,9 @@ const {createVoiceMediaCli} = await from('lab/realtime-direct-tools/media-cli.mj
 const {createBoardDirector, boardCompletionFromEnv} = await from('lab/gpt-live-h5/board-director.mjs');
 const shelfModule = await from('lab/gpt-live-h5/board-assets.mjs');
 const {TOOLS} = await from('lab/realtime-direct-tools/tools.mjs');
+// The model traits as the service builds them from its environment (VOICE_MODEL_TRAITS): the Candidate's, as on its calls.
+const capabilities = await from('lab/realtime-direct-tools/capabilities.mjs');
+const traitsFor = capabilities.traitsWith ? capabilities.traitsWith(process.env.VOICE_MODEL_TRAITS, capabilities.traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS ?? '').split(','))) : undefined;
 // ROUTING_MODEL: the voice model (seeduplex, or seedrealtime on SeedDuplex's adapter as in production).
 const voiceModel = process.env.ROUTING_MODEL || 'seeduplex';
 // ROUTING_JUDGE=1: the real Decisions judge of the code under test watches each turn (task-promise.mjs), so a request
@@ -38,6 +41,16 @@ const taskPromise = judgeKey ? await (async () => {
   const {createOpenAIDecisionEvaluator} = await from('lab/realtime-direct-tools/floor-judge.mjs');
   const {createTaskPromiseJudge} = await from('lab/realtime-direct-tools/task-promise.mjs');
   return createTaskPromiseJudge({evaluate: createOpenAIDecisionEvaluator({apiKey: judgeKey, model: process.env.VOICE_FLOOR_JUDGE_MODEL || process.env.VOICE_GPT_LIVE_DECISIONS_MODEL || 'gpt-6-luna'})});
+})() : null;
+// ROUTING_THINK=1: the lesson tool is V's tool for thinking (VOICE_LESSON_THINK, lite-backend.mjs), its writer a stand-in
+// that answers with the case's `setup.script` as a discussion. ROUTING_DISCUSSION_JUDGE=1 (code that has discussion.mjs):
+// each caller turn after it is judged as on a call, and the verdict recorded.
+const think = process.env.ROUTING_THINK === '1';
+const discussionKey = process.env.ROUTING_DISCUSSION_JUDGE === '1' ? (process.env.VOICE_GPT_LIVE_DECISIONS_API_KEY || process.env.OPENAI_API_KEY) : null;
+const discussionJudge = discussionKey ? await (async () => {
+  const {createOpenAIDecisionEvaluator} = await from('lab/realtime-direct-tools/floor-judge.mjs');
+  const {createDiscussionJudge} = await from('lab/realtime-direct-tools/discussion.mjs');
+  return createDiscussionJudge({evaluate: createOpenAIDecisionEvaluator({apiKey: discussionKey, model: process.env.VOICE_FLOOR_JUDGE_MODEL || process.env.VOICE_GPT_LIVE_DECISIONS_MODEL || 'gpt-6-luna'})});
 })() : null;
 if (process.env.ROUTING_JUDGE === '1' && !taskPromise) throw Error('ROUTING_JUDGE=1 but no Decisions credential in this environment');
 // (Code from before the check existed has no such module.)
@@ -71,7 +84,7 @@ async function run(item, round) {
   const backend = item.setup?.backend; let taskAt = 0, deliveredAt = 0;
   const seen = {model: {}, sent: {}, client: {}}, count = (bag, name) => { bag[name] = (bag[name] ?? 0) + 1; };
   const began = Date.now(), stamp = () => Date.now() - began;
-  let turnAt = 0, instructionChars = 0, toolCount = 0, lastDone = 0, lastActivity = 0, busyAt = 0;
+  let audioAt = 0, turnAt = 0, instructionChars = 0, toolCount = 0, lastDone = 0, lastActivity = 0, busyAt = 0;
   let closing = false;
   const effect = (kind, detail = '') => { if (closing) return; record.effects.push({at: stamp(), turn: turnAt ? 1 : 0, kind, detail: String(detail).slice(0, 400)}); lastActivity = Date.now(); };
   const fail = name => item.setup?.fail?.[name];
@@ -116,7 +129,7 @@ async function run(item, round) {
   }
   class Client extends EventEmitter {
     readyState = 1;
-    send(raw) { let event; try { event = JSON.parse(raw); } catch { return; } count(seen.client, event.type); if (event.type === 'error') record.errors.push('client: ' + String(event.message ?? event.error ?? '').slice(0, 160)); if (event.type === 'ready') this.ready = true; if (event.type === 'transcript' && typeof event.text === 'string' && event.final !== false) record.transcript.push({at: stamp(), role: event.role, text: event.text.slice(0, 600)}); if (event.type === 'transcript' && event.role === 'assistant' && turnAt && typeof event.text === 'string') record.said = event.text.slice(0, 300); if (event.type === 'transcript' && event.role === 'user' && turnAt && typeof event.text === 'string') record.heard = event.text.slice(0, 200); }
+    send(raw) { let event; try { event = JSON.parse(raw); } catch { audioAt = Date.now(); return; } count(seen.client, event.type); if (event.type === 'error') record.errors.push('client: ' + String(event.message ?? event.error ?? '').slice(0, 160)); if (event.type === 'ready') this.ready = true; if (event.type === 'transcript' && typeof event.text === 'string' && event.final !== false) record.transcript.push({at: stamp(), role: event.role, text: event.text.slice(0, 600)}); if (event.type === 'transcript' && event.role === 'assistant' && turnAt && typeof event.text === 'string') record.said = event.text.slice(0, 300); if (event.type === 'transcript' && event.role === 'user' && turnAt && typeof event.text === 'string') record.heard = event.text.slice(0, 200); }
     close() { if (this.readyState === 3) return; this.readyState = 3; this.emit('close'); }
   }
   class Server { handleUpgrade(_req, socket, _head, done) { done(socket); } close() {} }
@@ -126,8 +139,9 @@ async function run(item, round) {
   assets.share = async query => ({url: 'https://picsum.photos/id/1015/900/600.jpg', until: Date.now() + 30 * 60000});
   const cli = createVoiceMediaCli({environment: {PATH: process.env.PATH, MAKARON_API_KEY: 'ROUTING_EVAL_ONLY', STANDIN_SPEED: '6', TMPDIR: out}, binary: standin, pollIntervalMs: 800, baseDirectory: out});
   const mediaCli = item.setup?.entry === 'no-executor' ? null : {forCall: async () => { const runner = await cli.forCall(); return {...runner, execute: (command, ...rest) => { effect('make', command); return runner.execute(command, ...rest); }}; }};
-  const lesson = new Proxy({available: true, source: 'service', audience: 'owner',
-    prepare: async ({topic, result}) => { effect('lesson', topic); if (result && backend?.script) return {title: String(topic).slice(0, 12), say: backend.script, show: []}; return {title: String(topic).slice(0, 12), say: '（评测替身讲稿）好，这件事简单说是这样的。', show: []}; }}, {get: (target, name) => name in target ? target[name] : () => null});
+  const lesson = new Proxy({available: true, source: 'service', audience: 'owner', ...(think ? {think: {opening: 0}} : {}),
+    prepare: async ({topic, result}) => { effect('lesson', topic);
+      if (think) return {kind: 'discuss', say: item.setup?.script ?? '（评测替身看法）我建议先做最小的一步，两周后看数据再定。', handoff: null}; if (result && backend?.script) return {title: String(topic).slice(0, 12), say: backend.script, show: []}; return {title: String(topic).slice(0, 12), say: '（评测替身讲稿）好，这件事简单说是这样的。', show: []}; }}, {get: (target, name) => name in target ? target[name] : () => null});
   const calendar = async args => { effect('lookup', 'feishu_calendar ' + JSON.stringify(args)); if (fail('feishu_calendar')) throw Error(fail('feishu_calendar')); return AGENDA; };
   const larkRead = async args => { effect('lookup', 'lark_read ' + JSON.stringify(args)); if (fail('lark_read')) throw Error(fail('lark_read')); return {items: []}; };
   // Places (code that has them): the lookup and the route are stand-ins that find nothing; what was asked is the record.
@@ -137,9 +151,9 @@ async function run(item, round) {
   let service, timer;
   const client = new Client();
   try {
-    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seeduplex: key, seedrealtime: key}, ...(taskPromise ? {taskPromise} : {}), ...(taskReply ? {taskReply} : {}), mediaCli, assets, lesson, calendar, larkRead, places,
+    service = createDirectVoiceService({gateway, wsModule: {WebSocket: Spy, WebSocketServer: Server}, apiKeys: {seeduplex: key, seedrealtime: key}, ...(taskPromise ? {taskPromise} : {}), ...(discussionJudge ? {discussionJudge} : {}), ...(traitsFor ? {traitsFor} : {}), ...(taskReply ? {taskReply} : {}), mediaCli, assets, lesson, calendar, larkRead, places,
       ...(materialModule && boardModel ? {materialCheck: materialModule.createMaterialCheck({complete: boardModel})} : {}), loadContext: async () => '', searchAcknowledgment: 'off',
-      audit: event => { if (/^task\.reply-/u.test(event.type)) record.judged.push({at: stamp(), type: event.type.slice(5)}); if (/^task\.promise-/u.test(event.type)) record.judged.push({at: stamp(), type: event.type.slice(13), ...(event.handOn !== undefined ? {handOn: event.handOn, probability: event.probability} : {}), ...(event.looked ? {looked: event.looked} : {}), ...(event.followOn ? {followOn: true} : {})}); if (event.type === 'tool.delivered' && event.name === 'delegate_to_v') deliveredAt = Date.now(); if (backend && /^(backend\.|lesson\.|tool\.delivered)/u.test(event.type)) record.audits = [...(record.audits ?? []), {at: stamp(), type: event.type, ...(event.name ? {name: event.name} : {})}]; board.observe?.(event); assets.observe?.(event); if (event.type === 'tool.delivered' && event.status && event.status !== 'ok') record.errors.push(`${event.name}: ${event.status}`); }});
+      audit: event => { if (/^discussion\./u.test(event.type)) record.judged.push({at: stamp(), ...event}); if (/^task\.reply-/u.test(event.type)) record.judged.push({at: stamp(), type: event.type.slice(5)}); if (/^task\.promise-/u.test(event.type)) record.judged.push({at: stamp(), type: event.type.slice(13), ...(event.handOn !== undefined ? {handOn: event.handOn, probability: event.probability} : {}), ...(event.looked ? {looked: event.looked} : {}), ...(event.followOn ? {followOn: true} : {})}); if (event.type === 'tool.delivered' && event.name === 'delegate_to_v') deliveredAt = Date.now(); if (backend && /^(backend\.|lesson\.|tool\.delivered)/u.test(event.type)) record.audits = [...(record.audits ?? []), {at: stamp(), type: event.type, ...(event.name ? {name: event.name} : {})}]; board.observe?.(event); assets.observe?.(event); if (event.type === 'tool.delivered' && event.status && event.status !== 'ok') record.errors.push(`${event.name}: ${event.status}`); }});
     const reservation = await service.reserve({model: voiceModel, sessionKey: 'agent:makaron:feishu:group:routing_eval', inputSampleRate: 16000, ...(item.setup?.entry === 'bound' ? {sessionBound: true} : {})});
     const id = reservation.voiceSessionId;
     service.upgrade({}, client, Buffer.alloc(0), id, reservation.relayTicket);
@@ -168,9 +182,11 @@ async function run(item, round) {
       await say(text);
       const asked = Date.now();
       // Until the answer has ended and nothing more has been set going for a while.
-      for (const deadline = asked + (last ? 22000 : 16000); Date.now() < deadline && client.readyState === 1;) {
+      // (A turn before the last may set a script going that is read for 15 s or more: the next thing is said once it has
+      // been heard out, as a caller would; said over it, the voice model never took it as a turn.)
+      for (const deadline = asked + (last ? 22000 : think ? 40000 : 16000); Date.now() < deadline && client.readyState === 1;) {
         await delay(100);
-        if (lastDone && Date.now() - lastDone > (last ? item.settleMs ?? 2600 : 1500) && Date.now() - busyAt > 1500 && (!lastActivity || Date.now() - lastActivity > 2600)) break;
+        if (lastDone && Date.now() - lastDone > (last ? item.settleMs ?? 2600 : think ? 2600 : 1500) && Date.now() - busyAt > (think && !last ? 2600 : 1500) && (!think || last || Date.now() - audioAt > 2000) && (!lastActivity || Date.now() - lastActivity > 2600)) break;
       }
     }
     if (item.then?.length) {

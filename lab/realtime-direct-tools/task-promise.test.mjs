@@ -59,7 +59,7 @@ test('the judge asks one probability question and keeps the words out of its ver
   const judge=createTaskPromiseJudge({evaluate:async (state,questions)=>{seen={state,questions};return {answers:{handOn:{type:'noul',noul:0.8}}};}});
   const verdict=await judge({request:'帮我查一下',said:''});
   assert.equal(verdict.handOn,true);assert.equal(verdict.probability,0.8);
-  assert.deepEqual(Object.keys(seen.questions),['handOn']);assert.equal(seen.questions.handOn.type,'noul');
+  assert.deepEqual(Object.keys(seen.questions),['handOn','farewell']);assert.equal(seen.questions.handOn.type,'noul');assert.equal(seen.questions.farewell.type,'noul');
   assert.equal((await createTaskPromiseJudge({evaluate:async()=>{throw Error('down');}})({request:'x'})).handOn,null);
 });
 
@@ -210,4 +210,53 @@ test('the judge with no lookup: a question only the caller can answer waits; V s
   assert.match(rubric,/哪怕顺口说了“告诉我我马上帮你查”，也是在等来电者回答，是否/u);
   assert.match(rubric,/不管来电者这句话识别成了什么（语音识别会错），都是是/u);
   assert.match(seen.state.facts,/没有调用任何工具/u);
+});
+
+// Made-up words only.
+function farewellHarness({handOn=false,farewell=true}={}) {
+  let t=0;const started=[],ended=[],events=[],asked=[];
+  const live={current:true,ending:false,routed:false,background:false,pending:0,playing:false,userSpeaking:false};
+  const recovery=createTaskTurnRecovery({now:()=>t,state:()=>live,
+    judge:async input=>{asked.push(input);return {handOn,probability:handOn?0.9:0.1,farewell,farewellProbability:farewell?0.95:0.05,ms:280};},
+    start:input=>started.push(input),end:input=>ended.push(input),audit:event=>events.push(event)});
+  const at=async ms=>{t=ms;recovery.tick();await new Promise(resolve=>setImmediate(resolve));};
+  return {recovery,started,ended,events,asked,live,at};
+}
+
+test('a goodbye V answered without ending the call is ended by the host, once', async () => {
+  const h=farewellHarness();
+  h.recovery.user('好，那先这样吧，回头聊。');h.recovery.assistant('好，那计划就先定这样。');
+  await h.at(1600);await h.at(1700);
+  assert.deepEqual(h.ended,[{request:'好，那先这样吧，回头聊。',said:'好，那计划就先定这样。'}]);assert.equal(h.started.length,0);
+  await h.at(5000);assert.equal(h.ended.length,1);
+  const judged=h.events.find(e=>e.type==='task.promise-judged');assert.equal(judged.farewell,true);assert.equal(judged.farewellProbability,0.95);
+});
+
+test('V ending the call itself is never judged; a turn that is no goodbye is not ended', async () => {
+  const a=farewellHarness();a.recovery.user('那就这样，再见');a.recovery.started('end_call');await a.at(5000);await a.at(6000);
+  assert.equal(a.asked.length,0);assert.equal(a.ended.length,0);
+  const b=farewellHarness({farewell:false});b.recovery.user('这个话题先这样，我们聊下一个');b.recovery.assistant('好，你说。');await b.at(1600);await b.at(1700);
+  assert.equal(b.ended.length,0);
+});
+
+test('a task asked for with the goodbye is still handed on before the call ends', async () => {
+  const h=farewellHarness({handOn:true});
+  h.recovery.user('帮我把明天的会议整理一下，拜拜');h.recovery.assistant('好的。');
+  await h.at(1600);await h.at(1700);
+  assert.equal(h.started.length,1);assert.equal(h.ended.length,1);
+});
+
+test('without an end hook a goodbye verdict does nothing', async () => {
+  let t=0;const started=[];
+  const recovery=createTaskTurnRecovery({now:()=>t,state:()=>({current:true,pending:0}),judge:async()=>({handOn:false,farewell:true,farewellProbability:0.9}),start:input=>started.push(input)});
+  recovery.user('拜拜');recovery.assistant('好。');t=1600;recovery.tick();await new Promise(resolve=>setImmediate(resolve));t=1700;recovery.tick();
+  assert.equal(started.length,0);
+});
+
+test('the goodbye question is answered beside the hand-on question and has its own threshold', async () => {
+  const judgeAt=value=>createTaskPromiseJudge({evaluate:async()=>({answers:{handOn:{type:'noul',noul:0.1},farewell:{type:'noul',noul:value}}})});
+  assert.equal((await judgeAt(0.85)({request:'那先这样，拜拜'})).farewell,true);
+  assert.equal((await judgeAt(0.7)({request:'先这样'})).farewell,false);
+  const missing=await createTaskPromiseJudge({evaluate:async()=>({answers:{handOn:{type:'noul',noul:0.1}}})})({request:'x'});
+  assert.equal(missing.farewell,false);assert.equal(missing.farewellProbability,null);
 });

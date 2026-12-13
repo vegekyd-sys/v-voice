@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createLessonWriter} from './board-lesson.mjs';
-import {THINK_HEAD, createLiteLookups, lookupText, sayAs, thoughtOf} from './lite-backend.mjs';
+import {THINK_HEAD, createLiteLookups, lessonWriterFromEnv, lookupText, sayAs, thoughtOf} from './lite-backend.mjs';
 
 // Every fixture here is invented.
 
@@ -47,10 +47,11 @@ test('lookups run side by side; the web and memory each wait only up to their ow
     if (name === 'web_search') return later(args.query.startsWith('慢') ? 200 : 5, {details: {results: [{title: '网页', url: 'https://example.net/', snippet: '摘要'}]}});
     return later(5, {events: []});
   };
-  const lookups = createLiteLookups({invoke, record: event => events.push(event), context: () => '用户：周末去哪\nV：去公园', capMs: 30, memoryCapMs: 80, prefetchMs: 100, today: () => '2030-01-02'});
+  const lookups = createLiteLookups({invoke, record: event => events.push(event), capMs: 30, memoryCapMs: 80, prefetchMs: 100, today: () => '2030-01-02'});
   assert.match(lookups.background('call'), /^$/u);
   await lookups.prefetch('call');
-  assert.match(lookups.background('call'), /^【这通电话所在会话的最近记录】用户：周末去哪\nV：去公园\n【memory_search】/u);
+  // (The conversation record is the call's own context now, call-context.mjs: the background is the lookups alone.)
+  assert.match(lookups.background('call'), /^【memory_search】/u);
   assert.equal(events[0].type, 'lesson.prefetch');
   const found = await lookups.gather('call', {topic: '番茄', ask: '番茄怎么种'});
   assert.match(found.memory, /片段/u, 'memory past the web\'s cap but within its own is used');
@@ -97,4 +98,52 @@ test('thinking: the writer is told the call and its lookups, and hands the openi
   assert.equal(parts.length, 1);
   assert.equal(once.opened, undefined);
   assert.equal(once.say, '我觉得先修稳定性。上周掉线投诉最多。新功能可以等一等。你觉得呢？');
+});
+
+test('with the call\'s own context the writer gets the whole call and the earlier record apart, and no `before`', async () => {
+  const asked = [];
+  const director = {streams: true, note: () => {}, expect: () => {}};
+  const written = JSON.stringify({kind: 'discuss', title: '先做哪个', lines: [{say: '先修稳定性。', show: ''}, {say: '你觉得呢？', show: ''}]});
+  const writer = createLessonWriter({director, scriptInstructions: '讲解规范', think: {opening: 0},
+    complete: async function* ({messages}) { asked.push(messages); yield written; }});
+  const call = '[00:05] 来电者：下一步做什么\n[00:09] V：先修稳定性。';
+  await writer.prepare({owner: 'c2', topic: '下一步', ask: '下一步做什么', call, earlier: '（以下是之前的记录）\nV：语音通话纪要：…', background: '背景'});
+  await writer.prepare({owner: 'c2', topic: '还有呢', ask: '还有呢', call: call + '\n[00:20] 来电者：还有呢', earlier: '', background: '背景'});
+  const first = JSON.parse(asked[0][1].content), second = JSON.parse(asked[1][1].content);
+  assert.equal(first.call, call);
+  assert.match(first.earlier, /之前的记录/u);
+  assert.equal('conversation' in first, false);
+  assert.deepEqual(Object.keys(first).slice(-2), ['call', 'ask'], 'what is happening now is nearest to the answer');
+  assert.equal('before' in second, false, 'what was said before is in `call`, with whether it was heard');
+  assert.match(THINK_HEAD, /call 是这通电话从开头到现在的经过/u);
+  assert.match(THINK_HEAD, /earlier 是这通电话打来之前/u);
+});
+
+test('the writer is DeepSeek\'s own API, never OpenRouter, thinking only when an effort is named', async () => {
+  const requests = [], fetchImpl = async (url, init) => { requests.push({url, body: JSON.parse(init.body), key: init.headers.authorization}); return {ok: false, status: 500}; };
+  const drain = async complete => { try { for await (const _ of complete({messages: [{role: 'user', content: 'x'}]})); } catch {} };
+  assert.equal(lessonWriterFromEnv({OPENROUTER_API_KEY: 'router'}, {fetchImpl}), null, 'no OpenRouter, whatever is configured');
+  // Production's settings today name an OpenRouter model: on DeepSeek's API that is deepseek-flash.
+  await drain(lessonWriterFromEnv({OPENROUTER_API_KEY: 'router', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_MODEL: 'deepseek/deepseek-v4.1-flash', VOICE_LESSON_THINK_REASONING: 'none'}, {fetchImpl}));
+  await drain(lessonWriterFromEnv({VOICE_LESSON_THINK_API_KEY: 'own', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_REASONING: 'low', VOICE_BOARD_ENDPOINT: 'https://elsewhere.invalid/chat'}, {fetchImpl}));
+  await drain(lessonWriterFromEnv({DEEPSEEK_API_KEY: 'ds', VOICE_LESSON_THINK_MODEL: 'deepseek-pro'}, {fetchImpl, maxTokens: 1600}));
+  assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.thinking?.type, r.body.reasoning_effort ?? null, r.body.max_tokens]), [
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer board', 'disabled', null, 4000],
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer own', 'enabled', 'low', 4000],
+    ['api.deepseek.com', 'deepseek-pro', 'Bearer ds', 'disabled', null, 1600]]);
+});
+
+test('with a gateway key the writer is the gateway\'s ultrafast model, and its fallback stays on DeepSeek\'s own API', async () => {
+  const requests = [], fetchImpl = async (url, init) => { requests.push({url, body: JSON.parse(init.body), key: init.headers.authorization}); return {ok: false, status: 500}; };
+  const drain = async complete => { try { for await (const _ of complete({messages: [{role: 'user', content: 'x'}]})); } catch {} };
+  // Production's settings name an OpenRouter-style model for DeepSeek; the gateway does not take it.
+  const env = {OPENROUTER_API_KEY: 'router', VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_MODEL: 'deepseek/deepseek-v4.1-flash', VOICE_LESSON_THINK_REASONING: 'low'};
+  await drain(lessonWriterFromEnv(env, {fetchImpl}));
+  await drain(lessonWriterFromEnv({...env, VOICE_LESSON_THINK_REASONING: 'none'}, {fetchImpl, maxTokens: 1600, route: 'deepseek'}));
+  await drain(lessonWriterFromEnv({VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw', VOICE_LESSON_THINK_GATEWAY_MODEL: 'vendor/other'}, {fetchImpl}));
+  assert.equal(lessonWriterFromEnv({VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw'}, {route: 'deepseek'}), null, 'no DeepSeek key: no fallback');
+  assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.reasoning_effort ?? null, r.body.thinking?.type ?? null]), [
+    ['ai-gateway.vercel.sh', 'deepseek/deepseek-v4.1-flash-1017-ultrafast', 'Bearer gw', 'low', null],
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer board', null, 'disabled'],
+    ['ai-gateway.vercel.sh', 'vendor/other', 'Bearer gw', null, null]]);
 });
