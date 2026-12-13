@@ -96,3 +96,17 @@ test('V\'s words heard back written with other characters of the same sound are 
   // A character read two ways is read in its words.
   assert.equal(playbackEchoAfterLike('银行几点关门呀', '行了，银行五点关门。'), false);
 });
+
+test('speech indexes are private to a call and track captions including corrections and adjacent replies', () => {
+  const a = createPlaybackText(), b = createPlaybackText();
+  for (const [id, text, final] of [['a','白鹭站在',false],['a','湖边。',false],['a','白鹿站在湖边。',true],['b','湖边有小船。',true]]) {
+    a.observe(text,{responseId:id,final});
+    for (const heard of ['白鹿','白鹭站在湖边','白鹿站在湖边湖边有小船','湖边有小船','先停一下']) {
+      assert.equal(a.echo(heard), playbackEchoLike(heard,a.text));
+      assert.equal(a.echo(heard,{after:true}), playbackEchoAfterLike(heard,a.recent));
+      assert.equal(b.echo(heard,{after:true}), false);
+    }
+  }
+  assert.equal(a.echo('白鹿站在湖边',{after:true}),true);
+  assert.equal(a.echo('白鹿'),false);
+});

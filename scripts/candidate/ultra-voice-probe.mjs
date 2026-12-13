@@ -1,13 +1,15 @@
 // Drives UltraVoiceBridge with real ASR, Ultra and TTS. Invented caller lines, stubbed tools (nothing reaches V's backend).
 // Usage (on V, as the Candidate user): node scripts/candidate/ultra-voice-probe.mjs <environment.private.json> <voice dir> [speculateMs=100] [endWindowMs=400]
 // Cloud PCM only: synthetic caller speech into the real bridge. It is not a call and not a hardware check.
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 const [,, envFile, dir, speculateArg = '100', windowArg = '400'] = process.argv;
 const raw = JSON.parse(readFileSync(envFile, 'utf8')); const env = raw.env ?? raw;
 const {UltraVoiceBridge, createUltraChat, createUltraSpeech} = await import(dir + '/lab/realtime-direct-tools/ultra-voice-provider.mjs');
 const {TOOLS} = await import(dir + '/lab/realtime-direct-tools/tools.mjs');
 const {V_FRONTEND_PERSONA} = await import(dir + '/lab/gpt-live-h5/persona.mjs');
+const policy = dir + '/lab/realtime-direct-tools/live-dialogue-policy.mjs';
+const persona = existsSync(policy) ? (await import(policy)).V_CONVERSATION_PERSONA : V_FRONTEND_PERSONA;
 const {V_ONE_VOICE_POLICY} = await import(dir + '/lab/gpt-live-h5/one-voice-policy.mjs');
 const {voiceHintRules} = await import(dir + '/lab/gpt-live-h5/board-lesson.mjs');
 const {CANVAS_SCRIPT_INSTRUCTIONS} = await import(dir + '/lab/gpt-live-h5/board-cue.mjs');
@@ -27,7 +29,7 @@ async function caller(text) {
 // Invented background, about the size of a real call's context.
 const context = '\n\n# 这个会话之前的记录（虚构示例）\n' + Array.from({length: 60}, (_, i) => `用户：我们第${i + 1}个版本的语音延迟还是有点高，你觉得问题在哪里？\nV：可能是识别结束得太晚，也可能是模型首字慢，我们可以分开量一下。`).join('\n');
 const tools = [...TOOLS.filter(t => ['web_search', 'memory_search', 'current_time', 'end_call', 'delegate_to_v'].includes(t.name))];
-const instructions = `${V_FRONTEND_PERSONA}\n\n${V_ONE_VOICE_POLICY}\n\n你是 V，现在通过语音入口交流。当前上海时间：${new Date().toLocaleString('sv-SE', {timeZone: 'Asia/Shanghai'})}。${context}`;
+const instructions = `${persona}\n\n${V_ONE_VOICE_POLICY}\n\n你是 V，现在通过语音入口交流。当前上海时间：${new Date().toLocaleString('sv-SE', {timeZone: 'Asia/Shanghai'})}。${context}`;
 const log = []; let firstAudio = new Map(), currentTurn = null;
 const bridge = new UltraVoiceBridge({instructions, tools, inputSampleRate: 16000,
   onAudio: (pcm, meta) => { if (currentTurn && !currentTurn.firstAudio) currentTurn.firstAudio = now(); },

@@ -459,8 +459,21 @@ const search = answers => async url => {
   return image(bytes.buffer, 'image/png');
 };
 
+// Wait for the background writer, checking each snapshot a new call could read.
+async function savedDecisions(path, complete) {
+  const {readFile} = await import('node:fs/promises');
+  for (let i = 0; i < 200; i++) {
+    try {
+      const saved = JSON.parse(await readFile(path, 'utf8'));
+      if (complete(saved)) return saved;
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await new Promise(done => setTimeout(done, 5));
+  }
+  assert.fail('the latest picture decisions were not saved');
+}
+
 test('a picture found to be the wrong thing is dropped and never chosen for that name again: the next result is found instead', async () => {
-  const {mkdtemp, rm, readdir, readFile} = await import('node:fs/promises');
+  const {mkdtemp, rm, readdir} = await import('node:fs/promises');
   const {tmpdir} = await import('node:os');
   const {join} = await import('node:path');
   const directory = await mkdtemp(join(tmpdir(), 'board-photos-'));
@@ -475,17 +488,42 @@ test('a picture found to be the wrong thing is dropped and never chosen for that
   assert.equal((await finder.find('绒绒兔 宝可梦')).title, '绒绒兔', 'and it is what the page is given from now on');
   assert.deepEqual(seen.filter(event => event.type === 'board.photo-judged').map(({fits, why, host}) => [fits, why, host]), [[false, 'check', 'games.example']]);
   await finder.confirm('绒绒兔 宝可梦');
-  await new Promise(resolve => setTimeout(resolve, 30));
+  const judged = await savedDecisions(join(directory, 'judged.json'), saved => saved.hosts['dex.example']?.good === 1);
   // A later call (a new process): the right one comes from disk, and the wrong one is not chosen even when not on disk.
   const later = make();
   assert.equal((await later.find('绒绒兔 宝可梦')).title, '绒绒兔');
-  const judged = JSON.parse(await readFile(join(directory, 'judged.json'), 'utf8'));
   assert.deepEqual(Object.keys(judged.names), ['绒绒兔 宝可梦']);
   assert.deepEqual(judged.hosts['games.example'], {bad: 1, good: 0, at: judged.hosts['games.example'].at});
   for (const name of await readdir(directory)) if (name !== 'judged.json') await rm(join(directory, name));
   const fresh = make();
   assert.equal((await fresh.find('绒绒兔 宝可梦')).title, '绒绒兔', 'the skill table is skipped by its address');
   await rm(directory, {recursive: true, force: true});
+});
+
+test('quick corrections keep both rejections and publish a complete new file for the next call', async t => {
+  const {mkdtemp, rm, open, writeFile, stat} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const directory = await mkdtemp(join(tmpdir(), 'board-photos-'));
+  const path = join(directory, 'judged.json');
+  const original = JSON.stringify({names: {}, hosts: {'dex.example': {good: 1, bad: 0, at: Date.now()}}});
+  await writeFile(path, original, {mode: 0o600});
+  const reader = await open(path, 'r');
+  t.after(async () => { await reader.close(); await rm(directory, {recursive: true, force: true}); });
+  const keys = ['晨星狐', '绒绒兔'];
+  const answers = Object.fromEntries(keys.map((title, i) => [title, [{title, site: 'dex.example', id: 'art' + i}]]));
+  const make = () => createPhotoFinder({lookup, braveKey: 'k', braveGapMs: 0, languages: [], wait: async () => {}, directory, fetchImpl: search(answers)});
+  const finder = make();
+  for (const key of keys) assert.ok(await finder.find(key));
+  for (const key of keys) await finder.again(key, {look: false, why: 'asked'});
+  const saved = await savedDecisions(path, value => Object.keys(value.names).length === keys.length);
+  assert.deepEqual(Object.keys(saved.names), keys);
+  assert.equal(saved.hosts['dex.example'].good, 1);
+  assert.equal(saved.hosts['dex.example'].bad, 2);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal(await reader.readFile('utf8'), original, 'a reader holding the previous file still has an intact snapshot');
+  const later = make();
+  assert.deepEqual(await Promise.all(keys.map(key => later.find(key))), [null, null]);
 });
 
 test('with no other picture, a wrong one is taken away: "none" is the answer for that name for a while', async () => {

@@ -1,3 +1,4 @@
+import {modelTraits} from './model-traits.mjs';
 import {iphoneBrowserEcho,openPhoneEcho} from './phone-echo.mjs';
 import {createTvMicEncoder, createTvOpusDecoder, warmTvOpus} from './tv-opus.mjs';
 // Gateway-owned PCM transport shared by Seeduplex and Grok. No provider key
@@ -10,14 +11,26 @@ export class PcmPlaybackQueue {
   // `growMs` / `maxMs`: a voice that arrives no faster than it plays (GPT Live) never gets ahead of
   // the network, so the window it starts with is all it has. Each time the queue runs dry in the
   // middle of a reply the window grows, up to `maxMs`, and stays grown for the call.
-  constructor(rate, prefillMs=120, maxFrames=8*1024*1024, {growMs=0,maxMs=prefillMs}={}) {
+  constructor(rate, prefillMs=120, maxFrames=8*1024*1024, {growMs=0,maxMs=prefillMs,burstStartMs=0}={}) {
     this.rate=rate;this.prefill=Math.ceil(rate*prefillMs/1000);this.grow=Math.ceil(rate*growMs/1000);this.maxPrefill=Math.ceil(rate*Math.max(prefillMs,maxMs)/1000);this.maxFrames=maxFrames;
     // A pause held for a voice that is behind (see `quietAhead`): what counts as quiet (about -42 dBFS), how
     // much quiet must already have played before it counts as a pause, and how long one pause may be held.
     // Kept on the instance: this class is also the source of the audio thread's copy.
+    // Several packets may arrive together (e.g. media held for turn.created).
+    // Keep the model's full reserve. One starvation disqualifies the link
+    // for the rest of this call, including across clears.
+    this.burstStarts=0;
+    this.burstUnderflows=0;
+    this.burstFrames=burstStartMs>0 ? Math.ceil(24*burstStartMs) : Infinity;
     this.quietSample=260;this.pauseMin=Math.ceil(rate*.12);this.holdMax=Math.ceil(rate*.5);this.reserveMax=Math.ceil(rate*.2);this.stretched=0;this.clear();
   }
-  starved(){this.underflows++;if(this.grow)this.prefill=Math.min(this.maxPrefill,this.prefill+this.grow);}
+  starved(){
+    if(this.startedEarly)this.burstUnderflows++;
+    this.startedEarly=false;
+    this.burstFrames=Infinity;
+    this.underflows++;
+    if(this.grow)this.prefill=Math.min(this.maxPrefill,this.prefill+this.grow);
+  }
   // GPT Live's voice is sent a little slower than it plays (measured: 91 to 98 packets for every 100 due,
   // none lost, nothing left out of its timestamps), so a queue played at full speed is eaten until it runs
   // dry in the middle of a word and waits to fill again: one to three breaks in every long answer. A
@@ -33,9 +46,9 @@ export class PcmPlaybackQueue {
     for(let i=0;i<span;i+=6)if(Math.abs(this.peek(i))>=this.quietSample)return false;
     return span>0;
   }
-  clear(){this.chunks=[];this.head=0;this.offset=0;this.frames=0;this.phase=0;this.wait=0;this.playing=false;this.consumed=0;this.underflows=0;this.lastPlayedAt=null;this.complete=false;this.holdUntilComplete=false;this.paused=false;this.held=0;this.quietRun=0;}
+  clear(){this.startedEarly=false;this.chunks=[];this.head=0;this.offset=0;this.frames=0;this.phase=0;this.wait=0;this.playing=false;this.consumed=0;this.underflows=0;this.lastPlayedAt=null;this.complete=false;this.holdUntilComplete=false;this.paused=false;this.held=0;this.quietRun=0;}
   hold(){this.holdUntilComplete=true;}
-  end(){this.complete=true;this.holdUntilComplete=false;}
+  end(){this.startedEarly=false;this.complete=true;this.holdUntilComplete=false;}
   push(pcm){this.complete=false;if(!(pcm instanceof Int16Array)||!pcm.length)throw Error('Invalid PCM');if(this.frames+pcm.length>this.maxFrames)throw Error('PCM queue overflow');this.chunks.push(pcm);this.frames+=pcm.length;}
   peek(offset){const c=this.chunks[this.head];const i=this.offset+offset;return i<c.length?c[i]:(this.chunks[this.head+1]?.[i-c.length]??c[c.length-1]);}
   advance(){this.offset++;this.frames--;this.consumed++;if(this.offset===this.chunks[this.head].length){this.chunks[this.head]=null;this.head++;this.offset=0;if(this.head>=32){this.chunks.splice(0,this.head);this.head=0;}}}
@@ -47,7 +60,16 @@ export class PcmPlaybackQueue {
     // Even a large first packet needs a real jitter window. Previously a
     // 244ms packet bypassed prefill and a next packet at 300ms caused a hole.
     // A complete response can start immediately: no more network frames await.
-    if(!this.playing){this.wait+=out.length;if(!this.complete&&this.wait<this.prefill)return;this.playing=true;this.wait=0;}
+    if(!this.playing){
+      this.wait+=out.length;
+      const ready=this.frames>=this.burstFrames && this.chunks.length-this.head>=2;
+      const wouldWait=!this.complete && this.wait<this.prefill;
+      if(wouldWait&&!ready)return;
+      this.startedEarly=wouldWait;
+      if(this.startedEarly)this.burstStarts++;
+      this.playing=true;
+      this.wait=0;
+    }
     const step=24000/this.rate;
     const waiting=this.frames*this.rate/24000;
     if(this.grow&&!this.complete&&this.quietRun>=this.pauseMin&&this.held<(waiting<this.prefill?this.holdMax:waiting<this.maxPrefill?this.reserveMax:0)&&this.quietAhead()){this.held+=out.length;this.stretched+=out.length;return;}
@@ -72,7 +94,7 @@ const DUCK_GAIN = ${DUCK_GAIN}, DUCK_STEP = ${DUCK_STEP};
 class Speaker extends AudioWorkletProcessor {
  constructor(options){super();const prefill=options?.processorOptions?.prefillMs??120,growMs=options?.processorOptions?.prefillGrowMs??0,maxMs=options?.processorOptions?.prefillMaxMs??prefill;this.reference=options?.processorOptions?.renderReference===true;this.ref=new Float32Array(Math.round(sampleRate/50));this.refPos=0;
  if(!Number.isFinite(prefill)||prefill<0||prefill>1000||!Number.isFinite(growMs)||growMs<0||!Number.isFinite(maxMs)||maxMs>1000)throw Error('Invalid playback buffer');
- this.outputMuted=false;this.gain=1;this.gainTarget=1;this.queue=new PcmPlaybackQueue(sampleRate,prefill,undefined,{growMs,maxMs});this.epoch=0;this.tick=0;this.firstNonzeroAt=null;
+ this.outputMuted=false;this.gain=1;this.gainTarget=1;this.queue=new PcmPlaybackQueue(sampleRate,prefill,undefined,{growMs,maxMs,burstStartMs:options?.processorOptions?.burstStartMs});this.epoch=0;this.tick=0;this.firstNonzeroAt=null;
  this.port.onmessage=({data:e})=>{if(e.type==='clear'){this.epoch=e.epoch;this.queue.clear();this.gainTarget=1;}
  else if(e.type==='duck'&&e.epoch===this.epoch)this.gainTarget=e.ducked===true?DUCK_GAIN:1;
  else if(e.type==='output-mute')this.outputMuted=e.muted===true;
@@ -85,7 +107,7 @@ class Speaker extends AudioWorkletProcessor {
  else if(this.gain!==1||this.gainTarget!==1)for(let i=0;i<out.length;i++){this.gain+=(this.gainTarget-this.gain)*DUCK_STEP;if(Math.abs(this.gain-this.gainTarget)<.001)this.gain=this.gainTarget;out[i]*=this.gain;}
  if(this.firstNonzeroAt===null){const index=out.findIndex(value=>value!==0);if(index>=0){this.firstNonzeroAt=currentTime+index/sampleRate;this.port.postMessage({type:'first-render',epoch:this.epoch,contextTime:this.firstNonzeroAt});}}
  if(this.reference)for(const value of out){this.ref[this.refPos++]=value;if(this.refPos===this.ref.length){this.port.postMessage({type:'render-reference',epoch:this.epoch,sampleRate,buffer:this.ref.buffer},[this.ref.buffer]);this.ref=new Float32Array(Math.round(sampleRate/50));this.refPos=0;}}
- if(++this.tick%8===0||before>0&&this.queue.frames===0)this.port.postMessage({type:'playback',epoch:this.epoch,consumed:this.queue.consumed,underflows:this.queue.underflows,stretchedMs:Math.round(this.queue.stretched*1000/sampleRate),lastPlayedAt:this.queue.lastPlayedAt,playing:this.queue.playing&&!this.queue.paused&&!this.outputMuted});return true;}
+ if(++this.tick%8===0||before>0&&this.queue.frames===0)this.port.postMessage({type:'playback',epoch:this.epoch,consumed:this.queue.consumed,underflows:this.queue.underflows,burstStarts:this.queue.burstStarts,burstUnderflows:this.queue.burstUnderflows,stretchedMs:Math.round(this.queue.stretched*1000/sampleRate),lastPlayedAt:this.queue.lastPlayedAt,playing:this.queue.playing&&!this.queue.paused&&!this.outputMuted});return true;}
 }
 class Mic extends AudioWorkletProcessor {
  constructor(){super();this.sum=0;this.count=0;this.phase=0;this.frame=new Int16Array(480);this.index=0;}
@@ -434,7 +456,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       // Buffer the greeting until the microphone filter can see its very first rendered frame.
       await phoneEcho?.initialized;
       if(closed)return;
-      speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:typeof renderReference==='function'}});
+      speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{burstStartMs:modelTraits(reservation.provider).burstStartMs,prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:typeof renderReference==='function'}});
     }
     speaker.port.postMessage({type:'output-mute',muted:outputMuted});speaker.port.postMessage({type:'clear',epoch});if(nativePaused)speaker.port.postMessage(yieldMessage(true));if(greetingHeld)speaker.port.postMessage({type:'hold',epoch});speaker.connect(context.destination);
     speaker.port.onmessage=({data:e})=>{
@@ -448,6 +470,11 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(e.type==='render-reference'){renderReference?.(e.buffer,e.sampleRate);return;}
       if(e.type==='error'){onError(Error('语音缓存过大，请重新拨号'));return;}
       if(e.type!=='playback')return;
+      // Cumulative per call. A clear cannot erase a fast start followed by a gap.
+      if(Number.isSafeInteger(e.burstStarts)){
+        stats.burstStarts=e.burstStarts;
+        stats.burstUnderflows=e.burstUnderflows;
+      }
       stats.queuedOutputBytes=Math.max(0,written-e.consumed)*2;stats.underflows=e.underflows;if(Number.isFinite(e.stretchedMs))stats.stretchedMs=e.stretchedMs;lastPlayedAt=e.lastPlayedAt;
       if(stats.queuedOutputBytes===0&&!e.playing)backendPlayback=false;
       activity(e.playing&&context.state==='running');reportBusy();

@@ -448,3 +448,40 @@ test('discussion mode is kept as flags and numbers, never words',async t=>{
  assert.deepEqual([rows[2].turn,rows[2].discussion,rows[2].probability,rows[2].ms,rows[2].toWriter],[2,true,0.9,300,false]);
  assert.deepEqual([rows[3].type,rows[3].callId,rows[3].said],['discussion.started','host-lesson-1',true]);
 });
+
+test('input costs include abandoned drafts, never the words or audio', async t => {
+ const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,
+   pausedDraft:true,toolPending:'SECRET',recognized:false,text:'SECRET',raw:'SECRET',pcm:'SECRET'};
+ assert(f.log.audit(row));
+ for(const n of [-1,1001,2.5,'4',null])assert.equal(f.log.audit({...row,draftsStarted:n}),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows.length,2);
+ assert.equal(rows[1].draftsStarted,4);
+ assert.equal(rows[1].pausedDraft,true);
+ assert.equal(rows[1].recognized,false);
+ assert.equal(rows[1].toolPending,undefined);
+});
+
+test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
+ const f=await fixture(t);f.created('v1','ultra');
+ const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,
+   firstTextMs:490,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
+   usage:{secret:'SECRET'},tool:'SECRET',responseId:'SECRET',text:'SECRET',speculatedBeforeEndMs:-1};
+ assert(f.log.audit(status));
+ assert(f.log.audit({...status,stage:'ultra-held-withdrawn',piecesPrepared:3,speechEndToFirstAudioMs:'SECRET',tailWaitMs:900000}));
+ assert(f.log.audit({type:'client.playback-stats',voiceSessionId:'v1',stats:{burstStarts:2,burstUnderflows:1,raw:'SECRET'}}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows[1].finalToFirstPcmMs,905);
+ assert.equal(rows[1].tailWaitMs,400);
+ assert.equal(rows[1].piecesPrepared,1);
+ assert.equal(rows[1].speculatedBeforeEndMs,undefined);
+ assert.equal(rows[2].piecesPrepared,undefined);
+ assert.equal(rows[2].finalToFirstPcmMs,undefined);
+ assert.equal(rows[2].tailWaitMs,undefined);
+ assert.deepEqual(rows[3].stats,{burstStarts:2,burstUnderflows:1});
+});

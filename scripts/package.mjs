@@ -28,7 +28,7 @@ names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.
 names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
 names.push('lab/noise-storm-gate.mjs');
 // Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
-names.push('lab/realtime-direct-tools/speech-evidence.mjs');
+names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
 names.push('lab/realtime-direct-tools/camera-handover.mjs');
 names.push('lab/gpt-live-h5/tv-host.mjs','lab/gpt-live-h5/tv-entry.bundle.mjs','lab/gpt-live-h5/tv-startup.bundle.mjs');
@@ -52,7 +52,8 @@ names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-too
 // What the caller types, said aloud for a model that answers speech only (typedInput).
 names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');
-names.push('lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
+names.push('lab/realtime-direct-tools/conversation-tools.mjs');
+names.push('lab/realtime-direct-tools/live-dialogue-policy.mjs','lab/realtime-direct-tools/conversation-floor.mjs','lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
 // The hand-over between V on the phone and V in the backend.
 names.push('lab/realtime-direct-tools/call-handoff.mjs');
 // The call's one record that the voice model, the lesson writer and backend V each see a view of (docs/call-context.md).

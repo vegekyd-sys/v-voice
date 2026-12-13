@@ -7,8 +7,9 @@ export function createAudioDeliveryMetrics({report,now=()=>performance.now(),gap
     packets:active.packets,bytes:active.bytes,audioMs:Math.round(active.bytes/48),
     elapsedMs:Math.max(0,Math.round(at-active.startedAt)),
     maxGapMs:Math.round(active.maxGapMs),gaps:active.gaps,...extra});
-  const finish=reason=>{
-    if(!active)return;
+  const finish=(reason,responseId)=>{
+    // A late completion (e.g. the cancelled reply behind an interruption) is not the new reply's end.
+    if(!active || typeof responseId==='string' && active.responseId && active.responseId!==responseId.slice(0,160))return;
     snapshot('summary',now(),{reason});active=null;
   };
   return {

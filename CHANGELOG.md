@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-13 — Smoother turns and follow-ups during lookups and image generation (`voice-natural-turns.20261213.1`)
+
+- Ultra keeps the playback position from the moment the caller starts speaking. It can prepare an answer during a short tail and withdraw unheard replies and undispatched actions when the caller revises a request. Fresh microphone speech still counts when recognition stalls.
+- Follow-ups can proceed while another tool is running. Ultra groups results from the same model turn and can briefly acknowledge long waits or a confirmed image display. Everyday answers leave more room for the caller while requested explanations and stories can run to completion.
+- During an Ultra call, SeedRealtime can take over while the caller is speaking with the camera open. Camera close returns the conversation to Ultra, retires queued speech and ignores frames still in flight. The camera view supports proactive speech. The last camera frame remains available in the call for up to three minutes, unless superseded.
+- A picture that finishes during a long explanation can be announced at a sentence boundary. An interruption or camera handover clears outdated speech, including queued replies. A rejected image request can be corrected without duplicating jobs that actually started.
+- GPT Live 1.1 isolates late events by reply. SeedRealtime discards interrupted audio based on playback progress. Shared delivery, echo matching and PCM conversion reduce redundant work. Web playback can start early with sufficient audio in reserve.
+- The board saves rapid picture corrections in order and publishes complete snapshots for later calls.
+
 ## 2026-12-13 — Ultra is V's voice: streaming ASR → Ultra → TTS in V's voice (`voice-ultra.20261213.1`)
 
 #417. A new model `ultra` (DeepSeek v4.1 flash ultrafast through the AI Gateway, thinking low) that hears through Volc streaming ASR, answers and explains in its own words with picture hints for the board, and speaks through the realtime key's TTS in V's voice. Trait `explains:'speech'`: no lesson writer and no `explain_on_board`; backend work still goes to V. Checked by unit tests (2128), cloud probes and synthetic calls on the candidate, and by Tianyi on about a dozen real web calls (12-12 to 12-13).

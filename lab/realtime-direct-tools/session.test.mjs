@@ -3520,17 +3520,22 @@ test('SeedRealtime: a reply\'s end with no reply begun before it is no crash',as
   assert.doesNotThrow(()=>bridge.receive({type:'response.done',question_id:'q'}));
 });
 
-test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',async t=>{
-  const {bridge,sent}=seedBridge(t);
-  const appended=()=>sent.filter(e=>e.type==='input_audio_buffer.append').length;
-  const before=appended();
-  // 800 ms of audio arrives at once (a stalled phone uplink flushing), then the caller goes on in real time.
-  bridge.sendAudio(Buffer.alloc(640*40,1));
-  const live=setInterval(()=>bridge.sendAudio(Buffer.alloc(640,1)),20);
-  await delay(600);
+test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay', t => {
+  // A real 20 ms timer can fire only 27 times in 600 ms on a busy host.
+  // Control the source clock and the bridge beat, then verify *every* frame.
+  t.mock.timers.enable({apis: ['setInterval']});
+  const {bridge, sent} = seedBridge(t);
+  const frames = Array.from({length:70}, (_,i) => Buffer.alloc(640, i+1));
+  bridge.sendAudio(Buffer.concat(frames.slice(0,40))); // 800 ms arrives at once
+  let next = 40;
+  const live = setInterval(() => bridge.sendAudio(frames[next++]), 20);
+  for (let ms=0; ms<600; ms+=20) t.mock.timers.tick(20);
   clearInterval(live);
-  assert(bridge.microphone.length<=640*3,'the backlog is gone within the burst\'s own length');
-  assert(appended()-before>=40+25,'every frame of the burst went upstream');
+  assert.equal(next, 70);
+  assert(bridge.microphone.length<=640*3, 'the backlog is gone within the burst\'s own length');
+  const audio = sent.filter(e => e.type==='input_audio_buffer.append').map(e => Buffer.from(e.audio, 'base64'));
+  assert(audio.length>=40+25, 'every frame of the burst went upstream');
+  assert(Buffer.concat([...audio, bridge.microphone]).equals(Buffer.concat(frames)), 'no dropped, duplicated or reordered PCM');
 });
 
 // The web page and the iOS App are two clients of one service. Whatever the service decides about
@@ -4481,6 +4486,8 @@ test('a Doubao that explains in its own words has no lesson tool and is told to 
  const session=f.upstream.sent.find(e=>e.type==='session.create').session;
  assert(!session.tools.some(tool=>tool.name==='explain_on_board'));
  assert.match(session.instructions,/你说的话会被自动配成屏幕上的图示/u);assert.doesNotMatch(session.instructions,/调用 explain_on_board 时只说/u);
+ assert.doesNotMatch(session.instructions,/六到十句|当面讲课/u);
+ assert.match(session.instructions,/详细讲解、完整清单或故事时按要求讲全/u);
  assert.equal(f.service.unscripted(f.reservation.voiceSessionId),true);
  const production=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},lesson});
  t.after(()=>production.service.dispose());
@@ -4678,4 +4685,108 @@ test('lite backend: an answer V gave itself while the writer worked is not follo
  assert(await until(()=>f.audit.some(e=>['lesson.superseded','speech.lesson-preempt-cut'].includes(e.type)),4000));
  const cut=f.audit.some(e=>e.type==='speech.lesson-preempt-cut');
  if(!cut){await delay(200);assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/素材体检/u.test(e.text??'')));}
+});
+
+for(const client of ['web','app']) test(client+' current SeedRealtime on SeedDuplex keeps long audio interruptible at the relay',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'fixture'},nativeRuntimeVersion:client==='app'?1:undefined,traitsFor:currentTraits});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.upstream.url,SEED_REALTIME_UPSTREAM);
+  const begin=id=>{
+    f.event({type:'response.created',response:{id}});
+    f.event({type:'response.output_audio.started',response_id:id});
+  };
+  const packet=id=>f.event({type:'response.output_audio.delta',response_id:id,delta:Buffer.alloc(24000).toString('base64')});
+  begin('old');
+  for(let i=0;i<40;i++)packet('old');
+  f.event({type:'response.output_audio.done',response_id:'old'});
+  f.event({type:'response.done',response:{id:'old',status:'completed'}});
+  const sent=id=>f.audit.filter(e=>e.type==='audio'&&e.responseId===id);
+  assert(sent('old').length>0 && sent('old').length<=8);
+  assert.equal(clientEffects(f,client==='app'?'audio.complete':'audio.done').length,0);
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'interrupt'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'interrupt',transcript:'换个话题'});
+  begin('new');packet('new');
+  assert.equal(sent('new').length,1);
+  const count=sent('old').length;
+  await delay(330);
+  assert.equal(sent('old').length,count);
+  assert.equal(clientEffects(f,'audio.clear').length,1);
+});
+
+test('live delivery replaces pacing cues while leaving identity and account boundaries intact',async()=>{
+ const {V_FRONTEND_PERSONA}=await import('../gpt-live-h5/persona.mjs');
+ const {V_CONVERSATION_PERSONA,TURN_GUIDANCE}=await import('./live-dialogue-policy.mjs');
+ const {gptLiveDelegationPolicy}=await import('./gpt-live-provider.mjs');
+ for(const model of ['ultra','seedrealtime']){
+  const original=directInstructions([], '', model, {liveCadence:false});
+  const next=directInstructions([], '', model);
+  assert(original.startsWith(V_FRONTEND_PERSONA));
+  assert(next.startsWith(V_CONVERSATION_PERSONA));
+  assert(next.includes(TURN_GUIDANCE));
+  assert.doesNotMatch(next,/one notch slower|thinking cue|我想一下/u);
+  assert(next.length < original.length);
+  const unverified=directInstructions([], '',model,{unidentified:true});
+  assert.match(unverified,/身份尚未确认/u);
+  assert.match(unverified,/没有账号工具权限/u);
+  assert.match(next,/Agency and judgment:/u);
+ }
+ assert(gptLiveDelegationPolicy(new Set()).includes(TURN_GUIDANCE));
+ for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
+});
+
+for(const app of [false,true])test(`camera handover on ${app?'App':'Web'} clears Ultra audio and returns to the same call without leaked speech`,async t=>{
+ const requests=[];let asr;
+ const f=await fixture(undefined,'ultra',{
+  nativeRuntimeVersion:app?1:undefined,apiKeys:{seedrealtime:'fixture'},lendFrame:async()=>({url:'https://example.org/fixture'}),
+  mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
+  ultra:{asrKey:'fixture',speculateMs:0,
+   createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
+   async *chat({messages}){requests.push(messages);yield {type:'text',text:requests.length===1?'有一只特别喜欢散步的小猫。':'我们接着聊。'};},
+   async speak(_, {onPcm,signal}){if(!signal.aborted)onPcm(Buffer.alloc(48*(requests.length===1?4500:100),1));}},
+ });
+ t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ const wait=async(read,why)=>{for(let i=0;i<300&&!read();i++)await delay(5);assert.ok(read(),why);};
+ const send=v=>f.client.emit('message',Buffer.from(JSON.stringify(v)),false);
+ const audio=()=>clientEffects(f,app?'audio.append':'audio');
+ const frame=Buffer.from([255,216,255,4,5,6,255,217]);
+ const sharing=step=>f.audit.some(e=>e.stage==='camera-handover'&&e.step===step);
+ send({type:'text',text:'讲个故事。'});
+ await wait(()=>audio().length,'opening audio');
+ const opening=audio()[0].responseId;
+ assert.ok(opening);
+ send({type:'playback.state',speaking:true});
+ assert.equal(await f.service.setProactive(id,true),true);
+ f.service.sendImage(id,frame,{still:true});
+ await wait(()=>sharing('vision-ready'),'camera connected');
+ assert.equal(sharing('to-vision'),false,'wait for a quiet moment or the caller');
+ const vision=f.peers[0],fromVision=e=>vision.emit('message',Buffer.from(JSON.stringify(e)),false);
+ assert.ok(vision.sent.find(v=>v.type==='session.create')?.extension.extra.enable_proactive_speak);
+ assert.ok(vision.sent.some(v=>v.type==='input_image_buffer.append'));
+ const pcm=Buffer.alloc(960);
+ for(let i=0;i<480;i++)pcm.writeInt16LE(Math.round(9000*Math.sin(2*Math.PI*200*i/24000)),2*i);
+ for(let i=0;i<20;i++)f.client.emit('message',pcm,true);
+ const say=(text,definite,end)=>asr.onResult({body:{result:{utterances:[{text,definite,start_time:end-400,end_time:end}]}}});
+ say('看一下',false,400);
+ await wait(()=>sharing('to-vision'),'speaker changed on caller input');
+ assert.ok(f.audit.some(e=>e.type==='audio.clear'&&e.reason==='handover'));
+ const cut=audio().length;
+ say('看一下是什么。',true,400);
+ assert.equal(requests.length,1,'Ultra is held');
+ fromVision({type:'response.created',response:{id:'camera-reply'}});
+ fromVision({type:'response.output_audio.delta',response_id:'camera-reply',delta:Buffer.from(new Float32Array(2400).fill(.25).buffer).toString('base64')});
+ await wait(()=>audio().length>cut,'camera audio');
+ assert.ok(audio().slice(cut).every(e=>e.responseId!==opening));
+ assert.ok(f.service.cameraOff(id));
+ assert.ok(sharing('to-primary'));
+ const back=audio().length;
+ fromVision({type:'response.output_audio.delta',response_id:'camera-reply',delta:Buffer.alloc(960).toString('base64')});
+ f.service.sendImage(id,frame,{still:true});
+ assert.equal(f.peers.length,1,'late frame did not reconnect');
+ send({type:'playback.state',speaking:false});
+ send({type:'text',text:'回到刚才的话题。'});
+ await wait(()=>audio().length>back,'Ultra answered after camera closed');
+ assert.equal(requests.length,2);
+ assert.ok(audio().slice(back).every(e=>e.responseId!==opening&&e.responseId!=='camera-reply'));
+ assert.equal(f.client.sent.filter(v=>v.type==='ready').length,1);
 });

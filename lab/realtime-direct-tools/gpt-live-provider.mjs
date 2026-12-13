@@ -1,3 +1,4 @@
+import {TURN_GUIDANCE} from './live-dialogue-policy.mjs';
 import {toolBriefs} from './capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {compactSearchResult,plainText as plain,searchDigest,memoryDigest,shanghaiDate,TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
@@ -66,8 +67,8 @@ export function gptLiveDelegationPolicy(names,{display=true,depth=false}={}){
   // What the backend can do: one line per tool this call has, shared with every delegation model (capabilities.mjs).
   const can=toolBriefs(names,{display});
   return [
-    'Backchannel policy: 用户说话时可以轻轻附和（嗯、对、哈哈），不抢话，不打断他的思路。',
-    'Interruption policy: 用户一开口就停下来听，按他的新话回应；被打断的内容不自己续讲，除非他让你接着说。',
+    'Backchannel policy: '+TURN_GUIDANCE+'附和要轻，等到他留出空隙再接话。',
+    'Interruption policy: 用户打断你就停下来听。只回应他刚说的事。他让你继续时，从被打断的地方接着说。',
     'Delegation policy:',
     'Backend tools:',
     ...can.map(line=>`- ${line}`),
@@ -175,6 +176,7 @@ export class GptLiveBridge {
     Object.assign(this,{request,createWebSocket,resolveAuth,route,loadMedia,fetchImpl,model,voice:gptLiveVoice(voice),notes,screen,judge,resume,display,connectTimeoutMs,pollGapMs,now});
     this.delegations=new Map();this.background=new Set();this.follows=new Map();this.abort=new AbortController();
     this.early=[];this.earlyMs=0;this.earlyLoudAt=-Infinity;this.pauseMs=Infinity;this.lateMs=0;
+    this.retiredReplies = new Set();
     this.closed=false;this.ready=false;this.muted=false;this.bargeAt=0;this.judging=0;this.loudMs=0;this.loudAt=-Infinity;this.callerLoudAt=-Infinity;this.userDoneAt=-Infinity;this.skippedReported=0;this.turnOpen=false;this.turnLoud=false;this.turnDoneAt=0;this.turnId=null;this.userText='';this.replyText='';this.script=null;this.reading=false;this.heldBack=false;this.ending=false;this.nudged=false;this.delegated_=0;
     // A call that comes back after a cut goes on from the lost one's last words and lookups: the routing model reads them too
     // (on a fresh history it took "how did the AI do it" for general knowledge, right after a search had answered it).
@@ -343,6 +345,14 @@ export class GptLiveBridge {
     else this.append(`${entry?.name==='delegate_to_v'?'后台任务有结果了。':''}请像聊天一样把下面的内容告诉用户：先用一两句话说最要紧的，停下来，对方想听再接着讲。\n${whole(spoken)}`,{...target,channel:'speakable',whole:true});
     if(entry)entry.state='done';
   }
+  // Turn text and audio travel separately. Deltas have no role field: an
+  // old assistant delta must never enter userText as a new caller utterance.
+  #rememberClosedReply(id) {
+    if (!id) return;
+    this.retiredReplies.add(id);
+    if (this.retiredReplies.size > 32) this.retiredReplies.delete(this.retiredReplies.values().next().value);
+  }
+
   receive(event){
     if(this.closed)return;
     if(event.type==='error'){
@@ -369,6 +379,11 @@ export class GptLiveBridge {
     }
     if(event.type==='turn.created'&&event.turn?.role==='assistant'){
       const id=event.turn.id,transcript=String(event.turn.transcript??'');
+      if (id && (this.retiredReplies.has(id) || this.turnOpen && id === this.turnId)) return;
+      if (this.turnOpen && this.turnId) {
+        this.#rememberClosedReply(this.turnId);
+        this.request.onResponseDone?.({responseId: this.turnId, status: 'cancelled'});
+      }
       this.finishReply();
       // The first turn V opens after a task's result is given to it is the one that tells it.
       if(this.tellingNext){this.tellingNext=false;this.tellingTurn=id;}
@@ -382,6 +397,7 @@ export class GptLiveBridge {
     // GPT Live reports a turn's text as increments (`turn.delta`) and again whole (`turn.done`).
     // A reply already said in pieces is not said again; what is new is said once.
     if(event.type==='turn.delta'&&typeof event.delta==='string'&&event.delta){
+      if (this.retiredReplies.has(event.turn_id)) return;
       const role=event.turn_id===this.turnId?'assistant':'user';
       // The caller's words are passed on once, whole: every other part of the service (the page's
       // bubbles, the board) takes an unfinished transcript for something V is saying.
@@ -402,6 +418,8 @@ export class GptLiveBridge {
         this.request.onInputSpeech?.(false,{recognized:true});
       }
       if(role==='assistant'){
+        if (this.retiredReplies.has(id) || this.turnOpen && id && this.turnId && id !== this.turnId) return;
+        this.#rememberClosedReply(id);
         // Pieces already passed on are not repeated; spacing differences do not count as new text.
         const raw=String(event.turn?.transcript??''),rest=raw.startsWith(this.replyText)?raw.slice(this.replyText.length):gptLiveText(this.replyText)===transcript?'':transcript;
         if(id===this.turnId&&this.reading!==false){this.replyText=raw||this.replyText;this.caption('',true);}
