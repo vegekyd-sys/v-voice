@@ -726,7 +726,7 @@ export class UltraVoiceBridge {
           const split = hints.push(kept.text);
           // A reply to words said over V that starts with "-" is "-", whatever follows: Ultra wrote "-" and then its
           // whole last answer again, which was said (Tianyi's call, 12-13: V repeated itself after each 「嗯」).
-          if ((response.floor || response.listening || response.pass) && /^\s*[-－—–]/u.test(text + split.speech)) { dashed = true; response.controller.abort(); break; }
+          if ((response.floor || response.listening || response.pass) && /^\s*[-－—–]/u.test(text + split.speech)) { dashed = true; break; }
           text += split.speech;
           for (const piece of chunker.push(split.speech)) response.speech.add(piece);
           if (response.floor && !response.floorAnswered && SPEAKABLE.test(text)) { response.floorAnswered = true; this.request.onFloorAnswer?.(true); }
@@ -734,6 +734,8 @@ export class UltraVoiceBridge {
         }
       }
     } catch (error) { failure = error; }
+    // The rest of a "-" reply is cut off once the stream is left (aborting first made leaving it throw: a "failure").
+    if (dashed) { response.controller.abort(); failure = null; }
     // What Ultra made of words over V's speech (or after it): its kind only, never its words.
     // (Whether it was over V's speech is taken from how the round began: the verdict turns a floor reply into a plain one.)
     const weighed = kind => { if (floor || listening) this.request.onDiagnostic?.({stage: 'ultra-floor', kind, after: !floor, ms: Math.round(this.now() - started), ...(failure ? {status: Number(String(failure?.message ?? '').match(/HTTP (\d{3})/u)?.[1] ?? 0)} : {})}); };
@@ -770,7 +772,7 @@ export class UltraVoiceBridge {
       if (!spoken && !calls) response.openGate();
       else { await response.gate; if (!response.live) return; }
     }
-    weighed(failure ? 'failed' : dashed ? 'dash' : calls ? 'tools' : spoken ? 'words' : waitRest ? 'ellipsis' : 'empty');
+    weighed(dashed ? 'dash' : failure ? 'failed' : calls ? 'tools' : spoken ? 'words' : waitRest ? 'ellipsis' : 'empty');
     if (response.floor && !response.floorAnswered) { response.floorAnswered = true; this.request.onFloorAnswer?.(Boolean(spoken || calls)); }
     if (spoken || calls) this.history.push({role: 'assistant', content: spoken, ...(calls ? {tool_calls: calls.map(call => ({id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'}}))} : {})});
     if (unhinted && spoken) { this.history.push({role: 'system', content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
