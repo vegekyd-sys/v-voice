@@ -4647,3 +4647,29 @@ test('lite backend: an answer V gave itself while the writer worked is not follo
  const cut=f.audit.some(e=>e.type==='speech.lesson-preempt-cut');
  if(!cut){await delay(200);assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/素材体检/u.test(e.text??'')));}
 });
+
+for(const client of ['web','app']) test(client+' current SeedRealtime on SeedDuplex keeps long audio interruptible at the relay',async t=>{
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'fixture'},nativeRuntimeVersion:client==='app'?1:undefined,traitsFor:currentTraits});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.upstream.url,SEED_REALTIME_UPSTREAM);
+  const begin=id=>{
+    f.event({type:'response.created',response:{id}});
+    f.event({type:'response.output_audio.started',response_id:id});
+  };
+  const packet=id=>f.event({type:'response.output_audio.delta',response_id:id,delta:Buffer.alloc(24000).toString('base64')});
+  begin('old');
+  for(let i=0;i<40;i++)packet('old');
+  f.event({type:'response.output_audio.done',response_id:'old'});
+  f.event({type:'response.done',response:{id:'old',status:'completed'}});
+  const sent=id=>f.audit.filter(e=>e.type==='audio'&&e.responseId===id);
+  assert(sent('old').length>0 && sent('old').length<=8);
+  assert.equal(clientEffects(f,client==='app'?'audio.complete':'audio.done').length,0);
+  f.event({type:'conversation.item.input_audio_transcription.started',item_id:'interrupt'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'interrupt',transcript:'换个话题'});
+  begin('new');packet('new');
+  assert.equal(sent('new').length,1);
+  const count=sent('old').length;
+  await delay(330);
+  assert.equal(sent('old').length,count);
+  assert.equal(clientEffects(f,'audio.clear').length,1);
+});

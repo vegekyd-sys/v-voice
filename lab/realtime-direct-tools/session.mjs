@@ -50,7 +50,7 @@ import {compactSearchResult,isSearchTool,searchMetrics,searchResultText,datedQue
 import {createAudioDeliveryMetrics} from './audio-delivery-metrics.mjs';
 import {createPlaybackText} from './playback-echo.mjs';
 import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
-import {createPacedDownlink} from './paced-downlink.mjs';
+import {createResponsePlayout} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
 import {withVisualSubjects} from './visual-subjects.mjs';
 import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,isLiveFrameName,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
@@ -465,7 +465,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
-      s.closed=true;frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.audioDelivery?.finish('closed');if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
+      s.closed=true;frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.downlink?.close();if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
       for(const finish of [...s.contentWaiters.values()])finish(false);
       s.delivery?.close();
@@ -565,7 +565,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
   const dropReply=(s,responseId)=>{(s.droppedReplies??=new Set()).add(responseId);if(s.droppedReplies.size>8)s.droppedReplies.delete(s.droppedReplies.values().next().value);};
   const stopSpeech=(s,responseId)=>{
-    endYield(s);s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);s.dialogue?.cut(responseId);
+    endYield(s);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);s.dialogue?.cut(responseId);
     audit({type:'audio.clear',voiceSessionId:s.id,reason:'addressed',retiredResponseId:responseId});
     emit(s,{type:'audio.clear',reason:'addressed',retiredResponseId:responseId});
   };
@@ -981,10 +981,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // Lookup recovery is shared; cached PCM never interrupts the provider's pending function.
     // (The waiting lines were recorded in the default voice: a call in another voice waits quietly instead of hearing a second voice.)
     const noticeClips=traitsOf(s).hostToolSpeech?loadToolStartClips():null,progressClips=traitsOf(s).hostToolSpeech&&[SEEDUPLEX_VOICE,SEED_REALTIME_VOICE].includes(s.voice)?toolProgressClips??loadToolProgressClips():[];
-    s.audioDelivery=createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})});
-    // SeedRealtime's audio reaches the phone at the pace it plays (paced-downlink.mjs); other models as before.
-    // Opus chunks of one response and source continue each other (opus-downlink.mjs primes each with the one before).
-    s.downlink=createPacedDownlink({paced:traitsOf(s).providerTurnEvents===true,live:()=>current(s),send:(audio,metadata={})=>{emit(s,{type:'audio',sequence:++s.audioSequence,...(s.outputEncoder?.encode(audio,`${metadata.responseId}|${metadata.source}`) ?? {audio:audio.toString('base64')}),sampleRate:24000,...metadata});onOutputAudio(s.id,audio);s.audioDelivery.packet(audio.length,metadata.responseId);s.playback.sent(metadata.responseId,audio.length,{scripted:metadata.source==='injected-speech'||traitsOf(s).floorOverSpeech===true});s.phoneResponseId=metadata.responseId;audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});}});
+    const traits=traitsOf(s);
+    s.downlink=createResponsePlayout({
+      paced:traits.paceOutput??(traits.providerTurnEvents===true),
+      live:()=>current(s), playback:s.playback, floorOverSpeech:traits.floorOverSpeech===true,
+      delivery:createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})}),
+      send(audio,metadata){
+        const encoded=s.outputEncoder?.encode(audio,`${metadata.responseId}|${metadata.source}`)??{audio:audio.toString('base64')};
+        emit(s,{type:'audio',sequence:++s.audioSequence,...encoded,sampleRate:24000,...metadata});
+        onOutputAudio(s.id,audio);
+        s.phoneResponseId=metadata.responseId;
+        audit({type:'audio',voiceSessionId:s.id,bytes:audio.length,...metadata});
+      },
+      complete:responseId=>emit(s,{type:'audio.done',...(responseId?{responseId}:{})}),
+    });
     const deliverAudio=(audio,metadata={})=>{if(!current(s))return;s.downlink.audio(audio,metadata);};
     // A slow native lookup gets a cached "still looking" line, delivered like the
     // start notice: never upstream TTS, which can cost the pending function its turn.
@@ -1716,13 +1726,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         };
         if(role==='assistant'&&!source)floorGate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },
-      onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{s.audioDelivery?.finish('clear');s.playback.cleared(metadata?.retiredResponseId);endYield(s,metadata?.retiredResponseId);s.dialogue?.cut(metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
-      onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.audioDelivery?.finish('segment-done');s.responseActive=false;}),
+      onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{endYield(s,metadata?.retiredResponseId);s.dialogue?.cut(metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
+      onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.downlink.segment();s.responseActive=false;}),
       onReplyClosed:()=>replyClosed(s),
-      onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{s.audioDelivery?.finish('done');
-        // (A paced model's audio is still being sent when it is done: all of it is on the phone only once the downlink has sent it.
-        // Marked at once, the phone seemed to have a second left of any answer, and the floor judge never weighed side talk over Ultra: call 66e60049.)
-        if(e.status==='completed'){if(s.downlink)s.downlink.after(e.responseId,()=>s.playback.generated(e.responseId));else s.playback.generated(e.responseId);}void s.replyDelivery?.finish(e);s.dialogue?.done(e);s.responseActive=false;s.narrationBusyUntil=0;if(e.status==='completed'){const ended=()=>emit(s,{type:'audio.done',...(e.responseId?{responseId:e.responseId}:{})});if(s.downlink)s.downlink.after(e.responseId,ended);else ended();}audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
+      onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{
+        s.downlink.finish(e);
+        void s.replyDelivery?.finish(e);
+        s.dialogue?.done(e);
+        s.responseActive=false;
+        s.narrationBusyUntil=0;
+        audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
         // (A voice path that hears the caller still speaking is waited for: what they are saying may undo the hang-up.)
         const ending=s.ending,after=()=>{if(!current(s)||s.ending!==ending)return;ending.completed=true;emit(s,{type:'end.after-playback',callId:ending.callId});};
         const held=s.bridge?.endingHeld?.();const finish=()=>s.downlink?s.downlink.after(e.responseId,after):after();if(typeof held?.then==='function')void held.then(finish,finish);else finish();

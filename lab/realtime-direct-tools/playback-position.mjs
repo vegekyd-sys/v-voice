@@ -39,7 +39,7 @@ export function createPlaybackPosition({now = Date.now, prefillMs = PREFILL_MS} 
       if (!value && current.pausedAt !== null) { current.pausedMs += at - current.pausedAt; current.pausedAt = null; }
     },
     /** The page's own count of what it has not played yet. */
-    queued(bytes) { if (current && Number.isFinite(bytes) && bytes >= 0) current.queued = {ms: bytes / BYTES_PER_MS, at: now()}; },
+    queued(bytes) { if (current && Number.isFinite(bytes) && bytes >= 0) current.queued = {ms: bytes / BYTES_PER_MS, at: now(), sentMs: current.sentMs, playedMs: elapsed(now(),current)}; },
     /** The phone reports it has nothing left to play, or its queue was cleared. */
     drained: reset,
     cleared(retiredResponseId) { if (!retiredResponseId || current?.responseId === retiredResponseId) reset(); },
@@ -53,7 +53,13 @@ export function createPlaybackPosition({now = Date.now, prefillMs = PREFILL_MS} 
       const totalMs = c.generated ? c.sentMs : Math.max(c.sentMs, chars * SPOKEN_MS_PER_CHAR);
       let remainingMs = Math.max(0, totalMs - elapsed(at, c));
       // The page counts its own queue every two seconds; a fresh count is better than the clock.
-      if (c.generated && c.queued && at - c.queued.at <= 2500) remainingMs = Math.max(0, Math.min(remainingMs + 1000, c.queued.ms - (c.pausedAt === null ? at - c.queued.at : 0)));
+      if (c.generated && c.queued && at - c.queued.at <= 2500) {
+        // The last queue report predates some of this reply. Count the audio sent since then
+        // and only time actually spent playing. A hold or a previous reply cannot make playedMs negative.
+        const since = c.sentMs - c.queued.sentMs;
+        const played = elapsed(at, c) - c.queued.playedMs;
+        remainingMs = Math.max(0, Math.min(totalMs, remainingMs + 1000, c.queued.ms + since - played));
+      }
       return {responseId: c.responseId, scripted: c.scripted, playedMs: Math.round(totalMs - remainingMs), remainingMs: Math.round(remainingMs), totalMs: Math.round(totalMs), generated: c.generated};
     },
   };
