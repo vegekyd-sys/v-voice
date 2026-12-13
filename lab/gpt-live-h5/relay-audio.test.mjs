@@ -609,3 +609,25 @@ test('after the phone said it was offline, a silent link is given up sooner; a s
  assert.equal(closes.length,1);assert.equal(closes[0].offline,true);
  f.relay.dispose();assert(!handlers.has('offline'),'the listener goes with the call');
 });
+
+for(const [provider,ms,count] of [['gpt-live-11',20,32],['seedrealtime',341,2],['ultra',375,2]]) {
+ test(provider+' worklet uses a burst already present, preserving every sample through a half-second delivery stall',async t=>{
+  const f=await fixture(t,provider);
+  const packet=(sequence,ms)=>f.event({type:'audio',sequence,sampleRate:24000,audio:Buffer.from(pcm(24*ms).buffer).toString('base64')});
+  for(let i=1;i<=count;i++)packet(i,ms);
+  const q=f.speaker.processor.queue;
+  const first=f.pump(48*500);
+  assert(first.every(v=>v>0));
+  packet(count+1,200);f.event({type:'audio.done'});f.pump(48*1000);
+  assert.equal(q.consumed,24*(ms*count+200));
+  assert.equal(q.underflows,0);
+ });
+}
+test('one large packet, starvation and a subsequent clear keep the full jitter window',()=>{
+ const q=new PcmPlaybackQueue(48000,120,undefined,{burstStart:true});
+ q.push(pcm(24*800));assert(render(q,128).every(v=>v===0));
+ for(let i=0;i<400;i++)render(q,128);
+ assert.equal(q.underflows,1);
+ q.clear();q.push(pcm(24*400));q.push(pcm(24*400));
+ assert(render(q,128).every(v=>v===0));
+});
