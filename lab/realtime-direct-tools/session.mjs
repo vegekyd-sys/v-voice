@@ -1301,7 +1301,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           const named=visualImages(visual.images).map(String),cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
           const isSelf=name=>String(name).trim().replace(/^@/u,'').toLowerCase()==='v',kindOf=name=>isLiveFrameName(name)?'camera':isSelf(name)?'v':'other';
           if(!named.some(name=>kindOf(name)==='other')&&(!named.some(isSelf)||cameraOn&&!named.some(isLiveFrameName))){
-            const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:(s.requestWords??[]).slice(0,-1).map(w=>({role:'user',text:w.text})),prompt:visual.prompt,kind:visual.kind,cameraOn}).catch(()=>null);
+            // The turns before the request, V's too: what "他""这个" points at is often what V just said it saw (12-13, synthetic
+            // call: "放在他的头上" after V named the duck on the camera was weighed without the camera).
+            const before=s.dialogue?.lastTurns?.({turns:5})??(s.requestWords??[]).map(w=>({role:'user',text:w.text}));
+            if(before.at(-1)?.role==='user')before.pop();
+            const verdict=await visualSubjects({request:s.latestUserTurn?.text,recent:before,prompt:visual.prompt,kind:visual.kind,cameraOn}).catch(()=>null);
             const {images,added}=withVisualSubjects(named,verdict,{cameraName:LIVE_FRAME_ID,cameraOn,isCamera:isLiveFrameName,isSelf});
             audit({type:'call.provider-status',voiceSessionId:s.id,stage:'visual-subjects',tool:CREATE_VISUAL_TOOL.name,withV:verdict?.probabilities?.withV??null,withCamera:verdict?.probabilities?.withCamera??null,ms:verdict?.ms??null,added,images:images.map(kindOf)});
             if(added.length)visual={...visual,images};

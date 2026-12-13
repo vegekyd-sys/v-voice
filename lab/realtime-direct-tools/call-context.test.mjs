@@ -18,6 +18,7 @@ test('the record keeps what was said in order, with when, and marks a reply that
   assert.equal(text, ['[00:05] 来电者：周末带孩子去哪玩', '[00:06] V：可以去科技馆，那里有恐龙展。', '[00:15] V（说到这里被打断）：还有一个植物园也不错，周末', '[00:16] 来电者：植物园太远了'].join('\n'));
   assert.equal(call.recent({turns: 2}), 'V：还有一个植物园也不错，周末\n来电者：植物园太远了');
   assert.deepEqual(call.callerWords(), ['周末带孩子去哪玩', '植物园太远了']);
+  assert.deepEqual(call.lastTurns({turns: 2}), [{role: 'assistant', text: '还有一个植物园也不错，周末'}, {role: 'user', text: '植物园太远了'}]);
 });
 
 test('an answer the writer wrote is heard once V says it; one replaced before its first word stays marked unsaid', () => {
