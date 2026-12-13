@@ -2,12 +2,13 @@
 // receipt and ASR boundaries. There is no socket, provider or user recording.
 import assert from 'node:assert/strict';
 import {mock} from 'node:test';
+import {readFile, writeFile} from 'node:fs/promises';
 import {EventEmitter} from 'node:events';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setImmediate as flush} from 'node:timers/promises';
 
-if (!process.argv[2]) throw Error('Usage: node scripts/candidate/turn-floor.mjs BASE_CHECKOUT');
+if (!process.argv[2]) throw Error('Usage: node scripts/candidate/turn-floor.mjs BASE_CHECKOUT [--wav OUTPUT.wav]');
 const load = dir => import(pathToFileURL(resolve(dir,'lab/realtime-direct-tools/session.mjs')));
 const versions = await Promise.all([load(process.argv[2]), load(resolve(import.meta.dirname, '../..'))]);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -78,6 +79,7 @@ async function scenario({createDirectVoiceService}, app, {drain = false, text}) 
   }
 }
 
+let measured;
 const answers = {ms:900, rounds:1, verdict:'cut'};
 const ignored = {ms:null, rounds:1, verdict:'dropped'};
 for (const app of [false,true]) for (const plan of [
@@ -91,4 +93,25 @@ for (const app of [false,true]) for (const plan of [
   console.log({synthetic:true,app,text:plan.text,drain:!!plan.drain,before,after});
   assert.deepEqual(before,plan.baseline);
   assert.deepEqual(after,plan.expected??answers);
+  if (!app && plan.drain) measured = [before.ms, after.ms];
+}
+
+// Optional listening aid. The end of each chime marks the ASR final. Only
+// the measured service delay changes. The sample is a stock Voice cue,
+// neither a caller recording nor audio made by the tested model.
+if (process.argv[3] === '--wav') {
+  const clip = await readFile(new URL('../../lab/realtime-direct-tools/assets/tool-start-web.pcm', import.meta.url));
+  const silence = ms => Buffer.alloc(48 * ms);
+  const cue = silence(120), n = cue.length / 2;
+  for (let i = 0; i < n; i++) {
+    const envelope = Math.sin(Math.PI * i / (n - 1)) ** 2;
+    cue.writeInt16LE(Math.round(5100 * envelope * Math.sin(2 * Math.PI * 660 * i / 24000)), i * 2);
+  }
+  const pcm = Buffer.concat([silence(150), ...measured.flatMap(delay => [cue, silence(delay), clip, silence(850)])]);
+  const head = Buffer.alloc(44);
+  head.write('RIFF'); head.writeUInt32LE(pcm.length + 36, 4); head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(24000, 24); head.writeUInt32LE(48000, 28); head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(pcm.length, 40);
+  await writeFile(process.argv[4], Buffer.concat([head, pcm]), {flag:'wx'});
 }
