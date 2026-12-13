@@ -16,6 +16,7 @@ export const CAMERA_HANDOVER = Object.freeze({
   checkMs: 300,    // how often a pending hand-over looks for a quiet moment
   turns: 16,       // how much of the conversation the voice taking over is told
   prerollMs: 1500, // the caller's audio just before the hand-over, given to the voice taking the call
+  lateMs: 2000,    // after the page says the camera is closed, a frame already on its way is not the camera on again
 });
 
 /**
@@ -29,7 +30,8 @@ export const CAMERA_HANDOVER = Object.freeze({
 export function createCameraHandover({primary, openVision, quiet = () => true, callerSpeaking = () => false, switched = () => {}, bytesPerMs = 48,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log = () => {}, pace = CAMERA_HANDOVER} = {}) {
   let active = primary, vision = null, visionReady = false, lastFrameAt = -Infinity, timer = null, closed = false, said = [];
-  let recent = [], recentBytes = 0, frame = null, proactive = false;
+  let recent = [], recentBytes = 0, frame = null, proactive = false, offAt = -Infinity;
+  const late = () => now() - offAt < (pace.lateMs ?? 2000);
   const owners = new Map();
   const cameraOn = () => now() - lastFrameAt < pace.offMs;
   const idle = bridge => quiet() && (typeof bridge.idle === 'function' ? bridge.idle() : !bridge.responseActive);
@@ -56,7 +58,9 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
   function check() {
     if (closed || !vision) return;
     if (active === vision) {
-      if (!cameraOn() && idle(vision) && idle(primary)) { giveBack('camera-off'); return; }
+      // Off, found from the frames stopping: at a quiet moment, or at once when the caller speaks (it is Ultra they
+      // speak to now; 12-13: children talking on for 37 s kept the seeing voice on the call, and its filter answered).
+      if (!cameraOn() && (idle(vision) && idle(primary) || callerSpeaking())) { giveBack('camera-off'); return; }
     } else if (!cameraOn()) { dropVision('camera-off'); return; }
     else if (visionReady && (idle(primary) || callerSpeaking())) {
       const why = idle(primary) ? 'quiet' : 'caller';
@@ -86,7 +90,7 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
       }
     },
     sendImage(jpeg, options) {
-      if (closed) return false;
+      if (closed || late()) return false;
       lastFrameAt = now();
       frame = {jpeg, options};
       if (!vision) {
@@ -120,7 +124,16 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
       return now === true;
     },
     // Any upload from the camera, a still picture's repeat included (session.sendImage): it is still on.
-    cameraSeen() { if (!closed) { lastFrameAt = now(); schedule(); } },
+    cameraSeen() { if (!closed && !late()) { lastFrameAt = now(); schedule(); } },
+    // The page says the camera is closed: Ultra has the call again now, over whatever the seeing voice was saying, and
+    // the seeing voice is closed (Tianyi, 12-13: with the camera closed, SeedRealtime still answered for 37 s).
+    cameraOff() {
+      if (closed) return false;
+      lastFrameAt = -Infinity; offAt = now();
+      if (!vision) return false;
+      if (active === vision) giveBack('camera-closed'); else dropVision('camera-closed');
+      return true;
+    },
     // The same picture again, or a frame held back for the caller's audio: the seeing voice's, whether or not it has the call yet.
     repeatImage(...args) { return vision?.repeatImage?.(...args); },
     holdFrame(...args) { return vision?.holdFrame?.(...args); },

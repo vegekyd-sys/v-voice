@@ -2061,6 +2061,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
      * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Resolves
      * to the setting the call has once it is switched, or null where the call's model has no such switch.
      */
+    /** The page closed the camera (a voice that has the call only while it is on gives it back now). */
+    cameraOff(id){const s=sessions.get(id);if(!current(s))return false;return s.bridge?.cameraOff?.()===true;},
     async setProactive(id,on){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
       const next=(await s.bridge.setProactive(on===true))===true;

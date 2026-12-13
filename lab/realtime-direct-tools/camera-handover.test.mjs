@@ -157,3 +157,44 @@ test('主动说话 switched on with the camera reaches the seeing voice: at its 
   assert.equal(await h.bridge.setProactive(false), false);
   assert.deepEqual(switched, [false]);
 });
+
+test('the page closing the camera gives the call back at once, over what the seeing voice says, and a late frame does not open it again', async () => {
+  let talking = true; const switches = [];
+  const t = setup({quiet: () => !talking, callerSpeaking: () => talking, switched: (to, why) => switches.push([to, why])});
+  t.frame(); await t.advance(0);
+  assert.equal(t.h.active, 'vision');
+  t.vision().busy = true;
+  assert.equal(t.h.bridge.cameraOff(), true);
+  assert.equal(t.h.active, 'primary');
+  assert.equal(t.vision().closed, true);
+  assert.equal(t.primary.held, false);
+  assert.deepEqual(switches.at(-1), ['primary', 'camera-closed']);
+  const closedVoice = t.vision();
+  await t.advance(500);
+  assert.equal(t.frame(), false, 'a frame already on its way');
+  assert.equal(t.vision(), closedVoice, 'no seeing voice opened for it');
+  await t.advance(2000);
+  t.frame(); await t.advance(0);
+  assert.notEqual(t.vision(), closedVoice, 'the camera shared again opens it again');
+});
+
+test('camera off found from the frames stopping: given back at once when the caller speaks, not after they stop', async () => {
+  let talking = false;
+  const t = setup({quiet: () => !talking, callerSpeaking: () => talking});
+  t.frame(); await t.advance(0);
+  assert.equal(t.h.active, 'vision');
+  talking = true;
+  await t.advance(13000);
+  assert.equal(t.h.active, 'primary');
+  assert.equal(t.vision().closed, true);
+});
+
+test('the camera closed before the seeing voice had the call: it is closed, and Ultra keeps the call', async () => {
+  const t = setup({quiet: () => false});
+  t.frame(); await t.advance(0);
+  assert.equal(t.h.active, 'primary');
+  assert.equal(t.h.bridge.cameraOff(), true);
+  assert.equal(t.vision().closed, true);
+  assert.equal(t.h.active, 'primary');
+  assert.equal(t.h.bridge.cameraOff(), false, 'nothing more to close');
+});
