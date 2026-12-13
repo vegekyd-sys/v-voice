@@ -10,12 +10,16 @@ function fixture(t, {gpt = false, judge = async () => ({toV: true})} = {}) {
     playbackText: {text: '海豚用回声找鱼。它会听声音从哪边回来。'},
     playback: {snapshot: () => ({scripted: true, responseId: 'first', playedMs: 1000, remainingMs: 4000, totalMs: 5000}),
       paused: value => events.push({paused: value})},
-    downlink: {drop: (id, clear) => { events.push({dropped: id}); clear(); }},
     replyDelivery: {interrupt() {}, inputStarted: () => events.push({started: true})},
   };
   const floor = createConversationFloor({floorJudge: judge, current: call => !call.closed, nativePlaybackPolicy: 'assisted',
     speechYield: {decisionMs: 3000, judgeMs: 100}, traitsOf: () => gpt ? {} : {providerTurnEvents: true, floorOverSpeech: true},
-    audit: () => {}, emit: (_, event) => events.push(event)});
+    audit: () => {}, emit: (_, event) => events.push(event),
+    clearReply(call, reason, metadata) {
+      floor.endYield(call, metadata.retiredResponseId);
+      events.push({type:'audio.clear', reason, ...metadata});
+    },
+  });
   t.after(() => floor.close(s));
   const request = floor.callbacks(s);
   return {s, floor, events, request, say(text) {
@@ -84,4 +88,14 @@ test('GPT speech boundaries block a background reply until the caller finishes, 
   request.onInputSpeech(false, {recognized: false});
   assert.equal(s.userSpeaking, false);
   assert(!s.yieldWait);
+});
+
+test('an intentional typed turn releases a dropped floor, never the dropped reply', t => {
+  const {s, floor, request, say} = fixture(t);
+  say('你接着说');
+  floor.gate(s, 'created', 'aside', () => assert.fail('an aside cannot own the reply'));
+  request.onInputSpeech(true, {typed: true});
+  assert.equal(s.floor, null);
+  assert.equal(floor.holds(s, 'aside'), true);
+  assert.equal(floor.holds(s, 'typed'), false);
 });

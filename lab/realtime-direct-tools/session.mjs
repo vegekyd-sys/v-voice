@@ -268,7 +268,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   const deferred=s=>{
     // A turn the provider opened and abandoned sends neither audio nor done, and
     // would otherwise hold back every later line in this call.
-    if(s.responseActive&&!s.pending.size&&Date.now()-(s.responseActivityAt??0)>NARRATION.abandonedResponseMs)s.responseActive=false;
+    if(s.responseActive&&!s.pending.size&&Date.now()-(s.responseActivityAt??0)>NARRATION.abandonedResponseMs)responseStopped(s);
     s.lookup?.tick();
     s.mediaRecovery?.tick();
     s.taskRecovery?.tick();
@@ -508,7 +508,33 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // and words, and the page draws along with what it says: a script written by another model and read out
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
   const traitsOf=s=>s.model==='gpt-live-11'&&gptLive?.scriptedLessons===true?{...traitsFor(s.model),explains:'lesson'}:traitsFor(s.model);
-  const floor=createConversationFloor({floorJudge,speechYield,nativePlaybackPolicy,traitsOf,current,audit,emit});
+  // One owner for all interruption paths. A previous turn can finish while
+  // another one is already speaking. Only its own end can release the new turn.
+  const responseStarted=(s,id)=>{
+    s.activeResponseId=id;
+    s.responseActive=true;
+    s.responseActivityAt=Date.now();
+  };
+  const responseStopped=(s,id)=>{
+    if(id && s.activeResponseId && id!==s.activeResponseId)return false;
+    s.activeResponseId=null;
+    s.responseActive=false;
+    return true;
+  };
+  const clearReply=(s,reason,metadata)=>{
+    const retired=metadata?.retiredResponseId;
+    floor.endYield(s,retired);
+    s.dialogue?.cut(retired);
+    s.replyDelivery?.interrupt(retired);
+    audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});
+    if(responseStopped(s,retired)&&s.ending&&reason!=='response-replaced'){
+      clearEnding(s);
+      emit(s,{type:'end.cancelled'});
+      s.bridge?.endingCancelled?.();
+    }
+    s.downlink.drop(retired,()=>emit(s,{type:'audio.clear',reason,...(typeof retired==='string'?{retiredResponseId:retired}:{})}));
+  };
+  const floor=createConversationFloor({floorJudge,speechYield,nativePlaybackPolicy,traitsOf,current,audit,emit,clearReply});
   // Where a handed-on task's result is sent, for the page to say under the task ('group' | 'direct'); none without a target.
   const resultsIn=s=>s.replyTarget&&!s.unidentified&&!s.publicVoice&&traitsOf(s).callHandoff?(/^agent:[^:]+:feishu:group:/u.test(s.sessionKey??'')?'group':/^agent:[^:]+:feishu:(?:direct|dm):/u.test(s.sessionKey??'')?'direct':null):null;
   // Lends the call's current picture to one tool call. Only the address leaves the service; it is revoked when the call ends.
@@ -681,7 +707,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // The call's one context (call-context.mjs): what was said and heard, what the writer wrote, what was looked up and
     // handed on. The voice model, the writer and backend V each read their own view of it.
     s.dialogue=createCallContext();s.replyTarget=replyTarget;
-    s.playback=createPlaybackPosition();
+    s.playback=createPlaybackPosition({pendingMs:id=>s.downlink?.pendingMs(id)??0});
     s.replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:s.id,audit,callReport:callReportFactory?.(s.id),onStatus:value=>emit(s,{type:'reply.sync',...value})});
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
     s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;s.lastFactAt=Date.now();emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
@@ -1039,7 +1065,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         routed:s.speakerRouting,pendingTurn:Boolean(speakerRouting?.pending?.(s.id)||speakerRouting?.awaitingResponse?.(s.id))}),
       progress:index=>s.progressNotice(index),
       say:text=>{if(!current(s)||!s.bridge||s.ending)return false;
-        s.responseActive=true;s.bridge.speakProgress(text);return true;},
+        responseStarted(s);s.bridge.speakProgress(text);return true;},
       audit:event=>audit({...event,voiceSessionId:s.id})});
     // A turn that asked for work the voice model never handed on (task-promise.mjs): judged by a decision model, then
     // a model that takes typed turns is told to hand it on, and the host hands it on for one that does not.
@@ -1526,7 +1552,21 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if (s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting) emit(s, {type:'input.caption', text:echo ? '' : text});
       },
       onToolCall:call=>floor.gate(s,'tool',null,()=>{floor.toolStarted(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
-      onAudio:(audio,metadata)=>(floor.follow(s,metadata),floor.gate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);}))),
+      onAudio:(audio,metadata)=>{
+        floor.follow(s,metadata);
+        floor.gate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{
+          s.lookup.answered();
+          responseStarted(s,metadata?.responseId);
+          s.narrationBusyUntil=0;
+          if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){
+            s.ending.hasAudio=true;
+            s.ending.responseId=metadata?.responseId;
+            clearTimeout(s.ending.fallbackTimer);
+            clearTimeout(s.ending.noAudioTimer);
+          }
+          deliverAudio(audio,metadata);
+        }));
+      },
       onTranscript:(role,text,final,source,metadata={})=>{
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
@@ -1573,39 +1613,36 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         };
         if(role==='assistant'&&!source)floor.gate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },
-      onClearAudio:(reason,metadata)=>floor.gate(s,'clear',null,()=>routeOutput('clear',null,()=>{
-        const retired=metadata?.retiredResponseId;
-        floor.endYield(s,retired);
-        s.dialogue?.cut(retired);
-        s.replyDelivery?.interrupt(retired);
-        audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});
-        s.responseActive=false;
-        if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}
-        s.downlink.drop(retired,()=>emit(s,{type:'audio.clear',reason,...(typeof retired==='string'?{retiredResponseId:retired}:{})}));
+      onClearAudio:(reason,metadata)=>floor.gate(s,'clear',null,()=>routeOutput('clear',null,()=>clearReply(s,reason,metadata))),
+      onAudioSegmentDone:id=>floor.gate(s,'segment',id,()=>routeOutput('done',null,()=>{
+        s.downlink.segment(id);
+        responseStopped(s,id);
       })),
-      onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.downlink.segment();s.responseActive=false;}),
       onReplyClosed:()=>replyClosed(s),
       onResponseDone:e=>floor.gate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{
         s.downlink.finish(e);
         void s.replyDelivery?.finish(e);
         s.dialogue?.done(e);
-        s.responseActive=false;
-        s.narrationBusyUntil=0;
+        if(responseStopped(s,e.responseId))s.narrationBusyUntil=0;
         audit({type:'response.done',voiceSessionId:s.id,...e});if(s.ending?.hasAudio&&e.status==='completed'&&(!s.ending.responseId||!e.responseId||e.responseId===s.ending.responseId)){
         // (A voice path that hears the caller still speaking is waited for: what they are saying may undo the hang-up.)
         const ending=s.ending,after=()=>{if(!current(s)||s.ending!==ending)return;ending.completed=true;emit(s,{type:'end.after-playback',callId:ending.callId});};
         const held=s.bridge?.endingHeld?.();const finish=()=>s.downlink?s.downlink.after(e.responseId,after):after();if(typeof held?.then==='function')void held.then(finish,finish);else finish();
       }})),
-      onEvent:e=>{if(e.type==='response.created'){s.responseActive=true;s.responseActivityAt=Date.now();s.replyDelivery?.begin(e.responseId);}
+      onEvent:e=>{
+        if(e.type==='response.created')floor.gate(s,'created',e.responseId,()=>{
+          responseStarted(s,e.responseId);
+          s.replyDelivery?.begin(e.responseId);
+        });
         if(e.type==='native.listening-aside')s.replyDelivery?.ignore(e.responseId);
         if(s.nativeDuplex&&e.type==='native.listening-aside')emit(s,{type:'input.speech.ignored',preservedResponseId:s.bridge?.audioResponseId??null});
         if(e.type==='native.playback-echo'){emit(s,{type:'input.speech.ignored',preservedResponseId:e.preservedResponseId??s.bridge?.audioResponseId??null});audit({type:'input.playback-echo',voiceSessionId:s.id,...(e.preservedResponseId?{responseId:e.preservedResponseId}:{})});return;}
         // The model's answer to noise (the noise gate's noise turn) is never made: nothing holds V's halted speech back now.
-        if(e.type==='native.playback-echo-reply'){s.replyDelivery?.ignore(e.responseId);if(e.noise&&!s.playing)s.responseActive=false;audit({type:'input.playback-echo-reply',voiceSessionId:s.id,responseId:e.responseId});return;}
+        if(e.type==='native.playback-echo-reply'){s.replyDelivery?.ignore(e.responseId);if(e.noise&&!s.playing)responseStopped(s,e.responseId);audit({type:'input.playback-echo-reply',voiceSessionId:s.id,responseId:e.responseId});return;}
         if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.started'].includes(e.type)){s.replyDelivery?.inputStarted();s.userSpeaking=true;s.lastUserAt=Date.now();}
         if(e.type==='input_audio_buffer.speech_stopped'){s.userSpeaking=false;s.lastUserAt=Date.now();}
         audit({type:'provider.event',voiceSessionId:s.id,providerEventType:e.type,responseId:e.responseId});},
-      onProtocolEvent:e=>{if(['response.created','response.output_text.delta','response.output_audio.started'].includes(e.type))s.replyDelivery?.begin(e.response_id??e.response?.id);audit({type:'provider.protocol',voiceSessionId:s.id,event:{...e,...(e.delta&&e.type?.includes('audio')?{delta:'[audio retained separately]'}:{})}});},
+      onProtocolEvent:e=>{if(['response.created','response.output_text.delta','response.output_audio.started'].includes(e.type)&&!floor.holds(s,e.response_id??e.response?.id))s.replyDelivery?.begin(e.response_id??e.response?.id);audit({type:'provider.protocol',voiceSessionId:s.id,event:{...e,...(e.delta&&e.type?.includes('audio')?{delta:'[audio retained separately]'}:{})}});},
       onDiagnostic:e=>{if(!current(s))return;audit({type:'call.provider-status',voiceSessionId:s.id,...e});
         if(e.stage==='context-dropped'){request.instructions=request.withoutContext(request.instructions);
           if(recordHash){refusedRecords.set(s.sessionKey,{hash:recordHash,until:Date.now()+6*3600_000});while(refusedRecords.size>500)refusedRecords.delete(refusedRecords.keys().next().value);}}
@@ -1739,8 +1776,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // Only a speaker endpoint can mark a barge-in as confirmed speech (device echo cancellation).
         const device=s.surface==='speaker'&&typeof e.deviceId==='string'?e.deviceId:null,confirmed=Boolean(device&&e.confirmed===true);
         s.bridge.handleBargeIn({confirmed});audit({type:'client.barge-in',voiceSessionId:s.id,...(device?{deviceId:device,confirmed}:{})});}
-      else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}s.lookup.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
-      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){if(s.playing!==e.speaking)s.playbackStateAt=Date.now();s.playing=e.speaking;s.bridge?.playbackState?.(e.speaking);if(s.greetingQuiet){if(e.speaking)s.greetingQuiet.heard=true;else if(s.greetingQuiet.heard)s.greetingQuiet=null;}if(!e.speaking){s.playback.drained();if(s.floor?.state==='dropped')s.floor=null;}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
+      else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}floor.releaseDropped(s);s.lookup.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
+      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){if(s.playing!==e.speaking)s.playbackStateAt=Date.now();s.playing=e.speaking;s.bridge?.playbackState?.(e.speaking);if(s.greetingQuiet){if(e.speaking)s.greetingQuiet.heard=true;else if(s.greetingQuiet.heard)s.greetingQuiet=null;}if(!e.speaking){s.playback.drained();floor.releaseDropped(s);}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){
         const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);
@@ -1915,7 +1952,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     /** Speak a fixed line in V's voice on a live call (a hardware client's own notice). */
     say(id,text){
       const s=sessions.get(id);if(!current(s)||!s.bridge||s.ending)return false;
-      s.responseActive=true;
+      responseStarted(s);
       // Under multi-speaker routing the line must pass the output gate as host speech.
       if(s.speakerRouting&&speakerRouting.hostSpeech)void speakerRouting.hostSpeech(s.id,text).catch(()=>{});else s.bridge.speakProgress(text);audit({type:'device.notice-spoken',voiceSessionId:s.id,text});return true;
     },

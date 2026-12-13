@@ -1826,7 +1826,7 @@ export class SeeduplexRealtimeVoiceBridge {
       }
       this.pendingGreeting = null;
       this.pendingSpeechCaption = null;
-      this.request.onAudioSegmentDone?.();
+      this.request.onAudioSegmentDone?.(responseId ?? this.nativeTtsResponseId ?? this.audioResponseId);
       const continuing = this.toolBatches.find(
         (batch) =>
           batch.continuing &&

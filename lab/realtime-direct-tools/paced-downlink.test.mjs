@@ -8,7 +8,7 @@ function fixture(t, paced=true) {
   t.mock.timers.enable({apis:['setTimeout']});
   let at=0;
   const events=[], now=()=>at;
-  const playback=createPlaybackPosition({now, prefillMs:0});
+  const playback=createPlaybackPosition({now, prefillMs:0, pendingMs:id=>link.pendingMs(id)});
   const delivery=createAudioDeliveryMetrics({now,report:e=>events.push(e)});
   const link=createResponsePlayout({paced, playback, delivery, now, send:(buf,meta)=>events.push({type:'packet',buf,...meta}),
     complete:responseId=>events.push({type:'complete',responseId})});
@@ -76,4 +76,36 @@ test('clearing a paced response releases its successor strictly after the clear'
   const order = events.filter(e => ['clear', 'packet', 'complete'].includes(e.type));
   assert.deepEqual(order.map(e => e.type), ['clear', 'packet', 'complete']);
   assert.equal(order[1].responseId, 'new');
+});
+
+test('position sees the unsent part of a long reply and excludes a different reply', t => {
+  const {link, playback, advance} = fixture(t);
+  link.audio(Buffer.alloc(48*5100), {responseId:'a', source:'injected-speech'});
+  link.audio(Buffer.alloc(48*650), {responseId:'b'});
+  assert.equal(link.pendingMs('a'), 3600);
+  assert.equal(link.pendingMs('b'), 650);
+  assert.equal(playback.snapshot().totalMs, 5100);
+  advance(1000);
+  assert.equal(playback.snapshot().remainingMs, 4100);
+  assert.equal(playback.snapshot().playedMs, 1000);
+  link.drop('a');
+  assert.equal(link.pendingMs('a'), 0);
+  assert.equal(playback.snapshot().totalMs, 650);
+  assert.equal(playback.snapshot().responseId, 'b');
+});
+
+test('a late clear or segment end cannot flush a new reply or close its metrics', t => {
+  const {link, events, advance} = fixture(t);
+  link.audio(Buffer.alloc(48*4000), {responseId:'new'});
+  const before = events.filter(e=>e.buf).length;
+  link.segment('old');
+  link.drop('old');
+  assert.equal(events.filter(e=>e.buf).length, before);
+  assert.equal(link.pendingMs('new'), 2500);
+  for (let i = 0; i < 20; i++) advance(200);
+  assert.equal(link.pendingMs('new'), 0);
+  link.segment('old');
+  assert(!events.some(e=>e.phase==='summary'));
+  link.finish({responseId:'new',status:'completed'});
+  assert.deepEqual(events.filter(e=>e.phase==='summary').map(e=>e.reason), ['done']);
 });

@@ -25,7 +25,7 @@ const IGNORED_TURN = Object.freeze({
  * only the original audio may pass. The reply either replaces it or disappears.
  * Each session owns its own decision and timers, including during handover.
  */
-export function createConversationFloor({floorJudge, speechYield, nativePlaybackPolicy, traitsOf, current, audit, emit}) {
+export function createConversationFloor({floorJudge, speechYield, nativePlaybackPolicy, traitsOf, current, audit, emit, clearReply}) {
   function stillPlaying(s) {
     if (!s.playing) return null;
     const position = s.playback.snapshot({chars: Array.from(s.playbackText.text).length});
@@ -94,6 +94,10 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
     s.floor = null;
   }
 
+  function releaseDropped(s) {
+    if (s.floor?.state === 'dropped') reset(s);
+  }
+
   function open(s) {
     const floor = s.floor;
     if (!floor) return;
@@ -121,13 +125,8 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
   function cut(s, floor) {
     const id = floor.responseId;
     keepCutRest(s, floor.position);
-    endYield(s);
     retire(s, id);
-    s.replyDelivery?.interrupt(id);
-    s.dialogue?.cut(id);
-    const clear = {type: 'audio.clear', reason: 'addressed', retiredResponseId: id};
-    audit({...clear, voiceSessionId: s.id});
-    s.downlink.drop(id, () => emit(s, clear));
+    clearReply(s, 'addressed', {retiredResponseId: id});
     open(s);
     s.bridge?.floorVerdict?.('cut', {clearedResponseId: id});
   }
@@ -246,6 +245,7 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
       onInputSpeech(active, detail) {
         if (!current(s)) return;
         const recognized = detail?.recognized === true;
+        if (active && detail?.typed) releaseDropped(s);
         if (!detail?.typed && (s.nativeDuplex || traitsOf(s).providerTurnEvents === true)) {
           if (active) begin(s);
           else end(s, recognized);
@@ -263,7 +263,7 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
   }
 
   return {
-    callbacks, open, judge, drop, holds, gate, follow, endYield,
+    callbacks, open, releaseDropped, judge, drop, holds, gate, follow, endYield,
     toolStarted(s) { if (s.yieldWait?.timer) armYield(s); },
     close(s) { reset(s); endYield(s); },
   };

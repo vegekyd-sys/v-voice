@@ -14,7 +14,7 @@ const PREFILL_MS = 150;
 // Chinese speech of this voice: about 180 ms a character (11/24–25 lessons: 162–191).
 export const SPOKEN_MS_PER_CHAR = 180;
 
-export function createPlaybackPosition({now = Date.now, prefillMs = PREFILL_MS} = {}) {
+export function createPlaybackPosition({now = Date.now, prefillMs = PREFILL_MS, pendingMs = () => 0} = {}) {
   let current = null;
   const reset = () => { current = null; };
   const elapsed = (at, c) => Math.max(0, at - c.startAt - c.pausedMs - (c.pausedAt === null ? 0 : at - c.pausedAt));
@@ -50,7 +50,9 @@ export function createPlaybackPosition({now = Date.now, prefillMs = PREFILL_MS} 
     snapshot({chars = 0} = {}) {
       if (!current) return null;
       const at = now(), c = current;
-      const totalMs = c.generated ? c.sentMs : Math.max(c.sentMs, chars * SPOKEN_MS_PER_CHAR);
+      // The relay may have a whole line queued after the phone's lead. Its
+      // audio is known even if the caption is short or has not arrived yet.
+      const totalMs = c.generated ? c.sentMs : Math.max(c.sentMs + pendingMs(c.responseId), chars * SPOKEN_MS_PER_CHAR);
       let remainingMs = Math.max(0, totalMs - elapsed(at, c));
       // The page counts its own queue every two seconds; a fresh count is better than the clock.
       if (c.generated && c.queued && at - c.queued.at <= 2500) {

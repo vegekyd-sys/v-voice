@@ -13,7 +13,15 @@ const BYTES_PER_MS = 48; // 24 kHz PCM16 mono
 
 export function createPacedDownlink({paced = true, live = () => true, send, now = Date.now, leadMs = DOWNLINK_LEAD_MS, chunkAudio = false} = {}) {
   let queue = [], until = 0, timer = null, head = 0, closed = false, pumping = false;
+  const pending = new Map();
+  let lastSentId;
   const deliver = (audio, metadata) => {
+    lastSentId = metadata.responseId;
+    if (paced) {
+      const left = pending.get(lastSentId) - audio.length;
+      if (left > 0) pending.set(lastSentId, left);
+      else pending.delete(lastSentId);
+    }
     send(audio, metadata);
     until = Math.max(now(), until) + audio.length / BYTES_PER_MS;
   };
@@ -64,7 +72,9 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
     audio(audio, metadata = {}) {
       if (closed || !live()) return;
       if (!paced) { deliver(audio, metadata); return; }
-      queue.push({audio, metadata, id: metadata.responseId});
+      const id = metadata.responseId;
+      pending.set(id, (pending.get(id) ?? 0) + audio.length);
+      queue.push({audio, metadata, id});
       pump();
     },
     after(id, run) {
@@ -75,13 +85,16 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
       clearTimeout(timer); timer = null;
       queue = id ? queue.slice(head).filter(item => item.id !== id) : [];
       head = 0;
-      until = now();
+      if (id) pending.delete(id); else pending.clear();
+      // A late clear of A must not release B's entire queue in one burst.
+      if (!id || id === lastSentId) until = now();
       // Clear the device before a queued successor is allowed to play.
       sendClear?.();
       if (queue.length) pump();
     },
-    get heldMs() { return queue.reduce((ms, item) => ms + (item?.audio ? item.audio.length / BYTES_PER_MS : 0), 0); },
-    close() { closed = true; clearTimeout(timer); timer = null; queue = []; head = 0; },
+    pendingMs(id) { return (pending.get(id) ?? 0) / BYTES_PER_MS; },
+    get heldMs() { return [...pending.values()].reduce((total, bytes) => total + bytes, 0) / BYTES_PER_MS; },
+    close() { closed = true; clearTimeout(timer); timer = null; queue = []; pending.clear(); head = 0; },
   };
 }
 
@@ -98,6 +111,7 @@ export function createResponsePlayout({playback, delivery, send, complete, floor
   }});
   return {
     audio: link.audio,
+    pendingMs: link.pendingMs,
     after: link.after,
     finish({responseId, status}) {
       link.after(responseId, () => {
@@ -107,7 +121,7 @@ export function createResponsePlayout({playback, delivery, send, complete, floor
         complete(responseId);
       });
     },
-    segment() { link.after(undefined, () => delivery.finish('segment-done')); },
+    segment(id) { link.after(id, () => delivery.finish('segment-done', id)); },
     drop(id, sendClear) {
       delivery.finish('clear', id);
       playback.cleared(id);
