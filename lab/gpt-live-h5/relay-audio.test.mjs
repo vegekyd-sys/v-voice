@@ -610,7 +610,7 @@ test('after the phone said it was offline, a silent link is given up sooner; a s
  f.relay.dispose();assert(!handlers.has('offline'),'the listener goes with the call');
 });
 
-for(const [provider,ms,count] of [['gpt-live-11',20,32],['seedrealtime',341,2],['ultra',375,2]]) {
+for(const [provider,ms,count] of [['gpt-live-11',20,48],['seedrealtime',500,3],['ultra',375,3]]) {
  test(provider+' worklet uses a burst already present, preserving every sample through a half-second delivery stall',async t=>{
   const f=await fixture(t,provider);
   const packet=(sequence,ms)=>f.event({type:'audio',sequence,sampleRate:24000,audio:Buffer.from(pcm(24*ms).buffer).toString('base64')});
@@ -618,16 +618,34 @@ for(const [provider,ms,count] of [['gpt-live-11',20,32],['seedrealtime',341,2],[
   const q=f.speaker.processor.queue;
   const first=f.pump(48*500);
   assert(first.every(v=>v>0));
-  packet(count+1,200);f.event({type:'audio.done'});f.pump(48*1000);
+  packet(count+1,200);f.event({type:'audio.done'});f.pump(48*(ms*count+200));
   assert.equal(q.consumed,24*(ms*count+200));
   assert.equal(q.underflows,0);
  });
 }
 test('one large packet, starvation and a subsequent clear keep the full jitter window',()=>{
- const q=new PcmPlaybackQueue(48000,120,undefined,{burstStart:true});
+ const q=new PcmPlaybackQueue(48000,120,undefined,{burstStartMs:800});
  q.push(pcm(24*800));assert(render(q,128).every(v=>v===0));
  for(let i=0;i<400;i++)render(q,128);
  assert.equal(q.underflows,1);
  q.clear();q.push(pcm(24*400));q.push(pcm(24*400));
  assert(render(q,128).every(v=>v===0));
+});
+
+// An unconditional 640 ms start would underrun where the original window
+// would have bridged the next gap. Use real audio-thread message handlers.
+for (const [provider, packet, count, gap] of [
+  ['seedrealtime', 341, 2, 750], ['ultra', 375, 2, 830], ['gpt-live-11', 20, 32, 820],
+]) test(provider+' retains its original jitter protection on a partial reserve', async t => {
+  const f=await fixture(t,provider);
+  const push=(sequence,ms)=>f.event({type:'audio',sequence,sampleRate:24000,audio:Buffer.from(pcm(24*ms).buffer).toString('base64')});
+  for(let i=1;i<=count;i++)push(i,packet);
+  const before=f.pump(gap*48);
+  assert(before[0]===0 && before.at(-1)>0);
+  push(count+1,300);
+  f.event({type:'audio.done'});
+  f.pump(48000);
+  const q=f.speaker.processor.queue;
+  assert.equal(q.consumed,24*(packet*count+300));
+  assert.equal(q.underflows,0);
 });

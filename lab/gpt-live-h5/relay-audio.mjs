@@ -11,18 +11,18 @@ export class PcmPlaybackQueue {
   // `growMs` / `maxMs`: a voice that arrives no faster than it plays (GPT Live) never gets ahead of
   // the network, so the window it starts with is all it has. Each time the queue runs dry in the
   // middle of a reply the window grows, up to `maxMs`, and stays grown for the call.
-  constructor(rate, prefillMs=120, maxFrames=8*1024*1024, {growMs=0,maxMs=prefillMs,burstStart=false}={}) {
+  constructor(rate, prefillMs=120, maxFrames=8*1024*1024, {growMs=0,maxMs=prefillMs,burstStartMs=0}={}) {
     this.rate=rate;this.prefill=Math.ceil(rate*prefillMs/1000);this.grow=Math.ceil(rate*growMs/1000);this.maxPrefill=Math.ceil(rate*Math.max(prefillMs,maxMs)/1000);this.maxFrames=maxFrames;
     // A pause held for a voice that is behind (see `quietAhead`): what counts as quiet (about -42 dBFS), how
     // much quiet must already have played before it counts as a pause, and how long one pause may be held.
     // Kept on the instance: this class is also the source of the audio thread's copy.
-    // Multiple packets can arrive together (notably GPT audio held for turn.created).
-    // 640 ms covers two initial GPT windows. Don't spend that reserve on a link
-    // that has already run dry. A clear must not reset what we learned about the link.
-    this.burstStart=burstStart;
+    // Several packets may arrive together (e.g. media held for turn.created).
+    // Keep the model's full reserve. One starvation disqualifies the link
+    // for the rest of this call, including across clears.
+    this.burstFrames=burstStartMs>0 ? Math.ceil(24*burstStartMs) : Infinity;
     this.quietSample=260;this.pauseMin=Math.ceil(rate*.12);this.holdMax=Math.ceil(rate*.5);this.reserveMax=Math.ceil(rate*.2);this.stretched=0;this.clear();
   }
-  starved(){this.burstStart=false;this.underflows++;if(this.grow)this.prefill=Math.min(this.maxPrefill,this.prefill+this.grow);}
+  starved(){this.burstFrames=Infinity;this.underflows++;if(this.grow)this.prefill=Math.min(this.maxPrefill,this.prefill+this.grow);}
   // GPT Live's voice is sent a little slower than it plays (measured: 91 to 98 packets for every 100 due,
   // none lost, nothing left out of its timestamps), so a queue played at full speed is eaten until it runs
   // dry in the middle of a word and waits to fill again: one to three breaks in every long answer. A
@@ -54,7 +54,7 @@ export class PcmPlaybackQueue {
     // A complete response can start immediately: no more network frames await.
     if(!this.playing){
       this.wait+=out.length;
-      const ready=this.burstStart && this.frames>=24*640 && this.chunks.length-this.head>=2;
+      const ready=this.frames>=this.burstFrames && this.chunks.length-this.head>=2;
       if(!this.complete&&!ready&&this.wait<this.prefill)return;
       this.playing=true;
       this.wait=0;
@@ -83,7 +83,7 @@ const DUCK_GAIN = ${DUCK_GAIN}, DUCK_STEP = ${DUCK_STEP};
 class Speaker extends AudioWorkletProcessor {
  constructor(options){super();const prefill=options?.processorOptions?.prefillMs??120,growMs=options?.processorOptions?.prefillGrowMs??0,maxMs=options?.processorOptions?.prefillMaxMs??prefill;this.reference=options?.processorOptions?.renderReference===true;this.ref=new Float32Array(Math.round(sampleRate/50));this.refPos=0;
  if(!Number.isFinite(prefill)||prefill<0||prefill>1000||!Number.isFinite(growMs)||growMs<0||!Number.isFinite(maxMs)||maxMs>1000)throw Error('Invalid playback buffer');
- this.outputMuted=false;this.gain=1;this.gainTarget=1;this.queue=new PcmPlaybackQueue(sampleRate,prefill,undefined,{growMs,maxMs,burstStart:options?.processorOptions?.burstStart===true});this.epoch=0;this.tick=0;this.firstNonzeroAt=null;
+ this.outputMuted=false;this.gain=1;this.gainTarget=1;this.queue=new PcmPlaybackQueue(sampleRate,prefill,undefined,{growMs,maxMs,burstStartMs:options?.processorOptions?.burstStartMs});this.epoch=0;this.tick=0;this.firstNonzeroAt=null;
  this.port.onmessage=({data:e})=>{if(e.type==='clear'){this.epoch=e.epoch;this.queue.clear();this.gainTarget=1;}
  else if(e.type==='duck'&&e.epoch===this.epoch)this.gainTarget=e.ducked===true?DUCK_GAIN:1;
  else if(e.type==='output-mute')this.outputMuted=e.muted===true;
@@ -445,7 +445,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       // Buffer the greeting until the microphone filter can see its very first rendered frame.
       await phoneEcho?.initialized;
       if(closed)return;
-      speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{burstStart:modelTraits(reservation.provider).burstStart===true,prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:typeof renderReference==='function'}});
+      speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{burstStartMs:modelTraits(reservation.provider).burstStartMs,prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:typeof renderReference==='function'}});
     }
     speaker.port.postMessage({type:'output-mute',muted:outputMuted});speaker.port.postMessage({type:'clear',epoch});if(nativePaused)speaker.port.postMessage(yieldMessage(true));if(greetingHeld)speaker.port.postMessage({type:'hold',epoch});speaker.connect(context.destination);
     speaker.port.onmessage=({data:e})=>{

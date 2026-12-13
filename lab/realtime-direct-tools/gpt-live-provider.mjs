@@ -1,3 +1,4 @@
+import {TURN_GUIDANCE} from './live-dialogue-policy.mjs';
 import {toolBriefs} from './capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {compactSearchResult,plainText as plain,searchDigest,memoryDigest,shanghaiDate,TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
@@ -66,8 +67,8 @@ export function gptLiveDelegationPolicy(names,{display=true,depth=false}={}){
   // What the backend can do: one line per tool this call has, shared with every delegation model (capabilities.mjs).
   const can=toolBriefs(names,{display});
   return [
-    'Backchannel policy: 用户说话时可以轻轻附和（嗯、对、哈哈），不抢话，不打断他的思路。',
-    'Interruption policy: 用户一开口就停下来听，按他的新话回应；被打断的内容不自己续讲，除非他让你接着说。',
+    'Backchannel policy: '+TURN_GUIDANCE+'附和要轻，等到他留出空隙再接话。',
+    'Interruption policy: 用户打断你就停下来听。只回应他刚说的事。他让你继续时，从被打断的地方接着说。',
     'Delegation policy:',
     'Backend tools:',
     ...can.map(line=>`- ${line}`),

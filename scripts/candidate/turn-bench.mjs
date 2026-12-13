@@ -1,7 +1,8 @@
 // Offline, no API calls. Pass a clean baseline checkout (with npm ci) as the argument.
 import {performance} from 'node:perf_hooks';
 import {pathToFileURL} from 'node:url';
-import {readFile} from 'node:fs/promises';
+import {readFile,readdir} from 'node:fs/promises';
+import {modelTraits} from '../../lab/realtime-direct-tools/capabilities.mjs';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -43,10 +44,15 @@ for(const [label,codec] of [
 },20000);
 
 const cases = [];
-for(const file of ['routing','followon','followon-context','lookup','router']) {
-  const rows = JSON.parse(await readFile(resolve(import.meta.dirname,file+'-cases.json'),'utf8'));
-  for (const row of rows) if (typeof row.say==='string') cases.push(row.say);
+const files = (await readdir(import.meta.dirname)).filter(f => f.endsWith('-cases.json')).sort();
+for(const file of files) {
+  const rows = JSON.parse(await readFile(resolve(import.meta.dirname,file),'utf8'));
+  for (const row of rows) {
+    const phrase = row.say ?? row.said ?? row.ask;
+    if (typeof phrase === 'string' && phrase) cases.push(phrase);
+  }
 }
+console.log('case files',files.length);
 const partials = cases.flatMap(text=>Array.from(text,(_,i)=>Array.from(text).slice(0,i+1).join('')));
 if(!cases.length) throw Error('no scripted utterances');
 console.log('scripted phrases',cases.length,'synthetic prefix steps',partials.length);
@@ -56,9 +62,9 @@ for(const repetitions of [1,12]) measure('echo / '+repetitions+' sentences',({ec
   return n=>Number(call.echo ? call.echo(partials[n],{after:true}) : e.playbackEchoAfterLike(partials[n],call.recent));
 },partials.length);
 
-for(const [model,wait,packet,burst] of [['GPT',320,20,32],['Seed',120,341,2],['Ultra',120,375,2]]){
+for(const [model,wait,packet,burst] of [['gpt-live-11',320,20,48],['seedrealtime',120,500,3],['ultra',120,375,3]]){
   const delays=versions.map(({PcmPlaybackQueue})=>{
-    const q=new PcmPlaybackQueue(48000,wait,undefined,{burstStart:true,...(wait===320?{growMs:120,maxMs:680}:{})});
+    const q=new PcmPlaybackQueue(48000,wait,undefined,{burstStartMs:modelTraits(model).burstStartMs,...(wait===320?{growMs:120,maxMs:680}:{})});
     const out=new Float32Array(128);
     for(let j=0;j<burst;j++)q.push(new Int16Array(24*packet).fill(9000));
     for(let j=0;j<48000;j+=128){

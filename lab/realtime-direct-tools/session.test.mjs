@@ -4673,3 +4673,24 @@ for(const client of ['web','app']) test(client+' current SeedRealtime on SeedDup
   assert.equal(sent('old').length,count);
   assert.equal(clientEffects(f,'audio.clear').length,1);
 });
+
+test('live delivery replaces pacing cues while leaving identity and account boundaries intact',async()=>{
+ const {V_FRONTEND_PERSONA}=await import('../gpt-live-h5/persona.mjs');
+ const {V_CONVERSATION_PERSONA,TURN_GUIDANCE}=await import('./live-dialogue-policy.mjs');
+ const {gptLiveDelegationPolicy}=await import('./gpt-live-provider.mjs');
+ for(const model of ['ultra','seedrealtime']){
+  const original=directInstructions([], '', model, {liveCadence:false});
+  const next=directInstructions([], '', model);
+  assert(original.startsWith(V_FRONTEND_PERSONA));
+  assert(next.startsWith(V_CONVERSATION_PERSONA));
+  assert(next.includes(TURN_GUIDANCE));
+  assert.doesNotMatch(next,/one notch slower|thinking cue|我想一下/u);
+  assert(next.length < original.length);
+  const unverified=directInstructions([], '',model,{unidentified:true});
+  assert.match(unverified,/身份尚未确认/u);
+  assert.match(unverified,/没有账号工具权限/u);
+  assert.match(next,/Agency and judgment:/u);
+ }
+ assert(gptLiveDelegationPolicy(new Set()).includes(TURN_GUIDANCE));
+ for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
+});
