@@ -723,6 +723,10 @@ test('Ultra tail overlap prepares speech now but releases no external effect bef
   h.bridge.playbackState(false);
   await settle();
   assert.deepEqual([h.requests.length,h.calls.length,h.audio.length,board.length,h.clears.length],[1,1,1,1,0]);
+  const turn=h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic;
+  assert.equal(turn.tailOverlap,true);
+  assert.equal(turn.piecesPrepared,1);
+  assert(turn.speechEndToFirstAudioMs>=turn.tailWaitMs && turn.tailWaitMs>=0);
 });
 
 test('Ultra tail overlap can be withdrawn without leaking a draft to the board, tool or audio',async t=>{
@@ -737,6 +741,9 @@ test('Ultra tail overlap can be withdrawn without leaking a draft to the board, 
   assert.equal(h.requests[0].signal.aborted,true);
   assert.deepEqual([h.calls.length,board.length,h.audio.length],[0,0,1]);
   assert(!h.transcripts.some(m=>m.role==='assistant'&&m.text.includes('火车')));
+  const withdrawn=h.events.find(e=>e.diagnostic?.stage==='ultra-held-withdrawn').diagnostic;
+  assert.equal(withdrawn.tailOverlap,true);
+  assert.equal(withdrawn.piecesPrepared,1);
 });
 
 test('Ultra cancellation during synthesis aborts speech and retracts the unheard answer from history',async t=>{

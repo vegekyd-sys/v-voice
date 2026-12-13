@@ -97,6 +97,17 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
+      // Only timings/counts for Ultra's ASR final -> bridge audio path. A
+      // cancelled draft can cost synthesis even though no word is played.
+      if(event.stage==='ultra-turn'||event.stage==='ultra-held-withdrawn'){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs'])if(ms(event[key]))safe[key]=event[key];
+        if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
+        if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
+        return enqueue({...owner,type:event.type,...safe});
+      }
       if(!['camera-handover','upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn','wordless-turn','ultra-floor'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
@@ -235,7 +246,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     if(event.type==='client.playback-stats'){
       const stats={};
-      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
+      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
       for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0&&event.stats[key]<=120000)stats[key]=Math.round(event.stats[key]);
       for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof event.stats?.[key]==='boolean')stats[key]=event.stats[key];
       if(['running','suspended','interrupted','closed'].includes(event.stats?.contextState))stats.contextState=event.stats.contextState;

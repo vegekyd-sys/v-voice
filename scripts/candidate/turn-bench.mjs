@@ -62,7 +62,7 @@ for(const repetitions of [1,12]) measure('echo / '+repetitions+' sentences',({ec
   return n=>Number(call.echo ? call.echo(partials[n],{after:true}) : e.playbackEchoAfterLike(partials[n],call.recent));
 },partials.length);
 
-for(const [model,wait,packet,burst] of [['gpt-live-11',320,20,48],['seedrealtime',120,500,3],['ultra',120,375,3]]){
+for(const [model,wait,packet,burst] of [['gpt-live-11',320,20,48],['seedrealtime',120,500,4],['ultra',120,375,3]]){
   const delays=versions.map(({PcmPlaybackQueue})=>{
     const q=new PcmPlaybackQueue(48000,wait,undefined,{burstStartMs:modelTraits(model).burstStartMs,...(wait===320?{growMs:120,maxMs:680}:{})});
     const out=new Float32Array(128);

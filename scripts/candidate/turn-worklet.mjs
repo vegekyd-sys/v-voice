@@ -27,9 +27,11 @@ class MeasuredSpeaker extends Speaker {
 registerProcessor('measured-speaker',MeasuredSpeaker);`;
 }));
 const cases = [
-  ['ultra', 'Ultra', 120, 375, 3, 930, true],
+  ['ultra', 'Ultra', 120, 375, 3, 1018, true],
   ['gpt-live-11', 'GPT 1.1', 320, 20, 48, 820, true],
-  ['seedrealtime', 'Seed', 120, 500, 3, 1492, true],
+  ['seedrealtime', 'Seed', 120, 500, 4, 1780, true],
+  ['ultra', 'Ultra', 120, 500, 2, 1018, false],
+  ['seedrealtime', 'Seed', 120, 500, 3, 1508, false],
   ['ultra', 'Ultra', 120, 375, 2, 830, false],
   ['gpt-live-11', 'GPT 1.1', 320, 20, 32, 820, false],
   ['seedrealtime', 'Seed', 120, 341, 2, 750, false],
@@ -71,7 +73,7 @@ async function run() {
           b.at.toFixed(1)+' ms',(b.missing/48).toFixed(1)+' ms']) row.insertCell().textContent = value;
       ok &&= (plan.fast ? b.at<a.at : b.at===a.at) && a.missing===0 && b.missing===0;
     }
-    status.innerHTML = ok ? '<strong>三组提前起播，三组保留原有缓冲。六组均连续播放。</strong>' : '结果需复核';
+    status.innerHTML = ok ? '<strong>三组提前起播，五组保留原有缓冲。八组均连续播放。</strong>' : '结果需复核';
   } catch (e) { status.textContent = e.message; } finally { button.disabled = false; }
 }
 const inline = value => JSON.stringify(value).replaceAll('<', '\\u003c');
@@ -79,7 +81,7 @@ console.log(`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="vi
 body{font:16px/1.6 system-ui;color:#192923;margin:8vw auto;padding:0 6vw;max-width:780px;background:#f9fbf9}
 header{color:#287255;font-weight:700}h1{font-size:30px;line-height:1.35}p{color:#495f57}button{background:#185b46;color:white;border:0;padding:12px 20px;border-radius:9px;font:inherit;cursor:pointer}table{width:100%;border-collapse:collapse;margin:20px 0}td,th{padding:14px 4px;text-align:right;font-variant-numeric:tabular-nums;border-bottom:1px solid #ccd9d4}td:first-child,th:first-child{text-align:left}small{color:#547163}strong{color:#176548}@media(max-width:460px){table{font-size:11px}td,th{padding:11px 2px}}
 </style><header>V VOICE　/　AudioWorklet</header><h1>开口能提前多少？</h1>
-<p>同一批合成音频，测量入队到首个有效采样的时间。前三组测试提前起播，后三组测试缓存不足时能否保持连续播放。</p><button>运行对照</button>
+<p>同一批合成音频，测量入队到首个有效采样的时间。前三组测试提前起播，后五组测试缓存不足时能否保持连续播放。</p><button>运行对照</button>
 <table><thead><tr><th>模型</th><th>已排队</th><th>下一批</th><th>旧版</th><th>候选</th><th>断音时长</th></tr></thead><tbody></tbody></table>
 <div id="status">等待运行</div><p><small>48 kHz 离线渲染 · 断音按候选版连续播放区间内的静音样本计算<br>合成 PCM · 不拨号 · 不使用麦克风<br>不包含模型生成、真实网络传输或扬声器延迟。</small></p>
 <script>

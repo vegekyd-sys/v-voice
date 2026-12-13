@@ -72,9 +72,9 @@ for (const file of files) {
   }
   const clip = Int16Array.from({length:raw.length/2},(_,i)=>raw.readInt16LE(i*2));
   for (const rate of [24000,44100,48000]) for (const plan of [
-    ['ultra',375,3,500], ['ultra',375,2,830],
+    ['ultra',375,3,1018], ['ultra',375,2,830],
     ['gpt-live-11',20,48,500], ['gpt-live-11',20,32,820],
-    ['seedrealtime',500,3,1150], ['seedrealtime',341,2,750],
+    ['seedrealtime',500,4,1780], ['seedrealtime',500,3,1508], ['ultra',500,2,1018], ['seedrealtime',341,2,750],
   ]) {
     const [a,b]=versions.map(v=>render(v.PcmPlaybackQueue,rate,clip,...plan));
     assert(b.start<=a.start, 'start delayed');

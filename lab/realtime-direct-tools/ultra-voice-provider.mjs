@@ -318,6 +318,7 @@ function createOrderedSpeech({speak, speaker, emit, started, failed, after = nul
     /** No more pieces: resolves once all of them have gone out (true) or the reply was stopped (false). */
     close() { closed = true; poke(); return done; },
     abort() { controller.abort(); poke(); return done; },
+    get piecesStarted() { return next; },
     done,
   };
 }
@@ -681,12 +682,15 @@ export class UltraVoiceBridge {
       this.request.onEvent?.({type: 'response.created', responseId: response.id});
     };
     if (holdMs > 0 || waitForTail) {
+      response.waitForTail = waitForTail;
       response.held = true;
       response.gate = new Promise(resolve => {
         response.openGate = () => {
           if (!response.held) return;
           clearTimeout(timer);
           this.playbackWaiters.delete(response.openGate);
+          response.piecesPrepared = response.speech.piecesStarted;
+          response.unheldAt = this.now();
           response.held = false;
           if (this.pendingTurn === response) this.pendingTurn = null;
           if (response.live && !response.silent && !this.closed) {
@@ -874,7 +878,15 @@ export class UltraVoiceBridge {
     await this.finishResponse(response, response.live ? 'completed' : 'cancelled');
     if (waitRest && !response.cancelled) this.awaitRest();
     if (letBe) void this.answerAfterSpeech(response.behind);
-    if (speechEnd !== null && response.firstAudioAt) report.speechEndToFirstAudioMs = Math.round(response.firstAudioAt - speechEnd);
+    if (speechEnd !== null) {
+      // This starts at the ASR final, not at the physical end of speech.
+      if (response.firstAudioAt != null) report.speechEndToFirstAudioMs = Math.round(response.firstAudioAt - speechEnd);
+      if (waitForTail) {
+        report.tailOverlap = true;
+        report.tailWaitMs = Math.round(response.unheldAt - speechEnd);
+        report.piecesPrepared = response.piecesPrepared;
+      }
+    }
     this.request.onDiagnostic?.(report);
   }
 
@@ -1044,7 +1056,8 @@ export class UltraVoiceBridge {
     response.controller.abort();
     response.openGate?.();
     if (response.turn && !response.toolsCalled) this.mergeNext = this.lastUserText();
-    this.request.onDiagnostic?.({stage: 'ultra-held-withdrawn', responseId: response.id});
+    this.request.onDiagnostic?.({stage: 'ultra-held-withdrawn', responseId: response.id,
+      tailOverlap: response.waitForTail, piecesPrepared: response.piecesPrepared});
     void this.finishResponse(response, 'cancelled');
   }
 
