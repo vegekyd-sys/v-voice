@@ -3520,17 +3520,22 @@ test('SeedRealtime: a reply\'s end with no reply begun before it is no crash',as
   assert.doesNotThrow(()=>bridge.receive({type:'response.done',question_id:'q'}));
 });
 
-test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',async t=>{
-  const {bridge,sent}=seedBridge(t);
-  const appended=()=>sent.filter(e=>e.type==='input_audio_buffer.append').length;
-  const before=appended();
-  // 800 ms of audio arrives at once (a stalled phone uplink flushing), then the caller goes on in real time.
-  bridge.sendAudio(Buffer.alloc(640*40,1));
-  const live=setInterval(()=>bridge.sendAudio(Buffer.alloc(640,1)),20);
-  await delay(600);
+test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay', t => {
+  // A real 20 ms timer can fire only 27 times in 600 ms on a busy host.
+  // Control the source clock and the bridge beat, then verify *every* frame.
+  t.mock.timers.enable({apis: ['setInterval']});
+  const {bridge, sent} = seedBridge(t);
+  const frames = Array.from({length:70}, (_,i) => Buffer.alloc(640, i+1));
+  bridge.sendAudio(Buffer.concat(frames.slice(0,40))); // 800 ms arrives at once
+  let next = 40;
+  const live = setInterval(() => bridge.sendAudio(frames[next++]), 20);
+  for (let ms=0; ms<600; ms+=20) t.mock.timers.tick(20);
   clearInterval(live);
-  assert(bridge.microphone.length<=640*3,'the backlog is gone within the burst\'s own length');
-  assert(appended()-before>=40+25,'every frame of the burst went upstream');
+  assert.equal(next, 70);
+  assert(bridge.microphone.length<=640*3, 'the backlog is gone within the burst\'s own length');
+  const audio = sent.filter(e => e.type==='input_audio_buffer.append').map(e => Buffer.from(e.audio, 'base64'));
+  assert(audio.length>=40+25, 'every frame of the burst went upstream');
+  assert(Buffer.concat([...audio, bridge.microphone]).equals(Buffer.concat(frames)), 'no dropped, duplicated or reordered PCM');
 });
 
 // The web page and the iOS App are two clients of one service. Whatever the service decides about
