@@ -269,36 +269,52 @@ export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000}
  */
 function createOrderedSpeech({speak, speaker, emit, started, failed, after = null, ahead = 2}) {
   const pieces = [], controller = new AbortController();
-  let closed = false, running = 0, wake = null, finished;
+  let closed = false, running = 0, next = 0, waiting = Boolean(after), wake = null, finished;
   const done = new Promise(resolve => { finished = resolve; });
   const poke = () => { const notify = wake; wake = null; notify?.(); };
+  const {signal} = controller;
   const startNext = () => {
-    for (const piece of pieces) {
-      if (running >= ahead || controller.signal.aborted) return;
-      if (piece.state !== 'waiting') continue;
-      piece.state = 'synth'; running++;
-      void speak(piece.text, {speaker, signal: controller.signal, onPcm: pcm => { if (!controller.signal.aborted) { piece.audio.push(pcm); poke(); } }})
-        .catch(error => { if (!controller.signal.aborted) failed?.(error, piece); })
-        .finally(() => { piece.state = 'done'; running--; startNext(); poke(); });
+    // Concurrency alone does not bound a draft: two fast synthesis workers
+    // used to read the whole answer while the caller was still deciding.
+    // Prepare the opening, then let playback release the remaining text.
+    while (!signal.aborted && running < ahead && next < pieces.length && (!waiting || next < ahead)) {
+      const piece = pieces[next++];
+      running++;
+      void speak(piece.text, {speaker, signal, onPcm: pcm => {
+        if (!signal.aborted) { piece.audio.push(pcm); poke(); }
+      }})
+        .catch(error => { if (!signal.aborted) failed?.(error, piece); })
+        .finally(() => { piece.done = true; running--; startNext(); poke(); });
     }
   };
+  const wait = () => new Promise(resolve => { wake = resolve; });
   void (async () => {
-    if (after) await Promise.race([after, new Promise(resolve => controller.signal.addEventListener('abort', resolve, {once: true}))]);
-    for (let index = 0; ; index++) {
-      while (!controller.signal.aborted && index >= pieces.length && !closed) await new Promise(resolve => { wake = resolve; });
-      if (controller.signal.aborted || index >= pieces.length) break;
-      const piece = pieces[index];
-      let first = true;
-      while (!controller.signal.aborted) {
-        if (piece.audio.length) { if (first) { first = false; started?.(piece); } emit(piece.audio.shift(), piece); continue; }
-        if (piece.state === 'done') break;
-        await new Promise(resolve => { wake = resolve; });
-      }
+    if (after) {
+      await Promise.race([after, new Promise(resolve => signal.addEventListener('abort', resolve, {once: true}))]);
+      waiting = false;
+      startNext();
     }
-    finished(!controller.signal.aborted);
+    for (let index = 0; ; index++) {
+      while (!signal.aborted && index >= pieces.length && !closed) await wait();
+      if (signal.aborted || index >= pieces.length) break;
+      const piece = pieces[index];
+      let head = 0;
+      while (!signal.aborted) {
+        if (head < piece.audio.length) {
+          if (!head) started?.(piece);
+          const packet = piece.audio[head];
+          piece.audio[head++] = null;
+          emit(packet, piece);
+        } else if (piece.done) break;
+        else await wait();
+      }
+      pieces[index] = null;
+    }
+    pieces.length = 0;
+    finished(!signal.aborted);
   })();
   return {
-    add(text) { if (closed || controller.signal.aborted) return; pieces.push({text, audio: [], state: 'waiting'}); startNext(); poke(); },
+    add(text) { if (closed || controller.signal.aborted) return; pieces.push({text, audio: [], done: false}); startNext(); poke(); },
     /** No more pieces: resolves once all of them have gone out (true) or the reply was stopped (false). */
     close() { closed = true; poke(); return done; },
     abort() { controller.abort(); poke(); return done; },

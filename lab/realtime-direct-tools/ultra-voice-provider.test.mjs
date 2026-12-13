@@ -779,3 +779,26 @@ test('closing Ultra with an answer over a script aborts both streams and no late
   assert(pending.every(signal=>signal.aborted));
   assert.equal(h.audio.length,0);assert.equal(h.done.length,0);
 });
+
+test('a held Ultra answer only prepares its first two pieces, then drains the entire answer in order', async t => {
+  const sentence = i => '第' + i + '段换一种做法再来试一遍。';
+  const pieces = Array.from({length: 24}, (_,i) => sentence(i+1));
+  const made = [];
+  const h = harness({options: {speak: async (text, {onPcm}) => {
+    made.push(text);
+    onPcm(Buffer.from([made.length, 0]));
+    onPcm(Buffer.from([made.length, 1]));
+  }}, replies: [[{type:'text', text: pieces.join('')}]]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.bridge.playbackState(true);
+  h.say('怎么做');
+  await settle();
+  assert.deepEqual(made, pieces.slice(0, 2));
+  assert.equal(h.audio.length, 0);
+  h.bridge.playbackState(false);
+  await settle();
+  assert.deepEqual(made, pieces);
+  assert.deepEqual(h.audio.map(e => [...e.pcm]), pieces.flatMap((_,i) => [[i+1, 0], [i+1, 1]]));
+  assert.equal(h.done.length, 1);
+});
