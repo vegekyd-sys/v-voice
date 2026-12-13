@@ -69,6 +69,8 @@ if (document.querySelector) mountCallUi(document, view, {
       return response.ok && call === active && (await response.json()).direct === true;
     },
     cameraOwner: () => call?.voiceSessionId,
+    // The camera stopped sharing (camera.jsx): said at once, not left to be found from the frames stopping.
+    cameraOff: owner => { const active = call; if (active?.directVision && active.voiceSessionId === owner) void api('camera-off', {voiceSessionId: owner}).catch(() => {}); },
     // 主动说话 while the camera is shared (camera.jsx): the setting the call now has, or null.
     setProactive: async (on, owner) => {
       const active = call;

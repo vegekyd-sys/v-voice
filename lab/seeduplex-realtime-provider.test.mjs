@@ -2069,3 +2069,31 @@ test("a turn left open while V speaks on longer than the hard limit is still end
     assert.equal(sockets.length, 1, "and ends it");
   } finally { clearInterval(frames); bridge.close(); }
 });
+
+test("a reply that waited longer than the stall watch for a tool's result is not taken for a stalled one when the result goes back", async () => {
+  const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sockets = [], stages = [], calls = [];
+  const bridge = new SeeduplexRealtimeVoiceBridge({
+    providerConfig: { apiKey: "k" }, instructions: "规则", nativeDuplex: true, tools: [{ type: "function", name: "exec", description: "执行", parameters: { type: "object", properties: {} } }],
+    onAudio() {}, onClearAudio() {}, onClose() {}, onError() {}, onToolCall: (call) => calls.push(call),
+    onDiagnostic: (event) => stages.push(event.category ?? event.stage),
+  }, { createWebSocket: async () => { const socket = new FakeSocket(); sockets.push(socket); return socket; }, reconnectDelayMs: 0, speechStallMs: 500, stuckTurnMs: 60_000 });
+  const connecting = bridge.connect();
+  await tick();
+  sockets[0].open(); sockets[0].message({ type: "session.created", session: { id: "s1" } });
+  await connecting;
+  const frames = setInterval(() => bridge.sendAudio(Buffer.alloc(640)), 20);
+  try {
+    const s = sockets[0];
+    s.message({ type: "response.created", response_id: "a" });
+    s.message({ type: "response.output_audio.started", response_id: "a", tts_type: "default" });
+    s.message({ type: "response.function_call_arguments.done", response_id: "a", items: [{ call_id: "p1", name: "exec", arguments: "{}" }] });
+    assert.equal(calls.length, 1);
+    await tick(700);
+    assert.equal(sockets.length, 1, "nothing is stalled while the tool runs");
+    bridge.submitToolResult("p1", { result: "ok" });
+    await tick(320);
+    assert.equal(sockets.length, 1, "the reply has its time to go on once the result is back");
+    assert.ok(!stages.includes("upstream-stall"));
+  } finally { clearInterval(frames); bridge.close(); }
+});

@@ -54,7 +54,10 @@
  *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
  * proactiveSpeech: the model can speak up on its own about what it sees change, with no words from the caller
  *                 (SeedRealtime's enable_proactive_speak). The caller switches it during a call, from the camera
- *                 (the page asks the service, /api/page/proactive); off unless switched on.
+ *                 (the page asks the service, /api/page/proactive); off unless switched on. Ultra: through the
+ *                 SeedRealtime voice that has its call while the camera is shared (camera-handover.mjs).
+ * seeingVoice:   the model that has the call while the camera is shared, for a model that cannot see (Ultra:
+ *                 camera-handover.mjs). Meanwhile that model's traits are the call's for each turn (session voiceTraits).
  * visualSubjects: 'judged' — who must be in a picture (V itself, the camera's picture) is also decided by a decision
  *                 model from the caller's words (visual-subjects.mjs) and added to create_visual's images when the voice
  *                 model left it out (12/04: group photos on SeedRealtime came out without V, on production and Candidate).
@@ -99,7 +102,7 @@ export const MODEL_TRAITS=Object.freeze({
   // turn with the call's tools, and V's voice from TTS. It is the one who explains (explains:'speech'): no lesson tool
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
-  ultra:Object.freeze({tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,taskPromise:'judged',places:true}),
+  ultra:Object.freeze({tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,taskPromise:'judged',places:true}),
   'gpt-live-11':Object.freeze({tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});

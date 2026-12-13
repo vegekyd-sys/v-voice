@@ -49,8 +49,21 @@ export function createLiveFrames({now = Date.now, maxAgeMs = LIVE_FRAME_MAX_AGE_
       const frame = frames.get(id);
       if (!frame) return null;
       const ageMs = now() - frame.at;
-      if (ageMs > (frame.still ? maxAgeMs : staleMs)) { frames.delete(id); return null; }
+      if (ageMs > maxAgeMs) { frames.delete(id); return null; }
+      if (!frame.still && ageMs > staleMs) return null;
       return {...frame, ageMs};
+    },
+    /**
+     * What the camera last showed, though it is off now (`lapsed`), for at most `maxAgeMs`: "put it in a picture" said
+     * just after the camera was closed is of what it showed. (12-13: a picture asked for 15 s after the camera closed was
+     * refused, and in another call made from an earlier picture instead of the child the camera had just shown.)
+     */
+    recent(id) {
+      const frame = frames.get(id);
+      if (!frame) return null;
+      const ageMs = now() - frame.at;
+      if (ageMs > maxAgeMs) { frames.delete(id); return null; }
+      return {...frame, ageMs, lapsed: !frame.still && ageMs > staleMs};
     },
     has: id => frames.has(id),
     clear(id) { frames.delete(id); },

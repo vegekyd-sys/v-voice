@@ -17,6 +17,9 @@ test('a call keeps only its newest picture, for a few minutes, until it is clear
   assert.equal(frames.latest('call'),null,'a chosen photo, too old to be what they show now');
   frames.put('call',first);clock+=LIVE_FRAME_STALE_MS-1;assert(frames.latest('call'),'a live camera between frames');
   clock+=2;assert.equal(frames.latest('call'),null,'a live camera that stopped sending');
+  // What it last showed is kept a few minutes more, marked as no longer what the camera shows.
+  const shown=frames.recent('call');assert.deepEqual(shown.bytes,first);assert.equal(shown.lapsed,true);
+  clock+=LIVE_FRAME_MAX_AGE_MS;assert.equal(frames.recent('call'),null);
   assert.equal(frames.has('call'),false);
   frames.put('call',first);frames.clear('call');assert.equal(frames.latest('call'),null);
   assert.equal(frames.put('call',Buffer.alloc(0)),false);

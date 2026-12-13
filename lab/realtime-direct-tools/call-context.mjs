@@ -179,6 +179,10 @@ export function createCallContext({now = Date.now, startedAt = now(), earlier: b
       while (kept.length > 1 && kept.join('\n').length > max) kept.shift();
       return kept.join('\n').slice(-max);
     },
+    /** The last few turns, oldest first, as {role, text}: for a decision model that reads who said what. */
+    lastTurns({turns: count = 5} = {}) {
+      return lines.slice(-count).map(t => ({role: t.role, text: t.text}));
+    },
     /** The caller's own words of the last few turns, oldest first. */
     callerWords({turns: count = 3} = {}) {
       return lines.filter(t => t.role === 'user').slice(-count).map(t => t.text);

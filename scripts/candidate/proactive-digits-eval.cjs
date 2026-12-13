@@ -5,7 +5,8 @@
 // Synthetic input: this is not an acceptance on a real phone, camera or microphone.
 //
 //   ENTRY=<file with the entry url> DIR=<folder with the material> PROACTIVE=1|0 DIGITS=1,2,3,4 HOLD=7 GAP=2 \
-//   OUT=<folder> RUN=<tag> [SHOT=1] node proactive-digits-eval.cjs
+//   OUT=<folder> RUN=<tag> [SHOT=1] [MODEL='Ultra'] node proactive-digits-eval.cjs
+// MODEL is the model menu's label (default 豆包 SeedRealtime 1.0).
 // Prints one JSON line per event and a final {type:"summary"} line (also appended to OUT/summary.jsonl).
 // The page itself keeps the call alive (its heartbeat); the entry token is exchanged once and the
 // cookie kept beside the material (storage.private.json), as /api/access is rate limited.
@@ -86,7 +87,7 @@ const NUMERALS = '零一二三四五六七八九';
     await page.locator('#modelTrigger').waitFor({timeout: 30000});
     fs.writeFileSync(jar, JSON.stringify(await ctx.storageState()), {mode: 0o600});
     await page.locator('#modelTrigger').click();
-    await page.getByRole('menuitemradio', {name: '豆包 SeedRealtime 1.0'}).click();
+    await page.getByRole('menuitemradio', {name: process.env.MODEL || '豆包 SeedRealtime 1.0', exact: true}).click();
     if (await page.locator('#stop:visible').count()) throw Error('candidate busy');
     await page.locator('#start').click(); opened = true;
     await page.waitForFunction(() => !!document.querySelector('#stop:not([hidden])'), null, {timeout: 30000});

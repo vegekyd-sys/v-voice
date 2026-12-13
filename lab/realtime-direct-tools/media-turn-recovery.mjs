@@ -6,7 +6,8 @@
 // 慢慢说。现在画面切到桌面……"), which the words took for a promise to make a picture, and the caller heard "刚才那个我其实
 // 还没开始做。你说一声“开始做”" for something they never asked for (production, 12/05 02:16). Models without the
 // trait keep the words as they were (SeedDuplex and GPT Live 1.1 are not changed without an A/B).
-export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},now=Date.now,settleMs=1200}) {
+// `judging()`: whether the judge decides now (a call whose voice changes: Ultra, and SeedRealtime while the camera is on).
+export function createMediaTurnRecovery({state,resume,judge=null,judging=()=>true,audit=()=>{},now=Date.now,settleMs=1200}) {
   let turn=0,invoked=false,attempted=false,promise=null,request='';
   const committed=text=>{
     const value=String(text??'').trim();
@@ -14,7 +15,6 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
       &&/(?:做|生成|制作|画|动起来|调整)/u.test(value)&&/(?:图|视频|短片|画面|动起来|动效|动画|海报)/u.test(value)
       &&!/[?？]|要不要|如果|需要的话|建议|讲讲|解释|介绍|说说|怎么做|已经(?!在|开始)|做好了|生成好了|完成了|做不了|不能|无法/u.test(value);
   };
-  const judged=typeof judge==='function';
   return {
     user(text=''){turn++;invoked=false;attempted=false;promise=null;request=String(text??'');},
     started(){invoked=true;promise=null;},
@@ -22,7 +22,8 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
       if(invoked||attempted)return;
       const value=String(text??'').trim();
       // (Judged: any line of V's that ends a turn with no tool call is a question for the judge, asked once it settles.)
-      promise=judged?(value?{turn,at:now(),text:value.slice(0,300),verdict:undefined}:null):committed(text)?{turn,at:now()}:null;
+      const judged=typeof judge==='function'&&judging()===true;
+      promise=judged?(value?{turn,at:now(),text:value.slice(0,300),verdict:undefined,judged:true}:null):committed(text)?{turn,at:now()}:null;
     },
     tick(){
       if(!promise||attempted||invoked||promise.turn!==turn||now()-promise.at<settleMs)return;
@@ -30,7 +31,7 @@ export function createMediaTurnRecovery({state,resume,judge=null,audit=()=>{},no
       if(!s.current||s.ending||s.routed){promise=null;return;}
       // (Something really is being made: saying so is no unkept promise.)
       if(s.making){promise=null;return;}
-      if(judged){
+      if(promise.judged){
         if(promise.verdict===undefined){
           const asked=promise;asked.verdict=null;asked.pending=true;
           Promise.resolve().then(()=>judge({request,said:asked.text})).catch(()=>null).then(verdict=>{
