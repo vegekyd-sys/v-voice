@@ -11,8 +11,8 @@
 // clause is spoken while the rest is still being written.
 //
 // The bridge speaks the call's bridge contract (the one gemini-live-provider.mjs speaks): it reports the caller's
-// turns itself (providerTurnEvents), so the floor judge, the yield and the lesson hand-over in session.mjs apply to it
-// unchanged, and a lesson's script is said word for word because nothing between the writer and the speaker rewords it.
+// turns itself (providerTurnEvents). It explains in its own words by default, reads injected scripts verbatim,
+// and decides whether to take over from the playing line through conversation-floor.mjs.
 
 import {createSpeechEvidence} from './speech-evidence.mjs';
 import {randomUUID} from 'node:crypto';
@@ -371,7 +371,7 @@ export class UltraVoiceBridge {
   constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, toolWaitMs, now});
-    // Words over V's speech are weighed by V's own reply to them (session.mjs judgeFloor): side talk gets "-", nothing said.
+    // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
@@ -451,6 +451,22 @@ export class UltraVoiceBridge {
       // often all made and only playing on the phone, so it is asked now, not whether a reply is still being made.
       this.input = {id: randomUUID(), text: '', overV, overSpeech: this.speaking() && this.request.scriptedPlaying?.() === true};
       if (this.input.overSpeech) this.input.position = this.request.spokenSoFar?.() ?? null;
+      const draft = this.response;
+      if (draft?.live && draft.floor && !draft.floorAnswered && this.request.awaitingFloorAnswer?.()) {
+        // Don't send a tool or start speaking while the caller may be
+        // correcting that very request. Echo/noise releases the old answer.
+        // A real final replaces it below. The existing floor deadline bounds
+        // the wait, including when ASR never sends its final.
+        const wait = Promise.withResolvers();
+        draft.inputWait = wait.promise;
+        this.input.overSpeech = true;
+        const release = this.input.releaseDraft = () => {
+          draft.inputWait = null;
+          draft.controller.signal.removeEventListener('abort', release);
+          wait.resolve();
+        };
+        draft.controller.signal.addEventListener('abort', release, {once:true});
+      }
       this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
       this.request.onInputSpeech?.(true);
     }
@@ -467,9 +483,13 @@ export class UltraVoiceBridge {
    * script, and over all of V's speech for a model with the floorOverSpeech trait); V then goes on until it rules.
    */
   bargeIn() {
-    if (!this.speaking()) return;
-    if (this.input?.overSpeech || this.request.scriptedPlaying?.() === true) { this.floor = {held: this.response}; return; }
-    this.clearResponse('barge-in');
+    // The session began waiting at speech onset. Playback may drain between
+    // the first partial and the third character, but it still needs our answer.
+    if (this.input?.overSpeech || this.speaking() && this.request.scriptedPlaying?.() === true) {
+      this.floor = {held: this.response};
+      return;
+    }
+    if (this.speaking()) this.clearResponse('barge-in');
   }
 
   speaking() { return Boolean(this.response?.live && !this.response.held) || this.clientPlaying; }
@@ -493,7 +513,7 @@ export class UltraVoiceBridge {
     if (!this.speculateMs || this.floor || this.calls.size || this.mergeNext) return;
     // A draft made while V is still playing lacks the tail/floor context. It is
     // never safe to use for that decision; avoid starting a doomed request.
-    if (this.clientPlaying && !this.input?.bargedIn) return;
+    if (this.input?.overSpeech || this.clientPlaying && !this.input?.bargedIn) return;
     const speculation = this.speculation = {text, controller: null, timer: null};
     speculation.timer = setTimeout(() => {
       if (this.speculation !== speculation || this.closed) return;
@@ -506,6 +526,7 @@ export class UltraVoiceBridge {
 
   utteranceEnded(text, {start = null, end = null} = {}) {
     const input = this.input ?? {id: randomUUID()};
+    input.releaseDraft?.();
     const overV = (this.input ? this.input.overV : this.echoOverV || this.speaking() || this.now() - this.stoppedAt < ECHO_START_MS) &&
       (this.speaking() || this.now() - this.stoppedAt < ECHO_END_MS);
     this.input = null; this.echoOverV = false;
@@ -534,6 +555,20 @@ export class UltraVoiceBridge {
     this.request.onInputSpeech?.(false, {recognized: !echo && !wordless});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
     if (echo || wordless) { this.floor = null; speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})}); return; }
+    // Two ASR finals can belong to the same interruption. Only a confirmed
+    // second final (never echo, noise or a partial) can revoke a pending
+    // first decision. No sound or tool from that draft has been committed.
+    const draft = this.response;
+    let revision = null;
+    if (draft?.live && draft.floor && !draft.floorAnswered && this.request.onFloorRevision?.(draft.id)) {
+      revision = this.lastUserText();
+      this.response = draft.behind?.live ? draft.behind : null;
+      this.floor = {held: this.response};
+      input.position ??= this.floorPosition;
+      draft.live = false;
+      draft.controller.abort();
+      void this.finishResponse(draft, 'cancelled');
+    }
     // Words over V too short to have stopped it while they were said ("嘿嘿嘿" all at once): weighed now, as they would have been.
     // (12-12: with V's sentence made but still playing, the words were answered as a new turn while the session waited
     // on Ultra's word on them, and cut V after its 4 s wait.)
@@ -545,12 +580,14 @@ export class UltraVoiceBridge {
     // The session can resolve an unambiguous "go on" synchronously in
     // onTranscript. No new answer, tool, or history entry belongs to it.
     if (this.floor?.dismissed) {
+      if (revision) this.dropLastUser();
       this.floor = null;
       speculation?.controller?.abort();
       return;
     }
     // Words that continue a half-said sentence V waited on ("…"), or that came over an answer cut before it said
     // anything: answered together with the words before them, which they replace in the conversation.
+    if (revision) this.mergeNext = revision;
     const merged = this.mergeNext ? `${this.mergeNext}${/[\p{P}]$/u.test(this.mergeNext) ? '' : '，'}${text}` : text;
     if (this.mergeNext) this.dropLastUser();
     this.mergeNext = null;
@@ -802,6 +839,7 @@ export class UltraVoiceBridge {
       const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal, ...(result ? {maxTokens: RESULT_TOKENS} : {})});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
+        while (response.inputWait) await response.inputWait;
         if (!response.live) break;
         if (item.type === 'reasoning') firstReasoning ??= this.now();
         else if (item.type === 'usage') usage = item.usage;
@@ -821,6 +859,7 @@ export class UltraVoiceBridge {
         }
       }
     } catch (error) { failure = error; }
+    while (response.inputWait) await response.inputWait;
     // The rest of a "-" reply is cut off once the stream is left (aborting first made leaving it throw: a "failure").
     if (dashed) { response.controller.abort(); failure = null; }
     // What Ultra made of words over V's speech (or after it): its kind only, never its words.
@@ -1093,6 +1132,7 @@ export class UltraVoiceBridge {
     if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
     if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
     clearTimeout(this.afterTools?.timer); this.afterTools = null;
+    this.input?.releaseDraft?.();
     this.input = null; this.floor = null; this.mergeNext = null;
   }
 
@@ -1119,8 +1159,9 @@ export class UltraVoiceBridge {
    * answer to the words goes on. Dropped: the words were not for V; the answer to them is stopped and the script plays on.
    */
   floorVerdict(outcome, {clearedResponseId} = {}) {
+    this.input?.releaseDraft?.();
     if (outcome === 'none') { this.floor = null; return; }
-    if (outcome === 'dropped' && this.floor) { this.floor.dismissed = true; return; }
+    if (outcome === 'dropped' && this.floor && !this.input) { this.floor.dismissed = true; return; }
     const answer = this.response?.live && this.response.floor ? this.response : null;
     const script = this.scriptBehind(answer);
     if (outcome === 'cut') { if (script) this.stop(script, 'addressed', clearedResponseId); if (answer) answer.floor = false; return; }

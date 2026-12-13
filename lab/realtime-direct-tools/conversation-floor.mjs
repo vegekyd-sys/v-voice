@@ -70,6 +70,9 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
   }
 
   function end(s, recognized) {
+    // A verdict on the preceding "mm" can arrive in the middle of the next
+    // utterance. Its suppression must end before this final is judged.
+    if (recognized && s.floor?.state === 'dropped' && s.bridge?.answersFloor === true) begin(s);
     const floor = s.floor;
     if (floor?.state === 'heard') {
       if (recognized) {
@@ -233,11 +236,26 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
   }
 
   function callbacks(s) {
+    const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
     return {
+      awaitingFloorAnswer,
       scriptedPlaying: () => Boolean(floorJudge && current(s) && !s.speakerRouting && stillPlaying(s)),
       spokenSoFar() {
         const position = current(s) && stillPlaying(s);
         return position ? splitSpoken(s.playbackText.text, position.playedMs, position.totalMs) : null;
+      },
+      // Ultra heard a correction before it had decided whether to speak.
+      // Keep the original line and playback position, forget only the
+      // uncommitted reply and give the joined utterance a fresh decision.
+      onFloorRevision(id) {
+        const old = s.floor;
+        if (!awaitingFloorAnswer() || !id || id === old.responseId) return false;
+        clearTimeout(old.timer);
+        old.resolved = true;
+        retire(s, id);
+        s.floor = {state: 'heard', responseId: old.responseId, position: old.position,
+          held: old.held.filter(item => item.responseId !== id)};
+        return true;
       },
       onFloorAnswer(toV) {
         if (current(s)) s.floor?.answer?.(typeof toV === 'boolean' ? toV : null);
@@ -263,7 +281,13 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
   }
 
   return {
-    callbacks, open, releaseDropped, judge, drop, holds, gate, follow, endYield,
+    callbacks, open, releaseDropped, judge, holds, gate, follow, endYield,
+    dropEcho(s) {
+      // This echo is a later ASR event. It cannot veto a real interruption
+      // already waiting for the speaking model's answer.
+      if (s.floor?.state === 'judging' && s.floor.answer) return;
+      drop(s);
+    },
     toolStarted(s) { if (s.yieldWait?.timer) armYield(s); },
     close(s) { reset(s); endYield(s); },
   };

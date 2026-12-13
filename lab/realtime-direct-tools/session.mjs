@@ -1570,7 +1570,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       onTranscript:(role,text,final,source,metadata={})=>{
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
-        if(role==='user'&&metadata.playbackEcho){s.userSpeaking=false;floor.drop(s);audit({type:'transcript',voiceSessionId:s.id,role,text,final,playbackEcho:true,turnId:metadata.turnId});return;}
+        if(role==='user'&&metadata.playbackEcho){s.userSpeaking=false;floor.dropEcho(s);audit({type:'transcript',voiceSessionId:s.id,role,text,final,playbackEcho:true,turnId:metadata.turnId});return;}
         // A turn the model opened itself on a silent line (主动说话): kept in the log, never the caller's words or request.
         if(role==='user'&&metadata.own){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,own:true,turnId:metadata.turnId});return;}
         // A short sound over V the bridge took for listening ("嗯"): kept in the log, never a turn of the caller's.

@@ -29,16 +29,33 @@ function fixture(t, {gpt = false, judge = async () => ({toV: true})} = {}) {
   }};
 }
 
-test('go on is synchronous and silent even for final-only ASR on Ultra', async t => {
-  const {s, floor, events, request} = fixture(t);
-  let rounds = 0;
+async function ultra(t, chat = async function* () { yield {type: 'text', text: '你说，我听着。'}; }) {
+  const f = fixture(t);
+  const {s, floor, request} = f;
+  const heard = [], turns = [];
   s.bridge = new UltraVoiceBridge({...request, instructions: '', tools: [], inputSampleRate: 16000,
-    onTranscript(role, text, final, _, meta) { if (role === 'user' && final) floor.judge(s, text, meta.turnId); }},
-    {speculateMs: 0, chat: async function* () { rounds++; yield {type: 'text', text: '不会播出。'}; },
-      createAsr: () => ({connect: async () => {}, append() {}, close() {}}), speak: async () => {}});
+    onTranscript(role, text, final, _, meta) {
+      if (role === 'user' && meta.playbackEcho) floor.dropEcho(s);
+      else if (role === 'user' && final) floor.judge(s, text, meta.turnId);
+    },
+    onEvent(e) {
+      if (e.type === 'response.created') floor.gate(s, 'created', e.responseId, () => heard.push('created'));
+    },
+    onAudio(_, meta) { floor.gate(s, 'audio', meta.responseId, () => heard.push('audio')); },
+    onToolCall(call) { floor.gate(s, 'tool', null, () => heard.push('tool'), call); },
+    onResponseDone(e) { floor.gate(s, 'done', e.responseId, () => turns.push(e.status)); },
+  }, {speculateMs: 0, chat,
+    createAsr: () => ({connect: async () => {}, append() {}, close() {}}),
+    speak: async (_, {onPcm}) => onPcm(Buffer.alloc(960))});
   t.after(() => s.bridge.close());
   await s.bridge.connect();
   s.bridge.playbackState(true);
+  return {...f, heard, turns};
+}
+
+test('go on is synchronous and silent even for final-only ASR on Ultra', async t => {
+  let rounds = 0;
+  const {s, events} = await ultra(t, async function* () { rounds++; yield {type: 'text', text: '不会播出。'}; });
   s.bridge.utteranceEnded('好，海豚用回声找鱼。你继续说呀。');
   assert.equal(events.filter(e => e.type === 'input.speech.ignored').length, 1);
   assert(!events.some(e => e.type === 'audio.clear'));
@@ -101,22 +118,7 @@ test('an intentional typed turn releases a dropped floor, never the dropped repl
 });
 
 test('Ultra short final after a go-on is a fresh turn, even with no ASR partial before the tail drains', async t => {
-  const {s, floor, request} = fixture(t);
-  const heard = [];
-  s.bridge = new UltraVoiceBridge({...request, instructions: '', tools: [], inputSampleRate: 16000,
-    onTranscript(role, text, final, _, meta) {
-      if (role === 'user' && final) floor.judge(s, text, meta.turnId);
-    },
-    onEvent(e) {
-      if (e.type === 'response.created') floor.gate(s, 'created', e.responseId, () => heard.push('created'));
-    },
-    onAudio(_, meta) { floor.gate(s, 'audio', meta.responseId, () => heard.push('audio')); },
-  }, {speculateMs: 0, chat: async function* () { yield {type: 'text', text: '是回声。'}; },
-    createAsr: () => ({connect: async () => {}, append() {}, close() {}}),
-    speak: async (_, {onPcm}) => onPcm(Buffer.alloc(960))});
-  t.after(() => s.bridge.close());
-  await s.bridge.connect();
-  s.bridge.playbackState(true);
+  const {s, floor, heard} = await ultra(t);
   s.bridge.utteranceEnded('你继续');
   assert.equal(s.floor.state, 'dropped');
   s.playback.snapshot = () => ({scripted: true, responseId: 'first', playedMs: 4500, remainingMs: 500, totalMs: 5000});
@@ -128,4 +130,127 @@ test('Ultra short final after a go-on is a fresh turn, even with no ASR partial 
   floor.releaseDropped(s);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(heard, ['created', 'audio']);
+});
+
+test('Ultra decides an interruption even when the line ends between the first and third spoken characters', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const {s, heard} = await ultra(t);
+  s.bridge.partial('我');
+  assert.equal(s.floor.state, 'heard');
+  s.playing = false;
+  s.bridge.playbackState(false);
+  s.bridge.partial('我还没');
+  s.bridge.utteranceEnded('我还没讲完');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(heard.filter(type => type === 'audio').length, 1, 'no four second fallback');
+  assert.equal(s.floor, null);
+  t.mock.timers.tick(4050);
+  assert.equal(heard.filter(type => type === 'audio').length, 1);
+});
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('a correction arriving before Ultra has judged the first words cancels that unheard round and its tool', async t => {
+  let finishFirst;
+  const initial = new Promise(resolve => { finishFirst = resolve; });
+  const calls = [];
+  const {s, heard, events, turns} = await ultra(t, async function* (call) {
+    calls.push(call);
+    if (calls.length === 1) {
+      await initial;
+      yield {type: 'tools', calls: [{id:'old', name:'web_search', arguments:'{}'}]};
+    } else yield {type: 'text', text: '好，周五。'};
+  });
+  s.bridge.utteranceEnded('查一下周四');
+  const pending = s.bridge.response;
+  s.bridge.utteranceEnded('不，改成周五');
+  await flush();
+  finishFirst();
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(pending.controller.signal.aborted, true);
+  assert.deepEqual(calls[1].messages.filter(m=>m.role==='user').map(m=>m.content), ['查一下周四，不，改成周五']);
+  assert.deepEqual(heard, ['created','audio']);
+  assert.deepEqual(turns, ['completed']);
+  assert.equal(events.filter(e=>e.type==='audio.clear').length, 1);
+  assert.equal(s.floor, null);
+});
+
+test('a listening verdict that arrives mid-correction cannot dismiss the new question', async t => {
+  let finishFirst, calls = 0;
+  const initial = new Promise(resolve => { finishFirst = resolve; });
+  const {s, heard} = await ultra(t, async function* () {
+    if (++calls === 1) { await initial; yield {type: 'text', text: '-'}; }
+    else yield {type: 'text', text: '它是用回声找鱼的。'};
+  });
+  s.bridge.utteranceEnded('嗯');
+  s.bridge.partial('你先听');
+  finishFirst();
+  await flush();
+  s.bridge.utteranceEnded('你先听，它怎么找鱼？');
+  await flush();
+  assert.equal(calls, 2);
+  assert.deepEqual(heard, ['created','audio']);
+  assert.equal(s.floor, null);
+});
+
+for (const echo of [true,false]) test('an Ultra tool waits while an interruption may be revised, echo='+echo, async t => {
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const {s, heard} = await ultra(t, async function* () {
+    if (++calls === 1) {
+      await pending.promise;
+      yield {type: 'tools', calls: [{id:'lookup', name:'web_search', arguments:'{}'}]};
+    } else yield {type:'text', text:'那就不查了。'};
+  });
+  s.bridge.request.isPlaybackEcho = text => text === '海豚用回声找鱼';
+  s.bridge.utteranceEnded('帮我查一下');
+  s.bridge.partial('海豚');
+  pending.resolve();
+  await flush();
+  assert.deepEqual(heard, [], 'no call, caption or sound before the next final');
+  s.bridge.utteranceEnded(echo ? '海豚用回声找鱼' : '海豚这个先别查了');
+  await flush();
+  assert.deepEqual(heard, echo ? ['created','tool'] : ['created','audio']);
+  assert.equal(calls, echo ? 1 : 2);
+  assert.equal(s.floor, null);
+});
+
+for (const hangup of [false,true]) test('a missing second final is bounded by shutdown or the original decision deadline, hangup='+hangup, async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const pending = Promise.withResolvers();
+  const {s, floor, heard} = await ultra(t, async function* () {
+    await pending.promise;
+    yield {type:'text', text:'我听着。'};
+  });
+  s.bridge.utteranceEnded('等我一下');
+  s.bridge.partial('先');
+  const draft=s.bridge.response;
+  pending.resolve();
+  await flush();
+  assert.deepEqual(heard, []);
+  if (hangup) { s.closed=true; floor.close(s); s.bridge.close(); }
+  t.mock.timers.tick(4050);
+  await flush();
+  assert.equal(draft.inputWait, null);
+  assert.deepEqual(heard, hangup ? [] : ['created','audio']);
+  assert.equal(s.floor, null);
+});
+
+test('a bridge without an outstanding session decision never waits on an unbounded ASR partial', async t => {
+  const ready = Promise.withResolvers();
+  const {s, floor} = await ultra(t, async function* () {
+    await ready.promise;
+    yield {type:'text', text:'我听着。'};
+  });
+  s.bridge.utteranceEnded('先让我说');
+  const draft = s.bridge.response;
+  assert.ok(s.bridge.request.awaitingFloorAnswer());
+  floor.open(s);
+  assert.equal(s.bridge.request.awaitingFloorAnswer(), false);
+  s.bridge.partial('我');
+  assert.ok(!draft.inputWait);
+  ready.resolve();
+  await flush();
+  assert.equal(draft.live, false);
 });
