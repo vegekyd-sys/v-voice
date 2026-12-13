@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createConversationFloor} from './conversation-floor.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
+import {pcm, vowel} from '../../scripts/candidate/noise-sounds.mjs';
 
 function fixture(t, {gpt = false, judge = async () => ({toV: true})} = {}) {
   const events = [];
@@ -235,6 +236,39 @@ for (const playing of [true,false]) test('a lost ASR final can never authorize a
   assert.equal(draft.inputWait, null);
   assert.ok(!heard.includes('tool'));
   assert.equal(s.bridge.toolsOut(), false);
+});
+
+for (const playing of [true,false]) for (const line of ['speech','silence','disconnected']) test('ASR deadline during '+line+', playback='+playing, async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'], now: 10000});
+  const pending = Promise.withResolvers(), prompts = [];
+  const {s, heard} = await ultra(t, async function* ({messages}) {
+    const first = prompts.push(messages) === 1;
+    if (first) await pending.promise;
+    yield {type:'text',text:first ? '旧回答。' : '成都周五晴。'};
+  });
+  const bridge = s.bridge;
+  s.playing = playing;
+  bridge.playbackState(playing);
+  bridge.now = Date.now;
+  bridge.utteranceEnded('那周五的天气呢');
+  bridge.partial('等');
+  pending.resolve();
+  await flush();
+  const speech = pcm(vowel(0.2, -25, 160));
+  for (let i = 0; i < 22; i++) {
+    if (line === 'speech' || i < 3) bridge.sendAudio(speech);
+    else if (line === 'silence') bridge.sendAudio(Buffer.alloc(speech.length));
+    t.mock.timers.tick(200);
+    await flush();
+  }
+  assert.equal(heard.filter(x=>x==='audio').length, line === 'speech' ? 0 : 1);
+  if (line === 'speech') {
+    bridge.utteranceEnded('等一下，说成都的');
+    await flush();
+    assert.equal(prompts[1].findLast(m=>m.role==='user').content, '那周五的天气呢，等一下，说成都的');
+    assert.equal(heard.filter(x=>x==='audio').length, 1);
+    assert.equal(bridge.history.some(m=>m.content==='旧回答。'), false);
+  }
 });
 
 test('handing over a call retires a paused tool draft silently', async t => {

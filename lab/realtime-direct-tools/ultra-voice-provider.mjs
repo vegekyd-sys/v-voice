@@ -423,6 +423,7 @@ export class UltraVoiceBridge {
     if (!this.ready || this.closed) return;
     const audio = this.resampler ? this.resampler.push(pcm) : pcm;
     this.evidence?.push(audio);
+    if (this.input?.releaseDraft && audio.length) this.input.lastPacketAt = this.now();
     this.asr.append(audio);
     this.speculation?.onQuiet?.();
   }
@@ -495,24 +496,31 @@ export class UltraVoiceBridge {
     } else if (!this.canRevise(draft)) return;
     const wait = Promise.withResolvers();
     const started = this.now();
+    const from = this.evidence?.at() ?? 0;
     let timer;
     input.draft = draft;
     draft.inputWait = wait.promise;
     const release = () => {
       clearTimeout(timer);
       draft.inputWait = null;
-      input.releaseDraft = input.progress = null;
+      input.releaseDraft = input.expireDraft = input.progress = null;
       draft.controller.signal.removeEventListener('abort', release);
       wait.resolve();
     };
     input.releaseDraft = release;
+    input.expireDraft = () => {
+      draft.unconfirmed = true;
+      // ASR can stop updating mid-sentence. A deadline frees the draft, not
+      // the floor. Only fresh voice after this partial can veto the fallback.
+      const at = this.evidence?.at() ?? from;
+      if (at > from && this.now() - input.lastPacketAt < 500 && this.evidence.between(Math.max(from, at - 1000), at).voice) {
+        this.stop(draft, 'response-replaced');
+      } else release();
+    };
     input.progress = () => {
       if (draft.floor) return this.request.onFloorInputProgress?.();
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        draft.unconfirmed = true;
-        release();
-      }, correctionDelay(this.now() - started));
+      timer = setTimeout(input.expireDraft, correctionDelay(this.now() - started));
       timer.unref?.();
     };
     draft.controller.signal.addEventListener('abort', release, {once:true});
@@ -1319,13 +1327,11 @@ export class UltraVoiceBridge {
    * answer to the words goes on. Dropped: the words were not for V; the answer to them is stopped and the script plays on.
    */
   floorVerdict(outcome, {clearedResponseId} = {}) {
-    if (this.input?.draft?.floor && this.input.releaseDraft) {
-      this.input.draft.unconfirmed = true;
-      this.input.releaseDraft();
-    }
+    // Keep the reference to the playing line even if the newer draft expires.
+    const answer = this.response?.live && this.response.floor ? this.response : null;
+    if (this.input?.draft?.floor) this.input.expireDraft?.();
     if (outcome === 'none') { this.floor = null; return; }
     if (outcome === 'dropped' && this.floor && !this.input) { this.floor.dismissed = true; return; }
-    const answer = this.response?.live && this.response.floor ? this.response : null;
     const script = this.scriptBehind(answer);
     if (outcome === 'cut') { if (script) this.stop(script, 'addressed', clearedResponseId); if (answer) answer.floor = false; return; }
     if (outcome === 'dropped' && answer) {
