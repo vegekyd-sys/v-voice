@@ -10,8 +10,8 @@
 import {asksOnlyToFind} from './board-assets.mjs';
 import {lookup as dnsLookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
-import {createHash} from 'node:crypto';
-import {mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
+import {createHash, randomUUID} from 'node:crypto';
+import {mkdir, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 const WIKIMEDIA = /^(?:upload|thumb)\.wikimedia\.org$/u;
@@ -199,33 +199,48 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   // ranks lower for every name: in the call of 11/29 a game site's skill table was chosen for a Pokemon because its
   // title named it, and nothing but a look could have told. Kept beside the pictures, for longer than they are.
   const JUDGED_MS = 90 * 86400000;
-  let judged = null, judgedSave = null;
+  const judged = {names: new Map(), hosts: new Map()};
+  let judgedLoad, saving = false, dirty = false;
   const printOf = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
-  const loadJudged = async () => {
-    if (judged) return judged;
-    judged = {names: new Map(), hosts: new Map()};
+  // All lookups on the first page must see the same prior decisions.
+  const loadJudged = () => judgedLoad ??= (async () => {
     if (directory) try {
       const saved = JSON.parse(await readFile(join(directory, 'judged.json'), 'utf8'));
       for (const [key, entry] of Object.entries(saved?.names ?? {})) if (now() - Number(entry?.at) < JUDGED_MS) judged.names.set(key, {prints: new Set((entry.prints ?? []).map(String)), urls: new Set((entry.urls ?? []).map(String)), at: Number(entry.at)});
       for (const [host, entry] of Object.entries(saved?.hosts ?? {})) if (now() - Number(entry?.at) < JUDGED_MS) judged.hosts.set(host, {bad: Number(entry.bad) || 0, good: Number(entry.good) || 0, at: Number(entry.at)});
     } catch { /* Nothing learnt yet. */ }
-    return judged;
-  };
-  const saveJudged = () => {
-    if (!directory || judgedSave) return;
-    judgedSave = Promise.resolve().then(async () => {
-      judgedSave = null;
-      const names = Object.fromEntries([...judged.names].slice(-300).map(([key, entry]) => [key, {prints: [...entry.prints].slice(-12), urls: [...entry.urls].slice(-24), at: entry.at}]));
-      const hosts = Object.fromEntries([...judged.hosts].slice(-400));
-      await mkdir(directory, {recursive: true, mode: 0o700});
-      await writeFile(join(directory, 'judged.json'), JSON.stringify({names, hosts}), {mode: 0o600});
-    }).catch(() => {});
+  })();
+  // A rejection can be followed immediately by confirmation of its replacement.
+  // Keep one writer off the call path and publish only whole snapshots.
+  const saveJudged = async () => {
+    if (!directory) return;
+    dirty = true;
+    if (saving) return;
+    saving = true;
+    while (dirty) {
+      // Coalesce checks made in the same turn, including during an earlier write.
+      await Promise.resolve();
+      dirty = false;
+      let next;
+      try {
+        next = join(directory, 'judged.' + randomUUID() + '.tmp');
+        const names = Object.fromEntries([...judged.names].slice(-300).map(([key, entry]) => [key, {prints: [...entry.prints].slice(-12), urls: [...entry.urls].slice(-24), at: entry.at}]));
+        const hosts = Object.fromEntries([...judged.hosts].slice(-400));
+        const snapshot = JSON.stringify({names, hosts});
+        await mkdir(directory, {recursive: true, mode: 0o700});
+        await writeFile(next, snapshot, {mode: 0o600, flag: 'wx'});
+        await rename(next, join(directory, 'judged.json'));
+      } catch (error) {
+        if (next && error.code !== 'EEXIST') await rm(next, {force: true}).catch(() => {});
+      }
+    }
+    saving = false;
   };
   // (Synchronous once loaded: `find` loads it first.)
-  const refused = (key, value) => { const entry = judged?.names.get(key); return Boolean(entry && value && (entry.prints.has(printOf(value.bytes)) || (value.from ?? []).some(url => entry.urls.has(url)))); };
-  const refusedUrl = (key, url) => Boolean(url && judged?.names.get(key)?.urls.has(url));
+  const refused = (key, value) => { const entry = judged.names.get(key); return Boolean(entry && value && (entry.prints.has(printOf(value.bytes)) || (value.from ?? []).some(url => entry.urls.has(url)))); };
+  const refusedUrl = (key, url) => Boolean(url && judged.names.get(key)?.urls.has(url));
   // How much lower a site's results rank: one for each picture of it more found wrong than right, three at most.
-  const demerit = host => { const entry = host && judged?.hosts.get(host); return entry ? Math.min(3, Math.max(0, entry.bad - entry.good)) : 0; };
+  const demerit = host => { const entry = host && judged.hosts.get(host); return entry ? Math.min(3, Math.max(0, entry.bad - entry.good)) : 0; };
   const judge = (host, field) => {
     if (!host) return;
     const entry = judged.hosts.get(host) ?? {bad: 0, good: 0, at: 0};
@@ -449,7 +464,12 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     return value;
   }
   // The picture now held for a name, wherever it is (in memory, or kept on disk).
-  const held = async key => { await flights.get(key)?.catch(() => null); const hit = cache.get(key); return hit && now() - hit.at < ttlMs ? hit.value : await kept(key); };
+  const held = async key => {
+    await loadJudged();
+    await flights.get(key)?.catch(() => null);
+    const hit = cache.get(key);
+    return hit && now() - hit.at < ttlMs ? hit.value : await kept(key);
+  };
   const api = {
     /**
      * The picture held for this query was looked at and is the thing: it is kept on disk (for `keepMs`),
@@ -460,7 +480,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       await loadJudged();
       const hit = cache.get(key), value = hit?.value;
       if (!value) return false;
-      judge(value.host, 'good'); saveJudged();
+      judge(value.host, 'good'); void saveJudged();
       sweep(); keep(key, value);
       observe({type: 'board.photo-judged', query: key, fits: true, host: value.host || null});
       return true;
@@ -475,14 +495,13 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     async again(query, {signal, search: searchNow = search, why = 'check', look = true} = {}) {
       const key = clean(query);
       if (!key) return null;
-      await loadJudged();
       const value = await held(key);
       if (value) {
         const entry = judged.names.get(key) ?? {prints: new Set(), urls: new Set(), at: 0};
         entry.prints.add(printOf(value.bytes)); for (const url of value.from ?? []) entry.urls.add(url); entry.at = now();
         judged.names.delete(key); judged.names.set(key, entry);
         while (judged.names.size > 300) judged.names.delete(judged.names.keys().next().value);
-        judge(value.host, 'bad'); saveJudged();
+        judge(value.host, 'bad'); void saveJudged();
       }
       cache.delete(key); unkeep(key);
       observe({type: 'board.photo-judged', query: key, fits: false, why, host: value?.host || null, held: Boolean(value)});
