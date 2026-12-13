@@ -812,3 +812,15 @@ test('overlapping GPT turns ignore late caption deltas and finish only their own
   assert.deepEqual(f.events.filter(e => e.done).map(e => e.done),
     [{responseId: 'a', status: 'cancelled'}, {responseId: 'b', status: 'completed'}]);
 });
+
+test('a closed GPT id must not advertise the Seed-only retireReply capability to the host', async t => {
+  const f = await fixture();
+  t.after(() => f.bridge.close());
+  await ready(f);
+  f.bridge.receive({type: 'turn.created', turn: {id: 'early', role: 'assistant'}});
+  // Same capability check as the host when V claims a task is done too soon.
+  if (f.bridge.retireReply) f.bridge.retireReply();
+  else f.bridge.handleBargeIn({confirmed: true});
+  assert.equal(f.bridge.muted, true);
+  assert.deepEqual(f.events.filter(e => e.clear), [{clear: 'barge-in', retiredResponseId: 'early'}]);
+});

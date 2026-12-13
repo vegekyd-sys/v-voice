@@ -347,7 +347,7 @@ export class GptLiveBridge {
   }
   // Turn text and audio travel separately. Deltas have no role field: an
   // old assistant delta must never enter userText as a new caller utterance.
-  retireReply(id) {
+  #rememberClosedReply(id) {
     if (!id) return;
     this.retiredReplies.add(id);
     if (this.retiredReplies.size > 32) this.retiredReplies.delete(this.retiredReplies.values().next().value);
@@ -381,7 +381,7 @@ export class GptLiveBridge {
       const id=event.turn.id,transcript=String(event.turn.transcript??'');
       if (id && (this.retiredReplies.has(id) || this.turnOpen && id === this.turnId)) return;
       if (this.turnOpen && this.turnId) {
-        this.retireReply(this.turnId);
+        this.#rememberClosedReply(this.turnId);
         this.request.onResponseDone?.({responseId: this.turnId, status: 'cancelled'});
       }
       this.finishReply();
@@ -419,7 +419,7 @@ export class GptLiveBridge {
       }
       if(role==='assistant'){
         if (this.retiredReplies.has(id) || this.turnOpen && id && this.turnId && id !== this.turnId) return;
-        this.retireReply(id);
+        this.#rememberClosedReply(id);
         // Pieces already passed on are not repeated; spacing differences do not count as new text.
         const raw=String(event.turn?.transcript??''),rest=raw.startsWith(this.replyText)?raw.slice(this.replyText.length):gptLiveText(this.replyText)===transcript?'':transcript;
         if(id===this.turnId&&this.reading!==false){this.replyText=raw||this.replyText;this.caption('',true);}

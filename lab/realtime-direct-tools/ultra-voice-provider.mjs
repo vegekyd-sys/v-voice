@@ -524,9 +524,11 @@ export class UltraVoiceBridge {
       if (this.speaking() && this.request.scriptedPlaying?.() === true) {
         input.overSpeech = true;
         input.position = this.request.spokenSoFar?.() ?? null;
-        this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
-        this.request.onInputSpeech?.(true);
       }
+      // Give every real final its own start. Even over a short tail, a
+      // previous "go on" may still be suppressing that previous turn.
+      this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
+      this.request.onInputSpeech?.(true);
     }
     this.request.onInputSpeech?.(false, {recognized: !echo && !wordless});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});

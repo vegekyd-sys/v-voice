@@ -99,3 +99,33 @@ test('an intentional typed turn releases a dropped floor, never the dropped repl
   assert.equal(floor.holds(s, 'aside'), true);
   assert.equal(floor.holds(s, 'typed'), false);
 });
+
+test('Ultra short final after a go-on is a fresh turn, even with no ASR partial before the tail drains', async t => {
+  const {s, floor, request} = fixture(t);
+  const heard = [];
+  s.bridge = new UltraVoiceBridge({...request, instructions: '', tools: [], inputSampleRate: 16000,
+    onTranscript(role, text, final, _, meta) {
+      if (role === 'user' && final) floor.judge(s, text, meta.turnId);
+    },
+    onEvent(e) {
+      if (e.type === 'response.created') floor.gate(s, 'created', e.responseId, () => heard.push('created'));
+    },
+    onAudio(_, meta) { floor.gate(s, 'audio', meta.responseId, () => heard.push('audio')); },
+  }, {speculateMs: 0, chat: async function* () { yield {type: 'text', text: '是回声。'}; },
+    createAsr: () => ({connect: async () => {}, append() {}, close() {}}),
+    speak: async (_, {onPcm}) => onPcm(Buffer.alloc(960))});
+  t.after(() => s.bridge.close());
+  await s.bridge.connect();
+  s.bridge.playbackState(true);
+  s.bridge.utteranceEnded('你继续');
+  assert.equal(s.floor.state, 'dropped');
+  s.playback.snapshot = () => ({scripted: true, responseId: 'first', playedMs: 4500, remainingMs: 500, totalMs: 5000});
+  s.bridge.utteranceEnded('什么？');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, []);
+  s.playing = false;
+  s.bridge.playbackState(false);
+  floor.releaseDropped(s);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, ['created', 'audio']);
+});
