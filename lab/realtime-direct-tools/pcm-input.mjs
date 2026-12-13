@@ -3,6 +3,12 @@
 // DataView supports unaligned slices and makes byte order explicit.
 const samples = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
 
+// Pack two PCM16 samples into one LE write. Mask the low half so a negative
+// first sample cannot sign-extend into the second. Rounding ties goes up
+// (including negative ties), exactly as Math.round does for these sums.
+const pair = (first, second) => (first & 0xffff) | (second << 16);
+const midpoint = (a, b) => (a + b + 1) >> 1;
+
 export class Pcm24To16Resampler {
   #tail = null;
 
@@ -14,9 +20,9 @@ export class Pcm24To16Resampler {
     const result = Buffer.allocUnsafe(groups * 4);
     const src = samples(audio), dst = samples(result);
     for (let i = 0, j = 0; i < groups * 6; i += 6, j += 4) {
-      dst.setInt16(j, src.getInt16(i, true), true);
-      const sum = src.getInt16(i + 2, true) + src.getInt16(i + 4, true);
-      dst.setInt16(j + 2, (sum + 1) >> 1, true); // Math.round(sum / 2), including negative ties
+      const first = src.getInt16(i, true);
+      const next = midpoint(src.getInt16(i + 2, true), src.getInt16(i + 4, true));
+      dst.setUint32(j, pair(first, next), true);
     }
     return result;
   }
@@ -39,15 +45,18 @@ export class PcmResampler {
     // division per sample for the 24 kHz -> 48 kHz relay path.
     const end = Math.ceil((this.seen + bytes.length / 2 - 1) * this.to / this.from);
     const result = Buffer.allocUnsafe((end - this.made) * 2), dst = samples(result);
-    if (ratio === 2 || ratio === 3) {
-      for (let i = offset, j = 0; i < bytes.length; i += 2, j += ratio * 2) {
+    const length = bytes.length;
+    if (ratio === 2) {
+      for (let i = offset, j = 0; i < length; i += 2, j += 4) {
         const right = src.getInt16(i, true);
-        dst.setInt16(j, left, true);
-        if (ratio === 2) dst.setInt16(j + 2, (left + right + 1) >> 1, true);
-        else {
-          dst.setInt16(j + 2, Math.round((left * 2 + right) / 3), true);
-          dst.setInt16(j + 4, Math.round((left + right * 2) / 3), true);
-        }
+        dst.setUint32(j, pair(left, midpoint(left, right)), true);
+        left = right;
+      }
+    } else if (ratio === 3) {
+      for (let i = offset, j = 0; i < length; i += 2, j += 6) {
+        const right = src.getInt16(i, true);
+        dst.setUint32(j, pair(left, Math.round((left * 2 + right) / 3)), true);
+        dst.setInt16(j + 4, Math.round((left + right * 2) / 3), true);
         left = right;
       }
     } else {
