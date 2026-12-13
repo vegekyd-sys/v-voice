@@ -97,7 +97,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['camera-handover','upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn','wordless-turn'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['camera-handover','upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn','wordless-turn','ultra-floor'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -110,6 +110,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.tool==='string'&&/^[a-z_]{1,40}$/u.test(event.tool))safe.tool=event.tool;
       // Ultra's call handed to the seeing voice and back (camera-handover.mjs): the step, why, and how many turns came back.
       if(event.stage==='camera-handover'){if(typeof event.step==='string'&&/^[a-z-]{1,24}$/u.test(event.step))safe.step=event.step;if(typeof event.why==='string'&&/^[a-z-]{1,24}$/u.test(event.why))safe.why=event.why;if(Number.isInteger(event.turns))safe.turns=event.turns;}
+      // What Ultra made of words said over V's speech (ultra-voice-provider.mjs): a kind, never words.
+      if(event.stage==='ultra-floor'){if(['words','dash','ellipsis','tools','failed','empty','stopped'].includes(event.kind))safe.kind=event.kind;if(typeof event.after==='boolean')safe.after=event.after;if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;if(Number.isInteger(event.status))safe.status=event.status;}
       // 主动说话 switched on or off (the session opened again for it).
       if(typeof event.on==='boolean')safe.on=event.on;
       // Argument names and their JSON types only (e.g. "kind:string,images:string").

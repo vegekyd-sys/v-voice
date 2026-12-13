@@ -409,3 +409,13 @@ test('the camera hand-over keeps its step and why, never words',async t=>{
   const row=rows.find(r=>r.stage==='camera-handover');
   assert.equal(row.step,'to-primary');assert.equal(row.why,'camera-off');assert.equal(row.turns,2);
 });
+
+test('what Ultra made of words over V keeps its kind and timing, never words',async t=>{
+  const f=await fixture(t);f.created('v1','ultra');
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-floor',kind:'dash',after:false,ms:640,text:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-floor',kind:'SECRET',ms:-1}));
+  await f.log.close();const rows=(await f.rows()).filter(r=>r.stage==='ultra-floor');
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual([rows[0].kind,rows[0].after,rows[0].ms],['dash',false,640]);
+  assert.equal(rows[1].kind,undefined);
+});

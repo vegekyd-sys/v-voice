@@ -146,6 +146,21 @@ test('a short word over V is never dropped: over V\'s speech Ultra weighs it, V 
   assert.deepEqual(h.transcripts.filter(t => t.role === 'user').map(t => [t.text, Boolean(t.backchannel || t.playbackEcho)]), [['讲讲计划', false], ['可以', false]]);
 });
 
+test('what Ultra made of words over V is recorded by kind, never by its words', async () => {
+  for (const [reply, kind] of [['-', 'dash'], ['好，我停下，你说。', 'words'], ['…', 'ellipsis']]) {
+    const h = harness({scripted: () => true, replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 200}, {type: 'text', text: '然后第二件。'}], [{type: 'text', text: reply}]]});
+    await h.bridge.connect();
+    h.say('讲讲计划');
+    await tick(20);
+    h.say('停一下停一下');
+    await settle(); await tick(250);
+    const floor = h.events.find(e => e.diagnostic?.stage === 'ultra-floor')?.diagnostic;
+    assert.equal(floor?.kind, kind, reply);
+    assert.equal(floor.after, false);
+    assert.ok(!JSON.stringify(floor).includes('停'));
+  }
+});
+
 test('a short burst over V said all at once ("嘿嘿嘿") goes to the floor judge, not straight over V', async () => {
   const h = harness({scripted: () => true, replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 200}, {type: 'text', text: '然后第二件。'}], [{type: 'text', text: '-'}]]});
   await h.bridge.connect();
@@ -277,24 +292,53 @@ test('a tool round: the short line is said, the call goes out, and the answer fo
   await settle();
   assert.equal(h.requests.length, 2);
   const messages = h.requests[1].messages;
-  assert.equal(messages.at(-2).tool_calls[0].function.name, 'web_search');
-  assert.deepEqual(messages.at(-1), {role: 'tool', tool_call_id: 'c1', content: '{"result":"晴"}'});
+  assert.equal(messages.at(-3).tool_calls[0].function.name, 'web_search');
+  assert.deepEqual(messages.at(-2), {role: 'tool', tool_call_id: 'c1', content: '{"result":"晴"}'});
+  // What V said with the call is not to be said again.
+  assert.match(messages.at(-1).content, /不要再说一遍/u);
   assert.equal(h.clears.length, 0);
   assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['好，我查一下。', '周末是晴天。']);
 });
 
-test('a tool still running when the caller speaks is sent as running, so the request stays valid', async () => {
-  const h = harness({replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c2', name: 'web_search', arguments: '{}'}]}], [{type: 'text', text: '好的。'}]]});
+test('words said while a lookup is out are answered once, with its result, not before it and again after', async () => {
+  const h = harness({replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c2', name: 'web_search', arguments: '{}'}]}], [{type: 'text', text: '今天晴，明天有雨。'}]]});
+  await h.bridge.connect();
+  h.say('查一下天气');
+  await settle();
+  h.say('顺便看看明天');
+  await settle();
+  assert.equal(h.requests.length, 1, 'waits for the result');
+  h.bridge.submitToolResult('c2', {result: '今天晴，明天雨'});
+  await settle();
+  assert.equal(h.requests.length, 2, 'one round for both');
+  const messages = h.requests[1].messages;
+  const at = messages.findIndex(m => m.tool_calls);
+  assert.equal(messages[at + 1].role, 'tool');
+  assert.ok(messages.some(m => m.role === 'user' && m.content === '顺便看看明天'));
+});
+
+test('a lookup that does not come back in time: the words are answered without it, sent as running', async () => {
+  const h = harness({options: {toolWaitMs: 50}, replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c3', name: 'web_search', arguments: '{}'}]}], [{type: 'text', text: '好的。'}]]});
   await h.bridge.connect();
   h.say('查一下');
   await settle();
   h.say('顺便看看明天');
-  await settle();
+  await tick(80); await settle();
   const messages = h.requests[1].messages;
   const at = messages.findIndex(m => m.tool_calls);
-  assert.equal(messages[at + 1].role, 'tool');
   assert.match(messages[at + 1].content, /running/);
   assert.deepEqual(messages.at(-1), {role: 'user', content: '顺便看看明天'});
+});
+
+test('a tool result after V already answered with the call: "-" says nothing, and nothing is said twice', async () => {
+  const h = harness({replies: [[{type: 'text', text: '双击机身的键就行。'}, {type: 'tools', calls: [{id: 'c4', name: 'process', arguments: '{}'}]}], [{type: 'text', text: '- 双击机身的键就行。'}]]});
+  await h.bridge.connect();
+  h.say('怎么切到 USB');
+  await settle();
+  h.bridge.submitToolResult('c4', {error: 'no such tool'});
+  await settle();
+  assert.equal(h.requests.length, 2);
+  assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['双击机身的键就行。']);
 });
 
 test('a lesson: V says its short line, nothing more until the script, which is said word for word', async () => {

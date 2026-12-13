@@ -313,7 +313,9 @@ const ECHO_START_MS = 600, ECHO_END_MS = 700;
 
 /** Told with words said while V was still speaking (its reply may not all have been heard yet). */
 // (A synthetic call, 12-13: told "asking you to stop" is for V, Ultra took a 「可以」 over its explanation for "enough" and hung up.)
-const FLOOR_CHOICE = '他只是在听你说、跟着应一声（嗯、对、好、可以），没在回答你刚问的、也没问别的，就只回复一个「-」，后面一个字都不要再写：你没说完的话会自己接着播出来，不用你重说；他在回答你的问题、问你别的、或者要你换个说法、别往下讲了，就直接回应他。这句话不是要挂电话：除非他明确说再见，不要结束通话';
+// What "-" does is said, not only when to write it: told "-" was to say nothing, Ultra wrote it for 「停一下」 and 「你不要
+// 瞎夸他」, and V talked on (12-13, Tianyi's calls).
+const FLOOR_CHOICE = '你正在说的那段话还在播，现在只有两种回复：一是只写一个「-」，意思是你那段话照常播完、你不多说一个字，只在他跟着应一声（嗯、对、好），或者明显在跟旁边的人说话时这样回；二是直接写你要对他说的话，你那段话会马上停下来，改说这句。他在回答你、问你、纠正你、对你刚说的有意见、叫你停一下或者别说了、要你换个说法，都用第二种：叫你停，就用一句很短的话应下，然后听他说，不要回「-」（「-」会让你接着往下播）。回「-」时后面一个字都不要再写：你没说完的话会自己接着播出来，不用你重说。这句话不是要挂电话：除非他明确说再见，不要结束通话';
 /** Told with words said as V's speech was ending: they are answered once it has ended, never over it. */
 export const ULTRA_TAIL_NOTE = '（上面这句是对方在你快说完的时候说的，你那段话已经完整说完了。他只是跟着应一声（嗯、对、好），就只回复一个「-」，后面一个字都不要再写；他在回答你、问你别的、或者要你换个说法，就直接回应他。不要把你刚说过的话再说一遍。）';
 // (12-13, Tianyi's call: a 「对」 a second before V's answer ended cut it, and V said its last sentence again.)
@@ -323,6 +325,10 @@ export const ULTRA_AFTER_NOTE = '（你刚才那段话已经说完了，上面�
 // (A replay of the 12-13 call: V asked how he played the river while he went on telling it; his words over the question
 // got "-", and once it ended V said nothing more.)
 const AFTER_SPEECH_WAIT_MS = 60_000, AFTER_SPEECH_HOLD_MS = 1200;
+/** How long words said while a lookup is out wait for its result before they are answered without it. */
+const TOOL_WAIT_MS = 6000;
+/** Told with a tool's result when V already said something with the call. */
+export const ULTRA_RESULT_NOTE = '（上面是工具的结果。你调用之前说的话对方已经听到了，一个字都不要再说一遍，直接接着往下说新的；结果没有带来新东西、你已经回答过了，就只回复一个「-」，后面一个字都不要再写。）';
 // Telling something with pauses: the caller went on within RESUME_MS of their own words' end, twice in TELLING_WINDOW_MS.
 // Then a pause gets PATIENCE_MS more before V answers (12-13: the caller went on 0.4–1 s after most of their pauses).
 const RESUME_MS = 1600, TELLING_WINDOW_MS = 30_000, PATIENCE_MS = 1500, REST_AFTER_FINAL_MS = 3000;
@@ -345,9 +351,9 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, now = () => performance.now()} = {}) {
+  constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = []; this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
-    Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, now});
+    Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (session.mjs judgeFloor): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
@@ -516,6 +522,22 @@ export class UltraVoiceBridge {
     // Over a script the floor judge weighs these words: V's reading goes on until it says they were for V.
     const floor = this.floor; this.floor = null;
     this.lastFinalAt = this.now();
+    // Said while V's lookup is still out: answered once, with its result, by the round the result starts (Tianyi's call,
+    // 12-13: a few words while a search ran got an answer without it, then the result got another, the same thing twice).
+    if (!floor && this.toolsOut()) {
+      if (speculation) speculation.controller?.abort();
+      this.turnSeq = (this.turnSeq ?? 0) + 1;
+      clearTimeout(this.afterTools?.timer);
+      const turn = this.turnSeq;
+      this.afterTools = {speechEnd, timer: setTimeout(() => {
+        if (this.afterTools?.speechEnd !== speechEnd) return;
+        this.afterTools = null;
+        if (this.closed || this.held || this.input || this.turnSeq !== turn) return;
+        void this.runTurn({speechEnd});
+      }, this.toolWaitMs)};
+      this.afterTools.timer.unref?.();
+      return;
+    }
     // Over the end of V's speech (made, still playing, too little left for the session to weigh words over it): it is
     // let end, then the words are answered, "-" for a listener's sound. V is neither cut nor made to say it again.
     if (!floor && !input.bargedIn && this.clientPlaying && !this.response?.live) {
@@ -671,13 +693,13 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0} = {}) {
+  async runTurn({speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, pass = false} = {}) {
     if (this.closed) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
     if (floor && !note) note = ultraFloorNote(this.floorPosition ?? null);
     const response = this.beginResponse({replace: speechEnd !== null, floor, holdMs});
-    response.listening = listening;
+    response.listening = listening; response.pass = pass;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
     let chunker = createSpeechChunker(), hints = createHintSplitter(), noted = false;
@@ -704,7 +726,7 @@ export class UltraVoiceBridge {
           const split = hints.push(kept.text);
           // A reply to words said over V that starts with "-" is "-", whatever follows: Ultra wrote "-" and then its
           // whole last answer again, which was said (Tianyi's call, 12-13: V repeated itself after each 「嗯」).
-          if ((response.floor || response.listening) && /^\s*[-－—–]/u.test(text + split.speech)) { dashed = true; response.controller.abort(); break; }
+          if ((response.floor || response.listening || response.pass) && /^\s*[-－—–]/u.test(text + split.speech)) { dashed = true; response.controller.abort(); break; }
           text += split.speech;
           for (const piece of chunker.push(split.speech)) response.speech.add(piece);
           if (response.floor && !response.floorAnswered && SPEAKABLE.test(text)) { response.floorAnswered = true; this.request.onFloorAnswer?.(true); }
@@ -712,7 +734,9 @@ export class UltraVoiceBridge {
         }
       }
     } catch (error) { failure = error; }
-    if (!response.live) return;
+    // What Ultra made of words over V's speech (or after it): its kind only, never its words.
+    const weighed = kind => { if (response.floor || response.listening) this.request.onDiagnostic?.({stage: 'ultra-floor', kind, after: !response.floor, ms: Math.round(this.now() - started), ...(failure ? {status: Number(String(failure?.message ?? '').match(/HTTP (\d{3})/u)?.[1] ?? 0)} : {})}); };
+    if (!response.live) { weighed('stopped'); return; }
     if (dashed) calls = null;
     const rest = dashed ? '' : hints.push(thought.flush()).speech;
     text += rest;
@@ -745,6 +769,7 @@ export class UltraVoiceBridge {
       if (!spoken && !calls) response.openGate();
       else { await response.gate; if (!response.live) return; }
     }
+    weighed(failure ? 'failed' : dashed ? 'dash' : calls ? 'tools' : spoken ? 'words' : waitRest ? 'ellipsis' : 'empty');
     if (response.floor && !response.floorAnswered) { response.floorAnswered = true; this.request.onFloorAnswer?.(Boolean(spoken || calls)); }
     if (spoken || calls) this.history.push({role: 'assistant', content: spoken, ...(calls ? {tool_calls: calls.map(call => ({id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'}}))} : {})});
     if (unhinted && spoken) { this.history.push({role: 'system', content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
@@ -784,9 +809,15 @@ export class UltraVoiceBridge {
     if ([...this.calls.values()].some(item => item.result === null)) return;
     // A long tool (a lesson, the backend) after V has said its short line: nothing more until its result comes.
     const quiet = [...this.calls.values()].every(item => item.background && item.spoke);
+    const spoke = [...this.calls.values()].some(item => item.spoke);
     this.calls.clear();
-    if (result?.ignored === true) return;
-    if (!quiet) void this.runTurn();
+    // The caller spoke while it ran: this round answers them too.
+    const waiting = this.afterTools; this.afterTools = null; clearTimeout(waiting?.timer);
+    if (result?.ignored === true && !waiting) return;
+    if (waiting) void this.runTurn({speechEnd: waiting.speechEnd, ...(spoke ? {note: ULTRA_RESULT_NOTE, pass: true} : {})});
+    // After words V already said with the call ("我查一下", or the answer itself): only what is new, or nothing ("-").
+    // (12-13: an answer said with a lookup was said again, whole, once a failed tool's result came back.)
+    else if (!quiet) void this.runTurn(spoke ? {note: ULTRA_RESULT_NOTE, pass: true} : {});
     else this.flushQueue();
   }
 
@@ -909,6 +940,9 @@ export class UltraVoiceBridge {
     void this.runTurn({note: ULTRA_AFTER_NOTE, listening: true, holdMs: AFTER_SPEECH_HOLD_MS});
   }
 
+  /** Whether a tool V called is still out (not a long task it has already answered for). */
+  toolsOut() { return [...this.calls.values()].some(call => call.result === null && !call.background); }
+
   /** A held answer the caller went on over: it goes unheard, and their words wait for what they say next. */
   withdraw(response) {
     if (!response?.live) return;
@@ -946,6 +980,7 @@ export class UltraVoiceBridge {
     if (!this.held) return;
     if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
     if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
+    clearTimeout(this.afterTools?.timer); this.afterTools = null;
     this.input = null; this.floor = null; this.mergeNext = null;
   }
 
@@ -995,7 +1030,7 @@ export class UltraVoiceBridge {
     if (this.closed) return;
     this.closed = true; this.ready = false;
     clearTimeout(this.speculation?.timer); this.speculation?.controller?.abort();
-    this.pendingTurn?.openGate?.(); this.pendingTurn = null;
+    this.pendingTurn?.openGate?.(); this.pendingTurn = null; clearTimeout(this.afterTools?.timer); this.afterTools = null;
     if (this.response) { this.response.live = false; this.response.controller.abort(); void this.response.speech.abort(); }
     this.asr?.close();
     this.request.onClose?.('completed');
