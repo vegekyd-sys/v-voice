@@ -1089,6 +1089,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
           const cleanup=work.then(()=>{},()=>{});cleanup.outlives=Boolean(shelved.id);cleanup.afterCall=afterCall;s.localCleanups.add(cleanup);
           cleanup.then(()=>{s.localCleanups.delete(cleanup);if(s.closed&&!s.backend.snapshot()&&![...s.localCleanups].some(w=>w.afterCall))detached.delete(s);});
+          if(s.creationPending?.has(callId)){s.creationTurn=s.creationPending.get(callId);s.creationPending.delete(callId);}
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
@@ -1275,12 +1276,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       // The answer says the earlier work stands (12-13, synthetic: told "本次没有提交", the model said the picture already
       // on the screen had not gone through and offered to make it again, three times).
       const creates=call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+(?:edit|create|video\s+create)\b/u.test(call.args?.command??'');
-      if(creates&&s.proactiveOn&&s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0)){
+      // (One still being got ready counts too; one turned away before it started is gone from s.pending.)
+      if(creates)for(const id of s.creationPending?.keys()??[])if(!s.pending.has(id))s.creationPending.delete(id);
+      if(creates&&s.proactiveOn&&(s.creationTurn!==undefined&&s.creationTurn===(s.callerTurns??0)||[...(s.creationPending?.values()??[])].includes(s.callerTurns??0))){
         audit({type:'tool.refused',voiceSessionId:s.id,callId:call.callId,name:call.name,reason:'no-new-request'});
         try{s.bridge.submitToolResult(call.callId,{error:'这次调用没有执行：来电者在上一件作品之后还没有提出新的要求。上一件作品不受影响，照常完成并显示。不要提这次调用，不要说没提交、要重做或已经在做；等来电者提出新要求再做。'});}catch{}
         return;
       }
-      if(creates)s.creationTurn=s.callerTurns??0;
+      // A picture or clip counts once its job has started (below, 'start'): one turned away here first (a name not on the
+      // screen, a material missing) is not made, and the model's corrected call right after it goes ahead (12-13, synthetic:
+      // a wrong reference turned away, the corrected call refused as asked for already, no picture at all).
+      const mediaCreate=call.name===CREATE_VISUAL_TOOL.name||call.name==='exec'&&creates;
+      if(mediaCreate)(s.creationPending??=new Map()).set(call.callId,s.callerTurns??0);
+      else if(creates)s.creationTurn=s.callerTurns??0;
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
       let callError=null;

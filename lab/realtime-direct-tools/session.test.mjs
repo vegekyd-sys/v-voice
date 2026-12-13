@@ -4282,6 +4282,38 @@ test('with 主动说话 on, a turn on a silent line is the model\'s own, and ano
   assert.equal(commands.length,2);
 });
 
+// 12-13, synthetic call on SeedRealtime's own: with 主动说话 on, the model's first picture named a reference not on the screen
+// and was turned away before anything was made; its corrected call right after was refused as "nothing new asked", and no
+// picture came at all. A creation counts once its job has started.
+test('with 主动说话 on, a creation turned away before it started does not stop the corrected one',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const result=callId=>up().sent.find(e=>e.type==='conversation.item.create'&&e.item?.call_id===callId)??f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  assert.equal(await f.service.setProactive(id,true),true);
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const heard=()=>up().sent.filter(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0)).length>=10;
+  for(let i=0;i<300&&!heard();i++){f.client.emit('message',loud,true);await delay(20);}
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',question_id:'u1',transcript:'做一张纸船的图'});
+  const create=(callId,args)=>event({type:'response.function_call_arguments.done',question_id:'u1',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一只纸船',...args})}]});
+  create('c1',{kind:'poster'});
+  assert(await until(()=>result('c1')));
+  await delay(50);
+  assert.equal(commands.length,0,'arguments it cannot take: nothing made');
+  create('c2',{});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='c2')||f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2')));
+  assert(!f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2'),'the corrected call is not refused');
+  assert.equal(commands.length,1,'made');
+  // And now one has been made: another without new words from the caller is refused.
+  create('c3',{});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c3')));
+  assert.equal(commands.length,1);
+});
+
 test('with 主动说话 on, the answer to a turn the model opened itself is stopped while a picture is still being made',async t=>{
   let finish;const made=new Promise(resolve=>{finish=resolve;});
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
