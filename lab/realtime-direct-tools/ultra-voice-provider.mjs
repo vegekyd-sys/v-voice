@@ -756,7 +756,7 @@ export class UltraVoiceBridge {
           if ((response.floor || response.listening || response.pass) && /^\s*[-－—–]/u.test(text + split.speech)) { dashed = true; break; }
           text += split.speech;
           for (const piece of chunker.push(split.speech)) response.speech.add(piece);
-          if (response.floor && !response.floorAnswered && SPEAKABLE.test(text)) { response.floorAnswered = true; this.request.onFloorAnswer?.(true); }
+          if (response.floor && !response.floorAnswered && SPEAKABLE.test(text)) this.floorAnswer(response, true);
           if (!noted && split.lines.some(line => line.show)) notes(hints.lines, true);
         }
       }
@@ -800,7 +800,7 @@ export class UltraVoiceBridge {
       else { await response.gate; if (!response.live) return; }
     }
     weighed(dashed ? 'dash' : failure ? 'failed' : calls ? 'tools' : spoken ? 'words' : waitRest ? 'ellipsis' : 'empty');
-    if (response.floor && !response.floorAnswered) { response.floorAnswered = true; this.request.onFloorAnswer?.(Boolean(spoken || calls)); }
+    if (response.floor && !response.floorAnswered) this.floorAnswer(response, Boolean(spoken || calls));
     if (spoken || calls) this.history.push(response.entry = {role: 'assistant', content: spoken, ...(calls ? {tool_calls: calls.map(call => ({id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'}}))} : {})});
     response.wrote();
     if (unhinted && spoken) { this.history.push({role: 'system', content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
@@ -1084,6 +1084,18 @@ export class UltraVoiceBridge {
   }
 
   scriptBehind(answer) { return answer?.behind ?? null; }
+
+  /**
+   * Ultra's word on words said over V: to the session, which rules on them when it is weighing them (it says so). When
+   * it is not (the phone had only just begun V's next reply, so the session saw nothing playing), words for V stop what
+   * V is saying here: nothing else will (Tianyi's call, 12-13: a reply to words said as a search's answer began, and
+   * that answer, played over each other to the end).
+   */
+  floorAnswer(response, toV) {
+    response.floorAnswered = true;
+    const weighing = this.request.onFloorAnswer?.(toV);
+    if (weighing === false && toV && response.live && response.floor && this.response === response) this.floorVerdict('cut');
+  }
 
   fail(error) {
     if (this.closed) return;

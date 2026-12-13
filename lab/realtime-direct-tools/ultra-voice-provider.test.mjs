@@ -413,7 +413,7 @@ test('wordless drop: words with no voice under them neither stop V nor are answe
 test('words over V\'s speech already made but still playing are weighed as said over it, not answered as a new turn', async () => {
   const answers = [];
   const h = harness({scripted: () => true, options: {}, replies: [[{type: 'text', text: '先说第一件事。然后第二件。'}], [{type: 'text', text: '好，那我接着说。'}]]});
-  h.bridge.request.onFloorAnswer = toV => answers.push(toV);
+  h.bridge.request.onFloorAnswer = toV => { answers.push(toV); return true; };
   await h.bridge.connect();
   h.say('讲讲计划');
   await settle();
@@ -764,4 +764,38 @@ test('a picture done while V is telling a story with more to go: the story stops
   const finals = h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text);
   assert.ok(!finals.some(text => text.includes(story.at(-1))), 'the rest of the story was not said');
   assert.equal(finals.at(-1), '合影做好了，你看看。接着说，伏打后来做出了电池。');
+});
+
+test('words for V over a reply the session saw no playing of stop that reply: the two are not played over each other', async () => {
+  const answers = [];
+  const h = harness({scripted: () => true, ttsMs: 150, replies: [[{type: 'text', text: '第一件事说来话长。第二件事也不短。第三件事还要讲。第四件事最后说。'}], [{type: 'text', text: '好，那换一个大家一起玩的。'}]]});
+  // The session is not weighing these words (it saw nothing playing yet): it says so.
+  h.bridge.request.onFloorAnswer = toV => { answers.push(toV); return false; };
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await tick(250);
+  const first = h.audio[0]?.responseId;
+  assert.ok(first && h.bridge.response?.live, 'the first reply is being said');
+  h.bridge.playbackState(true);
+  h.say('不能一个人那种');
+  await settle();
+  assert.deepEqual(answers, [true]);
+  assert.ok(h.clears.some(c => c.retiredResponseId === first), 'the first reply is stopped');
+  await tick(400);
+  const at = h.audio.findIndex(a => a.responseId !== first);
+  assert.ok(at > 0, 'the answer is said');
+  assert.equal(h.audio.slice(at).filter(a => a.responseId === first).length, 0, 'nothing more of the first reply once the answer is said');
+});
+
+test('words over V the session is weighing wait on its ruling: V is not stopped here', async () => {
+  const h = harness({scripted: () => true, ttsMs: 150, replies: [[{type: 'text', text: '第一件事说来话长。第二件事也不短。第三件事还要讲。'}], [{type: 'text', text: '好，你说。'}]]});
+  h.bridge.request.onFloorAnswer = () => true;
+  await h.bridge.connect();
+  h.say('讲讲计划');
+  await tick(250);
+  const first = h.audio[0]?.responseId;
+  h.bridge.playbackState(true);
+  h.say('等一下');
+  await tick(100);
+  assert.equal(h.clears.filter(c => c.retiredResponseId === first).length, 0);
 });

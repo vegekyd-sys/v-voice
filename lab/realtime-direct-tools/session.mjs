@@ -1671,7 +1671,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       // How far the phone has got in V's speech (said, still ahead): a model that answers words said over it is told where it was.
       spokenSoFar:()=>{const position=current(s)&&stillPlaying(s);return position?splitSpoken(s.playbackText.text,position.playedMs,position.totalMs):null;},
       // The model's own reply to words said over its speech: whether they were for V (see judgeFloor).
-      onFloorAnswer:toV=>{if(current(s))s.floor?.answer?.(toV===true?true:toV===false?false:null);},
+      // True when the session is weighing these words (it then rules); otherwise Ultra's word stands (floorAnswer).
+      onFloorAnswer:toV=>{if(!current(s)||!s.floor?.answer)return false;s.floor.answer(toV===true?true:toV===false?false:null);return true;},
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
       ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});},boardHintRules:lesson.hintRules||''}:{}),
       ...(traitsOf(s).wordless?{wordless:traitsOf(s).wordless}:{}),
