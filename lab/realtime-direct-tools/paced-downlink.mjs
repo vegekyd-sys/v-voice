@@ -11,7 +11,7 @@
 export const DOWNLINK_LEAD_MS = 1500;
 const BYTES_PER_MS = 48; // 24 kHz PCM16 mono
 
-export function createPacedDownlink({paced = true, live = () => true, send, now = Date.now, leadMs = DOWNLINK_LEAD_MS} = {}) {
+export function createPacedDownlink({paced = true, live = () => true, send, now = Date.now, leadMs = DOWNLINK_LEAD_MS, chunkAudio = false} = {}) {
   let queue = [], until = 0, timer = null, head = 0, closed = false, pumping = false;
   const deliver = (audio, metadata) => {
     send(audio, metadata);
@@ -25,13 +25,29 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
     try {
       while (head < queue.length && live()) {
         const item = queue[head];
-        const delay = until - now() - leadMs;
+        // Fill the initial reserve in at most half-second writes. Once it is
+        // full, feed 200 ms at a time: a 500 ms timer would look like a
+        // network stall and leave little room for control traffic. Cut only
+        // the head on demand, so cancelling a long sentence stays cheap.
+        const ahead = until - now();
+        const split = chunkAudio && item.audio && item.id && !item.metadata.sha256;
+        let bytes = split ? Math.min(item.audio.length, 500 * BYTES_PER_MS) : 0;
+        if (split && ahead + bytes / BYTES_PER_MS > leadMs) {
+          bytes = Math.min(bytes, 200 * BYTES_PER_MS);
+        }
+        const delay = ahead + Math.min(leadMs, bytes / BYTES_PER_MS) - leadMs;
         if (item.audio && delay > 0) {
           if (!timer) {
             timer = setTimeout(() => { timer = null; pump(); }, Math.max(20, Math.min(250, delay)));
             timer.unref?.();
           }
           return;
+        }
+        if (split && bytes < item.audio.length) {
+          const packet = item.audio.subarray(0, bytes);
+          item.audio = item.audio.subarray(bytes);
+          deliver(packet, item.metadata);
+          continue;
         }
         queue[head++] = null;
         if (item.audio) deliver(item.audio, item.metadata);
@@ -55,11 +71,13 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
       if (closed || !live()) return;
       if (head < queue.length) queue.push({run, id}); else run();
     },
-    drop(id) {
+    drop(id, sendClear) {
       clearTimeout(timer); timer = null;
       queue = id ? queue.slice(head).filter(item => item.id !== id) : [];
       head = 0;
       until = now();
+      // Clear the device before a queued successor is allowed to play.
+      sendClear?.();
       if (queue.length) pump();
     },
     get heldMs() { return queue.reduce((ms, item) => ms + (item?.audio ? item.audio.length / BYTES_PER_MS : 0), 0); },
@@ -73,19 +91,13 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
  * cross the same queue boundary. A clear removes all three, along with the sound.
  */
 export function createResponsePlayout({playback, delivery, send, complete, floorOverSpeech, ...options}) {
-  const link = createPacedDownlink({...options, send(audio, meta) {
+  const link = createPacedDownlink({...options, chunkAudio: true, send(audio, meta) {
     send(audio, meta);
     delivery.packet(audio.length, meta.responseId);
     playback.sent(meta.responseId, audio.length, {scripted: meta.source === 'injected-speech' || floorOverSpeech});
   }});
   return {
-    audio(audio, meta = {}) {
-      // Bound head-of-line blocking even for a provider sending a whole sentence
-      // in one chunk. Leave short packets and signed host audio untouched.
-      const max = 400 * BYTES_PER_MS;
-      if (!options.paced || !meta.responseId || meta.sha256 || audio.length <= max) return link.audio(audio, meta);
-      for (let at = 0; at < audio.length; at += max) link.audio(audio.subarray(at, at + max), meta);
-    },
+    audio: link.audio,
     after: link.after,
     finish({responseId, status}) {
       link.after(responseId, () => {
@@ -96,10 +108,10 @@ export function createResponsePlayout({playback, delivery, send, complete, floor
       });
     },
     segment() { link.after(undefined, () => delivery.finish('segment-done')); },
-    drop(id) {
+    drop(id, sendClear) {
       delivery.finish('clear', id);
       playback.cleared(id);
-      link.drop(id);
+      link.drop(id, sendClear);
     },
     close() { link.close(); delivery.finish('closed'); },
   };

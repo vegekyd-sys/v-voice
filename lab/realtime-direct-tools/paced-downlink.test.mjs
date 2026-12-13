@@ -24,7 +24,7 @@ test('one first packet and summary, in order, even if generation outruns a long 
   link.after('a',()=>events.push({type:'caption'}));
   link.finish({responseId:'a',status:'completed'});
   const packets=()=>events.filter(e=>e.buf).map(e=>e.buf);
-  assert(Buffer.concat(packets()).length<=1900*48);
+  assert(Buffer.concat(packets()).length<=1500*48);
   assert.equal(playback.snapshot().generated,false);
   assert(!events.some(e=>e.type==='complete'||e.phase==='summary'));
   advance(800);
@@ -64,4 +64,16 @@ test('unpaced realtime streams pass PCM through synchronously',t=>{
   link.finish({responseId:'live',status:'completed'});
   assert.equal(events[0].buf,pcm);
   assert.equal(events.at(-1).type,'complete');
+});
+
+test('clearing a paced response releases its successor strictly after the clear', t => {
+  const {link, events} = fixture(t);
+  link.audio(Buffer.alloc(48 * 4000), {responseId: 'old'});
+  link.audio(Buffer.alloc(960), {responseId: 'new'});
+  link.finish({responseId: 'new', status: 'completed'});
+  events.length = 0;
+  link.drop('old', () => events.push({type: 'clear'}));
+  const order = events.filter(e => ['clear', 'packet', 'complete'].includes(e.type));
+  assert.deepEqual(order.map(e => e.type), ['clear', 'packet', 'complete']);
+  assert.equal(order[1].responseId, 'new');
 });

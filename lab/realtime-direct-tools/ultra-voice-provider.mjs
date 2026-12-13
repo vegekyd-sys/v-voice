@@ -514,7 +514,7 @@ export class UltraVoiceBridge {
     }
     this.request.onInputSpeech?.(false, {recognized: !echo && !wordless});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
-    if (echo || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})}); return; }
+    if (echo || wordless) { this.floor = null; speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})}); return; }
     // Words over V too short to have stopped it while they were said ("嘿嘿嘿" all at once): weighed now, as they would have been.
     // (12-12: with V's sentence made but still playing, the words were answered as a new turn while the session waited
     // on Ultra's word on them, and cut V after its 4 s wait.)
@@ -523,6 +523,13 @@ export class UltraVoiceBridge {
     this.floorPosition = this.floor ? input.position ?? this.request.spokenSoFar?.() ?? null : null;
     const speechEnd = this.now();
     this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(voice ? {voice} : {})});
+    // The session can resolve an unambiguous "go on" synchronously in
+    // onTranscript. No new answer, tool, or history entry belongs to it.
+    if (this.floor?.dismissed) {
+      this.floor = null;
+      speculation?.controller?.abort();
+      return;
+    }
     // Words that continue a half-said sentence V waited on ("…"), or that came over an answer cut before it said
     // anything: answered together with the words before them, which they replace in the conversation.
     const merged = this.mergeNext ? `${this.mergeNext}${/[\p{P}]$/u.test(this.mergeNext) ? '' : '，'}${text}` : text;
@@ -716,7 +723,7 @@ export class UltraVoiceBridge {
   }
 
   /** Stops a reply where it is: its audio, what is left to synthesize, and what is left to write. */
-  stop(response, reason) {
+  stop(response, reason, clearedResponseId) {
     if (!response?.live) return;
     response.live = false;
     response.controller.abort();
@@ -732,7 +739,7 @@ export class UltraVoiceBridge {
       else this.history.splice(index, 1);
     } else if (cut) this.history.push({role: 'assistant', content: cut});
     if (!said && response.turn && !response.toolsCalled) this.mergeNext = this.lastUserText();
-    if (response.announced) this.request.onClearAudio?.(reason, {retiredResponseId: response.id});
+    if (response.announced && response.id !== clearedResponseId) this.request.onClearAudio?.(reason, {retiredResponseId: response.id});
     void this.finishResponse(response, 'cancelled');
   }
 
@@ -1080,10 +1087,12 @@ export class UltraVoiceBridge {
    * The floor judge's word on what was said over a script ('cut', 'dropped', 'none'). Cut: the script stops and the
    * answer to the words goes on. Dropped: the words were not for V; the answer to them is stopped and the script plays on.
    */
-  floorVerdict(outcome) {
+  floorVerdict(outcome, {clearedResponseId} = {}) {
+    if (outcome === 'none') { this.floor = null; return; }
+    if (outcome === 'dropped' && this.floor) { this.floor.dismissed = true; return; }
     const answer = this.response?.live && this.response.floor ? this.response : null;
     const script = this.scriptBehind(answer);
-    if (outcome === 'cut') { if (script) this.stop(script, 'addressed'); if (answer) answer.floor = false; return; }
+    if (outcome === 'cut') { if (script) this.stop(script, 'addressed', clearedResponseId); if (answer) answer.floor = false; return; }
     if (outcome === 'dropped' && answer) {
       answer.live = false; answer.controller.abort();
       this.history.push({role: 'system', content: '刚才那句话不是对你说的，没有回应。'});

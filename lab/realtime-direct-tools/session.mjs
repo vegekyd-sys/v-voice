@@ -49,7 +49,8 @@ import {createLookupRecovery} from './lookup-recovery.mjs';
 import {compactSearchResult,isSearchTool,searchMetrics,searchResultText,datedQuery,shanghaiDate,shanghaiNow,searchDateNote} from './search-result.mjs';
 import {createAudioDeliveryMetrics} from './audio-delivery-metrics.mjs';
 import {createPlaybackText} from './playback-echo.mjs';
-import {createPlaybackPosition,splitSpoken} from './playback-position.mjs';
+import {createPlaybackPosition} from './playback-position.mjs';
+import {createConversationFloor} from './conversation-floor.mjs';
 import {createResponsePlayout} from './paced-downlink.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
 import {withVisualSubjects} from './visual-subjects.mjs';
@@ -63,11 +64,6 @@ const MIC_LATE_MS = 400;
 const GREETING_QUIET_MS = 8000;
 // The caller asking V to go on with what was cut off.
 const CONTINUE_ASK = /继续|接着|断了|没说完|没讲完|往下(说|讲)|刚才(说|讲)到/u;
-// Said over V's scripted speech, "go on" asks for nothing but what V is doing (call 5812e45d: "你继续说呀"
-// was judged said to V, the places script stopped, and the model summed it up in its own words instead).
-// Anything else asked in the same breath still goes to the judge.
-const OTHER_ASK = /停|别|不要|不用|换|简单|慢|快|再说一遍|重来|重新|为什么|怎么|什么|哪|几|吗|呢|[？?]/u;
-const asksOnlyToGoOn = text => CONTINUE_ASK.test(text) && !OTHER_ASK.test(text);
 // The App's uplink while V plays (call 6462905b, App diagnostics): mostly below -54 dBFS, with a few
 // frames above; the caller's own voice is ten times louder. 24 kHz PCM16 RMS.
 const PLAYBACK_GATE_RMS = 500;
@@ -294,7 +290,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // nothing for the floor judge to weigh, and the speech it began over is long over (call 70fdf5bb: opened under a
     // progress line, it held the backend's result 16 s unheard, then the caller's question threw it away; also on
     // production 12-01..12-07, 7 of 18 floor judgements came 16–42 s after the speech had ended).
-    if(wordless&&s.floor?.state==='heard'){audit({type:'floor.released-wordless',voiceSessionId:s.id,responseId:s.floor.responseId,held:s.floor.held.length});openFloor(s);}
+    if(wordless&&s.floor?.state==='heard'){audit({type:'floor.released-wordless',voiceSessionId:s.id,responseId:s.floor.responseId,held:s.floor.held.length});floor.open(s);}
     // Speech read out for V (a result, a lesson) that the voice service stopped making by itself once its recognizer
     // opened a turn (SeedRealtime/SeedDuplex: haltedSpeech()). The phone plays what it has, then the rest is made
     // again from that sentence, unless V has gone on to answer someone, when the model is told where it ended
@@ -465,7 +461,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     if(s.closePromise)return s.closePromise;
     if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
-      s.closed=true;frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.downlink?.close();if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
+      s.closed=true;floor.close(s);frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.downlink?.close();if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
       for(const finish of [...s.contentWaiters.values()])finish(false);
       s.delivery?.close();
@@ -497,130 +493,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // 8 s after a 2.6 s line, and the lesson waited out the whole 8 s in silence).
   const audible=s=>{if(s.responseActive)return true;if(!s.playing)return false;const left=s.playback?.snapshot()?.remainingMs;return left===undefined?Date.now()-(s.playbackStateAt??0)<1500:left>0||Date.now()-(s.playbackStateAt??0)<1500;};
   const quiet=async(s,maxMs)=>{const until=Date.now()+maxMs,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));await pause(150);while(current(s)&&audible(s)&&Date.now()<until)await pause(100);};
-  // Someone speaks while the phone still plays what V reads out (playback-position.mjs: upstream made it
-  // two to three times faster than it plays, and believes V has finished). The page softens playback
-  // instead of stopping it (iOS still holds it). An answer replaces the speech (response-replaced); when
-  // none comes, the phone is released and plays on. It used to wait, with no limit, for an answer the
-  // model nearly always gave (11/24–25: of ten lessons cut, three by side talk and one by a backchannel).
-  // (Speech read out from a script, a lesson above all: what was measured, and what runs furthest ahead.)
-  // Whose speech the yield and the floor judge look after: SeedDuplex's, and any model that reports the
-  // caller's turns itself (SeedRealtime). One mechanism for both, not a second one per model (12/03).
-  const floorModel=s=>Boolean(s.nativeDuplex||traitsOf(s).providerTurnEvents===true);
-  const stillPlaying=s=>{const position=s.playing?s.playback.snapshot({chars:Array.from(s.playbackText.text).length}):null;return position?.scripted&&position.remainingMs>=(speechYield?.minRemainingMs??2000)?position:null;};
-  // (A typed message is never weighed as side talk: typing it is addressing V. Its speech already stopped V.)
-  const yieldSpeech=(s,active,detail)=>{
-    if(!floorModel(s)||detail?.typed)return;
-    if(active){
-      endYield(s);
-      const position=stillPlaying(s);
-      if(!position||!speechYield)return;
-      s.yieldWait={responseId:position.responseId,timer:null};
-      if(nativePlaybackPolicy==='assisted')s.playback.paused(true);
-      return;
-    }
-    if(!s.yieldWait)return;
-    // Nothing recognised: the phone's own short hold runs out by itself.
-    if(detail?.recognized!==true){endYield(s);s.playback.paused(false);return;}
-    armYield(s);
-  };
-  const armYield=(s,ms)=>{
-    const wait=s.yieldWait;if(!wait)return;
-    clearTimeout(wait.timer);if(ms)wait.ms=ms;
-    wait.timer=setTimeout(()=>{
-      if(s.yieldWait!==wait||!current(s))return;
-      s.yieldWait=null;s.playback.paused(false);
-      const position=s.playback.snapshot();
-      if(!position||position.responseId!==wait.responseId)return;
-      emit(s,{type:'input.speech.ignored',preservedResponseId:wait.responseId});
-      audit({type:'input.speech.release',voiceSessionId:s.id,responseId:wait.responseId,remainingMs:position.remainingMs});
-    },wait.ms??speechYield.decisionMs??3000);
-    wait.timer.unref?.();
-  };
-  const endYield=(s,retiredResponseId)=>{
-    const wait=s.yieldWait;if(!wait||retiredResponseId&&retiredResponseId!==wait.responseId)return;
-    clearTimeout(wait.timer);s.yieldWait=null;
-  };
-  // The voice model cannot tell, while the phone still plays V's speech, whether what it hears is
-  // said to V (it believes V has finished, and answers side talk, backchannels and apologies). With a
-  // `floorJudge` (floor-judge.mjs: a fast text model's judgement of meaning), what the voice model says,
-  // shows or calls for the utterance waits here until the judge has heard it. Said to V, or no
-  // judgement in time: it goes on as before, the answer replacing the speech. Not said to V: it is
-  // dropped, the phone is released and plays on, and the model's answer to it stays dropped until
-  // someone speaks again or the speech has played out. The speech's own audio never waits.
-  const IGNORED_TURN={ignored:true,instruction:'刚才那句话不是对你说的，这次没有执行。保持安静，不要回应，你正在讲的内容会继续播完。'};
-  const floorSpeech=(s,active,detail)=>{
-    if(!floorJudge||!floorModel(s)||s.speakerRouting||detail?.typed)return;
-    if(active){
-      if(s.floor&&s.floor.state!=='dropped')return;
-      const position=stillPlaying(s);
-      s.floor=position?{state:'heard',responseId:position.responseId,position,held:[],calls:[],timer:null}:null;
-      return;
-    }
-    const floor=s.floor;if(!floor||floor.state!=='heard')return;
-    if(detail?.recognized!==true){openFloor(s);s.bridge?.floorVerdict?.('none');return;}
-    // The words come with the end of speech; nothing waits long for words that do not come.
-    floor.timer=setTimeout(()=>{if(s.floor===floor&&floor.state==='heard')openFloor(s);},2500);floor.timer.unref?.();
-  };
-  const openFloor=s=>{const floor=s.floor;if(!floor)return;s.floor=null;clearTimeout(floor.timer);for(const item of floor.held)item.deliver();};
-  // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
-  const dropReply=(s,responseId)=>{(s.droppedReplies??=new Set()).add(responseId);if(s.droppedReplies.size>8)s.droppedReplies.delete(s.droppedReplies.values().next().value);};
-  const stopSpeech=(s,responseId)=>{
-    endYield(s);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);s.dialogue?.cut(responseId);
-    audit({type:'audio.clear',voiceSessionId:s.id,reason:'addressed',retiredResponseId:responseId});
-    emit(s,{type:'audio.clear',reason:'addressed',retiredResponseId:responseId});
-  };
-  const ignoreCall=(s,call)=>{try{s.bridge.submitToolResult(call.callId,IGNORED_TURN);}catch{}};
-  const judgeFloor=(s,heard,turnId)=>{
-    const floor=s.floor;if(!floor||floor.state!=='heard')return;
-    floor.state='judging';clearTimeout(floor.timer);floor.heard=heard;floor.turnId=turnId;
-    // Following speech made again over the turn (deferred: quietTurn): where that speech is now.
-    if(floor.followed&&s.playing){const now=s.playback.snapshot({chars:Array.from(s.playbackText.text).length});if(now)floor.position=now;}
-    const {said,ahead}=splitSpoken(s.playbackText.text,floor.position.playedMs,floor.position.totalMs);
-    // Before it: the request this speech answers, then what was said over it and judged not for V (the
-    // caller's latest turn would be the last such line, standing in for the request; one asking again
-    // after being passed over is likely asking V).
-    const asked=s.floorAsked?.responseId===floor.responseId?s.floorAsked:(s.floorAsked={responseId:floor.responseId,request:s.latestUserTurn?.text??'',passed:[]});
-    if(asksOnlyToGoOn(heard)){audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,toV:false,probability:null,ms:0,outcome:'dropped',reason:'go-on',held:floor.held.length});asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);return;}
-    const recent=[asked.request,...asked.passed].filter(Boolean).slice(-4).map(text=>({role:'user',text}));
-    // A judge that does not answer in time is no judgement: the model's answer goes through.
-    let timer;
-    const rule=verdict=>{clearTimeout(timer);
-      const stale=!current(s)||s.floor!==floor;
-      // Said to V: the speech stops now, not once the model has finished looking things up (it often
-      // calls a tool or two first: 4–10 s on the 11/24–25 requests). No judgement: as before.
-      const outcome=stale?'stale':verdict?.toV===true?'cut':verdict?.toV===false?'dropped':'fallback';
-      audit({type:'floor.judged',voiceSessionId:s.id,responseId:floor.responseId,turnId,heard,toV:verdict?.toV??null,probability:verdict?.probability??null,ms:verdict?.ms??null,outcome,held:floor.held.length});
-      if(outcome==='stale')return;
-      // (A model whose answer does not replace the speech on the phone, SeedRealtime, has the speech stopped
-      // for an answer the judge could not weigh, rather than read on to its end first.)
-      if(outcome==='cut'||outcome==='fallback'&&traitsOf(s).providerTurnEvents===true){keepCutRest(s,floor.position);stopSpeech(s,floor.responseId);openFloor(s);s.bridge?.floorVerdict?.('cut');return;}
-      if(outcome==='fallback'){openFloor(s);if(s.yieldWait)armYield(s,speechYield?.addressedMs);return;}
-      asked.passed=[...asked.passed,heard].slice(-3);dropFloor(s);
-    };
-    // A model that answers words over its own speech itself (Ultra, floorOverSpeech) is its own judge: it knows the whole
-    // call, and it answers side talk with nothing. Its reply says whether the words were for V (onFloorAnswer); the
-    // separate judge, told V was reading a lesson, passed over a child's requests to V (call 9d53969a).
-    if(traitsOf(s).floorOverSpeech===true&&s.bridge?.answersFloor===true){
-      const started=Date.now();
-      floor.answer=toV=>{if(!floor.answer)return;floor.answer=null;rule({toV,ms:Date.now()-started});};
-      timer=setTimeout(()=>floor.answer?.(null),Math.max(speechYield?.judgeMs??3000,4000));timer.unref?.();
-      return;
-    }
-    const late=new Promise(resolve=>{timer=setTimeout(resolve,speechYield?.judgeMs??3000,null);timer.unref?.();});
-    void Promise.race([Promise.resolve().then(()=>floorJudge({said,ahead,heard,recent})).catch(()=>null),late]).then(rule);
-  };
-  // "接着说"/"断了" after V's scripted speech was cut (a lesson, or places said like one): the rest of that
-  // script, not a new one written from the topic alone (call 6462905b: a second, different story after 11 s).
-  // What was left of V's speech when the judge stopped it, from the sentence it was in: kept here, for every model
-  // (SeedRealtime on SeedDuplex's adapter since 12-06 keeps none itself, so "接着讲" wrote a new lesson; call 5812e45d).
-  const keepCutRest=(s,position)=>{
-    const chars=Array.from(s.playbackText?.text??'');
-    if(!chars.length||!(position?.totalMs>0)){s.cutRest=null;return;}
-    let at=Math.max(0,Math.min(chars.length,Math.round(chars.length*position.playedMs/position.totalMs)));
-    while(at>0&&!/[。！？!?；;\n]/u.test(chars[at-1]))at--;
-    const text=chars.slice(at).join('').trim();
-    s.cutRest=text?{text,at:Date.now()}:null;
-  };
   const resumeCut=(s,call,bridge,topic)=>{
     if(!CONTINUE_ASK.test(s.latestUserTurn?.text??''))return null;
     const own=bridge.takeCutLine?.(),kept=s.cutRest&&Date.now()-s.cutRest.at<=90000?s.cutRest.text:null;s.cutRest=null;
@@ -630,32 +502,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     audit({type:'lesson.resumed',voiceSessionId:s.id,callId:call.callId,tool:call.name,chars:Array.from(rest).length});
     return {lessonDelivered:true,resumed:true};
   };
-  // Not said to V (judged so, or V's own voice heard back): dropped, and the phone plays on.
-  const dropFloor=s=>{
-    const floor=s.floor;if(!floor||floor.state==='dropped')return;
-    floor.state='dropped';clearTimeout(floor.timer);for(const item of floor.held)if(item.responseId!=null)dropReply(s,item.responseId);floor.held=[];
-    for(const call of floor.calls)ignoreCall(s,call);
-    endYield(s);s.playback.paused(false);s.bridge?.floorVerdict?.('dropped');
-    // Which line was not for V, so the page can show it as such (judged; V's own echo is never shown).
-    emit(s,{type:'input.speech.ignored',preservedResponseId:floor.responseId,...(floor.heard?{reason:'not-addressed',text:floor.heard,...(floor.turnId?{turnId:floor.turnId}:{})}:{})});
-  };
-  // `responseId`: whose output this is (the speech still playing passes straight through).
-  // Speech made again over the turn the floor waits on (deferred: quietTurn): its first audio is what the floor now keeps
-  // playing and weighs the turn's words against.
-  const followFloor=(s,metadata)=>{const floor=s.floor;if(!floor?.follows||metadata?.source!=='injected-speech'||metadata.responseId==null||metadata.responseId===floor.responseId)return;
-    floor.responseId=metadata.responseId;floor.follows=false;floor.followed=true;};
-  // Whether floorGate would hold or drop output of `responseId` now.
-  const floorHolds=(s,responseId)=>Boolean(responseId!=null&&s.droppedReplies?.has(responseId)||s.floor&&!(responseId!=null&&responseId===s.floor.responseId));
-  const floorGate=(s,kind,responseId,deliver,call)=>{
-    const floor=s.floor,dropped=responseId!=null&&s.droppedReplies?.has(responseId);
-    if(!dropped&&(!floor||responseId!=null&&responseId===floor.responseId))return deliver();
-    if(dropped||floor.state==='dropped'){if(call)ignoreCall(s,call);if(responseId!=null)dropReply(s,responseId);audit({type:'floor.dropped',voiceSessionId:s.id,kind,responseId:responseId??null});return;}
-    floor.held.push({deliver,responseId});if(call)floor.calls.push(call);
-  };
   // How a call's model takes part (capabilities.mjs). GPT Live explains and tells stories in its own voice
   // and words, and the page draws along with what it says: a script written by another model and read out
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
   const traitsOf=s=>s.model==='gpt-live-11'&&gptLive?.scriptedLessons===true?{...traitsFor(s.model),explains:'lesson'}:traitsFor(s.model);
+  const floor=createConversationFloor({floorJudge,speechYield,nativePlaybackPolicy,traitsOf,current,audit,emit});
   // Where a handed-on task's result is sent, for the page to say under the task ('group' | 'direct'); none without a target.
   const resultsIn=s=>s.replyTarget&&!s.unidentified&&!s.publicVoice&&traitsOf(s).callHandoff?(/^agent:[^:]+:feishu:group:/u.test(s.sessionKey??'')?'group':/^agent:[^:]+:feishu:(?:direct|dm):/u.test(s.sessionKey??'')?'direct':null):null;
   // Lends the call's current picture to one tool call. Only the address leaves the service; it is revoked when the call ends.
@@ -1660,12 +1511,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:(text,{after=false}={})=>playbackEchoGuard&&s.surface==='phone'&&(after||s.playing===true)&&s.playbackText.echo(text,{after}),
-      // A lesson is still playing on the phone and the floor judge decides what the caller's words do to it.
-      scriptedPlaying:()=>Boolean(floorJudge&&current(s)&&!s.speakerRouting&&stillPlaying(s)),
-      // How far the phone has got in V's speech (said, still ahead): a model that answers words said over it is told where it was.
-      spokenSoFar:()=>{const position=current(s)&&stillPlaying(s);return position?splitSpoken(s.playbackText.text,position.playedMs,position.totalMs):null;},
-      // The model's own reply to words said over its speech: whether they were for V (see judgeFloor).
-      onFloorAnswer:toV=>{if(current(s))s.floor?.answer?.(toV===true?true:toV===false?false:null);},
+      ...floor.callbacks(s),
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
       ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});},boardHintRules:lesson.hintRules||''}:{}),
       ...(traitsOf(s).wordless?{wordless:traitsOf(s).wordless}:{}),
@@ -1677,13 +1523,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if (text && !echo && text !== s.lastCaption) { s.lastCaption = text; if (s.userSpeaking) s.lastUserAt = Date.now(); }
         if (s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting) emit(s, {type:'input.caption', text:echo ? '' : text});
       },
-      onInputSpeech:(active,detail)=>{floorSpeech(s,active,detail);yieldSpeech(s,active,detail);emit(s,{type:active?'input.speech.started':'input.speech.stopped',...(!active?{recognized:detail?.recognized===true}:{})});},
-      onToolCall:call=>floorGate(s,'tool',null,()=>{if(s.yieldWait?.timer)armYield(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
-      onAudio:(audio,metadata)=>(followFloor(s,metadata),floorGate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);}))),
+      onToolCall:call=>floor.gate(s,'tool',null,()=>{floor.toolStarted(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
+      onAudio:(audio,metadata)=>(floor.follow(s,metadata),floor.gate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{s.lookup.answered();s.responseActive=true;s.responseActivityAt=Date.now();s.narrationBusyUntil=0;if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){s.ending.hasAudio=true;s.ending.responseId=metadata?.responseId;clearTimeout(s.ending.fallbackTimer);clearTimeout(s.ending.noAudioTimer);}deliverAudio(audio,metadata);}))),
       onTranscript:(role,text,final,source,metadata={})=>{
         if(!current(s))return;
         // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
-        if(role==='user'&&metadata.playbackEcho){s.userSpeaking=false;dropFloor(s);audit({type:'transcript',voiceSessionId:s.id,role,text,final,playbackEcho:true,turnId:metadata.turnId});return;}
+        if(role==='user'&&metadata.playbackEcho){s.userSpeaking=false;floor.drop(s);audit({type:'transcript',voiceSessionId:s.id,role,text,final,playbackEcho:true,turnId:metadata.turnId});return;}
         // A turn the model opened itself on a silent line (主动说话): kept in the log, never the caller's words or request.
         if(role==='user'&&metadata.own){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,own:true,turnId:metadata.turnId});return;}
         // A short sound over V the bridge took for listening ("嗯"): kept in the log, never a turn of the caller's.
@@ -1695,10 +1540,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // What the phone plays: an answer the floor holds is not playing (and once dropped never will),
         // so its words wait with it; otherwise they would stand in for the lesson the judge is told of.
         let observed=false;const observe=()=>{if(role==='assistant'&&!observed){observed=true;s.playbackText.observe(text,{final,source,responseId:metadata.responseId});}};
-        if(source||!floorHolds(s,metadata.responseId))observe();
+        if(source||!floor.holds(s,metadata.responseId))observe();
         if(role==='assistant'&&!source&&guardReply(s,text,final,metadata.responseId))return;
         if(role==='user'&&s.speakerRouting){s.lastUserAt=Date.now();s.userSpeaking=!final;return;}
-        if(role==='user'&&final&&text.trim()&&!metadata.typed)judgeFloor(s,text,metadata.turnId);
+        if(role==='user'&&final&&text.trim()&&!metadata.typed)floor.judge(s,text,metadata.turnId);
         const deliver=()=>{
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
@@ -1724,12 +1569,21 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // V's words go to the phone (and its board) with their audio, for a model that writes far ahead of it (capabilities.mjs).
         if(role==='assistant'&&s.downlink&&traitsOf(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId,...(role==='user'&&metadata.voice?{voice:metadata.voice}:{})});
         };
-        if(role==='assistant'&&!source)floorGate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
+        if(role==='assistant'&&!source)floor.gate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },
-      onClearAudio:(reason,metadata)=>floorGate(s,'clear',null,()=>routeOutput('clear',null,()=>{endYield(s,metadata?.retiredResponseId);s.dialogue?.cut(metadata?.retiredResponseId);s.replyDelivery?.interrupt(metadata?.retiredResponseId);audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});s.downlink?.drop(metadata?.retiredResponseId);s.responseActive=false;if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}emit(s,{type:'audio.clear',reason,...(typeof metadata?.retiredResponseId==='string'?{retiredResponseId:metadata.retiredResponseId}:{})});})),
+      onClearAudio:(reason,metadata)=>floor.gate(s,'clear',null,()=>routeOutput('clear',null,()=>{
+        const retired=metadata?.retiredResponseId;
+        floor.endYield(s,retired);
+        s.dialogue?.cut(retired);
+        s.replyDelivery?.interrupt(retired);
+        audit({type:'audio.clear',voiceSessionId:s.id,reason,...(metadata??{})});
+        s.responseActive=false;
+        if(s.ending&&reason!=='response-replaced'){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}
+        s.downlink.drop(retired,()=>emit(s,{type:'audio.clear',reason,...(typeof retired==='string'?{retiredResponseId:retired}:{})}));
+      })),
       onAudioSegmentDone:()=>routeOutput('done',null,()=>{s.downlink.segment();s.responseActive=false;}),
       onReplyClosed:()=>replyClosed(s),
-      onResponseDone:e=>floorGate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{
+      onResponseDone:e=>floor.gate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{
         s.downlink.finish(e);
         void s.replyDelivery?.finish(e);
         s.dialogue?.done(e);

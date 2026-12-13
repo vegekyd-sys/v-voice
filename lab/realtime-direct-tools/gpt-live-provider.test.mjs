@@ -786,3 +786,29 @@ test('V\'s reply is open from its turn until its voice\'s tail has passed, then 
   assert.equal(f.bridge.replyOpen(),false);assert.equal(closed,1);
   f.bridge.close?.();
 });
+
+test('overlapping GPT turns ignore late caption deltas and finish only their own audio tail', async t => {
+  const f = await fixture();
+  t.after(() => f.bridge.close());
+  await ready(f);
+  const event = (type, id, transcript) => f.bridge.receive({type, turn: {role: 'assistant', id, transcript}});
+  const delta = (turn_id, delta) => f.bridge.receive({type: 'turn.delta', turn_id, delta});
+  event('turn.created', 'a');
+  delta('a', '刚才那');
+  event('turn.created', 'b');
+  delta('b', '改成');
+  delta('a', '句话');
+  event('turn.done', 'a', '刚才那句话');
+  assert.equal(f.bridge.userText, '');
+  assert.equal(f.bridge.replyText, '改成');
+  assert.equal(f.bridge.turnOpen, true);
+  delta('b', '周五');
+  event('turn.done', 'b', '改成周五');
+  event('turn.done', 'b', '改成周五');
+  delta('b', '周五');
+  f.bridge.finishReply();
+  assert.deepEqual(f.text.filter(a => a[4]?.responseId === 'b').map(a => [a[1], a[2]]),
+    [['改成', false], ['周五', false], ['改成周五', true]]);
+  assert.deepEqual(f.events.filter(e => e.done).map(e => e.done),
+    [{responseId: 'a', status: 'cancelled'}, {responseId: 'b', status: 'completed'}]);
+});
