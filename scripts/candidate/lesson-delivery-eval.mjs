@@ -15,12 +15,16 @@
 //
 // Steps (files in the audio directory): l1 a lesson; last "what did you last ask me" once it is over; l2 a second
 // lesson with a backchannel (hm) a few seconds into it; l3 a third with a question (mid) over it.
+//
+// The call is written down in the shared minute ledger and cut at its cap (call-budget.mjs, docs/call-budget.md):
+// VOICE_CALL_SESSION=<session name> [VOICE_CALL_PURPOSE=…] [VOICE_CALL_MAX_SECONDS=90; a full lesson run needs more, say so].
 import {readFile, writeFile} from 'node:fs/promises';
 import http from 'node:http';
 import WebSocket from 'ws';
 import OpusScript from 'opusscript';
 import {createMicDecoder} from '../../lab/realtime-direct-tools/opus-downlink.mjs';
 import {createBoardClient} from '../../lab/gpt-live-h5/board-client.mjs';
+import {reserveCall} from './call-budget.mjs';
 
 const {VOICE_TEST_ENTRY_FILE: entryFile, VOICE_TEST_AUDIO_DIR: dir, VOICE_TEST_OUT: out} = process.env;
 if (process.env.VOICE_TEST_ALLOW_PAID !== '1' || !entryFile || !dir || !out) throw Error('Explicit paid Candidate entry file, audio directory and output path required');
@@ -63,6 +67,7 @@ const startedWall = Date.now(), t0 = performance.now(), now = () => Math.round(p
 const log = [];
 const event = (type, value = {}) => log.push({type, at: now(), ...value});
 const query = new URLSearchParams({model, dialVersion: '1', nativeRuntimeVersion: '1', ...(declare ? {nativeMediaVersion: '1'} : {})});
+const callBudget = reserveCall({model, entryFile, script: 'lesson-delivery-eval', onLimit: () => ws.close()});
 const ws = new WebSocket(`${base.replace(/^http/u, 'ws')}/voice/api/dial?${query}`, {headers: {...headers, origin}});
 // The phone's uplink: everything queued, drained at `kbps`.
 const uplink = {queue: [], bytes: 0, peak: 0};
@@ -175,6 +180,7 @@ if (ready) {
 clearInterval(ticker); clearInterval(marks); clearInterval(heartbeat); board?.dispose();
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);
 const result = {model, kbps, echoGain, pageBoard: Boolean(board), nativeMedia, startedWall, voiceSessionId: reservation?.voiceSessionId ?? null, uplinkPeakBytes: uplink.peak, log};
+callBudget.finish(ready ? 'done' : 'not-ready', {voiceSessionId: result.voiceSessionId});
 await writeFile(out, JSON.stringify(result, null, 2), {mode: 0o600});
 console.log(JSON.stringify({model, echoGain, voiceSessionId: result.voiceSessionId, steps: log.filter(e => e.type === 'said').length, clears: log.filter(e => e.type === 'audio.clear').length}));
 process.exit(ready ? 0 : 1);
