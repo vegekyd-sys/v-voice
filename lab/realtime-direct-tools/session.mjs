@@ -666,6 +666,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // and words, and the page draws along with what it says: a script written by another model and read out
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
   const traitsOf=s=>s.model==='gpt-live-11'&&gptLive?.scriptedLessons===true?{...traitsFor(s.model),explains:'lesson'}:traitsFor(s.model);
+  // The traits of the voice that has the call now: SeedRealtime's while it has an Ultra call with the camera on
+  // (camera-handover.mjs), so everything done for it on its own calls is done for it there too (12-13, Tianyi's call: a
+  // picture of V as the card dealer was made without V's look or the table, as the subjects were not weighed for it).
+  const seeingVoice=s=>Boolean(traitsOf(s).seeingVoice&&apiKeys.seedrealtime);
+  const voiceTraits=s=>s.seeing&&seeingVoice(s)?traitsFor(traitsOf(s).seeingVoice):traitsOf(s);
   // Where a handed-on task's result is sent, for the page to say under the task ('group' | 'direct'); none without a target.
   const resultsIn=s=>s.replyTarget&&!s.unidentified&&!s.publicVoice&&traitsOf(s).callHandoff?(/^agent:[^:]+:feishu:group:/u.test(s.sessionKey??'')?'group':/^agent:[^:]+:feishu:(?:direct|dm):/u.test(s.sessionKey??'')?'direct':null):null;
   // Lends the call's current picture to one tool call. Only the address leaves the service; it is revoked when the call ends.
@@ -694,7 +699,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // so V knows what is in it before the question about it; then the model is given the message the way it
   // takes one (`typedInput`): as text, or said aloud as the caller's own turn.
   const deliverTyped=async(s,text)=>{
-    const speech=traitsOf(s).typedInput==='speech';
+    const speech=voiceTraits(s).typedInput==='speech';
     if(speech&&(!typedSpeech||typeof s.bridge.sendTypedSpeech!=='function'))return {ok:false,error:'这个模型现在收不到打字，请直接说。'};
     s.latestUserTurn=Object.freeze({text,receivedAt:new Date().toISOString()});
     s.callerTyped(text);
@@ -990,7 +995,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     }));
     // Lookup recovery is shared; cached PCM never interrupts the provider's pending function.
     // (The waiting lines were recorded in the default voice: a call in another voice waits quietly instead of hearing a second voice.)
-    const noticeClips=traitsOf(s).hostToolSpeech?loadToolStartClips():null,progressClips=traitsOf(s).hostToolSpeech&&[SEEDUPLEX_VOICE,SEED_REALTIME_VOICE].includes(s.voice)?toolProgressClips??loadToolProgressClips():[];
+    // (An Ultra call whose camera hands it to SeedRealtime has them for while it does: voiceTraits, seeingVoice.)
+    const clipTraits=traitsOf(s).hostToolSpeech||seeingVoice(s)&&traitsFor(traitsOf(s).seeingVoice).hostToolSpeech;
+    const noticeClips=clipTraits?loadToolStartClips():null,progressClips=clipTraits&&([SEEDUPLEX_VOICE,SEED_REALTIME_VOICE].includes(s.voice)||seeingVoice(s))?toolProgressClips??loadToolProgressClips():[];
     s.audioDelivery=createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})});
     // SeedRealtime's audio reaches the phone at the pace it plays (paced-downlink.mjs); other models as before.
     // Opus chunks of one response and source continue each other (opus-downlink.mjs primes each with the one before).
@@ -999,6 +1006,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // A slow native lookup gets a cached "still looking" line, delivered like the
     // start notice: never upstream TTS, which can cost the pending function its turn.
     s.progressNotice=index=>{
+      if(!voiceTraits(s).hostToolSpeech)return false;
       const clip=progressClips[index%(progressClips.length||1)];
       const waiting=[...s.pending.keys()].filter(id=>id!==s.backgroundCallId).map(id=>JSON.parse(s.seen.get(id)??'[]'));
       if(!clip||!noticeClips||s.ending||s.speakerRouting||!waiting.length||waiting.some(([name,args])=>name==='exec'&&s.mediaCliAvailable&&/^\s*makaron(?:\s|$)/u.test(args.command??'')||!toolStartClip({name,args},noticeClips)))return false;
@@ -1179,11 +1187,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       // Judged for the voice that has the call: SeedRealtime while it has it with the camera on too, as on its own calls
       // (12-13: "好，我把迷你版的我放到小黄鸭头顶，马上做这张图" and nothing made).
       judge:mediaPromise??(async()=>null),
-      judging:()=>(s.seeing?traitsFor('seedrealtime'):traitsOf(s)).mediaPromise==='judged',
+      judging:()=>voiceTraits(s).mediaPromise==='judged',
       state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking,taskHolds:Boolean(s.taskRecovery?.holds())}),
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
-      resume:text=>!(s.seeing?traitsFor('seedrealtime'):traitsOf(s)).typedTurns?s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true}):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
+      resume:text=>!voiceTraits(s).typedTurns?s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true}):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
     });
     s.lookup=createLookupRecovery({...lookupRecovery,
       state:()=>({pending:s.pending.size,background:Boolean(s.backend.snapshot()),ending:Boolean(s.ending),
@@ -1203,7 +1211,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       start:({turn,said})=>{
         if(!current(s)||!s.bridge)return;
         s.taskRecovery?.started('explain_on_board');
-        if(traitsOf(s).typedTurns){audit({type:'discussion.nudged',voiceSessionId:s.id,said:Boolean(said)});afterReply(s,()=>s.bridge.sendUserMessage?.(DISCUSSION_NUDGE));return;}
+        if(voiceTraits(s).typedTurns){audit({type:'discussion.nudged',voiceSessionId:s.id,said:Boolean(said)});afterReply(s,()=>s.bridge.sendUserMessage?.(DISCUSSION_NUDGE));return;}
         const callId=`host-lesson-${randomUUID()}`;
         audit({type:'discussion.started',voiceSessionId:s.id,callId,said:Boolean(said)});
         void onToolCall({callId,name:'explain_on_board',args:{topic:String(turn).slice(0,400)},hostStarted:'discussion'});
@@ -1223,7 +1231,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // `looked`: V answered itself after quick lookups and that answer was judged not enough; the backend goes on from it.
         // (Or V answered a follow-up past what the backend's result says: it goes on from what V said, too.)
         const followOn=Boolean(looked?.length)||Boolean(said&&s.lastBackgroundResult);
-        if(traitsOf(s).typedTurns){audit({type:'task.promise-nudged',voiceSessionId:s.id,silent,...(followOn?{followOn:true}:{})});afterReply(s,()=>s.bridge.sendUserMessage?.(followOn?FOLLOW_ON_NUDGE:HAND_ON_NUDGE));return;}
+        if(voiceTraits(s).typedTurns){audit({type:'task.promise-nudged',voiceSessionId:s.id,silent,...(followOn?{followOn:true}:{})});afterReply(s,()=>s.bridge.sendUserMessage?.(followOn?FOLLOW_ON_NUDGE:HAND_ON_NUDGE));return;}
         const callId=`host-task-${randomUUID()}`;s.hostTask={callId,turn:s.latestUserTurn};
         audit({type:'task.promise-started',voiceSessionId:s.id,callId,silent,...(followOn?{followOn:true}:{})});
         // ("开始做" alone is no task: the caller's last few turns are, the latest last. The backend also gets the excerpt.)
@@ -1289,7 +1297,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // model, for a model whose traits say so (visual-subjects.mjs): the voice model leaves `v` or `camera` out of a
         // group photo (12/04: production twice in one call, Candidate both). Only `camera` and `v` are ever added, and
         // only to a call that names nothing else on the screen; no answer in time adds nothing.
-        if(visual&&Array.isArray(visualImages(visual.images))&&visualSubjects&&traitsOf(s).visualSubjects==='judged'&&s.visualTool){
+        if(visual&&Array.isArray(visualImages(visual.images))&&visualSubjects&&voiceTraits(s).visualSubjects==='judged'&&s.visualTool){
           const named=visualImages(visual.images).map(String),cameraOn=Boolean(s.frameUse?.create&&frames.latest(s.id));
           const isSelf=name=>String(name).trim().replace(/^@/u,'').toLowerCase()==='v',kindOf=name=>isLiveFrameName(name)?'camera':isSelf(name)?'v':'other';
           if(!named.some(name=>kindOf(name)==='other')&&(!named.some(isSelf)||cameraOn&&!named.some(isLiveFrameName))){
@@ -1645,7 +1653,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(handOff>=0)tools[handOff]={...tools[handOff],description:'不要用本工具来讲解、解释、介绍、比较或回答知识性问题（包括讲给小朋友听）：那些你自己直接讲，屏幕会自动配图。本工具只用于真正要办的事。'+tools[handOff].description};
     }
     const searchAck=traitsOf(s).hostToolSpeech&&searchAcknowledgment==='model';
-    const voiceTools=(hostCallControl?tools.filter(t=>t.name!=='end_call'):tools).map(tool=>s.publicVoice&&tool.name==='memory_search'?{...tool,description:'使用 V 现有的普通 memory_search 查询通用知识、项目历史、产品与技术记忆。严格遵守 Public 个人内容红线。'}:searchAck&&isSearchTool(tool.name)?{...tool,description:(tool.name==='memory_search'&&!s.sessionBound?'检索天懿的 V/OpenClaw 跨通话个人记录，用于历史约定、家庭资料、长期偏好和项目历史。只在答案需要当前通话之外的记录时调用。本通话已经介绍的姓名、喜好、计划，以及现在是谁在说话，由当前声音与本通话上下文回答，不调用本工具。':tool.description)+' 只为按通话规则确认的向 V 提问执行，电视和旁聊不能触发。上述先查记录是指先查再回答事实，不限制在查询前简短接话。调用本工具之前，必须先用语音简短自然地回应当前用户问题，再在同一轮立刻调用本工具。不能只调用工具而保持沉默。'}:tool);
+    // A search tool told to be answered aloud first, for a model whose host speaks for its tools (hostToolSpeech).
+    const searchAckTool=tool=>({...tool,description:(tool.name==='memory_search'&&!s.sessionBound?'检索天懿的 V/OpenClaw 跨通话个人记录，用于历史约定、家庭资料、长期偏好和项目历史。只在答案需要当前通话之外的记录时调用。本通话已经介绍的姓名、喜好、计划，以及现在是谁在说话，由当前声音与本通话上下文回答，不调用本工具。':tool.description)+' 只为按通话规则确认的向 V 提问执行，电视和旁聊不能触发。上述先查记录是指先查再回答事实，不限制在查询前简短接话。调用本工具之前，必须先用语音简短自然地回应当前用户问题，再在同一轮立刻调用本工具。不能只调用工具而保持沉默。'});
+    const voiceTools=(hostCallControl?tools.filter(t=>t.name!=='end_call'):tools).map(tool=>s.publicVoice&&tool.name==='memory_search'?{...tool,description:'使用 V 现有的普通 memory_search 查询通用知识、项目历史、产品与技术记忆。严格遵守 Public 个人内容红线。'}:searchAck&&isSearchTool(tool.name)?searchAckTool(tool):tool);
     if(s.mediaCliAvailable){
       const execTool=voiceTools.find(tool=>tool.name==='exec');
       if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='process')?SHORT_CALL_EXEC_ROUTE:'')+MEDIA_CLI_START_NOTICE});
@@ -1729,7 +1739,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         }
         const caption=()=>emit(s,{type:'transcript',role,text,final,...(source?{source}:{}),...(role==='user'&&metadata.turnId?{turnId:metadata.turnId}:{})});
         // V's words go to the phone (and its board) with their audio, for a model that writes far ahead of it (capabilities.mjs).
-        if(role==='assistant'&&s.downlink&&traitsOf(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId,...(role==='user'&&metadata.voice?{voice:metadata.voice}:{})});
+        if(role==='assistant'&&s.downlink&&voiceTraits(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId,...(role==='user'&&metadata.voice?{voice:metadata.voice}:{})});
         };
         if(role==='assistant'&&!source)floorGate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },
@@ -1791,13 +1801,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           // Told and turned as on its own calls: SeedRealtime's own instructions in place of Ultra's (Ultra's say to answer
           // talk over V with "-", and to explain in its own words), its turns ended for it (12-13: an open turn on a quiet
           // line reconnected it and lost the picture it was about to make), its noise gate.
-          const ownInstructions=s.publicVoice||s.unidentified?owned.instructions:owned.instructions.replace(directInstructions(instructionCatalog,context,s.model,directOptions),()=>directInstructions(instructionCatalog,context,'seedrealtime',{...directOptions,nativeDuplex:true}));
-          const seedTraits=traitsFor('seedrealtime');
+          const seedTraits=traitsFor(traitsOf(s).seeingVoice),seedAck=seedTraits.hostToolSpeech&&searchAcknowledgment==='model';
+          const acked=tool=>seedAck&&!searchAck&&isSearchTool(tool.name)&&!(s.publicVoice&&tool.name==='memory_search')?searchAckTool(tool):tool;
+          const seedCatalog=instructionCatalog.map(entry=>seedAck&&!searchAck&&isSearchTool(entry.id)?{...entry,description:searchAckTool({name:entry.id,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}).description}:entry);
+          const ownInstructions=s.publicVoice||s.unidentified?owned.instructions:owned.instructions.replace(directInstructions(instructionCatalog,context,s.model,directOptions),()=>directInstructions(seedCatalog,context,traitsOf(s).seeingVoice,{...directOptions,nativeDuplex:true,toolStartNotice:seedAck?'model':'off'}));
           // Its tools as on its own calls too: the short picture tool, whose call it makes at once (12-13: with Ultra's
           // longer one it began "好" first, a turn its recognizer opened over that stopped it, and nothing was made;
           // on its own call the same words had the tool called 0.2 s after they ended).
           const shortVisual=seedTraits.shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL;
-          const seedTools=(owned.tools??[]).map(tool=>tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse?.create?withLiveFrameImages(shortVisual):shortVisual):tool);
+          // (And its search tools answered aloud first, as on its own calls: hostToolSpeech.)
+          const seedTools=(owned.tools??[]).map(tool=>tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse?.create?withLiveFrameImages(shortVisual):shortVisual):acked(tool));
           seeing=new SeeduplexRealtimeVoiceBridge({...owned,...gated,tools:seedTools,nativeDuplex:true,forcedTurnEnd:seedTraits.turnEnd==='forced',noiseGate:seedTraits.noiseGate==='storm',wordless:undefined,
             instructions:ownInstructions+(ownInstructions.includes(NATIVE_DUPLEX_POLICY)?'':NATIVE_DUPLEX_POLICY)+'\n\n用户打开了摄像头，你现在能看到画面。',
             providerConfig:{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}},
@@ -2045,7 +2058,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       // What the camera shows now, whether or not this frame waits for the caller's audio: a tool takes it from here.
       if(s.frameUse)frames.put(s.id,jpeg,{still,sharp:kind==='detail'});
       // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
-      if(kind==='detail'&&traitsOf(s).sharpFrames!==true)return true;
+      if(kind==='detail'&&voiceTraits(s).sharpFrames!==true)return true;
       // (The frame's own upload holds back the audio queued behind it on the phone's uplink: that much of a gap is the
       // frame's, not a full uplink. 12/04: a 7 KB frame took 0.6 s at 96 kbit/s, and every frame was held back.)
       const late=Date.now()-(s.lastMicAt??0),own=Number.isFinite(options?.uploadMs)&&options.uploadMs>0?Math.min(options.uploadMs,2000):0;
