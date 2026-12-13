@@ -27,7 +27,8 @@ export class ConversationTools {
   // Register the whole batch before the first dispatch. Even a synchronous
   // rejection from the host cannot prematurely complete a partial batch.
   register(calls, {turn, started, spoke}) {
-    const batch = {left: calls.length, spoke, followedUp: false, quiet: true, ignored: true};
+    const batch = {left: calls.length, spoke, followedUp: false, quiet: true, ignored: true,
+      statusOnly: calls.every(call => call.name === 'process')};
     for (const {id} of calls) this.#pending.set(id, {batch, turn, started});
   }
 

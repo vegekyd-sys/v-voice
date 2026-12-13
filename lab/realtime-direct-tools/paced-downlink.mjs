@@ -107,7 +107,7 @@ export function createResponsePlayout({playback, delivery, send, complete, floor
   const link = createPacedDownlink({...options, chunkAudio: true, send(audio, meta) {
     send(audio, meta);
     delivery.packet(audio.length, meta.responseId);
-    playback.sent(meta.responseId, audio.length, {scripted: meta.source === 'injected-speech' || floorOverSpeech});
+    playback.sent(meta.responseId, audio.length, {scripted: meta.source === 'injected-speech' || (typeof floorOverSpeech === 'function' ? floorOverSpeech() : floorOverSpeech)});
   }});
   return {
     audio: link.audio,

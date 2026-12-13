@@ -476,8 +476,9 @@ export class SeeduplexRealtimeVoiceBridge {
     if (resume) {
       this.callLog = resume.callLog.slice(-CALL_LOG_LINES);
       this.proactive = Boolean(this.profile?.vision && resume.proactive);
-      if (this.callLog.length) this.carried = "这通电话刚才断线，又接通了。断线前说过的话（按顺序）：\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") +
-        "\n接着这些往下说：不重新打招呼，不重复已经说过的话；来电者问起刚才没说完的事，从断开的地方接上。";
+      // (`lead` and `tail` frame it for a call taken over rather than dialled again: camera-handover.mjs.)
+      if (this.callLog.length) this.carried = (typeof resume.lead === "string" ? resume.lead : "这通电话刚才断线，又接通了。断线前说过的话（按顺序）：") + "\n" + this.callLog.map(({who, text}) => who + "：" + text).join("\n") +
+        "\n" + (typeof resume.tail === "string" ? resume.tail : "接着这些往下说：不重新打招呼，不重复已经说过的话；来电者问起刚才没说完的事，从断开的地方接上。");
     }
     {
       // What was said, kept short, for a new dialog when 主动说话 is switched on (setProactive) or the call is dialled again.
@@ -1307,6 +1308,9 @@ export class SeeduplexRealtimeVoiceBridge {
       items: batch.ids.map((id) => batch.results.get(id)),
     });
     for (const id of batch.ids) this.pendingToolCalls.delete(id);
+    // The reply waits on these results, not on the service: its stall is counted from now (12-13: a picture that took
+    // 16 s was handed back, and the reply waiting for it was taken at once for one that had stopped, and reconnected).
+    this.lastUpstreamAt = Date.now();
     if (batch.continuing) {
       batch.finalResults = new Map();
       batch.phase = "waiting-working-audio";

@@ -74,3 +74,15 @@ test('judged with no answer from the judge: never nudged, the words do not stand
  const timedOut=await createMediaPromiseJudge({timeoutMs:20,evaluate:(input,questions,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)))})({said:'x'});
  assert.equal(timedOut.promised,null);
 });
+
+test('a judge used only while judging() says so: the voice that has the call decides how a promise is told', async ()=>{
+ let at=0,seeing=false;const sent=[],asked=[];
+ const r=createMediaTurnRecovery({state:()=>({current:true}),resume:t=>sent.push(t),now:()=>at,settleMs:10,
+   judge:async({said})=>{asked.push(said);return {promised:true};},judging:()=>seeing});
+ r.user('讲讲琥珀');r.assistant('琥珀是树脂的化石。');at=20;r.tick();
+ assert.deepEqual(asked,[],'not judged: the words decide, and these promise nothing');
+ seeing=true;r.user('把小鸭子做成一张图');r.assistant('好，马上做这张。');at=40;r.tick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(asked,['好，马上做这张。']);
+ r.tick();assert.equal(sent.length,1);
+});

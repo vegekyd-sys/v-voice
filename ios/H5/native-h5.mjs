@@ -53,6 +53,8 @@ mountCallUi(document,view,{
     mute:()=>void send('mute').catch(()=>{}),
     composerOpen:()=>view.get().composer.open,compose:open=>view.set(s=>({composer:{...s.composer,open}})),
     cameraOwner: () => owner,
+    // The camera stopped sharing: a page feature, relayed by the App's `service` command (as 主动说话).
+    cameraOff(id) { if (owner === id && current?.active && pageRequests()) void page('camera-off',{},id).catch(() => {}); },
     // 主动说话 while the camera is shared: a page feature, relayed by the App's `service` command.
     async setProactive(on,id) {
       if (owner !== id || !current?.active || !pageRequests()) return null;

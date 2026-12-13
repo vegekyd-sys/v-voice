@@ -16,7 +16,7 @@ function fixture(t, {gpt = false, judge = async () => ({toV: true})} = {}) {
   const floor = createConversationFloor({floorJudge: judge, current: call => !call.closed, nativePlaybackPolicy: 'assisted',
     speechYield: {decisionMs: 3000, judgeMs: 100}, traitsOf: () => gpt ? {} : {providerTurnEvents: true, floorOverSpeech: true},
     audit: () => {}, emit: (_, event) => events.push(event),
-    clearReply(call, reason, metadata) {
+    clearReply(call, reason, metadata = {}) {
       floor.endYield(call, metadata.retiredResponseId);
       events.push({type:'audio.clear', reason, ...metadata});
     },
@@ -393,4 +393,25 @@ test('a bridge without an outstanding session decision never waits on an unbound
   ready.resolve();
   await flush();
   assert.equal(draft.live, false);
+});
+
+test('a voice handover retires the whole playout and a pending decision, including held calls', t => {
+  const {s, request, floor, events, say} = fixture(t);
+  const ignored = [], states = [];
+  s.bridge = {answersFloor: true, submitToolResult: (id, value) => ignored.push([id, value.ignored]),
+    playbackState: playing => states.push(playing)};
+  say('帮我看一下。');
+  assert.ok(request.awaitingFloorAnswer());
+  floor.gate(s, 'tool', null, () => assert.fail('stale call'), {callId:'old'});
+  floor.gate(s, 'audio', 'next', () => assert.fail('stale audio'));
+  s.userSpeaking = true;
+  floor.switched(s);
+  assert.equal(request.onFloorAnswer(true), false);
+  assert.deepEqual(ignored, [['old', true]]);
+  assert.deepEqual(states, [false]);
+  assert.equal(s.userSpeaking, false);
+  assert.equal(s.playing, false);
+  assert.ok(floor.holds(s, 'first') && floor.holds(s, 'next'));
+  assert.ok(!floor.holds(s, 'fresh'));
+  assert.deepEqual(events.filter(e => e.type === 'audio.clear'), [{type:'audio.clear', reason:'handover'}]);
 });

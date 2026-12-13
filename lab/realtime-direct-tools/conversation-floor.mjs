@@ -275,13 +275,16 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
         return true;
       },
       onFloorAnswer(toV) {
-        if (current(s)) s.floor?.answer?.(typeof toV === 'boolean' ? toV : null);
+        // Without a pending decision the bridge must cut its own old line.
+        if (!awaitingFloorAnswer()) return false;
+        s.floor.answer(typeof toV === 'boolean' ? toV : null);
+        return true;
       },
       onInputSpeech(active, detail) {
         if (!current(s)) return;
         const recognized = detail?.recognized === true;
         if (active && detail?.typed) releaseDropped(s);
-        if (!detail?.typed && (s.nativeDuplex || traitsOf(s).providerTurnEvents === true)) {
+        if (!detail?.typed && (s.nativeDuplex || (s.seeing && traitsOf(s).nativeDuplex) || traitsOf(s).providerTurnEvents === true)) {
           if (active) begin(s);
           else end(s, recognized);
         }
@@ -299,6 +302,30 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
 
   return {
     callbacks, open, releaseDropped, judge, holds, gate, follow, endYield,
+    // A camera handover invalidates the entire outgoing playout, including
+    // a queued successor whose first packet has not reached the phone yet.
+    switched(s) {
+      const previous = s.floor;
+      reset(s);
+      endYield(s);
+      s.playback.paused(false);
+      s.floorAsked = s.cutRest = null;
+      for (const item of previous?.held ?? []) {
+        retire(s, item.responseId);
+        ignore(s, item.call);
+      }
+      const position = s.playback.snapshot();
+      for (const id of [previous?.responseId, position?.responseId, s.activeResponseId]) retire(s, id);
+      if (s.responseActive || s.playing || position || previous) clearReply(s, 'handover');
+      // The outgoing recognizer may never report a stop after being held.
+      // The incoming voice starts with its own speech and playback events.
+      s.userSpeaking = false;
+      if (s.playing) {
+        s.playing = false;
+        s.playbackStateAt = Date.now();
+        s.bridge?.playbackState?.(false);
+      }
+    },
     dropEcho(s) {
       // This echo is a later ASR event. It cannot veto a real interruption
       // already waiting for the speaking model's answer.

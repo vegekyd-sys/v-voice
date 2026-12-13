@@ -4287,6 +4287,38 @@ test('with 主动说话 on, a turn on a silent line is the model\'s own, and ano
   assert.equal(commands.length,2);
 });
 
+// 12-13, synthetic call on SeedRealtime's own: with 主动说话 on, the model's first picture named a reference not on the screen
+// and was turned away before anything was made; its corrected call right after was refused as "nothing new asked", and no
+// picture came at all. A creation counts once its job has started.
+test('with 主动说话 on, a creation turned away before it started does not stop the corrected one',async t=>{
+  const commands=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:`https://cdn.test/made-${commands.length}.png`},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const up=()=>f.peers.at(-1),event=v=>up().emit('message',Buffer.from(JSON.stringify(v)),false);
+  const result=callId=>up().sent.find(e=>e.type==='conversation.item.create'&&e.item?.call_id===callId)??f.audit.find(e=>e.type==='tool.delivered'&&e.callId===callId);
+  assert.equal(await f.service.setProactive(id,true),true);
+  event({type:'conversation.item.input_audio_transcription.started',item_id:'u1'});
+  const loud=Buffer.alloc(960);for(let i=0;i<480;i++)loud.writeInt16LE(i%2?6000:-6000,i*2);
+  const heard=()=>up().sent.filter(e=>e.type==='input_audio_buffer.append'&&Buffer.from(e.audio??'','base64').some(b=>b!==0)).length>=10;
+  for(let i=0;i<300&&!heard();i++){f.client.emit('message',loud,true);await delay(20);}
+  event({type:'conversation.item.input_audio_transcription.completed',item_id:'u1',question_id:'u1',transcript:'做一张纸船的图'});
+  const create=(callId,args)=>event({type:'response.function_call_arguments.done',question_id:'u1',items:[{call_id:callId,name:'create_visual',arguments:JSON.stringify({kind:'image',prompt:'一只纸船',...args})}]});
+  create('c1',{kind:'poster'});
+  assert(await until(()=>result('c1')));
+  await delay(50);
+  assert.equal(commands.length,0,'arguments it cannot take: nothing made');
+  create('c2',{});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='c2')||f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2')));
+  assert(!f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c2'),'the corrected call is not refused');
+  assert.equal(commands.length,1,'made');
+  // And now one has been made: another without new words from the caller is refused.
+  create('c3',{});
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.refused'&&e.callId==='c3')));
+  assert.equal(commands.length,1);
+});
+
 test('with 主动说话 on, the answer to a turn the model opened itself is stopped while a picture is still being made',async t=>{
   let finish;const made=new Promise(resolve=>{finish=resolve;});
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,
@@ -4700,4 +4732,61 @@ test('live delivery replaces pacing cues while leaving identity and account boun
  }
  assert(gptLiveDelegationPolicy(new Set()).includes(TURN_GUIDANCE));
  for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
+});
+
+for(const app of [false,true])test(`camera handover on ${app?'App':'Web'} clears Ultra audio and returns to the same call without leaked speech`,async t=>{
+ const requests=[];let asr;
+ const f=await fixture(undefined,'ultra',{
+  nativeRuntimeVersion:app?1:undefined,apiKeys:{seedrealtime:'fixture'},lendFrame:async()=>({url:'https://example.org/fixture'}),
+  mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
+  ultra:{asrKey:'fixture',speculateMs:0,
+   createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
+   async *chat({messages}){requests.push(messages);yield {type:'text',text:requests.length===1?'有一只特别喜欢散步的小猫。':'我们接着聊。'};},
+   async speak(_, {onPcm,signal}){if(!signal.aborted)onPcm(Buffer.alloc(48*(requests.length===1?4500:100),1));}},
+ });
+ t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ const wait=async(read,why)=>{for(let i=0;i<300&&!read();i++)await delay(5);assert.ok(read(),why);};
+ const send=v=>f.client.emit('message',Buffer.from(JSON.stringify(v)),false);
+ const audio=()=>clientEffects(f,app?'audio.append':'audio');
+ const frame=Buffer.from([255,216,255,4,5,6,255,217]);
+ const sharing=step=>f.audit.some(e=>e.stage==='camera-handover'&&e.step===step);
+ send({type:'text',text:'讲个故事。'});
+ await wait(()=>audio().length,'opening audio');
+ const opening=audio()[0].responseId;
+ assert.ok(opening);
+ send({type:'playback.state',speaking:true});
+ assert.equal(await f.service.setProactive(id,true),true);
+ f.service.sendImage(id,frame,{still:true});
+ await wait(()=>sharing('vision-ready'),'camera connected');
+ assert.equal(sharing('to-vision'),false,'wait for a quiet moment or the caller');
+ const vision=f.peers[0],fromVision=e=>vision.emit('message',Buffer.from(JSON.stringify(e)),false);
+ assert.ok(vision.sent.find(v=>v.type==='session.create')?.extension.extra.enable_proactive_speak);
+ assert.ok(vision.sent.some(v=>v.type==='input_image_buffer.append'));
+ const pcm=Buffer.alloc(960);
+ for(let i=0;i<480;i++)pcm.writeInt16LE(Math.round(9000*Math.sin(2*Math.PI*200*i/24000)),2*i);
+ for(let i=0;i<20;i++)f.client.emit('message',pcm,true);
+ const say=(text,definite,end)=>asr.onResult({body:{result:{utterances:[{text,definite,start_time:end-400,end_time:end}]}}});
+ say('看一下',false,400);
+ await wait(()=>sharing('to-vision'),'speaker changed on caller input');
+ assert.ok(f.audit.some(e=>e.type==='audio.clear'&&e.reason==='handover'));
+ const cut=audio().length;
+ say('看一下是什么。',true,400);
+ assert.equal(requests.length,1,'Ultra is held');
+ fromVision({type:'response.created',response:{id:'camera-reply'}});
+ fromVision({type:'response.output_audio.delta',response_id:'camera-reply',delta:Buffer.from(new Float32Array(2400).fill(.25).buffer).toString('base64')});
+ await wait(()=>audio().length>cut,'camera audio');
+ assert.ok(audio().slice(cut).every(e=>e.responseId!==opening));
+ assert.ok(f.service.cameraOff(id));
+ assert.ok(sharing('to-primary'));
+ const back=audio().length;
+ fromVision({type:'response.output_audio.delta',response_id:'camera-reply',delta:Buffer.alloc(960).toString('base64')});
+ f.service.sendImage(id,frame,{still:true});
+ assert.equal(f.peers.length,1,'late frame did not reconnect');
+ send({type:'playback.state',speaking:false});
+ send({type:'text',text:'回到刚才的话题。'});
+ await wait(()=>audio().length>back,'Ultra answered after camera closed');
+ assert.equal(requests.length,2);
+ assert.ok(audio().slice(back).every(e=>e.responseId!==opening&&e.responseId!=='camera-reply'));
+ assert.equal(f.client.sent.filter(v=>v.type==='ready').length,1);
 });

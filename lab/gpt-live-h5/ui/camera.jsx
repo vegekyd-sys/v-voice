@@ -60,7 +60,7 @@ function CameraResult({result}) {
   </button>;
 }
 
-export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProactive, result}) {
+export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, owner, setProactive, result}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
@@ -70,6 +70,8 @@ export function Camera({onPhoto, onClose, onFrame, nativePreview, owner, setProa
   const [mirrored,setMirrored] = useState(false), [error,setError] = useState('');
   const [delivered,setDelivered] = useState(false), [preview,setPreview] = useState('');
   const proactive = useProactive(onFrame ? setProactive : undefined, owner, Boolean(onFrame));
+  // Sharing ends (the camera closed, or the call changed): the service hears of it now.
+  useEffect(() => { if (!onFrame || !onShareEnd) return; return () => onShareEnd(owner); }, [onShareEnd, owner, Boolean(onFrame)]);
 
   useEffect(() => {
     const cameraID = crypto.randomUUID();
