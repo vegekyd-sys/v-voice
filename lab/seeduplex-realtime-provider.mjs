@@ -1,3 +1,5 @@
+import { Pcm24To16Resampler } from "./realtime-direct-tools/pcm-input.mjs";
+export { Pcm24To16Resampler };
 import { createNoiseStormGate } from "./noise-storm-gate.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { TOOL_RESULT_MAX_BYTES } from "./realtime-direct-tools/search-result.mjs";
@@ -251,32 +253,6 @@ export function buildSeeduplexSession(providerConfig, request, profile = null) {
     // The camera's frames (input_image_buffer.append) and the model speaking up about them on its own.
     ...(profile?.vision ? {extension: {video: {frame_format: "JPEG", frame_rate: profile.vision.frameRate ?? 2}, extra: {enable_proactive_speak: profile.proactive === true}}} : {}),
   };
-}
-
-/** Downsample signed PCM16LE from 24 kHz to 16 kHz while preserving chunk state. */
-export class Pcm24To16Resampler {
-  #pending = [];
-
-  push(audio) {
-    if (!Buffer.isBuffer(audio) || audio.length % 2 !== 0) {
-      throw new Error("Seeduplex input must be PCM16LE");
-    }
-    for (let offset = 0; offset < audio.length; offset += 2) {
-      this.#pending.push(audio.readInt16LE(offset));
-    }
-    const groups = Math.floor(this.#pending.length / 3);
-    const output = Buffer.allocUnsafe(groups * 4);
-    for (let group = 0; group < groups; group += 1) {
-      const base = group * 3;
-      output.writeInt16LE(this.#pending[base], group * 4);
-      output.writeInt16LE(
-        Math.round((this.#pending[base + 1] + this.#pending[base + 2]) / 2),
-        group * 4 + 2,
-      );
-    }
-    if (groups) this.#pending.splice(0, groups * 3);
-    return output;
-  }
 }
 
 /** A 16 kHz hardware source already matches the upstream input rate. */

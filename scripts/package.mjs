@@ -28,7 +28,7 @@ names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.
 names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
 names.push('lab/noise-storm-gate.mjs');
 // Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
-names.push('lab/realtime-direct-tools/speech-evidence.mjs');
+names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
 names.push('lab/realtime-direct-tools/camera-handover.mjs');
 names.push('lab/gpt-live-h5/tv-host.mjs','lab/gpt-live-h5/tv-entry.bundle.mjs','lab/gpt-live-h5/tv-startup.bundle.mjs');
