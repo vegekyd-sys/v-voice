@@ -4,26 +4,32 @@
 //
 // To the session this is one bridge. What it is asked to do goes to the voice that has the call; a tool's result goes
 // back to the voice that asked for it, and a long task's result is said by whichever voice has the call when it comes.
-// The other voice is opened when the first frame arrives, with the conversation so far, and given the call only at a
-// quiet moment (no one speaking, nothing being said or waited on), so no sentence is cut or answered twice. What was
-// said meanwhile is given back to Ultra with the call. Ultra goes on hearing the line while it is held: its recognizer
-// stays open, and taking the call back costs nothing.
+// The other voice is opened when the first frame arrives, with the conversation so far, and given the call at a quiet
+// moment (no one speaking, nothing being said or waited on), or as soon as the caller speaks: with the camera on, what
+// they say is about what it shows. Whatever Ultra was saying then stops (12-13: Ultra went on with a story for 33 s
+// while the camera was on, and said twice that it could not see), and the seeing voice hears the caller's words from
+// their start (the last moment of their audio is kept for it). What was said meanwhile is given back to Ultra with the
+// call. Ultra goes on hearing the line while it is held: its recognizer stays open, and taking the call back costs nothing.
 
 export const CAMERA_HANDOVER = Object.freeze({
   offMs: 12_000,   // no frame this long: the camera is off (a still picture still sends a thumbnail every 2 s)
   checkMs: 300,    // how often a pending hand-over looks for a quiet moment
   turns: 16,       // how much of the conversation the voice taking over is told
+  prerollMs: 1500, // the caller's audio just before the hand-over, given to the voice taking the call
 });
 
 /**
  * `primary`: the voice that has the call (UltraVoiceBridge: idle, hold, recentTurns, recall). `openVision(turns)`: a new
  * bridge for the seeing voice, told the conversation's last `turns`; it must report its tool calls and final transcripts
  * through `owns` and `heard`, and its failure through `lost`. `quiet()`: whether the call is quiet enough to hand over
- * (the session's own view: no caller speech, nothing playing). Returns {bridge, owns, heard, lost, active}.
+ * (the session's own view: no caller speech, nothing playing). `callerSpeaking()`: the caller is speaking now.
+ * `switched(to, why)`: the call has just gone to 'vision' or 'primary' (the session drops what the other voice left
+ * playing or waiting). `bytesPerMs`: of the caller's audio as sendAudio gets it. Returns {bridge, owns, heard, lost, active}.
  */
-export function createCameraHandover({primary, openVision, quiet = () => true, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-  log = () => {}, pace = CAMERA_HANDOVER} = {}) {
+export function createCameraHandover({primary, openVision, quiet = () => true, callerSpeaking = () => false, switched = () => {}, bytesPerMs = 48,
+  now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log = () => {}, pace = CAMERA_HANDOVER} = {}) {
   let active = primary, vision = null, visionReady = false, lastFrameAt = -Infinity, timer = null, closed = false, said = [];
+  let recent = [], recentBytes = 0, frame = null;
   const owners = new Map();
   const cameraOn = () => now() - lastFrameAt < pace.offMs;
   const idle = bridge => quiet() && (typeof bridge.idle === 'function' ? bridge.idle() : !bridge.responseActive);
@@ -33,7 +39,7 @@ export function createCameraHandover({primary, openVision, quiet = () => true, n
     timer.unref?.();
   };
   const dropVision = why => {
-    const old = vision; vision = null; visionReady = false;
+    const old = vision; vision = null; visionReady = false; recent = []; recentBytes = 0; frame = null;
     for (const [id, owner] of owners) if (owner === old) owners.delete(id);
     try { old?.close(); } catch {}
     log({stage: 'camera-handover', step: 'vision-closed', why});
@@ -43,6 +49,7 @@ export function createCameraHandover({primary, openVision, quiet = () => true, n
     primary.recall?.(turns, turns.length ? '（下面是刚才开着摄像头时的对话，是你看着画面说的，接着往下聊。）' : '');
     primary.hold?.(false);
     active = primary;
+    switched('primary', why);
     log({stage: 'camera-handover', step: 'to-primary', why, turns: turns.length});
     dropVision(why);
   };
@@ -51,10 +58,14 @@ export function createCameraHandover({primary, openVision, quiet = () => true, n
     if (active === vision) {
       if (!cameraOn() && idle(vision) && idle(primary)) { giveBack('camera-off'); return; }
     } else if (!cameraOn()) { dropVision('camera-off'); return; }
-    else if (visionReady && idle(primary)) {
-      primary.hold?.(true);
+    else if (visionReady && (idle(primary) || callerSpeaking())) {
+      const why = idle(primary) ? 'quiet' : 'caller';
+      if (why === 'caller' && typeof primary.yieldCall === 'function') primary.yieldCall(); else primary.hold?.(true);
       active = vision;
-      log({stage: 'camera-handover', step: 'to-vision'});
+      switched('vision', why);
+      for (const pcm of recent) vision.sendAudio(pcm);
+      recent = []; recentBytes = 0;
+      log({stage: 'camera-handover', step: 'to-vision', why});
     }
     schedule();
   }
@@ -63,22 +74,42 @@ export function createCameraHandover({primary, openVision, quiet = () => true, n
     sendAudio(pcm) {
       primary.sendAudio(pcm);
       if (active === vision) vision.sendAudio(pcm);
+      else if (vision && Buffer.isBuffer(pcm)) {
+        // Until it has the call, the seeing voice hears a quiet line `prerollMs` behind: its input runs on without a gap,
+        // and once it has the call the caller's last moment is said into it in place of that quiet (12-13: opened with
+        // nothing for 9 s, then 2.5 s at once, its turns came late: one opened over each answer it began, and stopped it).
+        recent.push(pcm); recentBytes += pcm.length;
+        while (recent.length > 1 && recentBytes - recent[0].length >= pace.prerollMs * bytesPerMs) {
+          const old = recent.shift(); recentBytes -= old.length;
+          if (visionReady) vision.sendAudio(Buffer.alloc(old.length));
+        }
+      }
     },
     sendImage(jpeg, options) {
       if (closed) return false;
       lastFrameAt = now();
+      frame = {jpeg, options};
       if (!vision) {
         const opened = vision = openVision(primary.recentTurns?.(pace.turns) ?? []);
         log({stage: 'camera-handover', step: 'vision-opening'});
         Promise.resolve(opened.connect()).then(() => {
           if (vision !== opened || closed) return;
           visionReady = true;
+          // The frame it opened for came before it was ready: it is shown now (12-13: a camera opened on a still scene
+          // sent nothing more, and the seeing voice said to point the camera at the thing).
+          if (frame) opened.sendImage?.(frame.jpeg, frame.options);
           log({stage: 'camera-handover', step: 'vision-ready'});
           check();
         }, () => { if (vision === opened) dropVision('connect-failed'); });
       }
       schedule();
       return vision.sendImage?.(jpeg, options) === true;
+    },
+    // The phone's playback is the call's, whichever voice it is of: Ultra hears of it while held too, or it would wait
+    // for the end of speech it was told was playing when it gave the call up (12-13: the call never came back to it).
+    playbackState(speaking) {
+      primary.playbackState?.(speaking);
+      if (vision && active === vision) vision.playbackState?.(speaking);
     },
     // Any upload from the camera, a still picture's repeat included (session.sendImage): it is still on.
     cameraSeen() { if (!closed) { lastFrameAt = now(); schedule(); } },

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME, ULTRA_RESULT_NOTE, ULTRA_RESULT_OWED_NOTE, ULTRA_RESULT_PAUSE_NOTE} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -705,4 +705,63 @@ test('ultra is a relay model that reports its own turns and takes tools as funct
   assert.equal(traits.typedTurns, true);
   assert.equal(traits.hostToolSpeech, false);
   assert.equal(traits.nativeDuplex, false);
+});
+
+test('words left unanswered while a picture is made (only a status check): the picture\'s round answers them as well', async () => {
+  const h = harness({options: {toolWaitMs: 50}, replies: [
+    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 'p1', name: 'exec', arguments: '{}'}]}],
+    [{type: 'tools', calls: [{id: 'p2', name: 'process', arguments: '{}'}]}],
+    [{type: 'text', text: '做好了。刚才讲到琥珀，接着讲。'}]]});
+  await h.bridge.connect();
+  h.say('做张合影');
+  await settle();
+  h.say('你继续讲吧');
+  await tick(80); await settle();
+  h.bridge.submitToolResult('p2', {error: 'no such session'});
+  await settle();
+  assert.equal(h.requests.length, 2, 'the picture is still being made');
+  h.bridge.submitToolResult('p1', {result: 'ok'});
+  await settle();
+  const messages = h.requests[2].messages;
+  assert.ok(messages.some(m => m.content === ULTRA_RESULT_OWED_NOTE), 'told to answer the words not yet answered');
+  assert.ok(!messages.some(m => m.content === ULTRA_RESULT_NOTE));
+});
+
+test('a picture\'s result after the caller\'s words were answered: only what is new, or "-"', async () => {
+  const h = harness({options: {toolWaitMs: 50}, replies: [
+    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 'q1', name: 'exec', arguments: '{}'}]}],
+    [{type: 'text', text: '好，接着讲：后来富兰克林放了风筝。'}],
+    [{type: 'text', text: '-'}]]});
+  await h.bridge.connect();
+  h.say('做张合影');
+  await settle();
+  h.say('你继续讲吧');
+  await tick(80); await settle();
+  h.bridge.submitToolResult('q1', {result: 'ok'});
+  await settle();
+  assert.ok(h.requests[2].messages.some(m => m.content === ULTRA_RESULT_NOTE));
+});
+
+test('a picture done while V is telling a story with more to go: the story stops after its sentence, the result is said, and the story goes on', async () => {
+  const story = ['最早是古希腊人拿琥珀在毛皮上蹭，发现它能吸起羽毛。', '后来吉尔伯特写了一本书，给这种现象起了名字。', '再后来富兰克林在雷雨天放了一只风筝。', '伽伐尼看见青蛙腿在金属上抽动。', '伏打把铜片锌片摞起来，做出了第一块电池。'];
+  const h = harness({ttsMs: 100, options: {toolWaitMs: 50}, replies: [
+    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 's1', name: 'exec', arguments: '{}'}]}],
+    [{type: 'text', text: story.join('')}],
+    [{type: 'text', text: '合影做好了，你看看。接着说，伏打后来做出了电池。'}]]});
+  await h.bridge.connect();
+  h.say('做张合影');
+  await settle();
+  h.say('你继续讲吧');
+  await tick(200); await settle();
+  h.bridge.submitToolResult('s1', {result: 'ok'});
+  await tick(800); await settle();
+  assert.equal(h.requests.length, 3);
+  const messages = h.requests[2].messages;
+  assert.ok(messages.some(m => m.content === ULTRA_RESULT_PAUSE_NOTE));
+  const told = messages.find(m => m.role === 'assistant' && /（停了一下）$/u.test(m.content ?? ''));
+  assert.ok(told, 'the story is in the conversation as far as it was said');
+  assert.ok(!told.content.includes(story.at(-1)));
+  const finals = h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text);
+  assert.ok(!finals.some(text => text.includes(story.at(-1))), 'the rest of the story was not said');
+  assert.equal(finals.at(-1), '合影做好了，你看看。接着说，伏打后来做出了电池。');
 });

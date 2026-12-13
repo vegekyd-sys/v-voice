@@ -10,10 +10,10 @@ const fakeVoice = name => {
     recentTurns: () => [{role: 'user', text: '你好'}], recall(turns, note) { v.recalled = {turns, note}; }, speakProgress(text) { v.spoke = text; }};
   return v;
 };
-function setup({quiet = () => true} = {}) {
+function setup({quiet = () => true, callerSpeaking = () => false, switched = () => {}} = {}) {
   let clock = 0; const timers = []; const logs = [];
   const primary = fakeVoice('ultra'); let vision = null, told = null;
-  const h = createCameraHandover({primary, quiet, now: () => clock, log: e => logs.push(e.step),
+  const h = createCameraHandover({primary, quiet, callerSpeaking, switched, bytesPerMs: 1, pace: {turns: 16, checkMs: 300, offMs: 12000, prerollMs: 10}, now: () => clock, log: e => logs.push(e.step),
     setTimer: (fn, ms) => { const t = {fn, at: clock + ms}; timers.push(t); return t; }, clearTimer: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
     openVision: turns => { told = turns; vision = fakeVoice('seedrealtime'); return vision; }});
   const advance = async ms => {
@@ -113,4 +113,34 @@ test('a still picture keeps the camera on: its repeats and held-back frames coun
   assert.equal(repeats + held, 20);
   for (let i = 0; i < 6; i++) await t.advance(2500);
   assert.equal(t.h.active, 'primary');
+});
+
+test('the caller speaking with the camera on: the seeing voice has the call at once, Ultra stops, and it hears their words from the start', async () => {
+  let speaking = false; const switches = [];
+  const t = setup({quiet: () => false, callerSpeaking: () => speaking, switched: (to, why) => switches.push([to, why])});
+  t.primary.busy = true;
+  let yielded = 0; t.primary.yieldCall = () => { yielded++; t.primary.held = true; };
+  t.frame(); await t.advance(0);
+  assert.equal(t.h.active, 'primary', 'Ultra is still telling its story');
+  for (let i = 0; i < 5; i++) t.h.bridge.sendAudio(Buffer.alloc(4));
+  assert.equal(t.vision().audio, 2, 'until then, a quiet line kept behind by the last moment');
+  speaking = true;
+  await t.advance(300);
+  assert.equal(t.h.active, 'vision');
+  assert.equal(yielded, 1, 'what Ultra was saying, and what it had queued, stops');
+  assert.deepEqual(switches, [['vision', 'caller']]);
+  assert.equal(t.vision().audio, 5, 'a quiet line behind, then the last moment of their audio in its place: as much as was said, no more');
+});
+
+test('the frame that opened the seeing voice is shown to it once it is ready', async () => {
+  const t = setup();
+  let open = null, isReady = false; const shown = [];
+  const h = createCameraHandover({primary: t.primary, quiet: () => false, now: () => 0, setTimer: () => ({unref() {}}), clearTimer: () => {},
+    openVision: () => { const v = fakeVoice('seedrealtime'); v.connect = () => new Promise(r => { open = r; });
+      v.sendImage = jpeg => { if (!isReady) return false; shown.push(String(jpeg)); return true; }; return v; }});
+  h.bridge.sendImage(Buffer.from('first'));
+  assert.deepEqual(shown, [], 'a voice not yet connected drops a frame');
+  isReady = true; open();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(shown, ['first']);
 });

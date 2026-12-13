@@ -564,10 +564,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   const openFloor=s=>{const floor=s.floor;if(!floor)return;s.floor=null;clearTimeout(floor.timer);for(const item of floor.held)item.deliver();};
   // An answer once dropped stays dropped, even what of it arrives after someone speaks again.
   const dropReply=(s,responseId)=>{(s.droppedReplies??=new Set()).add(responseId);if(s.droppedReplies.size>8)s.droppedReplies.delete(s.droppedReplies.values().next().value);};
-  const stopSpeech=(s,responseId)=>{
+  const stopSpeech=(s,responseId,reason='addressed')=>{
     endYield(s);s.playback.cleared(responseId);s.downlink?.drop(responseId);dropReply(s,responseId);s.replyDelivery?.interrupt(responseId);s.dialogue?.cut(responseId);
-    audit({type:'audio.clear',voiceSessionId:s.id,reason:'addressed',retiredResponseId:responseId});
-    emit(s,{type:'audio.clear',reason:'addressed',retiredResponseId:responseId});
+    audit({type:'audio.clear',voiceSessionId:s.id,reason,retiredResponseId:responseId});
+    emit(s,{type:'audio.clear',reason,retiredResponseId:responseId});
+  };
+  // The call has gone to another voice (camera-handover.mjs): what the other one left playing stops, and words heard over
+  // it are no longer weighed for it. (12-13: the seeing voice's cancelled answer was still "playing" when Ultra had the
+  // call back, and the caller's 「哈喽」 waited 4 s for Ultra's verdict on speech that was not Ultra's.)
+  const voiceSwitched=s=>{
+    const floor=s.floor;
+    if(floor){s.floor=null;clearTimeout(floor.timer);for(const item of floor.held)if(item.responseId!=null)dropReply(s,item.responseId);for(const call of floor.calls)ignoreCall(s,call);}
+    endYield(s);s.playback.paused(false);
+    const playing=s.playing?s.playback.snapshot():null;
+    if(playing?.responseId)stopSpeech(s,playing.responseId,'handover');
   };
   const ignoreCall=(s,call)=>{try{s.bridge.submitToolResult(call.callId,IGNORED_TURN);}catch{}};
   const judgeFloor=(s,heard,turnId)=>{
@@ -659,13 +669,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // Where a handed-on task's result is sent, for the page to say under the task ('group' | 'direct'); none without a target.
   const resultsIn=s=>s.replyTarget&&!s.unidentified&&!s.publicVoice&&traitsOf(s).callHandoff?(/^agent:[^:]+:feishu:group:/u.test(s.sessionKey??'')?'group':/^agent:[^:]+:feishu:(?:direct|dm):/u.test(s.sessionKey??'')?'direct':null):null;
   // Lends the call's current picture to one tool call. Only the address leaves the service; it is revoked when the call ends.
-  const lendLiveFrame=async(s,use)=>{
-    const frame=s.frameUse&&frames.latest(s.id);if(!frame)return null;
+  const lendLiveFrame=async(s,use,{lapsed=false}={})=>{
+    const frame=s.frameUse&&(lapsed?frames.recent(s.id):frames.latest(s.id));if(!frame)return null;
     const lent=await frameLender?.({bytes:frame.bytes,type:frame.type,voiceSessionId:s.id});
     if(!lent?.url)return null;
     if(!current(s)){lent.revoke?.();return null;}
     (s.lentFrames??=new Set()).add(lent);
-    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still,sharp:frame.sharp,bytes:frame.bytes.length});
+    audit({type:'call.live-frame',voiceSessionId:s.id,use,ageMs:frame.ageMs,still:frame.still,sharp:frame.sharp,bytes:frame.bytes.length,...(frame.lapsed?{lapsed:true}:{})});
     return {...lent,ageMs:frame.ageMs};
   };
   // A task asked to see what the camera shows: refused before it starts when the call cannot hand it on or has none.
@@ -1018,11 +1028,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // `camera` in the command is the call's current picture, lent to the generator for this one command.
         if(namesLiveFrame(args.command)){
           if(!s.frameUse?.create)throw Error('这通电话不能把镜头画面用来创作；本次没有提交、未扣费。');
-          const lent=await lendLiveFrame(s,'create');
+          // The camera is off: `camera` is what it last showed, unless a picture was made since, which then stands
+          // in ("make it a video" is of that picture, which the model named `camera` because it was made from the camera:
+          // App call of 12/03 20:08, the video refused three times with "open the camera").
+          const shown=frames.latest(s.id)?null:frames.recent(s.id);
+          const lent=await lendLiveFrame(s,'create',{lapsed:Boolean(shown&&!(s.madeAt>=Date.now()-shown.ageMs))});
           if(signal.aborted||!current(s))throw Error('本次任务已取消');
-          // The camera is off and a picture was made in this call: "make it a video" is of that picture, which
-          // the model named `camera` because it was made from the camera (App call of 12/03 20:08: the video was
-          // refused three times with "open the camera"). The picture on the screen stands in; no frame is used.
           const made=!lent&&shelfFor(s)?assets.current?.(s.id):null;
           if(!lent&&!made)throw Error(LIVE_FRAME_MISSING);
           if(made)audit({type:'call.live-frame',voiceSessionId:s.id,use:'create',lapsed:true,asset:made});
@@ -1073,6 +1084,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
+          if(!output.isError)s.madeAt=Date.now();
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
           if(!executionSignal.aborted&&!current(s)&&s.hungUp&&afterCall){await sendMediaToChat(s,output,callId,'after-call');throw Error('本次任务已取消');}
@@ -1164,11 +1176,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     }
     if(s.mediaCliAvailable)s.mediaRecovery=createMediaTurnRecovery({
       // (No judge for a judged model: never nudged, rather than by the words.)
-      judge:traitsOf(s).mediaPromise==='judged'?mediaPromise??(async()=>null):null,
+      // Judged for the voice that has the call: SeedRealtime while it has it with the camera on too, as on its own calls
+      // (12-13: "好，我把迷你版的我放到小黄鸭头顶，马上做这张图" and nothing made).
+      judge:mediaPromise??(async()=>null),
+      judging:()=>(s.seeing?traitsFor('seedrealtime'):traitsOf(s)).mediaPromise==='judged',
       state:()=>({current:current(s),ending:s.ending,routed:s.speakerRouting,pending:s.pending.size,making:Boolean(shelfFor(s)&&assets.busy(s.id)),playing:s.playing,responseActive:s.responseActive,userSpeaking:s.userSpeaking,taskHolds:Boolean(s.taskRecovery?.holds())}),
       // (Doubao takes no typed turn: nothing sent to it can make it act. The caller is told the truth instead,
       // and a word from them starts it. Call of 11/22 01:53: "刚启动，正在生成", and nothing had been.)
-      resume:text=>!traitsOf(s).typedTurns?s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true}):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
+      resume:text=>!(s.seeing?traitsFor('seedrealtime'):traitsOf(s)).typedTurns?s.bridge?.speakProgress('刚才那个我其实还没开始做。你说一声“开始做”，我马上动手。',{caption:true}):s.bridge?.sendUserMessage(text),audit:event=>audit({...event,voiceSessionId:s.id}),
     });
     s.lookup=createLookupRecovery({...lookupRecovery,
       state:()=>({pending:s.pending.size,background:Boolean(s.backend.snapshot()),ending:Boolean(s.ending),
@@ -1641,7 +1656,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
     const instructionCatalog=entries.map(entry=>(searchAck&&isSearchTool(entry.id)||s.mediaCliAvailable&&entry.id==='exec')?{...entry,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}:entry);
-    const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,{surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool});
+    const directOptions={surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool};
+    const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,directOptions);
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
@@ -1753,7 +1769,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;
       const primary=new UltraVoiceBridge({...owned,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);
-      handover=createCameraHandover({primary,quiet:()=>!s.userSpeaking&&!s.playing,log:e=>audit({type:'call.provider-status',voiceSessionId:s.id,...e}),
+      handover=createCameraHandover({primary,quiet:()=>!s.userSpeaking&&!s.playing,callerSpeaking:()=>s.userSpeaking===true,switched:to=>{s.seeing=to==='vision';voiceSwitched(s);},
+        bytesPerMs:(s.inputSampleRate??24000)*2/1000,log:e=>audit({type:'call.provider-status',voiceSessionId:s.id,...e}),
         openVision:turns=>{
           let seeing=null;const gated={};
           for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')gated[key]=(...args)=>{
@@ -1764,9 +1781,28 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             if(key==='onTranscript'&&args[2]===true)handover.heard(args[0],args[1]);
             return value(...args);
           };
-          const earlier=turns.length?'\n\n这通电话到现在的对话（你是接着聊的，不要打招呼，也不要重复说过的话）：'+JSON.stringify(turns):'';
-          seeing=new SeedRealtimeBridge({...owned,...gated,instructions:owned.instructions+'\n\n用户刚打开了摄像头，你现在能看到画面。'+earlier,voice:SEED_REALTIME_VOICE},
-            {createWebSocket:(url,options)=>new wsModule.WebSocket(url,options),apiKey:apiKeys.seedrealtime});
+          // The SeedRealtime calls use (SeedDuplex's adapter with SeedRealtime's profile): the older SeedRealtime adapter it
+          // replaced on 12-06 never called a tool here (12-13: three pictures asked for while the camera was on, none made,
+          // twice "已经在做了"). The conversation so far is carried the way a call dialled again carries it: no greeting.
+          const callLog=turns.map(({role,text})=>({who:role==='user'?'用户':'V',text:Array.from(String(text??'').trim()).slice(0,200).join('')})).filter(line=>line.text);
+          // (Full duplex, as on its own calls: it tells talk over its speech from a new turn itself. Taken as Ultra's,
+          // half duplex, the start of each heard item cut its answer, a picture's tool call with it: synthetic call 12-13.)
+          // Told and turned as on its own calls: SeedRealtime's own instructions in place of Ultra's (Ultra's say to answer
+          // talk over V with "-", and to explain in its own words), its turns ended for it (12-13: an open turn on a quiet
+          // line reconnected it and lost the picture it was about to make), its noise gate.
+          const ownInstructions=s.publicVoice||s.unidentified?owned.instructions:owned.instructions.replace(directInstructions(instructionCatalog,context,s.model,directOptions),()=>directInstructions(instructionCatalog,context,'seedrealtime',{...directOptions,nativeDuplex:true}));
+          const seedTraits=traitsFor('seedrealtime');
+          // Its tools as on its own calls too: the short picture tool, whose call it makes at once (12-13: with Ultra's
+          // longer one it began "好" first, a turn its recognizer opened over that stopped it, and nothing was made;
+          // on its own call the same words had the tool called 0.2 s after they ended).
+          const shortVisual=seedTraits.shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL;
+          const seedTools=(owned.tools??[]).map(tool=>tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse?.create?withLiveFrameImages(shortVisual):shortVisual):tool);
+          seeing=new SeeduplexRealtimeVoiceBridge({...owned,...gated,tools:seedTools,nativeDuplex:true,forcedTurnEnd:seedTraits.turnEnd==='forced',noiseGate:seedTraits.noiseGate==='storm',wordless:undefined,
+            instructions:ownInstructions+(ownInstructions.includes(NATIVE_DUPLEX_POLICY)?'':NATIVE_DUPLEX_POLICY)+'\n\n用户打开了摄像头，你现在能看到画面。',
+            providerConfig:{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}},
+            {createWebSocket:(url,options)=>new wsModule.WebSocket(url,options),profile:{...SEED_REALTIME_PROFILE,speaker:SEED_REALTIME_VOICE},
+              resume:{callLog,proactive:false,lead:'这通电话一直在聊，用户刚打开了摄像头，现在由你接着聊，你能看到画面。到现在说过的话（按顺序）：',
+                tail:'接着这些往下说：不打招呼，不重复已经说过的话；用户说的“这个”“你看”，指的是画面里的东西。'}});
           return seeing;
         }});
       return handover.bridge;
