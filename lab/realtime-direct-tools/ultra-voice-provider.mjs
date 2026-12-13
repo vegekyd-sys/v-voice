@@ -352,7 +352,7 @@ export class UltraVoiceBridge {
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
   constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
-    this.stoppedAt = -Infinity; this.playbackWaiters = []; this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
+    this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (session.mjs judgeFloor): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
@@ -416,7 +416,6 @@ export class UltraVoiceBridge {
   partial(text, {start = null} = {}) {
     // The caller going on while V's answer is made but held for their pause: they were not done. It is withdrawn unheard,
     // and their words are answered with what they say now.
-    if (!this.input && this.pendingTurn?.live) this.withdraw(this.pendingTurn);
     // Only a clause of V's heard back is taken for V's voice. A scrap of a few characters is never: 「对」「可以」「行」 said
     // over V were dropped as V's own (12-12, ten caller lines in one day, a request to V among them); like any words over V,
     // they are Ultra's to weigh (floorOverSpeech: its reply, or "-" for listening).
@@ -426,6 +425,7 @@ export class UltraVoiceBridge {
     // (Whether it is V's is told when it ends: an echo ends with V's voice.)
     if (overV && this.request.isPlaybackEcho?.(text, {after: true}) === true) { if (!this.input) this.echoOverV = true; return; }
     if (!this.input) {
+      if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
       // The caller going on a moment after their own words ended: telling something with pauses, not done. Words waited
       // on (a pause in what they tell) are answered together with these.
       const now = this.now();
@@ -474,6 +474,9 @@ export class UltraVoiceBridge {
     if (this.speculation && words(this.speculation.text) === words(text)) return;
     if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
     if (!this.speculateMs || this.floor || this.calls.size || this.mergeNext) return;
+    // A draft made while V is still playing lacks the tail/floor context. It is
+    // never safe to use for that decision; avoid starting a doomed request.
+    if (this.clientPlaying && !this.input?.bargedIn) return;
     const speculation = this.speculation = {text, controller: null, timer: null};
     speculation.timer = setTimeout(() => {
       if (this.speculation !== speculation || this.closed) return;
@@ -485,7 +488,6 @@ export class UltraVoiceBridge {
   }
 
   utteranceEnded(text, {start = null, end = null} = {}) {
-    if (!this.input && this.pendingTurn?.live) this.withdraw(this.pendingTurn);
     const input = this.input ?? {id: randomUUID()};
     const overV = (this.input ? this.input.overV : this.echoOverV || this.speaking() || this.now() - this.stoppedAt < ECHO_START_MS) &&
       (this.speaking() || this.now() - this.stoppedAt < ECHO_END_MS);
@@ -499,6 +501,17 @@ export class UltraVoiceBridge {
     // Words with no voice under them: noise the recognizer wrote words for. Kept in the log, never a turn.
     const wordless = !echo && this.wordless === 'drop' && evidence?.voice === false;
     if (!echo && evidence?.voice === false) this.request.onDiagnostic?.({stage: 'wordless-turn', chars: count(text), voicedMs: evidence.voicedMs, runMs: evidence.runMs, frames: evidence.frames});
+    // A short interjection can arrive as a final only. Open the same floor on both
+    // sides of the bridge, or Ultra and the session disagree on who is speaking.
+    if (!echo && !wordless && !input.text) {
+      if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
+      if (this.speaking() && this.request.scriptedPlaying?.() === true) {
+        input.overSpeech = true;
+        input.position = this.request.spokenSoFar?.() ?? null;
+        this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
+        this.request.onInputSpeech?.(true);
+      }
+    }
     this.request.onInputSpeech?.(false, {recognized: !echo && !wordless});
     this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
     if (echo || wordless) { speculation?.controller?.abort(); this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})}); return; }
@@ -543,10 +556,18 @@ export class UltraVoiceBridge {
     if (!floor && !input.bargedIn && this.clientPlaying && !this.response?.live) {
       if (speculation) speculation.controller?.abort();
       const turn = this.turnSeq = (this.turnSeq ?? 0) + 1;
-      void this.playbackEnded(TAIL_WAIT_MS).then(() => {
-        if (this.closed || this.turnSeq !== turn || this.input) return;
-        void this.runTurn({speechEnd, note: ULTRA_TAIL_NOTE, listening: true});
-      });
+      // A single sound is often a listener following along. Keep the original
+      // no-request window for these: a continuation may make the request moot.
+      if (count(text) < 2) {
+        void this.playbackEnded(TAIL_WAIT_MS).then(() => {
+          if (this.closed || this.held || this.turnSeq !== turn || this.input) return;
+          void this.runTurn({speechEnd, note: ULTRA_TAIL_NOTE, listening: true});
+        });
+        return;
+      }
+      // Write and synthesize during the tail. Sound, captions, pictures and tool
+      // calls stay behind the very same gate as an answer held for a pause.
+      void this.runTurn({speechEnd, note: ULTRA_TAIL_NOTE, listening: true, waitForTail: true});
       return;
     }
     this.turnSeq = (this.turnSeq ?? 0) + 1;
@@ -622,19 +643,37 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, replace = false, floor = false, holdMs = 0} = {}) {
+  beginResponse({source, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
     const previous = this.response?.live ? this.response : null;
-    if (replace && !floor && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
+    if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor};
     let after = !replace && !floor && previous ? previous.speech.done : null;
     if (floor) response.behind = previous;
-    if (holdMs > 0) {
-      // Held for the caller's pause: made, and heard only once it has lasted `holdMs`.
+    this.responses.add(response);
+    const announce = () => {
+      response.announced = true;
+      this.audioResponseId = response.id;
+      this.request.onEvent?.({type: 'response.created', responseId: response.id});
+    };
+    if (holdMs > 0 || waitForTail) {
       response.held = true;
       response.gate = new Promise(resolve => {
-        const timer = setTimeout(() => { response.held = false; if (this.pendingTurn === response) this.pendingTurn = null; resolve(); }, holdMs);
+        response.openGate = () => {
+          if (!response.held) return;
+          clearTimeout(timer);
+          this.playbackWaiters.delete(response.openGate);
+          response.held = false;
+          if (this.pendingTurn === response) this.pendingTurn = null;
+          if (response.live && !response.silent && !this.closed) {
+            announce();
+            if (response.board) this.request.onBoardNotes(response.board);
+          }
+          response.board = null;
+          resolve();
+        };
+        const timer = setTimeout(response.openGate, waitForTail ? TAIL_WAIT_MS : holdMs);
         timer.unref?.();
-        response.openGate = () => { clearTimeout(timer); response.held = false; if (this.pendingTurn === response) this.pendingTurn = null; resolve(); };
+        if (waitForTail) this.playbackWaiters.add(response.openGate);
       });
       after = after ? Promise.all([after, response.gate]) : response.gate;
       this.pendingTurn = response;
@@ -649,20 +688,30 @@ export class UltraVoiceBridge {
       emit: pcm => { if (response.live) this.request.onAudio?.(pcm, {responseId: response.id, ...(source ? {source} : {})}); },
       failed: error => this.request.onDiagnostic?.({stage: 'ultra-tts-failed', message: String(error?.message ?? error).slice(0, 120)})});
     this.response = response;
-    this.audioResponseId = response.id;
-    this.request.onEvent?.({type: 'response.created', responseId: response.id});
+    if (!response.held) announce();
     return response;
   }
 
   async finishResponse(response, status = 'completed') {
-    if (response.finished) return;
-    response.finished = true;
-    if (status === 'completed') await response.speech.close(); else await response.speech.abort();
+    // Text completion starts the drain. The caller may still cut audio during it.
+    if (status !== 'completed') {
+      response.cancelled = true;
+      response.openGate?.();
+      void response.speech.abort();
+    }
+    if (response.finishing) return;
+    response.finishing = true;
+    await response.speech.close();
+    this.responses.delete(response);
     response.live = false;
+    if (this.closed) return;
+    if (response.cancelled) status = 'cancelled';
     const said = response.said.join('');
     if (said) this.request.onTranscript?.('assistant', said, true, response.source, {responseId: response.id});
     if (this.response === response) this.response = null;
-    this.request.onResponseDone?.({responseId: response.id, status});
+    if (response.announced) this.request.onResponseDone?.({responseId: response.id, status});
+    // afterReply in the shared session otherwise waits out a 10 s watchdog.
+    if (!this.responses.size) this.request.onReplyClosed?.();
     this.flushQueue();
   }
 
@@ -674,9 +723,16 @@ export class UltraVoiceBridge {
     // What the caller heard of it stays in the conversation, marked as cut; a turn's answer cut before it said
     // anything leaves the caller's words to be answered with what they say next.
     const said = response.said.join('');
-    if (said) this.history.push({role: 'assistant', content: `${said}（说到这里被打断了）`});
-    else if (response.turn && !response.toolsCalled) this.mergeNext = this.lastUserText();
-    this.request.onClearAudio?.(reason, {retiredResponseId: response.id});
+    const cut = said ? said + '（说到这里被打断了）' : '';
+    const index = this.history.indexOf(response.message);
+    if (index >= 0) {
+      // Preserve tool-call ownership, but never remember a whole unsaid answer
+      // and then append a second copy of the part actually sent to the relay.
+      if (cut || response.message.tool_calls) response.message.content = cut;
+      else this.history.splice(index, 1);
+    } else if (cut) this.history.push({role: 'assistant', content: cut});
+    if (!said && response.turn && !response.toolsCalled) this.mergeNext = this.lastUserText();
+    if (response.announced) this.request.onClearAudio?.(reason, {retiredResponseId: response.id});
     void this.finishResponse(response, 'cancelled');
   }
 
@@ -693,12 +749,12 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, pass = false} = {}) {
-    if (this.closed) return;
+  async runTurn({speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+    if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
     if (floor && !note) note = ultraFloorNote(this.floorPosition ?? null);
-    const response = this.beginResponse({replace: speechEnd !== null, floor, holdMs});
+    const response = this.beginResponse({replace: speechEnd !== null, floor, holdMs, waitForTail});
     response.listening = listening; response.pass = pass;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
@@ -708,7 +764,9 @@ export class UltraVoiceBridge {
     const notes = (lines, partial) => {
       if (!this.boardNotes || !lines.some(line => line.show) || response.behind) return;
       noted = true;
-      this.request.onBoardNotes({title: hints.title, ask, lines, partial, ...(result ? {result: true} : {})});
+      const board = {title: hints.title, ask, lines, partial, ...(result ? {result: true} : {})};
+      if (response.held) response.board = board;
+      else this.request.onBoardNotes(board);
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
@@ -769,12 +827,18 @@ export class UltraVoiceBridge {
     }
     // A held answer goes into the conversation only once it is heard: the caller may yet go on and it is withdrawn.
     if (response.held) {
-      if (!spoken && !calls) response.openGate();
+      if (!spoken && !calls && !failure) { response.silent = true; response.openGate(); }
       else { await response.gate; if (!response.live) return; }
     }
     weighed(dashed ? 'dash' : failure ? 'failed' : calls ? 'tools' : spoken ? 'words' : waitRest ? 'ellipsis' : 'empty');
     if (response.floor && !response.floorAnswered) { response.floorAnswered = true; this.request.onFloorAnswer?.(Boolean(spoken || calls)); }
-    if (spoken || calls) this.history.push({role: 'assistant', content: spoken, ...(calls ? {tool_calls: calls.map(call => ({id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'}}))} : {})});
+    if (spoken || calls) {
+      response.message = {role: 'assistant', content: spoken};
+      if (calls) response.message.tool_calls = calls.map(call => ({
+        id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'},
+      }));
+      this.history.push(response.message);
+    }
     if (unhinted && spoken) { this.history.push({role: 'system', content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
     const base = speculation?.startedAt ?? started;
     const report = {stage: 'ultra-turn', responseId: response.id, speculated: Boolean(speculation), ...(speculation && speechEnd ? {speculatedBeforeEndMs: Math.round(speechEnd - speculation.startedAt)} : {}),
@@ -783,7 +847,7 @@ export class UltraVoiceBridge {
       usage: usage ? {prompt: usage.prompt_tokens ?? null, completion: usage.completion_tokens ?? null, cached: usage.prompt_tokens_details?.cached_tokens ?? null} : null};
     if (calls?.length) { response.toolsCalled = true; for (const call of calls) this.callTool(call, Boolean(spoken)); }
     await this.finishResponse(response, response.live ? 'completed' : 'cancelled');
-    if (waitRest) this.awaitRest();
+    if (waitRest && !response.cancelled) this.awaitRest();
     if (letBe) void this.answerAfterSpeech(response.behind);
     if (speechEnd !== null && response.firstAudioAt) report.speechEndToFirstAudioMs = Math.round(response.firstAudioAt - speechEnd);
     this.request.onDiagnostic?.(report);
@@ -876,7 +940,8 @@ export class UltraVoiceBridge {
     this.queue.shift();
     if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null, result: item.result === true}); return; }
     const response = this.beginResponse({source: item.source});
-    this.history.push({role: 'assistant', content: item.text});
+    response.message = {role: 'assistant', content: item.text};
+    this.history.push(response.message);
     const chunker = createSpeechChunker();
     for (const piece of [...chunker.push(item.text), ...chunker.flush()]) response.speech.add(piece);
     void this.finishResponse(response);
@@ -913,11 +978,11 @@ export class UltraVoiceBridge {
     if (shown.length && !this.closed) this.history.push({role: 'system', content: `屏幕上已经按这个顺序放好了：${shown.join('、')}。讲到它们时按这个顺序，用这些名字。`});
   }
 
-  replyOpen() { return Boolean(this.response?.live); }
+  replyOpen() { return this.responses.size > 0; }
   playbackState(speaking) {
     if (this.clientPlaying && speaking !== true) this.stoppedAt = this.now();
     this.clientPlaying = speaking === true;
-    if (!this.clientPlaying) for (const done of this.playbackWaiters.splice(0)) done();
+    if (!this.clientPlaying) for (const done of [...this.playbackWaiters]) done();
   }
 
   /**
@@ -938,6 +1003,7 @@ export class UltraVoiceBridge {
     // The speech they were said over may still be being made (a floor reply runs beside it), then playing on the phone.
     if (speech?.live) await speech.speech.done;
     await new Promise(resolve => setTimeout(resolve, 0));
+    if (this.closed || this.held || this.turnSeq !== turn) return;
     await this.playbackEnded(AFTER_SPEECH_WAIT_MS);
     if (this.closed || this.held || this.input || this.turnSeq !== turn || this.response?.live) return;
     void this.runTurn({note: ULTRA_AFTER_NOTE, listening: true, holdMs: AFTER_SPEECH_HOLD_MS});
@@ -967,7 +1033,12 @@ export class UltraVoiceBridge {
   /** Resolves once the phone has stopped playing V's speech, or after `ms`. */
   playbackEnded(ms) {
     if (!this.clientPlaying) return Promise.resolve();
-    return new Promise(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.(); this.playbackWaiters.push(() => { clearTimeout(timer); resolve(); }); });
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); this.playbackWaiters.delete(done); resolve(); };
+      const timer = setTimeout(done, ms);
+      timer.unref?.();
+      this.playbackWaiters.add(done);
+    });
   }
 
   // ---- Handing the call to another voice and back (camera-handover.mjs) ---------------------------------------
@@ -1033,8 +1104,15 @@ export class UltraVoiceBridge {
     if (this.closed) return;
     this.closed = true; this.ready = false;
     clearTimeout(this.speculation?.timer); this.speculation?.controller?.abort();
-    this.pendingTurn?.openGate?.(); this.pendingTurn = null; clearTimeout(this.afterTools?.timer); this.afterTools = null;
-    if (this.response) { this.response.live = false; this.response.controller.abort(); void this.response.speech.abort(); }
+    clearTimeout(this.afterTools?.timer); this.afterTools = null;
+    for (const response of this.responses) {
+      response.live = false;
+      response.controller.abort();
+      response.openGate?.();
+      void response.speech.abort();
+    }
+    this.responses.clear();
+    for (const done of [...this.playbackWaiters]) done();
     this.asr?.close();
     this.request.onClose?.('completed');
   }

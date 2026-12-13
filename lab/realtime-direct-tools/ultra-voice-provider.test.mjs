@@ -706,3 +706,76 @@ test('ultra is a relay model that reports its own turns and takes tools as funct
   assert.equal(traits.hostToolSpeech, false);
   assert.equal(traits.nativeDuplex, false);
 });
+
+test('Ultra tail overlap prepares speech now but releases no external effect before drain',async t=>{
+  const board=[],synth=[];
+  const h=harness({tools:[SEARCH],options:{boardNotes:n=>board.push(n),speak:async(text,{onPcm})=>{synth.push(text);onPcm(Buffer.alloc(960));}},
+    replies:[[{type:'text',text:'可以，去河边。〔照片：河岸〕'},{type:'tools',calls:[{id:'map',name:'web_search',arguments:'{}'}]}]]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.bridge.playbackState(true);
+  h.say('去哪');
+  await settle();
+  assert.equal(h.requests.length,1);
+  assert(synth.length>0);
+  assert.deepEqual([h.calls.length,h.audio.length,board.length,h.clears.length],[0,0,0,0]);
+  assert(!h.bridge.history.some(m=>m.role==='assistant'));
+  h.bridge.playbackState(false);
+  await settle();
+  assert.deepEqual([h.requests.length,h.calls.length,h.audio.length,board.length,h.clears.length],[1,1,1,1,0]);
+});
+
+test('Ultra tail overlap can be withdrawn without leaking a draft to the board, tool or audio',async t=>{
+  const board=[];
+  const h=harness({tools:[SEARCH],options:{boardNotes:n=>board.push(n)},replies:[
+    [{type:'text',text:'先看看火车。〔照片：火车〕'},{type:'tools',calls:[{id:'train',name:'web_search',arguments:'{}'}]}],
+    [{type:'text',text:'好，换成飞机。'}]]});
+  t.after(()=>h.bridge.close());await h.bridge.connect();
+  h.bridge.playbackState(true);h.say('火车');await settle();
+  assert.equal(h.requests.length,1);
+  h.say('改坐飞机',{final:false});h.bridge.playbackState(false);h.say('改坐飞机');await settle();
+  assert.equal(h.requests[0].signal.aborted,true);
+  assert.deepEqual([h.calls.length,board.length,h.audio.length],[0,0,1]);
+  assert(!h.transcripts.some(m=>m.role==='assistant'&&m.text.includes('火车')));
+});
+
+test('Ultra cancellation during synthesis aborts speech and retracts the unheard answer from history',async t=>{
+  const pending=[];
+  const h=harness({options:{speak:(text,{signal})=>new Promise(resolve=>{
+    pending.push(signal); signal.addEventListener('abort',()=>resolve(),{once:true});
+  })},replies:[[{type:'text',text:'还没有说出来的答案。'}]]});
+  t.after(()=>h.bridge.close());await h.bridge.connect();h.say('讲讲昨天');
+  await settle();assert.equal(pending.length,1);
+  h.say('等等改一下',{final:false});await settle();
+  assert(pending[0].aborted);
+  assert.deepEqual(h.done.map(d=>d.status),['cancelled']);
+  assert(!h.bridge.history.some(m=>m.role==='assistant'));
+  assert.equal(h.bridge.mergeNext,'讲讲昨天');
+});
+
+test('Ultra final-only speech opens the same floor before a verdict as a partial',async t=>{
+  const phases=[];
+  const h=harness({scripted:()=>true,options:{floorAnswer:v=>phases.push(v?'answer':'listen')},replies:[[{type:'text',text:'-'}]]});
+  h.bridge.request.onInputSpeech=active=>phases.push(active?'open':'end');
+  t.after(()=>h.bridge.close());await h.bridge.connect();h.bridge.playbackState(true);h.say('嗯');
+  await settle();
+  assert.deepEqual(phases,['open','end','listen']);
+});
+
+test('Ultra releases a waiting host only when speech finishes, even if writing was instant',async t=>{
+  let release,closed=0;
+  const h=harness({options:{speak:async(text,{onPcm})=>{await new Promise(resolve=>{release=resolve;});onPcm(Buffer.alloc(960));}}});
+  h.bridge.request.onReplyClosed=()=>closed++;
+  t.after(()=>h.bridge.close());await h.bridge.connect();h.say('说一声');await settle();
+  assert.equal(closed,0);assert(h.bridge.replyOpen());release();await settle();
+  assert.equal(closed,1);assert(!h.bridge.replyOpen());
+});
+
+test('closing Ultra with an answer over a script aborts both streams and no late output escapes',async()=>{
+  const pending=[];
+  const h=harness({scripted:()=>true,options:{speak:async(text,{signal,onPcm})=>{pending.push(signal);await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));onPcm(Buffer.alloc(960));}}});
+  await h.bridge.connect();h.bridge.speakProgress('有一条蜿蜒的小河。',{source:'injected-speech'});h.say('换成大海');await settle();
+  assert.equal(pending.length,2);h.bridge.close();await settle();
+  assert(pending.every(signal=>signal.aborted));
+  assert.equal(h.audio.length,0);assert.equal(h.done.length,0);
+});
