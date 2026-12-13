@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-13 — Ultra is V's voice: streaming ASR → Ultra → TTS in V's voice (`voice-ultra.20261213.1`)
+
+#417. A new model `ultra` (DeepSeek v4.1 flash ultrafast through the AI Gateway, thinking low) that hears through Volc streaming ASR, answers and explains in its own words with picture hints for the board, and speaks through the realtime key's TTS in V's voice. Trait `explains:'speech'`: no lesson writer and no `explain_on_board`; backend work still goes to V. Checked by unit tests (2128), cloud probes and synthetic calls on the candidate, and by Tianyi on about a dozen real web calls (12-12 to 12-13).
+
+- Turn-taking: answers are prepared in the caller's pauses and held (1.5 s while they are telling something, 3 s after an unfinished sentence), and withdrawn unheard if they go on.
+- Words over V's speech: Ultra's own reply is the verdict. "-" lets V's speech play on (backchannel, side talk); words stop it and are said instead. Words that got "-" are weighed again once V has finished. `ultra-floor` records the kind of each verdict, never words.
+- Lookups: words said while a lookup is out wait for its result (up to 6 s) and are answered once; a result round after V already answered says only what is new.
+- Noise: speech evidence (#423, trait `wordless:'drop'`); playback echo compared by toneless pinyin (new dependency `pinyin-pro`).
+- Camera: Ultra cannot see, so while the camera is shared SeedRealtime takes the call with the recent turns, and hands it back after 12 s without frames.
+- Production config: `VOICE_ULTRA=1` and `VOICE_DEFAULT_MODEL=ultra` (was `seedrealtime`, still in the menu). Ultra uses the lesson writer's gateway key, the ASR key and the realtime key already set.
+- Not yet tried: Ultra in the iOS App (all real calls so far were on the web page); Ultra on speakers and StackChan.
+
 ## 2026-12-12 — Discussions stay with the writer; one acknowledgement; dated searches; goodbye ends the call (`voice-discussion.20261212.1`)
 
 Combines #408, #409, #410, #411, #412, #413, #414, #415, #416 and #418 in `claude/combined-20261212`. Checked on the combined candidate with synthetic SeedRealtime and GPT Live 1.1 calls (questions only) and by Tianyi on a real phone (12-12 13:01, 14:59).

@@ -410,6 +410,25 @@ test('the lite backend keeps its timings and kinds, never a query or what was fo
  assert.deepEqual([rows[3].from,rows[3].kind,rows[3].waitMs],['c1',undefined,121]);
 });
 
+test('the camera hand-over keeps its step and why, never words',async t=>{
+  const f=await fixture(t);f.created('v1','ultra');
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'camera-handover',step:'to-primary',why:'camera-off',turns:2,text:'SECRET'}));
+  await f.log.close();const rows=await f.rows();
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  const row=rows.find(r=>r.stage==='camera-handover');
+  assert.equal(row.step,'to-primary');assert.equal(row.why,'camera-off');assert.equal(row.turns,2);
+});
+
+test('what Ultra made of words over V keeps its kind and timing, never words',async t=>{
+  const f=await fixture(t);f.created('v1','ultra');
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-floor',kind:'dash',after:false,ms:640,text:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-floor',kind:'SECRET',ms:-1}));
+  await f.log.close();const rows=(await f.rows()).filter(r=>r.stage==='ultra-floor');
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual([rows[0].kind,rows[0].after,rows[0].ms],['dash',false,640]);
+  assert.equal(rows[1].kind,undefined);
+});
+
 test('what the writer was given from the call context is kept as sizes and counts, never words',async t=>{
  const f=await fixture(t);f.created();
  assert(f.log.audit({type:'lesson.context',voiceSessionId:'v1',callId:'c1',callChars:5200,earlierChars:1800,backgroundChars:3000,memoryChars:2400,webChars:0,turns:22,callerTurns:11,cut:2,scripts:2,unsaid:1,lookups:4,tasks:0,call:'SECRET',ask:'SECRET'}));

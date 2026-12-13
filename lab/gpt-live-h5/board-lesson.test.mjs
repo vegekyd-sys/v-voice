@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBoardDirector} from './board-director.mjs';
-import {LESSON_INSTRUCTIONS, createLessonWriter, parseLesson, parseScript, settleLesson} from './board-lesson.mjs';
+import {LESSON_INSTRUCTIONS, SCRIPT_INSTRUCTIONS, createLessonWriter, parseLesson, parseScript, settleLesson, voiceHintRules} from './board-lesson.mjs';
 import {applyOp, emptyScene, spokenProgress} from './board-scene.mjs';
 
 const reply = JSON.stringify({title: '谁打得过谁', say: ['这就像石头剪刀布。', '杰尼龟喷水，浇灭小火龙的火。', '小火龙吐火，烧掉妙蛙种子的叶子。', '听懂了吗？'],
@@ -288,4 +288,39 @@ test('a long spoken line is kept whole up to 120 characters, and a longer one is
   const runaway = '一'.repeat(70) + '，' + '二'.repeat(70) + '。';
   const cut = parseScript(JSON.stringify({title: '下一步', say: ['先说结论。', runaway, '你觉得呢？'], show: ['', '', '']})).say[1];
   assert.equal(cut, '一'.repeat(70) + '，');
+});
+
+test('an answer V wrote with its own picture hints goes on the board as a lesson\'s notes', () => {
+  const events = [], records = [];
+  const director = {streams: true, note: (id, notes) => events.push([id, notes.script, notes.lines.length, Boolean(notes.partial)])};
+  const writer = createLessonWriter({director, record: e => records.push(e), complete: async function* () {}});
+  assert.equal(writer.narrates, true);
+  assert.equal(writer.narrate({owner: 'c', ask: '彩虹为什么是弯的', lines: [{say: '彩虹是光。', show: 'photo：彩虹'}], partial: true}), true);
+  assert.equal(writer.narrate({owner: 'c', ask: '彩虹为什么是弯的', lines: [{say: '彩虹是光。', show: 'photo：彩虹'}, {say: '所以是弯的。', show: ''}]}), true);
+  assert.equal(writer.narrate({owner: 'c', lines: [{say: '好的。', show: ''}]}), false, 'no hint, nothing to draw from');
+  assert.deepEqual(events, [['c', '彩虹是光。', 1, true], ['c', '彩虹是光。所以是弯的。', 2, false]]);
+  assert.deepEqual(records.map(e => [e.type, e.writer]), [['board.lesson', 'voice']]);
+  assert.equal(createLessonWriter({director: {streams: false, note() {}}, complete: async function* () {}}).narrates, false);
+});
+
+test('a result V tells with its own hints keeps more lines, and the board may turn the page for it', () => {
+  const events = [];
+  const writer = createLessonWriter({director: {streams: true, note: (id, notes) => events.push(notes)}, complete: async function* () {}});
+  const lines = Array.from({length: 30}, (_, i) => ({say: `第${i + 1}句。`, show: i % 3 ? '' : `sticky：第${i + 1}句`}));
+  assert.equal(writer.narrate({owner: 'c', lines, result: true}), true);
+  assert.equal(events.at(-1).lines.length, 24);
+  assert.equal(events.at(-1).result, true);
+  writer.narrate({owner: 'c', lines});
+  assert.equal(events.at(-1).lines.length, 12);
+  assert.equal(events.at(-1).result, undefined);
+});
+
+test('a voice that writes its own hints is given the writer\'s hint rules, reworded for hints said inline', () => {
+  const rules = voiceHintRules(SCRIPT_INSTRUCTIONS);
+  assert.ok(rules.startsWith('# 画面提示'));
+  assert.ok(rules.includes('〔画面提示〕') && rules.includes('versus') && rules.includes('draw'));
+  assert.ok(!/空字符串|讲稿/u.test(rules));
+  const writer = createLessonWriter({director: {streams: true, note() {}}, complete: async function* () {}});
+  assert.equal(writer.hintRules, rules);
+  assert.equal(createLessonWriter({director: {streams: false, note() {}}, complete: async function* () {}}).hintRules, '');
 });

@@ -27,6 +27,10 @@ names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player
 names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.mjs','lab/gpt-live-h5/entry-bootstrap.js');
 names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
 names.push('lab/noise-storm-gate.mjs');
+// Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
+names.push('lab/realtime-direct-tools/speech-evidence.mjs');
+// While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
+names.push('lab/realtime-direct-tools/camera-handover.mjs');
 names.push('lab/gpt-live-h5/tv-host.mjs','lab/gpt-live-h5/tv-entry.bundle.mjs','lab/gpt-live-h5/tv-startup.bundle.mjs');
 names.push('lab/gpt-live-h5/model-traits.mjs','lab/gpt-live-h5/phone-echo-worker.js','lab/gpt-live-h5/phone-echo.mjs','lab/gpt-live-h5/tv-array-capture.mjs','lab/gpt-live-h5/tv-array-dsp.mjs','lab/gpt-live-h5/tv-array-worker.js','lab/gpt-live-h5/assets/tv-aec/webrtcaec3-0.3.0.js','lab/gpt-live-h5/assets/tv-aec/webrtcaec3-0.3.0.wasm','lab/gpt-live-h5/assets/tv-aec/license.js','lab/gpt-live-h5/assets/tv-aec/source.json');
 names.push('lab/gpt-live-h5/tv-opus.mjs','lab/realtime-direct-tools/opus-downlink.mjs','lab/realtime-direct-tools/uplink-lag.mjs');
@@ -44,7 +48,7 @@ names.push('lab/robot/robot-semantics.mjs');
 names.push('lab/realtime-direct-tools/idle-hangup.mjs');
 names.push(...['peer','provider','router','auth'].map(n=>`lab/realtime-direct-tools/gpt-live-${n}.mjs`));
 // What differs between voice models, asked by session.mjs and the GPT Live bridge (docs/model-capabilities.md).
-names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-tools/seedrealtime-provider.mjs','lab/realtime-direct-tools/gemini-live-provider.mjs');
+names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-tools/seedrealtime-provider.mjs','lab/realtime-direct-tools/gemini-live-provider.mjs','lab/realtime-direct-tools/ultra-voice-provider.mjs');
 // What the caller types, said aloud for a model that answers speech only (typedInput).
 names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');

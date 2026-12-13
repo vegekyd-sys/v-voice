@@ -402,6 +402,23 @@ export function parseIllustration(text, said, taken = []) {
  */
 // Beside a picture from the caller's camera (prepare's `picture`).
 export const CAMERA_NOTE = '用户开着相机，后面附的是镜头的当前画面。用户说的「这个」「我手里的」「眼前的」指画面里的东西，以画面为准，topic 是 V 从画面认出的名字；屏幕上已有的作品和照片不是它。画面里看不清的细节不编。';
+/**
+ * The writer's picture-hint rules, for a voice that explains in its own words and writes its hints inline (Ultra:
+ * ultra-voice-provider.mjs, a 〔hint〕 after each sentence). The same vocabulary and the same asks as the writer's
+ * (diagrams of every kind, 3–6 a page, photographs, galleries, drawn pictures), so a page drawn from what Ultra says
+ * is as rich as a lesson's. From the show section to the end; the parts about the writer's JSON input are reworded.
+ */
+export function voiceHintRules(instructions = SCRIPT_INSTRUCTIONS) {
+  const text = String(instructions ?? ''), at = text.indexOf('# 画面提示');
+  if (at < 0) return '';
+  return [
+    [/^- (?:每一项的 show 说这一句 say|show 和 say 一样长，show 的第 i 条说第 i 句)\s*念出来时屏幕上该出现什么；这一句不需要新东西就写空字符串 ""。/mu, '- 每句话后面紧跟一个〔画面提示〕，写这一句说出来时屏幕上该出现什么；这一句不需要新东西就不写方括号。方括号里的字不会念出来，一句只写一个，不要攒到最后。'],
+    [/输入里 make 为 true 时，/gu, ''],
+    [/输入里的 assets 是这通电话里已经生成的作品（编号、名字、画面里有什么）/gu, '屏幕素材现状里写着这通电话已经生成的作品（编号、名字、画面里有什么）'],
+    [/讲稿/gu, '你说的话'],
+  ].reduce((rules, [from, to]) => rules.replace(from, to), text.slice(at)).trim();
+}
+
 export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, resultMs = 14000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0, think = null} = {}) {
   // `think` (lite-backend.mjs, VOICE_LESSON_THINK=1): the tool is V's one tool for depth. The writer also decides
   // whether to explain, discuss, answer in a line or offer a hand-off, and is given the call's words and its lookups.
@@ -526,6 +543,28 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       // Held for as long as the script takes to say (about five characters a second), plus a margin.
       director.present(owner, lesson.ops, Math.round(Array.from(say).length / (latin(say) ? 13 : 5) * 1000) + 8000);
       return {say, sentences: lesson.say};
+    },
+    /** Whether the board draws an answer from its speaker's own picture hints (`narrate`). */
+    narrates: Boolean(director?.streams === true && complete),
+    /** The writer's own picture-hint rules, reworded for a voice that writes them inline (`voiceHintRules`). */
+    hintRules: director?.streams === true && complete ? voiceHintRules(plainScript) : '',
+    /**
+     * An answer V wrote with a picture hint for each line (a voice model that explains in its own words, Ultra):
+     * the board takes them as a lesson's notes and draws the page as richly as for a script. `partial`: the first
+     * lines, while the rest is written. Returns whether the board took them.
+     */
+    narrate({owner, ask = '', title = '', lines = [], partial = false, result = false} = {}) {
+      if (!owner || director?.streams !== true || !complete) return false;
+      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, result ? MAX_SENTENCES * 2 : MAX_SENTENCES);
+      if (!kept.some(line => line.show)) return false;
+      const words = spokenScript(kept.map(line => line.say));
+      if (!partial) {
+        record({type: 'board.lesson', voiceSessionId: owner, ask, ok: true, writer: 'voice', scripted: true, ...(result ? {result: true} : {}), say: kept.map(line => line.say), show: kept.map(line => line.show)});
+        told.delete(owner); told.set(owner, {title: String(title ?? ''), say: words});
+        while (told.size > 200) told.delete(told.keys().next().value);
+      }
+      director.note(owner, {title: String(title ?? '').slice(0, 40), ask, script: words, lines: kept, ...(partial ? {partial: true} : {}), ...(result ? {result: true} : {})});
+      return true;
     },
     /**
      * The other way to write a lesson (experiment): V's own backend agent, with

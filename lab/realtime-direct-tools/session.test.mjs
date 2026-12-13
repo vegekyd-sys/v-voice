@@ -2570,6 +2570,47 @@ async function speechOverPlayback(t,floorJudge,{judgeMs=2000,tool=false,playing=
  const audio=()=>f.client.sent.filter(e=>e.type==='audio');
  return {f,audio,cleared:()=>f.client.sent.some(e=>e.type==='audio.clear'),released:()=>f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.preservedResponseId==='lesson')};
 }
+test('floorOverSpeech: words over V\'s own answer (no script) wait for the judge; not for V, V plays on',async t=>{
+ for(const [over,paced] of [[true,false],[false,false],[true,true]]){
+  const asked=[];
+  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{floorJudge:async input=>{asked.push(input);return {toV:false,ms:3};},
+   speechYield:{decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:2000},traitsFor:model=>({...currentTraits(model),...(over?{floorOverSpeech:true}:{}),...(paced?{providerTurnEvents:true}:{})})});
+  t.after(()=>f.service.dispose());
+  const seconds=n=>Buffer.alloc(48000*n).toString('base64');
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'海豚怎么找鱼'});
+  f.event({type:'response.created',response:{id:'answer'}});
+  f.event({type:'response.output_text.delta',response_id:'answer',delta:'海豚用回声找鱼，声音碰到鱼会弹回来。'});
+  f.event({type:'response.output_audio.started',response_id:'answer'});for(let i=0;i<24;i++)f.event({type:'response.output_audio.delta',response_id:'answer',delta:seconds(0.25)});
+  f.event({type:'response.done',response:{id:'answer',status:'completed'}});
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking:true})),false);
+  f.event({type:'conversation.item.input_audio_transcription.started'});
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'爸爸你看这个'});
+  await delay(30);
+  // (Paced, as Ultra's audio is: most of the answer is still waiting to be sent when the model is done with it.)
+  assert.equal(asked.length,over?1:0,over?`the judge weighs words over any of V\'s speech${paced?', paced too':''}`:'without the trait, only a script is weighed');
+  if(over){
+   assert.equal(f.client.sent.some(e=>e.type==='audio.clear'),false,'V is not cut');
+   assert(f.client.sent.some(e=>e.type==='input.speech.ignored'&&e.preservedResponseId==='answer'),'the phone plays on');
+  }
+ }
+});
+test('captionsWithAudio: V\'s words reach the phone with their audio, not when the model writes them',async t=>{
+ for(const captions of [true,false]){
+  const f=await fixture(async()=>({ok:true,output:{}}),'seeduplex',{traitsFor:model=>({...currentTraits(model),providerTurnEvents:true,...(captions?{captionsWithAudio:true}:{})})});
+  t.after(()=>f.service.dispose());
+  const seconds=n=>Buffer.alloc(48000*n).toString('base64');
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲海豚'});
+  f.event({type:'response.created',response:{id:'answer'}});
+  f.event({type:'response.output_text.delta',response_id:'answer',delta:'海豚用回声找鱼。'});
+  f.event({type:'response.output_audio.started',response_id:'answer'});for(let i=0;i<24;i++)f.event({type:'response.output_audio.delta',response_id:'answer',delta:seconds(0.25)});
+  f.event({type:'response.output_text.delta',response_id:'answer',delta:'它们一群一起围着鱼。'});
+  await delay(30);
+  const shown=()=>f.client.sent.filter(e=>e.type==='transcript'&&e.role==='assistant').map(e=>e.text).join('');
+  assert.match(shown(),/海豚用回声找鱼/u);
+  assert.equal(/围着鱼/u.test(shown()),!captions,captions?'the next words wait for the audio before them':'without the trait, as before');
+  assert(f.audit.some(e=>e.type==='transcript'&&/围着鱼/u.test(e.text)),'the log has them at once');
+ }
+});
 test('"go on" said over V\'s script (with V\'s own words heard back) lets it play on, unjudged',async t=>{
  const asked=[];
  const {f,audio,cleared,released}=await speechOverPlayback(t,async input=>{asked.push(input);return {toV:true,ms:3};},{heard:'好，海豚用回声找鱼。你继续说呀。'});
@@ -3471,6 +3512,12 @@ test('a lesson does not wait out a phone that reports speaking with nothing left
   f.event({type:'response.function_call_arguments.done',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'宝可梦的属性'})}]});
   assert(await until(()=>f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text===script.say),4000));
   assert(Date.now()-started<4000,'not the 8 s cap');
+});
+
+test('SeedRealtime: a reply\'s end with no reply begun before it is no crash',async t=>{
+  // (12-12: a SeedRealtime opened mid-call ended a reply it never began; the throw took the whole service down.)
+  const {bridge}=seedBridge(t);
+  assert.doesNotThrow(()=>bridge.receive({type:'response.done',question_id:'q'}));
 });
 
 test('a burst of the caller\'s audio after an uplink stall is caught up, not kept as a lasting delay',async t=>{
