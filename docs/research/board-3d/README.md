@@ -104,3 +104,19 @@ Tianyi, after a real call: the model was too small, and it sat in a blue box.
 
 - A page with a model leads with it as a hero print does (`data-lead`): on a wide panel lying on its side it is the left column, its height 80% of the panel; upright or on a phone it takes the whole width, 62% of the panel's height. Nothing beside it narrows it below the hero print's size.
 - No sky by default (`bg` is `none`): the canvas is see-through, without a frame or rounded corners, and the model stands on the page itself. A step names `day`, `dusk`, `night` or `space` only when the sky is part of what is told (a night launch, going into space); then the stage gets its colour and rounded corners back. The writer is told to draw ground, pads and sea only when they explain something, as a small piece under the thing, not as a backdrop.
+
+## 12-15: drawing the 3D page on Ultra's gateway
+
+Who draws today: Ultra writes the words and a picture hint per sentence; the page (3D or not) is drawn by the board
+drawer, DeepSeek's own API (`deepseek-flash`, no thinking). Same Ultra scripts (f9 launch, heart), drawn by:
+
+| drawer | 3D model on the page | notes |
+|---|---|---|
+| DeepSeek API (today) | 3.7–5.2 s | |
+| gateway ultrafast, thinking off | 1.3–1.6 s | 1 of 4 pages lost its model to a stray quote |
+| gateway ultrafast, low | 3.8–6.5 s, once empty at 13 s | thinking used up the tokens |
+| gateway ultrafast, high | 7.7–10.6 s; probe: once empty at 15 s | richer rocket once (20 steps, fins, legs, drone ship); camera still too close inside the heart |
+
+The gateway thinks unless `reasoning_effort` says otherwise, and its thinking alone can fill the page's tokens.
+`VOICE_BOARD_SCRIPT_GATEWAY_MODEL` (+ `VOICE_BOARD_SCRIPT_REASONING`) sends only script pages whose notes ask for a
+model there; the page goes up only whole and with its model, else the fast drawer draws it.

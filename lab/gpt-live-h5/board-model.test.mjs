@@ -221,8 +221,44 @@ test('a lesson\'s page may be drawn by another model, and nothing else is', asyn
   const other = createBoardDirector({complete, drawScript, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
   await other.run({owner: 'o', trigger: 'assistant_end', turns: [{role: 'user', text: '火箭怎么飞'}, {role: 'assistant', text: '火箭靠发动机向下喷气，被反推着往上飞。'}]});
   assert.deepEqual(used, ['fast']);
-  // Named in the environment, on OpenRouter only.
+  // A script with no 3D model in its notes stays on the fast model.
+  used.length = 0;
+  const flat = createBoardDirector({complete, drawScript, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
+  flat.note('o', {title: '单利', ask: '讲讲复利', script, lines: [{say: script, show: 'draw：坐标轴，画两条线'}]});
+  await flat.run({owner: 'o', trigger: 'assistant_end', turns: [{role: 'user', text: '讲讲复利'}, {role: 'assistant', text: script}]});
+  assert.deepEqual(used, ['fast']);
+  // Named in the environment: on OpenRouter, or on Ultra's gateway.
   assert.equal(typeof boardDirectorFromEnv({VOICE_BOARD: '1', VOICE_BOARD_API_KEY: 'k', OPENROUTER_API_KEY: 'r', VOICE_BOARD_SCRIPT_MODEL: 'openai/gpt-6.2-sol', VOICE_BOARD_SCRIPT_REASONING: 'minimal'})?.run, 'function');
+  const bodies = [];
+  const fetchImpl = async (url, {body}) => { bodies.push({url, body: JSON.parse(body)}); return {ok: true, body: (async function* () { yield new TextEncoder().encode(`data: ${JSON.stringify({choices: [{delta: {content: page}}]})}\n\ndata: [DONE]\n`); })()}; };
+  const gated = boardDirectorFromEnv({VOICE_BOARD: '1', VOICE_BOARD_LESSON: '1', VOICE_BOARD_API_KEY: 'k', VOICE_LESSON_THINK_GATEWAY_API_KEY: 'g', VOICE_BOARD_SCRIPT_GATEWAY_MODEL: 'deepseek/deepseek-v4.1-flash-1017-ultrafast', VOICE_BOARD_SCRIPT_REASONING: 'high'}, {fetchImpl, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
+  gated.note('o', {title: '火箭', ask: '讲讲火箭', script, lines: [{say: script, show: 'model：火箭'}]});
+  await gated.run({owner: 'o', trigger: 'assistant_end', turns: [{role: 'user', text: '讲讲火箭'}, {role: 'assistant', text: script}]});
+  const sent = bodies.find(({url}) => url.includes('ai-gateway'));
+  assert.ok(sent, bodies.map(({url}) => url).join());
+  assert.equal(sent.body.reasoning_effort, 'high');
+  assert.ok(sent.body.max_tokens > 10000, 'room to think');
+});
+
+test('a script page from the slower drawer goes up only whole and with its model', async () => {
+  const {createBoardDirector, wellDrawn, notesWantModel} = await import('./board-director.mjs');
+  const {CUE_INSTRUCTIONS, cueTurns} = await import('./board-cue.mjs');
+  const good = '{"op":"put","block":{"id":"m1","t":"model","parts":[{"id":"core","k":"cyl","r":1,"len":8}],"items":[{"id":"s0","h":"箭体","lit":["core"],"cue":0}]}}\n';
+  // A slip in the model's line (a stray quote, 12-15): the line is dropped, and the page would go up without its model.
+  const slipped = '{"op":"scene","title":"火箭"}\n{"op":"put","block":{"id":"m1","t":"model","parts":[{"id":"core","k":"cyl","r":1,"len":8"}]}}\n{"op":"put","block":{"id":"n1","t":"sticky","text":"推力大于重力"}}\n';
+  assert.equal(wellDrawn(good, {model: true}), true);
+  assert.equal(wellDrawn(slipped, {model: true}), false);
+  assert.equal(wellDrawn(slipped), true);
+  assert.equal(notesWantModel({lines: [{show: '照片：火箭'}, {show: 'model：这一步分开'}]}), true);
+  assert.equal(notesWantModel({lines: [{show: 'draw：坐标轴'}]}), false);
+  const used = [];
+  const complete = async function* () { used.push('fast'); yield good; };
+  const drawScript = async function* () { used.push('script'); yield slipped; };
+  const director = createBoardDirector({complete, drawScript, stream: {instructions: CUE_INSTRUCTIONS, refine: refineCueOp, turns: cueTurns, cue: true}});
+  const script = '火箭立在发射台上，九台发动机一起点火。';
+  director.note('o', {title: '火箭', ask: '讲讲火箭', script, lines: [{say: script, show: 'model：火箭'}]});
+  await director.run({owner: 'o', trigger: 'assistant_end', turns: [{role: 'user', text: '讲讲火箭'}, {role: 'assistant', text: script}]});
+  assert.deepEqual(used, ['script', 'fast'], 'the slipped page is dropped and the fast model draws it');
 });
 
 test('a word caught from the room does not cut off the script\'s page; the caller\'s own picture does', async () => {

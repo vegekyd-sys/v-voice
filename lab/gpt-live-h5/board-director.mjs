@@ -254,6 +254,19 @@ export const mayAskForLesson = text => /讲解|解释|讲讲|讲一|科普|再�
  */
 // How many tokens the illustrator may write for a lesson's script (its everyday answers keep the writer's own limit).
 export const SCRIPT_BUDGET = 3000;
+/** Whether a script's notes ask for a 3D model on its page (a hint written 「model：…」, board-lesson.mjs). */
+export const notesWantModel = notes => (notes?.lines ?? []).some(line => /(?:^|[\s,，;；、(（])model\s*[：:]/iu.test(String(line?.show ?? '')));
+/**
+ * Whether a page drawn whole by the slower script drawer is fit to put up: at least one block, and the 3D model when
+ * the notes ask for one (a model line with a slip in it is dropped by the parser, and the page would go up without it).
+ */
+export function wellDrawn(text, {model = false} = {}) {
+  const blocks = [];
+  const parser = createLineParser(raw => { const op = normalizeOp(raw); if (op?.op === 'put') blocks.push(op.block.t); });
+  parser.feed(String(text ?? '')); parser.end();
+  return blocks.length > 0 && (!model || blocks.includes('model'));
+}
+async function* once(text) { if (text) yield text; }
 export async function* hedged(complete, {messages, signal, budget = null}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
   const runs = [];
   const start = () => {
@@ -906,8 +919,16 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // (Only scripts had it: asked "用 3D 讲" after a lesson, the illustrator's model was cut off at 900 tokens, 3 of 3, 12/10.)
         // (`drawScript`: the whole script's page drawn by another model, VOICE_BOARD_SCRIPT_MODEL; slower, so not hedged.
         // The draft from the script's first lines stays on the fast model, so the page starts while that one draws.)
-        const answer = scripted && drawScript && !row.notes.partial ? drawScript({messages, signal: controller.signal, budget: SCRIPT_BUDGET})
-          : stream ? hedged(complete, {messages, signal: controller.signal, budget: SCRIPT_BUDGET}, hedgeMs) : complete({messages, signal: controller.signal});
+        // Only a page that holds a 3D model goes to it (12-15: Ultra's gateway with thinking, 5-15 s), and it goes up only
+        // whole and with its model: a slip or a run out of time leaves the draft up, and the fast model draws the page.
+        let answer = null;
+        if (scripted && drawScript && !row.notes.partial && notesWantModel(row.notes)) {
+          let text = '';
+          try { for await (const chunk of drawScript({messages, signal: controller.signal, budget: SCRIPT_BUDGET})) { if (controller.signal.aborted) break; text += chunk; } } catch { text = ''; }
+          if (!controller.signal.aborted && wellDrawn(text, {model: true})) answer = once(text);
+          else if (!controller.signal.aborted) record({type: 'board.script-drawer', voiceSessionId: id, ok: false, chars: text.length});
+        }
+        answer ??= stream ? hedged(complete, {messages, signal: controller.signal, budget: SCRIPT_BUDGET}, hedgeMs) : complete({messages, signal: controller.signal});
         for await (const chunk of answer) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
@@ -1028,7 +1049,13 @@ export function boardDirectorFromEnv(env = process.env, {audit, fetchImpl, illus
   // model on OpenRouter; VOICE_BOARD_SCRIPT_REASONING its effort, for models that must think). Only the script's page:
   // the everyday pictures keep the fast model. GPT-6.2 sol at minimal effort took 14-27 s to its model (12/11).
   const effort = ['minimal', 'low', 'medium', 'high'].includes(env.VOICE_BOARD_SCRIPT_REASONING) ? env.VOICE_BOARD_SCRIPT_REASONING : '';
-  const drawScript = env.VOICE_BOARD_SCRIPT_MODEL && env.OPENROUTER_API_KEY ? createChatCompletionStream({apiKey: env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+  // Or on Vercel AI Gateway, Ultra's own route (VOICE_BOARD_SCRIPT_GATEWAY_MODEL, the key Ultra uses): there thinking is on
+  // unless told otherwise, and its thinking alone can fill a page's tokens (12-15), so the effort is always sent.
+  const gatewayKey = env.VOICE_ULTRA_GATEWAY_API_KEY ?? env.VOICE_LESSON_THINK_GATEWAY_API_KEY;
+  const gatewayEffort = ['none', 'low', 'medium', 'high'].includes(env.VOICE_BOARD_SCRIPT_REASONING) ? env.VOICE_BOARD_SCRIPT_REASONING : 'none';
+  const drawScript = env.VOICE_BOARD_SCRIPT_GATEWAY_MODEL && gatewayKey ? createChatCompletionStream({apiKey: gatewayKey, endpoint: 'https://ai-gateway.vercel.sh/v1/chat/completions',
+    model: env.VOICE_BOARD_SCRIPT_GATEWAY_MODEL, extra: {reasoning_effort: gatewayEffort}, maxTokens: SCRIPT_BUDGET + (gatewayEffort === 'none' ? 0 : 14000), timeoutMs: Number(env.VOICE_BOARD_SCRIPT_TIMEOUT_MS) > 0 ? Number(env.VOICE_BOARD_SCRIPT_TIMEOUT_MS) : 25000, fetchImpl})
+    : env.VOICE_BOARD_SCRIPT_MODEL && env.OPENROUTER_API_KEY ? createChatCompletionStream({apiKey: env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions',
     model: env.VOICE_BOARD_SCRIPT_MODEL, extra: {reasoning: effort ? {effort} : {enabled: false}}, maxTokens: SCRIPT_BUDGET + (effort ? 4000 : 0), timeoutMs: 55000, fetchImpl}) : null;
   return complete ? createBoardDirector({audit, complete, record, ...(drawScript ? {drawScript} : {}), hear: words => nameLanguage({complete, words}), ...(prefetch ? {prefetch} : {}), ...(eye && stream ? {eye: eye(complete)} : {}), ...(env.VOICE_BOARD_LESSON === '1' ? {...(defer ? {defers: mayAskForLesson} : {}), ...(illustrate ? {illustrate} : {}), ...(stream ? {stream} : {})} : {})}) : null;
 }

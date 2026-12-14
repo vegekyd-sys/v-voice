@@ -29,7 +29,7 @@ function writer(spec, maxTokens) {
   // gateway: Vercel AI Gateway (VOICE_LESSON_THINK_GATEWAY_API_KEY), Ultra's own route; thinking off unless `model@low` names an effort
   // (the gateway thinks by default, and its thinking alone filled a page's 3000 tokens: 12-15).
   if (provider === 'gateway') return createChatCompletionStream({apiKey: process.env.VOICE_LESSON_THINK_GATEWAY_API_KEY, endpoint: 'https://ai-gateway.vercel.sh/v1/chat/completions', model,
-    extra: {reasoning_effort: effort || 'none'}, maxTokens: Math.max(maxTokens, SCRIPT_BUDGET) + (effort && effort !== 'none' ? 6000 : 0), timeoutMs});
+    extra: {reasoning_effort: effort || 'none'}, maxTokens: Math.max(maxTokens, SCRIPT_BUDGET) + (effort && effort !== 'none' ? 12000 : 0), timeoutMs});
   if (provider === 'openrouter') return createChatCompletionStream({apiKey: process.env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model, extra: {reasoning: effort ? {effort} : {enabled: false}}, maxTokens: effort ? Math.max(maxTokens, SCRIPT_BUDGET) + 4000 : maxTokens, timeoutMs});
   throw Error(`unknown provider ${provider}`);
 }
