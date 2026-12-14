@@ -1,50 +1,19 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {EventEmitter} from 'node:events';
-import {createServer} from 'node:http';
 import {createServer as createTcpServer} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import * as ws from 'ws';
-import {createDirectVoiceService} from '../realtime-direct-tools/session.mjs';
-import {createDeviceEndpoint,parseDeviceEntries} from '../realtime-direct-tools/device-endpoint.mjs';
 import {alawDecode,alawEncode,createDownsampler24to8,createUpsampler8to16,decodeG711,encodeG711,ulawDecode,ulawEncode} from './audio.mjs';
 import {createAudioSocketServer,createFrameParser,encodeFrame,KIND} from './audiosocket.mjs';
 import {createCallPolicy,parsePolicy} from './call-policy.mjs';
 import {createPstnBridge} from './bridge.mjs';
 import {createMockCarrier,tone} from './mock-carrier.mjs';
 import {createAmiDialer,originateAction} from './asterisk-ami.mjs';
+import {CALLEE,floatAudio,ME,NOON,policyConfig,SESSION,TOKEN,until,voiceFixture} from './voice-fixture.mjs';
 
 // Everything here is local: a scripted carrier, a real AudioSocket TCP leg, the
 // real Voice device endpoint and shared session, and a scripted model socket.
 // None of it proves a real carrier, number, handset or audio quality.
-const TOKEN = 'pstn-bridge-fixture-token-0123456789abcdef';
-const SESSION = 'agent:makaron:feishu:group:oc_pstn_fixture';
-const ME = 'ou_designated0001', CALLEE = '+8613800000000';
-const NOON = Date.parse('2026-11-25T04:00:00Z');  // 12:00 Asia/Shanghai
-const policyConfig = (extra = {}) => ({initiators:[ME], callees:[{number:CALLEE, label:'本人测试机', consent:{by:'本人', at:'2026-11-25T02:00:00Z'}}], ...extra});
-const floatAudio = (n, v = 0.3) => {const b = Buffer.alloc(n * 4);for (let i = 0; i < n; i++) b.writeFloatLE(v * Math.sin(i / 6), i * 4);return b.toString('base64');};
-const until = async (predicate, label, ms = 5000) => {for (let i = 0; i < ms / 10 && !predicate(); i++) await delay(10);assert(predicate(), label);};
-
-async function voiceFixture(record = {}) {
-  const peers = [], audit = [];
-  class ProviderSocket extends EventEmitter {
-    constructor(url) {super();this.url = url;this.readyState = 1;this.sent = [];peers.push(this);setImmediate(() => this.emit('open'));}
-    send(raw) {const value = JSON.parse(raw);this.sent.push(value);
-      if (value.type === 'session.update') queueMicrotask(() => this.emit('message', Buffer.from(JSON.stringify({type:'session.updated'})), false));
-      if (value.type === 'session.create') queueMicrotask(() => this.emit('message', Buffer.from(JSON.stringify({type:'session.created',session:{id:'fixture-dialog'}})), false));}
-    close() {this.readyState = 3;this.emit('close');}
-  }
-  const gateway = {request:async method => method === 'tools.catalog' ? {groups:[{tools:[{id:'web_search'}]}]} : {ok:true}};
-  const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},audit:v => audit.push(v)});
-  const endpoint = createDeviceEndpoint({directVoice,wsModule:ws,devices:parseDeviceEntries([{id:'pstn-line',token:TOKEN,sessionKey:SESSION,agentId:'makaron',callerId:'tianyi',permissionProfile:'personal-tianyi',model:'seeduplex',deviceBargeIn:true,...record}]),
-    audit:v => audit.push(v),tickMs:10,idleMs:20000,initialIdleMs:20000,followUpMs:20000,chatterMs:20000});
-  const server = createServer((_req, res) => {res.writeHead(404);res.end();});
-  server.on('upgrade', (req, socket, head) => endpoint.handleUpgrade(req, socket, head, {dialect:'native'}));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  return {peers, audit, directVoice, endpoint, url:`ws://127.0.0.1:${server.address().port}/device/voice`,
-    close:async () => {await endpoint.dispose();await directVoice.dispose();await new Promise(resolve => server.close(resolve));}};
-}
-
 async function lineFixture({outcome = 'answer', voice, token = TOKEN, url, fallbackPcm8k, ringTimeoutMs = 2000} = {}) {
   const media = createAudioSocketServer();const address = await media.listen();
   const carrier = createMockCarrier({audioSocket:address, outcome});

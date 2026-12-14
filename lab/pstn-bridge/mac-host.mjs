@@ -1,0 +1,121 @@
+import {spawn as nodeSpawn} from 'node:child_process';
+import {EventEmitter} from 'node:events';
+import {join} from 'node:path';
+import {CN_MOBILE} from './call-policy.mjs';
+
+// The real host for mac-continuity.mjs: runs on the Mac that places the calls,
+// launched from a process with Accessibility (the OpenClaw node), never over
+// SSH (no Accessibility, and Core Audio refuses IO outside the GUI session).
+//
+//   mac/pstn-mac-ui     screen: snapshot, press one labelled button, Phone menu,
+//                       system default input, relay capability, quit Phone
+//   mac/pstn-mac-audio  audio: BlackHole playback (V -> call mic) and a process
+//                       tap on the call (callee -> V); owns its own permissions
+//
+// Audio route during a call: the Phone app's microphone stays on 使用系统设置
+// and the *system default input* is switched to BlackHole 2ch, then restored.
+// Choosing BlackHole in the Phone app's own menu was tried on macOS 26.1 and
+// also moves the Phone app's output to BlackHole, which would feed the callee's
+// voice back into the call; the system default keeps input and output apart.
+const SYSTEM = '使用系统设置';
+
+export function createMacHost({toolsDir, playDevice = 'BlackHole 2ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
+  muteCallInRoom = true, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
+  const ui = join(toolsDir, 'pstn-mac-ui'), audioBin = join(toolsDir, 'pstn-mac-audio');
+
+  /** Runs a tool once and returns its JSON result; failures reject. */
+  function run(bin, args, timeoutMs = toolTimeoutMs) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(bin, args, {stdio:['ignore', 'pipe', 'pipe']});
+      let out = '', timer = setTimeout(() => {child.kill('SIGKILL');reject(Error(`${args[0]} timed out`));}, timeoutMs);
+      child.stdout.on('data', d => {out += d;});
+      child.stderr.on('data', () => {});
+      child.on('error', error => {clearTimeout(timer);reject(error);});
+      child.on('close', () => {
+        clearTimeout(timer);
+        // One JSON document (preflight pretty-prints) or JSON lines (take the last).
+        let value;
+        try {value = JSON.parse(out);} catch {
+          try {value = JSON.parse(out.trim().split('\n').filter(Boolean).pop());} catch {return reject(Error(`${args[0]} gave no JSON`));}
+        }
+        if (value?.ok === false) return reject(Object.assign(Error(`${args[0]}: ${value.reason}`), {result:value}));
+        resolve(value);
+      });
+    });
+  }
+
+  return {
+    async readiness() {
+      const problems = [];
+      const [relay, audio, screen] = await Promise.allSettled([run(ui, ['relay-status']), run(audioBin, ['preflight']), run(ui, ['snapshot'])]);
+      if (relay.status !== 'fulfilled' || !relay.value.relayCallingEnabled || !relay.value.supportsTelephonyRelayCalling) problems.push('relay-calling-off');
+      if (screen.status !== 'fulfilled') problems.push('accessibility');
+      if (audio.status !== 'fulfilled') problems.push('audio-helper');
+      else {
+        const p = audio.value.permissions ?? {};
+        if (p.microphone !== 'granted') problems.push('microphone-permission');
+        if (p.audioCapture !== 'granted') problems.push('system-audio-permission');
+        if (!audio.value.blackHole) problems.push('blackhole-missing');
+      }
+      return {ok:problems.length === 0, problems};
+    },
+    async openDial(to) {
+      // Only an admitted mainland mobile in E.164 ever reaches a URL.
+      if (!CN_MOBILE.test(to)) throw Error('refusing to open a non-mainland-mobile tel: URL');
+      await new Promise((resolve, reject) => {
+        const child = spawn('/usr/bin/open', [`tel:${to}`], {stdio:'ignore'});
+        child.on('error', reject);child.on('close', code => code === 0 ? resolve() : reject(Error(`open exited ${code}`)));
+      });
+    },
+    snapshot:() => run(ui, ['snapshot']),
+    press:t => run(ui, ['press', '--surface', t.surface, '--path', t.path.join('.'), '--expect', t.label]),
+    quitPhone:() => run(ui, ['quit-phone']),
+    async prepareRoute() {
+      const menu = await run(ui, ['menu-state']), input = await run(ui, ['default-input']);
+      const saved = {phoneMic:menu.mic, defaultInput:input.defaultInput};
+      if (menu.mic !== SYSTEM) await run(ui, ['select', '--section', 'mic', '--item', SYSTEM]);
+      const set = await run(ui, ['default-input', '--set', playDevice]);
+      if (set.defaultInput !== playDevice) throw Error('could not route BlackHole to the call microphone');
+      audit({type:'mac.route', phoneMic:SYSTEM, defaultInput:playDevice});
+      return saved;
+    },
+    async restoreRoute(saved) {
+      if (!saved) return;
+      if (saved.defaultInput && saved.defaultInput !== '?') await run(ui, ['default-input', '--set', saved.defaultInput]);
+      if (saved.phoneMic && saved.phoneMic !== SYSTEM) await run(ui, ['select', '--section', 'mic', '--item', saved.phoneMic]).catch(() => {});
+      audit({type:'mac.route-restored'});
+    },
+    /** One duplex helper per call: stdin -> BlackHole, call tap -> stdout, 8 kHz PCM16. */
+    openAudio({attemptId} = {}) {
+      const audio = new EventEmitter();
+      const args = ['duplex', '--rate', '8000', '--play-device', playDevice, '--tap', tapTargets.map(n => `name:${n}`).join(',')];
+      if (muteCallInRoom) args.push('--mute');
+      const child = spawn(audioBin, args, {stdio:['pipe', 'pipe', 'pipe']});
+      let carry = null, lastError = null, errText = '';
+      child.stdout.on('data', chunk => {
+        let pcm = carry ? Buffer.concat([carry, chunk]) : chunk;
+        carry = pcm.length % 2 ? pcm.subarray(pcm.length - 1) : null;
+        if (carry) pcm = pcm.subarray(0, pcm.length - 1);
+        if (pcm.length) audio.emit('audio', Buffer.from(pcm));
+      });
+      child.stderr.on('data', d => {
+        errText += d;let at;
+        while ((at = errText.indexOf('\n')) >= 0) {
+          const line = errText.slice(0, at);errText = errText.slice(at + 1);
+          let e;try {e = JSON.parse(line);} catch {continue;}
+          if (e.type === 'level') {audio.levels = {...audio.levels, [e.dir]:e};continue;}
+          if (e.type === 'error') lastError = e.reason;
+          audit({type:`mac.audio.${e.type}`, attemptId, ...e, t:undefined});
+        }
+      });
+      child.stdin.on('error', () => {});
+      child.on('error', error => {lastError = String(error.message);});
+      child.on('close', (code, signal) => audio.emit('closed', {code, signal, reason:lastError}));
+      return Object.assign(audio, {
+        levels:{},
+        write:pcm => child.stdin.writable && child.stdin.write(pcm),
+        close() {try {child.stdin.end();} catch {}setTimeout(() => child.kill('SIGTERM'), 500).unref?.();},
+      });
+    },
+  };
+}

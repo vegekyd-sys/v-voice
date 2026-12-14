@@ -35,7 +35,8 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
       if (!answer.answered) {
         if (answer.timeout) await dialer.cancel?.(uuid).catch(() => {});
         audit({type:'pstn.not-answered', attemptId:uuid, reason:answer.reason});
-        return outcome({status:'not-answered', reason:answer.reason ?? 'failed'});
+        // A dialer that stopped before anything left the phone says so (dialed:false).
+        return outcome({status:'not-answered', reason:answer.reason ?? 'failed', ...(answer.dialed === false ? {dials:0} : {})});
       }
       leg = answer.leg ?? await Promise.race([legArrived, new Promise(resolve => setTimeout(() => resolve(null), legTimeoutMs).unref?.())]);
       if (!leg) {audit({type:'pstn.no-media', attemptId:uuid});return outcome({status:'failed', reason:'no-media-leg'});}

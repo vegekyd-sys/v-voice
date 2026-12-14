@@ -31,11 +31,38 @@
 npm run test:pstn-bridge
 ```
 
-16 项本地测试：G.711/重采样、AudioSocket 分包、准入策略；端到端用**真实 TCP AudioSocket + 真实 Voice device-endpoint/session + 脚本化模型 socket + 模拟运营商**，覆盖接通、听（对方声音以 16 kHz 进模型）、说（模型 24 kHz 音频以 8 kHz 实时到对方）、插话取消与清空、双向挂断、四种未接通不重拨、Voice 拒绝/掉线回退、陌生腿拒绝、AMI 拨号报文与结果映射。
+SIP 中继接法的 16 项本地测试：G.711/重采样、AudioSocket 分包、准入策略；端到端用**真实 TCP AudioSocket + 真实 Voice device-endpoint/session + 脚本化模型 socket + 模拟运营商**，覆盖接通、听（对方声音以 16 kHz 进模型）、说（模型 24 kHz 音频以 8 kHz 实时到对方）、插话取消与清空、双向挂断、四种未接通不重拨、Voice 拒绝/掉线回退、陌生腿拒绝、AMI 拨号报文与结果映射。
 
 **未验**：真实运营商/中继/号码、真实 Asterisk（AMI Reason 码按常见定义，部署版本需核）、真实手机听感与延迟、回声、DTMF、长通话、并发。测试通过不代表能打通真实电话。
 
-## 部署还需要
+## 媒体接法二：mac-continuity（Mac + 接力通话）
+
+不要中继和 Asterisk：一台常开的 Mac 经苹果「来自 iPhone 的通话」借旁边一部插卡 iPhone 拨号，通话声音从 Mac 进出。`createMacContinuityLine()` 同时充当桥的 `dialer` 和 `media`，准入、Voice、插话、结束、回退全部沿用上面的 `bridge.mjs`。2026-12-15 在 macOS 26.1 上摸过机制，**没有拨过任何真实电话**，实测与未验见 `docs/experiments/pstn-cn-mac-continuity-2026-12-15.md`。
+
+```
+bridge.call（准入同上）
+  └─ mac-continuity.originate
+       readiness：接力通话已开、辅助功能、音频助手两项权限、BlackHole 在
+       open tel:+86…  →「电话」App 在通知中心弹确认横幅（FACETIME_NOTIFICATION：号码 / 呼叫 / 取消）
+       横幅号码必须与准入号码一致，否则按「取消」走人（dials:0）
+       音频路由：电话 App 麦克风保持「使用系统设置」，系统默认输入切到 BlackHole 2ch（结束后还原）
+       按一次「呼叫」→ 看通话界面：计时器连续两次读到且递增 = 接通 → emit('leg')
+  └─ leg：mac/pstn-mac-audio duplex（8 kHz PCM16）
+       上行：Core Audio process tap 抓通话进程输出（并在房间里静音）→ V
+       下行：V → BlackHole 2ch 输出 → 通话的麦克风
+       挂断：按「结束」并确认消失；不行就退出「电话」App（callservicesd 会断开它的通话）
+```
+
+- 屏幕是唯一的接通依据；声音活动不算（大陆运营商的彩铃、忙音、空号提示都是早媒体）。
+- 拿不准一律按失败结束并挂断：确认框没出现、号码不符、按下后界面没出现、读屏连续失败、未接通就消失（`ended-before-answer`，不冒充「忙/拒接」）。只有看到失败文字才报 `busy-or-rejected`；响铃到 `ringTimeoutMs` 或 40 s 后才消失报 `no-answer`。
+- `mac/pstn-mac-audio` 以自己为责任进程运行（自带 Info.plist），麦克风、系统录音两项授权只给它，不给 OpenClaw；缺授权时直接报错退出，不会弹框。只有 `request-permissions` 会请求。
+- 必须从 OpenClaw 节点（图形会话、有辅助功能）启动；SSH 下没有辅助功能，Core Audio 也不给 IO。
+
+文件：`mac-continuity.mjs`（状态机与读屏判定）、`mac-host.mjs`（真实宿主）、`mac/pstn-mac-ui.swift`（读屏、按键、菜单、默认输入、接力能力）、`mac/pstn-mac-audio.swift`（tap 与 BlackHole）、`mac/build.sh`、`mac-dry-run.mjs`（不拨号的拨号干跑）、`mac-loopback.mjs`（授权后的声音回环测量）。
+
+测试（`npm run test:pstn-bridge`，共 29 项）新增 13 项：按实测结构构造的确认横幅解析、最近通话/小组件里的时间不被当成通话计时、接通后双向音频与对方挂断（真实 Voice 端点）、V 结束时按「结束」并确认、「结束」无效时退出「电话」、忙/消失/无人接听各拨一次且不开 Voice、单次计时闪现与响铃声音不算接通、拨号前的三种放弃（未就绪/无横幅/号码不符，dials:0）、读屏失败时挂断、`tel:` 只接受准入格式、回环测量的延迟与电平算法。通话中界面（「结束」按钮、计时器文字）目前是按 iOS/macOS 惯例写的假设，第一通真拨时要核对。
+
+## 部署还需要（SIP 中继接法）
 
 1. 企业主体开通的外呼线路（SIP 中继或厂商 SIP 对接）及其主叫号。
 2. 一台 Asterisk（PJSIP 中继 + AMI 账号 + AudioSocket），和桥同机或内网。
