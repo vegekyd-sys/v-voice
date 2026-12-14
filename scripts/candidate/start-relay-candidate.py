@@ -52,6 +52,8 @@ for item in manifest['files']:
 for name in [unit, tunnel]:
     assert not active(name), 'Own Candidate already running; use --stop first'
 with socket.socket() as probe:
+    # (As the server binds: connections of a just-stopped start, still in TIME-WAIT, do not hold the port.)
+    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     probe.bind(('127.0.0.1', port))
 
 pid = int(run('systemctl', 'show', source_unit, '-p', 'MainPID', '--value'))

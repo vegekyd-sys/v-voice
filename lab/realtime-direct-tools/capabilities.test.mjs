@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs} from './capabilities.mjs';
+import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs,traitsWith} from './capabilities.mjs';
 import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
 import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
@@ -84,11 +84,30 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   const {iphoneBrowserEcho}=await import('../gpt-live-h5/phone-echo.mjs');
   const iphone={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'};
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>iphoneBrowserEcho(m,iphone)),['gemini-4-live']);
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime','gemini-4-live']);
+  // (Ultra through SeedRealtime, which has its call while the camera is shared: camera-handover.mjs.)
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime','gemini-4-live','ultra']);
   // A model only reads sharp frames if it looks at frames at all.
   for(const m of Object.keys(MODEL_TRAITS))if(modelTraits(m).sharpFrames)assert.equal(modelTraits(m).directVision,true,m);
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live']);
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live','ultra']);
+  // A model that cannot see hands the call to one that can, whose traits are the call's meanwhile.
+  for(const m of Object.keys(MODEL_TRAITS))if(modelTraits(m).seeingVoice)assert.equal(modelTraits(modelTraits(m).seeingVoice).directVision,true,m);
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).seeingVoice),['ultra']);
   // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
-  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any'});
+  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any',ultra:null});
+});
+
+test('a Candidate sets only the lesson traits, and only to their values; unset is production',()=>{
+  assert.equal(traitsWith(undefined),modelTraits);
+  assert.equal(traitsWith(''),modelTraits);
+  const traits=traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:true},seeduplex:{explains:'speech'}}));
+  assert.equal(traits('seedrealtime').scriptAsResult,true);assert.equal(traits('seedrealtime').directVision,true,'the rest is kept');
+  assert.equal(traits('seeduplex').explains,'speech');
+  assert.deepEqual(traits('gpt-live-11'),modelTraits('gpt-live-11'));
+  assert.equal(modelTraits('seedrealtime').scriptAsResult,true,'SeedRealtime reads its scripts');
+  for(const m of ['seeduplex','gemini-4-live','gpt-live-11','grok'])assert.equal(modelTraits(m).scriptAsResult,undefined,m+' is untouched');
+  assert.equal(traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}}))('seedrealtime').scriptAsResult,false,'the way back');
+  assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{tools:'delegation'}})),/cannot be set/u);
+  assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{explains:'retell'}})),/cannot be set/u);
+  assert.throws(()=>traitsWith(JSON.stringify({doubao:{explains:'speech'}})),/Unknown model/u);
 });

@@ -1,3 +1,5 @@
+import {PcmResampler} from './pcm-input.mjs';
+export {PcmResampler};
 import {randomInt} from 'node:crypto';
 
 // The Voice service's own media leg to GPT Live: the ChatGPT (Codex) login is
@@ -15,29 +17,6 @@ const quiet=(pcm,bytes)=>{for(let i=0;i<bytes;i+=4)if(Math.abs(pcm.readInt16LE(i
 // Digital silence still arrives as packets; only audible frames are V speaking.
 const AUDIBLE=200;
 
-// Linear resampling with the interpolation phase carried across packets.
-export class PcmResampler {
-  constructor(from,to){
-    if(![16000,24000,48000].includes(from)||![24000,48000].includes(to))throw Error('不支持的采样率');
-    Object.assign(this,{from,to,seen:0,made:0,last:null});
-  }
-  push(bytes){
-    if(bytes.length%2)throw Error('PCM 帧不完整');
-    if(this.from===this.to||!bytes.length)return bytes;
-    const input=bytes.length/2,samples=new Int16Array(input+(this.last===null?0:1));
-    let offset=0;if(this.last!==null){samples[0]=this.last;offset=1;}
-    for(let i=0;i<input;i++)samples[i+offset]=bytes.readInt16LE(i*2);
-    // `seen` input samples have been consumed; samples[0] is input sample `start`.
-    const start=this.seen-(this.last===null?0:1),output=[];
-    for(;;this.made++){
-      const numerator=this.made*this.from,index=Math.floor(numerator/this.to)-start,fraction=(numerator%this.to)/this.to;
-      if(index+1>=samples.length)break;
-      output.push(Math.round(samples[index]*(1-fraction)+samples[index+1]*fraction));
-    }
-    this.seen+=input;this.last=samples[samples.length-1];
-    const result=Buffer.alloc(output.length*2);for(let i=0;i<output.length;i++)result.writeInt16LE(output[i],i*2);return result;
-  }
-}
 export function monoToStereo(mono){
   const result=Buffer.alloc(mono.length*2);
   for(let i=0;i<mono.length;i+=2){const sample=mono.readInt16LE(i);result.writeInt16LE(sample,i*2);result.writeInt16LE(sample,i*2+2);}

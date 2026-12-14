@@ -1,0 +1,51 @@
+{
+  "version": "voice-ultra.20261213.1",
+  "verifiedAt": "2026-12-13T12:02:00+08:00",
+  "sourceCommit": "a634321ba604b85948dc586c20193b717c632e82",
+  "mergePRs": [
+    417
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "c6f65cb6354a248560d97cc8831a231a15ac7bff",
+  "filesSha256": "01f90e3b4f690e2190b647d12765188e17c5622220e4ab3a890eff022d5fc2db",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-13T11:57:08+08:00",
+  "configuration": [
+    "web 新增 drop-in 97-voice-ultra.conf：VOICE_ULTRA=1、VOICE_BOARD_LOOK_WAIT_MS=4000（与候选一致，出图后等画面再说“做好了”）。Ultra 复用已有的讲解模型网关 key、ASR key 和实时语音 key。",
+    "91-voice-default-model.conf：VOICE_DEFAULT_MODEL 由 seedrealtime 改为 ultra；原文件备份在 V 的 /root。回滚默认模型只需改回这一行并重启 web。",
+    "devices 节点配置不变：音箱和 StackChan 仍用 SeedDuplex。访客入口只提供 SeedDuplex 和 GPT Live 1.1，不提供 Ultra。"
+  ],
+  "changes": [
+    "新模型 ultra（#417）：火山流式 ASR → Ultra（DeepSeek v4.1 flash ultrafast，经 AI Gateway，思考 low）→ 实时 key 的 TTS，用 V 的声音。Ultra 自己讲解并写画面提示，画板跟着翻页；后台工作仍交给 V。",
+    "话轮：来电者停顿时提前准备回答并暂缓播出（讲事情时 1.5 s，话没说完时 3 s），来电者接着说就不播。V 说话时的插话由 Ultra 自己判断：回“-”让 V 接着说，回一句话就停下改说这句；被放过的话在 V 说完后再判断一次。",
+    "查资料时插的话等结果回来一起答（最多 6 s），只答一次；结果回来时 V 已经答过就只说新的。",
+    "噪声：语音证据（#423）丢掉没有人声的句子；播放回声按无声调拼音比对（新依赖 pinyin-pro）。开相机时由 SeedRealtime 接管，12 s 没有画面后交回 Ultra。"
+  ],
+  "acceptance": [
+    "单元测试：合入 main 后 npm test 2128/2128，test:speaker-native、release_fleet_test、check:ios-shell 通过；#417 CI 与 main CI（a634321b）通过。",
+    "云端：Ultra 的插话判断用当天真实插话离线重放（每句 2 次），旧说法 11/30 被放过，新说法 1/30（明显对旁人说的话）。",
+    "合成通话（候选，合并后的 29d27ae8，只问问题）：搜索时插一句只答一次并用了搜索结果；长讲解中说“停一下停一下”立即停下应答；首音频延迟 0.4–1.4 s。",
+    "真人：Tianyi 12-12 至 12-13 在网页候选上打了约十几通，12-13 说“我非常非常喜欢这个版本”，同意合入上线。",
+    "生产：两个节点运行 a634321b、filesSha256 一致、就绪；Gateway PID 未变；web 启动日志没有 Ultra 不可用的警告；HTTPS 首页 changelog.mjs 含新条目。"
+  ],
+  "knownIssues": [
+    "部分插话的判断在真实通话里与离线重放结果不一致，ultra-floor 记录已上线，待下一通真实通话查。",
+    "开相机时多数通话出现 vision-opening，即使没有明显用相机。",
+    "Ultra 查资料前有时不先说一句，会安静约 4 秒。"
+  ],
+  "notVerified": [
+    "生产上的 Ultra 通话：主人入口受飞书手机登录保护，合成拨号无法进入，访客入口不提供 Ultra。需要 Tianyi 真机打一通。",
+    "iOS App 里的 Ultra：此前所有真实通话都在网页上。",
+    "Ultra 在音箱和 StackChan 上：未开启。"
+  ]
+}

@@ -1,0 +1,338 @@
+import {splitSpoken} from './playback-position.mjs';
+
+// A changed ASR partial buys quiet time, never an unlimited extension.
+// Share the limit between a new answer and one over a playing line.
+export function correctionDelay(elapsedMs, judgeMs = 0) {
+  const quiet = Math.max(judgeMs, 4000);
+  return Math.max(0, Math.min(quiet, 3 * quiet - elapsedMs));
+}
+
+// A short "go on" lets the playing line finish. Anything else (including a
+// correction, or "let ME continue") must get a real decision. ASR sometimes
+// prefixes this request with a fragment of the very line on the speaker.
+const continueOnly = /^(?:好[的了]?|嗯+|行)?(?:那)?(?:你|您|请你?)?(?:继续|接着|往下)(?:说|讲|读)?(?:下去)?[呀啊吧哈啦哦]*$/u;
+const plain = text => String(text ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
+function asksOnlyToGoOn(heard, playback) {
+  if (/[?？]/u.test(heard)) return false;
+  if (continueOnly.test(plain(heard))) return true;
+  const phrases = heard.split(/[，。！、,!.]/u).map(plain).filter(Boolean);
+  if (phrases.length < 2 || !continueOnly.test(phrases.pop())) return false;
+  const line = plain(playback);
+  return phrases.every(part => /^(?:好[的了]?|嗯+|行)$/u.test(part) || part.length >= 3 && line.includes(part));
+}
+
+const IGNORED_TURN = Object.freeze({
+  ignored: true,
+  instruction: '刚才那句话不是对你说的，这次没有执行。保持安静，不要回应，你正在讲的内容会继续播完。',
+});
+
+/**
+ * The phone may still be speaking for many seconds after synthesis ended.
+ * One decision for sound, captions, tools and clears. While the caller speaks,
+ * only the original audio may pass. The reply either replaces it or disappears.
+ * Each session owns its own decision and timers, including during handover.
+ */
+export function createConversationFloor({floorJudge, speechYield, nativePlaybackPolicy, traitsOf, current, audit, emit, clearReply}) {
+  function stillPlaying(s) {
+    if (!s.playing) return null;
+    const position = s.playback.snapshot({chars: Array.from(s.playbackText.text).length});
+    return position?.scripted && position.remainingMs >= (speechYield?.minRemainingMs ?? 2000) ? position : null;
+  }
+
+  // The device may duck or hold even if no judge is configured. Always bound
+  // this wait independently of the judge and provider.
+  function endYield(s, retiredId) {
+    const wait = s.yieldWait;
+    if (!wait || retiredId && retiredId !== wait.responseId) return;
+    clearTimeout(wait.timer);
+    s.yieldWait = null;
+  }
+
+  function armYield(s, ms) {
+    const wait = s.yieldWait;
+    if (!wait) return;
+    clearTimeout(wait.timer);
+    if (ms) wait.ms = ms;
+    wait.timer = setTimeout(() => {
+      if (s.yieldWait !== wait || !current(s)) return;
+      s.yieldWait = null;
+      s.playback.paused(false);
+      const position = s.playback.snapshot();
+      if (position?.responseId !== wait.responseId) return;
+      emit(s, {type: 'input.speech.ignored', preservedResponseId: wait.responseId});
+      audit({type: 'input.speech.release', voiceSessionId: s.id, responseId: wait.responseId, remainingMs: position.remainingMs});
+    }, wait.ms ?? speechYield.decisionMs ?? 3000);
+    wait.timer.unref?.();
+  }
+
+  function begin(s) {
+    endYield(s);
+    const position = stillPlaying(s);
+    if (position && speechYield) {
+      s.yieldWait = {responseId: position.responseId, timer: null};
+      if (nativePlaybackPolicy === 'assisted') s.playback.paused(true);
+    }
+    if (!floorJudge || s.speakerRouting || s.floor && s.floor.state !== 'dropped') return;
+    s.floor = position ? {state: 'heard', responseId: position.responseId, position, held: []} : null;
+  }
+
+  function end(s, recognized) {
+    // A verdict on the preceding "mm" can arrive in the middle of the next
+    // utterance. Its suppression must end before this final is judged.
+    if (recognized && s.floor?.state === 'dropped' && s.bridge?.answersFloor === true) begin(s);
+    const floor = s.floor;
+    if (floor?.state === 'heard') {
+      if (recognized) {
+        // Some providers announce the end before they send the words.
+        clearTimeout(floor.timer);
+        floor.timer = setTimeout(() => {
+          if (current(s) && s.floor === floor && floor.state === 'heard') open(s);
+        }, 2500);
+        floor.timer.unref?.();
+      } else {
+        open(s);
+        s.bridge?.floorVerdict?.('none');
+      }
+    }
+    if (!s.yieldWait) return;
+    if (recognized) armYield(s);
+    else { endYield(s); s.playback.paused(false); }
+  }
+
+  function reset(s) {
+    clearTimeout(s.floor?.timer);
+    s.floor = null;
+  }
+
+  function releaseDropped(s) {
+    if (s.floor?.state === 'dropped') reset(s);
+  }
+
+  function open(s) {
+    const floor = s.floor;
+    if (!floor) return;
+    reset(s);
+    for (const item of floor.held) item.deliver();
+  }
+
+  function retire(s, id) {
+    if (id == null) return;
+    const retired = s.droppedReplies ??= new Set();
+    retired.add(id);
+    if (retired.size > 8) retired.delete(retired.values().next().value);
+  }
+
+  // Keep the unread part from the beginning of the interrupted sentence.
+  function keepCutRest(s, position) {
+    const chars = Array.from(s.playbackText?.text ?? '');
+    if (!chars.length || !(position?.totalMs > 0)) { s.cutRest = null; return; }
+    let at = Math.min(chars.length, Math.round(chars.length * position.playedMs / position.totalMs));
+    while (at > 0 && !/[。！？!?；;\n]/u.test(chars[at - 1])) at--;
+    const text = chars.slice(Math.max(0, at)).join('').trim();
+    s.cutRest = text ? {text, at: Date.now()} : null;
+  }
+
+  function cut(s, floor) {
+    const id = floor.responseId;
+    keepCutRest(s, floor.position);
+    retire(s, id);
+    clearReply(s, 'addressed', {retiredResponseId: id});
+    open(s);
+    s.bridge?.floorVerdict?.('cut', {clearedResponseId: id});
+  }
+
+  function ignore(s, call) {
+    if (!call) return;
+    try { s.bridge.submitToolResult(call.callId, IGNORED_TURN); } catch {}
+  }
+
+  function drop(s) {
+    const floor = s.floor;
+    if (!floor || floor.state === 'dropped') return;
+    floor.state = 'dropped';
+    clearTimeout(floor.timer);
+    for (const item of floor.held) {
+      retire(s, item.responseId);
+      ignore(s, item.call);
+    }
+    floor.held = [];
+    endYield(s);
+    s.playback.paused(false);
+    s.bridge?.floorVerdict?.('dropped');
+    const event = {type: 'input.speech.ignored', preservedResponseId: floor.responseId};
+    if (floor.heard) Object.assign(event, {reason: 'not-addressed', text: floor.heard, turnId: floor.turnId});
+    emit(s, event);
+  }
+
+  function judge(s, heard, turnId) {
+    const floor = s.floor;
+    if (floor?.state !== 'heard') return;
+    clearTimeout(floor.timer);
+    Object.assign(floor, {state: 'judging', heard, turnId});
+    if (floor.followed && s.playing) {
+      floor.position = s.playback.snapshot({chars: Array.from(s.playbackText.text).length}) ?? floor.position;
+    }
+    const {responseId, position} = floor;
+    if (s.floorAsked?.responseId !== responseId) {
+      s.floorAsked = {responseId, request: s.latestUserTurn?.text ?? '', passed: []};
+    }
+    const asked = s.floorAsked;
+    function rule(verdict) {
+      if (floor.resolved) return;
+      floor.resolved = true;
+      clearTimeout(floor.timer);
+      const stale = !current(s) || s.floor !== floor || floor.state !== 'judging';
+      const outcome = stale ? 'stale' : verdict?.toV === true ? 'cut' : verdict?.toV === false ? 'dropped' : 'fallback';
+      audit({type: 'floor.judged', voiceSessionId: s.id, responseId, turnId, heard,
+        toV: verdict?.toV ?? null, probability: verdict?.probability ?? null, ms: verdict?.ms ?? null,
+        outcome, held: floor.held.length, ...(verdict?.reason ? {reason: verdict.reason} : {})});
+      if (stale) return;
+      if (outcome === 'cut' || outcome === 'fallback' && traitsOf(s).providerTurnEvents === true) {
+        cut(s, floor);
+      } else if (outcome === 'fallback') {
+        open(s);
+        armYield(s, speechYield?.addressedMs);
+      } else {
+        asked.passed = [...asked.passed, heard].slice(-3);
+        drop(s);
+      }
+    }
+
+    if (asksOnlyToGoOn(heard, s.playbackText.text)) {
+      rule({toV: false, ms: 0, reason: 'go-on'});
+      return;
+    }
+    // Ultra can answer this from its own conversation. All other providers
+    // use the independent judge. Either route has one cancellable deadline.
+    const own = traitsOf(s).floorOverSpeech === true && s.bridge?.answersFloor === true;
+    const timeout = speechYield?.judgeMs ?? 3000;
+    if (own) {
+      const started = Date.now();
+      // A model deadline is not the caller's deadline. Each changed partial of
+      // a correction gets the same quiet window. Bound even a broken stream
+      // that keeps rewriting the partial, and never change the other judges.
+      floor.extend = () => {
+        clearTimeout(floor.timer);
+        floor.timer = setTimeout(() => rule(null), correctionDelay(Date.now() - started, timeout));
+        floor.timer.unref?.();
+      };
+      floor.extend();
+      floor.answer = toV => rule({toV, ms: Date.now() - started});
+      return;
+    }
+    floor.timer = setTimeout(() => rule(null), timeout);
+    floor.timer.unref?.();
+    const {said, ahead} = splitSpoken(s.playbackText.text, position.playedMs, position.totalMs);
+    const recent = [asked.request, ...asked.passed].filter(Boolean).slice(-4).map(text => ({role: 'user', text}));
+    void Promise.resolve().then(() => floorJudge({said, ahead, heard, recent})).then(rule, () => rule(null));
+  }
+
+  function holds(s, responseId) {
+    if (responseId != null && s.droppedReplies?.has(responseId)) return true;
+    return Boolean(s.floor && (responseId == null || responseId !== s.floor.responseId));
+  }
+
+  function gate(s, kind, responseId, deliver, call) {
+    if (!holds(s, responseId)) return deliver();
+    if (s.floor?.state === 'dropped' || s.droppedReplies?.has(responseId)) {
+      ignore(s, call);
+      retire(s, responseId);
+      audit({type: 'floor.dropped', voiceSessionId: s.id, kind, responseId: responseId ?? null});
+      return;
+    }
+    s.floor.held.push({deliver, responseId, call});
+  }
+
+  // An interrupted line may be resumed with a new ID while the caller speaks.
+  function follow(s, metadata) {
+    const floor = s.floor;
+    if (!floor?.follows || metadata?.source !== 'injected-speech' || metadata.responseId == null ||
+        metadata.responseId === floor.responseId) return;
+    Object.assign(floor, {responseId: metadata.responseId, follows: false, followed: true});
+  }
+
+  function callbacks(s) {
+    const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
+    return {
+      awaitingFloorAnswer,
+      onFloorInputProgress() { if (awaitingFloorAnswer()) s.floor.extend(); },
+      scriptedPlaying: () => Boolean(floorJudge && current(s) && !s.speakerRouting && stillPlaying(s)),
+      spokenSoFar() {
+        const position = current(s) && stillPlaying(s);
+        return position ? splitSpoken(s.playbackText.text, position.playedMs, position.totalMs) : null;
+      },
+      // Ultra heard a correction before it had decided whether to speak.
+      // Keep the original line and playback position, forget only the
+      // uncommitted reply and give the joined utterance a fresh decision.
+      onFloorRevision(id) {
+        const old = s.floor;
+        if (!awaitingFloorAnswer() || !id || id === old.responseId) return false;
+        clearTimeout(old.timer);
+        old.resolved = true;
+        retire(s, id);
+        s.floor = {state: 'heard', responseId: old.responseId, position: old.position,
+          held: old.held.filter(item => item.responseId !== id)};
+        return true;
+      },
+      onFloorAnswer(toV) {
+        // Without a pending decision the bridge must cut its own old line.
+        if (!awaitingFloorAnswer()) return false;
+        s.floor.answer(typeof toV === 'boolean' ? toV : null);
+        return true;
+      },
+      onInputSpeech(active, detail) {
+        if (!current(s)) return;
+        const recognized = detail?.recognized === true;
+        if (active && detail?.typed) releaseDropped(s);
+        if (!detail?.typed && (s.nativeDuplex || (s.seeing && traitsOf(s).nativeDuplex) || traitsOf(s).providerTurnEvents === true)) {
+          if (active) begin(s);
+          else end(s, recognized);
+        }
+        // GPT reports speech boundaries here before sending a final transcript.
+        // Don't let background speech start while the caller is still talking.
+        if (!detail?.typed && !s.speakerRouting && s.userSpeaking !== active) {
+          if (active) s.replyDelivery?.inputStarted();
+          s.userSpeaking = active;
+          s.lastUserAt = Date.now();
+        }
+        emit(s, active ? {type: 'input.speech.started'} : {type: 'input.speech.stopped', recognized});
+      },
+    };
+  }
+
+  return {
+    callbacks, open, releaseDropped, judge, holds, gate, follow, endYield,
+    // A camera handover invalidates the entire outgoing playout, including
+    // a queued successor whose first packet has not reached the phone yet.
+    switched(s) {
+      const previous = s.floor;
+      reset(s);
+      endYield(s);
+      s.playback.paused(false);
+      s.floorAsked = s.cutRest = null;
+      for (const item of previous?.held ?? []) {
+        retire(s, item.responseId);
+        ignore(s, item.call);
+      }
+      const position = s.playback.snapshot();
+      for (const id of [previous?.responseId, position?.responseId, s.activeResponseId]) retire(s, id);
+      if (s.responseActive || s.playing || position || previous) clearReply(s, 'handover');
+      // The outgoing recognizer may never report a stop after being held.
+      // The incoming voice starts with its own speech and playback events.
+      s.userSpeaking = false;
+      if (s.playing) {
+        s.playing = false;
+        s.playbackStateAt = Date.now();
+        s.bridge?.playbackState?.(false);
+      }
+    },
+    dropEcho(s) {
+      // This echo is a later ASR event. It cannot veto a real interruption
+      // already waiting for the speaking model's answer.
+      if (s.floor?.state === 'judging' && s.floor.answer) return;
+      drop(s);
+    },
+    toolStarted(s) { if (s.yieldWait?.timer) armYield(s); },
+    close(s) { reset(s); endYield(s); },
+  };
+}

@@ -1,0 +1,42 @@
+// How a page of the board is drawn smaller to fit its panel (ui/board.jsx useFit),
+// kept apart from the page itself so that it can be tested without a browser.
+
+/**
+ * The zoom at which a page fits a panel `room` high: tried at full size, then
+ * smaller, never below `least`. `measure(zoom)` draws the page at that zoom and
+ * returns its height. The zoom of the last pass is returned without being drawn.
+ */
+export function fitZoom({measure, room, least, passes = 4}) {
+  let zoom = 1;
+  for (let pass = 0; pass < passes; pass++) {
+    const height = measure(zoom);
+    if (height <= room + 1 || zoom <= least) break;
+    zoom = Math.max(least, zoom * Math.max(.72, Math.sqrt(room / height) * .99));
+  }
+  return zoom;
+}
+
+/**
+ * Within one panel and one set of pieces, a page's zoom only goes down.
+ * Some pieces lay themselves out by their own width (a flow stands its nodes in
+ * a row when there is room, else one under another): drawn smaller, the page
+ * gives them more room. At the edge of such a layout the page fitted at full
+ * size only while it was drawn smaller; drawn full size, the flow stood up, the
+ * page no longer fitted and was drawn smaller again, and so on: the whole page
+ * flipped between two sizes about twice a second (call of 12-11, a flow on a
+ * page that a list had just made too tall). Held at the smaller size it stays.
+ * A new panel size or a piece put on or taken off the page fits it afresh.
+ */
+export function createZoomHold() {
+  let panel = null, low = 1;
+  return {
+    /** The zoom to draw at, given what the page asks for now (`zoom`) in `panel` (any key for the panel's size). */
+    settle(next, zoom) {
+      if (next !== panel) { panel = next; low = zoom; return zoom; }
+      low = Math.min(low, zoom);
+      return low;
+    },
+    /** The page's pieces changed: the next fit starts afresh. */
+    reset() { panel = null; low = 1; },
+  };
+}

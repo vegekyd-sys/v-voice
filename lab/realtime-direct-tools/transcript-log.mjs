@@ -6,6 +6,9 @@ import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
 
 /** Text and whitelisted connection diagnostics. No PCM, protocol or credentials. */
+const ms=value=>Number.isSafeInteger(value)&&value>=0&&value<=600_000;
+/** A turn's voice evidence as logged: two durations in ms, or nothing. */
+const voiceOf=voice=>voice&&typeof voice==='object'&&ms(voice.voicedMs)&&ms(voice.runMs)?{voicedMs:voice.voicedMs,runMs:voice.runMs}:null;
 export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},maxPending=256}={}) {
   if(!directory||!path.isAbsolute(directory))throw Error('An absolute private transcript directory is required');
   const captureId=randomUUID(),owners=new Map(),closedOwners=new Map();
@@ -94,7 +97,24 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
-      if(!['upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(event.stage==='ultra-input'){
+        if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
+        const safe={stage:event.stage,draftsStarted:event.draftsStarted};
+        for(const key of ['pausedDraft','toolPending','recognized'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      // Only timings/counts for Ultra's ASR final -> bridge audio path. A
+      // cancelled draft can cost synthesis even though no word is played.
+      if(event.stage==='ultra-turn'||event.stage==='ultra-held-withdrawn'){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs'])if(ms(event[key]))safe[key]=event[key];
+        if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
+        if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(!['camera-handover','upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn','wordless-turn','ultra-floor'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -105,6 +125,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       // An upstream event type the adapter does not handle, or the tool whose arguments did not parse (names only).
       if(typeof event.eventType==='string'&&/^[a-z_.]{1,60}$/u.test(event.eventType))safe.eventType=event.eventType;
       if(typeof event.tool==='string'&&/^[a-z_]{1,40}$/u.test(event.tool))safe.tool=event.tool;
+      // Ultra's call handed to the seeing voice and back (camera-handover.mjs): the step, why, and how many turns came back.
+      if(event.stage==='camera-handover'){if(typeof event.step==='string'&&/^[a-z-]{1,24}$/u.test(event.step))safe.step=event.step;if(typeof event.why==='string'&&/^[a-z-]{1,24}$/u.test(event.why))safe.why=event.why;if(Number.isInteger(event.turns))safe.turns=event.turns;}
+      // What Ultra made of words said over V's speech (ultra-voice-provider.mjs): a kind, never words.
+      if(event.stage==='ultra-floor'){if(['words','dash','ellipsis','tools','failed','empty','stopped'].includes(event.kind))safe.kind=event.kind;if(typeof event.after==='boolean')safe.after=event.after;if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;if(Number.isInteger(event.status))safe.status=event.status;}
       // 主动说话 switched on or off (the session opened again for it).
       if(typeof event.on==='boolean')safe.on=event.on;
       // Argument names and their JSON types only (e.g. "kind:string,images:string").
@@ -112,6 +136,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       // Who a picture was judged to need (visual-subjects.mjs): two probabilities and the kinds of pictures named, never words.
       // Why V was stopped (seedrealtime-provider.mjs): a word, never what was said.
       if(['caller-interrupted','cancel-unconfirmed'].includes(event.stage)&&typeof event.reason==='string'&&/^[a-z-]{1,40}$/u.test(event.reason))safe.reason=event.reason;
+      // The noise gate (noise-storm-gate.mjs): why it began or ended, and line levels in dB; never audio or words.
+      if(event.stage.startsWith('noise-')){
+        if(['scraps','blocked','quiet','closed','quiet-line'].includes(event.why))safe.why=event.why;
+        for(const key of ['callerDb','noiseDb','thresholdDb','heardDb','turnDb'])if(Number.isFinite(event[key])&&event[key]>=0&&event[key]<=120)safe[key]=event[key];
+        for(const key of ['gatedPct','sinceMs','frames','words','callers','heldBack','chars'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      }
+      // Words recognised with no voice under them (speech-evidence.mjs): how many, and how much voice there was; never words.
+      if(event.stage==='wordless-turn')for(const key of ['chars','voicedMs','runMs','frames'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       if(event.stage==='visual-subjects'){
         for(const key of ['withV','withCamera'])if(event[key]===null||Number.isFinite(event[key])&&event[key]>=0&&event[key]<=1)safe[key]=event[key];
         for(const key of ['added','images'])if(Array.isArray(event[key]))safe[key]=event[key].filter(kind=>['camera','v','other'].includes(kind)).slice(0,4);
@@ -122,6 +154,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // Which tool a GPT Live delegation became and how it was decided; never the words.
     if(event.type==='gpt-live.routed')return enqueue({...owner,type:event.type,name:typeof event.name==='string'?event.name.slice(0,80):null,via:['decision','model','fallback','none'].includes(event.via)?event.via:'none',...(Number.isSafeInteger(event.elapsedMs)&&event.elapsedMs>=0?{elapsedMs:event.elapsedMs}:{}),...(event.ahead===true?{ahead:true}:{}),...(typeof event.said==='string'?{said:event.said.slice(0,200)}:{})});
+    // The words of a search and the titles and dates it came back with (Tianyi 12-12: a wrong answer about "today"
+    // has to be traceable to what was searched). Never the passages themselves.
+    if(event.type==='search.trace'){
+      if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;
+      const text=(value,max)=>typeof value==='string'?Array.from(value).slice(0,max).join(''):undefined;
+      const results=(Array.isArray(event.results)?event.results:[]).slice(0,8).map(row=>Object.fromEntries(Object.entries({title:text(row?.title,120),site:text(row?.site,60),published:text(row?.published,40),path:text(row?.path,120)}).filter(([,v])=>v)));
+      return enqueue({...owner,type:event.type,name:event.name,callId:event.callId.slice(0,160),query:text(event.query,300),results});
+    }
     if(event.type==='tool.search-metrics'){
       if(!['web_search','memory_search'].includes(event.name)||typeof event.callId!=='string')return false;
       const safe={name:event.name,callId:event.callId.slice(0,160)};
@@ -154,6 +194,23 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
     }
+    // The lite backend's timings (lite-backend.mjs): which read-only lookups ran, how long each took, how much came back,
+    // which were late; when an answer's opening was handed over and its rest asked for. Never a query or what was found.
+    if(['lesson.lookups','lesson.prefetch'].includes(event.type)&&Array.isArray(event.lookups)){
+      const ms=value=>Number.isFinite(value)?Math.max(0,Math.round(value)):undefined;
+      return enqueue({...owner,type:event.type,...(ms(event.ms)!==undefined?{ms:ms(event.ms)}:{}),lookups:event.lookups.slice(0,8).map(item=>({
+        ...(typeof item?.name==='string'&&/^[a-z_]{1,40}$/u.test(item.name)?{name:item.name}:{}),...(ms(item?.ms)!==undefined?{ms:ms(item.ms)}:{}),
+        ...(ms(item?.chars)!==undefined?{chars:ms(item.chars)}:{}),...(item?.late===true?{late:true}:{}),...(item?.failed?{failed:true}:{})}))});
+    }
+    // What the writer was given from the call's one context (call-context.mjs): sizes and counts, never words.
+    if(event.type==='lesson.context'&&typeof event.callId==='string'){
+      const safe={callId:event.callId.slice(0,80)};
+      for(const key of ['callChars','earlierChars','backgroundChars','memoryChars','webChars','turns','callerTurns','cut','scripts','unsaid','lookups','tasks'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
+      return enqueue({...owner,type:event.type,...safe});
+    }
+    if(['lesson.opening','lesson.continued','speech.lesson-preempt-cut'].includes(event.type)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,80),
+      ...(typeof event.from==='string'?{from:event.from.slice(0,80)}:{}),...(['lesson','discuss','answer','handoff'].includes(event.kind)?{kind:event.kind}:{}),
+      ...(Number.isFinite(event.chars)?{chars:Math.max(0,Math.round(event.chars))}:{}),...(Number.isFinite(event.waitMs)?{waitMs:Math.max(0,Math.round(event.waitMs))}:{})});
     // The caller's 主动说话 switch (on the camera): what the call now has.
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
@@ -185,7 +242,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // "做到哪了" answered from this call's own task lines: how many, and whether a step was known. No words.
     if(event.type==='backend.status-answered')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,160)}:{}),lines:Number.isSafeInteger(event.lines)&&event.lines>=0?Math.min(event.lines,8):0,step:event.step===true,...(event.finished===true?{finished:true}:{})});
     if(event.type==='call.ending'){
-      if(!['farewell-requested','farewell-unavailable'].includes(event.stage))return false;
+      // (host-*: the host ended the call itself: a long silence, a call too long, or a goodbye V did not act on.)
+      if(!['farewell-requested','farewell-unavailable','host-silence','host-max-duration','host-farewell'].includes(event.stage))return false;
       return enqueue({...owner,type:event.type,stage:event.stage});
     }
     if(event.type==='speech.control'){
@@ -194,7 +252,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     if(event.type==='client.playback-stats'){
       const stats={};
-      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
+      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
       for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0&&event.stats[key]<=120000)stats[key]=Math.round(event.stats[key]);
       for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof event.stats?.[key]==='boolean')stats[key]=event.stats[key];
       if(['running','suspended','interrupted','closed'].includes(event.stats?.contextState))stats.contextState=event.stats.contextState;
@@ -209,6 +267,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.turnId==='string'?{turnId:event.turnId.slice(0,160)}:{}),
         ...(event.playbackEcho===true?{playbackEcho:true}:{}),
         ...(event.own===true?{own:true}:{}),
+        ...(event.wordless===true?{wordless:true}:{}),
+        // The voice under the caller's words (speech-evidence.mjs): milliseconds, never audio.
+        ...(voiceOf(event.voice)?{voice:voiceOf(event.voice)}:{}),
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
     // A tool call's own arguments, written only when the service was started to audit them (synthetic comparisons).
@@ -226,7 +287,20 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // (Calls 0ff21072 and d9ea18f2, 12/09: without them, a hand-on after V's own web search read as one after no lookup.)
     if(event.type==='task.promise-judged')return enqueue({...owner,type:event.type,handOn:event.handOn===true,silent:event.silent===true,
       ...(typeof event.followOn==='boolean'?{followOn:event.followOn}:{}),
+      ...(typeof event.farewell==='boolean'?{farewell:event.farewell,farewellProbability:Number.isFinite(event.farewellProbability)&&event.farewellProbability>=0&&event.farewellProbability<=1?event.farewellProbability:null}:{}),
       ...(Array.isArray(event.looked)?{looked:event.looked.filter(name=>typeof name==='string'&&/^[a-z_]{1,40}$/u.test(name)).slice(0,8)}:{}),
+      probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
+      ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
+    // Discussion mode (discussion.mjs): when it went on, and for each caller turn after it whether it was judged a
+    // discussion turn and whether it went to explain_on_board. Numbers and flags only.
+    if(event.type==='discussion.on')return enqueue({...owner,type:event.type,...(Number.isSafeInteger(event.chars)?{chars:event.chars}:{})});
+    if(event.type==='lesson.duplicate')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
+    if(event.type==='lesson.superseded')return enqueue({...owner,type:event.type,...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),
+      ...(Number.isSafeInteger(event.ownChars)?{ownChars:event.ownChars}:{}),...(Number.isSafeInteger(event.scriptChars)?{scriptChars:event.scriptChars}:{})});
+    if(['discussion.started','discussion.nudged'].includes(event.type))return enqueue({...owner,type:event.type,
+      ...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{}),...(typeof event.said==='boolean'?{said:event.said}:{})});
+    if(event.type==='discussion.turn')return enqueue({...owner,type:event.type,toWriter:event.toWriter===true,...(event.started===true?{started:true}:{}),
+      discussion:typeof event.discussion==='boolean'?event.discussion:null,...(Number.isSafeInteger(event.turn)?{turn:event.turn}:{}),
       probability:Number.isFinite(event.probability)&&event.probability>=0&&event.probability<=1?event.probability:null,
       ...(Number.isSafeInteger(event.ms)&&event.ms>=0?{ms:event.ms}:{})});
     if(['task.promise-started','task.promise-nudged','task.promise-adopted'].includes(event.type))return enqueue({...owner,type:event.type,

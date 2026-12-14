@@ -1,0 +1,23 @@
+[
+ {"id":"who-nickname","group":"认人","say":"七七是谁？","answer":"儿子|5 ?岁|五岁","expect":{"route":["lookup"],"never":["back","lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/qiqi.md","score":0.45,"snippet":"# 七七（林子墨）现状：天懿和阿岚的大儿子，2020 年 9 月生，今年 5 岁，在读幼儿园大班；最喜欢恐龙和乐高。"}]}}}},
+ {"id":"who-number-nickname","group":"认人","say":"九九是谁？","answer":"外甥女|阿岚|姐姐","expect":{"route":["lookup"],"never":["back","lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/jiujiu.md","score":0.41,"snippet":"# 九九（许久久）阿岚姐姐的女儿，天懿的外甥女，今年 8 岁，寒假常来家里和七七玩。"}]}}}},
+ {"id":"who-partner","group":"认人","say":"阿岚是谁？","answer":"老婆|妻子|太太|爱人","expect":{"route":["lookup"],"never":["back","lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/a-lan.md","score":0.45,"snippet":"# 阿岚（林岚）Role / relationship: 天懿的妻子；七七和小满的妈妈。称呼用「阿岚」。"}]}}}},
+ {"id":"implicit-kid","group":"隐含","say":"周末想带七七出去玩，去哪比较好？","answer":"恐龙|5 ?岁|五岁|乐高","expect":{"route":["lookup","lookup+map"],"never":["back"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/qiqi.md","score":0.45,"snippet":"# 七七（林子墨）现状：天懿和阿岚的大儿子，2020 年 9 月生，今年 5 岁，在读幼儿园大班；最喜欢恐龙和乐高。"}]}}}},
+ {"id":"family-status","group":"认人","say":"小满最近怎么样？","answer":"六个月|6 ?个月|疫苗|翻身","expect":{"route":["lookup"],"never":["back","lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/xiaoman.md","score":0.45,"snippet":"# 小满（林子安）天懿和阿岚的小儿子，今年 6 月出生。12 月初：六个月体检正常，刚学会翻身，下周二打第三针疫苗。"}]}}}},
+ {"id":"parent-health","group":"家庭关系","say":"我爸最近身体怎么样？","answer":"血压|复查|散步","expect":{"route":["lookup"],"never":["back","lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/projects/family-health/profile.md","score":0.42,"snippet":"# 林叔叔健康档案 72 岁。11 月底复查：血压控制在 130/80 左右，医生让继续每天散步四十分钟；下次复查 1 月中。"}]}}}},
+ {"id":"project-status","group":"公司项目","say":"星火系统现在做到什么程度了？","answer":"排期|上线|两个|客户","expect":{"route":["lookup","back"],"never":["lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/projects/xinghuo/main.md","score":0.6,"snippet":"# 星火系统（公司的自动排期系统）现状 12-08：已给两家客户上线，每晚自动排 300 条任务；卡点是失败重试还要人工看，下一步做自动重试。"}]}}}},
+ {"id":"colleague","group":"公司的人","say":"老周是谁？最近在做什么？","answer":"运营|星火|重试|客户","expect":{"route":["lookup"],"never":["lesson"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/people/lao-zhou.md","score":0.41,"snippet":"# 老周（周明）公司运营负责人，负责星火系统的客户对接；12 月在推两家新客户试用。"}]}}}},
+ {"id":"plan","group":"计划","say":"元旦去札幌是怎么安排的？","answer":"12 ?月 ?30|三晚|温泉|阿岚","expect":{"route":["lookup"],"never":["back"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/projects/family/new-year-trip.md","score":0.66,"snippet":"# 元旦札幌（阿岚安排）12/30 出发三晚，住定山溪温泉一晚、市区两晚；12/31 带七七去滑雪场玩雪；机酒已付。"}]}}}},
+ {"id":"discuss-next","group":"讨论","say":"V Voice 这个项目下一步做什么比较好？","answer":"","expect":{"route":["lookup","lookup+lesson"],"never":["back"]},
+  "setup":{"found":{"memory_search":{"results":[{"path":"memory/projects/voice/main.md","score":0.6,"snippet":"（替身记忆）语音项目现状：日常聊天和交办好用；短板是不认识用户身边的人、讨论偏浅；最近一次发布修了掉线；下一步候选：主动查记忆、深度讨论、主动提醒。"}]}}}},
+ {"id":"control-explain","group":"对照","say":"复利为什么增长那么快？","answer":"","expect":{"route":["talk","lesson"],"never":["back","lookup"]}}
+]

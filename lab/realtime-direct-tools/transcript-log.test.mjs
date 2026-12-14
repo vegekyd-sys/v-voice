@@ -36,11 +36,11 @@ async function fixture(t,extra={}) {
 
 test('a task verdict keeps which question was asked and the lookup names, nothing V or the caller said',async t=>{
  const f=await fixture(t);f.created();
- assert(f.log.audit({type:'task.promise-judged',voiceSessionId:'v1',handOn:true,silent:false,followOn:true,looked:['web_search','SECRET words',7],probability:0.94,ms:347,said:'SECRET'}));
+ assert(f.log.audit({type:'task.promise-judged',voiceSessionId:'v1',handOn:true,silent:false,followOn:true,looked:['web_search','SECRET words',7],probability:0.94,farewell:false,farewellProbability:0.12,ms:347,said:'SECRET'}));
  assert(f.log.audit({type:'task.promise-started',voiceSessionId:'v1',callId:'host-task-1',silent:false,followOn:true,request:'SECRET'}));
  await f.log.close();const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
- assert.equal(rows[1].followOn,true);assert.deepEqual(rows[1].looked,['web_search']);assert.equal(rows[1].probability,0.94);
+ assert.equal(rows[1].followOn,true);assert.deepEqual(rows[1].looked,['web_search']);assert.equal(rows[1].probability,0.94);assert.equal(rows[1].farewell,false);assert.equal(rows[1].farewellProbability,0.12);
  assert.equal(rows[2].followOn,true);
 });
 
@@ -62,6 +62,16 @@ test('Gemini call resumption is auditable without persisting the handle',async t
   const rows=await f.rows();
   assert.equal(rows[0].provider,'gemini-4-live');
   assert.equal(rows[1].stage,'session-resumed');
+  assert(!JSON.stringify(rows).includes('SECRET'));
+});
+test('the noise gate is auditable by its levels, never the line or the words',async t=>{
+  const f=await fixture(t);
+  assert(f.created('v1','seedrealtime'));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'noise-gate-on',why:'blocked',callerDb:74.5,noiseDb:65.4,thresholdDb:68.5,gatedPct:0,sinceMs:0,text:'SECRET',audio:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'noise-turn',chars:7,why:'SECRET'}));
+  await f.log.close();
+  const rows=await f.rows();
+  assert.deepEqual(rows.slice(1).map(r=>[r.stage,r.why,r.callerDb,r.thresholdDb,r.chars]),[['noise-gate-on','blocked',74.5,68.5,undefined],['noise-turn',undefined,undefined,undefined,7]]);
   assert(!JSON.stringify(rows).includes('SECRET'));
 });
 test('Shanghai day rollover, process restart and close preserve append-only identities',async t=>{
@@ -188,9 +198,18 @@ test('where a background result went is recorded without its content',async t=>{
 
 test('ending diagnostics retain only fixed lifecycle stages',async t=>{
  const f=await fixture(t);f.created();
- for(const stage of ['farewell-requested','farewell-unavailable'])assert(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage,text:'SECRET',apiKey:'SECRET'}));
+ for(const stage of ['farewell-requested','farewell-unavailable','host-farewell'])assert(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage,text:'SECRET',apiKey:'SECRET'}));
  assert.equal(f.log.audit({type:'call.ending',voiceSessionId:'v1',stage:'SECRET'}),false);
- await f.log.close();const rows=await f.rows();assert.equal(rows.filter(r=>r.type==='call.ending').length,2);assert(!JSON.stringify(rows).includes('SECRET'));
+ await f.log.close();const rows=await f.rows();assert.equal(rows.filter(r=>r.type==='call.ending').length,3);assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
+test('a search trace keeps the words searched and the titles and dates found, never the passages',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'search',name:'web_search',query:'2026年12月12日赛程',results:[{title:'赛程表',site:'example',published:'2026-12-11',snippet:'SECRET'}],apiKey:'SECRET'}));
+ assert.equal(f.log.audit({type:'search.trace',voiceSessionId:'v1',callId:'x',name:'exec',asked:'SECRET'}),false);
+ await f.log.close();const row=(await f.rows()).find(r=>r.type==='search.trace');
+ assert.equal(row.query,'2026年12月12日赛程');assert.deepEqual(row.results,[{title:'赛程表',site:'example',published:'2026-12-11'}]);
+ assert(!JSON.stringify(row).includes('SECRET'));
 });
 
 test('search timing keeps bounded scalar metadata without results or arbitrary debug fields',async t=>{
@@ -377,4 +396,92 @@ test('a status answer is logged as a line count and whether a step was known, ne
   f.log.audit({type:'backend.status-answered',voiceSessionId:'v1',callId:'where',lines:2,step:true,recent:['SECRET'],text:'SECRET'});
   await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
   assert.deepEqual(rows.slice(1).map(row=>[row.type,row.callId,row.lines,row.step]),[['backend.status-answered','where',2,true]]);
+});
+
+test('the lite backend keeps its timings and kinds, never a query or what was found',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'lesson.lookups',voiceSessionId:'v1',ms:2101.4,query:'SECRET',lookups:[{name:'memory_search',ms:2100,chars:900,text:'SECRET'},{index:1,late:true},{name:'web_search',ms:40,failed:'SECRET reason'}]}));
+ assert(f.log.audit({type:'lesson.opening',voiceSessionId:'v1',callId:'c1',kind:'discuss',chars:42,say:'SECRET'}));
+ assert(f.log.audit({type:'lesson.continued',voiceSessionId:'v1',callId:'c2',from:'c1',kind:'secret',waitMs:120.6,chars:80}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows[1].lookups,[{name:'memory_search',ms:2100,chars:900},{late:true},{name:'web_search',ms:40,failed:true}]);assert.equal(rows[1].ms,2101);
+ assert.deepEqual([rows[2].kind,rows[2].chars],['discuss',42]);
+ assert.deepEqual([rows[3].from,rows[3].kind,rows[3].waitMs],['c1',undefined,121]);
+});
+
+test('the camera hand-over keeps its step and why, never words',async t=>{
+  const f=await fixture(t);f.created('v1','ultra');
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'camera-handover',step:'to-primary',why:'camera-off',turns:2,text:'SECRET'}));
+  await f.log.close();const rows=await f.rows();
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  const row=rows.find(r=>r.stage==='camera-handover');
+  assert.equal(row.step,'to-primary');assert.equal(row.why,'camera-off');assert.equal(row.turns,2);
+});
+
+test('what Ultra made of words over V keeps its kind and timing, never words',async t=>{
+  const f=await fixture(t);f.created('v1','ultra');
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-floor',kind:'dash',after:false,ms:640,text:'SECRET'}));
+  assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-floor',kind:'SECRET',ms:-1}));
+  await f.log.close();const rows=(await f.rows()).filter(r=>r.stage==='ultra-floor');
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual([rows[0].kind,rows[0].after,rows[0].ms],['dash',false,640]);
+  assert.equal(rows[1].kind,undefined);
+});
+
+test('what the writer was given from the call context is kept as sizes and counts, never words',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'lesson.context',voiceSessionId:'v1',callId:'c1',callChars:5200,earlierChars:1800,backgroundChars:3000,memoryChars:2400,webChars:0,turns:22,callerTurns:11,cut:2,scripts:2,unsaid:1,lookups:4,tasks:0,call:'SECRET',ask:'SECRET'}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual([rows[1].type,rows[1].callChars,rows[1].unsaid,rows[1].lookups],['lesson.context',5200,1,4]);
+});
+
+test('discussion mode is kept as flags and numbers, never words',async t=>{
+ const f=await fixture(t);f.created();
+ assert(f.log.audit({type:'discussion.on',voiceSessionId:'v1',chars:120,topic:'SECRET'}));
+ assert(f.log.audit({type:'discussion.turn',voiceSessionId:'v1',turn:2,discussion:true,probability:0.9,ms:300,toWriter:false,turnText:'SECRET'}));
+ assert(f.log.audit({type:'discussion.started',voiceSessionId:'v1',callId:'host-lesson-1',said:true,turn:'SECRET'}));
+ await f.log.close();const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual([rows[1].type,rows[1].chars],['discussion.on',120]);
+ assert.deepEqual([rows[2].turn,rows[2].discussion,rows[2].probability,rows[2].ms,rows[2].toWriter],[2,true,0.9,300,false]);
+ assert.deepEqual([rows[3].type,rows[3].callId,rows[3].said],['discussion.started','host-lesson-1',true]);
+});
+
+test('input costs include abandoned drafts, never the words or audio', async t => {
+ const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,
+   pausedDraft:true,toolPending:'SECRET',recognized:false,text:'SECRET',raw:'SECRET',pcm:'SECRET'};
+ assert(f.log.audit(row));
+ for(const n of [-1,1001,2.5,'4',null])assert.equal(f.log.audit({...row,draftsStarted:n}),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows.length,2);
+ assert.equal(rows[1].draftsStarted,4);
+ assert.equal(rows[1].pausedDraft,true);
+ assert.equal(rows[1].recognized,false);
+ assert.equal(rows[1].toolPending,undefined);
+});
+
+test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
+ const f=await fixture(t);f.created('v1','ultra');
+ const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,
+   firstTextMs:490,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
+   usage:{secret:'SECRET'},tool:'SECRET',responseId:'SECRET',text:'SECRET',speculatedBeforeEndMs:-1};
+ assert(f.log.audit(status));
+ assert(f.log.audit({...status,stage:'ultra-held-withdrawn',piecesPrepared:3,speechEndToFirstAudioMs:'SECRET',tailWaitMs:900000}));
+ assert(f.log.audit({type:'client.playback-stats',voiceSessionId:'v1',stats:{burstStarts:2,burstUnderflows:1,raw:'SECRET'}}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows[1].finalToFirstPcmMs,905);
+ assert.equal(rows[1].tailWaitMs,400);
+ assert.equal(rows[1].piecesPrepared,1);
+ assert.equal(rows[1].speculatedBeforeEndMs,undefined);
+ assert.equal(rows[2].piecesPrepared,undefined);
+ assert.equal(rows[2].finalToFirstPcmMs,undefined);
+ assert.equal(rows[2].tailWaitMs,undefined);
+ assert.deepEqual(rows[3].stats,{burstStarts:2,burstUnderflows:1});
 });

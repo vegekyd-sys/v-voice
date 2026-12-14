@@ -6,6 +6,7 @@
 import {photoCount} from './board-photo.mjs';
 import {BOARD_INSTRUCTIONS} from './board-director.mjs';
 import {applyOp, emptyScene, loose, normalizeOp} from './board-scene.mjs';
+import {thinkInstructions, thoughtOf} from './lite-backend.mjs';
 
 const pieces = BOARD_INSTRUCTIONS.slice(BOARD_INSTRUCTIONS.indexOf('# 区块（block.t）'), BOARD_INSTRUCTIONS.indexOf('# 怎么画'));
 // The diagram kit (board-scene.mjs): the shapes a lesson is built from, beyond
@@ -184,7 +185,16 @@ const MAX_SENTENCES = 12;
 const latin = text => { const letters = text.replace(/[^\p{L}]/gu, ''); return letters.length > 0 && letters.replace(/[^A-Za-z]/gu, '').length / letters.length > .6; };
 // A sentence is cut at 60 characters, or 200 where it is written in Latin letters.
 // (What is said aloud carries no highlighter marks: V's backend once wrote **几分钱** into the script.)
-const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, MAX_SENTENCES).map(line => Array.from(line).slice(0, latin(line) ? 200 : 60).join(''));
+// A sentence longer than a line may be is cut where a clause ends, not inside a word. (Asked for 36 characters a
+// sentence, a discussion's writer wrote 61, and a cut at 60 left V saying 「不确定性不」.)
+const clipLine = (line, max) => {
+  const chars = Array.from(line);
+  if (chars.length <= max) return line;
+  const head = chars.slice(0, max);
+  const at = Math.max(...['。', '！', '？', '；', '，', '、', '：', '!', '?', ';', ',', ':'].map(mark => head.lastIndexOf(mark)));
+  return (at >= max / 2 ? head.slice(0, at + 1) : head).join('');
+};
+const sentences = value => (Array.isArray(value) ? value : []).map(line => String(line ?? '').replaceAll('*', '').replace(/\s+/gu, ' ').trim()).filter(Boolean).slice(0, MAX_SENTENCES).map(line => clipLine(line, latin(line) ? 200 : 120));
 /** The script as V is given it: sentences in Latin letters need a space between them. */
 export const spokenScript = lines => lines.reduce((all, line) => all + (all && /[A-Za-z0-9.,!?'")]$/u.test(all) && /^[A-Za-z0-9"'(]/u.test(line) ? ' ' : '') + line, '');
 const asks = line => /[？?]\s*$/u.test(line);
@@ -405,7 +415,29 @@ export function parseIllustration(text, said, taken = []) {
  */
 // Beside a picture from the caller's camera (prepare's `picture`).
 export const CAMERA_NOTE = '用户开着相机，后面附的是镜头的当前画面。用户说的「这个」「我手里的」「眼前的」指画面里的东西，以画面为准，topic 是 V 从画面认出的名字；屏幕上已有的作品和照片不是它。画面里看不清的细节不编。';
-export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, resultMs = 14000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0} = {}) {
+/**
+ * The writer's picture-hint rules, for a voice that explains in its own words and writes its hints inline (Ultra:
+ * ultra-voice-provider.mjs, a 〔hint〕 after each sentence). The same vocabulary and the same asks as the writer's
+ * (diagrams of every kind, 3–6 a page, photographs, galleries, drawn pictures), so a page drawn from what Ultra says
+ * is as rich as a lesson's. From the show section to the end; the parts about the writer's JSON input are reworded.
+ */
+export function voiceHintRules(instructions = SCRIPT_INSTRUCTIONS) {
+  const text = String(instructions ?? ''), at = text.indexOf('# 画面提示');
+  if (at < 0) return '';
+  return [
+    [/^- (?:每一项的 show 说这一句 say|show 和 say 一样长，show 的第 i 条说第 i 句)\s*念出来时屏幕上该出现什么；这一句不需要新东西就写空字符串 ""。/mu, '- 每句话后面紧跟一个〔画面提示〕，写这一句说出来时屏幕上该出现什么；这一句不需要新东西就不写方括号。方括号里的字不会念出来，一句只写一个，不要攒到最后。'],
+    [/输入里 make 为 true 时，/gu, ''],
+    [/输入里的 assets 是这通电话里已经生成的作品（编号、名字、画面里有什么）/gu, '屏幕素材现状里写着这通电话已经生成的作品（编号、名字、画面里有什么）'],
+    [/讲稿/gu, '你说的话'],
+  ].reduce((rules, [from, to]) => rules.replace(from, to), text.slice(at)).trim();
+}
+
+export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, resultMs = 14000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0, think = null} = {}) {
+  // `think` (lite-backend.mjs, VOICE_LESSON_THINK=1): the tool is V's one tool for depth. The writer also decides
+  // whether to explain, discuss, answer in a line or offer a hand-off, and is given the call's words and its lookups.
+  // {opening: n}: the first n sentences are handed over as soon as they are written (`onPart`), the rest when done.
+  const plainScript = scriptInstructions;
+  if (think) scriptInstructions = thinkInstructions(scriptInstructions);
   // Callers who are not the owner (`quiet`): how a lesson went is kept, what was asked and said is not.
   const hushed = new Set();
   const record = event => keep(hushed.has(event?.voiceSessionId) ? Object.fromEntries(['type', 'voiceSessionId', 'ok', 'writer', 'scripted', 'durationMs', 'failure', 'none', 'add', 'earlyMs', 'earlyKept'].filter(key => key in event).map(key => [key, event[key]])) : event);
@@ -434,6 +466,8 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
   }
   return {
     available: Boolean(complete && director),
+    /** The lite backend's settings (lite-backend.mjs), or null: the lesson tool as before. */
+    think,
     /** A task's result is about to be told: the page takes it as a new subject (board-director.mjs `subject`). */
     subject: owner => director?.subject?.(owner),
     wantsPhotos: words=>Boolean(photoGallery && photoCount(words)),
@@ -442,7 +476,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
      * `picture` ({bytes, type}): what the caller's camera shows now, when the call's voice model is looking at it
      * (live-frame.mjs). The writer is given it beside the request: what "this" is, is in the picture.
      */
-    async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null} = {}) {
+    async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null, conversation = '', call = '', earlier = '', background = '', memory = '', web = '', onPart = null} = {}) {
       if(photoGallery && !result && photoCount(ask))return photoGallery({owner,ask,topic,signal});
       const started = now();
       if (quiet) { hushed.add(owner); if (hushed.size > 500) hushed.delete(hushed.values().next().value); }
@@ -453,40 +487,67 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       // for the same question would flash by before the lesson arrives.)
       if (!scripted) director.hold?.(owner); else director.expect?.(owner);
       const before = told.get(owner);
+      // (A finished task told as a script is a lesson as before: the writer is not asked to decide anything.)
+      const thinking = Boolean(think) && scripted && !result;
       const camera = picture?.bytes?.length && /^image\/(?:jpeg|png|webp)$/u.test(picture.type ?? '') ? picture : null;
       const withPicture = text => camera ? [{type: 'text', text}, {type: 'image_url', image_url: {url: `data:${camera.type};base64,${camera.bytes.toString('base64')}`}}] : text;
-      const messages = [{role: 'system', content: scripted ? scriptInstructions : LESSON_INSTRUCTIONS},
-        {role: 'user', content: withPicture(JSON.stringify({topic: String(topic ?? '').slice(0, 400), audience: String(audience ?? '').slice(0, 80) || '成年人', today: new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}),
-          ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(before ? {before} : {}), ...(result ? {source: 'result'} : {}),
+      let input = {topic: String(topic ?? '').slice(0, 400), audience: String(audience ?? '').slice(0, 80) || '成年人', today: new Date(now()).toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}),
+          // (With the call's own context, `call` holds every answer written in it and whether it was heard: no `before`.)
+          ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(before && !(thinking && call) ? {before} : {}), ...(result ? {source: 'result'} : {}),
+          // (Thinking: the call so far and what was looked up for it; lite-backend.mjs THINK_HEAD says how each is used.)
+          ...(thinking && call ? {call: String(call)} : thinking && conversation ? {conversation: Array.from(String(conversation)).slice(-2400).join('')} : {}),
+          ...(thinking && earlier ? {earlier: String(earlier)} : {}), ...(thinking && background ? {background: Array.from(String(background)).slice(0, 7000).join('')} : {}),
+          ...(thinking && memory ? {memory: Array.from(String(memory)).slice(0, 3000).join('')} : {}), ...(thinking && web ? {web: Array.from(String(web)).slice(0, 3000).join('')} : {}),
           // Things already made in this call that the lesson may show, and whether it may ask for a picture to be drawn (board-assets.mjs).
           ...(scripted && assets.length ? {assets} : {}), ...(scripted && make ? {make: true} : {}),
           // What was looked up for this lesson (a search, V's memory), then the standing references.
-          ...([reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).length ? {reference: [reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).join('\n\n')} : {}), ...(camera ? {camera: CAMERA_NOTE} : {})}))}];
+          ...([reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).length ? {reference: [reference && Array.from(String(reference)).slice(0, 6000).join(''), lessonReference(`${topic} ${ask}`)].filter(Boolean).join('\n\n')} : {}), ...(camera ? {camera: CAMERA_NOTE} : {})};
+      // With the call's own context the call comes last, then the caller's words: what came before and what was looked
+      // up is read first, and what is happening now is nearest to the answer.
+      if (thinking && call) { const {call: sofar, ask: words, ...rest} = input; input = {...rest, call: sofar, ...(words ? {ask: words} : {})}; }
+      const messages = [{role: 'system', content: scripted ? (think && !thinking ? plainScript : scriptInstructions) : LESSON_INSTRUCTIONS},
+        {role: 'user', content: withPicture(JSON.stringify(input))}];
       // (`early`: once the script's first lines are written, its page is started from them while
       // the rest is still being written; then V's voice does not wait for a page. One writer only:
       // with two racing, the lines might be from the script that is not used.)
-      let sent = null;
-      const onText = scripted && early > 0 && !fallback ? text => {
-        if (sent || signal?.aborted) return;
+      let sent = null, opened = null;
+      const opening = thinking && onPart ? Math.max(0, Math.floor(Number(think.opening ?? 2)) || 0) : 0;
+      const onText = scripted && (early > 0 && !fallback || opening) ? text => {
+        if (signal?.aborted || sent && (opened || !opening)) return;
         const part = partialScript(text);
-        if (!part || part.say.length < early) return;
-        sent = {script: spokenScript(part.say), ms: now() - started};
-        director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true, ...(result ? {result: true} : {})});
+        if (!part) return;
+        if (!sent && early > 0 && part.say.length >= early) {
+          sent = {script: spokenScript(part.say), ms: now() - started};
+          director.note(owner, {title: part.title, ask, script: sent.script, lines: part.say.map((line, index) => ({say: line, show: part.show[index]})), partial: true, ...(result ? {result: true} : {})});
+        }
+        // The opening goes to the voice as soon as it is written, for a lesson or a discussion (an answer is a line or
+        // two and a hand-off needs its task, so those wait for the end). partialScript counts only lines whose say and
+        // show are both closed.
+        const kind = /"kind"\s*:\s*"([a-z]+)"/u.exec(text)?.[1];
+        if (opening && !opened && ['lesson', 'discuss'].includes(kind) && part.say.length >= opening) {
+          opened = {count: opening, kind, script: spokenScript(part.say.slice(0, opening)), ms: now() - started};
+          onPart({kind, say: opened.script, sentences: part.say.slice(0, opening)});
+        }
       } : null;
       // A finished task told in full is a longer script: more tokens and more time to write it.
-      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 2500} : {preferMs, totalMs};
-      let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse: scripted ? parseScript : parseLesson, ...room, onText});
+      // Thinking: the strong writer takes longer for a long answer, and once its opening is spoken the rest must be its
+      // own; the fallback is used only if it fails (`thinkMs`).
+      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 2500} : thinking ? {preferMs: think.thinkMs ?? 16000, totalMs: (think.thinkMs ?? 16000) + 2000} : {preferMs, totalMs};
+      const parse = scripted ? (thinking ? text => { const script = parseScript(text); return script ? {...script, ...thoughtOf(text)} : null; } : parseScript) : parseLesson;
+      let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse, ...room, onText});
       // A single writer that came back with something unusable (a reply cut short, as in call 83315f5d) is asked once more.
-      if (!lesson && !fallback && !signal?.aborted && now() - started < room.preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse: scripted ? parseScript : parseLesson, preferMs: room.preferMs, totalMs: room.preferMs, budget: room.budget});
+      if (!lesson && !fallback && !signal?.aborted && !opened && now() - started < room.preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse, preferMs: room.preferMs, totalMs: room.preferMs, budget: room.budget});
       const say = lesson ? spokenScript(lesson.say) : '';
       if (scripted) {
         record({type: 'board.lesson', voiceSessionId: owner, topic, audience, ask, ok: Boolean(lesson), writer: lesson?.writer ?? null, scripted: true, durationMs: now() - started, say: lesson?.say ?? null, show: lesson?.show ?? null,
-          ...(sent ? {earlyMs: sent.ms, earlyKept: Boolean(lesson) && say.startsWith(sent.script)} : {})});
+          ...(sent ? {earlyMs: sent.ms, earlyKept: Boolean(lesson) && say.startsWith(sent.script)} : {}), ...(thinking ? {kind: lesson?.kind ?? null, handoff: Boolean(lesson?.handoff)} : {}),
+          ...(opened ? {openingMs: opened.ms, openingKept: Boolean(lesson) && say.startsWith(opened.script)} : {})});
         if (!lesson) { director.expect?.(owner, 0); return null; }
         told.delete(owner); told.set(owner, {title: lesson.title, say});
         while (told.size > 200) told.delete(told.keys().next().value);
         director.note(owner, {title: lesson.title, ask, script: say, lines: lesson.say.map((line, index) => ({say: line, show: lesson.show[index]})), ...(result ? {result: true} : {})});
-        return {say, sentences: lesson.say};
+        // `rest`: what is still to be said after an opening already handed over (the sentences after it).
+        return {say, sentences: lesson.say, ...(thinking ? {kind: lesson.kind, handoff: lesson.handoff} : {}), ...(opened ? {opened: opened.count, rest: lesson.writer === 'preferred' ? spokenScript(lesson.say.slice(opened.count)) : ''} : {})};
       }
       record({type: 'board.lesson', voiceSessionId: owner, topic, audience, ask, ok: Boolean(lesson), writer: lesson?.writer ?? null, durationMs: now() - started, say: lesson?.say ?? null, drawn: lesson?.ops ?? null});
       if (!lesson) { director.release?.(owner); return null; }
@@ -495,6 +556,28 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       // Held for as long as the script takes to say (about five characters a second), plus a margin.
       director.present(owner, lesson.ops, Math.round(Array.from(say).length / (latin(say) ? 13 : 5) * 1000) + 8000);
       return {say, sentences: lesson.say};
+    },
+    /** Whether the board draws an answer from its speaker's own picture hints (`narrate`). */
+    narrates: Boolean(director?.streams === true && complete),
+    /** The writer's own picture-hint rules, reworded for a voice that writes them inline (`voiceHintRules`). */
+    hintRules: director?.streams === true && complete ? voiceHintRules(plainScript) : '',
+    /**
+     * An answer V wrote with a picture hint for each line (a voice model that explains in its own words, Ultra):
+     * the board takes them as a lesson's notes and draws the page as richly as for a script. `partial`: the first
+     * lines, while the rest is written. Returns whether the board took them.
+     */
+    narrate({owner, ask = '', title = '', lines = [], partial = false, result = false} = {}) {
+      if (!owner || director?.streams !== true || !complete) return false;
+      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, result ? MAX_SENTENCES * 2 : MAX_SENTENCES);
+      if (!kept.some(line => line.show)) return false;
+      const words = spokenScript(kept.map(line => line.say));
+      if (!partial) {
+        record({type: 'board.lesson', voiceSessionId: owner, ask, ok: true, writer: 'voice', scripted: true, ...(result ? {result: true} : {}), say: kept.map(line => line.say), show: kept.map(line => line.show)});
+        told.delete(owner); told.set(owner, {title: String(title ?? ''), say: words});
+        while (told.size > 200) told.delete(told.keys().next().value);
+      }
+      director.note(owner, {title: String(title ?? '').slice(0, 40), ask, script: words, lines: kept, ...(partial ? {partial: true} : {}), ...(result ? {result: true} : {})});
+      return true;
     },
     /**
      * The other way to write a lesson (experiment): V's own backend agent, with

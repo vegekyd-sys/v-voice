@@ -1,0 +1,43 @@
+{
+  "version": "voice-noise-gate.20261211.1",
+  "verifiedAt": "2026-12-11T14:40:00+08:00",
+  "sourceCommit": "ebaa6b22732f4567cee27bb60b381f9298934f7f",
+  "mergePRs": [
+    406
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "a20efa8beff67f2e565f198a8faf08c26f80123b",
+  "filesSha256": "dc36eaffab8652899f289c368e237b57f6dd6dbdc079d5af306fec5ad5854c2b",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-11T14:36:01+08:00",
+  "configuration": [
+    "生产配置不变：web rtc-h5.env 的 VOICE_MODEL_TRAITS 仍为 {\"gpt-live-11\":{\"explains\":\"lesson\"},\"seedrealtime\":{\"scriptAsResult\":false}}，没有 noiseGate 覆盖，所以 SeedRealtime 和 SeedDuplex 默认开启 noiseGate:'storm'；要关掉，用 VOICE_MODEL_TRAITS 把 noiseGate 设成 'off'。VOICE_NOISE_GATE_TRACE 只在候选上打开，生产不开。"
+  ],
+  "changes": [
+    "噪声风暴闸门（#406，lab/noise-storm-gate.mjs）：豆包接入层只在线路吵、而且噪声挡住 V 的时候启用。比来电者小很多的帧换成极轻的底噪；对噪声轮次的回答按回声丢掉，被停的讲解马上续播。线路安静时从不启用。通话日志记录 noise-gate-on/off/held 和 noise-turn，只记音量。首页新增更新日志条目。"
+  ],
+  "acceptance": [
+    "合成 App 来电（自编电台噪声，只问问题）：不开闸门 2/2 讲解一句没讲出来；开闸门后讲解 0.3 秒内续播，完整讲完；安静对照不受影响。合成通话共 39 通，全部记在账本上。",
+    "Tianyi 真机测试候选（开着电视）：12-11 13:49 第一版把来电者本人很轻的一句话当成噪声丢掉，因此加了「线路安静时不启用」；14:14 第二通没有丢任何一句，两段讲解都完整讲完（这通闸门没有启用）。Tianyi：“表现还可以”，同意先上线。",
+    "#406 CI、main CI（ebaa6b22）通过；npm test 2013/2013；两个节点都运行 ebaa6b22 且就绪；Gateway PID 1959582 不变；生产 changelog.mjs 含新条目。"
+  ],
+  "knownIssues": [
+    "还没在真出租车里测过。",
+    "安静线路上，豆包有时每 0.4 秒开一个轮次，持续约 10 秒（12-08 起就有），续播的结果可能没讲出来。",
+    "讲解进行中来电者插问时，判断话轮的模型可能选择继续讲，不回答。",
+    "SR scriptAsResult 在生产仍是关闭的。"
+  ],
+  "notVerified": [
+    "线上通话里闸门启用的情况：上线后还没有线上通话。"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "version": "voice-lookup.20261211.2",
+  "verifiedAt": "2026-12-11T02:47:00+08:00",
+  "sourceCommit": "115c8709c1df5cdd44fbc91d796625af87219b14",
+  "mergePRs": [
+    402
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "11acb79ec090db84812dfcee0d8b921090729f83",
+  "filesSha256": "448ddacc7a91f625f1f2f47a990e8ac603fb31ffe27e23915e69944db88ea5e7",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-11T02:45:23+08:00",
+  "configuration": [
+    "生产配置不变：web rtc-h5.env 仍为 VOICE_LESSON_THINK=1 与 VOICE_MODEL_TRAITS={\"gpt-live-11\":{\"explains\":\"lesson\"},\"seedrealtime\":{\"scriptAsResult\":false}}；devices voice.env 仍为 VOICE_MODEL_TRAITS={\"seedrealtime\":{\"scriptAsResult\":false}}。"
+  ],
+  "changes": [
+    "撤回 #395（回声判定统一）：echo-guard.mjs 及其在 SeedDuplex 适配器、session.mjs、Gemini 适配器中的使用回到合并前；回退后的运行文件与 Tianyi 验收过的 lookup-combined 候选一致。",
+    "保留 #391（先查再答）、#392（轻后台讨论）、#394（本人链接通话报告）、#351（SR 念讲稿，生产关闭）。",
+    "原因：voice-lookup-echo.20261211.1 上线后，生产 SR 通话里同一句用户话被连续转写多次、每次重开回答（12-09、12-10 各 0 次，12-11 01 点 28 次），Tianyi 描述为“不断在自己插话”。"
+  ],
+  "acceptance": [
+    "候选 revert-check-20261211（4fded84d，与发布代码一致，生产配置）：Tianyi 12-11 02:35 用 iPhone App 真机通话（SR，3.5 分钟，7 轮）：同一句重复转写 0、重连 0、turn-stuck 0；讨论“非常扎实，讲得很好”，同意上线。",
+    "同一候选合成电话（只问问题，不交后台）：SR 两通（无回声、外放回声 0.5）先查再答、先了解再建议、讨论、普通问答均通过，重复转写 0，各一次讲解播完时 turn-stuck 重连（老问题）；GPT Live 1.1 一通通用问答正常。合成输入，非硬件验收。",
+    "#402 CI、main CI（115c8709）通过；npm test 2010/2010；check:ios-shell、test:speaker-native、release_fleet_test、verify-package 通过。",
+    "两节点 115c8709、filesSha256 一致且 ready；运行目录无 echo-guard.mjs；运行进程环境含上述配置；未重启 Gateway。"
+  ],
+  "knownIssues": [
+    "偶尔 V 先说“已经在办了”，几秒后才交给后台；后台结果有时念成长汇报。",
+    "SR 对部分“讲讲…”问题自己口头回答，不调用讲解工具。",
+    "SR 长讲解播完时偶有一次 turn-stuck 重连（12-09 起即有，lookup-combined 候选同样），不掐断讲解。",
+    "#351 外放第一段讲解没声未修（草稿 #400），SR scriptAsResult 在生产关闭。",
+    "#395 引起 SR 同一句重复转写的根因未定位；#395 与 #397 在根因查明并真机验证前不再上线。"
+  ],
+  "notVerified": [
+    "GPT Live 1.1 的上线验收串联电话未接通（与真机通话同时拨出，原因未查），只有一通通用问答。",
+    "本人链接的电话纪要卡在真群里未看过。"
+  ]
+}

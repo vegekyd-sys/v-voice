@@ -1,5 +1,71 @@
 # Changelog
 
+## 2026-12-13 — Smoother turns and follow-ups during lookups and image generation (`voice-natural-turns.20261213.1`)
+
+- Ultra keeps the playback position from the moment the caller starts speaking. It can prepare an answer during a short tail and withdraw unheard replies and undispatched actions when the caller revises a request. Fresh microphone speech still counts when recognition stalls.
+- Follow-ups can proceed while another tool is running. Ultra groups results from the same model turn and can briefly acknowledge long waits or a confirmed image display. Everyday answers leave more room for the caller while requested explanations and stories can run to completion.
+- During an Ultra call, SeedRealtime can take over while the caller is speaking with the camera open. Camera close returns the conversation to Ultra, retires queued speech and ignores frames still in flight. The camera view supports proactive speech. The last camera frame remains available in the call for up to three minutes, unless superseded.
+- A picture that finishes during a long explanation can be announced at a sentence boundary. An interruption or camera handover clears outdated speech, including queued replies. A rejected image request can be corrected without duplicating jobs that actually started.
+- GPT Live 1.1 isolates late events by reply. SeedRealtime discards interrupted audio based on playback progress. Shared delivery, echo matching and PCM conversion reduce redundant work. Web playback can start early with sufficient audio in reserve.
+- The board saves rapid picture corrections in order and publishes complete snapshots for later calls.
+
+## 2026-12-13 — Ultra is V's voice: streaming ASR → Ultra → TTS in V's voice (`voice-ultra.20261213.1`)
+
+#417. A new model `ultra` (DeepSeek v4.1 flash ultrafast through the AI Gateway, thinking low) that hears through Volc streaming ASR, answers and explains in its own words with picture hints for the board, and speaks through the realtime key's TTS in V's voice. Trait `explains:'speech'`: no lesson writer and no `explain_on_board`; backend work still goes to V. Checked by unit tests (2128), cloud probes and synthetic calls on the candidate, and by Tianyi on about a dozen real web calls (12-12 to 12-13).
+
+- Turn-taking: answers are prepared in the caller's pauses and held (1.5 s while they are telling something, 3 s after an unfinished sentence), and withdrawn unheard if they go on.
+- Words over V's speech: Ultra's own reply is the verdict. "-" lets V's speech play on (backchannel, side talk); words stop it and are said instead. Words that got "-" are weighed again once V has finished. `ultra-floor` records the kind of each verdict, never words.
+- Lookups: words said while a lookup is out wait for its result (up to 6 s) and are answered once; a result round after V already answered says only what is new.
+- Noise: speech evidence (#423, trait `wordless:'drop'`); playback echo compared by toneless pinyin (new dependency `pinyin-pro`).
+- Camera: Ultra cannot see, so while the camera is shared SeedRealtime takes the call with the recent turns, and hands it back after 12 s without frames.
+- Production config: `VOICE_ULTRA=1` and `VOICE_DEFAULT_MODEL=ultra` (was `seedrealtime`, still in the menu). Ultra uses the lesson writer's gateway key, the ASR key and the realtime key already set.
+- Not yet tried: Ultra in the iOS App (all real calls so far were on the web page); Ultra on speakers and StackChan.
+
+## 2026-12-12 — Discussions stay with the writer; one acknowledgement; dated searches; goodbye ends the call (`voice-discussion.20261212.1`)
+
+Combines #408, #409, #410, #411, #412, #413, #414, #415, #416 and #418 in `claude/combined-20261212`. Checked on the combined candidate with synthetic SeedRealtime and GPT Live 1.1 calls (questions only) and by Tianyi on a real phone (12-12 13:01, 14:59).
+
+- Discussion mode (#412, #418): the writer is V thinking for itself, with the call's own context. Once a discussion has started, the voice model gets a silent note to hand follow-ups back to the writer; if the voice model only acknowledged a discussion turn without calling it, the host starts the writer (`discussion.started`). The begin result tells the model to say one short line and not answer itself; a model that answers anyway (80+ characters) has the script dropped (`lesson.superseded`). Synthetic SR call: 5/5 discussion turns went to the writer, script about 8 s after the question, no doubles.
+- Lessons are never cut for V's own answer (#408, #411); a lesson halted by a wordless turn resumes at once and the model is told it was not finished (#415).
+- Search (#414): the voice prompt carries the Shanghai date and time and asks for concrete dates in time-sensitive queries; web results carry a note to convert foreign local dates to Beijing time. `search.trace` logs queries and result titles.
+- Goodbye (#416): the per-turn judge also asks whether the caller is saying goodbye (0.8); if the model did not end the call, the host does (`host-farewell`). The Decisions evaluator now asks each question in its own request (it only ever sent the first).
+- Board (#409, #410): no flicker between two zoom levels; a call's board is kept with its report and replayed beside the conversation.
+- Call minutes on DeepSeek's own API without thinking (#413).
+- Production config: `VOICE_LESSON_THINK_GATEWAY_API_KEY` set and `VOICE_LESSON_THINK_REASONING=high`, as on the candidate.
+- Known issues: background TV speech can be taken as the caller; memory can steer a discussion's angle; the host can start the writer after V asked the caller a question; foreign sports schedules can still be mixed up across dates; a places lookup ignored a location that had been found.
+
+## 2026-12-11 — In a noisy place, SeedRealtime no longer silences V: noise storm gate (`voice-noise-gate.20261211.1`)
+
+On a production call from a taxi (12-11 09:48) SeedRealtime took the radio and navigation for the caller, opened a turn about every second and stopped V's speech each time to answer it: a lesson was never heard for 73 s, then the session failed. The service has no setting for this (raw protocol: `turn_detection` and `push_to_talk` ignored; muting or turning the line down cancels V's speech), so #406 gates the line in the Doubao adapter, only while noise holds V back (`lab/noise-storm-gate.mjs`, trait `noiseGate:'storm'` for SeedRealtime and SeedDuplex, `'off'` by `VOICE_MODEL_TRAITS`):
+
+- The caller's voice is learned from turns V answered (the loudest recent one). The gate starts after four unanswered scraps in 12 s, or when V is held back by 2 s of sound 6 dB under the caller — never on a quiet line (background at least 18 dB under the caller).
+- Frames under the threshold become a faint hiss (turning down is not enough: the recognizer evens out levels). A turn that passed nothing for 0.4 s on end is noise; its answer is dropped like an echo's and halted speech resumes at once.
+- The call log keeps the gate's stages (`noise-gate-on/off/held`, `noise-turn`; levels only).
+
+Synthetic App calls with made-up radio (questions only): without the gate 2/2 lessons never heard; with it lessons resumed within 0.3 s and played in full; quiet calls unchanged. Tianyi tested the candidate on a real phone with a TV on (12-11 13:49, 14:14): the first build dropped a soft sentence of the caller's, so the quiet-line rule was added; on the second call nothing was dropped and both lessons were told in full (the gate did not start). Not yet tested in a real taxi. Known issue, not from this change: on a quiet line SR sometimes opens a turn every 0.4 s for ~10 s (as on 12-08), and a resumed result can go unheard.
+
+## 2026-12-11 — SeedRealtime stops re-answering the same sentence: #395 (one echo judge) reverted (`voice-lookup.20261211.2`)
+
+After `voice-lookup-echo.20261211.1` went live (00:51), production SeedRealtime calls began re-transcribing the same user sentence several times in a row (none on 12-09 and 12-10, 28 in the first hour), each one starting the reply again; the 01:10 call's periodic one-word inputs appeared in the same window. This release reverts the #395 merge (echo-guard.mjs and its use in the SeedDuplex adapter, session and Gemini provider) and keeps #391, #392, #394 and #351 as released. The root cause is being found with offline replay of those calls before #395 comes back.
+
+Tianyi accepted it on a real iPhone call to the candidate (12-11 02:35, SeedRealtime, seven turns): no repeated transcriptions or reconnects, and the discussion was solid (「讨论也非常扎实」). The earlier known issue that discussions argued from stale project memory is closed; the homepage entry says so.
+
+## 2026-12-11 — V looks things up first and thinks with you; owner-link call reports; one echo judge (`voice-lookup-echo.20261211.1`)
+
+Combines #394, #395 and #396 (#391 + #392, with #351 underneath) in `claude/voice-lookup-echo-release`. Tianyi accepted the lookup candidate (`lookup-combined-20261210`) on a real phone on 12-10; the combined candidate `owner-echo-20261211` was checked with synthetic SR and GPT Live 1.1 calls on the release config.
+
+- Look things up first (#391): `memory_search` and the voice prompt tell the model to look up a person, nickname, project or plan the caller mentions, and what it needs to know about the caller before advising, instead of guessing or asking back. Shared 10-question eval: SR 15/20, GPT Live 1.1 16/20 (13 and 12 with the lite backend alone).
+- Lite backend for discussion (#392, `VOICE_LESSON_THINK=1`): the lesson tool also takes "what do you think / what next" questions; a writer looks up memory and the web in parallel (1.2–1.9 s), hands over its first two sentences, then the rest. Real content starts 7–10 s after the question. Discussion pictures are kept to simple comparisons and notes. GPT Live 1.1 explains with lessons (`VOICE_MODEL_TRAITS` `{"gpt-live-11":{"explains":"lesson"}}`).
+- A spoken line over the 60-character limit is cut where a clause ends, and discussion lines up to 120 characters are kept whole (was cut mid-word).
+- Owner-link call reports (#394): `conversation-calls.mjs` `begin()` no longer skips the owner entry, so a call from the owner link with a confirmed reply target gets the same status card and call report as group-entry calls instead of one card per turn. Its "full conversation" link is `/voice/?call=<id>` and opens only where the owner link is signed in.
+- One echo judge (#395): `echo-guard.mjs` is built once per call and asked by every adapter; model differences are only the `echo` trait (`lines`, `answer`, `untagged`). Behaviour is unchanged. Sixteen other per-model forks are listed in `docs/research/echo-unify-20261210/README.md` for later.
+- SeedRealtime reading its own lesson scripts (#351) ships with the trait switched off in production (`"seedrealtime":{"scriptAsResult":false}`): with the phone on speaker the first lesson of a call was silent for 15–50 s on synthetic calls. Lessons on SR stay inserted as before; the switch is turned on by config once that is fixed. #351's notes:
+  - `MODEL_TRAITS.seedrealtime` gets `scriptAsResult:true`: the `explain_on_board` call is held until the script is written and is answered with the script, which the model reads word for word (`READ_SCRIPT` in `seeduplex-realtime-provider.mjs`). Before, the service spoke the script as an inserted turn (`speech_text_buffer.commit`), which SeedDuplex's protocol stops generating the moment anyone, or V's own echo, is heard: with echo, 1-7 s of a 30 s script was played while the caption showed all of it. Accepted by Tianyi on Candidate `lesson-b-accept-20261206` (12/06). The way back: `VOICE_MODEL_TRAITS='{"seedrealtime":{"scriptAsResult":false}}'`.
+  - SeedDuplex is unchanged: on it the caller waited 4.9-6.7 s for a lesson's first sound against 3.0-3.9 s on production, and a bystander's line cut the reading (8 synthetic calls each side, `docs/candidates/doubao-lesson-delivery-20261206.md`). It gets the trait once both are fixed and A/B'd again.
+  - The board's mark follows what V actually said: when the quote, name and figure of a step are not found, a bigram match of the spoken sentence finds the step (`board-scene.mjs` `reworded()`), for every model.
+  - A script is flagged as one to read (`script:true`) only on a held call, so Gemini 4 Live announces lessons with production's wording. GPT Live 1.1, Gemini 4 Live and Grok send the model word-for-word what production sends.
+- Known issues, not fixed here: project memory that has not been updated in a while is discussed as it was; V sometimes says a task is under way a few seconds before handing it on; a backend result is sometimes read as a long report; SR answers some "讲讲…" questions in its own words instead of calling the lesson tool; on SR a lesson's first sound comes about 9.5 s after the question on synthetic calls; with heavy synthetic echo SR can go quiet after dropping its answer to its own echo (as on production since #385).
+
 ## 2026-12-10 — SeedRealtime turns that end; fuller lessons with visible arrows (`voice-turns-lessons.20261210.1`)
 
 Combines #385, #386, #387 and #388 in `claude/voice-turns-lessons-release`; Tianyi accepted both candidates on a real phone on 12-10, and the release review's fixes were added after.

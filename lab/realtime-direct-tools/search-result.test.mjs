@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compactSearchResult,searchMetrics} from './search-result.mjs';
+import {compactSearchResult,searchMetrics,shanghaiNow,searchDateNote} from './search-result.mjs';
 const wrap=details=>({content:[{type:'text',text:JSON.stringify(details,null,2)}],details});
 test('search payload dedup preserves every citation, rank, warning and timing value',()=>{
  const details={results:[{url:'https://example.com',title:'赛程',snippet:'九点',path:'memory/a.md',startLine:1,endLine:2,score:.7}],degraded:true,warning:'partial',debug:{searchMs:23}};
@@ -33,4 +33,11 @@ test('a search for "this year" names the year and month; results say what today 
   assert.match(text, /^搜索“q”的结果（[^）]*今天是 2026-11-21，讲现在的情况以日期最近的资料为准[^）]*）：\n1\. 球队名单（示例站，2026-11-18）：新赛季十五人名单$/u);
   assert.doesNotMatch(text, /EXTERNAL_UNTRUSTED|example\.com/u);
   assert.equal(searchResultText('exec', {ok: true}), null);
+});
+
+test('"now" is the Shanghai date, weekday and time, and is said beside a web result',()=>{
+ const now=new Date('2026-12-12T02:46:00Z');// Saturday 10:46 in Shanghai
+ assert.equal(shanghaiNow(now),'2026-12-12 星期六 10:46');
+ assert.equal(shanghaiNow(new Date('2026-12-31T20:00:00Z')),'2027-01-01 星期五 04:00','Shanghai\'s day, not the server\'s');
+ assert.match(searchDateNote(now),/^现在是北京时间 2026-12-12 星期六 10:46。/u);
 });

@@ -1,14 +1,14 @@
 # One capability, every voice model
 
-A phone call can be spoken by Doubao (`seeduplex` or the `seedrealtime` Candidate), Grok or GPT Live 1.1. They take part in different ways — Doubao and Grok call function tools themselves; GPT Live hands over a sentence and a router picks the tool — but what a call can *do* should be written once and reach every model. This page is the rule for that and the list of what still forks.
+Ultra is the default for personal calls in the [December 13 release](releases/voice-ultra-20261213/release.json). SeedRealtime and GPT Live 1.1 remain available. Ultra and the Doubao models call functions directly. GPT Live hands a sentence to the router, which chooses the tool. The service owns permissions and execution for all of them. See [the turn-taking review and offline comparisons](research/natural-turns-20261213.md) for the separate candidate under test.
 
-## SeedRealtime 1.0 camera candidate
+## SeedRealtime camera and transport
 
-Enable `VOICE_SEED_REALTIME=1` on a Candidate with the Volcengine realtime audio/video service activated. An optional `VOICE_SEED_REALTIME_API_KEY` selects its credential. Otherwise the service uses the existing Doubao speech credential. The personal phone entry offers `seedrealtime` alongside SeedDuplex. Its model is `1.3.0.0` on the realtime audio/video WebSocket. Only the current authenticated call may send JPEGs, up to 1 MiB and two frames per second. Taking one photo or starting/stopping camera sharing is a caller action. Native camera preview requires the updated iOS client.
+The service offers SeedRealtime with `VOICE_SEED_REALTIME=1` and an activated Volcengine realtime audio/video service. An optional `VOICE_SEED_REALTIME_API_KEY` selects its credential. Otherwise the service uses the existing Doubao speech credential. The personal phone entry offers `seedrealtime` alongside SeedDuplex. Its model is `1.3.0.0` on the realtime audio/video WebSocket. Only the current authenticated call may send JPEGs, up to 1 MiB and two frames per second. Taking one photo or starting/stopping camera sharing is a caller action. Native camera preview requires the updated iOS client.
 
 Audio and images share the upstream session. The provider's cancellation event clears playback. The model makes its own interruption decisions. JPEG pixels reach that model directly. A gallery attachment also becomes a private, editable board reference when the call has that capability. A single photo inserted after an answer waits for the next question. A live camera continues sending frames while sharing is on. Choose SeedDuplex and send the same photograph to compare the existing description path. [Volcengine protocol](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh)
 
-The two Doubao adapters share lesson generation, tool permissions, background work, progress speech and board context. Their audio transports and interruption behavior differ. [Matched Candidate calls, 2026-11-30](candidates/seedrealtime-duplex-20261130.md) · [Capability parity and multi-step success rates, 2026-12-01](candidates/seedrealtime-parity-20261201.md)
+Since December 6 the default SeedRealtime profile uses the SeedDuplex adapter with its own endpoint, model, video settings and quiet-turn timeout. Both profiles share tool permissions, background work, progress speech and board context. SeedRealtime receives a [lesson as the tool result](candidates/doubao-lesson-delivery-20261206.md). The older camera trials below used separate adapters. [Matched Candidate calls, 2026-11-30](candidates/seedrealtime-duplex-20261130.md) · [Capability parity and multi-step success rates, 2026-12-01](candidates/seedrealtime-parity-20261201.md)
 
 ## What is already shared
 
@@ -16,17 +16,22 @@ The two Doubao adapters share lesson generation, tool permissions, background wo
 - **The board.** `board-director.mjs`, `board-cue.mjs`, `board-lesson.mjs`, the photo finder and the asset shelf follow the call's transcript and the call's tool results, whatever model speaks.
 - **Model traits** (`lab/realtime-direct-tools/capabilities.mjs`). Shared code asks a trait, never a model's name:
 
-  | trait | seeduplex | seedrealtime | grok | gpt-live-11 | what it decides |
-  |---|---|---|---|---|---|
-  | `tools` | function | function | function | delegation | schemas offered directly, or one sentence routed by `gpt-live-router.mjs` |
-  | `explains` | lesson | lesson | lesson | speech | `explain_on_board` scripts, or the model explains in its own words and the board follows |
-  | `hostToolSpeech` | yes | yes | – | – | cached start/progress lines and the "say one line first" prompt |
-  | `typedTurns` | – | – | yes | yes | whether a text message from the service (a nudge, not the caller) can make the model act |
-  | `typedInput` | speech | speech | text | text | how a message the caller types reaches the model: as a text turn, or said aloud in a voice not V's as the caller's own turn (`typed-speech.mjs`), with the exact words as text beside it |
-  | `compactResults` | yes | yes | – | – | search results compacted by the service (GPT Live's bridge words results itself) |
-  | `nativeDuplex` | yes | – | – | – | legacy Duplex playback policy when no speaker routing is in front |
+  | trait | ultra | seeduplex | seedrealtime | grok | gpt-live-11 | what it decides |
+  |---|---|---|---|---|---|---|
+  | `tools` | function | function | function | function | delegation | direct function schemas or one sentence for the router |
+  | `explains` | speech | lesson | lesson | lesson | speech | speaking in the model's own words or reading an `explain_on_board` script |
+  | `hostToolSpeech` | – | yes | yes | – | – | cached lines and cues around tool work |
+  | `typedTurns` | yes | – | – | yes | yes | whether a service nudge can make the model act |
+  | `typedInput` | text | speech | speech | text | text | the caller's text directly, or said in a different voice alongside the exact words (`typed-speech.mjs`) |
+  | `compactResults` | yes | yes | yes | – | – | service compaction of search results |
+  | `nativeDuplex` | – | yes | yes | – | – | native full-duplex turn handling |
+  | `providerTurnEvents` | yes | – | – | – | – | turn events reported directly by the bridge |
+  | effective pacing | yes | – | yes | – | – | the relay limits generated audio sent ahead of playback |
 
-  SeedRealtime uses `providerTurnEvents` for native turn-taking and `directVision` for image input.
+  `paceOutput` overrides the relay's default of following `providerTurnEvents`. Both routes share the call's playback position and yield handling. The SeedRealtime profile keeps `nativeDuplex` and `directVision`. The `seedrealtime-own-adapter` trial is the older transport.
+
+  Ultra (`VOICE_ULTRA=1`) combines streaming ASR, a direct text model with the call's function tools, and V's voice from TTS 2.0. It judges interruptions over its own speech and explains in its own words while the board follows. `VOICE_MODEL_TRAITS` can still set `explains` to `lesson` to compare with the lesson tool. Defaults are `VOICE_ULTRA_END_WINDOW_MS=400`, `VOICE_ULTRA_SPECULATE_MS=100` and `VOICE_ULTRA_REASONING=low`. See [Ultra as the voice model](research/ultra-voice-20261212.md) for the design and first timings.
+
   A `directVision` call also keeps its newest camera frame for its tools: `camera` in `create_visual` (the call's own media runner) and `use_camera_frame` on a V task, cleared at hang-up ([live frame](capabilities/live-frame.md)). A new model gets this by declaring the trait.
   A still picture also goes up once as a sharp frame (960 or 1280 px, by the uplink) for the tools; a model that reads it better declares `sharpFrames` and gets it too (SeedRealtime does).
   `proactiveSpeech` (SeedRealtime): the model can speak up on its own about what the camera shows. The caller switches it on the camera («主动说话»); the page asks the service (`/api/proactive`, the App through `/api/page/proactive`), and the bridge opens its session again on the same dialog, since the provider takes the setting only at creation. While it is on, the newest camera frame is sent to the model twice a second between the phone's frames. [Digit eval, 2026-12-03](candidates/proactive-digits-20261203.md)
@@ -50,10 +55,11 @@ The two Doubao adapters share lesson generation, tool permissions, background wo
 - **Tool-choice policy.** `toolChoicePolicy` in `session.mjs` (task routing and hand-off, task control, consent, calendar service) is what a function-tool model reads in its instructions *and* what GPT Live's router reads as notes (`routerNotes`, with `LESSON_ROUTING` when the call has the lesson tool). The router prompt keeps only its own job — one tool, its arguments — and is given each tool's whole description (it used to be cut at 320 characters).
 - **The screen.** How pictures on the screen are named and used (`screenPolicy()`) is in a function-tool model's instructions and in the router's notes; the screen's current list (a1, p2…) is in the model's context and is given to the router each time it routes.
 - **Creating from a description.** `create_visual` (`media-cli-policy.mjs`) is offered to every function-tool model that has the call's media runner: Doubao (both transports) and Grok. It becomes the same permission-checked `exec` of the media runner; the service follows that job and answers the call with the finished work and its presentation receipt, so no model polls or writes CLI arguments. Editing an existing picture still uses `exec`. A lookup (`memory_search`, `web_search`, `web_fetch`) answered during such a call carries the caller's recent words back with its result (`withOriginalRequest`), and `RESEARCH_CHAIN_POLICY` is in the instructions, so a multi-step request is finished by the model that heard it. Before 12-01 this lived only in the SeedRealtime bridge.
+- **Looking up the caller's own world.** The "认人认事" part of `VOICE_HANDOFF_RULE` (people by name, nickname or relation, the caller's company, projects and plans, and advice that needs them) reaches a function-tool model in its instructions and GPT Live's router in its notes; GPT Live's own delegation policy says the same, and `memory_search`'s description says it is quick (p50 2.1 s in production calls) and how to write a query that finds a person (the name as said, plus what it is). A quick lookup is "on hand"; the speed rule only keeps V from handing work to the backend unasked. A name or call word V does not understand is looked up before V asks what it means. Check: `scripts/candidate/lookup-cases.json` (routing-eval, invented people and projects) and `lookup-router-cases.json` (router-eval, `ROUTER_EVAL_CHOOSER=1` adds the quick chooser).
 - **Argument types.** A whole number a model sends as text ("120") is accepted for an integer parameter, for every model (`validateTool`).
 - **Check.** `scripts/candidate/router-eval.mjs` runs the real routing model over invented cases (`router-cases.json`) for the production version and a candidate side by side; a router change ships only if it chooses at least as well.
 
 ## What still forks (next steps)
 
-1. **Explaining.** Doubao reads a lesson script (researched, with pictures, the board prepared per sentence); GPT Live explains in its own words and the board follows. Tried and dropped (11-24 to 11-26): giving every model the script as material to tell in its own words. The words then no longer match the script, so the board could only wait for names; diagrams, highlights and arrows were all drawn at once, and the sentence-by-sentence follow-along that makes a lesson feel taught was gone. Content also started 1–4 s later than production. Whatever is shared next must keep each picture and highlight tied to the sentence being said, and must not start later than production.
+1. **Explaining.** Doubao reads a lesson script (researched, with pictures, the board prepared per sentence); Ultra and GPT Live explain in their own words and the board follows. Tried and dropped (11-24 to 11-26): giving every model the script as material to tell in its own words. The words then no longer match the script, so the board could only wait for names; diagrams, highlights and arrows were all drawn at once, and the sentence-by-sentence follow-along that makes a lesson feel taught was gone. Content also started 1–4 s later than production. Whatever is shared next must keep each picture and highlight tied to the sentence being said, and must not start later than production.
 2. **GPT Live's own front prompt.** Its delegation policy (when to hand a sentence over at all) is still its own text; the choice of tool after that is shared.

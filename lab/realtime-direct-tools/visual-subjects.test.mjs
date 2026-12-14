@@ -58,6 +58,21 @@ test('only camera and V are added, the camera first, and never to a call that na
   assert.deepEqual(withVisualSubjects(['画面'], both, {cameraOn: true, isCamera}), {images: ['画面', 'v'], added: ['v']});
 });
 
+test('the OpenAI Decisions evaluator asks every question, each in its own request with its own guidance', async () => {
+  const bodies = [];
+  const evaluate = createOpenAIDecisionEvaluator({apiKey: 'test-key', fetchImpl: async (url, init) => {
+    const body = JSON.parse(init.body);bodies.push(body);
+    if (body.questions[0].name === 'broken') return {ok: false, status: 500};
+    return {ok: true, json: async () => ({answers: [{name: body.questions[0].name, type: 'predicate', probability: body.questions[0].name === 'handOn' ? 0.2 : 0.9}]})};
+  }});
+  const result = await evaluate({said: 'x'}, {handOn: {type: 'noul', instructions: 'hand-on guidance', predicate: 'A?'}, farewell: {type: 'noul', instructions: 'goodbye guidance', predicate: 'B?'}});
+  assert.deepEqual(result.answers, {handOn: {type: 'noul', noul: 0.2}, farewell: {type: 'noul', noul: 0.9}});
+  assert.deepEqual(bodies.map(b => [b.questions.length, b.questions[0].name, b.input[0].content[0].text]), [[1, 'handOn', 'hand-on guidance'], [1, 'farewell', 'goodbye guidance']]);
+  // A later question that fails is only missing; the first one failing fails the call.
+  assert.deepEqual(Object.keys((await evaluate({}, {handOn: {type: 'noul', instructions: 'g'}, broken: {type: 'noul', instructions: 'g'}})).answers), ['handOn']);
+  await assert.rejects(evaluate({}, {broken: {type: 'noul', instructions: 'g'}}));
+});
+
 test('the OpenAI Decisions evaluator asks a question\'s own predicate, and the floor\'s when it has none', async () => {
   const bodies = [];
   const evaluate = createOpenAIDecisionEvaluator({apiKey: 'test-key', fetchImpl: async (url, init) => {

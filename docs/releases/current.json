@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-turns-lessons-20261210",
-  "version": "voice-turns-lessons.20261210.1",
-  "entryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
-  "deviceEntryCommit": "f207e72ee1b5fc63f20e294202f5a21d2d79e31f",
-  "filesSha256": "c2dce90f84055d89abe3ec874149295b8bd7f191bfde23329713ea31bc4e7598",
-  "registration": "voice-turns-lessons-20261210/release.json",
-  "previousEntryCommit": "0a9e12e46963a011cce84593c9736b05215e52bc",
+  "release": "voice-natural-turns-20261213",
+  "version": "voice-natural-turns.20261213.1",
+  "entryCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "deviceEntryCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "filesSha256": "c224ab8f3d3d8f50f637c92054037fddb263123e4b7de9a7e4a9a4e13d5dcc3e",
+  "registration": "voice-natural-turns-20261213/release.json",
+  "previousEntryCommit": "a634321ba604b85948dc586c20193b717c632e82",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-10T14:49:00+08:00",
-  "runtimeDifference": "SeedRealtime 替模型结束开着不关的轮次、不回答 V 自己的回声；讲解箭头不被图片遮住，一段讲解一页最多 8 块，图示保留页面上已有的图片。"
+  "validatedAt": "2026-12-13T19:31:26+08:00",
+  "runtimeDifference": "Ultra 支持在查询和画图期间接话、改口，开关相机时与 SeedRealtime 交接。GPT Live 1.1 和 SeedRealtime 改进打断后的衔接。个人入口仍默认 Ultra，访客及上海设备的模型范围未变。"
 }

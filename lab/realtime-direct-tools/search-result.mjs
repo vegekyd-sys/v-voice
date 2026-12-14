@@ -58,6 +58,14 @@ export function memoryDigest(details,{whole=false}={}){
 }
 
 export const shanghaiDate=(now=new Date())=>now.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+const WEEKDAYS=['日','一','二','三','四','五','六'];
+/** "2026-12-12 星期六 10:46" in Shanghai: what "now" is for the caller. */
+export function shanghaiNow(now=new Date()){
+  const day=new Date(now.toLocaleString('en-US',{timeZone:'Asia/Shanghai'}));
+  return `${shanghaiDate(now)} 星期${WEEKDAYS[day.getDay()]} ${now.toLocaleTimeString('sv-SE',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'})}`;
+}
+/** Said beside a web search result: which day it is for the caller, and that a page's date may be another place's. */
+export const searchDateNote=(now=new Date())=>`现在是北京时间 ${shanghaiNow(now)}。网页上的日期可能是当地日期（比如美国比北京晚 13–16 小时），说给用户时按北京时间讲；以日期最近的资料为准。`;
 /** A search or memory result as a few plain lines, or null when it is not one. */
 export function searchResultText(name,result,options={}){
   const value=compactSearchResult(name,result),details=value?.details&&typeof value.details==='object'?value.details:value;

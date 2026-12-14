@@ -27,6 +27,24 @@ if (!['opus', 'pcm'].includes(media)) throw Error('media: opus | pcm');
 const kbps = Number(kbpsText), rounds = Number(roundsText);
 // VOICE_TEST_QUIET_MS: how long V is quiet before the next question (a tool's result can follow a short first line).
 const quietMs = Number(process.env.VOICE_TEST_QUIET_MS ?? 1200);
+// VOICE_TEST_NOISE: background under the caller from VOICE_TEST_NOISE_FROM_MS on, as in a taxi (12-11 call 16450357).
+// blip: a faint 70 ms voiced burst every 420 ms (VOICE_TEST_NOISE_GAIN is its amplitude, default 500);
+// a path: a made-up 24 kHz PCM16 mono recording (never a call's audio) looped at VOICE_TEST_NOISE_GAIN (default 0.25),
+// with a low rumble under it.
+const noiseKind = process.env.VOICE_TEST_NOISE ?? '', noiseFrom = Number(process.env.VOICE_TEST_NOISE_FROM_MS ?? 0);
+const noiseFile = noiseKind && noiseKind !== 'blip' ? await readFile(noiseKind) : null;
+const noiseGain = Number(process.env.VOICE_TEST_NOISE_GAIN ?? (noiseKind === 'blip' ? 500 : 0.25));
+const blipBurst = (() => { const n = 24 * 70, b = new Int16Array(n); for (let i = 0; i < n; i++) { const t = i / 24000; let x = 0; for (let h = 1; h <= 6; h++) x += Math.sin(2 * Math.PI * 180 * h * t) / h; b[i] = Math.round(x * Math.sin(Math.PI * i / n) * noiseGain); } return b; })();
+let noiseAt = 0, rumble = 0, noiseSeed = 7;
+const noiseRand = () => { noiseSeed = (noiseSeed * 1103515245 + 12345) & 0x7fffffff; return noiseSeed / 0x7fffffff * 2 - 1; };
+function addNoise(frame) { // 480 samples at 24 kHz
+  for (let i = 0; i < 480; i++, noiseAt++) {
+    let x = 0;
+    if (noiseKind === 'blip') { const k = noiseAt % (420 * 24); if (k < blipBurst.length) x = blipBurst[k]; }
+    else if (noiseFile) { x = noiseFile.readInt16LE((noiseAt % (noiseFile.length >> 1)) * 2) * noiseGain; rumble = rumble * 0.995 + noiseRand() * 60; x += rumble; }
+    frame.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(frame.readInt16LE(i * 2) + x))), i * 2);
+  }
+}
 const cameraDir = process.env.VOICE_TEST_CAMERA_DIR;
 const itinerary = process.env.VOICE_TEST_ITINERARY ? JSON.parse(await readFile(process.env.VOICE_TEST_ITINERARY)) : null;
 if(itinerary&&(!cameraDir||!Array.isArray(itinerary.actions)||!Number.isFinite(itinerary.durationMs)||itinerary.durationMs<180000||itinerary.durationMs>300000))throw Error('An itinerary requires camera material and a 3–5 minute duration');
@@ -43,7 +61,10 @@ const buildCommit = entryFile && await readFile(join(dirname(entryFile),'release
 if (cameraData) for (const frame of Object.values(cameraData.frames)) for (const [key,value] of Object.entries(frame)) {
   if (key !== 'signature') frame[key] = await readFile(`${cameraDir}/${value}`);
 }
-const questions = !cameraData ? await Promise.all([1, 2, 3, 4].map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)}))) : [];
+// VOICE_TEST_QUESTIONS: how many questions (q1..qN.pcm) the directory holds, asked in order (default 4).
+const questionCount = Number(process.env.VOICE_TEST_QUESTIONS ?? 4);
+if (!Number.isSafeInteger(questionCount) || questionCount < 1 || questionCount > 40) throw Error('VOICE_TEST_QUESTIONS: 1..40');
+const questions = !cameraData ? await Promise.all(Array.from({length: questionCount}, (_, i) => i + 1).map(async i => ({name: 'q' + i, pcm: await readFile(`${dir}/q${i}.pcm`)}))) : [];
 
 // Where to connect, and as which host: the Candidate's own origin, reached on V itself.
 let base, host, cookie, origin;
@@ -117,6 +138,7 @@ const decoder = createDecoder();
 const play = {until: 0, outputBytes: 0, speaking: false, firstAfter: null};
 const onAudio = pcmBytes => {
   const start = Math.max(now(), play.until); play.until = start + pcmBytes / 48; play.outputBytes += pcmBytes;
+  if (turns.length) turn().audioMs = (turn().audioMs ?? 0) + Math.round(pcmBytes / 48);
   if (play.firstAfter === null) play.firstAfter = now();
 };
 const clear = () => { play.until = now(); };
@@ -180,6 +202,7 @@ const mic = setInterval(() => {
   if (!ready) return;
   const frame = Buffer.alloc(960);
   if (speech) { speech.copy(frame, 0, offset, Math.min(offset + 960, speech.length)); offset += 960; if (offset >= speech.length) { speech = null; turn().endedAt = now(); } }
+  if (noiseKind && now() >= noiseFrom) addNoise(frame);
   // Speaking state follows the player, as the App reports it.
   const speaking = play.until > now();
   if (speaking !== play.speaking) { play.speaking = speaking; send({type: 'playback.state', speaking}); }
@@ -241,7 +264,9 @@ async function cameraRun() {
       await until(()=>now()-stressStart>=step.atMs||ws.readyState!==WebSocket.OPEN,Math.max(1,step.atMs-(now()-stressStart)+100));
       if(ws.readyState!==WebSocket.OPEN)break;
       event('itinerary.step',step);
-      if(step.camera==='on')void camera();
+      if(step.camera==='on'){running=true;void camera();}
+      // The caller stops sharing (a model that hands its call to a seeing voice only while the camera is on).
+      if(step.camera==='off'){running=false;clearTimeout(frameTask);}
       if(step.proactive!==undefined){proactive=await toggle(step.proactive)?step.proactive:proactive;event('proactive',{on:proactive});}
       if(step.scene){if(!cameraData.frames[step.scene])throw Error('Unknown synthetic scene');scene=step.scene;}
       if(step.voice){if(speech)throw Error('Overlapping synthetic speech');await voice(step.voice);}
@@ -330,9 +355,9 @@ for (let i = 0; ready && !cameraData && i < rounds && ws.readyState === WebSocke
 clearInterval(mic); clearInterval(marks); clearInterval(heartbeat);
 ws.close(); await Promise.race([closed, wait(3000)]); clearInterval(drain);
 cameraAgent?.destroy();shaped?.close();
-const result = {model, buildCommit, media, declared: declare, nativeMedia, kbps, rounds, startedWall,...(cameraData?{camera}:{}),
+const result = {model, buildCommit, media, declared: declare, nativeMedia, kbps, rounds, startedWall, ...(noiseKind ? {noise: {kind: noiseFile ? 'file' : noiseKind, gain: noiseGain, fromMs: noiseFrom}} : {}),...(cameraData?{camera}:{}),
   turns: turns.map(t => ({name: t.name, heard: t.userFinal.map(u => u.text).join(' / '), endToUserFinalMs: t.userFinal[0] ? t.userFinal[0].at - t.endedAt : null,
-    endToFirstAudioMs: t.firstAudioAt && t.endedAt ? t.firstAudioAt - t.endedAt : null, answer: t.answer})),
+    endToFirstAudioMs: t.firstAudioAt && t.endedAt ? t.firstAudioAt - t.endedAt : null, audioMs: t.audioMs ?? 0, scraps: t.userFinal.length, answer: t.answer})),
   uplink: {sentBytes: link.sent, peakQueuedBytes: link.peak, frames, opusPackets, shedFrames: shed}, log};
 if(gestureAudio.length){
   const start=log.find(e=>e.type==='gesture').at;
