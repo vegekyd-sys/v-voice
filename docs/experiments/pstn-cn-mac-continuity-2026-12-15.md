@@ -1,0 +1,61 @@
+# 大陆外呼：Mac + 接力通话接法（2026-12-15）
+
+目标：不走 SIP 中继，用家里一台常开的 MacBook Air（macOS 26.1，Apple Silicon）经「来自 iPhone 的通话」借一部插了新卡的 iPhone 拨号，通话声音从 Mac 进出，接进现有 Voice。代码见 `lab/pstn-bridge/README.md`「媒体接法二」。
+
+**本次没有拨出任何真实电话。** 机制只摸到「确认横幅」为止：对一个未分配号段打开 `tel:`，读横幅结构，只按「取消」。
+
+## 拨号
+
+| 结论 | 状态 |
+|---|---|
+| macOS 26 把 `tel:` 交给新的「电话」App（`com.apple.mobilephone`），不是 FaceTime | 已验证 |
+| 确认方式是通知中心横幅：组 `AXIdentifier=FACETIME_NOTIFICATION`，文字「<号码>、主号、点按以呼叫」，按钮「呼叫」「取消」；「主号」是 iPhone 的线路名 | 已验证 |
+| 辅助功能 `AXPress`「取消」可关掉横幅，不拨出 | 已验证（3 次） |
+| 干跑（`mac-dry-run.mjs`）：`open tel:` 后约 2.1 s 读到横幅、号码核对一致；按「取消」后 0.5 s 横幅消失 | 已验证 |
+| 按「呼叫」后真的经 iPhone 拨出 | **未验证**（不得拨号） |
+| 挂断：按通话界面「结束」 | **未验证**（界面结构未见过） |
+| 兜底挂断：退出「电话」App。callservicesd 日志里看到客户端退出时 `Disconnecting all calls because wantsCallDisconnectionOnInvalidation=YES` | 日志证据，未在通话中验证 |
+| 读屏一次（通知中心 + 电话 + FaceTime 三处，Swift AX）约 0.5 s，含进程启动 | 已测 |
+
+## 通话状态
+
+| 来源 | 结论 |
+|---|---|
+| 私有接口 `TUCallCenter` | 不可用：callservicesd 拒绝，`lacks the access-calls capability`；返回的空列表不可信 |
+| `TUCallCapabilities`（能力查询） | 可用，作拨号前自检：`isRelayCallingEnabled=true`、`supportsTelephonyRelayCalling=true`、`relayCallingAvailability=1`；外呼主叫号目前未知（新卡号码尚未就绪） |
+| 统一日志 callservicesd | 能读，但通话内容是 `<private>`；只留作首通校准 |
+| 通话记录库 CallHistoryDB | 受 TCC 保护，读不了 |
+| 「电话」App「最近通话」列表 | 能读到方向、线路（「主号」）、是否未接，可做事后核对（未接入） |
+| 声音活动 | 不用作接通依据：大陆运营商彩铃、忙音、空号提示都是早媒体 |
+
+采用：读屏。计时器连续两次读到且递增才算接通；通话界面在接通前消失 → 有失败文字报 `busy-or-rejected`，40 s 以上报 `no-answer`，否则 `ended-before-answer`（按失败处理，不冒充忙/拒接）；读屏连续 3 次失败 → 挂断并失败。通话中界面的文字（「结束」「正在呼叫…」「mm:ss」「忙线」等）是按惯例写的假设，**首通要核对并修正**。
+
+## 音频
+
+结构：上行用 Core Audio process tap 抓通话进程（默认 `avconferenced`、`Phone`、`callservicesd`）的输出并在房间里静音；下行把 V 写进 BlackHole 2ch 输出，通话以 BlackHole 为麦克风。8 kHz PCM16 进出，沿用桥里现成的 8k⇄16k/24k 转换。
+
+| 结论 | 状态 |
+|---|---|
+| 助手编译运行；BlackHole 2ch 在，48 kHz，设备报告延迟单向约 10.7 ms（latency+safety+buffer） | 已验证 |
+| 播放链路（AUHAL、重采样、取数时钟）：向内置扬声器写 2 s 全零，设备实际取数 47 917 Hz（标称 48 kHz），设备报告延迟 33.75 ms | 已验证（无声） |
+| **在 macOS 26.1 上，往 BlackHole 输出（即使关掉输入 IO 的纯输出 AUHAL）也会让 coreaudiod 为该进程申请麦克风权限**；向只有输出的扬声器写则不会。所以下行也需要麦克风授权 | 已验证（tccd 日志） |
+| 「电话」App「视频」菜单里把麦克风选成 BlackHole 2ch，输出会被一起切到 BlackHole；单独改回输出无效 | 已验证（选完已还原） |
+| 因此路由改为：电话 App 麦克风保持「使用系统设置」，通话期间把**系统默认输入**切到 BlackHole，结束还原。切换与还原在干跑中实测成功 | 切换已验证；电话 App 是否按此取麦克风**未验证** |
+| 助手用 disclaim 方式自己当责任进程：经 OpenClaw 启动时辅助功能从 true 变 false，证明授权归属已切到助手本身 | 已验证 |
+| SSH 会话里 Core Audio 不给 IO（建 IOProc 卡约 2 分钟后 `0x10000003`），也没有辅助功能；必须从 OpenClaw 节点启动 | 已验证 |
+| process tap 抓到通话声音；抓的是哪个进程 | **未验证**（缺系统录音授权，也没有通话） |
+| BlackHole 回环、tap 回环的电平与延迟 | **未测**（缺两项授权）；`mac-loopback.mjs` 已备好 |
+| macOS 语音处理（回声消除/降噪/AGC）对 V 声音的压低 | **未测**；`mac-loopback.mjs` 的 C 项专测此事 |
+
+## 本次对 Air 的副作用
+
+- 两次误触发了「“mac”想访问麦克风」（助手在 BlackHole 上起 IO 时由 coreaudiod 发起），都按了「不允许」。拒绝只绑在当时的二进制上；重编译后复查为「未询问」。之后加了闸门，缺授权直接退出。
+- 一次 `defaults read` 电话 App 偏好触发了「“OpenClaw”想访问其他 App 的数据」，**保留未点**，留给本人决定（桥用不到这项权限）。
+- 干跑时把系统默认输入切到 BlackHole 又切回，「电话」App 被启动；菜单麦克风、输出都已还原为「使用系统设置」。
+
+## 第一通真拨前要做
+
+1. 本人在 Air 前，用 OpenClaw 节点运行 `mac/pstn-mac-audio request-permissions`，两次弹框（麦克风、系统录音）都点「允许」；再跑 `preflight` 确认两项 `granted`。每次重编译助手都要重来一次。
+2. 跑 `node lab/pstn-bridge/mac-loopback.mjs --tools <mac目录> --out <报告>`，记下 A/B/C 三项的延迟与电平差。B 项的替身进程输出被 tap 静音；若静音失效会从扬声器发出约 3 s 噪声，白天跑。
+3. 确认新卡号码出现（`relay-status` 的 `outgoingCallerIdKnown` 变 true、手机「本机号码」不空）。
+4. 首通只打本人手机，白天，准入策略里只登记这一个号码。全程开 `log stream`（callservicesd、Phone、avconferenced）并用 `mac/pstn-mac-ui watch` 存读屏快照（含联系人与号码，只留在 Air 本机，不进仓库），结束后用来核对「结束」按钮、计时器、失败文字，以及 `pstn-mac-audio procs` 里通话时到底哪个进程在出声。
