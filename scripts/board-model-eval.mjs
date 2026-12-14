@@ -3,6 +3,9 @@
 // the lesson writer's script with its picture notes (CANVAS_SCRIPT_INSTRUCTIONS), then the illustrator
 // drawing that script's page in one run (CANVAS_CUE_INSTRUCTIONS), as board-director.mjs does once a
 // script's notes arrive. Prints nothing private: the result goes to --out as JSON.
+// --writer ultra: the explanation as Ultra gives it on a call (explains:'speech'): its own words with a 〔hint〕 after each
+// sentence (ultra-voice-provider.mjs), on the Vercel gateway key (VOICE_LESSON_THINK_GATEWAY_API_KEY). The call's own
+// persona and context are left out; --persona adds a line for them.
 //   node scripts/board-model-eval.mjs --topic "…" --writer direct:deepseek-flash --illustrator openrouter:openai/gpt-6.2-sol --out result.json
 // Providers: direct (VOICE_BOARD_API_KEY or DEEPSEEK_API_KEY, DeepSeek's endpoint) or openrouter (OPENROUTER_API_KEY).
 import {writeFile} from 'node:fs/promises';
@@ -11,9 +14,11 @@ import {createChatCompletionStream, boardRequest, SCRIPT_BUDGET} from '../lab/gp
 import {parseScript, spokenScript} from '../lab/gpt-live-h5/board-lesson.mjs';
 import {CANVAS_CUE_INSTRUCTIONS, CANVAS_SCRIPT_INSTRUCTIONS, cueTurns, refineCueOp} from '../lab/gpt-live-h5/board-cue.mjs';
 import {applyOp, createLineParser, emptyScene, normalizeOp} from '../lab/gpt-live-h5/board-scene.mjs';
+import {SCRIPT_INSTRUCTIONS, voiceHintRules} from '../lab/gpt-live-h5/board-lesson.mjs';
+import {ULTRA_BOARD_HINT_FRAME, ULTRA_OWN_WORDS_RULES, ULTRA_SPEECH_RULES, createHintSplitter, createUltraChat} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 
 const {values: args} = parseArgs({options: {topic: {type: 'string'}, ask: {type: 'string'}, audience: {type: 'string', default: '成年人'}, writer: {type: 'string', default: 'direct:deepseek-flash'},
-  illustrator: {type: 'string', default: 'direct:deepseek-flash'}, out: {type: 'string'}, timeout: {type: 'string', default: '90000'}}});
+  illustrator: {type: 'string', default: 'direct:deepseek-flash'}, out: {type: 'string'}, persona: {type: 'string', default: '你是 V，用户的朋友和助手，正在和用户打电话。'}, timeout: {type: 'string', default: '90000'}}});
 if (!args.topic || !args.out) throw Error('--topic and --out are required');
 
 function writer(spec, maxTokens) {
@@ -39,9 +44,24 @@ async function collect(complete, messages, budget) {
 
 const ask = args.ask ?? args.topic;
 const today = new Date().toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'});
-const script = await collect(writer(args.writer, 1600), [{role: 'system', content: CANVAS_SCRIPT_INSTRUCTIONS},
-  {role: 'user', content: JSON.stringify({topic: args.topic, audience: args.audience, today, ask})}]);
-const lesson = parseScript(script.text);
+async function ultra() {
+  const chat = createUltraChat({apiKey: process.env.VOICE_LESSON_THINK_GATEWAY_API_KEY, effort: process.env.VOICE_ULTRA_REASONING || 'low', timeoutMs: Number(args.timeout)});
+  if (!chat) throw Error('VOICE_LESSON_THINK_GATEWAY_API_KEY is required for --writer ultra');
+  const system = [args.persona, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, `${ULTRA_BOARD_HINT_FRAME}\n${voiceHintRules(SCRIPT_INSTRUCTIONS)}`].join('\n\n');
+  const split = createHintSplitter(), started = Date.now();
+  let text = '', first = null;
+  for await (const event of chat({messages: [{role: 'system', content: system}, {role: 'user', content: ask}]})) {
+    if (event.type !== 'text') continue;
+    first ??= Date.now() - started; text += event.text; split.push(event.text);
+  }
+  const lines = split.flush();
+  return {script: {text, firstMs: first, totalMs: Date.now() - started}, lesson: lines.length ? {title: split.title || args.topic, say: lines.map(line => line.say), show: lines.map(line => line.show)} : null};
+}
+const {script, lesson} = args.writer === 'ultra' ? await ultra() : await (async () => {
+  const script = await collect(writer(args.writer, 1600), [{role: 'system', content: CANVAS_SCRIPT_INSTRUCTIONS},
+    {role: 'user', content: JSON.stringify({topic: args.topic, audience: args.audience, today, ask})}]);
+  return {script, lesson: parseScript(script.text)};
+})();
 if (!lesson) { await writeFile(args.out, JSON.stringify({ok: false, stage: 'script', script}, null, 2)); throw Error('no script'); }
 const said = spokenScript(lesson.say);
 
