@@ -8,7 +8,7 @@
 // persona and context are left out; --persona adds a line for them.
 //   node scripts/board-model-eval.mjs --topic "…" --writer direct:deepseek-flash --illustrator openrouter:openai/gpt-6.2-sol --out result.json
 // Providers: direct (VOICE_BOARD_API_KEY or DEEPSEEK_API_KEY, DeepSeek's endpoint) or openrouter (OPENROUTER_API_KEY).
-import {writeFile} from 'node:fs/promises';
+import {readFile, writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {createChatCompletionStream, boardRequest, SCRIPT_BUDGET} from '../lab/gpt-live-h5/board-director.mjs';
 import {parseScript, spokenScript} from '../lab/gpt-live-h5/board-lesson.mjs';
@@ -18,7 +18,7 @@ import {SCRIPT_INSTRUCTIONS, voiceHintRules} from '../lab/gpt-live-h5/board-less
 import {ULTRA_BOARD_HINT_FRAME, ULTRA_OWN_WORDS_RULES, ULTRA_SPEECH_RULES, createHintSplitter, createUltraChat} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 
 const {values: args} = parseArgs({options: {topic: {type: 'string'}, ask: {type: 'string'}, audience: {type: 'string', default: '成年人'}, writer: {type: 'string', default: 'direct:deepseek-flash'},
-  illustrator: {type: 'string', default: 'direct:deepseek-flash'}, out: {type: 'string'}, persona: {type: 'string', default: '你是 V，用户的朋友和助手，正在和用户打电话。'}, timeout: {type: 'string', default: '90000'}}});
+  illustrator: {type: 'string', default: 'direct:deepseek-flash'}, out: {type: 'string'}, from: {type: 'string'}, persona: {type: 'string', default: '你是 V，用户的朋友和助手，正在和用户打电话。'}, timeout: {type: 'string', default: '90000'}}});
 if (!args.topic || !args.out) throw Error('--topic and --out are required');
 
 function writer(spec, maxTokens) {
@@ -26,6 +26,10 @@ function writer(spec, maxTokens) {
   const [provider, ...rest] = spec.split(':'), [model, effort] = rest.join(':').split('@');
   const timeoutMs = Number(args.timeout);
   if (provider === 'direct') return createChatCompletionStream({apiKey: process.env.VOICE_BOARD_API_KEY ?? process.env.DEEPSEEK_API_KEY, endpoint: process.env.VOICE_BOARD_ENDPOINT ?? 'https://api.deepseek.com/chat/completions', model, extra: {thinking: {type: 'disabled'}}, maxTokens, timeoutMs});
+  // gateway: Vercel AI Gateway (VOICE_LESSON_THINK_GATEWAY_API_KEY), Ultra's own route; thinking off unless `model@low` names an effort
+  // (the gateway thinks by default, and its thinking alone filled a page's 3000 tokens: 12-15).
+  if (provider === 'gateway') return createChatCompletionStream({apiKey: process.env.VOICE_LESSON_THINK_GATEWAY_API_KEY, endpoint: 'https://ai-gateway.vercel.sh/v1/chat/completions', model,
+    extra: {reasoning_effort: effort || 'none'}, maxTokens: Math.max(maxTokens, SCRIPT_BUDGET) + (effort && effort !== 'none' ? 6000 : 0), timeoutMs});
   if (provider === 'openrouter') return createChatCompletionStream({apiKey: process.env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model, extra: {reasoning: effort ? {effort} : {enabled: false}}, maxTokens: effort ? Math.max(maxTokens, SCRIPT_BUDGET) + 4000 : maxTokens, timeoutMs});
   throw Error(`unknown provider ${provider}`);
 }
@@ -57,7 +61,8 @@ async function ultra() {
   const lines = split.flush();
   return {script: {text, firstMs: first, totalMs: Date.now() - started}, lesson: lines.length ? {title: split.title || args.topic, say: lines.map(line => line.say), show: lines.map(line => line.show)} : null};
 }
-const {script, lesson} = args.writer === 'ultra' ? await ultra() : await (async () => {
+// --from: the script of an earlier run (its JSON), to compare page illustrators on the same words.
+const {script, lesson} = args.from ? await (async () => { const {script} = JSON.parse(await readFile(args.from, 'utf8')); return {script: {firstMs: 0, totalMs: 0}, lesson: script}; })() : args.writer === 'ultra' ? await ultra() : await (async () => {
   const script = await collect(writer(args.writer, 1600), [{role: 'system', content: CANVAS_SCRIPT_INSTRUCTIONS},
     {role: 'user', content: JSON.stringify({topic: args.topic, audience: args.audience, today, ask})}]);
   return {script, lesson: parseScript(script.text)};
