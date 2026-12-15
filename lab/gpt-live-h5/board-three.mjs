@@ -140,7 +140,10 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
   scene.add(sky);
   let world = null, built = '', model = null, state = null, parts = new Map(), started = 0, duration = 1, lastStep = null, spinFrom = 0, dead = false;
   const cam = {target: new Vector3(), turn: 30, tilt: 15, dist: 10, ready: false};
-  const user = {turn: 0, tilt: 0, zoom: 1};
+  // The caller's own view (`held`): taken from the camera when they touch the model, turned, tilted and pinched as they
+  // like, and kept while V goes on, so a step does not snap it back. Left alone, it glides back to the step's view:
+  // after HOLD_MS, or sooner once a new step has come while it was held. Twice tapped, at once.
+  let held = null, fling = {turn: 0, tilt: 0};
 
   function clear() {
     if (!world) return;
@@ -200,7 +203,7 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
     state = modelState(next, step);
     duration = instant ? 0 : jump ? .7 : state.dur;
     started = performance.now();
-    if (step !== lastStep) { user.turn = 0; user.tilt = 0; user.zoom = 1; spinFrom = started; }
+    if (step !== lastStep) { spinFrom = started; if (held) held.stepped = true; }
     lastStep = step;
     for (const [id, entry] of parts) {
       const target = state.parts.get(id), shown = target.shown;
@@ -286,11 +289,21 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
     // (A part is framed with more room around it than the whole model, so what it is fixed to still shows.)
     const room = focus && !whole && wanted.look ? 1.55 : 1.15;
     const need = Math.max(Math.max(extent.y, .3) / 2 / high, breadth / 2 / wide) * room + breadth / 2;
+    if (held && !pointers.size) {
+      // A fling goes on turning, slowing down; the view is let go once it has been left alone long enough.
+      held.turn += fling.turn * dt; held.tilt = clampTilt(held.tilt + fling.tilt * dt);
+      const slow = Math.exp(-dt * 4); fling.turn *= slow; fling.tilt *= slow;
+      if (Math.abs(fling.turn) + Math.abs(fling.tilt) > 2) { held.at = time; moving = true; }
+      else if (time - held.at > (held.stepped ? STEP_HOLD_MS : HOLD_MS)) release(time);
+      else { moving = true; }
+    }
     const spin = state.spin ? state.spin * (time - spinFrom) / 1000 : 0;
-    const turn = wanted.turn + spin + user.turn, tilt = Math.max(-85, Math.min(85, wanted.tilt + user.tilt));
-    const dist = need / Math.min(wanted.zoom, focus && !whole ? 1 : 6) / user.zoom;
+    const turn = held ? held.turn : wanted.turn + spin, tilt = held ? held.tilt : Math.max(-85, Math.min(85, wanted.tilt));
+    const dist = held ? held.dist : need / Math.min(wanted.zoom, focus && !whole ? 1 : 6);
+    if (held) target.copy(held.target);
     if (!cam.ready) { cam.target.copy(target); cam.turn = turn; cam.tilt = tilt; cam.dist = dist; cam.ready = true; }
-    const follow = 1 - Math.exp(-dt * 4.5 / Math.max(.4, duration || .4));
+    // (Under the caller's hand the camera keeps up at once; going back to the step's view it glides.)
+    const follow = held ? 1 - Math.exp(-dt * 28) : 1 - Math.exp(-dt * 4.5 / Math.max(.4, returning > time ? .9 : duration || .4));
     let delta = ((turn - cam.turn) % 360 + 540) % 360 - 180;
     cam.turn += delta * follow; cam.tilt += (tilt - cam.tilt) * follow; cam.dist += (dist - cam.dist) * follow; cam.target.lerp(target, follow);
     if (Math.abs(delta) > .05 || Math.abs(tilt - cam.tilt) > .05 || Math.abs(dist - cam.dist) > cam.dist * .002 || cam.target.distanceTo(target) > cam.dist * .001 || state.spin) moving = true;
@@ -387,37 +400,90 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
   const hidden = () => { if (!document.hidden) wake(); };
   document.addEventListener('visibilitychange', hidden);
 
-  // The caller may turn the model: sideways with a finger (up and down still scrolls the page), any way with a
-  // mouse, closer with two fingers or a pinch on a trackpad. Twice tapped, it goes back to the step's own view.
+  // The caller may turn the model: sideways and (once the stroke is the model's, not the page's) up and down with a
+  // finger, any way with a mouse, closer or further with two fingers, a trackpad pinch or ctrl and the wheel. A quick
+  // stroke flings it on. The button in the corner, or a double tap, takes it back to the step's own view.
   const pointers = new Map();
-  let pinch = 0, lastTap = 0;
+  let pinch = 0, lastTap = 0, returning = 0, last = null;
+  const HOLD_MS = 8000, STEP_HOLD_MS = 2500;
+  const clampTilt = tilt => Math.max(-85, Math.min(85, tilt));
+  const back = document.createElement('button');
+  back.type = 'button'; back.className = 'board-model-back'; back.textContent = '↺'; back.title = '回到讲解视角';
+  back.setAttribute('aria-label', '回到讲解视角');
+  host.append(back);
+  function hold(time) {
+    if (!held) held = {turn: cam.turn, tilt: cam.tilt, dist: cam.dist, base: cam.dist, target: cam.target.clone(), at: time, stepped: false};
+    held.at = time; fling = {turn: 0, tilt: 0};
+    host.dataset.held = 'true';
+  }
+  function release(time = performance.now()) {
+    if (!held) return;
+    held = null; fling = {turn: 0, tilt: 0}; returning = time + 900; spinFrom = time;
+    delete host.dataset.held; wake();
+  }
+  const zoomBy = factor => { if (!held) return; held.dist = Math.max(held.base / 5, Math.min(held.base * 3, held.dist / factor)); };
+  back.addEventListener('click', () => release());
   canvas.addEventListener('pointerdown', event => {
-    pointers.set(event.pointerId, {x: event.clientX, y: event.clientY, type: event.pointerType});
+    // (A stroke is the model's only once it has gone sideways, or with a mouse once it moves at all: a touch, or a
+    // finger going up the page to scroll it, leaves the step's view as it is.)
+    pointers.set(event.pointerId, {x: event.clientX, y: event.clientY, from: [event.clientX, event.clientY], type: event.pointerType, ours: false});
     if (event.pointerType === 'mouse') canvas.setPointerCapture?.(event.pointerId);
-    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
-    if (event.timeStamp - lastTap < 300) { user.turn = 0; user.tilt = 0; user.zoom = 1; wake(); }
-    lastTap = event.timeStamp;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      for (const pointer of pointers.values()) pointer.ours = true;
+      if (cam.ready) hold(performance.now());
+    }
+    if (event.timeStamp - lastTap < 300 && pointers.size === 1) { lastTap = 0; release(); return; }
+    lastTap = event.timeStamp; last = {time: event.timeStamp, turn: 0, tilt: 0};
   });
   canvas.addEventListener('pointermove', event => {
     const was = pointers.get(event.pointerId);
-    if (!was) return;
+    if (!was || !cam.ready) return;
+    if (!was.ours) {
+      const ax = Math.abs(event.clientX - was.from[0]), ay = Math.abs(event.clientY - was.from[1]);
+      if (was.type === 'mouse' ? ax + ay < 3 : ax < 8 || ax < ay * 1.2) { if (was.type !== 'mouse' && ay > 10 && ay > ax) pointers.delete(event.pointerId); return; }
+      was.ours = true; hold(performance.now()); host.dataset.dragging = 'true';
+    }
     const dx = event.clientX - was.x, dy = event.clientY - was.y;
     pointers.set(event.pointerId, {...was, x: event.clientX, y: event.clientY});
+    held.at = performance.now();
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()], apart = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch > 0) user.zoom = Math.max(.4, Math.min(4, user.zoom * apart / pinch));
-      pinch = apart;
+      if (pinch > 0) zoomBy(apart / pinch);
+      pinch = apart; last = null;
     } else {
-      user.turn -= dx * .45;
-      if (was.type === 'mouse') user.tilt = Math.max(-80, Math.min(80, user.tilt + dy * .3));
+      // (The same feel on every screen: a stroke across the stage turns the model about half way round.)
+      const per = 200 / Math.max(240, Math.min(host.clientWidth, 900));
+      const turn = -dx * per, tilt = dy * per * .8;
+      held.turn += turn; held.tilt = clampTilt(held.tilt + tilt);
+      // How fast it is turning, for the fling (smoothed over the last strokes).
+      const gap = Math.max(1, event.timeStamp - (last?.time ?? event.timeStamp - 16)) / 1000;
+      last = {time: event.timeStamp, turn: (last?.turn ?? 0) * .4 + turn / gap * .6, tilt: (last?.tilt ?? 0) * .4 + tilt / gap * .6};
       onTurn();
     }
     wake();
   });
-  const up = event => { pointers.delete(event.pointerId); if (pointers.size < 2) pinch = 0; };
+  const up = event => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = 0;
+    if (pointers.size) return;
+    delete host.dataset.dragging;
+    // (A stroke the page took over, to scroll, is no fling; nor is one that had stopped before it was let go.)
+    if (held && event.type === 'pointerup' && last && event.timeStamp - last.time < 80) {
+      const cap = value => Math.max(-720, Math.min(720, value));
+      fling = {turn: cap(last.turn), tilt: cap(last.tilt) * .6};
+    }
+    if (held) held.at = performance.now();
+    last = null; wake();
+  };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('wheel', event => { if (!event.ctrlKey) return; event.preventDefault(); user.zoom = Math.max(.4, Math.min(4, user.zoom * Math.exp(-event.deltaY * .01))); wake(); }, {passive: false});
+  canvas.addEventListener('wheel', event => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    if (cam.ready) hold(performance.now());
+    zoomBy(Math.exp(-event.deltaY * .01)); wake();
+  }, {passive: false});
   canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); destroy(); onFail(); });
 
   function destroy() {
@@ -429,7 +495,7 @@ export function mount(host, {onFail = () => {}, onTurn = () => {}} = {}) {
     clear();
     sky.geometry.dispose(); sky.material.dispose();
     renderer.dispose();
-    canvas.remove(); labels.remove();
+    canvas.remove(); labels.remove(); back.remove();
   }
   return {show, destroy};
 }
