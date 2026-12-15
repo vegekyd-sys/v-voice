@@ -4734,6 +4734,31 @@ test('live delivery replaces pacing cues while leaving identity and account boun
  for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
 });
 
+test('Ultra owns its tools and goodbye even when the host would insist on another turn',async t=>{
+ const asked=[],requests=[];
+ const judge=async input=>{asked.push(input);return {promised:true,handOn:true,farewell:true};};
+ const f=await fixture(async()=>({ok:true,output:{result:'北站'}}),'ultra',{
+  mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
+  taskPromise:judge,mediaPromise:judge,taskPromiseTiming:{settleMs:5,silentMs:10},
+  ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   async *chat({messages}){
+    requests.push(messages);
+    if(requests.length===1)yield {type:'tools',calls:[{id:'m',name:'memory_search',arguments:'{"query":"车站"}'}]};
+    else yield {type:'text',text:'好，我来画一张图。'};
+   },
+   async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'找一下我们说的车站。'})),false);
+ await delay(2100);
+ assert.equal(requests.length,2);
+ assert.equal(requests[1].at(-1).role,'tool');
+ assert.match(requests[1].at(-1).content,/北站/);
+ assert.doesNotMatch(requests[1].at(-1).content,/original_request|continuation/);
+ assert.deepEqual(asked,[]);
+ assert.equal(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'||e.type==='call.ending'),false);
+});
+
 test('Ultra describes a picture once and can repeat it on the next caller turn',async t=>{
  const requests=[];
  const f=await fixture(undefined,'ultra',{

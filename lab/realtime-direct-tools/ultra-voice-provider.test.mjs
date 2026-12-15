@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME, ULTRA_RESULT_NOTE, ULTRA_RESULT_OWED_NOTE, ULTRA_RESULT_PAUSE_NOTE} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -293,10 +293,9 @@ test('a tool round: the short line is said, the call goes out, and the answer fo
   await settle();
   assert.equal(h.requests.length, 2);
   const messages = h.requests[1].messages;
-  assert.equal(messages.at(-3).tool_calls[0].function.name, 'web_search');
-  assert.deepEqual(messages.at(-2), {role: 'tool', tool_call_id: 'c1', content: '{"result":"晴"}'});
-  // What V said with the call is not to be said again.
-  assert.match(messages.at(-1).content, /不要再说一遍/u);
+  assert.equal(messages.at(-2).tool_calls[0].function.name, 'web_search');
+  assert.deepEqual(messages.at(-1), {role: 'tool', tool_call_id: 'c1', content: '{"result":"晴"}'});
+  assert.equal(messages.at(-2).content,'好，我查一下。');
   assert.equal(h.clears.length, 0);
   assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['好，我查一下。', '周末是晴天。']);
 });
@@ -583,7 +582,7 @@ test('a wait expiring during an echo still answers the real question exactly onc
   assert.deepEqual(wordsOf(h), ['好，先聊别的。']);
 });
 
-test('for a long memory lookup only one truthful aside is heard, including parallel calls', async t => {
+test('parallel memory lookups have one model reply and no host speech', async t => {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
   const h = harness({options: {now: Date.now}, replies: [
     [{type:'tools', calls: ['a', 'b'].map(id => ({id, name:'memory_search', arguments:'{}'}))}],
@@ -593,26 +592,22 @@ test('for a long memory lookup only one truthful aside is heard, including paral
   await h.bridge.connect();
   h.say('我们上次约的是哪天？');
   await advance(t);
-  h.bridge.toolActivity('a', 'memory');
-  h.bridge.toolActivity('b', 'memory');
   await advance(t, 1000);
   assert.equal(h.audio.length, 0);
   await advance(t, 400);
   await advance(t, 1);
-  assert.equal(h.audio.length, 1);
-  assert.equal(h.audio[0].source, 'tool-progress');
-  assert.match(wordsOf(h)[0], /记录/u);
+  assert.equal(h.audio.length, 0);
   h.bridge.submitToolResult('a', {result:'周五'});
   h.bridge.submitToolResult('b', {result:'周五'});
   await advance(t);
   await advance(t, 1);
   assert.equal(h.requests.length, 2);
-  assert.equal(h.requests[1].messages.at(-1).content, ULTRA_RESULT_NOTE);
-  assert.equal(wordsOf(h).length, 2);
+  assert.equal(h.requests[1].messages.at(-1).role, 'tool');
+  assert.deepEqual(wordsOf(h),['之前选的是周五。']);
   assert.deepEqual(h.clears, []);
 });
 
-for (const event of ['fast', 'ready', 'talk', 'close', 'held']) test('a pending aside never delays the answer or talks over a caller: '+event, async t => {
+for (const event of ['fast', 'ready', 'talk', 'close', 'held']) test('a late lookup has no host speech: '+event, async t => {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
   const h = harness({options: {now: Date.now}, ttsMs: 500, replies: [
     [{type:'tools', calls:[{id:'a', name:'memory_search', arguments:'{}'}]}],
@@ -622,7 +617,6 @@ for (const event of ['fast', 'ready', 'talk', 'close', 'held']) test('a pending 
   await h.bridge.connect();
   h.say('上次约的是哪天？');
   await advance(t);
-  h.bridge.toolActivity('a', 'memory');
   await advance(t, event === 'fast' ? 300 : 1400);
   if (event === 'talk') h.say('等一下', {final:false});
   if (event === 'close') h.bridge.close();
@@ -636,38 +630,23 @@ for (const event of ['fast', 'ready', 'talk', 'close', 'held']) test('a pending 
   assert.ok(!h.audio.some(a => a.source === 'tool-progress'));
 });
 
-test('a picture can be discussed while it is being made and confirmed only when actually shown', async t => {
-  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
-  const h = harness({options: {now: Date.now}, replies: [
-    [{type:'text',text:'好，换成蓝色。'}, {type:'tools',calls:[{id:'a',name:'create_visual',arguments:'{}'}]}],
+for(const kind of ['image','video'])test(kind+' completion reaches Ultra once without a canned notice or a new instruction',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h=harness({options:{now:Date.now},replies:[
+    [{type:'text',text:'好，换成蓝色。'},{type:'tools',calls:[{id:'a',name:'create_visual',arguments:JSON.stringify({kind})}]}],
     [{type:'text',text:'屋顶现在是深蓝色的。'}],
   ]});
-  t.after(() => h.bridge.close());
+  t.after(()=>h.bridge.close());
   await h.bridge.connect();
   h.say('把屋顶改成蓝色');
-  await advance(t);
-  h.bridge.toolActivity('a', 'image');
-  await advance(t, 1);
-  await advance(t, 7800);
-  assert.deepEqual(wordsOf(h), ['好，换成蓝色。']);
-  await advance(t, 500);
-  await advance(t, 1);
-  assert.match(wordsOf(h)[1], /还在/u);
-  assert.ok(!wordsOf(h).some(s => /好了|出来了/u.test(s)));
-  await advance(t, 5800);
-  h.bridge.toolActivity('a', 'finished');
-  await advance(t, 110);
-  assert.equal(wordsOf(h).length, 2);
-  h.bridge.toolActivity('a', 'shown');
-  await advance(t, 1);
-  await advance(t, 1);
-  assert.match(wordsOf(h)[2], /图出来了/u);
-  h.bridge.submitToolResult('a', {result:'深蓝屋顶'});
-  await advance(t);
-  await advance(t, 1);
-  assert.equal(wordsOf(h)[3], '屋顶现在是深蓝色的。');
-  assert.equal(h.requests.length, 2);
-  assert.equal(h.calls.length, 1);
+  await advance(t);await advance(t,12000);
+  assert.deepEqual(wordsOf(h),['好，换成蓝色。']);
+  const result={media:{kind,id:'a1'},presentation:{shown:true}};
+  h.bridge.submitToolResult('a',result);h.bridge.submitToolResult('a',result);
+  await advance(t);await advance(t,1);
+  assert.deepEqual(wordsOf(h),['好，换成蓝色。','屋顶现在是深蓝色的。']);
+  assert.equal(h.requests.length,2);
+  assert.deepEqual(h.requests[1].messages.at(-1),{role:'tool',tool_call_id:'a',content:JSON.stringify(result)});
 });
 
 test('a lesson: V says its short line, nothing more until the script, which is said word for word', async () => {
@@ -703,7 +682,7 @@ test('a report to tell whole: Ultra tells it in its own words with hints, and th
   assert.equal(h.requests.length, 2);
   const last = h.requests.at(-1);
   assert.equal(last.maxTokens, undefined);
-  assert.match(last.messages.at(-1).content, /完整讲给用户[\s\S]*画面提示/u);
+  assert.match(last.messages.at(-1).content, /08:30 老街/u);
   assert.ok(last.messages.some(m => m.role === 'system' && m.content.includes('## 第一天\n- 08:30 老街')), 'the report, as it was written');
   const said = h.transcripts.filter(t => t.role === 'assistant' && t.final).at(-1);
   assert.equal(said.text, '两天就够了。第一天看老街。');
@@ -859,30 +838,20 @@ test('words over V that Ultra let be are weighed again once V has finished, and 
   assert.ok(h.audio.length > 0);
 });
 
-test('words Ultra waited on ("…") are answered after all when nothing more comes, and not when more does', async () => {
-  const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '那这手牌挺可惜的。'}]]});
+test('an ellipsis waits for the caller without generating a timed reply', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h=harness({replies:[[{type:'text',text:'…'}],[{type:'text',text:'诈唬成功了？'}]]});
+  t.after(()=>h.bridge.close());
   await h.bridge.connect();
   h.say('然后河牌是一张A');
-  await settle();
-  // Made at once, heard once they have been quiet a while.
-  assert.equal(h.requests.length, 2);
-  assert.match(h.requests[1].messages.at(-1).content, /停了好一会儿/u);
-  assert.equal(h.audio.length, 0);
-  await tick(3100); await settle();
-  assert.ok(h.audio.length > 0);
-  assert.equal(h.bridge.mergeNext, null);
-
-  const more = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '那这手牌挺可惜的。'}], [{type: 'text', text: '诈唬成功了？'}]]});
-  await more.bridge.connect();
-  more.say('然后河牌是一张A');
-  await settle();
-  await tick(1000);
-  more.say('他就弃牌了', {final: false}); more.say('他就弃牌了');
-  await settle();
-  await tick(3100); await settle();
-  assert.equal(more.requests.length, 3);
-  assert.ok(more.requests[2].messages.filter(m => m.role === 'user').at(-1).content.endsWith('然后河牌是一张A，他就弃牌了'));
-  assert.ok(!more.transcripts.some(line => line.text?.includes('可惜')));
+  await advance(t);await advance(t,10000);
+  assert.equal(h.requests.length,1);
+  assert.equal(h.audio.length,0);
+  h.say('他就弃牌了');
+  await advance(t);await advance(t,1);
+  assert.equal(h.requests.length,2);
+  assert.equal(h.requests[1].messages.at(-1).content,'然后河牌是一张A，他就弃牌了');
+  assert.deepEqual(wordsOf(h),['诈唬成功了？']);
 });
 
 test('a clause of V\'s heard back over its voice is V\'s, partials and final', async () => {
@@ -953,7 +922,7 @@ test('held while another voice has the call: nothing heard is answered; given ba
 });
 
 test('a half-said sentence is waited on and answered with what follows', async () => {
-  const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '约什么？'}], [{type: 'text', text: '可以，下午三点。'}]]});
+  const h = harness({replies: [[{type: 'text', text: '…'}], [{type: 'text', text: '可以，下午三点。'}]]});
   await h.bridge.connect();
   h.say('帮我约一下那个');
   await settle();
@@ -1156,8 +1125,8 @@ test('words left unanswered while a picture is made (only a status check): the p
   h.bridge.submitToolResult('p1', {result: 'ok'});
   await settle();
   const messages = h.requests[2].messages;
-  assert.ok(messages.some(m => m.content === ULTRA_RESULT_OWED_NOTE), 'told to answer the words not yet answered');
-  assert.ok(!messages.some(m => m.content === ULTRA_RESULT_NOTE));
+  assert.equal(messages.at(-1).role, 'tool');
+  assert.ok(messages.some(m => m.content === '你继续讲吧'));
 });
 
 test('a picture\'s result after the caller\'s words were answered: only what is new, or "-"', async () => {
@@ -1172,7 +1141,7 @@ test('a picture\'s result after the caller\'s words were answered: only what is 
   await tick(80); await settle();
   h.bridge.submitToolResult('q1', {result: 'ok'});
   await settle();
-  assert.ok(h.requests[2].messages.some(m => m.content === ULTRA_RESULT_NOTE));
+  assert.equal(h.requests[2].messages.at(-1).role,'assistant');
 });
 
 test('a picture done while V is telling a story with more to go: the story stops after its sentence, the result is said, and the story goes on', async t => {
@@ -1197,8 +1166,8 @@ test('a picture done while V is telling a story with more to go: the story stops
   for (let i = 0; i < 8; i++) await advance(t, 100);
   assert.equal(h.requests.length, 3);
   const messages = h.requests[2].messages;
-  assert.ok(messages.some(m => m.content === ULTRA_RESULT_PAUSE_NOTE));
-  const told = messages.find(m => m.role === 'assistant' && /（停了一下）$/u.test(m.content ?? ''));
+  assert.equal(messages.at(-1).role,'assistant');
+  const told = messages.find(m => m.role === 'assistant' && m.content?.includes(story[0]));
   assert.ok(told, 'the story is in the conversation as far as it was said');
   assert.ok(!told.content.includes(story.at(-1)));
   const finals = h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text);
@@ -1258,7 +1227,7 @@ test('a result arriving before the first syllable waits for just one story sente
   h.bridge.submitToolResult('art',{result:'ok'});
   for (let i=0;i<8;i++) await advance(t,100);
   assert.deepEqual(wordsOf(h),['好，我来画。',lines[0],'画好了。']);
-  assert.ok(h.requests[2].messages.some(m=>m.content===ULTRA_RESULT_PAUSE_NOTE));
+  assert.equal(h.requests[2].messages.at(-1).role,'assistant');
 });
 
 test('a quick camera round trip retires a tail decision still waiting on the phone', async t => {
