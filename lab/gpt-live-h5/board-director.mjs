@@ -252,12 +252,27 @@ export const mayAskForLesson = text => /讲解|解释|讲讲|讲一|科普|再�
  * within `afterMs` (one answer in a call took 9.5 s to start while the caller
  * looked at an empty page). Whichever speaks first is used; the other is dropped.
  */
-export async function* hedged(complete, {messages, signal}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
+// How many tokens the illustrator may write for a lesson's script (its everyday answers keep the writer's own limit).
+export const SCRIPT_BUDGET = 3000;
+/** Whether a script's notes ask for a 3D model on its page (a hint written 「model：…」, board-lesson.mjs). */
+export const notesWantModel = notes => (notes?.lines ?? []).some(line => /(?:^|[\s,，;；、(（])model\s*[：:]/iu.test(String(line?.show ?? '')));
+/**
+ * Whether a page drawn whole by the slower script drawer is fit to put up: at least one block, and the 3D model when
+ * the notes ask for one (a model line with a slip in it is dropped by the parser, and the page would go up without it).
+ */
+export function wellDrawn(text, {model = false} = {}) {
+  const blocks = [];
+  const parser = createLineParser(raw => { const op = normalizeOp(raw); if (op?.op === 'put') blocks.push(op.block.t); });
+  parser.feed(String(text ?? '')); parser.end();
+  return blocks.length > 0 && (!model || blocks.includes('model'));
+}
+async function* once(text) { if (text) yield text; }
+export async function* hedged(complete, {messages, signal, budget = null}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
   const runs = [];
   const start = () => {
     const controller = new AbortController(), stop = () => controller.abort();
     if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
-    const iterator = complete({messages, signal: controller.signal})[Symbol.asyncIterator]();
+    const iterator = complete({messages, signal: controller.signal, ...(budget ? {budget} : {})})[Symbol.asyncIterator]();
     const run = {controller, iterator};
     run.first = iterator.next().then(result => ({run, result}), error => ({run, error}));
     runs.push(run);
@@ -282,7 +297,7 @@ export async function* hedged(complete, {messages, signal}, afterMs = 2500, setT
  * `eye: {find(query), see({shots, said, signal, from, to})}` (board-eye.mjs): after a streamed run the
  * page's pictures are looked at and the places V talks about are pinned on them (scene.pins).
  */
-export function createBoardDirector({complete, now = Date.now, audit = () => {}, record = () => {}, maxOwners = 64, defers = () => false, illustrate = null, stream = null, prefetch = null, hedgeMs = 2500, eye = null, hear = null} = {}) {
+export function createBoardDirector({complete, now = Date.now, audit = () => {}, record = () => {}, maxOwners = 64, defers = () => false, illustrate = null, stream = null, prefetch = null, hedgeMs = 2500, eye = null, hear = null, drawScript = null} = {}) {
   // The call's shelf of made things (board-assets.mjs), set by the service once both exist.
   let shelf = null;
   // The places looked up in each call (board-places.mjs createPlaceShelf): the illustrator may put them on a page.
@@ -554,7 +569,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // (The board as it stood when the caller spoke: what a made thing takes the turn back to, see `place`.)
       // (Turns are counted: a made thing, a lesson and a drawn picture each belong to the turn they were asked in.)
       if (trigger === 'user') { row.aheadFor = ''; row.turnNo = (row.turnNo ?? 0) + 1; row.turn = {no: row.turnNo, scene: row.scene, zones: row.zones ?? []}; }
-      row.controller?.abort();
+      // A script's page still being drawn is ended by the caller's words only once they draw something themselves (or
+      // ask for another lesson). A word caught from the room ("这", 12/11) had cut off the whole script's page, and the
+      // lesson was left with the draft of its first lines.
+      const drawing = trigger === 'user' && row.aheadChain && row.controller ? row.controller : null;
+      if (!drawing) row.controller?.abort();
       // Lookups answer one question. What was found for the last one must not
       // be drawn again as if it answered this one.
       if (trigger === 'user') row.evidence = [];
@@ -562,7 +581,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // a few seconds; a picture guessed now would only flash by before it. If
       // no lesson comes, V's own words bring the picture as usual.
       const last = turns?.at(-1);
-      if (trigger === 'user' && defers(typeof last === 'string' ? last : last?.text)) { row.aheadFor ||= scriptPage; return report('deferred'); }
+      if (trigger === 'user' && defers(typeof last === 'string' ? last : last?.text)) { drawing?.abort(); row.aheadFor ||= scriptPage; return report('deferred'); }
       // During a lesson the page only needs the prepared picture. The caller
       // speaking again (after the lesson has started) ends the hold.
       if (row.heldUntil > now()) {
@@ -600,7 +619,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           onOp({op: 'sync', scene: row.scene});
           return report('drawn', {ops: drawn.length, rev: row.scene.rev, writer: made.writer});
         } catch (error) { return report(controller.signal.aborted ? 'superseded' : 'error', {error: String(error?.message ?? error).slice(0, 120)}); }
-        finally { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; }
+        finally { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null; }
       }
       const words = turn => typeof turn === 'string' ? turn : String(turn?.text ?? '');
       const said = stream && turns?.at(-1)?.role === 'assistant' ? words(turns.at(-1)) : '';
@@ -621,9 +640,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // Lookup results alone draw nothing: V's words about them do.
         // Nor do a few words ("好，我想想怎么讲"), nor anything said while a script is being written for this very question.
         const expecting = (row.expectUntil ?? 0) > now();
-        if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; return report('waiting', {rev: row.scene.rev}); }
+        if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null; return report('waiting', {rev: row.scene.rev}); }
       }
-      let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0;
+      let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0, broken = 0;
       // The page's pictures looked at with V's words (see `eye`), and the places V talks about pinned on
       // them; the run's screens get the pins as they come. Each picture is looked at by itself, with the
       // clauses from where V gets to its thing up to where V gets to the next pictured thing, all at once:
@@ -691,7 +710,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
         if (raw?.op === 'put' && ['map', 'places'].includes(raw.block?.t)) { raw = placeShelf?.expand?.(id, raw) ?? null; if (!raw) return; }
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
+        if (!op && raw?.op === 'put') broken++;
         if (!op || retired) return;
+        drawing?.abort();
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
         // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
         if (op.op === 'swap') {
@@ -780,8 +801,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(zone => zone.serial)) + 1;
             // (`from` must be a page that is on the canvas.)
             const origin = op.from && [...row.zones, row.scene].some(zone => zoneId(zone) === op.from) ? {from: op.from} : {};
+            const left = row.scene.blocks.length ? row.scene.serial : null;
             row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title: op.title, lesson: true, late: true, ...flags, ...origin};
-            row.openedAt = now();
+            row.openedAt = now(); row.opened = {serial: row.pages, left};
           } else {
             // (The names a full page of pictures has no photograph for: see below.)
             let rest = null;
@@ -879,7 +901,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         if (next === row.scene) return;
         row.scene = next; ops++; firstOpMs ??= now() - started; drawn.push(op);
         onOp({...op, rev: next.rev});
-      });
+      }, () => { broken++; });
       let finish = () => {};
       if (ahead) row.ahead = {listeners, done: new Promise(resolve => { finish = resolve; })};
       try {
@@ -893,11 +915,37 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
-        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        // Any page may hold a 3D model (board-model.mjs), and a lesson's script is drawn in one run: room for a longer answer.
+        // (Only scripts had it: asked "用 3D 讲" after a lesson, the illustrator's model was cut off at 900 tokens, 3 of 3, 12/10.)
+        // (`drawScript`: the whole script's page drawn by another model, VOICE_BOARD_SCRIPT_MODEL; slower, so not hedged.
+        // The draft from the script's first lines stays on the fast model, so the page starts while that one draws.)
+        // Only a page that holds a 3D model goes to it (12-15: Ultra's gateway with thinking, 5-15 s), and it goes up only
+        // whole and with its model: a slip or a run out of time leaves the draft up, and the fast model draws the page.
+        let answer = null;
+        if (scripted && drawScript && !row.notes.partial && notesWantModel(row.notes)) {
+          let text = '';
+          try { for await (const chunk of drawScript({messages, signal: controller.signal, budget: SCRIPT_BUDGET})) { if (controller.signal.aborted) break; text += chunk; } } catch { text = ''; }
+          if (!controller.signal.aborted && wellDrawn(text, {model: true})) answer = once(text);
+          else if (!controller.signal.aborted) record({type: 'board.script-drawer', voiceSessionId: id, ok: false, chars: text.length});
+        }
+        answer ??= stream ? hedged(complete, {messages, signal: controller.signal, budget: SCRIPT_BUDGET}, hedgeMs) : complete({messages, signal: controller.signal});
+        for await (const chunk of answer) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }
         if (!controller.signal.aborted) parser.end();
+        // A page opened for a drawing that never landed on it (a 3D model cut off mid-line: asked "用 3D 讲" after a lesson,
+        // 12/10, five blank pages in a row) is not left up blank once V has spoken: the screen goes back to the page it was on.
+        // (Not on the caller's words: before V speaks only a photograph may go up, and the drawing comes with V's answer.)
+        if (stream && trigger !== 'user' && !controller.signal.aborted && broken && row.opened?.left != null && row.scene.serial === row.opened.serial && !row.scene.blocks.length) {
+          const back = (row.zones ?? []).find(zone => zone.serial === row.opened.left);
+          if (back) {
+            row.zones = row.zones.filter(zone => zone !== back);
+            row.scene = {...back, rev: Math.max(back.rev, row.scene.rev) + 1, focus: ''};
+            drawn.push({op: 'zone', id: zoneId(back)});
+            onOp({op: 'sync', scene: row.scene, canvas: canvasOf(row)});
+          }
+        }
         if (ahead && !controller.signal.aborted && ops) row.aheadFor = script(row.notes?.script);
         if (trigger === 'user' && !ops && !controller.signal.aborted && !row.aheadFor) row.aheadFor = scriptPage;
         const looked = eye && stream && said && !controller.signal.aborted ? await look() : null;
@@ -906,7 +954,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         return report(controller.signal.aborted ? 'superseded' : 'provider_failed', {ops, firstOpMs, rev: row.scene.rev});
       } finally {
         signal?.removeEventListener('abort', abort);
-        if (row.controller === controller) row.controller = null;
+        if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null;
         if (row.ahead?.listeners === listeners) row.ahead = null;
         finish();
       }
@@ -997,5 +1045,17 @@ export function boardDirectorFromEnv(env = process.env, {audit, fetchImpl, illus
     const at = new Date(), file = join(directory, `board-${at.toISOString().slice(0, 10)}.jsonl`);
     void mkdir(directory, {recursive: true, mode: 0o700}).then(() => appendFile(file, JSON.stringify({at: at.toISOString(), ...event}) + '\n', {mode: 0o600})).catch(() => {});
   } : undefined;
-  return complete ? createBoardDirector({audit, complete, record, hear: words => nameLanguage({complete, words}), ...(prefetch ? {prefetch} : {}), ...(eye && stream ? {eye: eye(complete)} : {}), ...(env.VOICE_BOARD_LESSON === '1' ? {...(defer ? {defers: mayAskForLesson} : {}), ...(illustrate ? {illustrate} : {}), ...(stream ? {stream} : {})} : {})}) : null;
+  // A lesson's page (its 3D model with it) may be drawn by another model, to compare (VOICE_BOARD_SCRIPT_MODEL, a
+  // model on OpenRouter; VOICE_BOARD_SCRIPT_REASONING its effort, for models that must think). Only the script's page:
+  // the everyday pictures keep the fast model. GPT-6.2 sol at minimal effort took 14-27 s to its model (12/11).
+  const effort = ['minimal', 'low', 'medium', 'high'].includes(env.VOICE_BOARD_SCRIPT_REASONING) ? env.VOICE_BOARD_SCRIPT_REASONING : '';
+  // Or on Vercel AI Gateway, Ultra's own route (VOICE_BOARD_SCRIPT_GATEWAY_MODEL, the key Ultra uses): there thinking is on
+  // unless told otherwise, and its thinking alone can fill a page's tokens (12-15), so the effort is always sent.
+  const gatewayKey = env.VOICE_ULTRA_GATEWAY_API_KEY ?? env.VOICE_LESSON_THINK_GATEWAY_API_KEY;
+  const gatewayEffort = ['none', 'low', 'medium', 'high'].includes(env.VOICE_BOARD_SCRIPT_REASONING) ? env.VOICE_BOARD_SCRIPT_REASONING : 'none';
+  const drawScript = env.VOICE_BOARD_SCRIPT_GATEWAY_MODEL && gatewayKey ? createChatCompletionStream({apiKey: gatewayKey, endpoint: 'https://ai-gateway.vercel.sh/v1/chat/completions',
+    model: env.VOICE_BOARD_SCRIPT_GATEWAY_MODEL, extra: {reasoning_effort: gatewayEffort}, maxTokens: SCRIPT_BUDGET + (gatewayEffort === 'none' ? 0 : 14000), timeoutMs: Number(env.VOICE_BOARD_SCRIPT_TIMEOUT_MS) > 0 ? Number(env.VOICE_BOARD_SCRIPT_TIMEOUT_MS) : 25000, fetchImpl})
+    : env.VOICE_BOARD_SCRIPT_MODEL && env.OPENROUTER_API_KEY ? createChatCompletionStream({apiKey: env.OPENROUTER_API_KEY, endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    model: env.VOICE_BOARD_SCRIPT_MODEL, extra: {reasoning: effort ? {effort} : {enabled: false}}, maxTokens: SCRIPT_BUDGET + (effort ? 4000 : 0), timeoutMs: 55000, fetchImpl}) : null;
+  return complete ? createBoardDirector({audit, complete, record, ...(drawScript ? {drawScript} : {}), hear: words => nameLanguage({complete, words}), ...(prefetch ? {prefetch} : {}), ...(eye && stream ? {eye: eye(complete)} : {}), ...(env.VOICE_BOARD_LESSON === '1' ? {...(defer ? {defers: mayAskForLesson} : {}), ...(illustrate ? {illustrate} : {}), ...(stream ? {stream} : {})} : {})}) : null;
 }
