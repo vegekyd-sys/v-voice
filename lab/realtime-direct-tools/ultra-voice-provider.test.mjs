@@ -1141,7 +1141,11 @@ test('a picture\'s result after the caller\'s words were answered: only what is 
   await tick(80); await settle();
   h.bridge.submitToolResult('q1', {result: 'ok'});
   await settle();
-  assert.equal(h.requests[2].messages.at(-1).role,'assistant');
+  const messages=h.requests[2].messages;
+  assert.equal(messages.at(-1).tool_call_id,'q1');
+  assert.equal(messages.at(-2).tool_calls[0].id,'q1');
+  assert.equal(messages.filter(m=>m.tool_call_id==='q1').length,1);
+  assert.deepEqual(messages.filter(m=>m.role==='assistant'&&m.content).map(m=>m.content),wordsOf(h));
 });
 
 test('a picture done while V is telling a story with more to go: the story stops after its sentence, the result is said, and the story goes on', async t => {
@@ -1166,7 +1170,7 @@ test('a picture done while V is telling a story with more to go: the story stops
   for (let i = 0; i < 8; i++) await advance(t, 100);
   assert.equal(h.requests.length, 3);
   const messages = h.requests[2].messages;
-  assert.equal(messages.at(-1).role,'assistant');
+  assert.equal(messages.at(-1).role,'tool');
   const told = messages.find(m => m.role === 'assistant' && m.content?.includes(story[0]));
   assert.ok(told, 'the story is in the conversation as far as it was said');
   assert.ok(!told.content.includes(story.at(-1)));
@@ -1227,7 +1231,7 @@ test('a result arriving before the first syllable waits for just one story sente
   h.bridge.submitToolResult('art',{result:'ok'});
   for (let i=0;i<8;i++) await advance(t,100);
   assert.deepEqual(wordsOf(h),['好，我来画。',lines[0],'画好了。']);
-  assert.equal(h.requests[2].messages.at(-1).role,'assistant');
+  assert.equal(h.requests[2].messages.at(-1).role,'tool');
 });
 
 test('a quick camera round trip retires a tail decision still waiting on the phone', async t => {
@@ -1247,4 +1251,18 @@ test('a quick camera round trip retires a tail decision still waiting on the pho
   h.say('继续说。');
   await advance(t,20);
   assert.equal(h.requests.length,1);
+});
+
+test('typed question and returning tool share a single model round without a trailing assistant prefill',async()=>{
+  const h=harness({replies:[searchRound,[{type:'text',text:'周五和周六都有雨。'}]]});
+  await h.bridge.connect();
+  h.say('查周五天气');
+  await settle();
+  h.bridge.sendUserMessage('周六呢？');
+  h.bridge.submitToolResult('pending',{result:'周五和周六有雨'});
+  await settle();
+  assert.equal(h.requests.length,2);
+  assert.equal(h.requests[1].messages.at(-1).content,'周六呢？');
+  assert.deepEqual(wordsOf(h),['周五和周六都有雨。']);
+  h.bridge.close();
 });

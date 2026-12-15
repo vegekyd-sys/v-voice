@@ -746,13 +746,27 @@ export class UltraVoiceBridge {
    * The request's messages. Each tool call is followed by its result whatever came in between (the caller may have
    * spoken while it ran), or by word that it is still running; a result whose call was trimmed away is left out.
    */
-  messagesWith(extra) {
+  messagesWith(extra, receiptId) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const messages = [{role: 'system', content: this.instructions}];
     for (const {role, content, tool_calls} of this.history) {
       if (role === 'tool') continue;
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
       for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
+    }
+    // A result may finish after a different question has been answered. Sending
+    // that answer last asks the provider to continue the assistant's own text.
+    // Put the completed call/result pair last for this request only. Keep the
+    // words in their original order, without inventing another caller message.
+    if (receiptId && !extra && messages.at(-1)?.role === 'assistant') {
+      const index = messages.findIndex(m => m.tool_calls?.some(call => call.id === receiptId));
+      if (index !== -1) {
+        const message = messages[index];
+        const results = messages.splice(index + 1, message.tool_calls.length);
+        if (message.content) messages[index] = {role: 'assistant', content: message.content};
+        else messages.splice(index, 1);
+        messages.push({...message, content: ''}, ...results);
+      }
     }
     if (extra) messages.push(extra);
     return messages;
@@ -909,7 +923,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+  async runTurn({receiptId, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
@@ -936,7 +950,7 @@ export class UltraVoiceBridge {
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
-      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal});
+      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId), tools: this.tools, signal: response.controller.signal});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         while (response.inputWait) await response.inputWait;
@@ -1090,7 +1104,7 @@ export class UltraVoiceBridge {
     if (batch.statusOnly && result?.error && !spoke && !waiting && this.toolsOut()) return;
     if (quiet && !waiting) { this.flushQueue(); return; }
     if (this.held || this.closed) return;
-    this.deferredResult = {spoke, followedUp, waiting};
+    this.deferredResult = {spoke, followedUp, waiting, receiptId: id};
     this.flushResult();
   }
 
@@ -1108,6 +1122,9 @@ export class UltraVoiceBridge {
     // also releases it, via finishResponse -> flushQueue.
     if (!waiting && telling && !telling.said.length) return;
     this.deferredResult = null;
+    // The caller's typed words are already in this request. Do not run the
+    // queued text again after the reply, even if several lines arrived.
+    this.queue = this.queue.filter(item => !item.typed);
     if (waiting) {
       void this.runTurn({speechEnd: waiting.speechEnd, pass: true});
       return;
@@ -1118,7 +1135,7 @@ export class UltraVoiceBridge {
     }
     // The tool result is in history, paired with its call. Let Ultra choose
     // what to say, including silence, without appending another instruction.
-    void this.runTurn({pass: spoke || followedUp});
+    void this.runTurn({pass: spoke || followedUp, receiptId: pending.receiptId});
   }
 
   beginBackgroundTool(id, _question, {facts, host = false} = {}) {
@@ -1186,7 +1203,7 @@ export class UltraVoiceBridge {
     if (!clean(text) || this.closed) return false;
     this.history.push({role: 'user', content: clean(text)});
     this.trimHistory();
-    this.queue.push({turn: true});
+    this.queue.push({turn: true, typed: true});
     this.flushQueue();
     return true;
   }
