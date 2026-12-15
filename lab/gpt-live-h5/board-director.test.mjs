@@ -138,6 +138,7 @@ test('the model stream is read as server-sent deltas with thinking off', async (
   assert.equal(text, '{"op":"none"}');
   const body = JSON.parse(requests[0].init.body);
   assert.deepEqual([body.model, body.stream, body.thinking.type, requests[0].init.headers.authorization], ['m', true, 'disabled', 'Bearer test-key']);
+  assert.ok(!('max_tokens' in body));
   const failing = createChatCompletionStream({apiKey: 'k', model: 'm', endpoint: 'https://model.invalid/chat', fetchImpl: async () => ({ok: false, status: 503})});
   await assert.rejects(async () => { for await (const _ of failing({messages: []})); }, /HTTP 503/u);
 });
@@ -156,6 +157,22 @@ test('the board is off unless the flag and a credential are both present', async
     ['openrouter.ai', 'deepseek/deepseek-v4.1-flash', 'Bearer router'],
     ['openrouter.ai', 'vendor/other', 'Bearer router']]);
   assert.deepEqual([requests[0].body.thinking, requests[1].body.reasoning], [{type: 'disabled'}, {enabled: false}]);
+  assert.ok(requests.every(({body}) => !('max_tokens' in body)));
+  await run({DEEPSEEK_API_KEY: 'direct', VOICE_BOARD_MAX_TOKENS: '8'});
+  assert.equal(requests.at(-1).body.max_tokens, 8, 'a short decision can still opt into a limit');
+});
+
+test('a long board answer can finish its last operation without a default token cutoff', async () => {
+  const fetchImpl = async (_url, {body}) => {
+    const limit = JSON.parse(body).max_tokens;
+    const events = Array.from({length: 905}, () => ' ');
+    events.push(JSON.stringify({op: 'scene', title: '一页'}), '\n', JSON.stringify(steps), '\n');
+    return new Response(events.slice(0, limit).map(content =>
+      'data: ' + JSON.stringify({choices: [{delta: {content}}]}) + '\n\n').join('') + 'data: [DONE]\n\n');
+  };
+  const board = boardDirectorFromEnv({VOICE_BOARD: '1', DEEPSEEK_API_KEY: 'direct'}, {fetchImpl});
+  await board.run({owner: 'test', trigger: 'user', turns});
+  assert.equal(board.scene('test').blocks[0]?.t, 'steps');
 });
 
 test('a picture is not replaced while V is still mid-sentence', async () => {
