@@ -702,7 +702,7 @@ test('a report to tell whole: Ultra tells it in its own words with hints, and th
   await settle();
   assert.equal(h.requests.length, 2);
   const last = h.requests.at(-1);
-  assert.equal(last.maxTokens, 4800);
+  assert.equal(last.maxTokens, undefined);
   assert.match(last.messages.at(-1).content, /完整讲给用户[\s\S]*画面提示/u);
   assert.ok(last.messages.some(m => m.role === 'system' && m.content.includes('## 第一天\n- 08:30 老街')), 'the report, as it was written');
   const said = h.transcripts.filter(t => t.role === 'assistant' && t.final).at(-1);
@@ -1017,6 +1017,7 @@ test('Ultra streams text and gathers tool calls from the gateway\'s chunks', asy
   const items = [];
   for await (const item of chat({messages: [{role: 'user', content: '嗨'}], tools: chatTools([{name: 'web_search'}])})) items.push(item);
   assert.equal(sent.body.reasoning_effort, 'low');
+  assert.ok(!('max_tokens' in sent.body));
   assert.equal(sent.body.stream, true);
   assert.equal(sent.auth, 'Bearer test-key');
   assert.deepEqual(items.map(i => i.type), ['reasoning', 'text', 'usage', 'tools']);

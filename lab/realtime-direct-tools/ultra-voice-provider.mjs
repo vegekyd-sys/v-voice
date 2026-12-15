@@ -68,8 +68,8 @@ export const ULTRA_BOARD_HINT_RULES = `# 画面提示
  * The frame put before the lesson writer's own hint rules (request.boardHintRules, board-lesson.mjs voiceHintRules):
  * when to write hints and how they are written inline. The rules that follow are the writer's, word for word.
  */
-/** A result told whole gets room for it: the tokens of a long answer with its hints, and the report it is told from. */
-const RESULT_TOKENS = 4800, RESULT_CHARS = 8000;
+/** Bound the report supplied as context, independently of the length of the answer. */
+const RESULT_CHARS = 8000;
 /** How Ultra tells a whole report (the same asks as GPT Live's, gpt-live-provider.mjs `whole`). */
 export function resultNote({board = false, shown = true} = {}) {
   return `结果有了，完整内容在上面${shown ? '，屏幕上也有' : ''}。现在用你自己的话把它完整讲给用户：第一句说结论；接着说要分哪几块讲，然后按结果原来的条理一块一块讲，每块开头点明讲的是哪块，带上具体的数字、名字和日期；最后一两句讲结果里的建议或下一步。不要只挑一两句，不要说“详细的放屏幕上了”，来源和限制一句带过。这次可以讲长一些，十到二十句。时间写成说话的样子（“早上八点半”），不要念符号和列表记号。${board ? '每句后面照样紧跟〔画面提示〕，这是一页讲解，图示种类要有变化。' : ''}`;
@@ -194,7 +194,7 @@ export function chatTools(tools = []) {
  * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
  * at the end when it called any, and {type:'usage', usage}.
  */
-export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens = 2400} = {}) {
+export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens} = {}) {
   if (!apiKey) return null;
   return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens}) {
     const controller = new AbortController(), abort = () => controller.abort();
@@ -203,7 +203,7 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
     try {
       const response = await fetchImpl(endpoint, {method: 'POST', signal: controller.signal,
         headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
-        body: JSON.stringify({model, messages, stream: true, temperature: 0.6, max_tokens: budget, stream_options: {include_usage: true},
+        body: JSON.stringify({model, messages, stream: true, temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}), stream_options: {include_usage: true},
           ...(effort ? {reasoning_effort: effort} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
       if (!response.ok || !response.body) throw Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
       const decoder = new TextDecoder(), calls = new Map();
@@ -963,7 +963,7 @@ export class UltraVoiceBridge {
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
-      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal, ...(result ? {maxTokens: RESULT_TOKENS} : {})});
+      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null), tools: this.tools, signal: response.controller.signal});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         while (response.inputWait) await response.inputWait;

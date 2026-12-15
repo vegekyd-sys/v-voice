@@ -150,7 +150,7 @@ The conversation record the call loaded when it began is not part of these: it r
  * low/medium/high turns thinking on. `route`: 'deepseek' for that route whatever keys there are (the fallback beside a
  * gateway writer is on another provider).
  */
-export function lessonWriterFromEnv(env = process.env, {fetchImpl, maxTokens = 4000, route = null} = {}) {
+export function lessonWriterFromEnv(env = process.env, {fetchImpl, maxTokens, route = null} = {}) {
   const gatewayKey = env.VOICE_LESSON_THINK_GATEWAY_API_KEY, deepseekKey = env.VOICE_LESSON_THINK_API_KEY || env.VOICE_BOARD_API_KEY || env.DEEPSEEK_API_KEY;
   const gateway = Boolean(gatewayKey) && route !== 'deepseek';
   if (!gateway && !deepseekKey) return null;

@@ -939,8 +939,7 @@ export function boundedBoardRequest(params) {
 
 /** Streaming OpenAI-compatible chat completion; yields text deltas. */
 export function createChatCompletionStream({apiKey, model, endpoint, extra = {}, fetchImpl = fetch, timeoutMs = 20000, maxTokens}) {
-  // (`budget`: a longer answer asked for once, such as a finished task told in full.)
-  return async function* complete({messages, signal, budget = null}) {
+  return async function* complete({messages, signal}) {
     const controller = new AbortController(), abort = () => controller.abort();
     if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
     const timer = setTimeout(abort, timeoutMs);
@@ -949,7 +948,7 @@ export function createChatCompletionStream({apiKey, model, endpoint, extra = {},
         headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
         // A truncated JSON line cannot be drawn. Only send a limit for callers that explicitly request one.
         body: JSON.stringify({model, messages, stream: true, temperature: 0.3,
-          ...(maxTokens > 0 ? {max_tokens: Math.max(maxTokens, Number(budget) || 0)} : {}), ...extra})});
+          ...(maxTokens > 0 ? {max_tokens: maxTokens} : {}), ...extra})});
       // The provider's reason goes to the private log only (a refused parameter is otherwise a mystery).
       if (!response.ok || !response.body) throw Error(`board model HTTP ${response.status} ${String(await Promise.resolve(response.text?.()).catch(() => '') ?? '').replace(/\s+/gu, ' ').slice(0, 200)}`.trim());
       const decoder = new TextDecoder();

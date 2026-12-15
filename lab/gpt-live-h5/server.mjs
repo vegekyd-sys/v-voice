@@ -1687,11 +1687,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Lesson mode (experiment): its own flag. The director's model (DeepSeek Flash) writes lessons unless
     // VOICE_BOARD_LESSON_MODEL names another; there is no stronger default (Tianyi 12-11: Sonnet 5.5 costs too much).
     const lessonModel=process.env.VOICE_BOARD_LESSON_MODEL??'',lessonReasoning=process.env.VOICE_BOARD_LESSON_REASONING??'';
-    const directorWriter=boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
+    const directorWriter=boardCompletionFromEnv(process.env);
     // Places recommended in a call (docs/places.md; VOICE_PLACES=1): looked up with the board's image-search key,
     // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
     const placesWriter=process.env.VOICE_PLACES_MODEL?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:process.env.VOICE_PLACES_MODEL,VOICE_BOARD_REASONING:process.env.VOICE_PLACES_REASONING??'',VOICE_BOARD_MAX_TOKENS:'2000'})
-      :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):directorWriter;
+      :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
     // In China the places come from V's own map tool v_map (Amap; v-openclaw-platform apps/v-map), called through
     // the call's Gateway like memory_search; elsewhere, or when it does not know the place, from Brave's local results.
     const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({map:createMapToolSearch(),brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
@@ -1709,12 +1709,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const thinkWriter=think?lessonWriterFromEnv(process.env):null;
     // (Its fallback, written beside it and used if it fails or runs out of time: DeepSeek's own API without thinking,
     // which for a gateway writer is another provider; none without a DeepSeek key.)
-    const thinkFallback=thinkWriter?lessonWriterFromEnv({...process.env,VOICE_LESSON_THINK_REASONING:'none'},{maxTokens:1600,route:'deepseek'}):null;
+    const thinkFallback=thinkWriter?lessonWriterFromEnv({...process.env,VOICE_LESSON_THINK_REASONING:'none'},{route:'deepseek'}):null;
     if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs VOICE_LESSON_THINK_GATEWAY_API_KEY or a DeepSeek key (VOICE_LESSON_THINK_API_KEY, VOICE_BOARD_API_KEY): the lesson tool stays as it was');
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)
-      ...(thinkWriter?{complete:thinkWriter,...(thinkFallback?{fallback:thinkFallback}:{})}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
+      ...(thinkWriter?{complete:thinkWriter,...(thinkFallback?{fallback:thinkFallback}:{})}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning}),fallback:directorWriter}:{complete:directorWriter})}):null;
     // How a lesson is made (to compare): "service" - written here, with what is looked up first;
     // "backend" - V's own agent writes it with its tools; "parallel" - no lesson tool at all,
     // V answers in its own words and the answer is illustrated as it is spoken.

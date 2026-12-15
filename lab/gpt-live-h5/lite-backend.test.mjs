@@ -128,8 +128,8 @@ test('the writer is DeepSeek\'s own API, never OpenRouter, thinking only when an
   await drain(lessonWriterFromEnv({VOICE_LESSON_THINK_API_KEY: 'own', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_REASONING: 'low', VOICE_BOARD_ENDPOINT: 'https://elsewhere.invalid/chat'}, {fetchImpl}));
   await drain(lessonWriterFromEnv({DEEPSEEK_API_KEY: 'ds', VOICE_LESSON_THINK_MODEL: 'deepseek-pro'}, {fetchImpl, maxTokens: 1600}));
   assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.thinking?.type, r.body.reasoning_effort ?? null, r.body.max_tokens]), [
-    ['api.deepseek.com', 'deepseek-flash', 'Bearer board', 'disabled', null, 4000],
-    ['api.deepseek.com', 'deepseek-flash', 'Bearer own', 'enabled', 'low', 4000],
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer board', 'disabled', null, undefined],
+    ['api.deepseek.com', 'deepseek-flash', 'Bearer own', 'enabled', 'low', undefined],
     ['api.deepseek.com', 'deepseek-pro', 'Bearer ds', 'disabled', null, 1600]]);
 });
 
@@ -139,8 +139,9 @@ test('with a gateway key the writer is the gateway\'s ultrafast model, and its f
   // Production's settings name an OpenRouter-style model for DeepSeek; the gateway does not take it.
   const env = {OPENROUTER_API_KEY: 'router', VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw', VOICE_BOARD_API_KEY: 'board', VOICE_LESSON_THINK_MODEL: 'deepseek/deepseek-v4.1-flash', VOICE_LESSON_THINK_REASONING: 'low'};
   await drain(lessonWriterFromEnv(env, {fetchImpl}));
-  await drain(lessonWriterFromEnv({...env, VOICE_LESSON_THINK_REASONING: 'none'}, {fetchImpl, maxTokens: 1600, route: 'deepseek'}));
+  await drain(lessonWriterFromEnv({...env, VOICE_LESSON_THINK_REASONING: 'none'}, {fetchImpl, route: 'deepseek'}));
   await drain(lessonWriterFromEnv({VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw', VOICE_LESSON_THINK_GATEWAY_MODEL: 'vendor/other'}, {fetchImpl}));
+  assert.ok(requests.every(({body}) => !('max_tokens' in body)));
   assert.equal(lessonWriterFromEnv({VOICE_LESSON_THINK_GATEWAY_API_KEY: 'gw'}, {route: 'deepseek'}), null, 'no DeepSeek key: no fallback');
   assert.deepEqual(requests.map(r => [new URL(r.url).host, r.body.model, r.key, r.body.reasoning_effort ?? null, r.body.thinking?.type ?? null]), [
     ['ai-gateway.vercel.sh', 'deepseek/deepseek-v4.1-flash-1017-ultrafast', 'Bearer gw', 'low', null],
