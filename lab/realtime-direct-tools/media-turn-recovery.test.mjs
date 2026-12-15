@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import {createMediaTurnRecovery,createMediaPromiseJudge} from './media-turn-recovery.mjs';
 import {mediaStatusQuestion} from './media-cli-policy.mjs';
 
+test('describing media after playback is not a promise to draw it',()=>{
+ let at=0;const sent=[],state={current:true};
+ const r=createMediaTurnRecovery({state:()=>state,resume:t=>sent.push(t),now:()=>at});
+ for(const text of ['好，来看看画面。远处的画面更亮。','可以，这段动画里有两只小鸟。','好，这幅图画里的树是蓝色的。']){
+  r.user('给我看一下。');state.playing=true;r.assistant(text);at+=15000;r.tick();
+  state.playing=false;at+=2000;r.tick();assert.equal(sent.length,0,text);
+ }
+ for(const text of ['好，我来画一张图。','好，我来画这幅画面。','好，我来做一段动画。','就让小鸭子动起来。']){
+  const before=sent.length;
+  r.user();r.assistant(text);at+=2000;r.tick();r.tick();assert.equal(sent.length,before+1,text);
+ }
+});
+
 test('only an unfulfilled commitment is nudged once; a real call, new turn or interruption supersedes it',()=>{
  let at=0;const sent=[],state={current:true};
  const r=createMediaTurnRecovery({state:()=>state,resume:t=>sent.push(t),now:()=>at,settleMs:10});

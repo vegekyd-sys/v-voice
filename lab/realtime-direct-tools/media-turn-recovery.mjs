@@ -4,15 +4,17 @@
 // `judge` (a model trait, `mediaPromise: 'judged'`): whether V's line promised a picture or a video is decided by a
 // decision model, not by the words below. With 主动说话 on, SeedRealtime describes what the camera sees ("好，我顺着镜头
 // 慢慢说。现在画面切到桌面……"), which the words took for a promise to make a picture, and the caller heard "刚才那个我其实
-// 还没开始做。你说一声“开始做”" for something they never asked for (production, 12/05 02:16). Models without the
-// trait keep the words as they were (SeedDuplex and GPT Live 1.1 are not changed without an A/B).
+// 还没开始做。你说一声“开始做”" for something they never asked for (production, 12/05 02:16).
+// Models without the trait share the word check below. A/B changes for SeedDuplex and GPT Live 1.1 too.
 // `judging()`: whether the judge decides now (a call whose voice changes: Ultra, and SeedRealtime while the camera is on).
 export function createMediaTurnRecovery({state,resume,judge=null,judging=()=>true,audit=()=>{},now=Date.now,settleMs=1200}) {
   let turn=0,invoked=false,attempted=false,promise=null,request='';
   const committed=text=>{
     const value=String(text??'').trim();
     return value.length<260&&/^(?:好|没问题|可以|我来|我会|我这就|那我|这就|马上|就让|刚启动|刚开始|正在|在做|还在|在弄|已经在|已经开始)/u.test(value)
-      &&/(?:做|生成|制作|画|动起来|调整)/u.test(value)&&/(?:图|视频|短片|画面|动起来|动效|动画|海报)/u.test(value)
+      &&/(?:图|视频|短片|画面|动起来|动效|动画|海报)/u.test(value)
+      // A media noun cannot also supply the verb 画. Keep a separate verb in “我来画一张图”.
+      &&/(?:做|生成|制作|画|动起来|调整)/u.test(value.replace(/画面|动画|图画/gu,' '))
       &&!/[?？]|要不要|如果|需要的话|建议|讲讲|解释|介绍|说说|怎么做|已经(?!在|开始)|做好了|生成好了|完成了|做不了|不能|无法/u.test(value);
   };
   return {
