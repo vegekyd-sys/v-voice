@@ -25,7 +25,7 @@ const clean = (value, limit = 400) => String(value ?? '').replace(/\s+/gu, ' ').
 export const LESSON_GOAL_INSTRUCTIONS = `# 上课目标
 你在给小朋友上一堂准备好的课，目标是把它讲完。课件一屏一屏放在讲解画板上，是画板的一页一页，画面跟着你的话出现。这堂课由你自己来上：每一轮最后的【进行中的目标】会告诉你现在在第几屏、这一屏的讲稿、讲到了哪、这一屏要问的问题。
 - 讲一屏：以讲稿为纲一口气讲完，讲稿里的关键词句尽量照着说（画面按这些词一样样出现），可以加一点口语。讲稿里的问句照样说，但不停下来等。讲课件这一屏时不要写〔画面提示〕：这一页已经画好了。不要重复已经讲过的内容，不要每屏都打招呼，不说「好，我们接着看」这类过渡套话。
-- 讲完一屏：这一屏有要问的问题，就问出来并调用 lesson_ask，然后停下等他回答；没有就调用 lesson_next，翻到下一屏接着讲。
+- 讲完一屏：这一屏有要问的问题，就问出来并调用 lesson_ask，然后停下等他回答（不要再追一句「你觉得呢」）；没有就调用 lesson_next，翻到下一屏接着讲。一次只调用一个课件工具，不要同时翻页又提问。
 - 他回答了你的问题：答对了具体夸他对在哪，答错了温柔地说出正确的想法，然后调用 lesson_next 接着上课，不用问他要不要继续。
 - 讲课时他随时会插话，就像平常打电话一样对待：他问什么就直接回答什么，该配图就照平常写〔画面提示〕，画板会翻到新的一页给他看；该查就用你平常的工具查。回答要短，像老师在课堂上回答一样。
 - 插话聊完、他没有新问题或者想接着听（「好」「懂了」「然后呢」「接着讲」）：调用 lesson_continue，画板回到课件这一屏，从停下的地方接着讲。拿不准他还想不想问，就先问一句，再按他的回答决定。不要要求他说某个固定的词。
@@ -613,7 +613,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (!(agent && t.byTool)) t.hooks?.stop?.();
     t.patch = null; t.asking = null; t.askedAt = null; t.turn = null; t.speechDone = false; t.prompt = null; t.promptAnswer = null; t.speech = '';
     t.prompted.delete(t.lesson.screens[Math.max(0, Math.min(t.lesson.screens.length - 1, Number(index) | 0))]?.id);
-    t.index = at; t.reveal = 0; t.resumeAt = 0; t.restoredAt = 0;
+    t.index = at; t.reveal = 0; t.resumeAt = 0; t.restoredAt = 0; t.turnedAt = now(); t.saidOnScreen = 0;
     record(t, {type: 'teach.goto', id: t.id, index: at});
     if (agent) {
       clearTimeout(t.quietTimer); t.awaiting = null;
@@ -688,6 +688,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (event.role === 'assistant') {
       const text = String(event.text ?? '');
       t.speech = event.final ? text : t.speech + text;
+      t.saidOnScreen = Math.max(t.saidOnScreen ?? 0, Array.from(t.speech).length);
       if (t.mode === 'silent') return;
       const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
       const covered = screen ? coveredLines(screen.say, t.speech) : 0;
@@ -804,10 +805,18 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (!t || !current(t)) return {ok: false, error: '这堂课已经结束了'};
     record(t, {type: 'teach.tool', id: t.id, name});
     const calledAt = now();
+    // (`ignored`: a result that is no reason for V to speak again. The caller's words get their own reply; a second one
+    // from the tool's return said the same thing twice — the call of 18:53: "是不是困啦" twice, "你觉得呢？" after every question.)
     if (name === 'lesson_next') {
+      if (t.turning) return {ok: false, ignored: true, note: '已经在翻页了'};
+      t.turning = true;
+      let heard;
+      try { heard = await drained(t, calledAt); } finally { t.turning = false; }
       // The page turns when the voice has finished the screen, not when its words were written.
-      if (!await drained(t, calledAt)) return {ok: false, instruction: '他刚插话了，先回应他；这一屏还没翻。'};
+      if (!heard) return {ok: false, ignored: true, note: '他插话了，这一屏还没翻；回应完他再翻。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
+      // A screen turned to and not yet said is not turned past (two page turns in one breath skipped a screen).
+      if (t.phase !== 'done' && (t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, ...screenBrief(t), instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完。`};
       clearTimeout(t.quietTimer);
       t.patch = null; t.asking = null; t.askedAt = null; t.awaiting = null;
       if (t.index + 1 >= t.lesson.screens.length) {
@@ -819,15 +828,16 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     }
     if (name === 'lesson_ask') {
       // (The microphone opens when the question has been heard.)
-      if (!await drained(t, calledAt)) return {ok: false, instruction: '他已经开口了，先回应他。'};
+      if (!await drained(t, calledAt)) return {ok: false, ignored: true, note: '他已经开口了。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       const screen = t.lesson.screens[t.index];
+      if ((t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完再问。`};
       t.asked = screen.id; t.phase = 'asking'; t.awaiting = {ask: screen.ask ?? '', answer: screen.answer ?? ''};
       t.prompted.add(screen.id);
       record(t, {type: 'teach.prompt', id: t.id, index: t.index});
       publish(t);
       if (!t.speaking) quietLater(t);
-      return {ok: true, instruction: '麦克风开着在等他回答了。这一轮什么都不要说（也不要写「等他回答」之类括号里的说明），安静等他开口。'};
+      return {ok: true, ignored: true, note: '麦克风开着，在等他回答。'};
     }
     if (name === 'lesson_continue') {
       const screen = t.lesson.screens[t.index];
