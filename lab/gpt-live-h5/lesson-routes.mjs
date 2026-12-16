@@ -24,9 +24,29 @@ export function chatRow(message) {
   if (message.role === 'user') {
     const name = message.__openclaw?.senderName;
     if (name && text.startsWith(name)) text = text.slice(name.length).replace(/^\s*[:：]\s*/u, '');
-    text = text.replace(/^（来自课件预览页[^）]*）/u, '');
+    const page = /^（来自课件预览页[^）]*）/u.exec(text);
+    if (page) return {role: 'user', text: text.slice(page[0].length).slice(0, 1200), at: message.timestamp ?? null, fromPage: true};
   }
   return {role: message.role, text: text.slice(0, 1200), at: message.timestamp ?? null};
+}
+
+/**
+ * The turns of the chat that are about this lesson: what was said to V about it (from the preview page, or naming it
+ * in the chat) since it was made, and V's answers to those. The rest of the chat is not the page's to show: anyone
+ * with the preview link sees this panel.
+ */
+export function lessonTurns(rows, lesson) {
+  const since = Date.parse(lesson.createdAt ?? '') - 10 * 60 * 1000;
+  const names = [lesson.id, lesson.title, ...(lesson.screens ?? []).map(screen => screen.title)].filter(name => typeof name === 'string' && name.length >= 3);
+  const about = text => /课件|这堂课|这节课|讲稿|第\s*[0-9一二三四五六七八九十]+\s*屏|发布/u.test(text) || names.some(name => text.includes(name));
+  const kept = [];
+  let following = false;
+  for (const row of rows) {
+    if (Number.isFinite(since) && Number.isFinite(row.at) && row.at < since) continue;
+    if (row.role === 'user') { following = row.fromPage || about(row.text); if (following) kept.push(row); }
+    else if (following) kept.push({...row, text: row.text.replace(/\*\*/gu, '')});
+  }
+  return kept.map(({fromPage, ...row}) => row);
 }
 
 /**
@@ -122,7 +142,7 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         if (!gateway || !lesson.origin?.sessionKey) { send(res, 409, {error: '这堂课没有关联的对话'}); return true; }
         if (req.method === 'GET') {
           const history = await gateway.request('chat.history', {agentId, sessionKey: lesson.origin.sessionKey, limit: 40, maxChars: 30000}, {timeoutMs: 10000}).catch(() => null);
-          const messages = (history?.messages ?? []).map(chatRow).filter(Boolean).slice(-30);
+          const messages = lessonTurns((history?.messages ?? []).map(chatRow).filter(Boolean), lesson).slice(-30);
           send(res, 200, {messages}); return true;
         }
         if (req.method === 'POST') {

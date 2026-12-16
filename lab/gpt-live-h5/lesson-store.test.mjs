@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createLessonStore, lessonKeyOk, normalizeLesson} from './lesson-store.mjs';
 import {pageEdits, screenScene} from './lesson-scene.mjs';
-import {chatRow, createLessonRoutes, publicLesson} from './lesson-routes.mjs';
+import {chatRow, createLessonRoutes, lessonTurns, publicLesson} from './lesson-routes.mjs';
 
 // An invented lesson (no real call or chat content).
 const LESSON = {title: '影子是怎么来的', audience: '小朋友', minutes: 5, screens: [
@@ -74,7 +74,18 @@ test('the preview opens only with the lesson\'s key, and never shows the key or 
 });
 
 test('the side panel shows the chat as words, without the page\'s own label', () => {
-  assert.deepEqual(chatRow({role: 'user', content: '小明: （来自课件预览页「影子」，课件 id a-1，第 2 版）第二屏换个例子', __openclaw: {senderName: '小明'}, timestamp: 1}), {role: 'user', text: '第二屏换个例子', at: 1});
+  assert.deepEqual(chatRow({role: 'user', content: '小明: （来自课件预览页「影子」，课件 id a-1，第 2 版）第二屏换个例子', __openclaw: {senderName: '小明'}, timestamp: 1}), {role: 'user', text: '第二屏换个例子', at: 1, fromPage: true});
   assert.equal(chatRow({role: 'assistant', content: [{type: 'text', text: 'NO_REPLY'}]}), null);
   assert.equal(chatRow({role: 'tool', content: 'x'}), null);
+});
+
+test('the side panel shows only the turns about this lesson, since it was made', () => {
+  const lesson = {id: 'shadow-1', title: '影子是怎么来的', createdAt: new Date(1_000_000_000).toISOString(), screens: [{title: '影子会变长'}]};
+  const rows = [
+    {role: 'user', text: '课件做好了吗', at: 1},
+    {role: 'user', text: '明天的会几点', at: 1_000_000_100}, {role: 'assistant', text: '十点', at: 1_000_000_200},
+    {role: 'user', text: '第二屏换个例子', at: 1_000_000_300, fromPage: true}, {role: 'assistant', text: '好，**换成**路灯', at: 1_000_000_400},
+    {role: 'user', text: '影子会变长那屏再短一点', at: 1_000_000_500}, {role: 'assistant', text: '改好了', at: 1_000_000_600},
+  ];
+  assert.deepEqual(lessonTurns(rows, lesson).map(row => row.text), ['第二屏换个例子', '好，换成路灯', '影子会变长那屏再短一点', '改好了']);
 });
