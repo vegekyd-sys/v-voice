@@ -925,7 +925,8 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       if (switched(t, mode)) return SWITCHED;
       // A screen turned to and not yet said is not turned past (two page turns in one breath skipped a screen).
-      if (t.phase !== 'done' && (t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, ...screenBrief(t), instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完。`};
+      // (Not in 「我来讲」: the teacher shows the screen, and asking V to turn it is no cue for V to teach it.)
+      if (t.mode !== 'silent' && t.phase !== 'done' && (t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, ...screenBrief(t), instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完。`};
       // Back from a talk with the screen not finished: its rest first, unless they asked for the next one (00:33 probe:
       // 「好，接着讲吧」 after a question cut the first screen at its 4th line, and V turned to the second, three lines unsaid).
       if (t.phase === 'talking' && t.resumeAt < t.lesson.screens[t.index].say.length && !SKIP.test(t.lastHeard ?? '')) return goalTool(t, 'lesson_continue');
