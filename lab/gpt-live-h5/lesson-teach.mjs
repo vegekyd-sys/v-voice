@@ -139,7 +139,7 @@ function lessonSnapshot(lesson) {
  * `complete({messages, signal})`: the fast text model (the board's DeepSeek Flash) that rewrites the page and answers
  * whether a line in silent mode was a question. `now`, `log`: clock and the private call record.
  */
-export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000, agent = false} = {}) {
+export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000, agent = false, settleMs = 2500} = {}) {
   // `agent`: the lesson is a goal on the call (goalOf): the call's own model hears the caller and decides; the lesson
   // narrates, rewrites pages on its tools and moves on when told. Otherwise the lesson part judges the caller's words.
   const sessions = new Map();
@@ -204,7 +204,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     clearTimeout(t.speechTimer);
     clearTimeout(t.listenTimer);
     clearTimeout(t.quietTimer);
-    for (const done of t.drained?.splice(0) ?? []) done();
+    for (const waiter of t.drained?.splice(0) ?? []) waiter(false);
     t.rewriteAbort?.abort();
     sessions.delete(id);
     notify(id, null);
@@ -682,7 +682,8 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (event.type === 'ready') { start(t.id); return; }
     if (event.type === 'playback.state') {
       t.speaking = event.speaking === true;
-      if (!t.speaking) { for (const done of t.drained.splice(0)) done(); if (t.phase === 'asking') quietLater(t); }
+      for (const waiter of [...t.drained]) waiter(t.speaking);
+      if (!t.speaking) { if (t.phase === 'asking') quietLater(t); }
       else clearTimeout(t.quietTimer);
       return;
     }
@@ -735,13 +736,20 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     t.quietTimer.unref?.();
   }
 
-  /** Until what V is saying has been played out (the page turns after the voice, not ahead of it), or the caller speaks. */
-  function drained(t, since, capMs = 25000) {
-    if (!t.speaking) return Promise.resolve(true);
+  /**
+   * Until what V is saying has been played out: V's words are written seconds ahead of its voice, and a tool it calls
+   * at their end (turn the page, open the microphone for its question) is for when they have been heard. Speech that
+   * has not started yet is waited for a moment (`settleMs`). False when the caller spoke meanwhile.
+   */
+  function drained(t, since, capMs = 30000) {
     return new Promise(resolve => {
-      const timer = setTimeout(() => resolve(true), capMs);
-      timer.unref?.();
-      t.drained.push(() => { clearTimeout(timer); resolve(!(t.heardAt >= since)); });
+      let started = t.speaking, idle = null;
+      const finish = ok => { clearTimeout(cap); clearTimeout(idle); t.drained = t.drained.filter(item => item !== waiter); resolve(ok); };
+      const settle = () => { clearTimeout(idle); idle = setTimeout(() => finish(!(t.heardAt >= since)), started ? 150 : settleMs); };
+      const waiter = speaking => { if (speaking) { started = true; clearTimeout(idle); } else settle(); };
+      const cap = setTimeout(() => finish(!(t.heardAt >= since)), capMs);
+      t.drained.push(waiter);
+      if (!t.speaking) settle();
     });
   }
 
@@ -806,6 +814,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       return {ok: true, ...screenBrief(t)};
     }
     if (name === 'lesson_ask') {
+      // (The microphone opens when the question has been heard.)
+      if (!await drained(t, calledAt)) return {ok: false, instruction: '他已经开口了，先回应他。'};
+      if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       const screen = t.lesson.screens[t.index];
       t.asked = screen.id; t.phase = 'asking'; t.awaiting = {ask: screen.ask ?? '', answer: screen.answer ?? ''};
       t.prompted.add(screen.id);

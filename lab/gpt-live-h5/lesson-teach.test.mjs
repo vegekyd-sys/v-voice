@@ -298,7 +298,7 @@ test('as a goal on the call, V takes the lesson itself: the page follows its wor
   lesson.screens[0].ask = '影子是怎么来的呀？';
   lesson.screens[0].answer = '光被挡住了';
   const calls = [];
-  const teach = createTeachService({complete: fakeComplete({page: {title: '影子', say: ['你看，这是手影小狗。', '这是手影老鹰。'], blocks: [{id: 'b', t: 'list', items: [{id: 'a', h: '小狗', icon: '🐕'}]}]}}), screenPauseMs: 0, listenMs: 30, agent: true});
+  const teach = createTeachService({complete: fakeComplete({page: {title: '影子', say: ['你看，这是手影小狗。', '这是手影老鹰。'], blocks: [{id: 'b', t: 'list', items: [{id: 'a', h: '小狗', icon: '🐕'}]}]}}), screenPauseMs: 0, listenMs: 30, agent: true, settleMs: 20});
   teach.open('g1', lesson);
   teach.attach('g1', {narrate: p => calls.push({...p, type: 'narrate'}), speak: text => calls.push({type: 'speak', text}), stop: () => calls.push({type: 'stop'}), forward: () => calls.push({type: 'forward'})});
   const goal = teach.goalOf('g1');
