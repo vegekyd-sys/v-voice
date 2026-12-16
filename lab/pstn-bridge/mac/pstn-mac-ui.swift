@@ -120,6 +120,13 @@ func defaultInput() -> String {
   return audioDevices().first { $0.id == id }?.name ?? "?"
 }
 
+func defaultOutput() -> String {
+  var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+  var id = AudioDeviceID(0); var s = UInt32(4)
+  AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &s, &id)
+  return audioDevices().first { $0.id == id }?.name ?? "?"
+}
+
 /// TelephonyUtilities answers capability questions to any process (call state
 /// itself needs an entitlement we do not have; callservicesd rejects it).
 func relayStatus() -> [String: Any] {
@@ -189,6 +196,19 @@ case "default-input":
     if st != noErr { fail(5, "set-default-input", ["status": Int(st)]) }
   }
   out(["ok": true, "defaultInput": defaultInput()])
+case "default-output":
+  // default-output [--set NAME]: the call's output device (and system sounds, so
+  // dial tones and alerts follow it rather than the room speaker).
+  if let name = arg("--set") {
+    guard let d = audioDevices().first(where: { $0.name == name }) else { fail(3, "output-device-missing", ["device": name]) }
+    for sel in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice] {
+      var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+      var id = d.id
+      let st = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, 4, &id)
+      if st != noErr && sel == kAudioHardwarePropertyDefaultOutputDevice { fail(5, "set-default-output", ["status": Int(st)]) }
+    }
+  }
+  out(["ok": true, "defaultOutput": defaultOutput()])
 case "relay-status":
   out(relayStatus())
 case "quit-phone":
@@ -198,6 +218,6 @@ case "quit-phone":
   for a in apps { if !a.terminate() { a.forceTerminate() } }
   out(["ok": true, "terminated": apps.count])
 default:
-  FileHandle.standardError.write("usage: pstn-mac-ui snapshot|watch|press|menu-state|select|default-input|relay-status|quit-phone\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: pstn-mac-ui snapshot|watch|press|menu-state|select|default-input|default-output|relay-status|quit-phone\n".data(using: .utf8)!)
   exit(2)
 }

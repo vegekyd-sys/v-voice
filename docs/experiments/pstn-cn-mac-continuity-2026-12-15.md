@@ -72,3 +72,12 @@
 - 前两次失败原因：① 号码未在 Apple 账户激活，接力退回同账户另一部 iPhone；② IDS 会话走蓝牙数据链路后被重置（`IDSUTun 5031 resetting all connections` → `idssessionerror 10`），本人重启 iPhone、两端蓝牙关开、确认同一 Wi-Fi 后恢复。
 - `outgoingRelayCallerID` 在成功接力后仍为 nil，`lastKnownOutgoingCallerID` 未更新；`kLastKnownOutgoingCallerDeviceIdentifier` 换成了卡所在 iPhone。闸门改为：有主叫号尾号时比尾号，否则比 `callerDevice`（同一设备 id），都不满足则拒拨。
 - 通话中界面没有 `mm:ss` 计时器可读，接通判定未生效（按超时挂断）；下一通转储界面文字校准。测试音（嘟声）本人反馈难以辨认，下一通改放一句 TTS 中文。
+
+## 2026-12-16 双向通话打通与接入 Ultra
+
+- 16:36 本人手机确认听到 V 的测试语音。之前对方一直听不到的根因：默认输出留在内置扬声器时，avconferenced 的语音处理聚合设备也把对方的声音写进 BlackHole 2ch（逐进程设备列表 `outDev` 含 BlackHole），对方的声音回环进麦克风，回声消除就把整条上行压掉了。修法：通话期间把默认输出切到另一个独立的虚拟设备（BlackHole 16ch），先退出「电话」App 再拨（它在启动时绑定设备），音量设到 100（process tap 抓到的是调完音量之后的声音），挂断后全部恢复。以上已写进 `mac-host.mjs` 的 `prepareRoute`/`restoreRoute`。
+- 通话中界面：通知中心横幅，按钮依次是「拨号键盘 / FaceTime视频 / 静音 / 更多 / 结束」，文字振铃时为「号码、使用你的iPhone…」，接通后为「号码、使用你的iPhone - 、0:12」。`readCallSurfaces` 从这行文字末尾读计时器。
+- 接力链路偶发两种失败：IDS 会话错误 10（蓝牙数据链路被重置）和原因 4（iPhone 没回应邀请）。对方手机都没响。紧接着再拨一次通常能接通。
+- 设备通道开放 `ultra`（`DEVICE_MODELS`）。测试 fixture 里，电话设备走 Ultra 能听到对方，V 的回答也能下行。Ultra 会丢掉没有语音能量的识别结果（wordless），所以测试必须送有声的音频。
+- Candidate：`start-relay-candidate.py --devices FILE` 只为候选版挂载这份设备清单，令牌不得与线上设备重复，也不能认领 MAC 地址（OTA）。线上设备永远不会挂到候选版上。
+- `mac-call.mjs`：在 Mac 上发起一通电话并接进 Voice。私有配置（号码、设备 id、令牌、同意记录）只存在本机文件里；每个号码每天的拨打次数记在本地账本里，进程重启也不会清零。

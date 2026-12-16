@@ -20,11 +20,13 @@ import {CN_MOBILE} from './call-policy.mjs';
 // failure; nothing redials.
 
 const CALL = /^(呼叫|Call)$/u, CANCEL = /^(取消|Cancel)$/u;
-// In-call labels are not yet observed on this Mac (no real call has been
-// placed); these follow iOS/macOS wording and must be checked on the first call.
+// In-call surface as seen on macOS 26.1 (2026-12-16 real calls): a Notification
+// Center banner, buttons 拨号键盘 / FaceTime视频 / 静音 / 更多 / 结束, and one
+// line of text: "<number>、使用你的iPhone…" while ringing, then
+// "<number>、使用你的iPhone - 、0:12" once answered. A bare mm:ss is still taken.
 const END = /^(结束|结束通话|挂断|End|End Call|Hang Up)$/u;
-const TIMER = /^\d{1,2}:\d{2}(?::\d{2})?$/u;
-const CALLING = /(正在呼叫|呼叫中|正在拨号|正在连接|Calling|Dialing|Connecting)/u;
+const TIMER = /(?:^|、)\s*(\d{1,2}:\d{2}(?::\d{2})?)$/u;
+const CALLING = /(正在呼叫|呼叫中|正在拨号|正在连接|Calling|Dialing|Connecting|iPhone…$)/u;
 const FAILED = /(忙线|用户忙|通话失败|无法接通|已拒绝|拒接|Busy|Call Failed|Declined|Unavailable)/u;
 const ENDED = /(通话结束|已结束|Call Ended)/u;
 const NOISE = /(recent|widget|favorites)/iu;
@@ -70,7 +72,7 @@ export function readCallSurfaces(snapshot) {
         if (scope.some(e => e.role !== 'AXButton' && texts(e).length)) break;
       }
       const all = scope.flatMap(texts).map(t => t.replace(/[\u200e\u200f\u202a-\u202e]/gu, '').trim());
-      call = {end:target(surface, end), timer:all.find(t => TIMER.test(t)) ?? null, failed:all.find(t => FAILED.test(t)) ?? null,
+      call = {end:target(surface, end), timer:all.map(t => TIMER.exec(t)?.[1]).find(Boolean) ?? null, failed:all.find(t => FAILED.test(t)) ?? null,
         ended:all.some(t => ENDED.test(t)), calling:all.some(t => CALLING.test(t))};
     }
   }
@@ -139,13 +141,16 @@ export function createMacContinuityLine({host, audit = () => {}, now = Date.now,
     const ready = await host.readiness().catch(error => ({ok:false, problems:[String(error?.message ?? error)]}));
     if (!ready.ok) {audit({type:'mac.not-ready', attemptId:uuid, problems:ready.problems});return {answered:false, reason:'line-not-ready', dialed:false};}
     try {
+      // Route audio before the Phone app starts: it binds its devices at launch
+      // (a stale Phone app kept the built-in microphone on 2026-12-16 calls).
+      a.route = await host.prepareRoute();
+      if (a.aborted) return notDialed(a.aborted);
       await host.openDial(to);
       let prompt = null;
       for (const until = now() + promptTimeoutMs; !prompt && now() < until && !a.aborted;) {prompt = (await look(a))?.prompt;if (!prompt) await sleep(pollMs);}
       if (!prompt) {if (a.aborted) await hangUp(a, a.aborted);return notDialed(a.aborted ?? 'prompt-missing');}
       // The banner must show the number we were admitted to call, or we walk away.
       if (!sameNumber(prompt.number, to)) {await host.press(prompt.cancel).catch(() => {});return notDialed('prompt-mismatch');}
-      a.route = await host.prepareRoute();
       if (a.aborted) {await host.press(prompt.cancel).catch(() => {});return notDialed(a.aborted);}
       const pressed = await host.press(prompt.call).catch(error => ({ok:false, reason:String(error?.message ?? error)}));
       a.dialedAt = now();

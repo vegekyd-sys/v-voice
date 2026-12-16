@@ -126,7 +126,8 @@ test('mac-continuity answered call: banner checked, 呼叫 pressed once, callee 
   const result = m.bridge.call({initiator:ME, to:CALLEE});
   await until(() => m.audit.some(e => e.type === 'pstn.voice-ready'), 'voice ready', 6000);
   assert(v.audit.some(e => e.type === 'call.created' && e.sessionKey === SESSION));
-  assert.deepEqual(m.host.log.slice(0, 5), ['readiness', `open ${CALLEE}`, 'route', 'press 呼叫', 'audio']);
+  // Audio is routed before the Phone app starts: it binds its devices at launch.
+  assert.deepEqual(m.host.log.slice(0, 5), ['readiness', 'route', `open ${CALLEE}`, 'press 呼叫', 'audio']);
   const audio = m.host.audios[0];
 
   await audio.say(tone(300));
@@ -198,7 +199,7 @@ test('mac-continuity walks away before dialing: not ready, no banner, or a banne
   for (const [opts, reason, logIncludes, logExcludes] of [
     [{ready:{ok:false, problems:['system-audio-permission']}}, 'line-not-ready', [], ['open ' + CALLEE]],
     [{promptAppears:false}, 'prompt-missing', ['open ' + CALLEE], ['press 呼叫']],
-    [{shownNumber:'+86 139 0000 0000'}, 'prompt-mismatch', ['press 取消'], ['press 呼叫', 'route']],
+    [{shownNumber:'+86 139 0000 0000'}, 'prompt-mismatch', ['press 取消', 'restore MacBook Air麦克风'], ['press 呼叫']],
   ]) {
     const host = fakeMac(opts);
     const line = createMacContinuityLine({host, pollMs:20, promptTimeoutMs:200});
@@ -242,8 +243,10 @@ test('mac-host: tel: only for admitted mainland mobiles; tool calls carry exact 
     calls.push([bin, ...args]);
     const child = new EventEmitter();child.stdout = new EventEmitter();child.stderr = new EventEmitter();
     child.stdin = Object.assign(new EventEmitter(), {writable:true, write:() => true, end:() => {}});child.kill = () => {};
-    const reply = args[0] === 'press' ? {ok:true} : args[0] === 'menu-state' ? {ok:true, mic:'使用系统设置'} : args[0] === 'default-input' ? {ok:true, defaultInput:args[2] ?? 'MacBook Air麦克风'} : {ok:true};
-    setImmediate(() => {child.stdout.emit('data', JSON.stringify(reply) + '\n');child.emit('close', 0);});
+    const reply = bin === '/usr/bin/osascript' ? (args[1].startsWith('output volume') ? '63' : '') :
+      JSON.stringify(args[0] === 'press' ? {ok:true} : args[0] === 'default-input' ? {ok:true, defaultInput:args[2] ?? 'MacBook Air麦克风'} :
+        args[0] === 'default-output' ? {ok:true, defaultOutput:args[2] ?? 'MacBook Air扬声器'} : {ok:true});
+    setImmediate(() => {child.stdout.emit('data', reply + '\n');child.emit('close', 0);});
     return child;
   };
   const host = createMacHost({toolsDir:'/opt/v-pstn/mac', spawn});
@@ -253,9 +256,16 @@ test('mac-host: tel: only for admitted mainland mobiles; tool calls carry exact 
   assert.deepEqual(calls.at(-1), ['/usr/bin/open', `tel:${CALLEE}`]);
   await host.press({surface:'NotificationCenter', path:[0, 0, 2], label:'呼叫'});
   assert.deepEqual(calls.at(-1), ['/opt/v-pstn/mac/pstn-mac-ui', 'press', '--surface', 'NotificationCenter', '--path', '0.0.2', '--expect', '呼叫']);
+  const from = calls.length;
   const saved = await host.prepareRoute();
-  assert.deepEqual(saved, {phoneMic:'使用系统设置', defaultInput:'MacBook Air麦克风'});
-  assert.deepEqual(calls.at(-1).slice(1), ['default-input', '--set', 'BlackHole 2ch']);
+  assert.deepEqual(saved, {defaultInput:'MacBook Air麦克风', defaultOutput:'MacBook Air扬声器', volume:63});
+  const route = calls.slice(from).map(c => c[0] === '/usr/bin/osascript' ? `osascript ${c[2]}` : c.slice(1).join(' '));
+  assert.deepEqual(route, ['quit-phone', 'default-input', 'default-output', 'osascript output volume of (get volume settings)',
+    'default-input --set BlackHole 2ch', 'default-output --set BlackHole 16ch', 'osascript set volume output volume 100']);
+  const back = calls.length;
+  await host.restoreRoute(saved);
+  assert.deepEqual(calls.slice(back).map(c => c[0] === '/usr/bin/osascript' ? `osascript ${c[2]}` : c.slice(1).join(' ')),
+    ['default-input --set MacBook Air麦克风', 'default-output --set MacBook Air扬声器', 'osascript set volume output volume 63']);
   host.openAudio({attemptId:'a'});
   assert.deepEqual(calls.at(-1), ['/opt/v-pstn/mac/pstn-mac-audio', 'duplex', '--rate', '8000', '--play-device', 'BlackHole 2ch', '--tap', 'name:avconferenced,name:Phone,name:callservicesd', '--mute']);
 });
@@ -290,4 +300,18 @@ test('mac host readiness falls back to the last relay device when macOS reports 
   assert.deepEqual((await hostWith({callerTail:'4321'}, {lastOutgoingDevice:SIM_IPHONE}).readiness()).problems, ['caller-line-mismatch']);
   // A reported caller id still wins over the device id.
   assert.deepEqual((await hostWith({callerTail:'4321', callerDevice:SIM_IPHONE}, {outgoingCallerIdTail:'9999', lastOutgoingDevice:SIM_IPHONE}).readiness()).problems, ['caller-line-mismatch']);
+});
+
+test('the in-call banner seen on macOS 26.1 reads as ringing, then answered with its timer', () => {
+  const surface = text => ({surface:'NotificationCenter', pid:1, window:0, title:'Notification Center', elements:[
+    {role:'AXWindow', title:'Notification Center', path:[0]},
+    {role:'AXGroup', id:'FACETIME_NOTIFICATION', path:[0, 0]},
+    {role:'AXGenericElement', desc:text, path:[0, 0, 0]},
+    ...['拨号键盘', 'FaceTime视频', '静音', '更多', '结束'].map((desc, i) => ({role:'AXButton', desc, path:[0, 0, 1 + i]})),
+    // A world clock widget elsewhere in Notification Center is not a call timer.
+    {role:'AXGroup', id:'widget-local:com.apple.clock', path:[0, 9]}, {role:'AXUnknown', desc:'上海, 12:55 下午, 今天, +0小时', path:[0, 9, 0]}]});
+  const ringing = readCallSurfaces({surfaces:[surface('‪+86 138 0000 0000‬、使用你的iPhone…')]}).call;
+  assert.equal(ringing.end.label, '结束');assert.equal(ringing.timer, null);assert(ringing.calling);
+  const answered = readCallSurfaces({surfaces:[surface('‪+86 138 0000 0000‬、使用你的iPhone - 、0:12')]}).call;
+  assert.equal(answered.timer, '0:12');assert(!answered.calling);
 });

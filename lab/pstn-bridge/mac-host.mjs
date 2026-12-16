@@ -12,11 +12,18 @@ import {CN_MOBILE} from './call-policy.mjs';
 //   mac/pstn-mac-audio  audio: BlackHole playback (V -> call mic) and a process
 //                       tap on the call (callee -> V); owns its own permissions
 //
-// Audio route during a call: the Phone app's microphone stays on 使用系统设置
-// and the *system default input* is switched to BlackHole 2ch, then restored.
-// Choosing BlackHole in the Phone app's own menu was tried on macOS 26.1 and
-// also moves the Phone app's output to BlackHole, which would feed the callee's
-// voice back into the call; the system default keeps input and output apart.
+// Audio route during a call (all measured on macOS 26.1 real calls, 2026-12-16):
+// - The Phone app binds its devices at launch, so it is quit first and the call
+//   is placed with a freshly started Phone app.
+// - System default input = BlackHole 2ch (V speaks into it).
+// - System default output = a second, separate virtual device (BlackHole 16ch).
+//   Left on the built-in speaker, the call's voice-processing aggregate also wrote
+//   the callee into BlackHole 2ch; echo cancellation then muted the whole uplink
+//   and the callee heard nothing of V.
+// - Output volume 100: call audio rides the system output path and the process
+//   tap hears it after the volume (63 gave -60…-85 dBFS, 100 gave -20…-45).
+// Everything is put back afterwards. The Phone app's own menu stays on
+// 使用系统设置: choosing BlackHole there moves its output into BlackHole too.
 const SYSTEM = '使用系统设置';
 
 // Continuity silently falls back to any other iPhone on the same Apple Account
@@ -28,8 +35,8 @@ const SYSTEM = '使用系统设置';
 // device id decides; it only changes after a call, which makes it a tripwire:
 // one call from the wrong iPhone blocks every later dial until someone looks.
 // Keep numbers and ids out of the repo; pass them from local config.
-export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 'BlackHole 2ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
-  muteCallInRoom = true, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
+export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 'BlackHole 2ch', callOutputDevice = 'BlackHole 16ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
+  muteCallInRoom = true, callVolume = 100, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
   const ui = join(toolsDir, 'pstn-mac-ui'), audioBin = join(toolsDir, 'pstn-mac-audio');
 
   /** Runs a tool once and returns its JSON result; failures reject. */
@@ -51,6 +58,23 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
         resolve(value);
       });
     });
+  }
+
+  /** Reads (no argument) or sets the system output volume, 0-100. */
+  function osascriptVolume(set) {
+    const script = set === undefined ? 'output volume of (get volume settings)' : `set volume output volume ${Math.max(0, Math.min(100, Math.round(set)))}`;
+    return new Promise(resolve => {
+      const child = spawn('/usr/bin/osascript', ['-e', script], {stdio:['ignore', 'pipe', 'ignore']});let out = '';
+      child.stdout?.on('data', d => {out += d;});child.on('error', () => resolve(null));
+      child.on('close', () => {const n = Number(String(out).trim());resolve(set === undefined ? (Number.isFinite(n) && String(out).trim() !== '' ? n : null) : set);});
+    });
+  }
+  async function restore(saved) {
+    if (!saved) return;
+    if (saved.defaultInput && saved.defaultInput !== '?') await run(ui, ['default-input', '--set', saved.defaultInput]).catch(() => {});
+    if (saved.defaultOutput && saved.defaultOutput !== '?') await run(ui, ['default-output', '--set', saved.defaultOutput]).catch(() => {});
+    if (Number.isFinite(saved.volume)) await osascriptVolume(saved.volume);
+    audit({type:'mac.route-restored'});
   }
 
   return {
@@ -84,20 +108,18 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
     press:t => run(ui, ['press', '--surface', t.surface, '--path', t.path.join('.'), '--expect', t.label]),
     quitPhone:() => run(ui, ['quit-phone']),
     async prepareRoute() {
-      const menu = await run(ui, ['menu-state']), input = await run(ui, ['default-input']);
-      const saved = {phoneMic:menu.mic, defaultInput:input.defaultInput};
-      if (menu.mic !== SYSTEM) await run(ui, ['select', '--section', 'mic', '--item', SYSTEM]);
-      const set = await run(ui, ['default-input', '--set', playDevice]);
-      if (set.defaultInput !== playDevice) throw Error('could not route BlackHole to the call microphone');
-      audit({type:'mac.route', phoneMic:SYSTEM, defaultInput:playDevice});
+      await run(ui, ['quit-phone']);
+      const input = await run(ui, ['default-input']), output = await run(ui, ['default-output']), volume = await osascriptVolume();
+      const saved = {defaultInput:input.defaultInput, defaultOutput:output.defaultOutput, volume};
+      const setIn = await run(ui, ['default-input', '--set', playDevice]);
+      if (setIn.defaultInput !== playDevice) throw Error('could not route BlackHole to the call microphone');
+      const setOut = await run(ui, ['default-output', '--set', callOutputDevice]).catch(error => {void restore(saved);throw error;});
+      if (setOut.defaultOutput !== callOutputDevice) {await restore(saved);throw Error('could not route the call output to its own virtual device');}
+      if (callVolume !== null) await osascriptVolume(callVolume);
+      audit({type:'mac.route', phoneMic:SYSTEM, defaultInput:playDevice, defaultOutput:callOutputDevice});
       return saved;
     },
-    async restoreRoute(saved) {
-      if (!saved) return;
-      if (saved.defaultInput && saved.defaultInput !== '?') await run(ui, ['default-input', '--set', saved.defaultInput]);
-      if (saved.phoneMic && saved.phoneMic !== SYSTEM) await run(ui, ['select', '--section', 'mic', '--item', saved.phoneMic]).catch(() => {});
-      audit({type:'mac.route-restored'});
-    },
+    restoreRoute:restore,
     /** One duplex helper per call: stdin -> BlackHole, call tap -> stdout, 8 kHz PCM16. */
     openAudio({attemptId} = {}) {
       const audio = new EventEmitter();

@@ -9,9 +9,11 @@ export const VOICE_DOWNLINK_RATE = 24000;
 // Endings Voice chose on purpose; anything else is a failure the caller hears about.
 export const NORMAL_CLOSE = new Set(['device','session','session-ended','idle','max-duration','background-speech']);
 
-export function connectVoiceDevice({url, token, wsModule, readyTimeoutMs = 8000, firmware = 'pstn-bridge-0.1'}) {
+/** `host`: the Host header Voice expects when the socket arrives through a local
+ * forward (an SSH tunnel to a hosted Voice checks Host against its public origin). */
+export function connectVoiceDevice({url, token, wsModule, host = null, readyTimeoutMs = 8000, firmware = 'pstn-bridge-0.1'}) {
   const link = new EventEmitter();
-  const ws = new wsModule.WebSocket(url, {headers:{authorization:`Bearer ${token}`}});
+  const ws = new wsModule.WebSocket(url, {headers:{authorization:`Bearer ${token}`, ...(host ? {host} : {})}});
   let state = 'connecting', voiceSessionId = null;
   const fail = (reason, message) => {
     if (state === 'closed') return;

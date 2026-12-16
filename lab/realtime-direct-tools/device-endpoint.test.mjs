@@ -62,6 +62,8 @@ test('device entries require a private token and an existing Feishu session bind
   assert.equal(parseDeviceEntries([record()])[0].followUpMs, null);
   assert.throws(() => parseDeviceEntries([record(), record({id:'speaker-two'})]), /private token/);
   assert.equal(parseDeviceEntries([record({models:['seeduplex','grok'],model:'grok'})])[0].model, 'grok');
+  assert.equal(parseDeviceEntries([record({models:['ultra'],model:'ultra'})])[0].model, 'ultra');
+  assert.throws(() => parseDeviceEntries([record({models:['gpt-live-11']})]), /Unsupported device voice model/);
 });
 
 test('an unknown device token is rejected before any voice session exists', async t => {

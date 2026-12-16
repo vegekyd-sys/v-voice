@@ -10,6 +10,7 @@ import {createPstnBridge} from './bridge.mjs';
 import {createMockCarrier,tone} from './mock-carrier.mjs';
 import {createAmiDialer,originateAction} from './asterisk-ami.mjs';
 import {CALLEE,floatAudio,ME,NOON,policyConfig,SESSION,TOKEN,until,voiceFixture} from './voice-fixture.mjs';
+import {connectVoiceDevice} from './device-link.mjs';
 
 // Everything here is local: a scripted carrier, a real AudioSocket TCP leg, the
 // real Voice device endpoint and shared session, and a scripted model socket.
@@ -202,4 +203,25 @@ test('AMI dialer: builds a validated Originate and maps busy / answered response
     assert(!seen.join('').includes('Caller') , 'the dialer never sets a caller ID');
     await new Promise(r => ami.close(r));
   }
+});
+
+test('a phone line on Ultra: the device path opens an Ultra session, the callee is heard and V answers on the line', async t => {
+  let asr = null;const heard = [];
+  const ultra = {asrKey:'fixture', speculateMs:0,
+    createAsr(options) {asr = options;return {connect:async () => {}, append(pcm) {heard.push(pcm.length);}, close() {}};},
+    async *chat() {yield {type:'text', text:'您好，我想订今晚七点两位。'};},
+    async speak(_text, {onPcm, signal}) {if (!signal.aborted) onPcm(Buffer.alloc(4800, 1));}};
+  const v = await voiceFixture({model:'ultra', models:['ultra']}, {ultra});t.after(v.close);
+  const link = connectVoiceDevice({url:v.url, token:TOKEN, wsModule:ws});
+  const ready = await new Promise((resolve, reject) => {link.once('ready', resolve);link.once('closed', reject);});
+  assert.equal(ready.model, 'ultra');
+  const down = [];link.on('audio', pcm => down.push(pcm.length));
+  // 0.5 s of voiced 16 kHz audio, paced like the bridge (Ultra drops recognized text without speech energy).
+  const voiced = Buffer.alloc(640);for (let i = 0; i < 320; i++) voiced.writeInt16LE(Math.round(9000 * Math.sin(2 * Math.PI * 200 * i / 16000)), 2 * i);
+  for (let i = 0; i < 25; i++) {link.sendAudio(voiced);await delay(20);}
+  await until(() => asr && heard.length, 'the callee reaches Ultra\'s recognizer');
+  asr.onResult({body:{result:{utterances:[{text:'喂，你好。', definite:true, start_time:0, end_time:400}]}}});
+  for (let i = 0; i < 40 && !down.length; i++) {link.sendAudio(Buffer.alloc(640));await delay(20);}  // the line goes quiet after the callee
+  await until(() => down.length, 'V\'s answer comes back down the line as 24 kHz PCM');
+  link.end();
 });

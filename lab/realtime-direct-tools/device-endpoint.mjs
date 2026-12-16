@@ -11,7 +11,11 @@ import {createNearFieldGate,NEAR_FIELD_DEFAULT_DB} from './near-field-gate.mjs';
 
 // A hardware speaker is one more Voice client. It owns only audio I/O, wake and
 // local playback; model sessions, tools, tasks and endings stay in Voice.
-export const DEVICE_MODELS = ['seeduplex','grok'];
+// Ultra (streaming ASR -> text model -> V's TTS voice) takes 16 kHz in and gives
+// 24 kHz out like the device wire. A record opts in with models:['ultra',...];
+// first used by the phone bridge (lab/pstn-bridge), whose callee is one voice
+// on a phone line, not a room.
+export const DEVICE_MODELS = ['seeduplex','grok','ultra'];
 export const DEVICE_INPUT_SAMPLE_RATE = 16000;
 export const DEVICE_OUTPUT_SAMPLE_RATE = 24000;
 // Said before a household speaker leaves a call that only heard room conversation.

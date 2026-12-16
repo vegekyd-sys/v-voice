@@ -12,6 +12,11 @@ Same shape as start-gpt-live-11.py, for any branch, by name and port.
 --cli: this Candidate gets its own CLI socket and registry (<root>/cli, never
 production's), for trying `v-voice` commands against it.
 
+--devices FILE: this Candidate serves the device endpoint (/voice/device/voice) for
+these device records only, e.g. a phone line under test. Production's devices are
+never served by a Candidate; a record here must not reuse any production device's
+token, so production hardware cannot land on it, and it cannot land on production.
+
 --env VOICE_KEY=value (repeatable): a Candidate-only setting on top of production's,
 e.g. --env VOICE_TRAIT_TRIALS=seedrealtime-duplex for one arm of an A/B. Only VOICE_
 names, and not one of the ownership keys removed below.
@@ -25,6 +30,7 @@ parser.add_argument('--label', default='Candidate'); parser.add_argument('--summ
 parser.add_argument('--stop', action='store_true')
 parser.add_argument('--cli', action='store_true')
 parser.add_argument('--env', action='append', default=[])
+parser.add_argument('--devices')
 args = parser.parse_args()
 assert re.fullmatch(r'[a-z0-9-]{4,48}', args.name) and 29000 < args.port < 30000
 NAME = args.name
@@ -87,6 +93,16 @@ for _ in range(40):
 assert origin, 'No HTTPS origin; inspect only this Candidate tunnel'
 
 access = secrets.token_urlsafe(32)
+candidate_devices = None
+if args.devices:
+    candidate_devices = json.loads(pathlib.Path(args.devices).read_text())
+    assert isinstance(candidate_devices, list) and candidate_devices, 'Candidate devices must be a non-empty list'
+    production_tokens = set()
+    if env.get('VOICE_DEVICES_FILE'):
+        production_tokens = {d.get('token') for d in json.loads(pathlib.Path(env['VOICE_DEVICES_FILE']).read_text()) if isinstance(d, dict)}
+    for record in candidate_devices:
+        assert isinstance(record, dict) and record.get('token') and record['token'] not in production_tokens, 'A Candidate device needs its own token'
+        assert not record.get('mac'), 'A Candidate device cannot claim xiaozhi OTA by MAC address'
 # Production-only ownership: release control, device and entry maps, CLI socket, systemd runtime.
 for key in ['VOICE_RELEASE_SOCKET', 'VOICE_RELEASE_BOOT_HOLD_UNTIL', 'VOICE_DEVICES_FILE', 'VOICE_DEVICE_VOLUME_FILE', 'VOICE_ENTRIES_FILE',
             'VOICE_FEISHU_LOGIN_FILE', 'VOICE_PERSONAL_REPLY_ACCOUNT_ID', 'VOICE_CLI_SOCKET', 'VOICE_CLI_REGISTRY',
@@ -102,6 +118,12 @@ for item in args.env:
     assert re.fullmatch(r'VOICE_[A-Z0-9_]{1,60}', key) and '\n' not in value, 'Only a VOICE_ setting: ' + key
     assert key not in ('VOICE_RELEASE_SOCKET', 'VOICE_CLI_SOCKET', 'VOICE_CLI_REGISTRY', 'VOICE_ENTRIES_FILE', 'VOICE_DEVICES_FILE'), 'Not an ownership key'
     env[key] = value
+if candidate_devices is not None:
+    devices_path = root / 'state/devices.private.json'
+    devices_path.write_text(json.dumps(candidate_devices))
+    os.chmod(devices_path, 0o600)
+    os.chown(devices_path, account.pw_uid, account.pw_gid)
+    env['VOICE_DEVICES_FILE'] = str(devices_path)
 if args.cli:
     # A stale socket from an earlier start of this Candidate (the service refuses to take one over).
     (root / 'cli/control.sock').unlink(missing_ok=True)
