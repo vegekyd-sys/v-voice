@@ -1225,7 +1225,9 @@ function useFit(scroller, page, key) {
       const grow = outer.closest('[data-board-grow]'), start = grow ? Math.max(1, Math.min(Number(grow.dataset.boardGrow) || 1.6, outer.clientWidth / 680)) : 1;
       const asked = fitZoom({room, least, start, passes: start > 1 ? 6 : 4, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
       // (Held: a flow that stands up when drawn full size made the page flip between two sizes, see board-fit.mjs.)
-      draw(hold.settle(`${outer.clientWidth}x${room}`, asked));
+      // On a growing panel the page is first fitted before its pictures arrive (taller, so smaller); held there it
+      // stayed small for good. Each picture that arrives counts as a new page for the hold.
+      draw(hold.settle(`${outer.clientWidth}x${room}${grow ? ':' + inner.querySelectorAll('.board-thumb[data-ready="true"]').length : ''}`, asked));
       fitted = geometry();
     };
     fit();
