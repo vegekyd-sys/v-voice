@@ -1221,6 +1221,7 @@ export class UltraVoiceBridge {
     const item = this.queue[0];
     if ((item.note !== undefined || item.turn) && this.toolsOut()) return;
     this.queue.shift();
+    if (item.userMessage !== undefined) { this.history.push({role: 'user', content: item.userMessage}); this.trimHistory(); void this.runTurn({}); return; }
     if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null, result: item.result === true}); return; }
     const response = this.beginResponse({source: item.source});
     response.message = {role: 'assistant', content: item.text};
@@ -1228,6 +1229,14 @@ export class UltraVoiceBridge {
     const chunker = createSpeechChunker();
     for (const piece of [...chunker.push(item.text), ...chunker.flush()]) response.speech.add(piece);
     void this.finishResponse(response);
+  }
+
+  /** A line for V queued behind what it is saying now (a lesson's screen script note, after a short opening line). */
+  queueUserMessage(text) {
+    if (!clean(text) || this.closed) return false;
+    this.queue.push({userMessage: clean(text)});
+    this.flushQueue();
+    return true;
   }
 
   /** A message for V that is not speech: what the caller typed, or the host's word on the call. */
