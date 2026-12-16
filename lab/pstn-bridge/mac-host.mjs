@@ -1,5 +1,6 @@
 import {spawn as nodeSpawn} from 'node:child_process';
 import {EventEmitter} from 'node:events';
+import {createWriteStream,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {CN_MOBILE} from './call-policy.mjs';
 
@@ -38,7 +39,7 @@ export const MAC_RATES = Object.freeze({up:16000, down:24000});
 // one call from the wrong iPhone blocks every later dial until someone looks.
 // Keep numbers and ids out of the repo; pass them from local config.
 export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 'BlackHole 2ch', callOutputDevice = 'BlackHole 16ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
-  muteCallInRoom = true, callVolume = 100, prefillMs = 60, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
+  muteCallInRoom = true, callVolume = 100, prefillMs = 60, recordDir = null, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
   const ui = join(toolsDir, 'pstn-mac-ui'), audioBin = join(toolsDir, 'pstn-mac-audio');
 
   /** Runs a tool once and returns its JSON result; failures reject. */
@@ -133,11 +134,21 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
       if (muteCallInRoom) args.push('--mute');
       const child = spawn(audioBin, args, {stdio:['pipe', 'pipe', 'pipe']});
       let carry = null, lastError = null, errText = '';
+      // recordDir (diagnostics, on the owner's say-so): both directions as raw PCM16
+      // plus the arrival time of every chunk, to find where a call lags or breaks.
+      let rec = null;
+      if (recordDir) {
+        const dir = join(recordDir, attemptId ?? String(Date.now()));mkdirSync(dir, {recursive:true, mode:0o700});
+        const open = name => createWriteStream(join(dir, name), {mode:0o600});
+        rec = {up:open(`up-${MAC_RATES.up}.pcm`), down:open(`down-${MAC_RATES.down}.pcm`), times:open('times.jsonl'), bytes:{up:0, down:0},
+          add(dir, pcm) {this[dir].write(pcm);this.times.write(JSON.stringify({t:Date.now(), dir, at:this.bytes[dir], n:pcm.length}) + '\n');this.bytes[dir] += pcm.length;},
+          end() {for (const k of ['up', 'down', 'times']) this[k].end();}};
+      }
       child.stdout.on('data', chunk => {
         let pcm = carry ? Buffer.concat([carry, chunk]) : chunk;
         carry = pcm.length % 2 ? pcm.subarray(pcm.length - 1) : null;
         if (carry) pcm = pcm.subarray(0, pcm.length - 1);
-        if (pcm.length) audio.emit('audio', Buffer.from(pcm));
+        if (pcm.length) {rec?.add('up', pcm);audio.emit('audio', Buffer.from(pcm));}
       });
       child.stderr.on('data', d => {
         errText += d;let at;
@@ -155,9 +166,9 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
       child.on('close', (code, signal) => audio.emit('closed', {code, signal, reason:lastError}));
       return Object.assign(audio, {
         levels:{}, rates:MAC_RATES,
-        write:pcm => child.stdin.writable && child.stdin.write(pcm),
-        flush() {try {child.kill('SIGUSR1');} catch {}},
-        close() {try {child.stdin.end();} catch {}setTimeout(() => child.kill('SIGTERM'), 500).unref?.();},
+        write:pcm => {rec?.add('down', pcm);return child.stdin.writable && child.stdin.write(pcm);},
+        flush() {rec?.times.write(JSON.stringify({t:Date.now(), dir:'flush'}) + '\n');try {child.kill('SIGUSR1');} catch {}},
+        close() {try {child.stdin.end();} catch {}rec?.end();setTimeout(() => child.kill('SIGTERM'), 500).unref?.();},
       });
     },
   };

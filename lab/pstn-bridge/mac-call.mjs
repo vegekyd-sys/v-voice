@@ -33,7 +33,7 @@ const policy = parsePolicy(config.policy), day = new Date(Date.now() + 8 * 3600e
 const ledger = config.ledger && existsSync(config.ledger) ? JSON.parse(readFileSync(config.ledger, 'utf8')) : [];
 const admission = createCallPolicy(policy);
 
-const host = createMacHost({toolsDir:arg('--tools'), callerTail:config.line?.callerTail, callerDevice:config.line?.callerDevice, audit});
+const host = createMacHost({toolsDir:arg('--tools'), callerTail:config.line?.callerTail, callerDevice:config.line?.callerDevice, recordDir:arg('--record') ?? null, audit});
 const line = createMacContinuityLine({host, audit});
 const bridge = createPstnBridge({policy:admission, dialer:line.dialer, media:line.media, audit,
   voice:{url:config.voice.url, host:config.voice.host ?? null, token:readFileSync(config.voice.tokenFile, 'utf8').trim(), wsModule:ws}});
