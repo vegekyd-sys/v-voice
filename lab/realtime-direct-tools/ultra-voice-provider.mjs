@@ -401,8 +401,9 @@ export class UltraVoiceBridge {
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
-    this.boardNotes = !lessonTool && typeof request.onBoardNotes === 'function';
-    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
+    // In a lesson call (request.teaching) the lesson part owns the page and the turn: no own-words rules, no hints.
+    this.boardNotes = !request.teaching && !lessonTool && typeof request.onBoardNotes === 'function';
+    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, request.teaching || lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new ConversationTools();
     this.backgroundTools = new Set();
@@ -570,6 +571,7 @@ export class UltraVoiceBridge {
    * while a voice is still present. Silence is checked against audio already
    * analysed for noise, without changing ASR or waiting longer on a final. */
   speculate(text, end) {
+    if (this.request.teaching) return;
     if (this.speculation && words(this.speculation.text) === words(text)) return;
     if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
     if (!this.speculateMs || this.floor || this.calls.size || this.deferredResult || this.mergeNext || this.input?.draft) return;
@@ -640,6 +642,16 @@ export class UltraVoiceBridge {
       speculation?.controller?.abort();
       this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})});
       if (this.afterTools?.due) this.answerWaitingCaller(this.afterTools);
+      this.flushQueue();
+      return;
+    }
+    // A lesson call: the lesson part takes the learner's words (it rewrites the page and answers), never a turn of ours.
+    if (this.request.teaching) {
+      this.stopAll('lesson-question');
+      this.floor = null;
+      this.history.push({role: 'user', content: text});
+      this.trimHistory();
+      this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(voice ? {voice} : {})});
       this.flushQueue();
       return;
     }
@@ -1182,6 +1194,9 @@ export class UltraVoiceBridge {
   }
 
   queueTurn(note) { this.queue.push({note}); this.flushQueue(); }
+
+  /** Drop host lines not begun yet (a lesson call stopped by a question). */
+  clearQueue() { this.queue = []; }
 
   /** Words the host has V say as they are (progress, a result, a script), after the reply being said. */
   speakProgress(text, {source = 'V-backend-summary'} = {}) {

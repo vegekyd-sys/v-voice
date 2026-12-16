@@ -23,6 +23,8 @@ export const TOOLS=[
  {type:'function',name:'openclaw_tool',description:'直接执行 OpenClaw 工具，不调用另一个语言模型。可用工具和用法以本次会话提供的目录为准。飞书日历用 feishu_calendar，其他飞书只读查询用本地 lark_read；不要经 Gateway exec 执行 lark-cli。写操作交 delegate_to_v 且外部写入遵守用户授权，禁止自行确认。arguments 是原工具参数的 JSON 字符串。',parameters:object({tool:str,arguments:str},['tool','arguments'])},
  {type:'function',name:'end_call',description:'只结束当前电话，不取消已启动的后台任务。需要取消任务时必须另外调用 cancel_task。用户向你告别，例如“好了，那我们就聊到这里”“拜拜啦”“今天先这样，下次再聊”，立即调用本工具，不只口头告别，也不等用户再次要求挂断。先理解上下文：讨论挂断功能、引用别人的告别、转话题继续提问或取消一个任务都不要挂断。调用成功后简短告别，系统等待真实告别音频播完才关闭。',parameters:object({})}
 ];
+// The teaching edition: "讲某某那堂课" hands the call over to a stored lesson and its classroom.
+export const PLAY_LESSON_TOOL={type:'function',name:'play_lesson',description:'播讲一堂已经做好的课件。用户点名要讲某堂准备好的课（“讲宝可梦进化论那堂课”“上那节课”“打开那个课件”）时调用：会按名字找到课件，屏幕进入课件讲解模式，由你照着课件一屏一屏地讲。name 写用户说的课件名字（去掉“那堂课”“那个课件”）。普通要你讲解一个话题、没有点名已有课件时不要用它。',parameters:object({name:str},['name'])};
 // Declared only where the call board's lesson mode is on (experiment).
 export const LESSON_TOOL={type:'function',name:'explain_on_board',description:'讲解画面。用户要你讲解、解释、讲讲、介绍、科普一个东西时调用：原理、流程、来历、是什么、为什么、谁克谁、有什么区别；用户说没听懂、搞不懂、让你换个简单的说法、换个例子、用某样东西来讲、再讲一遍，或者说“摆给我看”“画给我看”“演示一下”时也调用；用户要你找图、给他看图片、多来几张图、换一类图时也调用：屏幕上会放一组真实照片，不会生成图；问两样东西的关系、区别时也调用。讲稿和屏幕上的画面（带图片）会一起准备好，由你的声音逐句讲出来，画面跟着出现，所以讲解时不要另外去生成图片。调用后只说“好，我讲讲。”这一句（讲稿要等这句说完才开始念，多说一个字用户就多等一会儿），不要自己先讲一遍，也不要在讲完后重复。topic 写清要讲什么，保留用户的具体要求（比如“用传说宝可梦举例”“讲得更简单”）；audience 写讲给谁听（比如“5岁小朋友十二”“成年人”）。一两句话就能答完的问题、要讲的是今天的新闻、最新的产品、或者用户自己的项目和记录时也直接调用它：它会先去查，再讲，你不用自己先搜。一两句话就能答完的问题、闲聊、单纯查个事实（天气、日程、几点了）、让你做事或生成文件不要用。',parameters:object({topic:str,audience:str},['topic'])};
 // The lesson tool as V's one tool for depth (VOICE_LESSON_THINK=1, lab/gpt-live-h5/lite-backend.mjs): the same tool, also

@@ -15,6 +15,7 @@ import {modelTraits} from '../model-traits.mjs';
 import {emptyScene} from '../board-scene.mjs';
 const liveOnlyScene = emptyScene();
 import {boardNowLine} from '../board-client.mjs';
+import {LessonHome, LessonCall} from './lesson-call.jsx';
 
 const Icon = ({d, children}) => <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">{d ? <path d={d} /> : children}</svg>;
 const PHONE = 'm8.5 3.5 2.1 4.4-2.3 2.3a15.5 15.5 0 0 0 5.5 5.5l2.3-2.3 4.4 2.1v3a2 2 0 0 1-2.2 2C10.4 20 4 13.6 3.5 5.7a2 2 0 0 1 2-2.2h3Z';
@@ -815,8 +816,18 @@ function CallPage({view, actions, options}) {
 }
 
 /** Renders synchronously so the call engine can bind its elements right after. */
+function CallRoot({view, actions, options}) {
+  const state = useView(view);
+  if (state.lesson || state.lessonState) {
+    return (state.call === 'idle' || state.call === 'dialing') && state.lesson
+      ? <LessonHome state={state} actions={actions} />
+      : <LessonCall state={state} actions={actions} />;
+  }
+  return <CallPage view={view} actions={actions} options={options} />;
+}
+
 export function mountCallUi(document, view, {actions, renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}) {
   const root = createRoot(document.getElementById('app'));
-  flushSync(() => root.render(<CallPage view={view} actions={actions} options={{renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}} />));
+  flushSync(() => root.render(<CallRoot view={view} actions={actions} options={{renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}} />));
   return root;
 }

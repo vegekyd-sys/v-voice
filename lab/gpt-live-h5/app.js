@@ -127,6 +127,8 @@ if (document.querySelector) mountCallUi(document, view, {
     resume: () => void recoverPlaybackGesture(),
     steer: text => sendSteer(text), cancelTasks: () => cancelTasks(),
     // Toggle from the store, not the last render, so quick taps alternate.
+    lessonMode: mode => lessonAction('mode', {mode}),
+    lessonGoto: index => lessonAction('goto', {index}),
     mute: () => setMuted(!view.get().muted),
     speaker: () => setOutputMuted(!view.get().outputMuted),
     compose: open => view.set(state => ({ composer: { ...state.composer, open } })),
@@ -153,6 +155,7 @@ const standbyStats={opens:0,closes:0,lastCode:0,prime:false};
 function callParameters(model, nativeDeviceActions) {
   const state = view.get();
   const params = {model, nativeDeviceActions};
+  if (lessonRequest) { params.lesson = lessonRequest.id; params.lessonKey = lessonRequest.key; }
   if (improvAvailable && model !== 'gpt-live') params.improvLive = true;
   if (model === 'seeduplex' && speakerCandidate()) {
     const policy = new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy;
@@ -164,7 +167,7 @@ function callParameters(model, nativeDeviceActions) {
 }
 function dialEndpoint(params,resumed,greeting){
       const endpoint=new URL('./api/dial',document.baseURI);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
-      endpoint.search=new URLSearchParams({...(phoneEntry?{phone:phoneEntry}:{}),model:params.model,dialVersion:'2',...(greeting?{greeting:'1'}:{}),...(params.improvLive?{improvLive:'1'}:{}),...(resumed?{resumed:JSON.stringify(resumed)}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:JSON.stringify(params.nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{})});
+      endpoint.search=new URLSearchParams({...(phoneEntry?{phone:phoneEntry}:{}),model:params.model,dialVersion:'2',...(greeting?{greeting:'1'}:{}),...(params.improvLive?{improvLive:'1'}:{}),...(resumed?{resumed:JSON.stringify(resumed)}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:JSON.stringify(params.nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{}),...(params.lesson?{lesson:params.lesson,lessonKey:params.lessonKey}:{})});
       return endpoint;
 }
 function discardDesktopRequest(){
@@ -219,6 +222,13 @@ function speakerEvent(value){
   if(['speaker.utterance','speaker.decision'].includes(value.type))renderTranscript(presentation.consume(value));
 }
 const phoneEntry = new URLSearchParams(window.location.search).get("phone");
+// The teaching edition: /voice/?lesson=<id>&k=<key> opens that lesson's classroom (Ultra, explain/silent, live edits).
+const lessonRequest = (() => {
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get("lesson") ?? "";
+  return /^[a-z0-9][a-z0-9-]{2,47}$/u.test(id) ? {id, key: params.get("k") ?? ""} : null;
+})();
+const lessonApi = (path = "", init) => fetch(new URL(`api/lesson/${lessonRequest.id}${path}${path.includes("?") ? "&" : "?"}k=${encodeURIComponent(lessonRequest.key)}`, document.baseURI), init);
 let guestDialAllowed=new URLSearchParams(window.location.search).get('guest')==='1';
 // Feishu desktop's conversation tab refuses the microphone without a prompt;
 // its own web window does not. Calls from that tab are placed in such a window.
@@ -817,6 +827,7 @@ async function stopCall({failure}={}) {
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
     active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
+    active.lessonFeed?.close(); view.set({lessonState: null, voiceSessionId: null});
     for (const pending of active.boardPhotos?.values() ?? []) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
     active.relay?.dispose();
     active.dialConnection?.dispose();
@@ -910,6 +921,36 @@ async function redialLostCall(active, failure, closed = {}) {
   await stopCall({failure: Object.assign(Error('连接断了一下，正在接回…'), {code: 'RELAY_REDIALING'})});
   const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS};
   await redialWhenOnline(pending, context, lost);
+}
+function openLessonFeed(active) {
+  if (!active?.voiceSessionId) return;
+  active.lessonFeed?.close();
+  const source = new EventSource(apiUrl('teach') + '&voiceSessionId=' + encodeURIComponent(active.voiceSessionId));
+  active.lessonFeed = source;
+  source.onmessage = event => {
+    try {
+      const value = JSON.parse(event.data);
+      if (call === active && value && !value.none) view.set({lessonState: value});
+    } catch {}
+  };
+  source.onerror = () => {};
+}
+async function lessonAction(action, body) {
+  const active = call;
+  if (!active?.voiceSessionId) return;
+  try {
+    const result = await api('teach', {voiceSessionId: active.voiceSessionId, action, ...body});
+    if (call === active && result?.state) view.set({lessonState: result.state});
+  } catch (error) { if (call === active) setStatus(error.message ?? '操作没有成功', {tone: 'problem'}); }
+}
+async function loadLesson() {
+  if (!lessonRequest) return;
+  try {
+    const response = await lessonApi('');
+    if (!response.ok) return;
+    const data = await response.json();
+    view.set({lesson: {id: lessonRequest.id, key: lessonRequest.key, data}});
+  } catch {}
 }
 async function startCall(options = {}) {
   if (starting || call || view.get().confirmation) return;
@@ -1009,6 +1050,8 @@ async function startCall(options = {}) {
     }else reservation=await withCapture(api('session',options.resumed?{...params,resumed:options.resumed}:params));
     active.provider=reservation.provider;
     active.voiceSessionId = reservation.voiceSessionId; markVoiceTiming("voice.reservation.ready");
+    view.set({voiceSessionId: active.voiceSessionId});
+    openLessonFeed(active);
     if (call !== active) { await api("close", { voiceSessionId: active.voiceSessionId }); return; }
     if(captureError)throw captureError;
     if (params.improvLive) active.improv = createImprovPlayer({context:active.context,
@@ -1033,7 +1076,7 @@ async function startCall(options = {}) {
     document.body.dataset.avatarImageTimeline='[]';
     // The picture beside the conversation. Like the avatar it only follows the
     // call; nothing in the call waits for it.
-    if (boardAvailable) active.board = createBoardClient({
+    if (boardAvailable && !lessonRequest) active.board = createBoardClient({
       isCurrent: () => call === active,
       // A new picture goes up together with where the voice is on it: set a
       // moment apart, a lesson showed whole for one frame before hiding.
@@ -1410,7 +1453,7 @@ function applyEntryStatus(status) {
     boardAvailable = status.board === true;
     const phoneOptions = phoneModelOptions(status, view.get().model);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));
-    const model = tvHost ? tvDefaultModel(models).model : phoneOptions.model;
+    const model = tvHost ? tvDefaultModel(models).model : lessonRequest && models.some(m => m.id === 'ultra' && m.available) ? 'ultra' : phoneOptions.model;
     if(tvHost&&!tvDefaultModel(models).available){liveReady=false;entryError='豆包暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
@@ -1476,6 +1519,7 @@ async function skipConfirmation(){
   finally{skippingConfirmation=false;avatar?.entryReaction?.(null);view.set(state=>({confirmation:null,dial:{...state.dial,disabled:!liveReady}}));}
 }
 void initializeEntry();
+if (lessonRequest) void loadLesson();
 
 async function sessionRequest(route,body){
  const response=await fetch(apiUrl(route),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})});

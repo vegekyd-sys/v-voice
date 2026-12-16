@@ -112,7 +112,7 @@ function App() {
         <span className="lp-status" data-tone={status.tone}>{status.text}</span>
         <div className="lp-actions">
           <button type="button" className="lp-ghost" onClick={() => { setPlaying(value => !value); if (line >= screen.say.length - 1) setLine(-1); }}>{playing ? '暂停' : '▶ 预演'}</button>
-          {boot.playUrl && lesson.status === 'published' && <a className="lp-ghost" href={boot.playUrl} target="_blank" rel="noopener">在 V Voice 里讲</a>}
+          {boot.playUrl && lesson.status === 'published' && <a className="lp-ghost" href={`${boot.playUrl}${boot.playUrl.includes("?") ? "&" : "?"}k=${encodeURIComponent(boot.key ?? "")}`} target="_blank" rel="noopener">在 V Voice 里讲</a>}
           <Publish lesson={lesson} onDone={load} />
           <button type="button" className="lp-chat-toggle" aria-pressed={chatOpen} onClick={() => setChatOpen(value => !value)}>和 V 改课</button>
         </div>

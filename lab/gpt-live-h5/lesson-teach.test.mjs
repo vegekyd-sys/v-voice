@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createTeachService, coveredLines, parseRewrite, rewriteMessages} from './lesson-teach.mjs';
+import {normalizeLesson} from './lesson-store.mjs';
+
+// An invented lesson: two screens, no real call or chat content.
+const LESSON = normalizeLesson({title: '影子是怎么来的', audience: '小朋友', minutes: 5, screens: [
+  {id: 's1', title: '影子', say: ['手电筒一照，墙上就有一只小兔子。', '光被手挡住了，就有了影子。'], blocks: [
+    {id: 'f', t: 'flow', nodes: [{id: 'a', label: '手电筒', icon: '🔦'}, {id: 'b', label: '小兔子', icon: '🐰'}], edges: [['a', 'b', '照']]},
+    {id: 'n', t: 'sticky', text: '光被挡住 = 影子'}]},
+  {id: 's2', title: '影子会变长', say: ['傍晚太阳低，影子就变长。', '太阳越高，影子越短。'], blocks: [
+    {id: 'l', t: 'list', items: [{id: 'a', h: '傍晚', d: '影子长'}]},
+    {id: 'n', t: 'sticky', text: '太阳低，影子长'}]},
+]});
+LESSON.id = 'shadows';
+
+const tick = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** A stand-in for the fast rewriter: yields a page, or answers the question judge. */
+function fakeComplete({page = null, judgeYes = true, onCall = () => {}} = {}) {
+  return async function* complete({messages}) {
+    onCall(messages);
+    const system = String(messages?.[0]?.content ?? '');
+    if (system.includes('是不是在向 V')) { yield judgeYes ? '是' : '否'; return; }
+    yield JSON.stringify(page ?? {title: '影子', say: ['因为傍晚太阳斜斜地照，挡住了更多的光。', '所以影子变得长长的。', '我们接着看。'], blocks: [
+      {id: 'n', t: 'sticky', text: '太阳越斜，影子越长', tone: 'sky'},
+    ]});
+  };
+}
+
+function harness({complete = fakeComplete(), screenPauseMs = 0} = {}) {
+  const log = [];
+  const teach = createTeachService({complete, log: line => log.push(line), screenPauseMs, now: () => Date.now()});
+  const calls = [];
+  teach.open('v1', LESSON);
+  teach.attach('v1', {
+    narrate: payload => calls.push({...payload, type: 'narrate'}),
+    speak: (text, meta) => calls.push({...meta, type: 'speak', text}),
+    stop: () => calls.push({type: 'stop'}),
+  });
+  return {teach, calls, log};
+}
+const say = (text, extra = {}) => ({type: 'transcript', role: 'assistant', text, final: false, ...extra});
+const done = (status = 'completed') => ({type: 'response.done', status});
+const play = speaking => ({type: 'playback.state', speaking});
+const user = (text, extra = {}) => ({type: 'transcript', role: 'user', text, final: true, ...extra});
+
+test('coveredLines follows what the voice actually said, tolerating paraphrase', () => {
+  const lines = ['手电筒一照，墙上就有一只小兔子。', '光被手挡住了，就有了影子。'];
+  assert.equal(coveredLines(lines, '手电筒一照，墙上就有一只小兔子。'), 1);
+  assert.equal(coveredLines(lines, '手电筒照一下，墙上就出现一只小兔子。光被手挡住了，就有了影子。'), 2);
+  assert.equal(coveredLines(lines, '完全无关的话'), 0);
+});
+
+test('parseRewrite accepts a valid page and rejects a broken one', () => {
+  const screen = parseRewrite(JSON.stringify({title: '影子', say: ['太阳斜斜地照，光被挡得更多。', '影子就变长了。'], blocks: [{id: 'n', t: 'sticky', text: '太阳斜，影子长'}]}), LESSON.screens[0], 0);
+  assert.equal(screen.id, 's1');
+  assert.equal(screen.say.length, 2);
+  assert.ok(screen.blocks[0].q);
+  assert.equal(parseRewrite('没有 JSON', LESSON.screens[0], 0), null);
+  assert.equal(parseRewrite('{"say":[],"blocks":[]}', LESSON.screens[0], 0), null);
+  assert.match(rewriteMessages({lesson: LESSON, screen: LESSON.screens[0], question: '为什么'})[1].content, /为什么/u);
+});
+
+test('a screen is narrated, followed by what is said, and the next screen starts when it is done', async () => {
+  const {teach, calls} = harness();
+  teach.voiceEvent('v1', {type: 'ready'});
+  assert.equal(calls.at(-1).type, 'narrate');
+  assert.equal(calls.at(-1).kind, 'screen');
+  assert.equal(calls.at(-1).index, 0);
+  assert.match(calls.at(-1).note, /手电筒一照/u);
+  assert.equal(teach.state('v1').phase, 'narrating');
+  teach.voiceEvent('v1', play(true));
+  teach.voiceEvent('v1', say('手电筒一照，墙上就有一只小兔子。'));
+  assert.equal(teach.state('v1').reveal, 1);
+  teach.voiceEvent('v1', say('手电筒一照，墙上就有一只小兔子。光被手挡住了，就有了影子。'));
+  assert.equal(teach.state('v1').reveal, 2);
+  teach.voiceEvent('v1', done());
+  assert.equal(teach.state('v1').screenIndex, 0, 'still playing: the next screen waits');
+  teach.voiceEvent('v1', play(false));
+  await tick();
+  assert.equal(teach.state('v1').screenIndex, 1);
+  assert.equal(calls.filter(call => call.type === 'narrate').length, 2);
+  assert.equal(teach.state('v1').phase, 'narrating');
+});
+
+test('a question stops the narration, rewrites this screen in place, says it, then goes back and goes on', async () => {
+  const {teach, calls, log} = harness();
+  teach.voiceEvent('v1', {type: 'ready'});
+  teach.voiceEvent('v1', play(true));
+  teach.voiceEvent('v1', say('手电筒一照，墙上就有一只小兔子。'));
+  teach.voiceEvent('v1', user('为什么傍晚影子会变长？'));
+  assert.equal(calls.at(-1).type, 'stop');
+  assert.equal(teach.state('v1').phase, 'rewriting');
+  await tick(20);
+  const state = teach.state('v1');
+  assert.equal(state.phase, 'answering');
+  assert.equal(state.screenIndex, 0, 'never another screen');
+  assert.match(state.screen.say.join(''), /太阳斜斜地照/u);
+  assert.ok(Object.keys(state.edits ?? {}).length > 0, 'the changed pieces are marked');
+  const spoken = calls.find(call => call.type === 'speak');
+  assert.match(spoken.text, /太阳斜斜地照/u);
+  const changed = log.find(item => item.type === 'teach.page-changed');
+  assert.ok(changed && Number.isFinite(changed.ms), 'the time from question to page change is logged');
+  // The rewritten page is said, and reaches its marks as it is said.
+  teach.voiceEvent('v1', play(true));
+  teach.voiceEvent('v1', say('因为傍晚太阳斜斜地照，挡住了更多的光。所以影子变得长长的。'));
+  assert.ok(teach.state('v1').reveal >= 2);
+  teach.voiceEvent('v1', done());
+  teach.voiceEvent('v1', play(false));
+  await tick();
+  const back = teach.state('v1');
+  assert.equal(back.edits, null, 'the original screen is back');
+  assert.match(back.screen.say.join(''), /手电筒一照/u);
+  const resume = calls.filter(call => call.type === 'narrate').at(-1);
+  assert.equal(resume.kind, 'resume');
+  assert.equal(resume.from, 1, 'goes on from the line it was interrupted at');
+  assert.match(resume.note, /光被手挡住了/u);
+});
+
+test('silent mode stops the voice, ignores the teacher talking, and still answers a question', async () => {
+  const {teach, calls} = harness({complete: fakeComplete({judgeYes: false})});
+  teach.voiceEvent('v1', {type: 'ready'});
+  teach.setMode('v1', 'silent');
+  assert.equal(teach.state('v1').phase, 'silent');
+  teach.voiceEvent('v1', user('我们接着看下一页的内容。'));
+  await tick(20);
+  assert.equal(teach.state('v1').phase, 'silent', 'a line that was not a question does not wake V');
+  teach.voiceEvent('v1', user('影子为什么是黑的？', {typed: true}));
+  await tick(20);
+  assert.equal(teach.state('v1').phase, 'answering', 'a typed question is answered');
+  assert.ok(calls.some(call => call.type === 'speak'));
+  teach.voiceEvent('v1', done());
+  teach.voiceEvent('v1', play(false));
+  await tick();
+  assert.equal(teach.state('v1').phase, 'silent', 'after answering it stays quiet');
+  assert.equal(teach.state('v1').edits, null);
+  teach.setMode('v1', 'explain');
+  assert.equal(calls.filter(call => call.type === 'narrate').at(-1).type, 'narrate');
+  assert.equal(calls.filter(call => call.type === 'narrate').at(-1).index, 0);
+});
+
+test('going to a screen and the end of the lesson', async () => {
+  const {teach, calls} = harness();
+  teach.voiceEvent('v1', {type: 'ready'});
+  teach.goto('v1', 1);
+  assert.equal(teach.state('v1').screenIndex, 1);
+  assert.equal(calls.filter(call => call.type === 'narrate').at(-1).index, 1);
+  teach.voiceEvent('v1', play(true));
+  teach.voiceEvent('v1', say('傍晚太阳低，影子就变长。太阳越高，影子越短。'));
+  teach.voiceEvent('v1', done());
+  teach.voiceEvent('v1', play(false));
+  await tick();
+  assert.equal(teach.state('v1').phase, 'done');
+});
+
+test('a failing rewriter falls back to V answering in its own words, then goes on', async () => {
+  const broken = async function* () { yield '这不是一页课件'; };
+  const {teach, calls, log} = harness({complete: broken});
+  teach.voiceEvent('v1', {type: 'ready'});
+  teach.voiceEvent('v1', user('为什么影子会变长？'));
+  await tick(60);
+  assert.ok(log.some(item => item.type === 'teach.rewrite-invalid'));
+  const fallback = calls.filter(call => call.type === 'narrate').at(-1);
+  assert.match(fallback.note, /为什么影子会变长/u);
+  assert.equal(teach.state('v1').phase, 'answering');
+  teach.voiceEvent('v1', done());
+  teach.voiceEvent('v1', play(false));
+  await tick();
+  assert.equal(teach.state('v1').edits, null);
+  assert.equal(teach.state('v1').phase, 'narrating');
+});

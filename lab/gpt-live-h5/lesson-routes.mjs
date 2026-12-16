@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {lessonIdValid, lessonKeyOk, lessonSummary} from './lesson-store.mjs';
+import {lessonsAdminPage, lessonsListPayload} from './lesson-admin.mjs';
 
 const here = import.meta.dirname;
 const LESSON_PAGE = /^\/lesson\/([a-z0-9][a-z0-9-]{2,47})\/?$/u;
@@ -53,7 +54,7 @@ export function lessonTurns(rows, lesson) {
  * `store`: lesson-store.mjs. `photos`: the board's picture finder (board-photo.mjs) with `search`, V's web search.
  * `gateway`: the Gateway client, for the lesson's conversation. `playUrl(lesson)`: where a call teaches it, or ''.
  */
-export function createLessonRoutes({store, basePath = '', photos = null, search = null, gateway = null, agentId = 'makaron', playUrl = () => '', log = () => {}} = {}) {
+export function createLessonRoutes({store, basePath = '', photos = null, search = null, gateway = null, agentId = 'makaron', playUrl = () => '', teach = null, grantLessonVisitor = null, hasLessonVisitor = null, log = () => {}} = {}) {
   const bundle = () => readFile(join(here, 'lesson-bundle.mjs'));
   const send = (res, status, body, type = 'application/json; charset=utf-8') => { res.writeHead(status, {'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'}); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   const readBody = async (req, limit = 16384) => { let raw = ''; for await (const chunk of req) { raw += chunk; if (raw.length > limit) throw Object.assign(new Error('太长了'), {status: 413}); } try { return JSON.parse(raw || '{}'); } catch { return {}; } };
@@ -90,14 +91,54 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
   }
 
   return {
+    /** A picture for one of a lesson's names (found once, kept with the lesson): shared with the classroom. */
+    picture,
     /** Handles the request when it is a lesson's; returns false otherwise. */
     async handle(req, res, {pathname, url}) {
       if (req.method === 'GET' && pathname === '/lesson-bundle.mjs') { send(res, 200, await bundle(), 'text/javascript; charset=utf-8'); return true; }
       if (req.method === 'GET' && pathname === '/lesson.css') { send(res, 200, await readFile(join(here, 'lesson.css')), 'text/css; charset=utf-8'); return true; }
+      // The lessons desk (agent first): every lesson listed, each opening its preview. Changes go through V.
+      if (req.method === 'GET' && pathname === '/lessons') {
+        const given = url.searchParams.get('k') ?? '';
+        const rows = await store.list();
+        const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
+        if (!anyKey && !hasLessonVisitor?.(req)) { send(res, 403, '<!doctype html><meta charset="utf-8"><title>V 课件</title><p style="font:16px system-ui;padding:40px">请从任意一堂课的预览链接进入（链接里带着钥匙）。</p>', 'text/html; charset=utf-8'); return true; }
+        if (anyKey) grantLessonVisitor?.(req, res);
+        send(res, 200, lessonsAdminPage({lessons: lessonsListPayload(rows), key: anyKey ? given : ''}), 'text/html; charset=utf-8');
+        return true;
+      }
+      if (req.method === 'GET' && pathname === '/api/lessons') {
+        const given = url.searchParams.get('k') ?? '';
+        const rows = await store.list();
+        const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
+        if (!anyKey && !hasLessonVisitor?.(req)) { send(res, 403, {error: '没有权限'}); return true; }
+        send(res, 200, {lessons: lessonsListPayload(rows)}); return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/lessons/chat') {
+        const given = url.searchParams.get('k') ?? '';
+        const rows = await store.list();
+        const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
+        if (!anyKey && !hasLessonVisitor?.(req)) { send(res, 403, {error: '没有权限'}); return true; }
+        if (!gateway) { send(res, 409, {error: 'V 暂时没连上，稍后再试'}); return true; }
+        const body = await readBody(req);
+        const text = typeof body.text === 'string' ? body.text.replace(/\s+/gu, ' ').trim().slice(0, 1000) : '';
+        if (!text) { send(res, 400, {error: '没有内容'}); return true; }
+        const origin = rows.find(row => row.origin?.sessionKey)?.origin;
+        const sessionKey = origin?.sessionKey ?? `agent:${agentId}:main`;
+        try {
+          const accepted = await gateway.request('agent', {message: `（来自课件后台「全部讲稿」页面）${text}`, agentId, sessionKey,
+            ...(origin?.to ? {deliver: true, channel: origin.channel ?? 'feishu', to: origin.to} : {}), ...(origin?.accountId ? {accountId: origin.accountId} : {}),
+            idempotencyKey: `lesson-desk-${randomUUID()}`}, {timeoutMs: 30000});
+          log({type: 'lesson.desk-chat', chars: text.length});
+          send(res, 200, {ok: true, runId: accepted?.runId ?? null});
+        } catch (error) { log({type: 'lesson.desk-chat-failed', error: String(error?.message ?? error).slice(0, 200)}); send(res, 502, {error: 'V 暂时没收到，稍后再试'}); }
+        return true;
+      }
       const page = LESSON_PAGE.exec(pathname);
       if (page && req.method === 'GET') {
         const lesson = await opened(page[1], url.searchParams.get('k'));
         if (!lesson) { send(res, 404, '<!doctype html><meta charset="utf-8"><title>没有这堂课</title><p style="font:16px system-ui;padding:40px">这堂课不存在，或者链接已经失效。</p>', 'text/html; charset=utf-8'); return true; }
+        grantLessonVisitor?.(req, res);
         const boot = {id: lesson.id, key: url.searchParams.get('k'), playUrl: playUrl(lesson)};
         send(res, 200, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <base href="${escapeHtml(basePath)}/"><title>${escapeHtml(lesson.title)} · 课件预览</title><meta name="robots" content="noindex">
@@ -122,6 +163,31 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         }, 400);
         req.once('close', () => clearInterval(timer));
         return true;
+      }
+      // The classroom's live state (the call in lesson mode): the current screen, its edits, whether it is being
+      // rewritten, explain/silent, and how far the voice has got. Opened by the lesson's key, read-only.
+      if (part === '/teach' && req.method === 'GET') {
+        if (!teach) { send(res, 404, {error: '教学版还没打开'}); return true; }
+        const voiceSessionId = url.searchParams.get('voiceSessionId') ?? '';
+        const state = teach.get(voiceSessionId)?.lesson.id === lesson.id ? teach.state(voiceSessionId) : null;
+        if (!state) { send(res, 404, {error: '这堂课还没开始'}); return true; }
+        res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive'});
+        const push = value => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(value)}\n\n`); };
+        push(state);
+        const unsubscribe = teach.subscribe(voiceSessionId, push);
+        const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 10000);
+        req.once('close', () => { unsubscribe(); clearInterval(beat); });
+        return true;
+      }
+      if (part === '/teach' && req.method === 'POST') {
+        if (!teach) { send(res, 404, {error: '教学版还没打开'}); return true; }
+        const body = await readBody(req);
+        const voiceSessionId = typeof body.voiceSessionId === 'string' ? body.voiceSessionId : '';
+        if (teach.get(voiceSessionId)?.lesson.id !== lesson.id) { send(res, 404, {error: '这堂课还没开始'}); return true; }
+        if (body.action === 'mode') { const next = teach.setMode(voiceSessionId, body.mode); send(res, 200, {ok: true, state: next}); return true; }
+        if (body.action === 'goto') { const next = teach.goto(voiceSessionId, body.index); send(res, 200, {ok: true, state: next}); return true; }
+        if (body.action === 'start') { teach.start(voiceSessionId); send(res, 200, {ok: true, state: teach.state(voiceSessionId)}); return true; }
+        send(res, 400, {error: '没有这个操作'}); return true;
       }
       if (part === '/image' && req.method === 'GET') {
         const query = url.searchParams.get('q') ?? '';

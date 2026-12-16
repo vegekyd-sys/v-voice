@@ -1,0 +1,455 @@
+// The teaching edition: a call that teaches a stored lesson, screen by screen, in V's own voice (Ultra), with a
+// big explain / silent switch. A question spoken or typed while a screen is up rewrites that screen in place (the
+// page itself changes, marked as edited), V says the rewritten page, and then the screen is put back and the
+// lesson goes on from where it was interrupted. The page reads this state over SSE; the call's voice is driven
+// through the hooks the server attaches (narrate: Ultra writes and says the screen in its own words; speak: a line
+// said as written; stop: stop saying it).
+// No Node-only imports besides lesson-store / lesson-scene helpers: everything here is testable with fixtures.
+import {normalizeScreen, blockReference} from './lesson-store.mjs';
+import {pageEdits, screenScript} from './lesson-scene.mjs';
+import {loose} from './board-scene.mjs';
+
+export const TEACH_MODE_INSTRUCTIONS = `# 课件讲解模式
+你正在讲一堂已经准备好的课件。屏幕上的每一页由课件系统放好、跟着你的话出现；你不需要调用任何工具（这通电话也没有工具），不要写画面提示〔〕，不要提“界面”“系统”或讲解板。
+- 系统每次给你一屏的标题和讲稿。请用你自己的话、像面对面给小朋友讲课那样自然地把这一屏讲出来：以讲稿为纲，关键名词、例子、数字和比喻都要说到；可以加一点口语衔接，但不要逐字背；不要加开场白，不要反问，不要自己进入下一屏——讲完这一屏就停下等系统给下一屏。
+- 讲课时有人打断或提问，课件系统会把当前这一页当场改写，并把改写后的内容交给你讲。这时只讲给你的改写内容，讲完停下。
+- 系统说“回到第 N 屏继续”时，从给你的那几句接着讲，不要重复已经讲过的内容。
+- 静音模式下老师自己在讲，你不要主动说话；系统把改写后的内容交给你时才开口。`;
+
+const clean = (value, limit = 400) => String(value ?? '').replace(/\s+/gu, ' ').trim().slice(0, limit);
+
+/** Bigrams of the letters alone (no spaces, punctuation or symbols), used to tell whether a script line was said. */
+function grams(value) {
+  const chars = [...loose(String(value ?? ''))], set = new Set();
+  if (chars.length === 1) set.add(chars[0]);
+  for (let at = 0; at + 1 < chars.length; at++) set.add(chars[at] + chars[at + 1]);
+  return set;
+}
+
+/**
+ * How many leading lines of a screen's script have been said, judged by what the voice actually said (it is told
+ * the script, and says it in its own words): a line counts once about half of its bigrams were heard, and never
+ * goes back.
+ */
+export function coveredLines(say, spoken) {
+  const heard = grams(spoken);
+  let covered = 0;
+  for (const line of Array.isArray(say) ? say : []) {
+    const wanted = [...grams(line)];
+    if (!wanted.length) { covered++; continue; }
+    let hit = 0;
+    for (const gram of wanted) if (heard.has(gram)) hit++;
+    if (hit / wanted.length >= 0.45) covered++; else break;
+  }
+  return covered;
+}
+
+/** The block vocabulary for the rewrite writer: the lesson writer's own, cut to the block types and fields. */
+export function blockNotes() {
+  const text = blockReference(), end = text.indexOf('给小朋友讲、或者用户说');
+  return (end > 0 ? text.slice(0, end) : text).slice(0, 3200).trim();
+}
+
+export const REWRITE_HEAD = `你是 V 的课件改写作者。V 正在上一堂课，屏幕上正放着一屏课件；有人打断，问了一个问题。请就在当前这一屏上就地改写，把这个问题回答清楚——不是另起一屏，也不是弹出一个问答框。
+
+规则：
+- 只输出一个 JSON 对象：{"title": "...", "say": [...], "blocks": [...]}，前后不要任何别的话。
+- title 用原来的标题（最多 12 个字），不要改屏的 id。
+- say 是接下来 V 要念出来的话：3 到 5 句，每句不超过 34 个字，口语、短句、像给 5 岁小朋友讲课；第一句直接回应这个问题，最后一句自然收回来（例如“我们接着看”）；不要提问句留给用户回答。
+- blocks 用讲解板的区块格式（见下方）。尽量保留原来的区块：内容仍然合适的区块原样保留（同 id、同内容），只改动需要改的地方，或新增 1 个区块把这个问题讲明白。整屏区块不超过 5 个。区块的 q 是从 say 里原样抄的一段话（4 到 10 个字），用来让画面跟着声音出现；改写过的区块要写新的 q，也可以不写（系统会自动对上）。
+- 给小朋友讲：字少、图多；能用原来的图就用原来的；不要生造不存在的宝可梦或事实。
+- 不要说“好问题”“这个问题很好”之类的客套，不要提到系统或改写。
+`;
+
+/** Build the rewrite prompt for one screen and one question. */
+export function rewriteMessages({lesson, screen, question, history = []}) {
+  const past = history.slice(-6).map(turn => `${turn.role === 'user' ? '问' : '答'}：${clean(turn.text, 120)}`).join('\n');
+  return [
+    {role: 'system', content: `${REWRITE_HEAD}\n\n${blockNotes()}`},
+    {role: 'user', content: JSON.stringify({
+      lesson: clean(lesson.title, 60),
+      audience: clean(lesson.audience || '小朋友', 40),
+      screen: {id: screen.id, title: screen.title, say: screen.say, blocks: screen.blocks},
+      question: clean(question, 300),
+      ...(past ? {earlier: past} : {}),
+    })},
+  ];
+}
+
+/** Read the rewrite writer's reply into a valid screen (blocks normalized and anchored to its script); null if unusable. */
+export function parseRewrite(text, original, index = 0) {
+  const raw = String(text ?? ''), start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  let value;
+  try { value = JSON.parse(raw.slice(start, end + 1)); } catch { return null; }
+  if (!value || typeof value !== 'object') return null;
+  try {
+    const screen = normalizeScreen({
+      id: original.id,
+      title: clean(value.title, 40) || original.title,
+      say: Array.isArray(value.say) ? value.say.map(line => clean(line, 120)).filter(Boolean).slice(0, 8) : [],
+      blocks: Array.isArray(value.blocks) ? value.blocks : [],
+    }, index);
+    const changed = JSON.stringify(screen.say) !== JSON.stringify(original.say) || JSON.stringify(screen.blocks) !== JSON.stringify(original.blocks);
+    return changed ? screen : null;
+  } catch { return null; }
+}
+
+const DEFAULT_JUDGE = /\?|？|为什么|为什么呀|怎么|是不是|对吗|对不对|吗[。！!]?$|呢[。！!]?$|什么|哪|谁|多少|几个|能不能|会不会|可不可以|有没有|小V|小 v/iu;
+
+function lessonSnapshot(lesson) {
+  return {
+    id: lesson.id, title: lesson.title, subtitle: lesson.subtitle || '', audience: lesson.audience || '',
+    minutes: lesson.minutes ?? 10, images: structuredClone(lesson.images ?? {}),
+    screens: structuredClone(lesson.screens ?? []),
+  };
+}
+
+/**
+ * `complete({messages, signal})`: the fast text model (the board's DeepSeek Flash) that rewrites the page and answers
+ * whether a line in silent mode was a question. `now`, `log`: clock and the private call record.
+ */
+export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800} = {}) {
+  const sessions = new Map();
+  const watchers = new Map();  // voice calls watching for a lesson to begin (or change) on them
+
+  function notify(id, value) {
+    const set = watchers.get(id);
+    if (set) for (const listener of set) { try { listener(value); } catch {} }
+  }
+
+  function snapshot(t) {
+    const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
+    return {
+      lessonId: t.lesson.id, title: t.lesson.title, subtitle: t.lesson.subtitle, audience: t.lesson.audience, minutes: t.lesson.minutes,
+      rev: t.rev, seq: t.seq,
+      screenIndex: t.index, screenCount: t.lesson.screens.length, titles: t.lesson.screens.map(item => item.title),
+      screen, edits: t.patch?.edits ?? null, original: t.patch ? t.lesson.screens[t.index] : null,
+      question: t.patch?.question ?? t.asking ?? null,
+      mode: t.mode, phase: t.phase, reveal: t.reveal, speaking: t.speaking,
+      restored: Boolean(t.restoredAt && !t.patch && now() - t.restoredAt < 2500),
+      askedAt: t.askedAt ?? null, revisedAt: t.patch?.at ?? null,
+      startedAt: t.startedAt ?? null,
+    };
+  }
+  function publish(t) {
+    if (!current(t)) return;
+    t.seq += 1;
+    const state = snapshot(t);
+    t.lastState = state;
+    for (const listener of t.listeners) { try { listener(state); } catch {} }
+    notify(t.id, state);
+  }
+  const current = t => Boolean(t) && sessions.get(t.id) === t;
+  const record = (t, event) => {
+    const line = {at: now(), ...event};
+    t.log.push(line);
+    if (t.log.length > 400) t.log.shift();
+    log(line);
+  };
+
+  function open(id, lesson) {
+    const t = {
+      id, lesson: lessonSnapshot(lesson), index: 0, mode: 'explain', phase: 'idle', reveal: 0, speech: '',
+      patch: null, asking: null, askedAt: null, restoreAt: 0, restoredAt: 0, resumeAt: 0,
+      turn: null, speechDone: false, speaking: false, started: false, startedAt: 0, seq: 0, rev: 0,
+      hooks: null, listeners: new Set(), log: [], pause: 0, applied: false, eventHook: null,
+      lastState: null, commit: null,
+    };
+    sessions.set(id, t);
+    publish(t);
+    return snapshot(t);
+  }
+  function close(id) {
+    const t = sessions.get(id);
+    if (!t) return;
+    clearTimeout(t.pauseTimer);
+    clearTimeout(t.speechTimer);
+    t.rewriteAbort?.abort();
+    sessions.delete(id);
+    notify(id, null);
+  }
+  function attach(id, hooks) {
+    const t = sessions.get(id);
+    if (!t || !hooks) return;
+    t.hooks = hooks;
+  }
+  function get(id) { return sessions.get(id) ?? null; }
+  function state(id) { const t = get(id); return t ? t.lastState ?? snapshot(t) : null; }
+  function subscribe(id, listener) {
+    const t = get(id);
+    if (!t || typeof listener !== 'function') return () => {};
+    t.listeners.add(listener);
+    return () => t.listeners.delete(listener);
+  }
+  function logOf(id) { return get(id)?.log ?? []; }
+
+  /** Watch one voice call for a lesson (null when none is on it), as the classroom page does before and during a class. */
+  function watch(id, listener) {
+    if (typeof listener !== 'function') return () => {};
+    if (!watchers.has(id)) watchers.set(id, new Set());
+    watchers.get(id).add(listener);
+    try { listener(state(id)); } catch {}
+    return () => { const set = watchers.get(id); if (set) { set.delete(listener); if (!set.size) watchers.delete(id); } };
+  }
+
+  /** The narration note for one screen: the title and the script lines to cover, in V's own words. */
+  function screenNote(t, from = 0) {
+    const screen = t.lesson.screens[t.index], total = t.lesson.screens.length;
+    const lines = screen.say.slice(from);
+    const intro = from > 0
+      ? `【课件｜回到第 ${t.index + 1}/${total} 屏「${screen.title}」接着讲】\n刚才被打断了，下面是还没讲的几句。请从被打断的地方接着说，不要重复已经讲过的内容；讲完就停下等系统给下一屏。`
+      : `【课件｜第 ${t.index + 1}/${total} 屏「${screen.title}」】\n请现在讲这一屏。用你自己的话自然地说给小朋友听：以讲稿为纲，关键名词、例子、数字都要说到；不要逐字背，不要加开场白，不要提问，只讲这一屏，讲完停下来等系统给下一屏。`;
+    return `${intro}\n\n讲稿：\n${lines.map((line, at) => `${from + at + 1}. ${line}`).join('\n')}`;
+  }
+
+  function narrate(t, from = 0) {
+    if (!current(t)) return;
+    const screen = t.lesson.screens[t.index];
+    if (!screen) return;
+    clearTimeout(t.pauseTimer);
+    t.pause += 1;
+    t.patch = null; t.asking = null; t.askedAt = null;
+    t.reveal = Math.min(from, screen.say.length);
+    t.resumeAt = t.reveal;
+    t.speech = ''; t.speechDone = false; t.turn = 'narrate'; t.phase = 'narrating';
+    t.voiceKind = 'narrate';
+    record(t, {type: 'teach.narrate', id: t.id, index: t.index, from});
+    t.hooks?.narrate?.({kind: from > 0 ? 'resume' : 'screen', index: t.index, from, note: screenNote(t, from)});
+    publish(t);
+  }
+
+  function start(id) {
+    const t = get(id);
+    if (!t || t.started) return;
+    t.started = true; t.startedAt = now();
+    record(t, {type: 'teach.start', id: t.id, mode: t.mode});
+    if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
+    narrate(t, 0);
+  }
+
+  /** The rewrite model returned a new version of the current screen: show it, at once, then have V say it. */
+  function applyRewrite(t, screen, question) {
+    if (!current(t)) return;
+    const original = t.lesson.screens[t.index];
+    const edits = pageEdits(original, screen).edits;
+    const at = now();
+    t.patch = {screen, edits, question: t.patch?.question ?? t.asking ?? question, askedAt: t.askedAt ?? at, at};
+    t.phase = 'answering'; t.turn = 'answer'; t.voiceKind = 'answer';
+    t.reveal = 0; t.speech = ''; t.speechDone = false;
+    t.restoredAt = 0;
+    record(t, {type: 'teach.page-changed', id: t.id, index: t.index, ms: t.askedAt ? Math.max(0, at - t.askedAt) : null});
+    publish(t);
+    const text = screen.say.join('');
+    record(t, {type: 'teach.answer', id: t.id, chars: Array.from(text).length});
+    if (t.hooks?.speak) t.hooks.speak(text, {kind: 'answer'});
+    else if (t.hooks?.narrate) t.hooks.narrate({kind: 'answer', index: t.index, note: `请只讲下面这几句，自然地用你自己的话说出来，讲完停下：\n${screen.say.join('\n')}`});
+  }
+
+  async function rewrite(t, question, askedAt) {
+    const base = t.lesson.screens[t.index];
+    let controller = null;
+    t.rewriteAbort?.abort();
+    if (complete) {
+      controller = new AbortController();
+      t.rewriteAbort = controller;
+      const timer = setTimeout(() => controller.abort(), rewriteTimeoutMs);
+      try {
+        let text = '';
+        for await (const chunk of complete({messages: rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), signal: controller.signal})) text += chunk;
+        clearTimeout(timer);
+        let parsed = parseRewrite(text, base, t.index);
+        if (!parsed && !controller.signal.aborted) {
+          // One more try, told what was wrong: the writer answered something that was not a valid page.
+          const retry = new AbortController();
+          t.rewriteAbort = retry;
+          const retryTimer = setTimeout(() => retry.abort(), Math.max(2000, rewriteTimeoutMs - 2500));
+          let again = '';
+          for await (const chunk of complete({messages: [...rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), {role: 'assistant', content: text.slice(0, 1200)}, {role: 'user', content: '上面这份输出没法当作一屏可用的页面（需要是 JSON：title、say、blocks，区块格式正确，至少 2 句 say，至少 1 个区块）。请只重新输出这个 JSON 对象本身。'}], signal: retry.signal})) again += chunk;
+          clearTimeout(retryTimer);
+          parsed = parseRewrite(again, base, t.index);
+          text = again;
+        }
+        if (!current(t) || t.phase !== 'rewriting' || t.asking !== question) return;
+        if (parsed) { t.history = [...(t.history ?? []), {role: 'user', text: question}, {role: 'assistant', text: parsed.say.join('')}].slice(-8); applyRewrite(t, parsed, question); return; }
+        record(t, {type: 'teach.rewrite-invalid', id: t.id, head: text.slice(0, 160)});
+      } catch (error) {
+        clearTimeout(timer);
+        if (!current(t) || t.phase !== 'rewriting' || t.asking !== question) return;
+        record(t, {type: 'teach.rewrite-failed', id: t.id, error: String(error?.message ?? error).slice(0, 140)});
+      } finally {
+        if (t.rewriteAbort === controller) t.rewriteAbort = null;
+      }
+    }
+    if (!current(t) || t.phase !== 'rewriting' || t.asking !== question) return;
+    // No usable rewrite: V answers the question in its own words instead, then goes back to the lesson.
+    t.turn = 'narrate'; t.voiceKind = 'answer'; t.phase = 'answering';
+    t.voiceKind = 'answer';
+    record(t, {type: 'teach.rewrite-fallback', id: t.id, ms: now() - askedAt});
+    t.hooks?.narrate?.({kind: 'answer', index: t.index, note: `小朋友刚才提问：「${clean(question, 120)}」。请用两三句很短、很简单的话直接回答，不要离题，也不要说“好问题”；说完停下。`});
+    publish(t);
+  }
+
+  /** Whether a line said in silent mode (when the teacher is talking) was a question for V. */
+  async function isQuestion(t, text) {
+    if (!complete) return DEFAULT_JUDGE.test(text);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), judgeTimeoutMs);
+    try {
+      let answer = '';
+      const screen = t.lesson.screens[t.index];
+      for await (const chunk of complete({messages: [
+        {role: 'system', content: '判断这句话是不是在向 V（讲课助手）提问。老师在正常讲课时说的话不算提问；包含真正的疑问、问为什么/是什么/对不对之类要 V 回答的问题才算。只回答「是」或「否」，不要输出别的。'},
+        {role: 'user', content: `当前这一屏：${screen.title}\n这句话：「${clean(text, 300)}」`},
+      ], signal: controller.signal})) answer += chunk;
+      clearTimeout(timer);
+      const trimmed = clean(answer, 20);
+      if (/^是/u.test(trimmed)) return true;
+      if (/^否/u.test(trimmed)) return false;
+    } catch { clearTimeout(timer); }
+    return DEFAULT_JUDGE.test(text);
+  }
+
+  /** Someone asked (voice or keyboard). Stop the narration, rewrite this screen, say it, then go back. */
+  function ask(t, text, kind) {
+    if (!current(t)) return;
+    const question = clean(text, 300);
+    if (!question) return;
+    const at = now();
+    record(t, {type: 'teach.ask', id: t.id, kind, text: question, phase: t.phase, index: t.index, reveal: t.reveal, at});
+    clearTimeout(t.pauseTimer);
+    t.pause += 1;
+    if (t.phase === 'narrating') t.resumeAt = t.reveal;
+    t.asking = question; t.askedAt = at;
+    t.phase = 'rewriting'; t.turn = null; t.speech = ''; t.speechDone = false; t.patch = null;
+    t.hooks?.stop?.();
+    publish(t);
+    void rewrite(t, question, at);
+  }
+
+  function userSaid(t, text, kind) {
+    const cleanText = clean(text, 300);
+    if (!cleanText) return;
+    if (t.mode === 'silent' && kind !== 'typed') {
+      record(t, {type: 'teach.heard-silent', id: t.id, chars: cleanText.length});
+      void isQuestion(t, cleanText).then(yes => {
+        if (!current(t) || t.mode !== 'silent') return;
+        if (yes) ask(t, cleanText, kind);
+        else record(t, {type: 'teach.ignored', id: t.id});
+      });
+      return;
+    }
+    ask(t, cleanText, kind);
+  }
+
+  /** V finished saying what it was saying (and the phone has played it out): move on. */
+  function finished(t) {
+    if (!current(t)) return;
+    clearTimeout(t.speechTimer);
+    const turn = t.turn, kind = t.voiceKind;
+    t.turn = null; t.speechDone = false;
+    if (kind === 'answer') {
+      // Back to the original screen; then go on from where the lesson was interrupted (or stay quiet if silent).
+      t.patch = null; t.asking = null; t.askedAt = null; t.restoredAt = now();
+      const screen = t.lesson.screens[t.index];
+      t.reveal = Math.min(t.resumeAt, screen.say.length);
+      record(t, {type: 'teach.restored', id: t.id, index: t.index, reveal: t.reveal});
+      if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
+      if (t.resumeAt >= screen.say.length) { advanceScreen(t); return; }
+      narrate(t, t.resumeAt);
+      return;
+    }
+    if (kind === 'narrate') {
+      if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
+      if (t.reveal < t.lesson.screens[t.index].say.length) t.reveal = t.lesson.screens[t.index].say.length;
+      publish(t);
+      advanceScreen(t);
+    }
+  }
+
+  function advanceScreen(t) {
+    const token = ++t.pause;
+    t.phase = 'narrating';
+    t.pauseTimer = setTimeout(() => {
+      if (!current(t) || t.pause !== token || t.mode === 'silent') return;
+      if (t.index + 1 >= t.lesson.screens.length) { t.phase = 'done'; record(t, {type: 'teach.done', id: t.id}); publish(t); return; }
+      t.index += 1; t.reveal = 0; t.resumeAt = 0; t.restoredAt = 0;
+      record(t, {type: 'teach.next', id: t.id, index: t.index});
+      narrate(t, 0);
+    }, screenPauseMs);
+    t.pauseTimer.unref?.();
+  }
+
+  function setMode(id, mode) {
+    const t = get(id);
+    if (!t || !['explain', 'silent'].includes(mode) || t.mode === mode) return snapshot(t);
+    t.mode = mode;
+    record(t, {type: 'teach.mode', id: t.id, mode, phase: t.phase});
+    if (mode === 'silent') {
+      clearTimeout(t.pauseTimer); t.pause += 1;
+      t.hooks?.stop?.();
+      t.turn = null; t.speechDone = false; t.phase = 'silent';
+      publish(t);
+      return snapshot(t);
+    }
+    // Back to explaining: go on from where the screen's script stands (or start this screen).
+    if (t.started) {
+      const from = t.patch ? t.resumeAt : t.reveal;
+      narrate(t, Math.min(from, t.lesson.screens[t.index].say.length));
+    }
+    return snapshot(t);
+  }
+
+  function goto(id, index) {
+    const t = get(id);
+    if (!t) return null;
+    const at = Math.max(0, Math.min(t.lesson.screens.length - 1, Number(index) | 0));
+    clearTimeout(t.pauseTimer); t.pause += 1;
+    t.hooks?.stop?.();
+    t.patch = null; t.asking = null; t.askedAt = null; t.turn = null; t.speechDone = false;
+    t.index = at; t.reveal = 0; t.resumeAt = 0; t.restoredAt = 0;
+    record(t, {type: 'teach.goto', id: t.id, index: at});
+    if (t.mode === 'explain') narrate(t, 0); else { t.phase = 'silent'; publish(t); }
+    return snapshot(t);
+  }
+
+  /** Events from the voice layer: ready, transcript (assistant/user), response.done, playback.state. */
+  function voiceEvent(id, event) {
+    const t = get(id);
+    if (!t || !event) return;
+    if (event.type === 'ready') { start(id); return; }
+    if (event.type === 'playback.state') {
+      t.speaking = event.speaking === true;
+      if (!t.speaking && t.speechDone && (t.phase === 'narrating' || t.phase === 'answering')) finished(t);
+      return;
+    }
+    if (event.type === 'response.done') {
+      if (event.status && event.status !== 'completed') return;
+      if (!t.turn) return;
+      t.speechDone = true;
+      t.speechTimer = setTimeout(() => { if (current(t) && t.speechDone && t.turn) { t.speaking = false; finished(t); } }, 1200);
+      t.speechTimer.unref?.();
+      if (!t.speaking) finished(t);
+      return;
+    }
+    if (event.type === 'transcript') {
+      if (event.role === 'assistant') {
+        const text = String(event.text ?? '');
+        if (event.final) t.speech = text; else t.speech = t.speech + text;
+        t.speaking = true;
+        if (t.turn) {
+          const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
+          if (!screen) return;
+          const covered = coveredLines(screen.say, t.speech);
+          if (covered > t.reveal) { t.reveal = covered; publish(t); }
+        }
+        return;
+      }
+      if (event.role === 'user' && event.final) {
+        userSaid(t, event.text, event.typed || event.source === 'typed' ? 'typed' : 'voice');
+      }
+    }
+  }
+
+  return {open, close, attach, get, state, subscribe, watch, logOf, start, setMode, goto, voiceEvent, snapshot, rewriteMessages};
+}
