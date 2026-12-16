@@ -827,7 +827,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       record(t, {type: 'teach.prompt', id: t.id, index: t.index});
       publish(t);
       if (!t.speaking) quietLater(t);
-      return {ok: true, instruction: '麦克风开着在等他回答了。现在停下，不要再说话。'};
+      return {ok: true, instruction: '麦克风开着在等他回答了。这一轮什么都不要说（也不要写「等他回答」之类括号里的说明），安静等他开口。'};
     }
     if (name === 'lesson_continue') {
       const screen = t.lesson.screens[t.index];

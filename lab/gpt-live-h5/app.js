@@ -945,6 +945,10 @@ function openLessonFeed(active) {
           // The microphone follows the lesson: closed while V explains, open when V asks or the caller has cut in
           // (and in silent mode). Only a change moves it: the caller may open it themselves to ask in between.
           if (typeof state.listen === 'boolean' && state.listen !== active.lessonListen) { active.lessonListen = state.listen; setMuted(!state.listen); }
+          // A screen the lesson has just put on the call's board (its start, a page turned, back from a talk): fetched
+          // now, not when someone next speaks.
+          const at = `${state.screenIndex}:${state.phase === 'narrating'}`;
+          if (at !== active.lessonPageAt) { active.lessonPageAt = at; active.boardAssets?.poke(); }
           view.set({lessonState: state});
         }
         else if (!state) { if (active.lessonListen === false) { active.lessonListen = undefined; setMuted(false); } if (lessonRequest) await wait(350); }
