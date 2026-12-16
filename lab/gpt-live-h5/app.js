@@ -938,6 +938,7 @@ function openLessonFeed(active) {
         const body = await response.json();
         const state = body?.state;
         if (state && state.seq !== since && call === active) { since = state.seq; view.set({lessonState: state}); }
+        else if (!state) await wait(350);
       } catch { if (stop.signal.aborted) break; await wait(300); }
     }
   })();

@@ -187,10 +187,12 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   /** Wait until the lesson on this call changes (its seq moved on) or the wait runs out: the page's long poll. */
   function waitFor(id, since, timeoutMs = 8000) {
     return new Promise(resolve => {
-      let settled = false;
-      const done = value => { if (settled) return; settled = true; unwatch(); clearTimeout(timer); resolve(value ?? null); };
-      const unwatch = watch(id, value => { if (!value) done(null); else if (value.seq !== since) done(value); });
-      const timer = setTimeout(() => done(state(id)), Math.max(100, Math.min(12000, timeoutMs)));
+      let settled = false, timer = null, unwatch = null;
+      const done = value => { if (settled) return; settled = true; if (timer) clearTimeout(timer); unwatch?.(); resolve(value ?? null); };
+      const current = state(id);
+      if (current && current.seq !== since) { resolve(current); return; }
+      unwatch = watch(id, value => { if (!value) { if (since >= 0) done(null); } else if (value.seq !== since) done(value); });
+      timer = setTimeout(() => done(state(id)), Math.max(100, Math.min(12000, timeoutMs)));
       timer.unref?.();
     });
   }
