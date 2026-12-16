@@ -447,6 +447,9 @@ test('back from a talk, a screen not finished is finished before the next one, u
   teach.voiceEvent('k1', say('手电筒一照，墙上就有一只小兔子。光被手挡住了，就有了影子。'));
   teach.voiceEvent('k1', {type: 'speech.cut', said: '手电筒一照，墙上就有一只小兔子。'});
   teach.voiceEvent('k1', user('小兔子是真的吗？'));
+  // (V's answer in the talk uses the screen's own words: it is not the screen being said.)
+  teach.voiceEvent('k1', {type: 'response.done', status: 'completed'});
+  teach.voiceEvent('k1', say('不是真兔子哦，光被手挡住了，就有了影子。'));
   teach.voiceEvent('k1', user('好，接着讲吧'));
   const back = await teach.goalOf('k1').call('lesson_next', {});
   assert.deepEqual(back.remaining, ['光被手挡住了，就有了影子。'], 'the rest of the screen, not the next one');

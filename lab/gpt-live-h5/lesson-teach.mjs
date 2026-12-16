@@ -754,7 +754,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       const text = String(event.text ?? '');
       t.speech = event.final ? text : t.speech + text;
       t.saidOnScreen = Math.max(t.saidOnScreen ?? 0, Array.from(t.speech).length);
-      if (t.mode === 'silent') return;
+      // (Only V teaching the screen moves the lesson on: its answer in a talk, about the screen's own things, read as the
+      // screen's lines and the screen was taken as said — a probe of 00:42, three lines skipped after a question.)
+      if (t.mode === 'silent' || t.phase !== 'narrating') return;
       const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
       const covered = screen ? coveredLines(screen.say, t.speech) : 0;
       if (covered > t.reveal) { t.reveal = covered; if (!t.patch) t.resumeAt = Math.max(t.resumeAt, covered); publish(t); }
