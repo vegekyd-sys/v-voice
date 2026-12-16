@@ -19,12 +19,16 @@ import {CN_MOBILE} from './call-policy.mjs';
 // voice back into the call; the system default keeps input and output apart.
 const SYSTEM = '使用系统设置';
 
-// `callerTail` is the last four digits of the line this Mac may call from (the
-// iPhone's own SIM). Continuity silently falls back to any other iPhone on the
-// same Apple Account that still allows this Mac, so readiness fails closed
-// unless the relay caller ID ends in exactly these digits. Keep the full number
-// out of the repo; pass the tail from local config.
-export function createMacHost({toolsDir, callerTail, playDevice = 'BlackHole 2ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
+// Continuity silently falls back to any other iPhone on the same Apple Account
+// that still allows this Mac, so readiness fails closed unless the call will
+// go out on the configured line: `callerTail` (last four digits of the relay
+// caller ID) when macOS reports one, otherwise `callerDevice` (the device id of
+// the SIM's iPhone, as recorded for the last relayed call). The relay caller
+// ID stayed empty on macOS 26.1 even after successful calls, so in practice the
+// device id decides; it only changes after a call, which makes it a tripwire:
+// one call from the wrong iPhone blocks every later dial until someone looks.
+// Keep numbers and ids out of the repo; pass them from local config.
+export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 'BlackHole 2ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
   muteCallInRoom = true, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
   const ui = join(toolsDir, 'pstn-mac-ui'), audioBin = join(toolsDir, 'pstn-mac-audio');
 
@@ -54,8 +58,10 @@ export function createMacHost({toolsDir, callerTail, playDevice = 'BlackHole 2ch
       const problems = [];
       const [relay, audio, screen] = await Promise.allSettled([run(ui, ['relay-status']), run(audioBin, ['preflight']), run(ui, ['snapshot'])]);
       if (relay.status !== 'fulfilled' || !relay.value.relayCallingEnabled || !relay.value.supportsTelephonyRelayCalling) problems.push('relay-calling-off');
-      else if (!/^\d{4}$/u.test(String(callerTail ?? ''))) problems.push('caller-line-unconfigured');
-      else if (relay.value.outgoingCallerIdTail !== String(callerTail)) problems.push('caller-line-mismatch');
+      else if (!/^\d{4}$/u.test(String(callerTail ?? '')) && !callerDevice) problems.push('caller-line-unconfigured');
+      else if (relay.value.outgoingCallerIdTail != null) {
+        if (relay.value.outgoingCallerIdTail !== String(callerTail)) problems.push('caller-line-mismatch');
+      } else if (!callerDevice || relay.value.lastOutgoingDevice !== callerDevice) problems.push('caller-line-mismatch');
       if (screen.status !== 'fulfilled') problems.push('accessibility');
       if (audio.status !== 'fulfilled') problems.push('audio-helper');
       else {

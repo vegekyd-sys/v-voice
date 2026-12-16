@@ -65,3 +65,10 @@
 - 02:32 经本人同意试拨本人手机一通：拨号链路（确认横幅 → 号码核对 → 按「呼叫」→ 通话界面「结束」）实测走通，但**来电显示是本人主力机号码**，约 5 秒后接力会话被对端结束。原因：卡所在 iPhone 的号码尚未在 Apple 账户（FaceTime/iMessage）激活，`outgoingRelayCallerID` 为空，接力通话退回到同一账户下另一部仍允许此 Mac 的 iPhone。
 - 补丁：`pstn-mac-ui relay-status` 增报 `outgoingCallerIdTail`（只给末四位）；`createMacHost({callerTail})` 的 readiness 在尾号缺配置（`caller-line-unconfigured`）或不一致（`caller-line-mismatch`，含主叫号未知）时拒绝，拨号前即失败、记 0 次拨号。尾号从本机配置传入，不进仓库。
 - 修复激活：卡所在 iPhone 设置 → App → FaceTime 通话，点空白的「主号」→ 同意发送激活短信；之后号码出现并打勾，Mac 端随后弹「添加到 iMessage 和 FaceTime」→ 是。同一账户下其他 iPhone 的「在其他设备上通话」里应关闭此 Mac。
+
+## 2026-12-16 首次真接通（本人手机，本人在场同意）
+
+- 10:52 第五次试拨接通：来电显示经本人确认为卡所在 iPhone 的号码；回铃约 6 s 后接通，tap 抓到对端声音（72 s 录音，接通后有明显人声段）；脚本按通话界面「结束」挂断并核实已断。
+- 前两次失败原因：① 号码未在 Apple 账户激活，接力退回同账户另一部 iPhone；② IDS 会话走蓝牙数据链路后被重置（`IDSUTun 5031 resetting all connections` → `idssessionerror 10`），本人重启 iPhone、两端蓝牙关开、确认同一 Wi-Fi 后恢复。
+- `outgoingRelayCallerID` 在成功接力后仍为 nil，`lastKnownOutgoingCallerID` 未更新；`kLastKnownOutgoingCallerDeviceIdentifier` 换成了卡所在 iPhone。闸门改为：有主叫号尾号时比尾号，否则比 `callerDevice`（同一设备 id），都不满足则拒拨。
+- 通话中界面没有 `mm:ss` 计时器可读，接通判定未生效（按超时挂断）；下一通转储界面文字校准。测试音（嘟声）本人反馈难以辨认，下一通改放一句 TTS 中文。
