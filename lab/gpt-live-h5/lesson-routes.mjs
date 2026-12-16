@@ -189,6 +189,8 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         if (body.action === 'start') { teach.start(voiceSessionId); send(res, 200, {ok: true, state: teach.state(voiceSessionId)}); return true; }
         send(res, 400, {error: '没有这个操作'}); return true;
       }
+      // The preview follows edits by asking for the file's timestamp (the candidate's tunnel buffers event streams).
+      if (part === '/rev' && req.method === 'GET') { send(res, 200, {mtime: await store.revOf(lesson.id)}); return true; }
       if (part === '/image' && req.method === 'GET') {
         const query = url.searchParams.get('q') ?? '';
         if (!query || query.length > 60) { send(res, 400, {error: '缺图片名'}); return true; }

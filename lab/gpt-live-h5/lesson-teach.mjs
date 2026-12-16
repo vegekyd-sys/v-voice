@@ -184,6 +184,17 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   }
   function logOf(id) { return get(id)?.log ?? []; }
 
+  /** Wait until the lesson on this call changes (its seq moved on) or the wait runs out: the page's long poll. */
+  function waitFor(id, since, timeoutMs = 8000) {
+    return new Promise(resolve => {
+      let settled = false;
+      const done = value => { if (settled) return; settled = true; unwatch(); clearTimeout(timer); resolve(value ?? null); };
+      const unwatch = watch(id, value => { if (!value) done(null); else if (value.seq !== since) done(value); });
+      const timer = setTimeout(() => done(state(id)), Math.max(100, Math.min(12000, timeoutMs)));
+      timer.unref?.();
+    });
+  }
+
   /** Watch one voice call for a lesson (null when none is on it), as the classroom page does before and during a class. */
   function watch(id, listener) {
     if (typeof listener !== 'function') return () => {};
@@ -346,6 +357,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   function finished(t) {
     if (!current(t)) return;
     clearTimeout(t.speechTimer);
+    t.speechDone = false;
     const turn = t.turn, kind = t.voiceKind;
     t.turn = null; t.speechDone = false;
     if (kind === 'answer') {
@@ -427,7 +439,11 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       if (event.status && event.status !== 'completed') return;
       if (!t.turn) return;
       t.speechDone = true;
-      t.speechTimer = setTimeout(() => { if (current(t) && t.speechDone && t.turn) { t.speaking = false; finished(t); } }, 1200);
+      // The audio plays on after the voice finished writing it: the phone says when it has drained
+      // (playback.state), and if that word never comes the length of what was said is the backstop.
+      clearTimeout(t.speechTimer);
+      const chars = Array.from(t.speech ?? '').length;
+      t.speechTimer = setTimeout(() => { if (current(t) && t.turn) { t.speechDone = false; t.speaking = false; finished(t); } }, Math.min(90000, 3500 + chars * 230));
       t.speechTimer.unref?.();
       if (!t.speaking) finished(t);
       return;
@@ -451,5 +467,5 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     }
   }
 
-  return {open, close, attach, get, state, subscribe, watch, logOf, start, setMode, goto, voiceEvent, snapshot, rewriteMessages};
+  return {open, close, attach, get, state, subscribe, watch, waitFor, logOf, start, setMode, goto, voiceEvent, snapshot, rewriteMessages};
 }

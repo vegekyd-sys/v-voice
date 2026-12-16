@@ -1968,7 +1968,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     models,reserve,prefetch,close,
     /** A lesson call's voice is run by the lesson part: say this line as written, or ask V to narrate a note in its own words. */
     teachingSpeak(id,text){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;s.bridge.speakProgress?.(text,{source:'injected-speech'});return true;},
-    teachingNarrate(id,note){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;s.bridge.queueTurn?.(note);return true;},
+    teachingNarrate(id,note){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;if(typeof s.bridge.sendUserMessage==='function')s.bridge.sendUserMessage(note);else s.bridge.queueTurn?.(note);return true;},
     teachingStop(id){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;s.bridge.handleBargeIn?.({confirmed:true});s.bridge.clearQueue?.();return true;},
     openDeviceChannel({voiceSessionId,nativeDeviceActions,terminalKind='web',unidentified=false,callerIdentity,gateway:callGateway=gateway,agentId='makaron',sessionKey,backendDeviceURL,send,isCurrent,onContext=()=>{}}){
       if(unidentified||!nativeDeviceActions||typeof voiceSessionId!=='string'||!voiceSessionId||voiceSessionId.length>160||typeof isCurrent!=='function'||typeof send!=='function')return null;

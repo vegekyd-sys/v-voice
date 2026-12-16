@@ -924,16 +924,23 @@ async function redialLostCall(active, failure, closed = {}) {
 }
 function openLessonFeed(active) {
   if (!active?.voiceSessionId) return;
-  active.lessonFeed?.close();
-  const source = new EventSource(apiUrl('teach') + '&voiceSessionId=' + encodeURIComponent(active.voiceSessionId));
-  active.lessonFeed = source;
-  source.onmessage = event => {
-    try {
-      const value = JSON.parse(event.data);
-      if (call === active && value && !value.none) view.set({lessonState: value});
-    } catch {}
-  };
-  source.onerror = () => {};
+  active.lessonFeed?.close?.();
+  const stop = new AbortController();
+  active.lessonFeed = {close: () => stop.abort()};
+  let since = -1;
+  const wait = ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); stop.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, {once: true}); });
+  (async () => {
+    while (!stop.signal.aborted && call === active) {
+      try {
+        const url = apiUrl('teach') + '&voiceSessionId=' + encodeURIComponent(active.voiceSessionId) + '&wait=1&since=' + since;
+        const response = await fetch(url, {signal: stop.signal, cache: 'no-store'});
+        if (!response.ok) { if (response.status === 409) break; await wait(500); continue; }
+        const body = await response.json();
+        const state = body?.state;
+        if (state && state.seq !== since && call === active) { since = state.seq; view.set({lessonState: state}); }
+      } catch { if (stop.signal.aborted) break; await wait(300); }
+    }
+  })();
 }
 async function lessonAction(action, body) {
   const active = call;

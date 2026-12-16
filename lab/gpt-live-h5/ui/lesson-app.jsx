@@ -53,9 +53,20 @@ function App() {
   useEffect(() => { void load(); }, []);
   // Live: the page follows every edit (the server says when the lesson's file changed).
   useEffect(() => {
-    const source = new EventSource(new URL(`api/lesson/${boot.id}/events?k=${encodeURIComponent(boot.key)}`, document.baseURI));
-    source.addEventListener('rev', () => void load());
-    return () => source.close();
+    let stop = false, timer = null, last = -1;
+    const tick = async () => {
+      try {
+        const response = await api('/rev');
+        if (response.ok) {
+          const {mtime} = await response.json();
+          if (last >= 0 && mtime !== last) await load();
+          last = mtime;
+        }
+      } catch {}
+      if (!stop) timer = setTimeout(tick, 1500);
+    };
+    timer = setTimeout(tick, 300);
+    return () => { stop = true; clearTimeout(timer); };
   }, [load]);
 
   const screens = lesson?.screens ?? [];

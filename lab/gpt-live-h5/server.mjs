@@ -1168,12 +1168,14 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const active = context.active;
         const watched = url.searchParams.get('voiceSessionId') ?? '';
         if (!active?.direct || active.reservation.voiceSessionId !== watched) return json(res, 409, {error: '通话已结束，请重新开始'});
-        res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive'});
-        const push = value => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(value ?? {none: true})}\n\n`); };
-        const unwatch = teach.watch(watched, push);
-        const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 10000);
-        res.once('close', () => { unwatch(); clearInterval(beat); });
-        return;
+        // A long poll (wait=1&since=<seq>): answered as soon as the lesson changes, or with the same state after a while.
+        // (The candidate's tunnel buffers event streams, so the page asks again rather than holding an EventSource open.)
+        if (url.searchParams.get('wait') === '1') {
+          const since = Number(url.searchParams.get('since') ?? -1);
+          const value = await teach.waitFor(watched, since, Number(url.searchParams.get('ms') ?? 8000));
+          return json(res, 200, {state: value});
+        }
+        return json(res, 200, {state: teach.state(watched)});
       }
       if (pathname === '/api/teach/image' && req.method === 'GET') {
         if (!teach || !lessonRoutes) return json(res, 404, {error: '教学版还没打开'});
