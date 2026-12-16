@@ -252,7 +252,10 @@ final class Player {
     var off: UInt32 = 0, on: UInt32 = 1, id = dev.id
     var fmt = AudioStreamBasicDescription(mSampleRate: deviceRate, mFormatID: kAudioFormatLinearPCM,
                                           mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
-                                          mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+                                          mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: UInt32(max(1, min(2, dev.outputs))), mBitsPerChannel: 32, mReserved: 0)
+    // Same signal on every output channel. Mono went to channel 1 only, and the
+    // call's voice processing (avconferenced's VP aggregate on BlackHole 2ch)
+    // sent silence to the callee in that layout (2026-12-16 test calls).
     var cb = AURenderCallbackStruct(inputProc: playerRender, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
     let steps: [(String, OSStatus)] = [
       ("enable-input-off", AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &off, 4)),
@@ -298,10 +301,10 @@ final class Player {
 let playerRender: AURenderCallback = { refCon, _, _, _, frames, ioData in
   let p = Unmanaged<Player>.fromOpaque(refCon).takeUnretainedValue()
   guard let ioData = ioData else { return noErr }
-  for b in UnsafeMutableAudioBufferListPointer(ioData) {
-    guard let data = b.mData else { continue }
-    _ = p.fifo.pop(into: data.assumingMemoryBound(to: Float.self), Int(frames))
-  }
+  let bufs = UnsafeMutableAudioBufferListPointer(ioData)
+  guard let first = bufs.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+  _ = p.fifo.pop(into: first, Int(frames))
+  for b in bufs.dropFirst() { b.mData?.assumingMemoryBound(to: Float.self).update(from: first, count: Int(frames)) }
   return noErr
 }
 
