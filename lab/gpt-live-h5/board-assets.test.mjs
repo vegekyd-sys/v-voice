@@ -575,6 +575,18 @@ test('the picture a creation request points at: V itself, the one before, the nt
   for (const said of ['画一只橘猫', '你在吗，画一只猫', '你觉得画什么好', '重新画一张海边', '']) assert.equal(shelf.pointed('call', said), null, said);
 });
 
+test('a model-owned creation keeps its explicit references and validates unknown IDs without guessing from speech',()=>{
+  const shelf=shelfOn(director(),{standing:[SELF_IMAGE]});
+  const command="makaron edit --image-model gpt-image-2.6-flare '蓝色屋顶'";
+  const turn={text:'用你的形象做一张'};
+  assert.ok(shelf.begin('call',{command,turn}).error);
+  const made=shelf.begin('call',{command,turn,inferReference:false});
+  assert.ok(made.id);
+  assert.equal(made.command,command);
+  assert.equal(shelf.begin('call',{command,turn,inferReference:false}).id,made.id);
+  assert.ok(shelf.begin('call',{command:command+' --image a999',turn,inferReference:false}).error);
+});
+
 test('the page outlives a gap in the connection and takes the next session\'s shelf whole', async () => {
   const {createAssetsClient} = await import('./board-assets-client.mjs');
   const timers = [], views = [], asked = [], synced = [];

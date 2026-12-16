@@ -198,7 +198,7 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
       }
     }
 
-    if (asksOnlyToGoOn(heard, s.playbackText.text)) {
+    if (!traitsOf(s).ownsToolTurns && asksOnlyToGoOn(heard, s.playbackText.text)) {
       rule({toV: false, ms: 0, reason: 'go-on'});
       return;
     }

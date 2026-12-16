@@ -43,7 +43,7 @@ export function requestsTaskDelivery(text) {
 
 /** One delivery subscription per exact task. Hangup does not own its lifetime. */
 export function createTaskDelivery({gateway,sessionKey,ownerId,readNativeResult,replyDelivery,audit=()=>{},onIdle=()=>{}}) {
-  let authorized=false,closed=false,activeRun,lastResult;
+  let consent=false,authorized=false,closed=false,activeRun,lastResult;
   const watched=new Set(),observers=new Map(),currentByDelegation=new Map();let disposed=false;
   const outcomes=new Map();let tail=Promise.resolve();
   const nativeClaims=new Map();let claiming=0;
@@ -79,10 +79,19 @@ export function createTaskDelivery({gateway,sessionKey,ownerId,readNativeResult,
     return work;
   };
   return {
-    observeUser(text){const intent=taskDeliveryIntent(text);if(intent!==null)authorized=intent;return authorized;},
+    // Consent alone cannot subscribe a model-owned turn. A refusal always revokes a live subscription.
+    observeUser(text,{automatic=true}={}){
+      const intent=taskDeliveryIntent(text);
+      if(intent!==null){
+        consent=intent;
+        if(!intent||automatic)authorized=intent;
+      }
+      return automatic&&authorized;
+    },
     async subscribe(){
-      if(!authorized)throw Error('用户尚未要求把任务进展发到飞书群');
+      if(!consent)throw Error('用户尚未要求把任务进展发到飞书群');
       if(!target)throw Error('当前电话没有经过验证的飞书交付入口');
+      authorized=true;
       if(activeRun)await send(activeRun,'accepted','已接续这通电话的后台任务，后续进展和结果会发在这里。');
       else if(lastResult)await send(lastResult.runId,'final',lastResult.text);
       return {accepted:true,channel:'feishu',continuedAfterHangup:true};

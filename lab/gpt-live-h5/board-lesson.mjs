@@ -433,12 +433,12 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
   // The caller is waiting, so both writers start at once. The first one's
   // work is used if it arrives within `preferMs`; after that whichever has
   // something usable. Nothing by `totalMs`: nothing.
-  async function race({owner, messages, signal, started, first: one, second: two, parse, preferMs: prefer, totalMs: total, kind = 'board.lesson-attempt', onText = null, budget = null}) {
+  async function race({owner, messages, signal, started, first: one, second: two, parse, preferMs: prefer, totalMs: total, kind = 'board.lesson-attempt', onText = null}) {
     const limit = new AbortController(), stop = () => limit.abort();
     if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
     const attempt = (write, name) => (async () => {
       let text = '', failure = '';
-      try { for await (const chunk of write({signal: limit.signal, messages, ...(budget ? {budget} : {})})) { text += chunk; if (name === 'preferred') onText?.(text); } } catch (error) { failure = String(error?.message ?? error).slice(0, 240); }
+      try { for await (const chunk of write({signal: limit.signal, messages})) { text += chunk; if (name === 'preferred') onText?.(text); } } catch (error) { failure = String(error?.message ?? error).slice(0, 240); }
       const made = parse(text);
       if (!made && !limit.signal.aborted) record({type: kind, voiceSessionId: owner, writer: name, ok: false, failure, chars: text.length, head: text.slice(0, 160)});
       return made ? {...made, writer: name} : null;
@@ -516,14 +516,14 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
           onPart({kind, say: opened.script, sentences: part.say.slice(0, opening)});
         }
       } : null;
-      // A finished task told in full is a longer script: more tokens and more time to write it.
+      // A finished task told in full is a longer script: more time to write it.
       // Thinking: the strong writer takes longer for a long answer, and once its opening is spoken the rest must be its
       // own; the fallback is used only if it fails (`thinkMs`).
-      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000, budget: 2500} : thinking ? {preferMs: think.thinkMs ?? 16000, totalMs: (think.thinkMs ?? 16000) + 2000} : {preferMs, totalMs};
+      const room = result ? {preferMs: resultMs, totalMs: resultMs + 2000} : thinking ? {preferMs: think.thinkMs ?? 16000, totalMs: (think.thinkMs ?? 16000) + 2000} : {preferMs, totalMs};
       const parse = scripted ? (thinking ? text => { const script = parseScript(text); return script ? {...script, ...thoughtOf(text)} : null; } : parseScript) : parseLesson;
       let lesson = await race({owner, messages, signal, started, first: complete, second: fallback, parse, ...room, onText});
       // A single writer that came back with something unusable (a reply cut short, as in call 83315f5d) is asked once more.
-      if (!lesson && !fallback && !signal?.aborted && !opened && now() - started < room.preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse, preferMs: room.preferMs, totalMs: room.preferMs, budget: room.budget});
+      if (!lesson && !fallback && !signal?.aborted && !opened && now() - started < room.preferMs) lesson = await race({owner, messages, signal, started: now(), first: complete, second: null, parse, preferMs: room.preferMs, totalMs: room.preferMs});
       const say = lesson ? spokenScript(lesson.say) : '';
       if (scripted) {
         record({type: 'board.lesson', voiceSessionId: owner, topic, audience, ask, ok: Boolean(lesson), writer: lesson?.writer ?? null, scripted: true, durationMs: now() - started, say: lesson?.say ?? null, show: lesson?.show ?? null,

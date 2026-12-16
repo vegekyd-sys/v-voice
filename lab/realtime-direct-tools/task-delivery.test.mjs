@@ -156,3 +156,14 @@ test('actual phone request recognizes destination-first delivery after hangup',a
  d.started('actual-run');assert(d.observeUser(request));await d.subscribe();d.close();await d.completed('actual-run','最新要求已标出勇士队，挂断后完成的报告');await d.flush();
  assert.equal(calls.length,2);assert.equal(calls[1].to,'oc_test');assert.match(calls[1].message,/勇士队/);assert.equal(d.pending,false);
 });
+
+test('a model-owned turn requires both caller consent and a subscription call, with immediate revocation',async()=>{
+ const sent=[],delivery=createTaskDelivery({gateway:{request:async(_,p)=>{sent.push(p);return {messageId:'receipt'};}},sessionKey:'agent:makaron:feishu:group:oc_test',ownerId:'call'});
+ const hear=text=>delivery.observeUser(text,{automatic:false});
+ await assert.rejects(delivery.subscribe(),/尚未要求/);
+ assert.equal(hear('后续进展发群'),false);
+ delivery.started('job');await delivery.flush();assert.equal(sent.length,0);
+ await delivery.subscribe();assert.equal(sent.length,1);
+ hear('不要发群');delivery.progress('job','新的进展');await delivery.flush();
+ assert.equal(sent.length,1);await assert.rejects(delivery.subscribe(),/尚未要求/);
+});

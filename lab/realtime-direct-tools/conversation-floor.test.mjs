@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createConversationFloor} from './conversation-floor.mjs';
+import {modelTraits} from './capabilities.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
 import {pcm, vowel} from '../../scripts/candidate/noise-sounds.mjs';
 
-function fixture(t, {gpt = false, judge = async () => ({toV: true})} = {}) {
+function fixture(t, {model, gpt = false, judge = async () => ({toV: true})} = {}) {
   const events = [];
   const s = {
     id: 'call', playing: true, userSpeaking: false, nativeDuplex: false,
@@ -14,7 +15,7 @@ function fixture(t, {gpt = false, judge = async () => ({toV: true})} = {}) {
     replyDelivery: {interrupt() {}, inputStarted: () => events.push({started: true})},
   };
   const floor = createConversationFloor({floorJudge: judge, current: call => !call.closed, nativePlaybackPolicy: 'assisted',
-    speechYield: {decisionMs: 3000, judgeMs: 100}, traitsOf: () => gpt ? {} : {providerTurnEvents: true, floorOverSpeech: true},
+    speechYield: {decisionMs: 3000, judgeMs: 100}, traitsOf: () => model ? modelTraits(model) : gpt ? {} : {providerTurnEvents: true, floorOverSpeech: true},
     audit: () => {}, emit: (_, event) => events.push(event),
     clearReply(call, reason, metadata = {}) {
       floor.endYield(call, metadata.retiredResponseId);
@@ -31,7 +32,7 @@ function fixture(t, {gpt = false, judge = async () => ({toV: true})} = {}) {
 }
 
 async function ultra(t, chat = async function* () { yield {type: 'text', text: '你说，我听着。'}; }) {
-  const f = fixture(t);
+  const f = fixture(t, {model:'ultra', judge:()=>assert.fail('unexpected external judge')});
   const {s, floor, request} = f;
   const heard = [], turns = [];
   s.bridge = new UltraVoiceBridge({...request, instructions: '', tools: [], inputSampleRate: 16000,
@@ -54,14 +55,15 @@ async function ultra(t, chat = async function* () { yield {type: 'text', text: '
   return {...f, heard, turns};
 }
 
-test('go on is synchronous and silent even for final-only ASR on Ultra', async t => {
+test('Ultra decides whether to continue even for final-only ASR', async t => {
   let rounds = 0;
-  const {s, events} = await ultra(t, async function* () { rounds++; yield {type: 'text', text: '不会播出。'}; });
+  const {s, events} = await ultra(t, async function* () { rounds++; yield {type: 'text', text: '-'}; });
   s.bridge.utteranceEnded('好，海豚用回声找鱼。你继续说呀。');
+  await flush();
   assert.equal(events.filter(e => e.type === 'input.speech.ignored').length, 1);
   assert(!events.some(e => e.type === 'audio.clear'));
-  assert.equal(s.bridge.history.filter(m => m.role === 'user').length, 0);
-  assert.equal(rounds, 0);
+  assert.equal(s.bridge.history.filter(m => m.role === 'user').length, 1);
+  assert.equal(rounds, 1);
 });
 
 test('corrections and the caller asking to speak stay with the judge', t => {
@@ -119,8 +121,10 @@ test('an intentional typed turn releases a dropped floor, never the dropped repl
 });
 
 test('Ultra short final after a go-on is a fresh turn, even with no ASR partial before the tail drains', async t => {
-  const {s, floor, heard} = await ultra(t);
+  let round=0;
+  const {s, floor, heard} = await ultra(t, async function* () { yield {type:'text',text:++round===1?'-':'你说。'}; });
   s.bridge.utteranceEnded('你继续');
+  await flush();
   assert.equal(s.floor.state, 'dropped');
   s.playback.snapshot = () => ({scripted: true, responseId: 'first', playedMs: 4500, remainingMs: 500, totalMs: 5000});
   s.bridge.utteranceEnded('什么？');

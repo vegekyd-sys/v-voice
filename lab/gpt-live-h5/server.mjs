@@ -1687,11 +1687,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Lesson mode (experiment): its own flag. The director's model (DeepSeek Flash) writes lessons unless
     // VOICE_BOARD_LESSON_MODEL names another; there is no stronger default (Tianyi 12-11: Sonnet 5.5 costs too much).
     const lessonModel=process.env.VOICE_BOARD_LESSON_MODEL??'',lessonReasoning=process.env.VOICE_BOARD_LESSON_REASONING??'';
-    const directorWriter=boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
+    const directorWriter=boardCompletionFromEnv(process.env);
     // Places recommended in a call (docs/places.md; VOICE_PLACES=1): looked up with the board's image-search key,
     // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
     const placesWriter=process.env.VOICE_PLACES_MODEL?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:process.env.VOICE_PLACES_MODEL,VOICE_BOARD_REASONING:process.env.VOICE_PLACES_REASONING??'',VOICE_BOARD_MAX_TOKENS:'2000'})
-      :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):directorWriter;
+      :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
     // In China the places come from V's own map tool v_map (Amap; v-openclaw-platform apps/v-map), called through
     // the call's Gateway like memory_search; elsewhere, or when it does not know the place, from Brave's local results.
     const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({map:createMapToolSearch(),brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
@@ -1709,12 +1709,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const thinkWriter=think?lessonWriterFromEnv(process.env):null;
     // (Its fallback, written beside it and used if it fails or runs out of time: DeepSeek's own API without thinking,
     // which for a gateway writer is another provider; none without a DeepSeek key.)
-    const thinkFallback=thinkWriter?lessonWriterFromEnv({...process.env,VOICE_LESSON_THINK_REASONING:'none'},{maxTokens:1600,route:'deepseek'}):null;
+    const thinkFallback=thinkWriter?lessonWriterFromEnv({...process.env,VOICE_LESSON_THINK_REASONING:'none'},{route:'deepseek'}):null;
     if(think&&!thinkWriter)console.warn('VOICE_LESSON_THINK=1 needs VOICE_LESSON_THINK_GATEWAY_API_KEY or a DeepSeek key (VOICE_LESSON_THINK_API_KEY, VOICE_BOARD_API_KEY): the lesson tool stays as it was');
     lesson=board&&process.env.VOICE_BOARD_LESSON==='1'?createLessonWriter({director:board,record:board.log,...(thinkWriter?{think}:{}),
       photoGallery:assetsOn?createPhotoGallery({complete:directorWriter,find:(query,options)=>photos.find(query,options),director:board}):null,...(process.env.VOICE_BOARD_FOLLOW!=='word'?{scriptInstructions:(canvas?CANVAS_SCRIPT_INSTRUCTIONS:CUE_SCRIPT_INSTRUCTIONS)+(assetsOn?ASSET_SCRIPT_NOTES:''),early:Number(process.env.VOICE_BOARD_EARLY??2)||0}:{}),
       // (Naming the director's own model as the lesson model means one writer, not two racing.)
-      ...(thinkWriter?{complete:thinkWriter,...(thinkFallback?{fallback:thinkFallback}:{})}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}),fallback:directorWriter}:{complete:directorWriter})}):null;
+      ...(thinkWriter?{complete:thinkWriter,...(thinkFallback?{fallback:thinkFallback}:{})}:lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?{complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning}),fallback:directorWriter}:{complete:directorWriter})}):null;
     // How a lesson is made (to compare): "service" - written here, with what is looked up first;
     // "backend" - V's own agent writes it with its tools; "parallel" - no lesson tool at all,
     // V answers in its own words and the answer is illustrated as it is spoken.
@@ -1748,18 +1748,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
-    // Ultra as the voice model (VOICE_ULTRA=1; ultra-voice-provider.mjs): the lesson writer's gateway key, the ASR key the
-    // native interrupt lane uses, and the realtime key's TTS in V's voices. Thinking low by default (12-12: first words
-    // 0.43-0.58 s on short answers against 0.99-1.06 s with the provider's default effort).
+    // Only Ultra uses OpenRouter. The independent script writer and live board keep their providers.
     const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
-      const {createUltraChat,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
-      const effort=['low','medium','high'].includes(process.env.VOICE_ULTRA_REASONING)?process.env.VOICE_ULTRA_REASONING:process.env.VOICE_ULTRA_REASONING==='none'?null:'low';
-      const chat=createUltraChat({apiKey:process.env.VOICE_ULTRA_GATEWAY_API_KEY??process.env.VOICE_LESSON_THINK_GATEWAY_API_KEY,effort,...(process.env.VOICE_ULTRA_MODEL?{model:process.env.VOICE_ULTRA_MODEL}:{})});
+      const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
+      const route=ultraChatFromEnv(process.env);
       const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
       const asrKey=process.env.VOLCENGINE_ASR_API_KEY;
-      if(!chat||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
+      if(!route||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
       const number=(name,fallback)=>Number.isFinite(Number(process.env[name]))&&process.env[name]!==''?Number(process.env[name]):fallback;
-      return {chat,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
+      console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast');
+      return {chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
     })():null;
     const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,ultra:ultraVoice,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),

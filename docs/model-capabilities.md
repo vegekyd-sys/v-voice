@@ -26,11 +26,18 @@ Since December 6 the default SeedRealtime profile uses the SeedDuplex adapter wi
   | `compactResults` | yes | yes | yes | – | – | service compaction of search results |
   | `nativeDuplex` | – | yes | yes | – | – | native full-duplex turn handling |
   | `providerTurnEvents` | yes | – | – | – | – | turn events reported directly by the bridge |
+  | `ownsToolTurns` | yes | – | – | – | – | voice chooses tool calls, arguments and continuation without host recovery |
   | effective pacing | yes | – | yes | – | – | the relay limits generated audio sent ahead of playback |
 
   `paceOutput` overrides the relay's default of following `providerTurnEvents`. Both routes share the call's playback position and yield handling. The SeedRealtime profile keeps `nativeDuplex` and `directVision`. The `seedrealtime-own-adapter` trial is the older transport.
 
-  Ultra (`VOICE_ULTRA=1`) combines streaming ASR, a direct text model with the call's function tools, and V's voice from TTS 2.0. It judges interruptions over its own speech and explains in its own words while the board follows. `VOICE_MODEL_TRAITS` can still set `explains` to `lesson` to compare with the lesson tool. Defaults are `VOICE_ULTRA_END_WINDOW_MS=400`, `VOICE_ULTRA_SPECULATE_MS=100` and `VOICE_ULTRA_REASONING=low`. See [Ultra as the voice model](research/ultra-voice-20261212.md) for the design and first timings.
+  Ultra (`VOICE_ULTRA=1`, `OPENROUTER_API_KEY`) runs `deepseek/deepseek-v4.1-flash-1214` via OpenRouter with Fireworks Ultrafast and provider fallback disabled. The live board and standalone script writer retain their own credentials and routes. Ultra combines streaming ASR, a direct text model with the call's function tools, and V's voice from TTS 2.0. It judges interruptions over its own speech and explains in its own words while the board follows. `VOICE_MODEL_TRAITS` can still set `explains` to `lesson` to compare with the lesson tool. Defaults are `VOICE_ULTRA_END_WINDOW_MS=400`, `VOICE_ULTRA_SPECULATE_MS=100` and `VOICE_ULTRA_REASONING=low`. See [Ultra as the voice model](research/ultra-voice-20261212.md) for the design and first timings.
+
+  With `ownsToolTurns`, Ultra receives tool receipts and chooses what to say next. A wait (…)
+  ends on caller input. The host does not infer a new task, goodbye, creation reference or video
+  script, subscribe a group automatically, or speak timed notices. Permission checks, explicit
+  delivery consent, paid job reuse, reference validation, media presentation, interruption and
+  idle limits still apply. Camera handover resets pending recovery and uses the active voice’s traits.
 
   A `directVision` call also keeps its newest camera frame for its tools: `camera` in `create_visual` (the call's own media runner) and `use_camera_frame` on a V task, cleared at hang-up ([live frame](capabilities/live-frame.md)). A new model gets this by declaring the trait.
   A still picture also goes up once as a sharp frame (960 or 1280 px, by the uplink) for the tools; a model that reads it better declares `sharpFrames` and gets it too (SeedRealtime does).

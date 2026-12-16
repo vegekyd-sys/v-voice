@@ -4734,6 +4734,61 @@ test('live delivery replaces pacing cues while leaving identity and account boun
  for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
 });
 
+test('Ultra owns its tools and goodbye even when the host would insist on another turn',async t=>{
+ const asked=[],requests=[];
+ const judge=async input=>{asked.push(input);return {promised:true,handOn:true,farewell:true};};
+ const f=await fixture(async()=>({ok:true,output:{result:'北站'}}),'ultra',{
+  mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
+  taskPromise:judge,mediaPromise:judge,taskPromiseTiming:{settleMs:5,silentMs:10},
+  ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   async *chat({messages}){
+    requests.push(messages);
+    if(requests.length===1)yield {type:'tools',calls:[{id:'m',name:'memory_search',arguments:'{"query":"车站"}'}]};
+    else yield {type:'text',text:'好，我来画一张图。'};
+   },
+   async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'找一下我们说的车站。'})),false);
+ await delay(2100);
+ assert.equal(requests.length,2);
+ assert.equal(requests[1].at(-1).role,'tool');
+ assert.match(requests[1].at(-1).content,/北站/);
+ assert.doesNotMatch(requests[1].at(-1).content,/original_request|continuation/);
+ assert.deepEqual(asked,[]);
+ assert.equal(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'||e.type==='call.ending'),false);
+});
+
+test('Ultra describes a picture once and can repeat it on the next caller turn',async t=>{
+ const requests=[];
+ const f=await fixture(undefined,'ultra',{
+  mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
+  ultra:{asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   async *chat({messages}){requests.push(messages);yield {type:'text',text:'好，来看看画面。左边是山，右边是湖。'};},
+   async speak(_, {onPcm,signal}){if(!signal.aborted)onPcm(Buffer.alloc(4800,1));}},
+ });
+ t.after(()=>f.service.dispose());
+ const send=v=>f.client.emit('message',Buffer.from(JSON.stringify(v)),false);
+ const replies=()=>new Set(clientEffects(f,'audio').map(e=>e.responseId)).size;
+ const waitForAudio=async count=>{
+  for(let i=0;i<300&&replies()<count;i++)await delay(5);
+  assert.equal(replies(),count);
+ };
+ send({type:'text',text:'给我看看风景。'});
+ await waitForAudio(1);
+ send({type:'playback.state',speaking:true});
+ await delay(1400);
+ send({type:'playback.state',speaking:false});
+ await delay(600);
+ assert.equal(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'),false);
+ assert.equal(requests.length,1);
+ assert.equal(replies(),1);
+ send({type:'text',text:'再讲一遍。'});
+ await waitForAudio(2);
+ assert.equal(requests.length,2);
+});
+
 for(const app of [false,true])test(`camera handover on ${app?'App':'Web'} clears Ultra audio and returns to the same call without leaked speech`,async t=>{
  const requests=[];let asr;
  const f=await fixture(undefined,'ultra',{

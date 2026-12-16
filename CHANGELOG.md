@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-16 — Ultra handles tool turns and spoken results directly (`voice-ultra-direct.20261216.1`)
+
+- Route Ultra via OpenRouter to DeepSeek Flash 1214, Fireworks Ultrafast, low reasoning. The board and standalone script writer keep their providers. Remove default output token budgets for Ultra, scripts and live board operations.
+- Let Ultra choose when to look up information, call tools and speak. Pair late tool receipts with their calls after intervening questions. Keep authorization, cancellation and paid job reuse.
+- Keep other voices' existing host recovery, reference handling and progress rules, including SeedRealtime during camera handover.
+
 ## 2026-12-13 — Smoother turns and follow-ups during lookups and image generation (`voice-natural-turns.20261213.1`)
 
 - Ultra keeps the playback position from the moment the caller starts speaking. It can prepare an answer during a short tail and withdraw unheard replies and undispatched actions when the caller revises a request. Fresh microphone speech still counts when recognition stalls.
