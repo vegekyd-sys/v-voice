@@ -63,7 +63,7 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
   async function chat(lesson, text) {
     const origin = lesson.origin;
     const message = `（来自课件预览页「${lesson.title}」，课件 id ${lesson.id}，第 ${lesson.rev} 版）${text}`;
-    const accepted = await gateway.request('agent', {message, agentId, sessionKey: origin.sessionKey, deliver: true, channel: origin.channel ?? 'feishu', to: origin.to, ...(origin.accountId ? {accountId: origin.accountId} : {}), idempotencyKey: `lesson-${lesson.id}-${randomUUID()}`}, {timeoutMs: 30000});
+    const accepted = await gateway.request('agent', {message, agentId, sessionKey: origin.sessionKey, ...(origin.to ? {deliver: true, channel: origin.channel ?? 'feishu', to: origin.to} : {}), ...(origin.accountId ? {accountId: origin.accountId} : {}), idempotencyKey: `lesson-${lesson.id}-${randomUUID()}`}, {timeoutMs: 30000});
     const runId = accepted?.runId;
     if (runId) await gateway.request('agent.wait', {runId, timeoutMs: 240000}, {timeoutMs: 250000}).catch(error => log({type: 'lesson.chat-wait', id: lesson.id, error: String(error?.message ?? error).slice(0, 200)}));
     return {runId: runId ?? null};
