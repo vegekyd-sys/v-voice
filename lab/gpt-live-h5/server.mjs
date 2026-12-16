@@ -52,7 +52,8 @@ import {grokVoice} from '../realtime-direct-tools/grok-provider.mjs';
 import {gptLiveVoice} from '../realtime-direct-tools/gpt-live-provider.mjs';
 import {geminiLiveVoice, GEMINI_LIVE_MODEL} from '../realtime-direct-tools/gemini-live-provider.mjs';
 import {seedRealtimeVoice} from '../realtime-direct-tools/seedrealtime-provider.mjs';
-import {seeduplexVoice} from '../seeduplex-realtime-provider.mjs';
+import {seeduplexVoice, SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
+import {synthesizeReply} from '../volc-speaker/tts.mjs';
 import {idleHangupFromEnv} from '../realtime-direct-tools/idle-hangup.mjs';
 import {boardCompletionFromEnv,boardDirectorFromEnv,boundedBoardRequest} from './board-director.mjs';
 import {lessonWriterFromEnv} from './lite-backend.mjs';
@@ -611,7 +612,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     const binding = entries.resolve(new URL('http://localhost'));
     if (binding && !readVisitor(req, binding)) issueVisitor(res, binding);
   };
-  const lessonRoutes = lessons ? createLessonRoutes({store: lessons.store, basePath, gateway, photos: boardPhotos, teach, grantLessonVisitor,
+  // The preview's rehearsal says the script in the voice the classroom teaches in (Ultra's, Volcengine TTS 2.0).
+  const lessonSpeechKey = process.env.VOLCENGINE_REALTIME_API_KEY ?? process.env.DOUBAO_SPEECH_API_KEY;
+  const lessonSpeech = lessonSpeechKey ? text => synthesizeReply(lessonSpeechKey, text, {speaker: SEEDUPLEX_VOICES.xiaohe}) : null;
+  const lessonRoutes = lessons ? createLessonRoutes({store: lessons.store, basePath, gateway, photos: boardPhotos, teach, speech: lessonSpeech, grantLessonVisitor,
     hasLessonVisitor: req => !hosted || Boolean(readVisitor(req, entries.resolve(new URL('http://localhost')))),
     playUrl: lesson => lessons.playUrl?.(lesson) ?? '', log: event => console.info(JSON.stringify(event))}) : null;
   const server = createServer(async (req, res) => {
@@ -1368,6 +1372,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!active?.direct || active.reservation.voiceSessionId !== params.voiceSessionId) return json(res, 409, {error: '通话已结束，请重新开始'});
         if (params.action === 'mode') return json(res, 200, {ok: true, state: teach.setMode(params.voiceSessionId, params.mode)});
         if (params.action === 'goto') return json(res, 200, {ok: true, state: teach.goto(params.voiceSessionId, params.index)});
+        if (params.action === 'resume') return json(res, 200, {ok: true, state: teach.resume(params.voiceSessionId)});
         if (params.action === 'start') { teach.start(params.voiceSessionId); return json(res, 200, {ok: true, state: teach.state(params.voiceSessionId)}); }
         return json(res, 400, {error: '没有这个操作'});
       }

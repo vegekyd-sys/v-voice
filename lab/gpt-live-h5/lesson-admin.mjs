@@ -1,6 +1,5 @@
-// The lessons desk (agent first): every lesson in the store at a glance, each opening its preview. No editing
-// forms here: changes are asked of V (the box at the top goes to the same conversation the lessons are made in,
-// or the preview's own sidebar), and the list follows the files.
+// The lessons desk (agent first): every lesson in the store at a glance, each opening its preview. Nothing is
+// written here: lessons are made and changed by talking to V (in the chat, or on a call), and the list follows the files.
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/gu, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 const escapeJson = value => JSON.stringify(value).replace(/</gu, '\\u003c');
 
@@ -23,12 +22,6 @@ export function lessonsAdminPage({lessons, key = ''}) {
   .eyebrow { margin:0 0 10px; font-size:12px; font-weight:800; letter-spacing:.18em; color:var(--pen); }
   h1 { margin:0; font-family:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC","PingFang SC",serif; font-size:clamp(30px, 4.6vw, 46px); font-weight:700; line-height:1.14; }
   .lead { margin:10px 0 0; font-size:14.5px; line-height:1.7; color:var(--soft); max-width:640px; }
-  .ask { margin:26px 0 6px; display:flex; gap:10px; align-items:center; padding:10px 12px 10px 20px; border-radius:22px; background:#ffffffe0; box-shadow:0 1px 0 #fff inset, 0 0 0 1px #eee5f4, 0 24px 44px -38px #4d3560a0; backdrop-filter:blur(12px); }
-  .ask input { flex:1 1 auto; min-width:0; height:44px; border:0; outline:0; background:transparent; font-size:15px; color:var(--ink); }
-  .ask input::placeholder { color:#a696b4; }
-  .ask button { flex:none; height:44px; padding:0 22px; border:0; border-radius:18px; background:linear-gradient(135deg,#e35a7e,#c9375f); color:#fff; font-weight:700; font-size:14px; cursor:pointer; box-shadow:0 12px 20px -14px #d74970cc; }
-  .ask button:disabled { background:#e7dfee; color:#9c90aa; box-shadow:none; cursor:default; }
-  .hint { margin:8px 2px 0; font-size:12.5px; color:var(--muted); min-height:18px; }
   .grid { margin-top:30px; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:18px; }
   .card { position:relative; display:flex; flex-direction:column; gap:10px; padding:24px 24px 20px; border-radius:24px; border:1px solid transparent; background:linear-gradient(#fff,#fff) padding-box, linear-gradient(135deg,#ffd6e2,#e4dbff 52%,#d3e5ff) border-box; box-shadow:0 26px 54px -44px #4d3560a6; transition:transform .18s ease, box-shadow .18s ease; min-height:188px; }
   .card:hover { transform:translateY(-2px); box-shadow:0 32px 58px -42px #4d3560b8; }
@@ -64,14 +57,9 @@ export function lessonsAdminPage({lessons, key = ''}) {
     <div>
       <p class="eyebrow">V 课件 · 教学版</p>
       <h1>全部讲稿</h1>
-      <p class="lead">每一堂课都在这里。点开就是预览（与 V Voice 课堂同一套讲解板）。改内容、新建、发布，都直接跟 V 说——跟飞书里、预览页侧栏里是同一段对话。</p>
+      <p class="lead">每一堂课都在这里。点开就是预览（与 V Voice 课堂同一套讲解板）。新建、修改都直接跟 V 说（飞书里或者打电话时），这一页会自动跟着变。</p>
     </div>
   </header>
-  <form class="ask" id="askForm">
-    <input id="askText" placeholder="跟 V 说，比如：把第三屏收短一点 / 新建一堂讲分数乘法的课…" maxLength="1000" autocomplete="off" />
-    <button type="submit" id="askSend">和 V 说</button>
-  </form>
-  <p class="hint" id="askHint">也可以点进任意一堂课的预览，在侧栏里直接改。</p>
   <section class="grid" id="grid" aria-label="全部课件"></section>
 </main>
 <script type="application/json" id="boot">${escapeJson(boot)}</script>
@@ -84,7 +72,7 @@ const fmt = time => { try { const d = new Date(time), now = Date.now(); const mi
 function draw(lessons) {
   grid.textContent = '';
   if (!lessons.length) {
-    const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '还没有课件。在上面对 V 说一句「给十二做一套讲分数的课」，它就会做出来。'; grid.append(empty); return;
+    const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '还没有课件。跟 V 说一句「给十二做一套讲分数的课」，它就会做出来。'; grid.append(empty); return;
   }
   for (const item of lessons) {
     const card = document.createElement('a'); card.className = 'card'; card.href = item.href;
@@ -115,19 +103,6 @@ async function refresh() {
   } catch {}
 }
 setInterval(() => { if (!document.hidden) void refresh(); }, 6000);
-const form = document.getElementById('askForm'), input = document.getElementById('askText'), send = document.getElementById('askSend'), hint = document.getElementById('askHint');
-form.addEventListener('submit', async event => {
-  event.preventDefault();
-  const text = input.value.trim(); if (!text || send.disabled) return;
-  send.disabled = true; hint.textContent = '正在交给 V…';
-  try {
-    const response = await fetch(q('./api/lessons/chat'), {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({text})});
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || '没有发出去');
-    input.value = ''; hint.textContent = '已经跟 V 说了，它改好之后这一页会自动刷新。';
-  } catch (error) { hint.textContent = error.message || '没有发出去，稍后再试。'; }
-  finally { send.disabled = false; }
-});
 </script></body></html>`;
 }
 

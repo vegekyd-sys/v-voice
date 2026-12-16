@@ -22,7 +22,7 @@ function useLessonPhotos(voiceSessionId) {
 const PHASE_TEXT = {
   idle: '准备上课…', narrating: 'V 讲解中', rewriting: 'V 正在改写这一页…', answering: 'V 正在回答',
   silent: '静音模式 · 老师在讲', done: '这堂课讲完了',
-  prompting: 'V 在提问', listening: '等你回答…', replying: 'V 在回应',
+  prompting: 'V 在提问', listening: '等你回答…', replying: 'V 在回应', paused: '说「继续」接着上课',
 };
 
 export function LessonHome({state, actions}) {
@@ -79,7 +79,7 @@ export function LessonCall({state, actions}) {
   const rows = [...(state.transcript.history ?? []), ...(state.transcript.current ?? [])];
   const said = [...rows].reverse().find(row => row.role === 'assistant' && String(row.text ?? '').trim());
   const saidText = String(said?.text ?? '').replace(/[\s\S]{160}$/u, '…$&').trim();
-  const caption = phase === 'rewriting' ? '别急，我这就把这一页改给你看。' : phase === 'listening' && t?.prompt ? t.prompt : phase === 'answering' && t?.edits && screen?.say?.length ? screen.say.join('') : phase === 'silent' || phase === 'idle' ? '' : saidText;
+  const caption = phase === 'rewriting' ? '别急，我这就把这一页改给你看。' : phase === 'listening' && t?.prompt ? t.prompt : (phase === 'answering' || phase === 'paused') && t?.edits && screen?.say?.length ? screen.say.join('') : phase === 'paused' ? '还想看什么就直接说；说「继续」，V 接着讲这堂课。' : phase === 'silent' || phase === 'idle' ? '' : saidText;
   const ask = async event => {
     event.preventDefault();
     const text = question.trim();
@@ -119,6 +119,7 @@ export function LessonCall({state, actions}) {
           </button>
           <span className="lc-mode-hint">{mode === 'silent' ? '老师来讲，随时可以问 V' : 'V 用 Ultra 讲这一屏'}</span>
         </div>
+        {phase === 'paused' && <button type="button" className="lc-go-on" onClick={() => actions.lessonResume()}>继续上课 ›</button>}
         <form className="lc-ask" onSubmit={ask}>
           <label className="sr-only" htmlFor="lcQuestion">问 V 一个问题</label>
           <input id="lcQuestion" value={question} onChange={event => setQuestion(event.target.value)} placeholder="问 V 一个课堂问题…" maxLength={600} autoComplete="off" disabled={!inCall} />

@@ -129,6 +129,7 @@ if (document.querySelector) mountCallUi(document, view, {
     // Toggle from the store, not the last render, so quick taps alternate.
     lessonMode: mode => lessonAction('mode', {mode}),
     lessonGoto: index => lessonAction('goto', {index}),
+    lessonResume: () => lessonAction('resume'),
     mute: () => setMuted(!view.get().muted),
     speaker: () => setOutputMuted(!view.get().outputMuted),
     compose: open => view.set(state => ({ composer: { ...state.composer, open } })),

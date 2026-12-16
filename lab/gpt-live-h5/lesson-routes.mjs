@@ -1,60 +1,28 @@
-// HTTP for lessons: the preview page, the lesson it reads, its pictures, live refresh, publishing, and the
-// conversation with V beside it. A lesson's page is opened by its own key (the preview link V sends); nothing here
-// uses or grants the caller's phone access. Writing to V from the page goes into the one chat the lesson belongs to.
+// HTTP for lessons: the preview page, the lesson it reads, its pictures, its lines said in V's voice, live refresh,
+// and publishing. A lesson's page is opened by its own key (the preview link V sends); nothing here uses or grants
+// the caller's phone access. Lessons are made and changed only by talking to V (in the chat, or on a call): the
+// pages show them and publish them, and have nowhere to write to V.
+import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
 import {lessonIdValid, lessonKeyOk, lessonSummary} from './lesson-store.mjs';
 import {lessonsAdminPage, lessonsListPayload} from './lesson-admin.mjs';
 
 const here = import.meta.dirname;
 const LESSON_PAGE = /^\/lesson\/([a-z0-9][a-z0-9-]{2,47})\/?$/u;
-const LESSON_API = /^\/api\/lesson\/([a-z0-9][a-z0-9-]{2,47})(\/(?:events|image|publish|chat|rev|teach))?$/u;
+const LESSON_API = /^\/api\/lesson\/([a-z0-9][a-z0-9-]{2,47})(\/(?:events|image|publish|rev|teach|speak))?$/u;
 const escapeJson = value => JSON.stringify(value).replace(/</gu, '\\u003c');
 const escapeHtml = value => String(value).replace(/[&<>"']/gu, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 
 /** What the page may see of a lesson: everything but its key and where its conversation is. */
-export const publicLesson = lesson => { const {token, origin, ...rest} = lesson; return {...rest, chat: Boolean(origin?.sessionKey)}; };
-
-/** One readable row of the lesson's conversation (chat.history message), or null. */
-export function chatRow(message) {
-  if (!['user', 'assistant'].includes(message?.role)) return null;
-  const parts = typeof message.content === 'string' ? [message.content] : Array.isArray(message.content) ? message.content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text) : [];
-  let text = parts.join('\n').replace(/\[\[[a-z_:]+[^\]]*\]\]/gu, '').trim();
-  if (!text || text === 'NO_REPLY' || text.startsWith('{')) return null;
-  if (message.role === 'user') {
-    const name = message.__openclaw?.senderName;
-    if (name && text.startsWith(name)) text = text.slice(name.length).replace(/^\s*[:：]\s*/u, '');
-    const page = /^（来自课件预览页[^）]*）/u.exec(text);
-    if (page) return {role: 'user', text: text.slice(page[0].length).slice(0, 1200), at: message.timestamp ?? null, fromPage: true};
-  }
-  return {role: message.role, text: text.slice(0, 1200), at: message.timestamp ?? null};
-}
-
-/**
- * The turns of the chat that are about this lesson: what was said to V about it (from the preview page, or naming it
- * in the chat) since it was made, and V's answers to those. The rest of the chat is not the page's to show: anyone
- * with the preview link sees this panel.
- */
-export function lessonTurns(rows, lesson) {
-  const since = Date.parse(lesson.createdAt ?? '') - 10 * 60 * 1000;
-  const names = [lesson.id, lesson.title, ...(lesson.screens ?? []).map(screen => screen.title)].filter(name => typeof name === 'string' && name.length >= 3);
-  const about = text => /课件|这堂课|这节课|讲稿|第\s*[0-9一二三四五六七八九十]+\s*屏|发布/u.test(text) || names.some(name => text.includes(name));
-  const kept = [];
-  let following = false;
-  for (const row of rows) {
-    if (Number.isFinite(since) && Number.isFinite(row.at) && row.at < since) continue;
-    if (row.role === 'user') { following = row.fromPage || about(row.text); if (following) kept.push(row); }
-    else if (following) kept.push({...row, text: row.text.replace(/\*\*/gu, '')});
-  }
-  return kept.map(({fromPage, ...row}) => row);
-}
+export const publicLesson = lesson => { const {token, origin, ...rest} = lesson; return rest; };
 
 /**
  * `store`: lesson-store.mjs. `photos`: the board's picture finder (board-photo.mjs) with `search`, V's web search.
- * `gateway`: the Gateway client, for the lesson's conversation. `playUrl(lesson)`: where a call teaches it, or ''.
+ * `gateway`: the Gateway client, for V's web search when a picture is looked for. `playUrl(lesson)`: where a call
+ * teaches it, or ''. `speech(text)`: a line said in V's voice ({audio, mime}), for the preview's rehearsal; null: silent.
  */
-export function createLessonRoutes({store, basePath = '', photos = null, search = null, gateway = null, agentId = 'makaron', playUrl = () => '', teach = null, grantLessonVisitor = null, hasLessonVisitor = null, log = () => {}} = {}) {
+export function createLessonRoutes({store, basePath = '', photos = null, search = null, gateway = null, agentId = 'makaron', playUrl = () => '', teach = null, speech = null, grantLessonVisitor = null, hasLessonVisitor = null, log = () => {}} = {}) {
   const bundle = () => readFile(join(here, 'lesson-bundle.mjs'));
   const send = (res, status, body, type = 'application/json; charset=utf-8') => { res.writeHead(status, {'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'}); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   const readBody = async (req, limit = 16384) => { let raw = ''; for await (const chunk of req) { raw += chunk; if (raw.length > limit) throw Object.assign(new Error('太长了'), {status: 413}); } try { return JSON.parse(raw || '{}'); } catch { return {}; } };
@@ -81,13 +49,15 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
     return finding.get(`${lesson.id}\n${query}`);
   }
 
-  async function chat(lesson, text) {
-    const origin = lesson.origin;
-    const message = `（来自课件预览页「${lesson.title}」，课件 id ${lesson.id}，第 ${lesson.rev} 版）${text}`;
-    const accepted = await gateway.request('agent', {message, agentId, sessionKey: origin.sessionKey, ...(origin.to ? {deliver: true, channel: origin.channel ?? 'feishu', to: origin.to} : {}), ...(origin.accountId ? {accountId: origin.accountId} : {}), idempotencyKey: `lesson-${lesson.id}-${randomUUID()}`}, {timeoutMs: 30000});
-    const runId = accepted?.runId;
-    if (runId) await gateway.request('agent.wait', {runId, timeoutMs: 240000}, {timeoutMs: 250000}).catch(error => log({type: 'lesson.chat-wait', id: lesson.id, error: String(error?.message ?? error).slice(0, 200)}));
-    return {runId: runId ?? null};
+  // A line said once is kept (by its words): the rehearsal plays it again, and the next line is fetched ahead.
+  const voiced = new Map();
+  function voice(text) {
+    const key = createHash('sha256').update(text).digest('hex');
+    if (!voiced.has(key)) {
+      voiced.set(key, speech(text).catch(error => { voiced.delete(key); throw error; }));
+      while (voiced.size > 400) voiced.delete(voiced.keys().next().value);
+    }
+    return voiced.get(key);
   }
 
   return {
@@ -113,26 +83,6 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
         if (!anyKey && !hasLessonVisitor?.(req)) { send(res, 403, {error: '没有权限'}); return true; }
         send(res, 200, {lessons: lessonsListPayload(rows)}); return true;
-      }
-      if (req.method === 'POST' && pathname === '/api/lessons/chat') {
-        const given = url.searchParams.get('k') ?? '';
-        const rows = await store.list();
-        const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
-        if (!anyKey && !hasLessonVisitor?.(req)) { send(res, 403, {error: '没有权限'}); return true; }
-        if (!gateway) { send(res, 409, {error: 'V 暂时没连上，稍后再试'}); return true; }
-        const body = await readBody(req);
-        const text = typeof body.text === 'string' ? body.text.replace(/\s+/gu, ' ').trim().slice(0, 1000) : '';
-        if (!text) { send(res, 400, {error: '没有内容'}); return true; }
-        const origin = rows.find(row => row.origin?.sessionKey)?.origin;
-        const sessionKey = origin?.sessionKey ?? `agent:${agentId}:main`;
-        try {
-          const accepted = await gateway.request('agent', {message: `（来自课件后台「全部讲稿」页面）${text}`, agentId, sessionKey,
-            ...(origin?.to ? {deliver: true, channel: origin.channel ?? 'feishu', to: origin.to} : {}), ...(origin?.accountId ? {accountId: origin.accountId} : {}),
-            idempotencyKey: `lesson-desk-${randomUUID()}`}, {timeoutMs: 30000});
-          log({type: 'lesson.desk-chat', chars: text.length});
-          send(res, 200, {ok: true, runId: accepted?.runId ?? null});
-        } catch (error) { log({type: 'lesson.desk-chat-failed', error: String(error?.message ?? error).slice(0, 200)}); send(res, 502, {error: 'V 暂时没收到，稍后再试'}); }
-        return true;
       }
       const page = LESSON_PAGE.exec(pathname);
       if (page && req.method === 'GET') {
@@ -186,6 +136,7 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         if (teach.get(voiceSessionId)?.lesson.id !== lesson.id) { send(res, 404, {error: '这堂课还没开始'}); return true; }
         if (body.action === 'mode') { const next = teach.setMode(voiceSessionId, body.mode); send(res, 200, {ok: true, state: next}); return true; }
         if (body.action === 'goto') { const next = teach.goto(voiceSessionId, body.index); send(res, 200, {ok: true, state: next}); return true; }
+        if (body.action === 'resume') { send(res, 200, {ok: true, state: teach.resume(voiceSessionId)}); return true; }
         if (body.action === 'start') { teach.start(voiceSessionId); send(res, 200, {ok: true, state: teach.state(voiceSessionId)}); return true; }
         send(res, 400, {error: '没有这个操作'}); return true;
       }
@@ -206,22 +157,18 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         log({type: 'lesson.published', id: lesson.id, rev: done.rev, from: 'preview'});
         send(res, 200, lessonSummary(done)); return true;
       }
-      if (part === '/chat') {
-        if (!gateway || !lesson.origin?.sessionKey) { send(res, 409, {error: '这堂课没有关联的对话'}); return true; }
-        if (req.method === 'GET') {
-          const history = await gateway.request('chat.history', {agentId, sessionKey: lesson.origin.sessionKey, limit: 40, maxChars: 30000}, {timeoutMs: 10000}).catch(() => null);
-          const messages = lessonTurns((history?.messages ?? []).map(chatRow).filter(Boolean), lesson).slice(-30);
-          send(res, 200, {messages}); return true;
-        }
-        if (req.method === 'POST') {
-          const body = await readBody(req);
-          const text = typeof body.text === 'string' ? body.text.replace(/\s+/gu, ' ').trim().slice(0, 1000) : '';
-          if (!text) { send(res, 400, {error: '没有内容'}); return true; }
-          log({type: 'lesson.chat', id: lesson.id, chars: text.length});
-          try { send(res, 200, await chat(lesson, text)); }
-          catch (error) { log({type: 'lesson.chat-failed', id: lesson.id, error: String(error?.message ?? error).slice(0, 200)}); send(res, 502, {error: 'V 暂时没收到，稍后再试'}); }
-          return true;
-        }
+      // One line of a screen's script in V's voice (the screen and line are named, never free text).
+      if (part === '/speak' && req.method === 'GET') {
+        const screen = lesson.screens?.find(item => item.id === url.searchParams.get('s'));
+        const text = screen?.say?.[Number(url.searchParams.get('l'))];
+        if (typeof text !== 'string' || !text.trim()) { send(res, 404, {error: '没有这一句'}); return true; }
+        if (!speech) { send(res, 503, {error: '暂时没有声音'}); return true; }
+        try {
+          const said = await voice(text);
+          res.writeHead(200, {'content-type': said.mime, 'content-length': said.audio.length, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'});
+          res.end(said.audio);
+        } catch (error) { log({type: 'lesson.speak-failed', id: lesson.id, error: String(error?.message ?? error).slice(0, 160)}); send(res, 502, {error: '这一句没有读出来'}); }
+        return true;
       }
       send(res, 405, {error: '不支持'}); return true;
     },

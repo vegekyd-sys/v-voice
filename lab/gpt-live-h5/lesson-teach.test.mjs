@@ -17,11 +17,12 @@ LESSON.id = 'shadows';
 const tick = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** A stand-in for the fast rewriter: yields a page, or answers the question judge. */
-function fakeComplete({page = null, judgeYes = true, onCall = () => {}} = {}) {
+function fakeComplete({page = null, judgeYes = true, kind = null, onCall = () => {}} = {}) {
   return async function* complete({messages}) {
     onCall(messages);
     const system = String(messages?.[0]?.content ?? '');
     if (system.includes('是不是在向 V')) { yield judgeYes ? '是' : '否'; return; }
+    if (system.includes('只输出一个词')) { yield typeof kind === 'function' ? kind(String(messages.at(-1)?.content ?? '')) : kind ?? '回答'; return; }
     yield JSON.stringify(page ?? {title: '影子', say: ['因为傍晚太阳斜斜地照，挡住了更多的光。', '所以影子变得长长的。', '我们接着看。'], blocks: [
       {id: 'n', t: 'sticky', text: '太阳越斜，影子越长', tone: 'sky'},
     ]});
@@ -84,7 +85,7 @@ test('a screen is narrated, followed by what is said, and the next screen starts
   assert.equal(teach.state('v1').phase, 'narrating');
 });
 
-test('a question stops the narration, rewrites this screen in place, says it, then goes back and goes on', async () => {
+test('a question stops the narration, rewrites this screen in place, says it, waits there, and goes on when told to', async () => {
   const {teach, calls, log} = harness();
   teach.voiceEvent('v1', {type: 'ready'});
   teach.voiceEvent('v1', play(true));
@@ -108,6 +109,12 @@ test('a question stops the narration, rewrites this screen in place, says it, th
   assert.ok(teach.state('v1').reveal >= 2);
   teach.voiceEvent('v1', done());
   teach.voiceEvent('v1', play(false));
+  await tick();
+  const waiting = teach.state('v1');
+  assert.equal(waiting.phase, 'paused', 'V waits on the answer page, as on a call');
+  assert.match(waiting.screen.say.join(''), /太阳斜斜地照/u, 'the answer stays up');
+  assert.equal(calls.filter(call => call.type === 'narrate').length, 1, 'the lesson does not go on by itself');
+  teach.voiceEvent('v1', user('好的，继续吧'));
   await tick();
   const back = teach.state('v1');
   assert.equal(back.edits, null, 'the original screen is back');
@@ -134,8 +141,9 @@ test('silent mode stops the voice, ignores the teacher talking, and still answer
   teach.voiceEvent('v1', play(false));
   await tick();
   assert.equal(teach.state('v1').phase, 'silent', 'after answering it stays quiet');
-  assert.equal(teach.state('v1').edits, null);
+  assert.ok(teach.state('v1').edits, 'the answer stays on the page for the teacher');
   teach.setMode('v1', 'explain');
+  assert.equal(teach.state('v1').edits, null);
   assert.equal(calls.filter(call => call.type === 'narrate').at(-1).type, 'narrate');
   assert.equal(calls.filter(call => call.type === 'narrate').at(-1).index, 0);
 });
@@ -154,7 +162,7 @@ test('going to a screen and the end of the lesson', async () => {
   assert.equal(teach.state('v1').phase, 'done');
 });
 
-test('a failing rewriter falls back to V answering in its own words, then goes on', async () => {
+test('a failing rewriter falls back to V answering in its own words, then goes on when told to', async () => {
   const broken = async function* () { yield '这不是一页课件'; };
   const {teach, calls, log} = harness({complete: broken});
   teach.voiceEvent('v1', {type: 'ready'});
@@ -168,7 +176,8 @@ test('a failing rewriter falls back to V answering in its own words, then goes o
   teach.voiceEvent('v1', play(false));
   await tick();
   assert.equal(teach.state('v1').edits, null);
-  assert.equal(teach.state('v1').phase, 'narrating');
+  assert.equal(teach.state('v1').phase, 'paused');
+  assert.equal(teach.resume('v1').phase, 'narrating', 'the page\'s 继续 button');
 });
 
 test('a screen with a question for the child: V asks, waits, replies to the answer, then moves on', async () => {
@@ -191,6 +200,7 @@ test('a screen with a question for the child: V asks, waits, replies to the answ
   teach.voiceEvent('v2', play(false));
   assert.equal(teach.state('v2').phase, 'listening');
   teach.voiceEvent('v2', user('因为光被挡住了'));
+  await tick(10);
   assert.equal(teach.state('v2').phase, 'replying');
   assert.equal(calls.at(-1).kind, 'reply');
   assert.match(calls.at(-1).note, /因为光被挡住了/u);
@@ -234,4 +244,48 @@ test('a question heard as two voice finals is rewritten once, as one question', 
   assert.equal(teach.state('v1').question, '小V， 影子为什么会变长呀？');
   assert.ok(asked.length >= 1 && asked.at(-1) === '小V， 影子为什么会变长呀？', JSON.stringify(asked));
   teach.close('v1');
+});
+
+test('a line left out by the voice does not hold the rest of the page dark', () => {
+  const lines = ['十二，你最喜欢的宝可梦是谁？', '我们今天先来看皮卡丘一家。', '小小的皮丘，长大以后变成了皮卡丘。'];
+  assert.equal(coveredLines(lines, '我们今天先来看看皮卡丘一家。'), 2);
+  assert.equal(coveredLines(lines, '今天来看皮卡丘一家。小小的皮丘长大以后，变成了皮卡丘。'), 3);
+});
+
+test('while V waits for an answer, a wish for something else rewrites the page instead of being taken for the answer', async () => {
+  const lesson = structuredClone(LESSON);
+  lesson.screens[0].ask = '影子是怎么来的呀？';
+  const calls = [], asked = [];
+  const complete = fakeComplete({kind: content => content.includes('蝴蝶') ? '要求' : '回答', onCall: messages => { const last = String(messages.at(-1)?.content ?? ''); if (last.includes('"question"')) asked.push(JSON.parse(last).question); },
+    page: {title: '影子', say: ['你看，这是凤蝶。', '这是蓝闪蝶。', '还想看什么就告诉我，说继续我们就接着上课。'], blocks: [{id: 'b', t: 'list', items: [{id: 'a', h: '凤蝶', img: '凤蝶'}, {id: 'c', h: '蓝闪蝶', img: '蓝闪蝶'}]}]}});
+  const teach = createTeachService({complete, screenPauseMs: 0, listenMs: 60000});
+  teach.open('v4', lesson);
+  teach.attach('v4', {narrate: p => calls.push({...p, type: 'narrate'}), speak: text => calls.push({type: 'speak', text}), stop: () => calls.push({type: 'stop'})});
+  teach.voiceEvent('v4', {type: 'ready'});
+  teach.voiceEvent('v4', done()); teach.voiceEvent('v4', play(false));
+  teach.voiceEvent('v4', done()); teach.voiceEvent('v4', play(false));
+  assert.equal(teach.state('v4').phase, 'listening');
+  teach.voiceEvent('v4', user('小V，把更多的蝴蝶给我看。'));
+  await tick(20);
+  assert.equal(teach.state('v4').phase, 'answering', 'the page was rewritten, not the question answered');
+  assert.deepEqual(asked, ['小V，把更多的蝴蝶给我看。']);
+  assert.match(calls.find(call => call.type === 'speak').text, /凤蝶/u);
+  assert.ok(!calls.some(call => call.kind === 'reply'), 'V does not talk about its own question');
+  teach.voiceEvent('v4', done()); teach.voiceEvent('v4', play(false));
+  await tick();
+  assert.equal(teach.state('v4').phase, 'paused');
+  assert.equal(teach.state('v4').screen.blocks[0].items[0].img, '凤蝶');
+  // A word on the page that is no wish: a word back, and it still waits.
+  teach.voiceEvent('v4', user('哇，好漂亮'));
+  await tick(20);
+  assert.equal(calls.at(-1).type, 'narrate');
+  assert.match(calls.at(-1).note, /好漂亮/u);
+  teach.voiceEvent('v4', done()); teach.voiceEvent('v4', play(false));
+  await tick();
+  assert.equal(teach.state('v4').phase, 'paused');
+  teach.voiceEvent('v4', user('继续'));
+  await tick(10);
+  assert.equal(teach.state('v4').screenIndex, 1, 'the question was asked already: the lesson goes to the next screen');
+  assert.equal(teach.state('v4').edits, null);
+  teach.close('v4');
 });
