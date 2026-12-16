@@ -29,7 +29,7 @@ const audit = event => {
 };
 
 // The ledger is a record of calls placed, kept across runs; it does not limit them.
-const policy = parsePolicy(config.policy), day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+const policy = parsePolicy(config.policy, {macContinuity:true}), day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const ledger = config.ledger && existsSync(config.ledger) ? JSON.parse(readFileSync(config.ledger, 'utf8')) : [];
 const admission = createCallPolicy(policy);
 

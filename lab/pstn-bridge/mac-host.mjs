@@ -2,7 +2,7 @@ import {execFile,spawn as nodeSpawn} from 'node:child_process';
 import {EventEmitter} from 'node:events';
 import {createWriteStream,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {CN_MOBILE} from './call-policy.mjs';
+import {isDialTarget} from './call-policy.mjs';
 
 // The real host for mac-continuity.mjs: runs on the Mac that places the calls,
 // launched from a process with Accessibility (the OpenClaw node), never over
@@ -101,7 +101,7 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
     },
     async openDial(to) {
       // Only an admitted mainland mobile in E.164 ever reaches a URL.
-      if (!CN_MOBILE.test(to)) throw Error('refusing to open a non-mainland-mobile tel: URL');
+      if (!isDialTarget(to)) throw Error('refusing to open a non-mainland or unsupported tel: URL');
       await new Promise((resolve, reject) => {
         const child = spawn('/usr/bin/open', [`tel:${to}`], {stdio:'ignore'});
         child.on('error', reject);child.on('close', code => code === 0 ? resolve() : reject(Error(`open exited ${code}`)));

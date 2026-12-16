@@ -23,7 +23,7 @@ try {
   await host.openDial(number);step('open-tel');
   let prompt = null;
   for (let i = 0; i < 40 && !prompt; i++) {prompt = readCallSurfaces(await host.snapshot()).prompt;if (!prompt) await sleep(200);}
-  step('prompt', {found:!!prompt, numberMatches:prompt ? sameNumber(prompt.number, number) : null, call:prompt?.call.label, cancel:prompt?.cancel.label});
+  step('prompt', {found:!!prompt, numberMatches:prompt ? sameNumber(prompt.shown, number) : null, call:prompt?.call.label, cancel:prompt?.cancel.label});
   if (prompt) {
     route = await host.prepareRoute();  // throws unless the default input really became BlackHole
     step('route-set', {savedDefaultInput:route.defaultInput, phoneMic:route.phoneMic});

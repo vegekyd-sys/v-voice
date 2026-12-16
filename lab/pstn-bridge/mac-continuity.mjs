@@ -1,6 +1,6 @@
 import {EventEmitter} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {CN_MOBILE} from './call-policy.mjs';
+import {isDialTarget} from './call-policy.mjs';
 
 // Media leg "mac-continuity": a Mac places the call through a nearby iPhone
 // (Continuity "Calls from iPhone") instead of Asterisk + a SIP trunk. It plugs
@@ -36,8 +36,14 @@ const texts = e => [e.desc, e.title, e.value].filter(v => typeof v === 'string' 
 const isUnder = (e, root) => e.path.length > root.length && root.every((v, i) => e.path[i] === v);
 const digits = s => String(s ?? '').replace(/\D/gu, '');
 const seconds = t => t.split(':').map(Number).reduce((s, v) => s * 60 + v, 0);
-/** Same mainland mobile whatever the formatting (+86 138 …, 138…, bidi marks). */
-export const sameNumber = (shown, to) => {const d = digits(shown);return d.length >= 11 && d.slice(-11) === digits(to).slice(-11);};
+// Compare the entire number, not a suffix: a foreign prefix or an extension
+// must never turn a different banner into permission to press Call.
+export function sameNumber(shown, to) {
+  if (!isDialTarget(to)) return false;
+  const compact = String(shown ?? '').replace(/[\s()\-\u202a-\u202e\u200e\u200f]/gu, '');
+  const national = to.startsWith('+8621') ? '0' + to.slice(3) : to.slice(3);
+  return compact === to || compact === to.slice(1) || compact === national;
+}
 
 /**
  * Reads one accessibility snapshot (see mac/pstn-mac-ui.swift `snapshot`).
@@ -54,8 +60,8 @@ export function readCallSurfaces(snapshot) {
         const callButton = inside.find(e => e.role === 'AXButton' && CALL.test(label(e)));
         const cancelButton = inside.find(e => e.role === 'AXButton' && CANCEL.test(label(e)));
         if (!callButton || !cancelButton) continue;
-        const number = inside.flatMap(texts).map(digits).find(d => d.length >= 5) ?? null;
-        prompt = {number, call:target(surface, callButton), cancel:target(surface, cancelButton)};
+        const number = inside.flatMap(texts).map(t => t.split('、')[0]).find(t => digits(t).length >= 5) ?? null;
+        prompt = {number:digits(number), shown:number, call:target(surface, callButton), cancel:target(surface, cancelButton)};
       }
     }
     // Recents rows and widgets carry clock-like times; nothing under them counts.
@@ -137,7 +143,7 @@ export function createMacContinuityLine({host, audit = () => {}, now = Date.now,
       audit({type:'mac.not-answered', attemptId:uuid, reason, hangup:end.method, verified:end.verified, ...extra});
       await cleanup(a);return {answered:false, reason, hangupVerified:end.verified};
     };
-    if (!CN_MOBILE.test(to ?? '')) return {answered:false, reason:'number-format', dialed:false};
+    if (!isDialTarget(to)) return {answered:false, reason:'number-format', dialed:false};
     const ready = await host.readiness().catch(error => ({ok:false, problems:[String(error?.message ?? error)]}));
     if (!ready.ok) {audit({type:'mac.not-ready', attemptId:uuid, problems:ready.problems});return {answered:false, reason:'line-not-ready', dialed:false};}
     try {
@@ -150,7 +156,7 @@ export function createMacContinuityLine({host, audit = () => {}, now = Date.now,
       for (const until = now() + promptTimeoutMs; !prompt && now() < until && !a.aborted;) {prompt = (await look(a))?.prompt;if (!prompt) await sleep(pollMs);}
       if (!prompt) {if (a.aborted) await hangUp(a, a.aborted);return notDialed(a.aborted ?? 'prompt-missing');}
       // The banner must show the number we were admitted to call, or we walk away.
-      if (!sameNumber(prompt.number, to)) {await host.press(prompt.cancel).catch(() => {});return notDialed('prompt-mismatch');}
+      if (!sameNumber(prompt.shown, to)) {await host.press(prompt.cancel).catch(() => {});return notDialed('prompt-mismatch');}
       if (a.aborted) {await host.press(prompt.cancel).catch(() => {});return notDialed(a.aborted);}
       const pressed = await host.press(prompt.call).catch(error => ({ok:false, reason:String(error?.message ?? error)}));
       a.dialedAt = now();

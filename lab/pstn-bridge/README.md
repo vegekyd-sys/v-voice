@@ -1,12 +1,18 @@
 # 中国大陆电话外呼桥（原型）
 
-让 V 用现有 Voice 链路给一个中国大陆手机号打电话，接通后双向实时说话。2026-11-25 原型，**没有号码、没有拨过真实电话**。
+Mac 接力已验证本人测试手机双向通话；SIP、上海座机与餐厅订位尚未真拨。
+
+## 餐厅订位演练（离线）
+
+- Mac 接法接受已登记的上海座机（+8621 加 8 位本地号），按完整号码核对 021 或国际格式；不猜缺失区号。没有新增任何被叫，SIP 仍只支持手机。
+- `reservation.mjs` 只接收结构化的虚构店员事件，不识别语音，不调用个人工具，不接入拨号。运行 `node --test lab/pstn-bridge/reservation.test.mjs`。日期、时间均按门店当地时间。只有明确确认与复述内容一致才算订成；确认前断线结果未知，不要重复预订。
+- 不能把商家接入当前个人设备会话。实测前需隔离个人历史和工具、验证语音到事件的解释及打断、核对门店号码与本次授权。
 
 ## 怎么接
 
 ```
 指定发起人（飞书 ou_）
-  └─ call-policy：已同意的 +86 手机号、单线、每号每日 ≤3 次、08–21 点、主叫不可选
+  └─ call-policy：已同意的 +86 号码、单线、主叫不可选
   └─ asterisk-ami：AMI Originate → PJSIP/<11位号码>@<运营商 SIP 中继>（主叫号由中继开通时绑定）
         对方接听 → Asterisk 执行 AudioSocket(<uuid>, <桥地址>)
   └─ audiosocket：TCP，8 kHz slin16 双向；只接受本次拨出的 uuid
@@ -37,7 +43,7 @@ SIP 中继接法的 16 项本地测试：G.711/重采样、AudioSocket 分包、
 
 ## 媒体接法二：mac-continuity（Mac + 接力通话）
 
-不要中继和 Asterisk：一台常开的 Mac 经苹果「来自 iPhone 的通话」借旁边一部插卡 iPhone 拨号，通话声音从 Mac 进出。`createMacContinuityLine()` 同时充当桥的 `dialer` 和 `media`，准入、Voice、插话、结束、回退全部沿用上面的 `bridge.mjs`。2026-12-15 在 macOS 26.1 上摸过机制，**没有拨过任何真实电话**，实测与未验见 `docs/experiments/pstn-cn-mac-continuity-2026-12-15.md`。
+不要中继和 Asterisk：一台常开的 Mac 经苹果「来自 iPhone 的通话」借旁边一部插卡 iPhone 拨号，通话声音从 Mac 进出。`createMacContinuityLine()` 同时充当桥的 `dialer` 和 `media`，准入、Voice、插话、结束、回退全部沿用上面的 `bridge.mjs`。2026-12-15 起在 macOS 26.1 上验证，实测与未验见 `docs/experiments/pstn-cn-mac-continuity-2026-12-15.md`。
 
 ```
 bridge.call（准入同上）
@@ -60,7 +66,7 @@ bridge.call（准入同上）
 
 文件：`mac-continuity.mjs`（状态机与读屏判定）、`mac-host.mjs`（真实宿主）、`mac/pstn-mac-ui.swift`（读屏、按键、菜单、默认输入、接力能力）、`mac/pstn-mac-audio.swift`（tap 与 BlackHole）、`mac/build.sh`、`mac-dry-run.mjs`（不拨号的拨号干跑）、`mac-loopback.mjs`（授权后的声音回环测量）。
 
-测试（`npm run test:pstn-bridge`，共 29 项）新增 13 项：按实测结构构造的确认横幅解析、最近通话/小组件里的时间不被当成通话计时、接通后双向音频与对方挂断（真实 Voice 端点）、V 结束时按「结束」并确认、「结束」无效时退出「电话」、忙/消失/无人接听各拨一次且不开 Voice、单次计时闪现与响铃声音不算接通、拨号前的三种放弃（未就绪/无横幅/号码不符，dials:0）、读屏失败时挂断、`tel:` 只接受准入格式、回环测量的延迟与电平算法。通话中界面（「结束」按钮、计时器文字）目前是按 iOS/macOS 惯例写的假设，第一通真拨时要核对。
+测试（`npm run test:pstn-bridge`）包括：按实测结构构造的确认横幅解析、最近通话/小组件里的时间不被当成通话计时、接通后双向音频与对方挂断（真实 Voice 端点）、V 结束时按「结束」并确认、「结束」无效时退出「电话」、忙/消失/无人接听各拨一次且不开 Voice、单次计时闪现与响铃声音不算接通、拨号前的三种放弃（未就绪/无横幅/号码不符，dials:0）、读屏失败时挂断、`tel:` 只接受准入格式、回环测量的延迟与电平算法。座机确认横幅目前只验证了模拟界面。
 
 ## 部署还需要（SIP 中继接法）
 

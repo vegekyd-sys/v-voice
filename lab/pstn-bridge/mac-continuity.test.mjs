@@ -101,10 +101,12 @@ function fakeMac({callee = 'answer', ringMs = 120, shownNumber = CALLEE, ready =
   return host;
 }
 
-async function macLine({voice, ringTimeoutMs = 3000, token = TOKEN, ...mac} = {}) {
+async function macLine({voice, target = CALLEE, ringTimeoutMs = 3000, token = TOKEN, ...mac} = {}) {
   const host = fakeMac(mac), audit = [];
   const line = createMacContinuityLine({host, audit:e => audit.push(e), pollMs:20, promptTimeoutMs:300, callUiTimeoutMs:300, noAnswerAfterMs:2000, hangupVerifyMs:200});
-  const policy = createCallPolicy(parsePolicy(policyConfig()), {now:() => NOON});
+  const config = policyConfig();
+  config.callees[0].number = target;
+  const policy = createCallPolicy(parsePolicy(config, {macContinuity:true}), {now:() => NOON});
   const bridge = createPstnBridge({policy, dialer:line.dialer, media:line.media, ringTimeoutMs,
     voice:{url:voice.url, token, wsModule:ws, readyTimeoutMs:1500}, fallbackPcm8k:tone(100), audit:e => audit.push(e)});
   return {host, line, policy, bridge, audit};
@@ -273,7 +275,7 @@ test('mac-continuity: the call dropping out of view mid-call ends the leg; the s
   await until(() => host.log.includes('quit-phone'), 'hung up without a readable screen');
 });
 
-test('mac-host: tel: only for admitted mainland mobiles; tool calls carry exact labels; audio helper args', async () => {
+test('mac-host: tel: only for supported phone formats; tool calls carry exact labels; audio helper args', async () => {
   const calls = [];
   const spawn = (bin, args) => {
     calls.push([bin, ...args]);
@@ -350,4 +352,32 @@ test('the in-call banner seen on macOS 26.1 reads as ringing, then answered with
   assert.equal(ringing.end.label, '结束');assert.equal(ringing.timer, null);assert(ringing.calling);
   const answered = readCallSurfaces({surfaces:[surface('‪+86 138 0000 0000‬、使用你的iPhone - 、0:12')]}).call;
   assert.equal(answered.timer, '0:12');assert(!answered.calling);
+});
+
+const fixed = '+862160000000'; // fixture only; fakeMac never uses the OS
+test('Shanghai landline: exact banner match, Mac only, still requires admission', () => {
+  for (const display of ['021-6000 0000', '(021) 60000000', '+86 21 6000 0000']) assert(sameNumber(display, fixed));
+  for (const display of ['60000000','01060000000','02160000000,1','+1 02160000000','02160000001']) assert(!sameNumber(display, fixed));
+  assert(!sameNumber('+1 13800000000', CALLEE));
+  const config = policyConfig();
+  config.callees[0].number = fixed;
+  assert.throws(() => parsePolicy(config), /mainland/);
+  const policy = createCallPolicy(parsePolicy(config, {macContinuity:true}));
+  assert.equal(policy.admit({initiator:ME,to:fixed+';1'}).reason,'number-format');
+  assert.equal(policy.admit({initiator:ME,to:'+862160000001'}).reason,'callee-not-consented');
+  assert.equal(policy.admit({initiator:'ou_other',to:fixed}).reason,'initiator-not-designated');
+  delete config.callees[0].consent;
+  assert.throws(() => parsePolicy(config, {macContinuity:true}), /consent/);
+});
+
+test('Shanghai rehearsal: wrong area cancels, correct banner dials once even if busy', async t => {
+  const v = await voiceFixture();t.after(v.close);
+  for (const [shownNumber, dials] of [['010-60000000',0], ['021-60000000',1]]) {
+    const m = await macLine({voice:v, target:fixed, shownNumber, callee:'busy'});
+    const result = await m.bridge.call({initiator:ME,to:fixed});
+    assert.equal(result.dials,dials);
+    assert.equal(result.reason,dials ? 'busy-or-rejected' : 'prompt-mismatch');
+    assert.equal(m.host.log.filter(x => x === 'press 呼叫').length,dials);
+    assert(m.host.log.includes('restore MacBook Air麦克风'));
+  }
 });
