@@ -19,7 +19,12 @@ import {CN_MOBILE} from './call-policy.mjs';
 // voice back into the call; the system default keeps input and output apart.
 const SYSTEM = '使用系统设置';
 
-export function createMacHost({toolsDir, playDevice = 'BlackHole 2ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
+// `callerTail` is the last four digits of the line this Mac may call from (the
+// iPhone's own SIM). Continuity silently falls back to any other iPhone on the
+// same Apple Account that still allows this Mac, so readiness fails closed
+// unless the relay caller ID ends in exactly these digits. Keep the full number
+// out of the repo; pass the tail from local config.
+export function createMacHost({toolsDir, callerTail, playDevice = 'BlackHole 2ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
   muteCallInRoom = true, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
   const ui = join(toolsDir, 'pstn-mac-ui'), audioBin = join(toolsDir, 'pstn-mac-audio');
 
@@ -49,6 +54,8 @@ export function createMacHost({toolsDir, playDevice = 'BlackHole 2ch', tapTarget
       const problems = [];
       const [relay, audio, screen] = await Promise.allSettled([run(ui, ['relay-status']), run(audioBin, ['preflight']), run(ui, ['snapshot'])]);
       if (relay.status !== 'fulfilled' || !relay.value.relayCallingEnabled || !relay.value.supportsTelephonyRelayCalling) problems.push('relay-calling-off');
+      else if (!/^\d{4}$/u.test(String(callerTail ?? ''))) problems.push('caller-line-unconfigured');
+      else if (relay.value.outgoingCallerIdTail !== String(callerTail)) problems.push('caller-line-mismatch');
       if (screen.status !== 'fulfilled') problems.push('accessibility');
       if (audio.status !== 'fulfilled') problems.push('audio-helper');
       else {

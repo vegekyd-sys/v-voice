@@ -259,3 +259,18 @@ test('mac-host: tel: only for admitted mainland mobiles; tool calls carry exact 
   host.openAudio({attemptId:'a'});
   assert.deepEqual(calls.at(-1), ['/opt/v-pstn/mac/pstn-mac-audio', 'duplex', '--rate', '8000', '--play-device', 'BlackHole 2ch', '--tap', 'name:avconferenced,name:Phone,name:callservicesd', '--mute']);
 });
+
+test('mac host readiness refuses unless the relay line is the configured one', async () => {
+  const hostWith = (callerTail, relay) => createMacHost({toolsDir:'/opt/v-pstn/mac', callerTail, spawn:(bin, args) => {
+    const child = new EventEmitter();child.stdout = new EventEmitter();child.stderr = new EventEmitter();child.kill = () => {};
+    const reply = args[0] === 'relay-status' ? {ok:true, relayCallingEnabled:true, supportsTelephonyRelayCalling:true, ...relay}
+      : args[0] === 'preflight' ? {permissions:{microphone:'granted', audioCapture:'granted'}, blackHole:{name:'BlackHole 2ch'}} : {ok:true, surfaces:[]};
+    setImmediate(() => {child.stdout.emit('data', JSON.stringify(reply) + '\n');child.emit('close', 0);});
+    return child;
+  }});
+  assert.deepEqual(await hostWith('4321', {outgoingCallerIdKnown:true, outgoingCallerIdTail:'4321'}).readiness(), {ok:true, problems:[]});
+  // Continuity fell back to another iPhone on the same account: never dial.
+  assert.deepEqual((await hostWith('4321', {outgoingCallerIdKnown:true, outgoingCallerIdTail:'9999'}).readiness()).problems, ['caller-line-mismatch']);
+  assert.deepEqual((await hostWith('4321', {outgoingCallerIdKnown:false, outgoingCallerIdTail:null}).readiness()).problems, ['caller-line-mismatch']);
+  assert.deepEqual((await hostWith(undefined, {outgoingCallerIdKnown:true, outgoingCallerIdTail:'4321'}).readiness()).problems, ['caller-line-unconfigured']);
+});
