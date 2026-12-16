@@ -128,7 +128,12 @@ if (document.querySelector) mountCallUi(document, view, {
     resume: () => void recoverPlaybackGesture(),
     steer: text => sendSteer(text), cancelTasks: () => cancelTasks(),
     // Toggle from the store, not the last render, so quick taps alternate.
-    lessonMode: mode => lessonAction('mode', {mode}),
+    // Who teaches, chosen on the cover before the class (kept in this browser), and switched in class: the page stays
+    // where it is (the lesson's own page put back first if V had drawn something else on the board meanwhile).
+    lessonPick: mode => { if (!['explain', 'silent'].includes(mode)) return; try { localStorage.setItem(LESSON_PICK_KEY, mode); } catch {} view.set({ lessonPick: mode }); },
+    lessonMode: mode => lessonAction('mode', {mode, restore: !onLessonPage()}),
+    // 「我来讲」: one click on the board, one step of the lesson (the microphone closes: the teacher is back to teaching).
+    lessonStep: dir => { if (view.get().lessonState?.mode !== 'silent') return; if (!view.get().muted) setMuted(true); void lessonAction('step', {dir: dir < 0 ? -1 : 1, restore: dir > 0 && !onLessonPage()}); },
     lessonGoto: index => lessonAction('goto', {index}),
     mute: () => setMuted(!view.get().muted),
     speaker: () => setOutputMuted(!view.get().outputMuted),
@@ -153,12 +158,19 @@ let preferredPhoneInputPolicy = null;
 let webDialVersion = null, dialGreeting = false, standbyEnabled = false;
 // The screen a class begins at (a chapter tapped on the lesson's cover); 0, the first.
 let lessonStartAt = 0;
+const LESSON_PICK_KEY = 'v.lesson.pick';
+const lessonPicked = () => { const state = view.get().lessonPick; if (state) return state; try { return localStorage.getItem(LESSON_PICK_KEY) === 'silent' ? 'silent' : 'explain'; } catch { return 'explain'; } };
+/** Whether the board shows the lesson's own page for the screen the class is on (not something V drew meanwhile). */
+function onLessonPage() {
+  const page = call?.boardPage, screen = view.get().lessonState?.screen;
+  return Boolean(page?.lesson && screen && page.title === screen.title);
+}
 let standbySocket, standbyRetry, desktopRequest, desktopDeviceActions, expiredDesktopId;
 const standbyStats={opens:0,closes:0,lastCode:0,prime:false};
 function callParameters(model, nativeDeviceActions) {
   const state = view.get();
   const params = {model, nativeDeviceActions};
-  if (lessonRequest) { params.lesson = lessonRequest.id; params.lessonKey = lessonRequest.key; if (lessonStartAt > 0) params.lessonScreen = lessonStartAt; }
+  if (lessonRequest) { params.lesson = lessonRequest.id; params.lessonKey = lessonRequest.key; if (lessonStartAt > 0) params.lessonScreen = lessonStartAt; if (lessonPicked() === 'silent') params.lessonMode = 'silent'; }
   if (improvAvailable && model !== 'gpt-live') params.improvLive = true;
   if (model === 'seeduplex' && speakerCandidate()) {
     const policy = new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy;
@@ -969,6 +981,7 @@ async function lessonAction(action, body) {
 }
 async function loadLesson() {
   if (!lessonRequest) return;
+  view.set({ lessonPick: lessonPicked() });
   try {
     const response = await lessonApi('');
     if (!response.ok) return;
@@ -1152,7 +1165,9 @@ async function startCall(options = {}) {
         const at = row ? voiceAt() : 0;
         const page = pages.page({ scene, canvas, text: row?.text ?? '', index: at, complete: Boolean(row?.complete), over: Boolean(row?.complete) && !speaking && at >= Array.from(row.text).length });
         active.boardPage = page;
-        const spoken = lessonGate.view({ scene: page, text: row?.text ?? '', speaking, speaksOf, unspoken,
+        const lessonNow = view.get().lessonState, script = lessonNow?.screen;
+        const lesson = page.lesson && script && page.title === script.title ? { say: script.say ?? [], shown: lessonNow.shown ?? 0, manual: lessonNow.mode === 'silent' } : null;
+        const spoken = lessonGate.view({ scene: page, text: row?.text ?? '', speaking, speaksOf, unspoken, lesson,
           progress: () => {
             const index = voiceAt();
             // (`said`: how far into this reply the voice is, for the line under a phone's page.)

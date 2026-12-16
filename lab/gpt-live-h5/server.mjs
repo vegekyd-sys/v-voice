@@ -526,6 +526,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           const voiceSessionId=reservation.voiceSessionId;
           teach.open(voiceSessionId,teachLesson);
           if(Number.isInteger(params.lessonScreen)&&params.lessonScreen>0)teach.startFrom(voiceSessionId,params.lessonScreen);
+          // (Who teaches, chosen on the cover: 「我来讲」 is the lesson's silent mode, from its first screen.)
+          if(params.lessonMode==='silent')teach.setMode(voiceSessionId,'silent');
           teach.attach(voiceSessionId,{narrate:payload=>directVoice.teachingNarrate(voiceSessionId,typeof payload==='string'?payload:payload?.note??''),speak:text=>directVoice.teachingSpeak(voiceSessionId,text),stop:()=>directVoice.teachingStop(voiceSessionId),forward:()=>directVoice.teachingForward(voiceSessionId),page:(ops,holdMs)=>board?.page?.(voiceSessionId,ops,holdMs)});
         }
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
@@ -1371,7 +1373,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!teach) return json(res, 404, {error: '教学版还没打开'});
         const active = context.active;
         if (!active?.direct || active.reservation.voiceSessionId !== params.voiceSessionId) return json(res, 409, {error: '通话已结束，请重新开始'});
-        if (params.action === 'mode') return json(res, 200, {ok: true, state: teach.setMode(params.voiceSessionId, params.mode)});
+        if (params.action === 'mode') return json(res, 200, {ok: true, state: teach.setMode(params.voiceSessionId, params.mode, {restore: params.restore === true})});
+        if (params.action === 'step') return json(res, 200, {ok: true, state: teach.step(params.voiceSessionId, params.dir === -1 ? -1 : 1, {restore: params.restore === true})});
         if (params.action === 'goto') return json(res, 200, {ok: true, state: teach.goto(params.voiceSessionId, params.index)});
         if (params.action === 'resume') return json(res, 200, {ok: true, state: teach.resume(params.voiceSessionId)});
         if (params.action === 'start') { teach.start(params.voiceSessionId); return json(res, 200, {ok: true, state: teach.state(params.voiceSessionId)}); }

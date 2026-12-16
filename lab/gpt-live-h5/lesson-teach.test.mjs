@@ -357,10 +357,13 @@ test('as a goal on the call, V takes the lesson itself on the call\'s own board:
   assert.equal(stayed.ignored, true, 'and V, who answers the caller anyway, is not set to speak twice');
   assert.equal((await goal.call('lesson_next', {})).done, true);
   teach.setMode('g1', 'silent');
-  assert.equal(goal.ownsTurn(), true);
+  // 「我来讲」: words reach V only through a microphone opened to it, as a turn like any (nothing kept or forwarded).
+  assert.equal(goal.ownsTurn(), false);
+  assert.equal(teach.state('g1').listen, false);
+  const before = calls.length;
   teach.voiceEvent('g1', user('影子为什么是黑的？'));
   await tick(20);
-  assert.equal(calls.at(-1).type, 'forward');
+  assert.equal(calls.length, before);
   assert.equal((await goal.call('lesson_end', {})).end, true);
   teach.close('g1');
 });
@@ -380,4 +383,55 @@ test('a screen put up and then left unsaid (the round that was to say it failed)
   await tick(60);
   assert.equal(calls.filter(call => /还没开始讲/u.test(call.note ?? '')).length, 1);
   teach.close('s1');
+});
+
+test('「我来讲」: the teacher clicks through the lesson like slides, V knows where it is, and switching keeps the place', async () => {
+  const calls = [], pages = [];
+  const teach = createTeachService({complete: fakeComplete(), agent: true, settleMs: 10, silenceMs: 30});
+  teach.open('t1', LESSON);
+  teach.attach('t1', {narrate: p => calls.push({type: 'narrate', ...p}), stop: () => calls.push({type: 'stop'}), page: ops => pages.push(ops[0])});
+  teach.setMode('t1', 'silent');
+  teach.voiceEvent('t1', {type: 'ready'});
+  assert.equal(pages.length, 1, 'the first screen goes up, and nothing is said');
+  assert.equal(calls.filter(call => call.type === 'narrate').length, 0);
+  assert.equal(teach.state('t1').listen, false, 'the microphone starts closed');
+  assert.equal(teach.step('t1', 1).shown, 1);
+  assert.equal(teach.step('t1', 1).shown, 2);
+  let state = teach.step('t1', 1);
+  assert.equal(state.screenIndex, 1, 'past the last line: the next screen');
+  assert.equal(state.shown, 0);
+  assert.equal(pages.length, 2);
+  state = teach.step('t1', -1);
+  assert.deepEqual([state.screenIndex, state.shown], [0, 2], 'back: the screen before, all shown');
+  teach.step('t1', 1); teach.step('t1', 1);
+  assert.match(teach.goalOf('t1').state(), /「我来讲」[\s\S]*第 1 句/u, 'V is told where the teacher is');
+  teach.step('t1', 1, {restore: true});
+  assert.equal(teach.state('t1').shown, 1, 'a click on something V drew puts the page back, no step');
+  assert.equal(pages.length, 5);
+  // To 「V 来讲」: V goes on from the teacher's line.
+  teach.setMode('t1', 'explain');
+  assert.match(calls.at(-1).note, /前 1 句老师已经讲过了，从第 2 句接着讲/u);
+  assert.match(teach.goalOf('t1').state(), /已经讲到第 1 句/u);
+  // And back: V stops, the page keeps the line it had.
+  teach.setMode('t1', 'silent');
+  assert.equal(calls.at(-1).type, 'stop');
+  assert.equal(teach.state('t1').shown, 1);
+  teach.close('t1');
+});
+
+test('V cut off mid-screen: the lesson goes on from the lines heard, and the page is put back with them lit', async () => {
+  const teach = createTeachService({complete: fakeComplete(), agent: true, settleMs: 10, silenceMs: 1000});
+  teach.open('c1', LESSON);
+  teach.attach('c1', {narrate: () => {}, stop: () => {}, page: () => {}});
+  teach.voiceEvent('c1', {type: 'ready'});
+  // V's text runs ahead of its voice: the whole screen is written, only the first line has been heard.
+  teach.voiceEvent('c1', say('手电筒一照，墙上就有一只小兔子。光被手挡住了，就有了影子。'));
+  assert.equal(teach.state('c1').reveal, 2);
+  teach.voiceEvent('c1', {type: 'speech.cut', said: '手电筒一照，墙上就有一只小兔子。光'});
+  teach.voiceEvent('c1', user('小兔子是真的吗？'));
+  teach.voiceEvent('c1', {type: 'response.done', status: 'completed'});
+  const back = await teach.goalOf('c1').call('lesson_continue', {});
+  assert.deepEqual(back.remaining, ['光被手挡住了，就有了影子。']);
+  assert.equal(teach.state('c1').shown, 1, 'the line heard before the talk is lit on the page put back');
+  teach.close('c1');
 });

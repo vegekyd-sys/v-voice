@@ -2636,7 +2636,16 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .lh-sub { margin: 14px 0 0; font-size: clamp(17px, 2vw, 21px); color: var(--soft); }
 .lh-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
 .lh-meta span { padding: 5px 12px; border-radius: 999px; background: #ffffffc9; box-shadow: 0 0 0 1px #ece3f2; font-size: 13px; color: var(--soft); }
-.lh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 28px; }
+/* Who teaches, chosen before the class: two cards side by side, the chosen one filled. */
+.lh-who { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 520px; margin-top: 26px; }
+.lh-who button { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 0; border-radius: 18px; background: #fff; color: #5d4f6d; font: inherit; text-align: left; cursor: pointer; box-shadow: 0 0 0 1.5px #ece3f2; transition: box-shadow .2s ease, background .2s ease, transform .15s ease; }
+.lh-who button:hover { transform: translateY(-1px); box-shadow: 0 0 0 1.5px #e2b5c6, 0 14px 26px -20px #c9375f; }
+.lh-who button[aria-checked="true"] { background: #fff4f7; box-shadow: 0 0 0 2px #d74970, 0 16px 30px -22px #c9375f; color: #2f2238; }
+.lh-who svg { width: 28px; height: 28px; flex: none; fill: none; stroke: #c9375f; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.lh-who b { display: block; font-size: 17px; font-weight: 800; letter-spacing: .02em; }
+.lh-who small { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: #8e819c; }
+@media (max-width: 520px) { .lh-who { grid-template-columns: 1fr; } }
+.lh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
 .lh-start { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 30px 0 24px; border: 0; border-radius: 28px; background: linear-gradient(135deg, #ec6a8d, #c9375f); color: #fff; font: inherit; font-size: 18px; font-weight: 800; letter-spacing: .06em; cursor: pointer; box-shadow: 0 18px 34px -18px #d74970; transition: transform .15s ease, box-shadow .15s ease; }
 .lh-start:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 22px 38px -18px #d74970; }
 .lh-start svg { width: 18px; height: 18px; fill: currentColor; }
@@ -2684,6 +2693,11 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .lesson-mode small { display: block; margin-top: 2px; font-size: 11.5px; color: #9a8ea7; }
 .lesson-mode button[aria-checked="true"] { background: linear-gradient(135deg, #ec6a8d, #c9375f); color: #fff; box-shadow: 0 12px 22px -14px #d74970; }
 .lesson-mode button[aria-checked="true"] small { color: #ffe3ec; }
+/* 我来讲: where the slides are (screen, step) and a step either way; the board itself steps on a click. */
+.lesson-steps { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 4px 4px; color: #6d5e7d; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lesson-mode .lesson-steps button { justify-content: center; width: 34px; height: 30px; padding: 0; border-radius: 10px; background: #f4eef8; color: #6d5e7d; font-size: 20px; line-height: 1; }
+.lesson-mode .lesson-steps button:hover { background: #ecdff3; }
+.call-page[data-lesson="true"] .lesson-mode[data-mode="silent"] ~ .board, .lesson-mode[data-mode="silent"] ~ * .board { cursor: pointer; }
 @media (min-width: 701px) { .lesson-mode { left: auto; right: 24px; transform: none; top: 14px; bottom: auto; } }
 @media (max-width: 700px) { .lesson-mode button { padding: 8px 12px 8px 10px; } .lesson-mode small { display: none; } .lesson-mode b { font-size: 14.5px; } }
 
