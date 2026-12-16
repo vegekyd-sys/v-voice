@@ -111,3 +111,15 @@ test('a Candidate sets only the lesson traits, and only to their values; unset i
   assert.throws(()=>traitsWith(JSON.stringify({seedrealtime:{explains:'retell'}})),/cannot be set/u);
   assert.throws(()=>traitsWith(JSON.stringify({doubao:{explains:'speech'}})),/Unknown model/u);
 });
+
+test('only Ultra owns its tool turns, including when another voice takes the camera',()=>{
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(id=>modelTraits(id).ownsToolTurns),['ultra']);
+  for(const id of ['seedrealtime','seeduplex','gpt-live-11','gemini-4-live']){
+    assert.equal(modelTraits(id).taskPromise,'judged',id);
+  }
+  const camera=modelTraits(modelTraits('ultra').seeingVoice);
+  assert.equal(camera.mediaPromise,'judged');
+  assert.equal(camera.visualSubjects,'judged');
+  assert.ok(!camera.ownsToolTurns);
+  for(const id of ['seeduplex','grok','seedrealtime'])assert.equal(modelTraits(id).explains,'lesson',id);
+});

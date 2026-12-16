@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -985,7 +985,11 @@ test('Ultra streams text and gathers tool calls from the gateway\'s chunks', asy
   const chat = createUltraChat({apiKey: 'test-key', effort: 'low', fetchImpl: async (url, init) => { sent = {url, body: JSON.parse(init.body), auth: init.headers.authorization}; return new Response(lines); }});
   const items = [];
   for await (const item of chat({messages: [{role: 'user', content: '嗨'}], tools: chatTools([{name: 'web_search'}])})) items.push(item);
-  assert.equal(sent.body.reasoning_effort, 'low');
+  assert.equal(sent.url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(sent.body.model, 'deepseek/deepseek-v4.1-flash-1214');
+  assert.deepEqual(sent.body.reasoning, {effort: 'low'});
+  assert.deepEqual(sent.body.provider, {only: ['fireworks/ultrafast'], allow_fallbacks: false});
+  assert.ok(!('reasoning_effort' in sent.body));
   assert.ok(!('max_tokens' in sent.body));
   assert.equal(sent.body.stream, true);
   assert.equal(sent.auth, 'Bearer test-key');
@@ -1265,4 +1269,22 @@ test('typed question and returning tool share a single model round without a tra
   assert.equal(h.requests[1].messages.at(-1).content,'周六呢？');
   assert.deepEqual(wordsOf(h),['周五和周六都有雨。']);
   h.bridge.close();
+});
+
+test('Ultra only authenticates with the OpenRouter credential, independently of the script writer', async () => {
+  const env = {VOICE_LESSON_THINK_GATEWAY_API_KEY:'lesson', VOICE_ULTRA_GATEWAY_API_KEY:'legacy'};
+  assert.equal(ultraChatFromEnv(env), null);
+  const seen = [];
+  const route = ultraChatFromEnv({...env, OPENROUTER_API_KEY:'test-router'}, async (url, init) => {
+    seen.push([new URL(url).hostname, init.headers.authorization, JSON.parse(init.body)]);
+    return new Response('data: [DONE]\n\n');
+  });
+  for await (const _ of route.chat({messages:[]})) {}
+  assert.equal(seen.length, 1);
+  const [[host, auth, body]] = seen;
+  assert.equal(host, 'openrouter.ai');
+  assert.equal(auth, 'Bearer test-router');
+  assert.equal(body.model, route.model);
+  assert.equal(body.reasoning.effort, 'low');
+  assert.equal(body.max_tokens, undefined);
 });

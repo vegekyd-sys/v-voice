@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-direct.20261216.1',date:'2026-12-16',
+    title:'Ultra 查资料、做图和做视频后，接着聊更自然',
+    items:[
+      'Ultra 换用新版 DeepSeek Flash。查资料或创作时可以接着聊，结果回来后由 Ultra 结合刚才的对话接着说。',
+      '减少把“看看画面”误当成画图请求后重复讲解的情况。',
+      '放开对话和画板的默认输出长度限制，减少讲解画面因内容截断而缺失的情况。',
+    ],
+  },
+  {
     version:'voice-natural-turns.20261213.1',date:'2026-12-13',
     title:'接话更自然，画图时也能接着聊',
     items:[

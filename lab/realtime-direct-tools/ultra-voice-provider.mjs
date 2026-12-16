@@ -1,6 +1,6 @@
 // Ultra as the voice model (model id 'ultra'): no speech-to-speech model in the call. The caller's speech is
-// recognised as it comes (Volcengine streaming ASR), the lesson writer's model answers every turn itself with the
-// call's own tools (DeepSeek Flash ultrafast through Vercel AI Gateway), and what it writes is said sentence by
+// recognised as it comes (Volcengine streaming ASR), DeepSeek Flash answers each turn with the
+// call's own tools (OpenRouter, Fireworks Ultrafast), and what it writes is said sentence by
 // sentence in V's own voice (Volcengine TTS 2.0, the same speakers the Doubao models use).
 //
 // It is tried a second time on purpose. The first attempt (11-12, Candidate ds-ultra-20261113) ran each turn as a
@@ -22,8 +22,8 @@ import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 
-export const ULTRA_MODEL = 'deepseek/deepseek-v4.1-flash-1017-ultrafast';
-export const ULTRA_ENDPOINT = 'https://ai-gateway.vercel.sh/v1/chat/completions';
+export const ULTRA_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+export const ULTRA_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const TTS_ENDPOINT = 'https://openspeech.bytedance.com/api/v3/tts/unidirectional';
 // The speech model the Doubao realtime key also serves, with the same speakers (typed-speech.mjs).
 const TTS_RESOURCE = 'seed-tts-2.0';
@@ -186,6 +186,15 @@ export function chatTools(tools = []) {
   return tools.filter(tool => tool?.name).map(({name, description, parameters}) => ({type: 'function', function: {name, ...(description ? {description} : {}), parameters: parameters ?? {type: 'object', properties: {}}}}));
 }
 
+// Ultra is independent of the lesson writer. Never use its Gateway credential on OpenRouter.
+export function ultraChatFromEnv(env, fetchImpl) {
+  const level = env.VOICE_ULTRA_REASONING;
+  const effort = ['low','medium','high'].includes(level) ? level : level === 'none' ? null : 'low';
+  const model = env.VOICE_ULTRA_MODEL || ULTRA_MODEL;
+  const chat = createUltraChat({apiKey: env.OPENROUTER_API_KEY, model, effort, fetchImpl});
+  return chat && {chat, model, effort};
+}
+
 /**
  * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
  * at the end when it called any, and {type:'usage', usage}.
@@ -200,7 +209,8 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
       const response = await fetchImpl(endpoint, {method: 'POST', signal: controller.signal,
         headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
         body: JSON.stringify({model, messages, stream: true, temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}), stream_options: {include_usage: true},
-          ...(effort ? {reasoning_effort: effort} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
+          provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false},
+          ...(effort ? {reasoning: {effort}} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
       if (!response.ok || !response.body) throw Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
       const decoder = new TextDecoder(), calls = new Map();
       let buffer = '';
