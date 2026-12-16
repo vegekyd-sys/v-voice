@@ -220,3 +220,18 @@ test('no answer within the wait: V gives the answer kindly and the lesson goes o
   assert.match(calls.at(-1).note, /没有回答/u);
   teach.close('v3');
 });
+
+test('a question heard as two voice finals is rewritten once, as one question', async () => {
+  const asked = [];
+  const complete = fakeComplete({onCall: messages => { const user = String(messages.at(-1)?.content ?? ''); if (user.includes('question')) asked.push(JSON.parse(user).question); }});
+  const {teach} = harness({complete});
+  teach.voiceEvent('v1', {type: 'ready'});
+  teach.voiceEvent('v1', say('手电筒一照'));
+  teach.voiceEvent('v1', user('小V，'));
+  teach.voiceEvent('v1', user('影子为什么会变长呀？'));
+  await tick(20);
+  assert.equal(teach.state('v1').phase, 'answering');
+  assert.equal(teach.state('v1').question, '小V， 影子为什么会变长呀？');
+  assert.ok(asked.length >= 1 && asked.at(-1) === '小V， 影子为什么会变长呀？', JSON.stringify(asked));
+  teach.close('v1');
+});

@@ -252,7 +252,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     const original = t.lesson.screens[t.index];
     const edits = pageEdits(original, screen).edits;
     const at = now();
-    t.patch = {screen, edits, question: t.patch?.question ?? t.asking ?? question, askedAt: t.askedAt ?? at, at};
+    t.patch = {screen, edits, question: t.asking ?? t.patch?.question ?? question, askedAt: t.askedAt ?? at, at};
     t.phase = 'answering'; t.turn = 'answer'; t.voiceKind = 'answer';
     t.reveal = 0; t.speech = ''; t.speechDone = false;
     t.restoredAt = 0;
@@ -331,17 +331,21 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   /** Someone asked (voice or keyboard). Stop the narration, rewrite this screen, say it, then go back. */
   function ask(t, text, kind) {
     if (!current(t)) return;
-    const question = clean(text, 300);
-    if (!question) return;
     const at = now();
+    // One question heard as two finals (「小V，」 then the rest): the second, within a few seconds, joins the
+    // first instead of starting over. The page rewritten so far stays up until the joined question is rewritten.
+    const joining = kind === 'voice' && t.asking && t.askedAt && at - t.askedAt < 5000 && (t.phase === 'rewriting' || t.phase === 'answering');
+    const question = clean(joining ? `${t.asking} ${text}` : text, 300);
+    if (!question) return;
     record(t, {type: 'teach.ask', id: t.id, kind, text: question, phase: t.phase, index: t.index, reveal: t.reveal, at});
     clearTimeout(t.pauseTimer);
     clearTimeout(t.listenTimer);
     t.pause += 1;
     if (t.phase === 'narrating') t.resumeAt = t.reveal;
     if (t.phase === 'prompting' || t.phase === 'replying') { t.resumeAt = t.lesson.screens[t.index].say.length; t.prompt = null; t.promptAnswer = null; }
-    t.asking = question; t.askedAt = at;
-    t.phase = 'rewriting'; t.turn = null; t.speech = ''; t.speechDone = false; t.patch = null;
+    t.asking = question; t.askedAt = joining ? t.askedAt : at;
+    t.phase = 'rewriting'; t.turn = null; t.speech = ''; t.speechDone = false;
+    if (!joining) t.patch = null;
     t.hooks?.stop?.();
     publish(t);
     void rewrite(t, question, at);

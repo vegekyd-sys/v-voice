@@ -922,6 +922,9 @@ async function redialLostCall(active, failure, closed = {}) {
   const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS};
   await redialWhenOnline(pending, context, lost);
 }
+// The lesson on this call, read by long poll. A classroom call retries; an ordinary call (which can switch to a
+// lesson when asked by voice) keeps one long poll going with no timers of its own and stops on the first error,
+// so it never touches the call's own start and hang-up timing.
 function openLessonFeed(active) {
   if (!active?.voiceSessionId) return;
   active.lessonFeed?.close?.();
@@ -934,12 +937,12 @@ function openLessonFeed(active) {
       try {
         const url = apiUrl('teach') + '&voiceSessionId=' + encodeURIComponent(active.voiceSessionId) + '&wait=1&since=' + since;
         const response = await fetch(url, {signal: stop.signal, cache: 'no-store'});
-        if (!response.ok) { if (response.status === 409) break; await wait(500); continue; }
+        if (!response.ok) { if (response.status === 409 || !lessonRequest) break; await wait(500); continue; }
         const body = await response.json();
         const state = body?.state;
         if (state && state.seq !== since && call === active) { since = state.seq; view.set({lessonState: state}); }
-        else if (!state) await wait(350);
-      } catch { if (stop.signal.aborted) break; await wait(300); }
+        else if (!state && lessonRequest) await wait(350);
+      } catch { if (stop.signal.aborted || !lessonRequest) break; await wait(300); }
     }
   })();
 }
@@ -1059,7 +1062,8 @@ async function startCall(options = {}) {
     active.provider=reservation.provider;
     active.voiceSessionId = reservation.voiceSessionId; markVoiceTiming("voice.reservation.ready");
     view.set({voiceSessionId: active.voiceSessionId});
-    openLessonFeed(active);
+    // Only a call that is (or can turn into) a lesson reads the lesson feed.
+    if (lessonRequest || reservation.lessonFeed) openLessonFeed(active);
     if (call !== active) { await api("close", { voiceSessionId: active.voiceSessionId }); return; }
     if(captureError)throw captureError;
     if (params.improvLive) active.improv = createImprovPlayer({context:active.context,
