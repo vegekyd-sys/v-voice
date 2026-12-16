@@ -1848,11 +1848,27 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const all = await lessons.store.list().catch(() => []);
       const live = [];
       for (const item of all) if (item.status === 'published') live.push(await lessons.store.published(item.id).catch(() => null) ?? item);
-      const wanted = String(query ?? '').replace(/[的那一堂个节课课件课程]/gu, '').trim().toLowerCase();
-      const has = (haystack) => Boolean(wanted) && haystack.toLowerCase().includes(wanted);
-      const pick = live.find(item => item.id === String(query ?? '').trim().toLowerCase() || has(item.title) || item.title.toLowerCase().includes(String(query ?? '').trim().toLowerCase()) || has(item.subtitle ?? ''))
-        ?? live.find(item => wanted && item.screens?.some(screen => has(screen.title)));
+      const plain = value => String(value ?? '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
+      const asked = plain(query).replace(/^(请|帮我|给我)?(讲|上|打开|播放|来|说说)/u, '').replace(/(那堂|这堂|一个|一节|这节)?(课|课件|课程|堂课)?$/u, '');
+      const bigrams = value => { const chars = [...value]; return new Set(chars.slice(0, -1).map((char, at) => char + chars[at + 1])); };
+      const wantedGrams = bigrams(asked);
+      const overlap = title => { const text = plain(title); if (!text || !wantedGrams.size) return 0; let hit = 0; for (const gram of wantedGrams) if (text.includes(gram)) hit++; return hit / wantedGrams.size; };
+      const score = item => {
+        const title = plain(item.title), id = plain(item.id);
+        if (!asked) return 0;
+        if (id === asked || title === asked) return 4;
+        if (title.includes(asked) || asked.includes(title)) return 3;
+        const part = overlap(item.title);
+        if (part >= 0.5) return 2 + part;
+        if (plain(item.subtitle).includes(asked) || asked.includes(plain(item.subtitle))) return 2;
+        if ((item.screens ?? []).some(screen => plain(screen.title).includes(asked) || asked.includes(plain(screen.title)))) return 1.5;
+        return part >= 0.3 ? part : 0;
+      };
+      const ranked = live.map(item => ({item, points: score(item)})).filter(row => row.points > 0).sort((a, b) => b.points - a.points);
+      const pick = ranked[0]?.item;
       if (!pick) return {ok: false};
+      const existing = teach.get(voiceSessionId);
+      if (existing?.lesson.id === pick.id) return {ok: true, lesson: pick, title: pick.title, start: () => {}};
       teach.open(voiceSessionId, pick);
       teach.attach(voiceSessionId, hooksFor(voiceSessionId));
       return {ok: true, lesson: pick, title: pick.title, start: () => teach.start(voiceSessionId)};

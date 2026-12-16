@@ -2750,17 +2750,19 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .lc-chapters { grid-template-columns: 1fr; }
   .lc-start { width: 100%; }
   .lc-top { padding: 10px 14px 8px; gap: 8px; flex-wrap: wrap; }
+  .lc-kicker { display: none; }
   .lc-heading h1 { font-size: 17px; }
-  .lc-phase { height: 27px; font-size: 11.5px; padding: 0 10px; }
+  .lc-phase { height: 27px; font-size: 11.5px; padding: 0 10px; margin-left: auto; }
+  .lc-count b { font-size: 18px; }
   .lc-stage { padding: 0 8px 4px; gap: 6px; }
   .lc-board { padding: 4px 6px 0; border-radius: 20px; }
   .lc-caption { font-size: 12.5px; padding: 5px 12px; }
   .lc-dock { flex-wrap: wrap; margin: 0 8px 6px; padding: 8px 10px; gap: 8px; border-radius: 20px; }
-  .lc-mode { width: 100%; flex-direction: row; align-items: center; gap: 10px; }
+  .lc-mode { flex: 1 1 auto; flex-direction: row; align-items: center; gap: 10px; }
   .lc-switch { width: 150px; height: 44px; border-radius: 22px; }
   .lc-switch::before { border-radius: 18px; }
   .lc-switch-side { font-size: 13px; }
-  .lc-mode-hint { text-align: left; white-space: normal; }
+  .lc-mode-hint { display: none; }
   .lc-ask { order: 3; flex: 1 1 100%; }
   .lc-buttons { margin-left: auto; }
   .lc-round { width: 42px; height: 42px; }
