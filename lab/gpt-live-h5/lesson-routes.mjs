@@ -161,7 +161,7 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
           if (now !== last) { last = now; res.write(`event: rev\ndata: ${now}\n\n`); }
           else if (++beat % 25 === 0) res.write(': keep\n\n');
         }, 400);
-        req.once('close', () => clearInterval(timer));
+        res.once('close', () => clearInterval(timer));
         return true;
       }
       // The classroom's live state (the call in lesson mode): the current screen, its edits, whether it is being
@@ -176,7 +176,7 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         push(state);
         const unsubscribe = teach.subscribe(voiceSessionId, push);
         const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 10000);
-        req.once('close', () => { unsubscribe(); clearInterval(beat); });
+        res.once('close', () => { unsubscribe(); clearInterval(beat); });
         return true;
       }
       if (part === '/teach' && req.method === 'POST') {

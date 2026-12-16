@@ -1172,7 +1172,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const push = value => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(value ?? {none: true})}\n\n`); };
         const unwatch = teach.watch(watched, push);
         const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 10000);
-        req.once('close', () => { unwatch(); clearInterval(beat); });
+        res.once('close', () => { unwatch(); clearInterval(beat); });
         return;
       }
       if (pathname === '/api/teach/image' && req.method === 'GET') {
