@@ -1,0 +1,56 @@
+{
+  "version": "voice-natural-turns.20261213.1",
+  "verifiedAt": "2026-12-13T19:31:26+08:00",
+  "sourceCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "mergePRs": [
+    425,
+    426
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "a634321ba604b85948dc586c20193b717c632e82",
+  "filesSha256": "c224ab8f3d3d8f50f637c92054037fddb263123e4b7de9a7e4a9a4e13d5dcc3e",
+  "iosShellRevision": "af29a199bdde9c8b802971a1520888365630e07078387294ac9c00500c1bd231",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-13T19:29:15+08:00"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-13T19:29:24+08:00"
+    }
+  },
+  "publishedAt": "2026-12-13T19:29:35+08:00",
+  "configuration": [
+    "沿用原有入口、工具权限、服务账号和私有配置。Gateway 进程及配置校验值保持不变。",
+    "个人入口默认 Ultra，可选 GPT Live 1.1、SeedRealtime 等。Public 仍只显示 SeedDuplex 和 GPT Live 1.1。上海设备保留原模型和输入策略。",
+    "更新共用 H5 资源。未发布原生安装包或固件。"
+  ],
+  "changes": [
+    "Ultra 在用户停顿和改口时可以撤回未发出的回答与工具请求。查询和画图期间可以接着聊，长回答中收到结果时可以在一句话后提示。",
+    "Ultra 通话共享相机时由 SeedRealtime 处理画面和语音。关闭分享后立即交回 Ultra，清理旧回复、待判定的插话和迟到的播放事件。相机支持主动说话，当前通话内可用最近三分钟的画面做图。",
+    "GPT Live 1.1 隔离上一轮迟到的事件。SeedRealtime 结合播放进度处理打断。网页根据已有音频量决定起播时机。连续的配图纠正按顺序保存。"
+  ],
+  "acceptance": [
+    "两个 PR 及合入主线后的 CI 均通过。最终源码本地 Node 2230 项、音响 95 项、Swift 55 项、Python 21 项通过。H5 网页、电视入口和 iOS 共用资源一致性检查通过。",
+    "Web 和 App 模拟交接时，来电者开口后旧音频停止，关相机后在同一次通话中恢复 Ultra。快速开关相机不会触发上一轮迟到的回答。图片早于故事首字完成时，第一句之后就能报告结果。",
+    "匿名相邻时序压力回放覆盖 297 组。144 种音频分包相对上一生产版有 42 组提早起播、102 组持平，对齐后 10720728 个输出采样一致。",
+    "发布产物的 Web 和 App 六组模拟场景及 30 段音频的 90 次回放通过。上线后在原机用部署目录的代码离线回放 361 段历史测试音频，完成 722 项上行检查和 1083 次播放。",
+    "双节点实际运行的提交、340 个文件的清单摘要和 iOS 资源版本一致，均已就绪并恢复接入。已核对回滚包和发布回执。服务状态显示三个目标模型可用，网页服务启动时未见 Ultra 缺少配置或 Gateway 连接报错。",
+    "正式 HTTPS 页面引用新版资源，8 份资源与发布包逐字节一致，iOS 包内 114 个文件校验通过。浏览器分别检查个人和访客入口的模型菜单、拨号按钮和首页七条更新，未见控制台错误。"
+  ],
+  "knownIssues": [
+    "相机关闭后会过滤两秒内迟到的帧。立即重新打开时要等下一帧。工具和模型本身的处理时间仍可能造成等待。"
+  ],
+  "notVerified": [
+    "合并前已有 Ultra 网页候选真人试用。本次未自动拨号或调用付费模型，正式版真人通话、真机麦克风和相机切换听感未复验。",
+    "上海实体设备在切换前后均未连接，音响、机器人和电视的真实收音、外放及打断未验。"
+  ],
+  "evidence": {
+    "mainWorkflow": "https://github.com/vegekyd-sys/v-voice/actions/runs/49103414167",
+    "previousFilesSha256": "01f90e3b4f690e2190b647d12765188e17c5622220e4ab3a890eff022d5fc2db"
+  }
+}
