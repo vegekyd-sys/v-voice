@@ -1335,18 +1335,20 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
       </div>
     </div>
   );
+  // (`scene.edits`: pieces of a lesson page rewritten while it is up, {id: 'new' | 'changed'}: drawn being rewritten.
+  // A rewritten piece gets a fresh key so its drawing-on plays again.)
   function piece(block) {
-    const key = `${scene.serial}:${block.id}`, small = SMALL.has(block.t);
+    const key = `${scene.serial}:${block.id}${scene.edits?.[block.id] ? ':' + scene.rev : ''}`, small = SMALL.has(block.t);
     const paper = block.tone ?? PAPER[block.t];
     if (block.t === 'photo') return (
-      <figure key={key} className="board-block board-photo" data-type="photo" data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
+      <figure key={key} className="board-block board-photo" data-type="photo" data-edit={scene.edits?.[block.id]} data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
         <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={block === hero ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
       </figure>
     );
     const View = RENDER[block.t];
     if (!View) return null;
     return (
-      <div key={key} className="board-block" data-type={block.t} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
+      <div key={key} className="board-block" data-type={block.t} data-edit={scene.edits?.[block.id]} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
         data-held={view.focus.split('/')[0] === block.id || undefined} style={{'--tilt': tilt(key, small ? 2.6 : paper ? .6 : 0) + 'deg'}}>
         <BoardGuard retry={`${key}:${scene.rev}`}><View block={block} view={view} /></BoardGuard>
       </div>
