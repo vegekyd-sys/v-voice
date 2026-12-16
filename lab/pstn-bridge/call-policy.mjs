@@ -18,12 +18,9 @@ export function parsePolicy(raw) {
   }
   const perNumberDaily = raw.perNumberDaily ?? 3;
   if (!Number.isInteger(perNumberDaily) || perNumberDaily < 1 || perNumberDaily > 5) throw Error('perNumberDaily must be 1-5');
-  const [startHour, endHour] = raw.hours ?? [8, 21];
-  if (!(Number.isInteger(startHour) && Number.isInteger(endHour) && startHour >= 8 && endHour <= 21 && startHour < endHour)) throw Error('Calling hours must stay within 08-21 Asia/Shanghai');
-  return Object.freeze({initiators:Object.freeze([...initiators]), callees:Object.freeze(callees.map(c => Object.freeze({number:c.number, label:c.label ?? null}))), perNumberDaily, startHour, endHour});
+  return Object.freeze({initiators:Object.freeze([...initiators]), callees:Object.freeze(callees.map(c => Object.freeze({number:c.number, label:c.label ?? null}))), perNumberDaily});
 }
 
-const shanghaiHour = at => (new Date(at).getUTCHours() + 8) % 24;
 const shanghaiDay = at => new Date(at + 8 * 3600e3).toISOString().slice(0, 10);
 
 /** Admission is decided once per attempt; a refused or failed attempt is final. */
@@ -39,8 +36,7 @@ export function createCallPolicy(policy, {now = Date.now} = {}) {
       if (!CN_MOBILE.test(to ?? '')) return {ok:false, reason:'number-format'};
       const callee = policy.callees.find(c => c.number === to);
       if (!callee) return {ok:false, reason:'callee-not-consented'};
-      const at = now(), hour = shanghaiHour(at);
-      if (hour < policy.startHour || hour >= policy.endHour) return {ok:false, reason:'outside-hours'};
+      const at = now();
       if (active) return {ok:false, reason:'line-busy'};
       const key = `${shanghaiDay(at)}|${to}`, used = attempts.get(key) ?? 0;
       if (used >= policy.perNumberDaily) return {ok:false, reason:'daily-limit'};
