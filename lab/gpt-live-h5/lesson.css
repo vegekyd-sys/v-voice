@@ -63,7 +63,8 @@ body { background: #f6f3f9; color: #2d2536; font-family: "PingFang SC", "Hiragin
   .lp, .lp[data-chat] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "top" "rail" "stage"; }
   .lp-top { flex-wrap: wrap; padding: 12px 14px; gap: 10px; }
   .lp-heading { flex-basis: 100%; }
-  .lp-actions { flex-wrap: wrap; }
+  .lp-actions { flex: 1 1 100%; flex-wrap: wrap; }
+  .lp-actions :is(button, a) { padding: 7px 12px; font-size: 13.5px; }
   .lp-rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   .lp-rail button { flex: none; max-width: 220px; }
   .lp-rail button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
