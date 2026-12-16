@@ -1,0 +1,52 @@
+{
+  "version": "voice-ultra-direct.20261216.1",
+  "verifiedAt": "2026-12-16T10:57:45+08:00",
+  "sourceCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
+  "mergePRs": [
+    428
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "filesSha256": "fb1da205322600ac10969e412a4d8ff8d5d6357485a345a88ce3f2e5cd10891e",
+  "iosShellRevision": "967a669ba459fc6d735068c1593f7e5762fa889009ddf4b2a89db26542e3b5b2",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-16T10:56:04+08:00"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-16T10:56:11+08:00"
+    }
+  },
+  "publishedAt": "2026-12-16T10:56:22+08:00",
+  "configuration": [
+    "沿用两节点原有启动身份、私有配置及入口范围，Gateway 未重启。上海设备保留原模型和输入策略。",
+    "Ultra 使用 OpenRouter 的 DeepSeek Flash 1214，默认 Low，固定 Fireworks Ultrafast。实时画板和独立讲稿保留各自的模型路由。"
+  ],
+  "changes": [
+    "Ultra 自己决定如何调用工具及回复。中途插问后收到迟到结果，按调用编号配对后继续对话。保留工具授权、取消、付费防重和结果展示。",
+    "仅 Ultra 关闭额外的任务与创作判断、固定催促和结果话术。共用画板及讲稿与 Ultra 对话取消默认输出 token 上限。"
+  ],
+  "acceptance": [
+    "PR 和合入主线后的服务、Android TV 检查通过。本地 Node 2239 项、音响 95 项、发布器 15 项与 iOS 页面一致性检查通过。",
+    "基于原生产和正式包配置进行离线对照。SeedRealtime、SeedDuplex、GPT Live 1.1、Gemini、Grok 的查询、媒体、任务和讨论恢复开关保持各自原值。模拟相机切换后恢复 SeedRealtime 的查询、媒体与任务处理，切回 Ultra 后关闭。",
+    "候选经过本人网页电话试用。正式包以隔离请求核对模型、思考参数与供应商，双节点 340 个文件的清单摘要和 iOS UI 版本一致，均已就绪且恢复接入。",
+    "正式 HTTPS 入口 8 个资源与发布包一致，iOS 页面包内 114 个文件逐一校验通过。",
+    "正式服务启动日志确认 Ultra 的 OpenRouter 1214 Low 路由。内置浏览器已核对首页三条更新、Public 待拨按钮和模型菜单，访客仅能选择 SeedDuplex 与 GPT Live 1.1。"
+  ],
+  "knownIssues": [
+    "Ultra 等待查询时可能沉默。创作漏传参考图时不再自动补图。此次没有进一步调整打断时序。"
+  ],
+  "notVerified": [
+    "本次发布未自动拨号。正式版真人通话、相机和设备外放听感、付费图片及视频生成未复验。没有更新原生 App 或固件。",
+    "发布后复查时，上海的两台音响与一台机器人均未连接，设备侧模型配置仍为 SeedDuplex。"
+  ],
+  "evidence": {
+    "mainWorkflow": "https://github.com/vegekyd-sys/v-voice/actions/runs/49704848436",
+    "previousFilesSha256": "c224ab8f3d3d8f50f637c92054037fddb263123e4b7de9a7e4a9a4e13d5dcc3e"
+  }
+}
