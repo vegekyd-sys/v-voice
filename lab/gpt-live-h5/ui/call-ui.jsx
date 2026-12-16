@@ -16,7 +16,7 @@ import {emptyScene, spokenProgress} from '../board-scene.mjs';
 import {screenScene, screenScript} from '../lesson-scene.mjs';
 const liveOnlyScene = emptyScene();
 import {boardNowLine} from '../board-client.mjs';
-import {LessonHome, LessonBar, useLessonPhotos} from './lesson-call.jsx';
+import {LessonHome, LessonMode, useLessonPhotos} from './lesson-call.jsx';
 
 const Icon = ({d, children}) => <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">{d ? <path d={d} /> : children}</svg>;
 const PHONE = 'm8.5 3.5 2.1 4.4-2.3 2.3a15.5 15.5 0 0 0 5.5 5.5l2.3-2.3 4.4 2.1v3a2 2 0 0 1-2.2 2C10.4 20 4 13.6 3.5 5.7a2 2 0 0 1 2-2.2h3Z';
@@ -660,6 +660,10 @@ function CallPage({view, actions, options}) {
     return spokenProgress(lessonScene, script.text, upto);
   }, [lessonScene, lessonScreen, lessonState?.reveal]);
   const lessonPhoto = useLessonPhotos(lessonScene ? state.voiceSessionId ?? '' : '');
+  // Every screen of the lesson is a page of the board, the board's own pages and dots: the one being taught is its scene.
+  const lessonPagesKey = lessonState?.screens ? `${lessonState.lessonId}:${lessonState.screens.length}:${lessonState.rev ?? 0}` : '';
+  const lessonPages = useMemo(() => lessonState?.screens?.map((screen, index) => screenScene(screen, index + 1)) ?? null, [lessonPagesKey]);
+  const lessonCanvas = useMemo(() => lessonPages && lessonScene ? {zones: lessonPages.map((page, index) => index === lessonIndex ? lessonScene : page)} : null, [lessonPages, lessonScene, lessonIndex]);
   const scene = lessonScene ?? (inCall && (!state.tvHost || state.tvLayout === 'full') && (state.board?.blocks.length || state.board?.title) ? state.board : null);
   const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
@@ -776,7 +780,7 @@ function CallPage({view, actions, options}) {
         <header className="topbar" aria-live="off">
           {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}
           {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>{lessonScene ? '看课件' : '看画面'}</button>}
-          {lessonState && <LessonBar state={state} actions={actions} />}
+          {lessonState && <LessonMode state={state} actions={actions} />}
         </header>
         <section className="stage" aria-label="V">
           <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
@@ -810,7 +814,7 @@ function CallPage({view, actions, options}) {
         </section>
         {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
         </div>}
-        {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={lessonScene ? null : state.boardCanvas} spoken={lessonScene ? lessonSpoken : state.boardSpoken} caption={lessonScene ? '' : caption} loadPhoto={lessonScene ? lessonPhoto : options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
+        {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={lessonScene ? lessonCanvas : state.boardCanvas} spoken={lessonScene ? lessonSpoken : state.boardSpoken} caption={lessonScene ? '' : caption} loadPhoto={lessonScene ? lessonPhoto : options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
           works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
             : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}

@@ -1,8 +1,8 @@
 // The classroom (V Voice, teaching edition). Before the class, the lesson's cover: its pictures, its chapters, and
-// the button that dials. In class the call page itself is the classroom (call-ui.jsx): the lesson's screen is the
-// page, the conversation of both sides runs under it, and this file adds only the thin lesson bar at the top (where
-// the lesson is, the explain / silent switch, the screen steps). The lesson is a goal of the call: what to do with
-// what the caller says is V's to decide, so there is no button to go on.
+// the button that dials. In class the call page itself is the classroom (call-ui.jsx): the lesson's screens are the
+// board's own pages (its dots), the conversation of both sides runs under it, and this file adds only the explain /
+// silent switch. The lesson is a goal of the call: V takes it screen by screen and decides what to do with what the
+// caller says, so there is no button to go on.
 import React, {useMemo, useRef} from 'react';
 
 /** Pictures for a lesson in a call: found once (the lesson's own, or looked up) and kept for the call. */
@@ -26,11 +26,6 @@ function screenPicture(screen) {
   }
   return '';
 }
-
-const PHASE_TEXT = {
-  rewriting: '正在改这一页…', answering: '在回答', talking: '在聊', prompting: '在提问', listening: '等你回答',
-  replying: '在回应', silent: '静音 · 老师在讲', done: '讲完了',
-};
 
 export function LessonHome({state, actions}) {
   const meta = state.lesson;
@@ -80,28 +75,13 @@ export function LessonHome({state, actions}) {
   );
 }
 
-/** The lesson bar of a call in class: where the lesson is, what V is doing with it, explain / silent, and the steps. */
-export function LessonBar({state, actions}) {
-  const t = state.lessonState;
-  if (!t) return null;
-  const index = t.screenIndex ?? 0, total = t.screenCount ?? t.titles?.length ?? 0;
-  const mode = t.mode ?? 'explain', phase = t.phase ?? 'idle';
-  const go = at => { if (total) actions.lessonGoto(Math.max(0, Math.min(total - 1, at))); };
+/** In class, the one thing the call page does not have: the explain / silent switch, in the top bar. */
+export function LessonMode({state, actions}) {
+  const mode = state.lessonState?.mode ?? 'explain';
   return (
-    <div className="lesson-bar" data-phase={phase}>
-      <span className="lesson-bar-where" title={t.title}>
-        <b>{index + 1}<small>/{total}</small></b>
-        <span>{t.titles?.[index] ?? ''}</span>
-      </span>
-      {PHASE_TEXT[phase] && <span className="lesson-bar-phase" role="status">{PHASE_TEXT[phase]}</span>}
-      <span className="lesson-bar-steps">
-        <button type="button" onClick={() => go(index - 1)} disabled={index <= 0} aria-label="上一屏">‹</button>
-        <button type="button" onClick={() => go(index + 1)} disabled={index >= total - 1} aria-label="下一屏">›</button>
-      </span>
-      <button type="button" className="lesson-bar-mode" role="switch" aria-checked={mode === 'explain'} onClick={() => actions.lessonMode(mode === 'explain' ? 'silent' : 'explain')}
-        aria-label={mode === 'explain' ? '当前：V 讲解。点一下切到静音模式（老师来讲）' : '当前：静音模式。点一下切回 V 讲解'}>
-        <span data-on={mode === 'explain'}>讲解</span><span data-on={mode === 'silent'}>静音</span>
-      </button>
-    </div>
+    <button type="button" className="lesson-mode" role="switch" aria-checked={mode === 'explain'} onClick={() => actions.lessonMode(mode === 'explain' ? 'silent' : 'explain')}
+      aria-label={mode === 'explain' ? '当前：V 讲解。点一下切到静音模式（老师来讲）' : '当前：静音模式。点一下切回 V 讲解'}>
+      <span data-on={mode === 'explain'}>讲解</span><span data-on={mode === 'silent'}>静音</span>
+    </button>
   );
 }

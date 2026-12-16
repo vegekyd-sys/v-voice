@@ -940,8 +940,14 @@ function openLessonFeed(active) {
         if (!response.ok) { if (response.status === 409 || !lessonRequest) break; await wait(500); continue; }
         const body = await response.json();
         const state = body?.state;
-        if (state && state.seq !== since && call === active) { since = state.seq; view.set({lessonState: state}); }
-        else if (!state && lessonRequest) await wait(350);
+        if (state && state.seq !== since && call === active) {
+          since = state.seq;
+          // The microphone follows the lesson: closed while V explains, open when V asks or the caller has cut in
+          // (and in silent mode). Only a change moves it: the caller may open it themselves to ask in between.
+          if (typeof state.listen === 'boolean' && state.listen !== active.lessonListen) { active.lessonListen = state.listen; setMuted(!state.listen); }
+          view.set({lessonState: state});
+        }
+        else if (!state) { if (active.lessonListen === false) { active.lessonListen = undefined; setMuted(false); } if (lessonRequest) await wait(350); }
       } catch { if (stop.signal.aborted || !lessonRequest) break; await wait(300); }
     }
   })();
