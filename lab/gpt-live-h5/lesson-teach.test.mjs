@@ -170,3 +170,53 @@ test('a failing rewriter falls back to V answering in its own words, then goes o
   assert.equal(teach.state('v1').edits, null);
   assert.equal(teach.state('v1').phase, 'narrating');
 });
+
+test('a screen with a question for the child: V asks, waits, replies to the answer, then moves on', async () => {
+  const lesson = structuredClone(LESSON);
+  lesson.screens[0].ask = '影子是怎么来的呀？';
+  lesson.screens[0].answer = '光被挡住了';
+  const calls = [];
+  const teach = createTeachService({complete: fakeComplete(), screenPauseMs: 0, listenMs: 60000});
+  teach.open('v2', lesson);
+  teach.attach('v2', {narrate: p => calls.push({...p, type: 'narrate'}), speak: () => {}, stop: () => calls.push({type: 'stop'})});
+  teach.voiceEvent('v2', {type: 'ready'});
+  teach.voiceEvent('v2', say('手电筒一照，墙上就有一只小兔子。光被手挡住了，就有了影子。'));
+  teach.voiceEvent('v2', done());
+  teach.voiceEvent('v2', play(false));
+  assert.equal(teach.state('v2').phase, 'prompting');
+  assert.equal(teach.state('v2').prompt, '影子是怎么来的呀？');
+  assert.equal(calls.at(-1).kind, 'prompt');
+  teach.voiceEvent('v2', say('十二，影子是怎么来的呀？', {final: true}));
+  teach.voiceEvent('v2', done());
+  teach.voiceEvent('v2', play(false));
+  assert.equal(teach.state('v2').phase, 'listening');
+  teach.voiceEvent('v2', user('因为光被挡住了'));
+  assert.equal(teach.state('v2').phase, 'replying');
+  assert.equal(calls.at(-1).kind, 'reply');
+  assert.match(calls.at(-1).note, /因为光被挡住了/u);
+  assert.match(calls.at(-1).note, /参考答案：光被挡住了/u);
+  teach.voiceEvent('v2', say('对啦，光被挡住就有影子。我们接着看。', {final: true}));
+  teach.voiceEvent('v2', done());
+  teach.voiceEvent('v2', play(false));
+  await tick(10);
+  assert.equal(teach.state('v2').screenIndex, 1);
+  assert.equal(teach.state('v2').phase, 'narrating');
+  teach.close('v2');
+});
+
+test('no answer within the wait: V gives the answer kindly and the lesson goes on', async () => {
+  const lesson = structuredClone(LESSON);
+  lesson.screens[0].ask = '影子是怎么来的呀？';
+  const calls = [];
+  const teach = createTeachService({complete: fakeComplete(), screenPauseMs: 0, listenMs: 30});
+  teach.open('v3', lesson);
+  teach.attach('v3', {narrate: p => calls.push({...p, type: 'narrate'}), speak: () => {}, stop: () => {}});
+  teach.voiceEvent('v3', {type: 'ready'});
+  teach.voiceEvent('v3', done()); teach.voiceEvent('v3', play(false));
+  teach.voiceEvent('v3', done()); teach.voiceEvent('v3', play(false));
+  assert.equal(teach.state('v3').phase, 'listening');
+  await tick(60);
+  assert.equal(teach.state('v3').phase, 'replying');
+  assert.match(calls.at(-1).note, /没有回答/u);
+  teach.close('v3');
+});

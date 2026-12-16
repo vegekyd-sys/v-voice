@@ -62,7 +62,7 @@ export function normalizeScreen(raw, index = 0) {
   // (`fixed`: the script is the teacher's, kept as written; only the pieces' anchors are settled.)
   const settled = settleLesson({say, ops}, {fixed: true});
   const screen = {id, title, say: settled.say, blocks: settled.ops.filter(op => op.op === 'put').map(op => op.block)};
-  for (const key of ['goal', 'ask', 'misconception', 'notes']) { const value = clean(raw[key], 400); if (value) screen[key] = value; }
+  for (const key of ['goal', 'ask', 'answer', 'misconception', 'notes']) { const value = clean(raw[key], 400); if (value) screen[key] = value; }
   return screen;
 }
 
@@ -131,8 +131,8 @@ export function applyPatch(lesson, patch) {
         break;
       }
       case 'block.del': { const screen = next.screens[find(step.screen)]; const at = screen.blocks.findIndex(block => block.id === step.id); if (at < 0) throw lessonError(`屏 ${step.screen} 没有区块 ${step.id}`); screen.blocks.splice(at, 1); break; }
-      case 'field': { // a screen's teaching note: goal / ask / misconception / notes / title
-        if (!['goal', 'ask', 'misconception', 'notes', 'title'].includes(step.key)) throw lessonError(`屏上不能改 ${step.key}`);
+      case 'field': { // a screen's teaching note: goal / ask / answer / misconception / notes / title
+        if (!['goal', 'ask', 'answer', 'misconception', 'notes', 'title'].includes(step.key)) throw lessonError(`屏上不能改 ${step.key}`);
         next.screens[find(step.screen)][step.key] = step.value; break;
       }
       case 'image': { // a picture for a name

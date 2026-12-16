@@ -11,7 +11,9 @@ import {loose} from './board-scene.mjs';
 
 export const TEACH_MODE_INSTRUCTIONS = `# 课件讲解模式
 你正在讲一堂已经准备好的课件。屏幕上的每一页由课件系统放好、跟着你的话出现；你不需要调用任何工具（这通电话也没有工具），不要写画面提示〔〕，不要提“界面”“系统”或讲解板。
-- 系统每次给你一屏的标题和讲稿。请用你自己的话、像面对面给小朋友讲课那样自然地把这一屏讲出来：以讲稿为纲，关键名词、例子、数字和比喻都要说到；可以加一点口语衔接，但不要逐字背；不要加开场白，不要反问，不要自己进入下一屏——讲完这一屏就停下等系统给下一屏。
+- 系统每次给你一屏的标题和讲稿。请用你自己的话、像面对面给小朋友讲课那样自然地把这一屏讲出来：以讲稿为纲，关键名词、例子、数字和比喻都要说到；可以加一点口语衔接，但不要逐字背；不要加开场白，不要自己进入下一屏——讲完这一屏就停下等系统给下一屏。
+- 讲这一屏时不要自己提问；要问小朋友问题时，系统会单独告诉你问哪一句。问完就停下，安静等他回答，不要自问自答。
+- 系统把小朋友的回答交给你时：答对了就具体地夸他对在哪里；答错或只对一半，就温柔地说出正确的想法，不批评；然后自然收回来。
 - 讲课时有人打断或提问，课件系统会把当前这一页当场改写，并把改写后的内容交给你讲。这时只讲给你的改写内容，讲完停下。
 - 系统说“回到第 N 屏继续”时，从给你的那几句接着讲，不要重复已经讲过的内容。
 - 静音模式下老师自己在讲，你不要主动说话；系统把改写后的内容交给你时才开口。`;
@@ -109,7 +111,7 @@ function lessonSnapshot(lesson) {
  * `complete({messages, signal})`: the fast text model (the board's DeepSeek Flash) that rewrites the page and answers
  * whether a line in silent mode was a question. `now`, `log`: clock and the private call record.
  */
-export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800} = {}) {
+export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000} = {}) {
   const sessions = new Map();
   const watchers = new Map();  // voice calls watching for a lesson to begin (or change) on them
 
@@ -126,6 +128,8 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       screenIndex: t.index, screenCount: t.lesson.screens.length, titles: t.lesson.screens.map(item => item.title),
       screen, edits: t.patch?.edits ?? null, original: t.patch ? t.lesson.screens[t.index] : null,
       question: t.patch?.question ?? t.asking ?? null,
+      prompt: t.phase === 'prompting' || t.phase === 'listening' || t.phase === 'replying' ? (t.prompt ?? null) : null,
+      listenUntil: t.phase === 'listening' ? (t.listenUntil ?? null) : null,
       mode: t.mode, phase: t.phase, reveal: t.reveal, speaking: t.speaking,
       restored: Boolean(t.restoredAt && !t.patch && now() - t.restoredAt < 2500),
       askedAt: t.askedAt ?? null, revisedAt: t.patch?.at ?? null,
@@ -154,7 +158,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       patch: null, asking: null, askedAt: null, restoreAt: 0, restoredAt: 0, resumeAt: 0,
       turn: null, speechDone: false, speaking: false, started: false, startedAt: 0, seq: 0, rev: 0,
       hooks: null, listeners: new Set(), log: [], pause: 0, applied: false, eventHook: null,
-      lastState: null, commit: null,
+      lastState: null, commit: null, prompt: null, prompted: new Set(), listenUntil: 0,
     };
     sessions.set(id, t);
     publish(t);
@@ -165,6 +169,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (!t) return;
     clearTimeout(t.pauseTimer);
     clearTimeout(t.speechTimer);
+    clearTimeout(t.listenTimer);
     t.rewriteAbort?.abort();
     sessions.delete(id);
     notify(id, null);
@@ -331,8 +336,10 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     const at = now();
     record(t, {type: 'teach.ask', id: t.id, kind, text: question, phase: t.phase, index: t.index, reveal: t.reveal, at});
     clearTimeout(t.pauseTimer);
+    clearTimeout(t.listenTimer);
     t.pause += 1;
     if (t.phase === 'narrating') t.resumeAt = t.reveal;
+    if (t.phase === 'prompting' || t.phase === 'replying') { t.resumeAt = t.lesson.screens[t.index].say.length; t.prompt = null; t.promptAnswer = null; }
     t.asking = question; t.askedAt = at;
     t.phase = 'rewriting'; t.turn = null; t.speech = ''; t.speechDone = false; t.patch = null;
     t.hooks?.stop?.();
@@ -343,6 +350,12 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   function userSaid(t, text, kind) {
     const cleanText = clean(text, 300);
     if (!cleanText) return;
+    if (t.phase === 'listening' || t.phase === 'prompting') {
+      record(t, {type: 'teach.answered', id: t.id, kind, chars: cleanText.length});
+      t.hooks?.stop?.();
+      reply(t, cleanText);
+      return;
+    }
     if (t.mode === 'silent' && kind !== 'typed') {
       record(t, {type: 'teach.heard-silent', id: t.id, chars: cleanText.length});
       void isQuestion(t, cleanText).then(yes => {
@@ -376,9 +389,73 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (kind === 'narrate') {
       if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
       if (t.reveal < t.lesson.screens[t.index].say.length) t.reveal = t.lesson.screens[t.index].say.length;
+      const item = pendingPrompt(t);
+      if (item) { prompt(t, item); return; }
+      publish(t);
+      advanceScreen(t);
+      return;
+    }
+    if (kind === 'ask') {
+      if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
+      listen(t);
+      return;
+    }
+    if (kind === 'reply') {
+      t.prompt = null; t.promptAnswer = null;
+      if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
       publish(t);
       advanceScreen(t);
     }
+  }
+
+  /** The screen's question for the child, if it has one and it has not been asked on this visit. */
+  function pendingPrompt(t) {
+    const screen = t.lesson.screens[t.index];
+    const ask = clean(screen?.ask, 120);
+    if (!ask || t.prompted.has(screen.id)) return null;
+    return {ask, answer: clean(screen.answer, 240)};
+  }
+
+  /** V asks the child the screen's question, then the lesson waits for the answer (or, after a while, gives it). */
+  function prompt(t, item) {
+    if (!current(t)) return;
+    const screen = t.lesson.screens[t.index];
+    t.prompted.add(screen.id);
+    t.prompt = item.ask; t.promptAnswer = item.answer;
+    t.turn = 'ask'; t.voiceKind = 'ask'; t.phase = 'prompting'; t.speech = ''; t.speechDone = false;
+    record(t, {type: 'teach.prompt', id: t.id, index: t.index});
+    t.hooks?.narrate?.({kind: 'prompt', index: t.index, note: `【课件｜第 ${t.index + 1} 屏讲完了，现在问小朋友一个问题】\n请用一两句很自然的话把下面这个问题问出来（可以叫他的名字），问完就停下，安静地等他回答，不要自己回答：\n${item.ask}`});
+    publish(t);
+  }
+
+  function listen(t) {
+    if (!current(t)) return;
+    const token = ++t.pause;
+    t.phase = 'listening'; t.turn = null;
+    t.listenUntil = now() + listenMs;
+    record(t, {type: 'teach.listen', id: t.id, index: t.index});
+    publish(t);
+    clearTimeout(t.listenTimer);
+    t.listenTimer = setTimeout(() => {
+      if (!current(t) || t.pause !== token || t.phase !== 'listening') return;
+      reply(t, null);
+    }, listenMs);
+    t.listenTimer.unref?.();
+  }
+
+  /** The child answered (or did not): V says something back, then the lesson goes on. */
+  function reply(t, answer) {
+    if (!current(t)) return;
+    clearTimeout(t.listenTimer);
+    t.pause += 1;
+    t.turn = 'reply'; t.voiceKind = 'reply'; t.phase = 'replying'; t.speech = ''; t.speechDone = false;
+    const key = t.promptAnswer ? `\n参考答案：${t.promptAnswer}` : '';
+    const note = answer
+      ? `【小朋友回答了】\n你刚才问：${t.prompt}\n他说：「${clean(answer, 200)}」${key}\n请用两三句短话回应：答对了就具体地夸他对在哪里；答错或只对一半，就温柔地把正确的想法说出来，不批评；如果他其实是在提问，就简短回答。不要再提新问题，最后一句自然地收回来（比如“我们接着看”）。`
+      : `【小朋友没有回答】\n你刚才问：${t.prompt}${key}\n请用两三句短话，温柔地把答案说出来（可以说“没关系，我们一起想”），不要再提新问题，最后一句自然地收回来。`;
+    record(t, {type: 'teach.reply', id: t.id, index: t.index, answered: Boolean(answer)});
+    t.hooks?.narrate?.({kind: 'reply', index: t.index, note});
+    publish(t);
   }
 
   function advanceScreen(t) {
@@ -400,7 +477,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     t.mode = mode;
     record(t, {type: 'teach.mode', id: t.id, mode, phase: t.phase});
     if (mode === 'silent') {
-      clearTimeout(t.pauseTimer); t.pause += 1;
+      clearTimeout(t.pauseTimer); clearTimeout(t.listenTimer); t.pause += 1; t.prompt = null; t.promptAnswer = null;
       t.hooks?.stop?.();
       t.turn = null; t.speechDone = false; t.phase = 'silent';
       publish(t);
@@ -418,9 +495,10 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     const t = get(id);
     if (!t) return null;
     const at = Math.max(0, Math.min(t.lesson.screens.length - 1, Number(index) | 0));
-    clearTimeout(t.pauseTimer); t.pause += 1;
+    clearTimeout(t.pauseTimer); clearTimeout(t.listenTimer); t.pause += 1;
     t.hooks?.stop?.();
-    t.patch = null; t.asking = null; t.askedAt = null; t.turn = null; t.speechDone = false;
+    t.patch = null; t.asking = null; t.askedAt = null; t.turn = null; t.speechDone = false; t.prompt = null; t.promptAnswer = null;
+    t.prompted.delete(t.lesson.screens[Math.max(0, Math.min(t.lesson.screens.length - 1, Number(index) | 0))]?.id);
     t.index = at; t.reveal = 0; t.resumeAt = 0; t.restoredAt = 0;
     record(t, {type: 'teach.goto', id: t.id, index: at});
     if (t.mode === 'explain') narrate(t, 0); else { t.phase = 'silent'; publish(t); }
@@ -434,7 +512,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (event.type === 'ready') { start(id); return; }
     if (event.type === 'playback.state') {
       t.speaking = event.speaking === true;
-      if (!t.speaking && t.speechDone && (t.phase === 'narrating' || t.phase === 'answering')) finished(t);
+      if (!t.speaking && t.speechDone && ['narrating', 'answering', 'prompting', 'replying'].includes(t.phase)) finished(t);
       return;
     }
     if (event.type === 'response.done') {
@@ -455,7 +533,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
         const text = String(event.text ?? '');
         if (event.final) t.speech = text; else t.speech = t.speech + text;
         t.speaking = true;
-        if (t.turn) {
+        if (t.turn === 'narrate' || t.turn === 'answer') {
           const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
           if (!screen) return;
           const covered = coveredLines(screen.say, t.speech);

@@ -1220,7 +1220,10 @@ function useFit(scroller, page, key) {
       const full = inner.getBoundingClientRect().height;
       if (wide && full > room * 1.25 && !(dense.key === key && dense.on) && inner.querySelectorAll(':scope > .board-block[data-size="wide"]').length >= 2) { setDense({key, on: true}); return; }
       const draw = zoom => { inner.style.zoom = String(zoom); inner.style.setProperty('--zoom', String(zoom)); };
-      const asked = fitZoom({room, least, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
+      // A panel that stands in for a whole screen (the classroom, the lesson preview) asks for a bigger page:
+      // drawn for a phone-sized panel, a lesson on a classroom screen is small print in an empty room.
+      const grow = outer.closest('[data-board-grow]'), start = grow ? Math.max(1, Math.min(Number(grow.dataset.boardGrow) || 1.6, outer.clientWidth / 680)) : 1;
+      const asked = fitZoom({room, least, start, passes: start > 1 ? 6 : 4, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
       // (Held: a flow that stands up when drawn full size made the page flip between two sizes, see board-fit.mjs.)
       draw(hold.settle(`${outer.clientWidth}x${room}`, asked));
       fitted = geometry();

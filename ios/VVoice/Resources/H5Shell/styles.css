@@ -2685,6 +2685,13 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: center;
 }
 .lc-caption[data-tone="thinking"] { color: #8a5a00; background: #fff4d9e3; }
+.lc-caption[data-tone="listen"] { display: flex; align-items: center; gap: 12px; padding: 10px 22px 10px 14px; font-size: 17px; font-weight: 650; color: #1f5a44; background: #e4f7ee; box-shadow: 0 0 0 1px #bfe8d4, 0 14px 28px -20px #1f7a5480; -webkit-line-clamp: unset; }
+.lc-listen { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 8px; border-radius: 13px; background: #fff; }
+.lc-listen i { width: 4px; height: 10px; border-radius: 2px; background: #22a06b; animation: lc-listen 1s ease-in-out infinite; }
+.lc-listen i:nth-child(2) { animation-delay: .15s; } .lc-listen i:nth-child(3) { animation-delay: .3s; }
+@keyframes lc-listen { 0%, 100% { height: 8px; } 50% { height: 18px; } }
+.lc-phase[data-phase="prompting"], .lc-phase[data-phase="listening"], .lc-phase[data-phase="replying"] { color: #19794b; background: #e2f6ebe8; }
+.lc-phase[data-phase="listening"] .lc-phase-dot { background: #24a465; animation: lc-pulse 1s ease-in-out infinite; }
 
 .lc-dock {
   display: flex; align-items: center; gap: 14px; margin: 0 18px 8px; padding: 10px 14px; border-radius: 24px;
@@ -2742,6 +2749,8 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .lc-stage { padding: 2px 22px 8px; }
   .lc-dock { margin: 0 22px 10px; }
   .lc-rail { padding: 0 24px 14px; }
+  .lc-caption { font-size: 16px; padding: 8px 20px; }
+  .lc-caption[data-tone="listen"] { font-size: 19px; }
 }
 
 @media (max-width: 760px) {

@@ -22,6 +22,7 @@ function useLessonPhotos(voiceSessionId) {
 const PHASE_TEXT = {
   idle: '准备上课…', narrating: 'V 讲解中', rewriting: 'V 正在改写这一页…', answering: 'V 正在回答',
   silent: '静音模式 · 老师在讲', done: '这堂课讲完了',
+  prompting: 'V 在提问', listening: '等你回答…', replying: 'V 在回应',
 };
 
 export function LessonHome({state, actions}) {
@@ -78,7 +79,7 @@ export function LessonCall({state, actions}) {
   const rows = [...(state.transcript.history ?? []), ...(state.transcript.current ?? [])];
   const said = [...rows].reverse().find(row => row.role === 'assistant' && String(row.text ?? '').trim());
   const saidText = String(said?.text ?? '').replace(/[\s\S]{160}$/u, '…$&').trim();
-  const caption = phase === 'rewriting' ? '别急，我这就把这一页改给你看。' : phase === 'silent' || phase === 'idle' ? '' : saidText;
+  const caption = phase === 'rewriting' ? '别急，我这就把这一页改给你看。' : phase === 'listening' && t?.prompt ? t.prompt : phase === 'silent' || phase === 'idle' ? '' : saidText;
   const ask = async event => {
     event.preventDefault();
     const text = question.trim();
@@ -104,10 +105,10 @@ export function LessonCall({state, actions}) {
         <div className="lc-count"><b>{String(index + 1).padStart(2, '0')}</b><span>/ {String(t?.screenCount ?? screens.length).padStart(2, '0')}</span></div>
       </header>
       <section className="lc-stage" aria-label="课件画面">
-        <div className="lc-board">
+        <div className="lc-board" data-board-grow="1.7">
           {scene && <Board key={screen?.id} scene={scene} spoken={spoken} loadPhoto={loadPhoto} onClose={() => {}} />}
         </div>
-        {caption && <p className="lc-caption" aria-live="polite" data-tone={phase === 'rewriting' ? 'thinking' : undefined}>{caption}</p>}
+        {caption && <p className="lc-caption" aria-live="polite" data-tone={phase === 'rewriting' ? 'thinking' : phase === 'listening' ? 'listen' : undefined}>{phase === 'listening' && <span className="lc-listen" aria-hidden="true"><i /><i /><i /></span>}{caption}</p>}
       </section>
       <section className="lc-dock">
         <div className="lc-mode">

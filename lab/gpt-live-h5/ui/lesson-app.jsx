@@ -109,7 +109,7 @@ function App() {
   if (COVER) return (
     <div className="lp-cover">
       <header><span>V 课件</span><h1>{lesson.title}</h1>{lesson.subtitle && <p>{lesson.subtitle}</p>}</header>
-      <div className="lp-board"><Board scene={scene} spoken={null} loadPhoto={loadPhoto} onClose={() => {}} /></div>
+      <div className="lp-board" data-board-grow="1.5"><Board scene={scene} spoken={null} loadPhoto={loadPhoto} onClose={() => {}} /></div>
     </div>
   );
   const status = lesson.status !== 'published' ? {tone: 'draft', text: '草稿'} : lesson.publishedRev === lesson.rev ? {tone: 'live', text: '已发布'} : {tone: 'changed', text: '有修改未发布'};
@@ -136,7 +136,7 @@ function App() {
         ))}
       </nav>
       <main className="lp-stage">
-        <div className="lp-board">
+        <div className="lp-board" data-board-grow="1.7">
           <Board key={screen.id} scene={scene} spoken={spoken} loadPhoto={loadPhoto} onClose={() => {}} />
         </div>
         <section className="lp-script" aria-label="这一屏的讲稿">

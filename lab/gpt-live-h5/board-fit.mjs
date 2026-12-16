@@ -2,12 +2,13 @@
 // kept apart from the page itself so that it can be tested without a browser.
 
 /**
- * The zoom at which a page fits a panel `room` high: tried at full size, then
+ * The zoom at which a page fits a panel `room` high: tried at `start` (full size
+ * unless the panel asks for a bigger page, as the classroom does), then
  * smaller, never below `least`. `measure(zoom)` draws the page at that zoom and
  * returns its height. The zoom of the last pass is returned without being drawn.
  */
-export function fitZoom({measure, room, least, passes = 4}) {
-  let zoom = 1;
+export function fitZoom({measure, room, least, passes = 4, start = 1}) {
+  let zoom = start;
   for (let pass = 0; pass < passes; pass++) {
     const height = measure(zoom);
     if (height <= room + 1 || zoom <= least) break;
