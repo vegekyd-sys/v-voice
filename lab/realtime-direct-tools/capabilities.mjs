@@ -69,6 +69,8 @@
  * mediaPromise: 'judged' — whether V's line promised a picture or a video (and was not followed by the tool) is decided
  *                 by a decision model (media-turn-recovery.mjs), not by its words: with 主动说话 on, SeedRealtime's description of
  *                 the camera ("现在画面切到桌面") was taken for a promise and answered with a made-up "还没开始做" (12/05).
+ * callGoals: a goal can be put on the call (call-goal.mjs: its rules, tools and state on top of the call's own; a
+ *   lesson is one). Without it a lesson takes the call over.
  * ownsToolTurns: the active voice chooses its tools, arguments and follow-ups. No host inference from the
  *                 transcript or injected recovery turns. Authorization and execution safeguards still apply.
  * taskPromise:  'judged' — a caller turn that asked for work which the model then did not hand on (it said nothing, or
@@ -109,7 +111,7 @@ export const MODEL_TRAITS=Object.freeze({
   // turn with the call's tools, and V's voice from TTS. It is the one who explains (explains:'speech'): no lesson tool
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
-  ultra:Object.freeze({liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true}),
+  ultra:Object.freeze({liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
   'gpt-live-11':Object.freeze({burstStartMs:960,tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});

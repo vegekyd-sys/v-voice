@@ -21,6 +21,7 @@ import {randomUUID} from 'node:crypto';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
+import {GOAL_RULES, goalNote} from './call-goal.mjs';
 
 export const ULTRA_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 export const ULTRA_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
@@ -74,6 +75,13 @@ export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
 屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
+/** `text` without the section that starts with `heading` (up to the next "# " heading). */
+const withoutSection = (text, heading) => {
+  const at = text.indexOf(heading);
+  if (at < 0) return text;
+  const next = text.indexOf('\n# ', at + heading.length);
+  return (text.slice(0, at) + (next < 0 ? '' : text.slice(next + 1))).trim();
+};
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
 const SPEAKABLE = /[\p{L}\p{N}]/u;
 // Markup a reply may still carry: never read out.
@@ -571,7 +579,7 @@ export class UltraVoiceBridge {
    * while a voice is still present. Silence is checked against audio already
    * analysed for noise, without changing ASR or waiting longer on a final. */
   speculate(text, end) {
-    if (this.request.teaching) return;
+    if (this.lessonOwnsTurn()) return;
     if (this.speculation && words(this.speculation.text) === words(text)) return;
     if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
     if (!this.speculateMs || this.floor || this.calls.size || this.deferredResult || this.mergeNext || this.input?.draft) return;
@@ -646,7 +654,8 @@ export class UltraVoiceBridge {
       return;
     }
     // A lesson call: the lesson part takes the learner's words (it rewrites the page and answers), never a turn of ours.
-    if (this.request.teaching) {
+    // (With a goal on the call, only while the goal says the words are its own: a lesson in silent mode.)
+    if (this.lessonOwnsTurn()) {
       this.stopAll('lesson-question');
       this.floor = null;
       this.history.push({role: 'user', content: text});
@@ -790,8 +799,36 @@ export class UltraVoiceBridge {
         messages.push({...message, content: ''}, ...results);
       }
     }
+    // The call's goal (call-goal.mjs): where it stands, read on every request, after the conversation.
+    const goal = this.goal ? goalNote(this.goal) : '';
+    if (goal) messages.push({role: 'system', content: goal});
     if (extra) messages.push(extra);
     return messages;
+  }
+
+  /** Whether the caller's words go to the lesson part instead of being a turn of ours. */
+  lessonOwnsTurn() {
+    if (this.goal) { try { return this.goal.ownsTurn?.() === true; } catch { return false; } }
+    return this.request.teaching === true;
+  }
+
+  /**
+   * A goal on the call (call-goal.mjs), or null to end it: its rules and tools on top of the call's own (the tools it
+   * stands in for put away meanwhile), and its state at the end of every request. The conversation goes on as it was.
+   */
+  setGoal(goal) {
+    const saved = this.goal?.saved ?? {tools: this.tools, instructions: this.instructions, boardNotes: this.boardNotes};
+    if (!goal) {
+      if (this.goal) Object.assign(this, saved);
+      this.goal = null;
+      return;
+    }
+    const drops = new Set(goal.drops ?? []);
+    this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
+    // (No picture hints of our own: the goal owns the page while it is on.)
+    this.boardNotes = false;
+    this.instructions = [withoutSection(saved.instructions, '# 画面提示'), GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
+    this.goal = {...goal, saved};
   }
 
   /** Keeps the conversation under `historyChars`, cutting from the front at a caller's turn (never a tool result from its call). */
@@ -1235,6 +1272,14 @@ export class UltraVoiceBridge {
   queueUserMessage(text) {
     if (!clean(text) || this.closed) return false;
     this.queue.push({userMessage: clean(text)});
+    this.flushQueue();
+    return true;
+  }
+
+  /** A turn of ours on what is already in the conversation (a question the lesson part heard in silent mode). */
+  takeTurn() {
+    if (this.closed) return false;
+    this.queue.push({turn: true});
     this.flushQueue();
     return true;
   }

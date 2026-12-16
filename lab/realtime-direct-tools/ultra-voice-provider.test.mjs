@@ -1288,3 +1288,30 @@ test('Ultra only authenticates with the OpenRouter credential, independently of 
   assert.equal(body.reasoning.effort, 'low');
   assert.equal(body.max_tokens, undefined);
 });
+
+test('a goal on the call: its rules and tools join the call\'s own, its state ends every request, and the words are ours unless it owns them', async () => {
+  const h = harness({replies: [[{type: 'text', text: '好的，我们看看。'}], [{type: 'text', text: '嗯。'}]]});
+  await h.bridge.connect?.();
+  let owns = false;
+  h.bridge.setGoal({kind: 'lesson', title: '把《影子》讲完', instructions: '# 上课目标\n讲完它。', tools: [{type: 'function', name: 'lesson_continue', parameters: {type: 'object', properties: {}}}],
+    drops: ['explain_on_board'], state: () => '第 2 屏，讲到第 1 句。', ownsTurn: () => owns});
+  h.say('影子为什么是黑的');
+  await settle(); await tick(500); await settle();
+  const sent = h.requests.at(-1);
+  assert.ok(sent, 'the caller\'s words were a turn of ours');
+  assert.deepEqual(sent.tools.map(tool => tool.function.name), ['web_search', 'lesson_continue'], 'the call\'s own tools stay; the one the goal stands in for is put away');
+  assert.match(sent.messages[0].content, /# 目标模式/u);
+  assert.match(sent.messages[0].content, /# 上课目标/u);
+  assert.equal(sent.messages.at(-1).role, 'system');
+  assert.match(sent.messages.at(-1).content, /【进行中的目标】把《影子》讲完\n第 2 屏/u);
+  const before = h.requests.length;
+  owns = true;
+  h.say('同学们看黑板');
+  await settle(); await tick(500); await settle();
+  assert.equal(h.requests.length, before, 'words the goal owns are not a turn of ours');
+  assert.equal(h.transcripts.filter(row => row.role === 'user').at(-1).text, '同学们看黑板');
+  h.bridge.setGoal(null);
+  assert.deepEqual(h.bridge.tools.map(tool => tool.function.name), ['web_search', 'explain_on_board'], 'the call is as it was');
+  assert.doesNotMatch(h.bridge.instructions, /目标模式/u);
+  h.bridge.close();
+});

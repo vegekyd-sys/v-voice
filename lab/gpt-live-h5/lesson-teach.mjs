@@ -20,6 +20,27 @@ export const TEACH_MODE_INSTRUCTIONS = `# 课件讲解模式
 
 const clean = (value, limit = 400) => String(value ?? '').replace(/\s+/gu, ' ').trim().slice(0, limit);
 
+// The lesson as a goal on the call (realtime-direct-tools/call-goal.mjs): the call keeps its tools and its conversation,
+// V's own model hears every word and decides, and the lesson's tools change the page and move the lesson on.
+export const LESSON_GOAL_INSTRUCTIONS = `# 上课目标
+你在给小朋友上一堂准备好的课，目标是把它讲完。课件一屏一屏放在屏幕上，跟着你的话出现。
+- 系统发来【课件｜…】消息时，就照它说的讲那一屏（以讲稿为纲，用你自己的话），讲完停下；下一屏由课件安排，不要自己往下讲，也不要调用工具。
+- 讲课时对方随时会插话。你先判断他要什么：
+  · 跟这堂课有关的提问、想多看点什么（「冰系宝可梦还有哪些」「给我看更多蝴蝶」「为什么会这样」）：调用 lesson_page，把他的要求交给它；它会当场改好这一页，把要讲的几句还给你，你照着讲给他听。
+  · 在回答你刚才问他的问题：直接回应——答对了具体夸他对在哪，答错了温柔地说出正确的想法。
+  · 想接着上课，或者你的回答他已经满意、没有新问题了（「好」「懂了」「然后呢」「接着讲」，或者夸了一句就没别的了）：调用 lesson_continue，课件会从刚才停下的地方接着讲。拿不准他是不是还想问，就先问一句「还想看什么，还是我们接着往下讲？」，再按他的回答决定。不要要求他说某个固定的词。
+  · 想跳到某一屏：lesson_goto；明确不想上了：lesson_end。
+  · 跟这堂课无关的事（天气、别的问题）：用你平常的工具简短办掉，一两句话说完，然后把他带回课上（「好啦，我们回到课上？」），他同意就 lesson_continue。
+- 插话的回答要短，像老师在课堂上回答一样，不要长篇大论。
+- 静音模式下老师在讲课：不要主动说话，只回答直接问你的问题，答完就安静，不要调用 lesson_continue。`;
+
+export const LESSON_GOAL_TOOLS = [
+  {type: 'function', name: 'lesson_page', description: '把课件当前这一页当场改写，回答对方跟这堂课有关的提问或要求（多看点什么、为什么、换个例子）。传对方的原话。返回改好的这一页要讲的几句话，照着讲给他听。', parameters: {type: 'object', properties: {request: {type: 'string', description: '对方的提问或要求，原话'}}, required: ['request']}},
+  {type: 'function', name: 'lesson_continue', description: '接着上课：课件回到刚才停下的地方继续讲（这一屏讲完了就进下一屏）。插话处理完、对方没有新问题或者想接着听时调用。', parameters: {type: 'object', properties: {}}},
+  {type: 'function', name: 'lesson_goto', description: '跳到课件的第几屏开始讲。', parameters: {type: 'object', properties: {screen: {type: 'integer', description: '第几屏，从 1 开始'}}, required: ['screen']}},
+  {type: 'function', name: 'lesson_end', description: '结束这堂课，回到平常的通话。对方明确说不上了、下课、先到这里时调用。', parameters: {type: 'object', properties: {}}},
+];
+
 /** Bigrams of the letters alone (no spaces, punctuation or symbols), used to tell whether a script line was said. */
 function grams(value) {
   const chars = [...loose(String(value ?? ''))], set = new Set();
@@ -115,7 +136,9 @@ function lessonSnapshot(lesson) {
  * `complete({messages, signal})`: the fast text model (the board's DeepSeek Flash) that rewrites the page and answers
  * whether a line in silent mode was a question. `now`, `log`: clock and the private call record.
  */
-export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000} = {}) {
+export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000, agent = false} = {}) {
+  // `agent`: the lesson is a goal on the call (goalOf): the call's own model hears the caller and decides; the lesson
+  // narrates, rewrites pages on its tools and moves on when told. Otherwise the lesson part judges the caller's words.
   const sessions = new Map();
   const watchers = new Map();  // voice calls watching for a lesson to begin (or change) on them
 
@@ -264,47 +287,52 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     publish(t);
     const text = screen.say.join('');
     record(t, {type: 'teach.answer', id: t.id, chars: Array.from(text).length});
+    if (agent) return; // (V's own model says it: the tool's result.)
     if (t.hooks?.speak) t.hooks.speak(text, {kind: 'answer'});
     else if (t.hooks?.narrate) t.hooks.narrate({kind: 'answer', index: t.index, note: `请只讲下面这几句，自然地用你自己的话说出来，讲完停下：\n${screen.say.join('\n')}`});
   }
 
-  async function rewrite(t, question, askedAt) {
+  /** The rewrite writer's page for a question on the screen up now (a follow-up builds on the page an answer left up); null if none. */
+  async function pageFor(t, question) {
     // A follow-up ("再多一点") builds on the page the last answer left up; otherwise the screen as written.
     const base = t.patch?.screen ?? t.lesson.screens[t.index];
-    let controller = null;
+    if (!complete) return null;
     t.rewriteAbort?.abort();
-    if (complete) {
-      controller = new AbortController();
-      t.rewriteAbort = controller;
-      const timer = setTimeout(() => controller.abort(), rewriteTimeoutMs);
-      try {
-        let text = '';
-        for await (const chunk of complete({messages: rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), signal: controller.signal})) text += chunk;
-        clearTimeout(timer);
-        let parsed = parseRewrite(text, base, t.index);
-        if (!parsed && !controller.signal.aborted) {
-          // One more try, told what was wrong: the writer answered something that was not a valid page.
-          const retry = new AbortController();
-          t.rewriteAbort = retry;
-          const retryTimer = setTimeout(() => retry.abort(), Math.max(2000, rewriteTimeoutMs - 2500));
-          let again = '';
-          for await (const chunk of complete({messages: [...rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), {role: 'assistant', content: text.slice(0, 1200)}, {role: 'user', content: '上面这份输出没法当作一屏可用的页面（需要是 JSON：title、say、blocks，区块格式正确，至少 2 句 say，至少 1 个区块）。请只重新输出这个 JSON 对象本身。'}], signal: retry.signal})) again += chunk;
-          clearTimeout(retryTimer);
-          parsed = parseRewrite(again, base, t.index);
-          text = again;
-        }
-        if (!current(t) || t.phase !== 'rewriting' || t.asking !== question) return;
-        if (parsed) { t.history = [...(t.history ?? []), {role: 'user', text: question}, {role: 'assistant', text: parsed.say.join('')}].slice(-8); applyRewrite(t, parsed, question); return; }
-        record(t, {type: 'teach.rewrite-invalid', id: t.id, head: text.slice(0, 160)});
-      } catch (error) {
-        clearTimeout(timer);
-        if (!current(t) || t.phase !== 'rewriting' || t.asking !== question) return;
-        record(t, {type: 'teach.rewrite-failed', id: t.id, error: String(error?.message ?? error).slice(0, 140)});
-      } finally {
-        if (t.rewriteAbort === controller) t.rewriteAbort = null;
+    const controller = new AbortController();
+    t.rewriteAbort = controller;
+    const timer = setTimeout(() => controller.abort(), rewriteTimeoutMs);
+    try {
+      let text = '';
+      for await (const chunk of complete({messages: rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), signal: controller.signal})) text += chunk;
+      clearTimeout(timer);
+      let parsed = parseRewrite(text, base, t.index);
+      if (!parsed && !controller.signal.aborted) {
+        // One more try, told what was wrong: the writer answered something that was not a valid page.
+        const retry = new AbortController();
+        t.rewriteAbort = retry;
+        const retryTimer = setTimeout(() => retry.abort(), Math.max(2000, rewriteTimeoutMs - 2500));
+        let again = '';
+        for await (const chunk of complete({messages: [...rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), {role: 'assistant', content: text.slice(0, 1200)}, {role: 'user', content: '上面这份输出没法当作一屏可用的页面（需要是 JSON：title、say、blocks，区块格式正确，至少 2 句 say，至少 1 个区块）。请只重新输出这个 JSON 对象本身。'}], signal: retry.signal})) again += chunk;
+        clearTimeout(retryTimer);
+        parsed = parseRewrite(again, base, t.index);
+        text = again;
       }
+      if (!parsed) record(t, {type: 'teach.rewrite-invalid', id: t.id, head: text.slice(0, 160)});
+      else t.history = [...(t.history ?? []), {role: 'user', text: question}, {role: 'assistant', text: parsed.say.join('')}].slice(-8);
+      return parsed;
+    } catch (error) {
+      clearTimeout(timer);
+      record(t, {type: 'teach.rewrite-failed', id: t.id, error: String(error?.message ?? error).slice(0, 140)});
+      return null;
+    } finally {
+      if (t.rewriteAbort === controller) t.rewriteAbort = null;
     }
+  }
+
+  async function rewrite(t, question, askedAt) {
+    const parsed = await pageFor(t, question);
     if (!current(t) || t.phase !== 'rewriting' || t.asking !== question) return;
+    if (parsed) { applyRewrite(t, parsed, question); return; }
     // No usable rewrite: V answers the question in its own words instead, then goes back to the lesson.
     t.turn = 'narrate'; t.voiceKind = 'answer'; t.phase = 'answering';
     t.voiceKind = 'answer';
@@ -430,7 +458,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       t.asking = null; t.askedAt = null;
       if (t.patch) t.reveal = t.patch.screen.say.length;
       record(t, {type: 'teach.waiting', id: t.id, index: t.index, edited: Boolean(t.patch)});
-      t.phase = t.mode === 'silent' ? 'silent' : 'paused';
+      t.phase = t.mode === 'silent' ? 'silent' : agent ? 'talking' : 'paused';
       publish(t);
       return;
     }
@@ -616,9 +644,115 @@ export function createTeachService({complete = null, now = () => Date.now(), log
         return;
       }
       if (event.role === 'user' && event.final) {
-        userSaid(t, event.text, event.typed || event.source === 'typed' ? 'typed' : 'voice');
+        if (agent) heard(t, event.text, event.typed || event.source === 'typed' ? 'typed' : 'voice');
+        else userSaid(t, event.text, event.typed || event.source === 'typed' ? 'typed' : 'voice');
       }
     }
+  }
+
+  /**
+   * The caller spoke on a lesson that is a goal (agent): V's model takes the turn and decides; the lesson only stops
+   * where it was and waits for its tools. In silent mode the words are the lesson's: a question for V is handed on.
+   */
+  function heard(t, text, kind) {
+    if (!current(t) || !t.started) return;
+    const said = clean(text, 300);
+    if (!said) return;
+    if (t.mode === 'silent' && kind !== 'typed') {
+      record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length});
+      void isQuestion(t, said).then(yes => {
+        if (!current(t) || t.mode !== 'silent') return;
+        if (yes) { record(t, {type: 'teach.forwarded', id: t.id}); t.hooks?.forward?.(said); }
+        else record(t, {type: 'teach.ignored', id: t.id});
+      });
+      return;
+    }
+    if (t.mode === 'silent') return;
+    clearTimeout(t.pauseTimer); clearTimeout(t.listenTimer); clearTimeout(t.speechTimer);
+    t.pause += 1;
+    if (t.phase === 'narrating' && t.turn === 'narrate') t.resumeAt = t.reveal;
+    if (t.phase === 'prompting' || t.phase === 'listening' || t.phase === 'replying') t.resumeAt = t.lesson.screens[t.index].say.length;
+    if (['narrating', 'prompting', 'listening', 'replying', 'answering', 'paused'].includes(t.phase)) {
+      t.awaiting = ['prompting', 'listening'].includes(t.phase) && t.prompt ? {ask: t.prompt, answer: t.promptAnswer} : t.phase === 'talking' ? t.awaiting : null;
+      t.phase = 'talking'; t.turn = null; t.speechDone = false;
+    }
+    record(t, {type: 'teach.heard', id: t.id, kind, chars: said.length, awaiting: Boolean(t.awaiting)});
+    publish(t);
+  }
+
+  /** The lesson as a goal on the call (realtime-direct-tools/call-goal.mjs). */
+  function goalOf(id) {
+    const t0 = get(id);
+    if (!t0) return null;
+    return {
+      kind: 'lesson', title: `把《${t0.lesson.title}》这堂课讲完`,
+      instructions: LESSON_GOAL_INSTRUCTIONS, tools: LESSON_GOAL_TOOLS,
+      drops: ['explain_on_board', 'play_lesson'],
+      ownsTurn: () => get(id)?.mode === 'silent',
+      state: () => goalState(get(id)),
+      call: (name, args) => goalTool(get(id), name, args),
+    };
+  }
+
+  function goalState(t) {
+    if (!t) return '';
+    const total = t.lesson.screens.length, screen = t.lesson.screens[t.index];
+    const lines = [`课：《${t.lesson.title}》${t.lesson.audience ? `（${t.lesson.audience}）` : ''}，共 ${total} 屏；现在在第 ${t.index + 1} 屏「${screen?.title ?? ''}」。`];
+    const asked = t.patch?.question ?? t.asking;
+    if (t.mode === 'silent') lines.push('静音模式：老师在讲。不要主动说话，只回答直接问你的问题。');
+    if (t.phase === 'narrating') lines.push(`你正在讲这一屏（讲稿 ${screen?.say.length ?? 0} 句，讲到第 ${Math.max(1, t.reveal)} 句）。`);
+    if (t.phase === 'prompting' || t.phase === 'listening') lines.push(`你在问他：「${t.prompt}」，等他回答。`);
+    if (t.phase === 'replying') lines.push('你在回应他的回答。');
+    if (t.phase === 'rewriting') lines.push(`正在为「${asked}」改写这一页。`);
+    if (t.phase === 'answering') lines.push(`屏幕上是为「${asked}」改写的这一页，你在照它讲。`);
+    if (t.phase === 'talking') {
+      lines.push(t.resumeAt >= (screen?.say.length ?? 0) ? '对方插话时这一屏已经讲完。' : `对方插话时这一屏讲到第 ${t.resumeAt} 句（共 ${screen?.say.length ?? 0} 句），lesson_continue 会从第 ${t.resumeAt + 1} 句接着讲。`);
+      if (t.patch) lines.push(`屏幕上现在是为「${t.patch.question}」改写的那一页。`);
+      if (t.awaiting) lines.push(`你刚问过他：「${t.awaiting.ask}」${t.awaiting.answer ? `，参考答案：${t.awaiting.answer}` : ''}。他要是在回答这个问题，先回应（答对具体夸，答错温柔说出正确想法），然后直接调用 lesson_continue，不用再问他要不要继续。`);
+      lines.push('插话处理完、他没有新问题或者想接着听时，调用 lesson_continue；拿不准就先问一句。');
+    }
+    if (t.phase === 'done') lines.push('这堂课讲完了。可以简单总结、回答问题；对方要下课就调用 lesson_end。');
+    return lines.join('\n');
+  }
+
+  async function goalTool(t, name, args = {}) {
+    if (!t || !current(t)) return {ok: false, error: '这堂课已经结束了'};
+    record(t, {type: 'teach.tool', id: t.id, name});
+    if (name === 'lesson_page') {
+      const question = clean(args.request, 300);
+      if (!question) return {ok: false, error: '缺 request：对方的原话'};
+      clearTimeout(t.pauseTimer); clearTimeout(t.listenTimer);
+      if (t.phase === 'narrating' && t.turn === 'narrate') t.resumeAt = t.reveal;
+      const at = now();
+      t.asking = question; t.askedAt = at; t.phase = 'rewriting'; t.turn = null; t.pause += 1;
+      publish(t);
+      const page = await pageFor(t, question);
+      if (!current(t) || t.asking !== question) return {ok: false, error: '对方又说了别的，这一页没有改'};
+      if (!page) {
+        t.asking = null; t.askedAt = null; t.phase = 'talking'; publish(t);
+        return {ok: false, instruction: '这一页没改成。用你自己的话简短回答他（两三句），然后看他还要不要别的，或者接着上课。'};
+      }
+      applyRewrite(t, page, question);
+      return {ok: true, say: page.say, instruction: '页面已经改好，画面会跟着你的话出现。现在就照这几句讲给他听（可以稍微口语化，但别漏、别加长），讲完停下，看他的反应决定接着改、回答，还是 lesson_continue。'};
+    }
+    if (name === 'lesson_continue') {
+      if (t.phase === 'done') return {ok: true, done: true, instruction: '这堂课已经讲完了。'};
+      t.awaiting = null; t.prompt = null; t.promptAnswer = null;
+      goOn(t);
+      return {ok: true, instruction: '课件接着讲了：这一轮你不用再说话，最多一句很短的过渡（比如「好，我们接着看」）。'};
+    }
+    if (name === 'lesson_goto') {
+      const screen = Number(args.screen);
+      if (!Number.isInteger(screen) || screen < 1 || screen > t.lesson.screens.length) return {ok: false, error: `没有第 ${args.screen} 屏（共 ${t.lesson.screens.length} 屏）`};
+      t.awaiting = null;
+      goto(t.id, screen - 1);
+      return {ok: true, instruction: `课件跳到了第 ${screen} 屏，马上开始讲：这一轮你不用再说话。`};
+    }
+    if (name === 'lesson_end') {
+      record(t, {type: 'teach.end', id: t.id});
+      return {ok: true, end: true, instruction: '课结束了，回到平常的通话。用一句话跟他道别这堂课（比如「今天的课就到这里」），然后就像平常一样聊。'};
+    }
+    return {ok: false, error: '没有这个工具'};
   }
 
   /** The page's 「继续」 button: as if the child said it. */
@@ -629,5 +763,5 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     return snapshot(t);
   }
 
-  return {open, close, attach, get, state, subscribe, watch, waitFor, logOf, start, setMode, goto, resume, voiceEvent, snapshot, rewriteMessages};
+  return {open, close, attach, get, state, subscribe, watch, waitFor, logOf, start, setMode, goto, resume, voiceEvent, snapshot, rewriteMessages, goalOf};
 }

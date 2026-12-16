@@ -30,6 +30,7 @@ import {V_FRONTEND_PERSONA} from '../gpt-live-h5/persona.mjs';
 import {V_CONVERSATION_PERSONA,V_CORE_PERSONA} from './live-dialogue-policy.mjs';
 import {V_ONE_VOICE_POLICY} from '../gpt-live-h5/one-voice-policy.mjs';
 import {TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_DELEGATE_TOOL,LOCATION_CONTROL_TOOL,createToolExecutor,validateTool,processExited,withExecutionLines,withCameraFrame} from './tools.mjs';
+import {goalHandles} from './call-goal.mjs';
 import {LESSON_ROUTING,LESSON_TOOL,PARALLEL_ROUTING,THINK_ROUTING,THINK_TOOL,PLAY_LESSON_TOOL,PLAY_LESSON_ROUTING,asksForLesson,lessonResearch} from './tools.mjs';
 import {createLiteLookups,sayAs,lookupText} from '../gpt-live-h5/lite-backend.mjs';
 import {PLACES_ROUTING,PLACES_TOOL,ROUTE_TOOL,recommendPlaces,showRoute} from './places-call.mjs';
@@ -162,7 +163,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,lessonGoal=null,onLessonEnd=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -353,6 +354,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):id==='gpt-live-11'?typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function':id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&ultra?.asrKey):id==='grok'&&Boolean(apiKeys.grok);
   const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...(m.id==='ultra'&&apiKeys.seedrealtime?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(m.id==='gpt-live-11'?{model:gptLive?.model??m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:m.id==='gpt-live-11'?'subscription':'api',nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
+  // A lesson on an Ultra call is a goal on the call (call-goal.mjs): the call keeps its tools and its model hears the
+  // caller; otherwise (another voice model, no `lessonGoal`) the lesson takes the call over (no tools, its own rules).
+  const goalMode=s=>Boolean(lessonGoal)&&traitsOf(s).callGoals===true;
+  const lessonTakesOver=s=>Boolean(s?.teachLesson)&&!goalMode(s);
+  const applyGoal=s=>{
+    if(!s?.teachLesson||!goalMode(s)||typeof s.bridge?.setGoal!=='function')return false;
+    const goal=lessonGoal(s.id);if(!goal)return false;
+    s.goal=goal;s.bridge.setGoal(goal);return true;
+  };
   const emit=(s,value)=>{
     if(!current(s))return;
     const message={...value,voiceSessionId:s.id};
@@ -572,7 +582,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // takes one (`typedInput`): as text, or said aloud as the caller's own turn.
   const deliverTyped=async(s,text)=>{
     // In a lesson call the keyboard is the learner's question: the lesson part answers it (and rewrites the page).
-    if(s.teachLesson){s.latestUserTurn=Object.freeze({text,receivedAt:new Date().toISOString()});s.callerTyped(text);return {ok:true,forwardedToVoice:true,queued:false};}
+    if(lessonTakesOver(s)){s.latestUserTurn=Object.freeze({text,receivedAt:new Date().toISOString()});s.callerTyped(text);return {ok:true,forwardedToVoice:true,queued:false};}
     const speech=voiceTraits(s).typedInput==='speech';
     if(speech&&(!typedSpeech||typeof s.bridge.sendTypedSpeech!=='function'))return {ok:false,error:'这个模型现在收不到打字，请直接说。'};
     s.latestUserTurn=Object.freeze({text,receivedAt:new Date().toISOString()});
@@ -1145,11 +1155,29 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     }
     const onToolCall=async call=>{
       if(!current(s))return;
+      // The call's goal (a lesson): its own tools. One that ends it puts the call back as it was.
+      if(s.goal&&goalHandles(s.goal,call.name)){
+        audit({type:'goal.tool',voiceSessionId:s.id,kind:s.goal.kind,name:call.name});
+        let result;
+        try{result=await s.goal.call(call.name,call.args??{});}catch(error){result={ok:false,error:String(error?.message??error).slice(0,200)};}
+        if(!current(s))return;
+        if(result?.end){s.goal=null;s.teachLesson=null;try{s.bridge?.setGoal?.(null);}catch{}try{onLessonEnd(s.id);}catch{}}
+        const {end,...shown}=result??{ok:false};
+        try{s.bridge?.submitToolResult(call.callId,shown);}catch{}
+        return;
+      }
       // The teaching edition: "讲某某那堂课" opens that stored lesson on this call and hands it to the lesson mode.
       if(call.name===PLAY_LESSON_TOOL.name){
         const wanted=typeof call.args?.name==='string'?call.args.name.slice(0,80):'';
         let found=null;
         try{found=await playLesson?.(s.id,wanted);}catch{}
+        if(found?.ok&&goalMode(s)){
+          s.teachLesson=found.lesson;
+          try{s.bridge?.submitToolResult(call.callId,{ok:true,opened:found.title,instruction:'课件已经打开在屏幕上，开始上课。只说一句很短的开场（不超过 10 个字），然后停下；课件马上安排你讲第一屏。'});}catch{}
+          applyGoal(s);
+          try{found.start?.();}catch{}
+          return;
+        }
         if(found?.ok){
           s.teachLesson=found.lesson;
           try{s.bridge?.submitToolResult(call.callId,{ok:true,opened:found.title,instruction:'课件已经打开，屏幕进入课件讲解模式。只说一句很短的开场（不超过 10 个字），然后停下；接下来课件系统会安排你讲哪一屏，不要自己开始讲，也不要调用其他工具。'});}catch{}
@@ -1566,7 +1594,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     const routeOutput=(kind,value,deliver)=>{if(!current(s))return;if(!s.speakerRouting||!speakerRouting?.dispatch?.(s.id,kind,value,deliver))deliver();};
     const hostCallControl=!s.unidentified&&Boolean(speakerRouting?.controlsEnding?.(s.id));
     const nativeShortcuts=new Set(['read','exec','process','memory_search','web_search','web_fetch']);
-    const tools=s.teachLesson?[]:sessionTools(s).map(tool=>tvControlTool(tool,s.tvControls)).filter(tool=>tool.name===LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
+    const tools=lessonTakesOver(s)?[]:sessionTools(s).map(tool=>tvControlTool(tool,s.tvControls)).filter(tool=>tool.name===LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
     // (A lesson looks things up only with a tool this caller was given.)
     s.toolNames=new Set(tools.map(tool=>tool.name));
     // The lite backend's lookups (lite-backend.mjs): read-only tools this caller was given, never for a guest. What the call
@@ -1597,13 +1625,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
     const instructionCatalog=entries.map(entry=>(searchAck&&isSearchTool(entry.id)||s.mediaCliAvailable&&entry.id==='exec')?{...entry,description:voiceTools.find(tool=>tool.name===entry.id)?.description??entry.description}:entry);
     const directOptions={liveCadence:traitsOf(s).liveCadence,surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool};
-    const baseInstructions=s.teachLesson?TEACH_MODE_INSTRUCTIONS:s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,directOptions);
+    const baseInstructions=lessonTakesOver(s)?TEACH_MODE_INSTRUCTIONS:s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(instructionCatalog,context,s.model,directOptions);
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
     const request={providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
-      ...(s.teachLesson?{teaching:true}:{}),
+      ...(lessonTakesOver(s)?{teaching:true}:{}),
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       isPlaybackEcho:(text,{after=false}={})=>playbackEchoGuard&&s.surface==='phone'&&(after||s.playing===true)&&s.playbackText.echo(text,{after}),
@@ -1786,6 +1814,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         :new GrokVoiceBridge(owned,{createWebSocket,apiKey:apiKeys.grok,model:grokModel,voice:s.voice,speed:grokSpeed,expressiveTags:grokExpressiveTags});
     };
     s.bridge=makeBridge();
+    applyGoal(s);
     // A message the caller typed is their turn in the conversation, recorded as one at once, whatever model speaks.
     s.callerTyped=text=>request.onTranscript('user',text,true,undefined,{turnId:`typed-${randomUUID()}`,typed:true});
     // What V and the caller are discussing (discussion.mjs), kept current the way the device's state is.
@@ -1931,7 +1960,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         const lane={discard,get available(){return state==='pending'&&bridge?.ready===true;},forward:audio=>{if(state==='pending')bridge.sendAudio(audio);},
           commit(){
             if(!current(s)||!lane.available)return false;
-            const old=s.bridge;s.providerGeneration=(s.providerGeneration??0)+1;s.bridge=bridge;s.personaKey=key;state='active';s.stagedBridges.delete(lane);
+            const old=s.bridge;s.providerGeneration=(s.providerGeneration??0)+1;s.bridge=bridge;applyGoal(s);s.personaKey=key;state='active';s.stagedBridges.delete(lane);
             if([...s.toolOwners.values()].includes(old))s.retiredBridges.add(old);else old.close();
             audienceKeys.set(bridge,key);contextHeld(s);
             const pending=queued;queued=[];for(const deliver of pending){if(!current(s)||s.bridge!==bridge)break;deliver();}
@@ -1949,7 +1978,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(s.personaKey===key&&s.bridge.ready){audienceKeys.set(s.bridge,key);contextHeld(s);return;}
         const old=s.bridge;
         const historyContext=history.length?'\n近期已获准的对话，仅供衔接，不逐条朗读：'+JSON.stringify(history):'';
-        const next=makeBridge(request.instructions+'\n\n'+instructions+historyContext);s.bridge=next;
+        const next=makeBridge(request.instructions+'\n\n'+instructions+historyContext);s.bridge=next;applyGoal(s);
         if([...s.toolOwners.values()].includes(old))s.retiredBridges.add(old);else old.close();
         await next.connect();if(!current(s)||s.bridge!==next){next.close();throw Error('人物准备已取消');}s.personaKey=key;audienceKeys.set(next,key);contextHeld(s);
       },
@@ -1970,6 +1999,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     /** A lesson call's voice is run by the lesson part: say this line as written, or ask V to narrate a note in its own words. */
     teachingSpeak(id,text){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;s.bridge.speakProgress?.(text,{source:'injected-speech'});return true;},
     teachingNarrate(id,note){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;if(typeof s.bridge.queueUserMessage==='function')s.bridge.queueUserMessage(note);else if(typeof s.bridge.sendUserMessage==='function')s.bridge.sendUserMessage(note);else s.bridge.queueTurn?.(note);return true;},
+    teachingForward(id){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;if(typeof s.bridge.takeTurn==='function'){s.bridge.takeTurn();return true;}return false;},
     teachingStop(id){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;s.bridge.handleBargeIn?.({confirmed:true});s.bridge.clearQueue?.();return true;},
     openDeviceChannel({voiceSessionId,nativeDeviceActions,terminalKind='web',unidentified=false,callerIdentity,gateway:callGateway=gateway,agentId='makaron',sessionKey,backendDeviceURL,send,isCurrent,onContext=()=>{}}){
       if(unidentified||!nativeDeviceActions||typeof voiceSessionId!=='string'||!voiceSessionId||voiceSessionId.length>160||typeof isCurrent!=='function'||typeof send!=='function')return null;

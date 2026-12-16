@@ -525,7 +525,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if(teachLesson&&teach){
           const voiceSessionId=reservation.voiceSessionId;
           teach.open(voiceSessionId,teachLesson);
-          teach.attach(voiceSessionId,{narrate:payload=>directVoice.teachingNarrate(voiceSessionId,typeof payload==='string'?payload:payload?.note??''),speak:text=>directVoice.teachingSpeak(voiceSessionId,text),stop:()=>directVoice.teachingStop(voiceSessionId)});
+          teach.attach(voiceSessionId,{narrate:payload=>directVoice.teachingNarrate(voiceSessionId,typeof payload==='string'?payload:payload?.note??''),speak:text=>directVoice.teachingSpeak(voiceSessionId,text),stop:()=>directVoice.teachingStop(voiceSessionId),forward:()=>directVoice.teachingForward(voiceSessionId)});
         }
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
         carryOn(context,reservation.voiceSessionId);
@@ -1845,8 +1845,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       return {chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
     })():null;
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.
-    const teach=createTeachService({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:String(process.env.VOICE_LESSON_REWRITE_MAX_TOKENS??'1400')}),log:event=>console.info(JSON.stringify(event))});
-    const hooksFor = id => ({narrate: payload => directVoice.teachingNarrate(id, typeof payload === 'string' ? payload : payload?.note ?? ''), speak: text => directVoice.teachingSpeak(id, text), stop: () => directVoice.teachingStop(id)});
+    // (VOICE_LESSON_AGENT=0: the lesson takes an Ultra call over, as before the lesson was a goal on the call.)
+    const teach=createTeachService({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:String(process.env.VOICE_LESSON_REWRITE_MAX_TOKENS??'1400')}),log:event=>console.info(JSON.stringify(event)),agent:process.env.VOICE_LESSON_AGENT!=='0'});
+    const hooksFor = id => ({narrate: payload => directVoice.teachingNarrate(id, typeof payload === 'string' ? payload : payload?.note ?? ''), speak: text => directVoice.teachingSpeak(id, text), stop: () => directVoice.teachingStop(id), forward: () => directVoice.teachingForward(id)});
     // "讲某某那堂课": find the published lesson by what the caller said, open it on the call, and let the lesson mode start.
     const playLesson = async (voiceSessionId, query) => {
       if (!teach || !lessons) return {ok: false};
@@ -1878,7 +1879,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       teach.attach(voiceSessionId, hooksFor(voiceSessionId));
       return {ok: true, lesson: pick, title: pick.title, start: () => teach.start(voiceSessionId)};
     };
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,ultra:ultraVoice,places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',onSessionEvent:(id,event)=>teach.voiceEvent(id,event),playLesson,
+    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,ultra:ultraVoice,
+      ...(process.env.VOICE_LESSON_AGENT!=='0'?{lessonGoal:id=>teach.goalOf(id),onLessonEnd:id=>teach.close(id)}:{}),places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',onSessionEvent:(id,event)=>teach.voiceEvent(id,event),playLesson,
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
