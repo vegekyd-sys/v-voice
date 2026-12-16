@@ -274,3 +274,20 @@ test('mac host readiness refuses unless the relay line is the configured one', a
   assert.deepEqual((await hostWith('4321', {outgoingCallerIdKnown:false, outgoingCallerIdTail:null}).readiness()).problems, ['caller-line-mismatch']);
   assert.deepEqual((await hostWith(undefined, {outgoingCallerIdKnown:true, outgoingCallerIdTail:'4321'}).readiness()).problems, ['caller-line-unconfigured']);
 });
+
+test('mac host readiness falls back to the last relay device when macOS reports no caller id', async () => {
+  const hostWith = (opts, relay) => createMacHost({toolsDir:'/opt/v-pstn/mac', ...opts, spawn:(bin, args) => {
+    const child = new EventEmitter();child.stdout = new EventEmitter();child.stderr = new EventEmitter();child.kill = () => {};
+    const reply = args[0] === 'relay-status' ? {ok:true, relayCallingEnabled:true, supportsTelephonyRelayCalling:true, outgoingCallerIdKnown:false, outgoingCallerIdTail:null, ...relay}
+      : args[0] === 'preflight' ? {permissions:{microphone:'granted', audioCapture:'granted'}, blackHole:{name:'BlackHole 2ch'}} : {ok:true, surfaces:[]};
+    setImmediate(() => {child.stdout.emit('data', JSON.stringify(reply) + '\n');child.emit('close', 0);});
+    return child;
+  }});
+  const SIM_IPHONE = '00000000-AAAA-BBBB-CCCC-000000000001', OTHER = '00000000-AAAA-BBBB-CCCC-000000000002';
+  assert.deepEqual((await hostWith({callerTail:'4321', callerDevice:SIM_IPHONE}, {lastOutgoingDevice:SIM_IPHONE}).readiness()).problems, []);
+  // The last relayed call went out on someone else's iPhone: refuse until a person checks.
+  assert.deepEqual((await hostWith({callerTail:'4321', callerDevice:SIM_IPHONE}, {lastOutgoingDevice:OTHER}).readiness()).problems, ['caller-line-mismatch']);
+  assert.deepEqual((await hostWith({callerTail:'4321'}, {lastOutgoingDevice:SIM_IPHONE}).readiness()).problems, ['caller-line-mismatch']);
+  // A reported caller id still wins over the device id.
+  assert.deepEqual((await hostWith({callerTail:'4321', callerDevice:SIM_IPHONE}, {outgoingCallerIdTail:'9999', lastOutgoingDevice:SIM_IPHONE}).readiness()).problems, ['caller-line-mismatch']);
+});

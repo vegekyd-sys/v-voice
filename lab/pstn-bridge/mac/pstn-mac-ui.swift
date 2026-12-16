@@ -136,9 +136,15 @@ func relayStatus() -> [String: Any] {
   // Never print the caller ID itself: only whether the iPhone reports one and
   // its last four digits, so the host can refuse to dial from the wrong line.
   let digits = caller.map { String(describing: $0).filter(\.isNumber) } ?? ""
+  // Which iPhone carried the last relayed call. TUCallCapabilities'
+  // outgoingRelayCallerID stayed nil even across successful relay calls on
+  // macOS 26.1, and lastKnownOutgoingCallerID went stale; this device id did
+  // switch to the SIM's iPhone after its first call (seen 2026-12-16).
+  let lastDevice = UserDefaults(suiteName: "com.apple.TelephonyUtilities")?.string(forKey: "kLastKnownOutgoingCallerDeviceIdentifier")
   return ["ok": true, "relayCallingEnabled": b("isRelayCallingEnabled"), "supportsTelephonyRelayCalling": b("supportsTelephonyRelayCalling"),
           "relayCallingAvailability": i("relayCallingAvailability"), "outgoingCallerIdKnown": caller != nil,
-          "outgoingCallerIdTail": digits.count >= 4 ? String(digits.suffix(4)) : NSNull()]
+          "outgoingCallerIdTail": digits.count >= 4 ? String(digits.suffix(4)) : NSNull(),
+          "lastOutgoingDevice": lastDevice ?? NSNull()]
 }
 
 switch CommandLine.arguments.dropFirst().first ?? "" {
