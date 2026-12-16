@@ -276,7 +276,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     record(t, {type: 'teach.start', id: t.id, mode: t.mode});
     if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
     // A goal: V takes the lesson from here, screen by screen; the lesson only says where to begin.
-    if (agent) { t.phase = 'narrating'; present(t); publish(t); t.hooks?.narrate?.({kind: 'start', index: 0, note: '【开始上课】课件已经在画板上了，从第 1 屏讲起。'}); return; }
+    if (agent) { t.phase = 'narrating'; t.turnedAt = now(); t.saidOnScreen = 0; present(t); publish(t); t.hooks?.narrate?.({kind: 'start', index: t.index, note: `【开始上课】课件已经在画板上了，从第 ${t.index + 1} 屏「${t.lesson.screens[t.index].title}」讲起。`}); return; }
     narrate(t, 0);
   }
 
@@ -882,6 +882,14 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     return {ok: false, error: '没有这个工具'};
   }
 
+  /** A class begun at another screen than the first (a chapter tapped on the cover): before it starts. */
+  function startFrom(id, index) {
+    const t = get(id);
+    if (!t || t.started) return;
+    t.index = Math.max(0, Math.min(t.lesson.screens.length - 1, Number(index) | 0));
+    publish(t);
+  }
+
   /** The page's 「继续」 button: as if the child said it. */
   function resume(id) {
     const t = get(id);
@@ -890,5 +898,5 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     return snapshot(t);
   }
 
-  return {open, close, attach, get, state, subscribe, watch, waitFor, logOf, start, setMode, goto, resume, voiceEvent, snapshot, rewriteMessages, goalOf};
+  return {open, close, attach, get, state, subscribe, watch, waitFor, logOf, start, startFrom, setMode, goto, resume, voiceEvent, snapshot, rewriteMessages, goalOf};
 }

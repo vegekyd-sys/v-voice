@@ -122,7 +122,8 @@ if (document.querySelector) mountCallUi(document, view, {
     copyBinding: () => void copyIosBinding(),
     revokeBinding: id => void revokeIosBinding(id),
     closeSessionSheet: () => { view.set({ sessionSheet:null }); const url=new URL(window.location.href);url.searchParams.delete('call');window.history.replaceState(null,'',url); },
-    dial: () => { redials = 0; void startCall(); }, hangup: () => void stopCall(),
+    dial: () => { redials = 0; lessonStartAt = 0; void startCall(); }, hangup: () => void stopCall(),
+    dialLesson: index => { redials = 0; lessonStartAt = Math.max(0, Number(index) | 0); void startCall(); },
     redial: () => void stopCall().then(() => startCall()),
     resume: () => void recoverPlaybackGesture(),
     steer: text => sendSteer(text), cancelTasks: () => cancelTasks(),
@@ -150,12 +151,14 @@ let entryError = null;
 let callerEntry = "tianyi";
 let preferredPhoneInputPolicy = null;
 let webDialVersion = null, dialGreeting = false, standbyEnabled = false;
+// The screen a class begins at (a chapter tapped on the lesson's cover); 0, the first.
+let lessonStartAt = 0;
 let standbySocket, standbyRetry, desktopRequest, desktopDeviceActions, expiredDesktopId;
 const standbyStats={opens:0,closes:0,lastCode:0,prime:false};
 function callParameters(model, nativeDeviceActions) {
   const state = view.get();
   const params = {model, nativeDeviceActions};
-  if (lessonRequest) { params.lesson = lessonRequest.id; params.lessonKey = lessonRequest.key; }
+  if (lessonRequest) { params.lesson = lessonRequest.id; params.lessonKey = lessonRequest.key; if (lessonStartAt > 0) params.lessonScreen = lessonStartAt; }
   if (improvAvailable && model !== 'gpt-live') params.improvLive = true;
   if (model === 'seeduplex' && speakerCandidate()) {
     const policy = new URLSearchParams(location.search).get('inputPolicy') ?? preferredPhoneInputPolicy;

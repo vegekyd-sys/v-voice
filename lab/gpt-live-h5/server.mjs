@@ -525,6 +525,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if(teachLesson&&teach){
           const voiceSessionId=reservation.voiceSessionId;
           teach.open(voiceSessionId,teachLesson);
+          if(Number.isInteger(params.lessonScreen)&&params.lessonScreen>0)teach.startFrom(voiceSessionId,params.lessonScreen);
           teach.attach(voiceSessionId,{narrate:payload=>directVoice.teachingNarrate(voiceSessionId,typeof payload==='string'?payload:payload?.note??''),speak:text=>directVoice.teachingSpeak(voiceSessionId,text),stop:()=>directVoice.teachingStop(voiceSessionId),forward:()=>directVoice.teachingForward(voiceSessionId),page:(ops,holdMs)=>board?.page?.(voiceSessionId,ops,holdMs)});
         }
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});

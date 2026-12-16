@@ -5,14 +5,17 @@
 // caller says, so there is no button to go on.
 import React from 'react';
 
+const partsOf = block => [...(block.items ?? []), ...(block.cols ?? []), ...(block.nodes ?? []), ...(block.sides ?? [])];
 /** The first picture a screen names (an item's img, a column's or a node's, or a photo), for its chapter card. */
 function screenPicture(screen) {
   for (const block of screen?.blocks ?? []) {
     if (block.t === 'photo' && block.query) return block.query;
-    for (const part of [...(block.items ?? []), ...(block.cols ?? []), ...(block.nodes ?? []), ...(block.sides ?? [])]) if (part?.img) return part.img;
+    for (const part of partsOf(block)) if (part?.img) return part.img;
   }
   return '';
 }
+/** A screen with no picture shows its pieces' emoji on its card instead (a card left blank looked broken, 12-16). */
+const screenIcons = screen => (screen?.blocks ?? []).flatMap(block => partsOf(block).map(part => part?.icon).filter(Boolean)).slice(0, 4);
 
 export function LessonHome({state, actions}) {
   const meta = state.lesson;
@@ -48,11 +51,14 @@ export function LessonHome({state, actions}) {
         <h2>这堂课会讲</h2>
         <ol>
           {lesson.screens.map((screen, index) => {
-            const query = screenPicture(screen);
+            const query = screenPicture(screen), icons = query ? [] : screenIcons(screen);
+            // (A chapter is where the class begins when it is tapped.)
             return (
               <li key={screen.id}>
-                <span className="lh-thumb">{query ? <img src={picture(query)} alt="" loading="lazy" onError={event => { event.currentTarget.remove(); }} /> : null}<b>{index + 1}</b></span>
-                <span className="lh-name">{screen.title}</span>
+                <button type="button" className="lh-chapter" disabled={state.dial.disabled || dialing} onClick={() => actions.dialLesson(index)} title={`从第 ${index + 1} 屏开始上课`}>
+                  <span className="lh-thumb">{query ? <img src={picture(query)} alt="" loading="lazy" onError={event => { event.currentTarget.remove(); }} /> : icons.length ? <span className="lh-icons" aria-hidden="true">{icons.map((icon, at) => <i key={at}>{icon}</i>)}</span> : null}<b>{index + 1}</b><em>从这里开始 ▶</em></span>
+                  <span className="lh-name">{screen.title}</span>
+                </button>
               </li>
             );
           })}
