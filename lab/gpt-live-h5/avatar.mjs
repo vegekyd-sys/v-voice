@@ -9,6 +9,7 @@ export function createAvatarRenderer({ image, previous, load, reducedMotion = ()
   let version = 0, desired = null, closed = false, fade = null;
   return {
     async show(pose, frame = 0, evidence = {}) {
+      if (!image) return;
       const file = AVATAR_SEQUENCES[pose]?.[frame];
       if (closed || !file || desired === file) return;
       desired = file;
@@ -79,7 +80,8 @@ export function mountAvatar(document, window, {onDisplayed=()=>{},owner=()=>null
     if(typeof window.requestAnimationFrame!=='function')return;
     const ownOwner=owner();
     window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>{
-      const image=document.getElementById('avatar'),box=image.getBoundingClientRect();
+      const image=document.getElementById('avatar');if(!image)return;
+      const box=image.getBoundingClientRect();
       const expected=fileFor(id)?.replace('-512.webp',small?'-256.webp':'-512.webp');
       if(disposed||owner()!==ownOwner||document.hidden||!connected()||displayed?.id!==id||!image.complete||!image.naturalWidth
         ||!expected||!(image.currentSrc||image.src).endsWith('/'+expected)
@@ -92,7 +94,7 @@ export function mountAvatar(document, window, {onDisplayed=()=>{},owner=()=>null
       document.body.dataset.avatarPose=pose;
       displayed=avatarPicture(pose==='idle'?'idle':`${pose}-${frame}`);lastPictureAt=Date.now();
       recent.push(displayed.id);recent=recent.slice(-4);phase++;
-      document.getElementById('avatar').alt=displayed.label;
+      const face=document.getElementById('avatar');if(face)face.alt=displayed.label;
       document.body.dataset.avatarReaction=displayed.id;
       const trace=JSON.parse(document.body.dataset.avatarImageTimeline??'[]');
       trace.push({at:lastPictureAt,picture:displayed.id,anchor:anchor?.id??null,...evidence});

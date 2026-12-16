@@ -1163,6 +1163,31 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const keepalive = setInterval(() => res.write(": keepalive\n\n"), 15000); keepalive.unref();
         res.on("close", () => { clearInterval(keepalive); context.listeners.delete(res); }); return;
       }
+      if (pathname === '/api/teach' && req.method === 'GET') {
+        if (!teach) return json(res, 404, {error: '教学版还没打开'});
+        const active = context.active;
+        const watched = url.searchParams.get('voiceSessionId') ?? '';
+        if (!active?.direct || active.reservation.voiceSessionId !== watched) return json(res, 409, {error: '通话已结束，请重新开始'});
+        res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive'});
+        const push = value => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(value ?? {none: true})}\n\n`); };
+        const unwatch = teach.watch(watched, push);
+        const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 10000);
+        req.once('close', () => { unwatch(); clearInterval(beat); });
+        return;
+      }
+      if (pathname === '/api/teach/image' && req.method === 'GET') {
+        if (!teach || !lessonRoutes) return json(res, 404, {error: '教学版还没打开'});
+        const active = context.active;
+        const watched = url.searchParams.get('voiceSessionId') ?? '';
+        if (!active?.direct || active.reservation.voiceSessionId !== watched) return json(res, 409, {error: '通话已结束，请重新开始'});
+        const lesson = teach.get(watched)?.lesson, query = (url.searchParams.get('q') ?? '').slice(0, 60);
+        if (!lesson || !query) return json(res, 404, {error: '没有这张图'});
+        const found = await lessonRoutes.picture(lesson, query);
+        if (!found) return json(res, 404, {error: '没有找到这张图'});
+        res.writeHead(200, {'content-type': found.type, 'content-length': found.bytes.length, 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'});
+        res.end(found.bytes);
+        return;
+      }
       if (req.method !== "POST") return json(res, 404, { error: "没有这个入口" });
       if (pathname === '/api/reference-image') {
         const active = context.active;
@@ -1335,18 +1360,6 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       }
       // The classroom's live state (the teaching edition): what the lesson service has for this call, pushed as it changes.
       // Keyed by the call's own id and protected by the same call binding as the rest of the page's API.
-      if (pathname === '/api/teach' && req.method === 'GET') {
-        if (!teach) return json(res, 404, {error: '教学版还没打开'});
-        const active = context.active;
-        const watched = url.searchParams.get('voiceSessionId') ?? '';
-        if (!active?.direct || active.reservation.voiceSessionId !== watched) return json(res, 409, {error: '通话已结束，请重新开始'});
-        res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive'});
-        const push = value => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(value ?? {none: true})}\n\n`); };
-        const unwatch = teach.watch(watched, push);
-        const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 10000);
-        req.once('close', () => { unwatch(); clearInterval(beat); });
-        return;
-      }
       if (pathname === '/api/teach' && req.method === 'POST') {
         if (!teach) return json(res, 404, {error: '教学版还没打开'});
         const active = context.active;
@@ -1355,19 +1368,6 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (params.action === 'goto') return json(res, 200, {ok: true, state: teach.goto(params.voiceSessionId, params.index)});
         if (params.action === 'start') { teach.start(params.voiceSessionId); return json(res, 200, {ok: true, state: teach.state(params.voiceSessionId)}); }
         return json(res, 400, {error: '没有这个操作'});
-      }
-      if (pathname === '/api/teach/image' && req.method === 'GET') {
-        if (!teach || !lessonRoutes) return json(res, 404, {error: '教学版还没打开'});
-        const active = context.active;
-        const watched = url.searchParams.get('voiceSessionId') ?? '';
-        if (!active?.direct || active.reservation.voiceSessionId !== watched) return json(res, 409, {error: '通话已结束，请重新开始'});
-        const lesson = teach.get(watched)?.lesson, query = (url.searchParams.get('q') ?? '').slice(0, 60);
-        if (!lesson || !query) return json(res, 404, {error: '没有这张图'});
-        const found = await lessonRoutes.picture(lesson, query);
-        if (!found) return json(res, 404, {error: '没有找到这张图'});
-        res.writeHead(200, {'content-type': found.type, 'content-length': found.bytes.length, 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'});
-        res.end(found.bytes);
-        return;
       }
       if (pathname === '/api/board-assets') {
         // The call's shelf of made things (board-assets.mjs): what each id on the board is, which
