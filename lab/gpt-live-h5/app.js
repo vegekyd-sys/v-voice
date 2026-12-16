@@ -966,7 +966,8 @@ function openLessonFeed(active) {
           if (at !== active.lessonPageAt) { active.lessonPageAt = at; active.boardAssets?.poke(); }
           view.set({lessonState: state});
         }
-        else if (!state) { if (active.lessonListen === false) { active.lessonListen = undefined; setMuted(false); } if (lessonRequest) await wait(350); }
+        // No lesson (any more) on the call: the next wait is the server's long one for a lesson to begin, not a loop.
+        else if (!state) { since = -1; if (active.lessonListen === false) { active.lessonListen = undefined; setMuted(false); } await wait(lessonRequest ? 350 : 1000); }
       } catch { if (stop.signal.aborted || !lessonRequest) break; await wait(300); }
     }
   })();

@@ -97,7 +97,7 @@ export function LessonMode({state, actions}) {
     const key = event => {
       if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
       const dir = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(event.key) ? 1 : ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(event.key) ? -1 : 0;
-      if (!dir || event.key === 'Enter' && event.target?.closest?.('button, a')) return;
+      if (!dir || (event.key === 'Enter' || event.key === ' ') && event.target?.closest?.('button, a, [role="button"]')) return;
       event.preventDefault(); actions.lessonStep(dir);
     };
     const click = event => {

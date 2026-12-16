@@ -355,3 +355,32 @@ test("opening the personal page renews a cookie from before, through the real st
   const refused = await f.request("/voice/api/status?entry=tianyi");
   assert.equal(refused.status, 401); assert.equal(refused.headers.get("set-cookie"), null);
 });
+
+test('a lesson\'s link signs a browser in for that lesson only: no ordinary call, no other API, no list of every lesson', async t => {
+  const {mkdtemp} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {createLessonStore} = await import('./lesson-store.mjs');
+  const {createTeachService} = await import('./lesson-teach.mjs');
+  const store = createLessonStore({dir: await mkdtemp(join(tmpdir(), 'lessons-'))});
+  const made = await store.create({title: '影子是怎么来的', audience: '小朋友', minutes: 5, screens: [{id: 's1', title: '影子', say: ['手电筒一照，墙上就有一只小兔子。'], blocks: [{id: 'n', t: 'sticky', text: '光被挡住 = 影子'}]}]});
+  await store.publish(made.id);
+  const other = await store.create({title: '另一堂课', audience: '小朋友', minutes: 5, screens: [{id: 's1', title: '别的', say: ['这是另一堂课。'], blocks: [{id: 'n', t: 'sticky', text: '别的'}]}]});
+  const {request, visitor} = await fixture(t, {lessons: {store, playUrl: () => ''}, teach: createTeachService()});
+  const lesson = await store.read(made.id);
+  const page = await request(`/voice/?lesson=${made.id}&k=${encodeURIComponent(lesson.token)}`);
+  assert.equal(page.status, 200);
+  const set = page.headers.get('set-cookie') ?? '';
+  assert.match(set, /^v_voice_lesson=/u, 'the lesson cookie, not the entry\'s own');
+  const cookie = set.split(';', 1)[0];
+  // An ordinary call and the entry's other APIs are closed to it.
+  const call = await request('/voice/api/session', cookie, {model: 'gpt-live'});
+  assert.equal(call.status, 403);
+  assert.equal((await request('/voice/api/access', cookie, {})).status, 403);
+  // The lessons desk (every lesson with its key) is the entry's own.
+  const desk = await request(`/voice/lessons?k=${encodeURIComponent(lesson.token)}`, cookie);
+  assert.doesNotMatch(await desk.text(), new RegExp((await store.read(other.id)).token));
+  const own = await visitor();
+  const full = await request('/voice/lessons', own);
+  assert.match(await full.text(), new RegExp((await store.read(other.id)).token), 'the entry\'s own browser still sees them all');
+});

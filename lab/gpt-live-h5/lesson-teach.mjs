@@ -238,7 +238,10 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       const done = value => { if (settled) return; settled = true; if (timer) clearTimeout(timer); unwatch?.(); resolve(value ?? null); };
       const current = state(id);
       if (current && current.seq !== since) { resolve(current); return; }
+      // (A lesson already gone answers at once; the watcher is removed then too, not left behind — PR #432 review.)
+      if (!current && since >= 0) { resolve(null); return; }
       unwatch = watch(id, value => { if (!value) { if (since >= 0) done(null); } else if (value.seq !== since) done(value); });
+      if (settled) unwatch();
       timer = setTimeout(() => done(state(id)), Math.max(100, Math.min(12000, timeoutMs)));
       timer.unref?.();
     });

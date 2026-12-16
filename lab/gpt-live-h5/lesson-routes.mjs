@@ -72,17 +72,20 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         const given = url.searchParams.get('k') ?? '';
         const rows = await store.list();
         const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
-        if (!anyKey && !hasLessonVisitor?.(req)) { send(res, 403, '<!doctype html><meta charset="utf-8"><title>V 课件</title><p style="font:16px system-ui;padding:40px">请从任意一堂课的预览链接进入（链接里带着钥匙）。</p>', 'text/html; charset=utf-8'); return true; }
+        const own = hasLessonVisitor?.(req);
+        if (!anyKey && !own) { send(res, 403, '<!doctype html><meta charset="utf-8"><title>V 课件</title><p style="font:16px system-ui;padding:40px">请从任意一堂课的预览链接进入（链接里带着钥匙）。</p>', 'text/html; charset=utf-8'); return true; }
         if (anyKey) grantLessonVisitor?.(req, res);
-        send(res, 200, lessonsAdminPage({lessons: lessonsListPayload(rows), key: anyKey ? given : ''}), 'text/html; charset=utf-8');
+        // (A lesson's key shows that lesson; only the entry's own browser sees every lesson and its key — PR #432 review.)
+        send(res, 200, lessonsAdminPage({lessons: lessonsListPayload(own ? rows : rows.filter(row => lessonKeyOk(row, given))), key: anyKey ? given : ''}), 'text/html; charset=utf-8');
         return true;
       }
       if (req.method === 'GET' && pathname === '/api/lessons') {
         const given = url.searchParams.get('k') ?? '';
         const rows = await store.list();
         const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
-        if (!anyKey && !hasLessonVisitor?.(req)) { send(res, 403, {error: '没有权限'}); return true; }
-        send(res, 200, {lessons: lessonsListPayload(rows)}); return true;
+        const own = hasLessonVisitor?.(req);
+        if (!anyKey && !own) { send(res, 403, {error: '没有权限'}); return true; }
+        send(res, 200, {lessons: lessonsListPayload(own ? rows : rows.filter(row => lessonKeyOk(row, given)))}); return true;
       }
       const page = LESSON_PAGE.exec(pathname);
       if (page && req.method === 'GET') {
