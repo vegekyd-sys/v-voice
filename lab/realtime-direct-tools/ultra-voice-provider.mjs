@@ -75,13 +75,6 @@ export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
 屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
-/** `text` without the section that starts with `heading` (up to the next "# " heading). */
-const withoutSection = (text, heading) => {
-  const at = text.indexOf(heading);
-  if (at < 0) return text;
-  const next = text.indexOf('\n# ', at + heading.length);
-  return (text.slice(0, at) + (next < 0 ? '' : text.slice(next + 1))).trim();
-};
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
 const SPEAKABLE = /[\p{L}\p{N}]/u;
 // Markup a reply may still carry: never read out.
@@ -825,9 +818,9 @@ export class UltraVoiceBridge {
     }
     const drops = new Set(goal.drops ?? []);
     this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
-    // (No picture hints of our own: the goal owns the page while it is on.)
-    this.boardNotes = false;
-    this.instructions = [withoutSection(saved.instructions, '# 画面提示'), GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
+    // The call stays as it is (its rules, its picture hints, its board): the goal only adds its own.
+    this.boardNotes = saved.boardNotes;
+    this.instructions = [saved.instructions, GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
     this.goal = {...goal, saved};
   }
 

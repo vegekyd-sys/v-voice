@@ -525,7 +525,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if(teachLesson&&teach){
           const voiceSessionId=reservation.voiceSessionId;
           teach.open(voiceSessionId,teachLesson);
-          teach.attach(voiceSessionId,{narrate:payload=>directVoice.teachingNarrate(voiceSessionId,typeof payload==='string'?payload:payload?.note??''),speak:text=>directVoice.teachingSpeak(voiceSessionId,text),stop:()=>directVoice.teachingStop(voiceSessionId),forward:()=>directVoice.teachingForward(voiceSessionId)});
+          teach.attach(voiceSessionId,{narrate:payload=>directVoice.teachingNarrate(voiceSessionId,typeof payload==='string'?payload:payload?.note??''),speak:text=>directVoice.teachingSpeak(voiceSessionId,text),stop:()=>directVoice.teachingStop(voiceSessionId),forward:()=>directVoice.teachingForward(voiceSessionId),page:(ops,holdMs)=>board?.page?.(voiceSessionId,ops,holdMs)});
         }
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
         carryOn(context,reservation.voiceSessionId);
@@ -1847,7 +1847,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.
     // (VOICE_LESSON_AGENT=0: the lesson takes an Ultra call over, as before the lesson was a goal on the call.)
     const teach=createTeachService({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:String(process.env.VOICE_LESSON_REWRITE_MAX_TOKENS??'1400')}),log:event=>console.info(JSON.stringify(event)),agent:process.env.VOICE_LESSON_AGENT!=='0'});
-    const hooksFor = id => ({narrate: payload => directVoice.teachingNarrate(id, typeof payload === 'string' ? payload : payload?.note ?? ''), speak: text => directVoice.teachingSpeak(id, text), stop: () => directVoice.teachingStop(id), forward: () => directVoice.teachingForward(id)});
+    const hooksFor = id => ({narrate: payload => directVoice.teachingNarrate(id, typeof payload === 'string' ? payload : payload?.note ?? ''), speak: text => directVoice.teachingSpeak(id, text), stop: () => directVoice.teachingStop(id), forward: () => directVoice.teachingForward(id), page: (ops, holdMs) => board?.page(id, ops, holdMs)});
     // "讲某某那堂课": find the published lesson by what the caller said, open it on the call, and let the lesson mode start.
     const playLesson = async (voiceSessionId, query) => {
       if (!teach || !lessons) return {ok: false};

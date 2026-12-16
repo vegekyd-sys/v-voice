@@ -3,20 +3,7 @@
 // board's own pages (its dots), the conversation of both sides runs under it, and this file adds only the explain /
 // silent switch. The lesson is a goal of the call: V takes it screen by screen and decides what to do with what the
 // caller says, so there is no button to go on.
-import React, {useMemo, useRef} from 'react';
-
-/** Pictures for a lesson in a call: found once (the lesson's own, or looked up) and kept for the call. */
-export function useLessonPhotos(voiceSessionId) {
-  const cache = useRef(new Map());
-  return useMemo(() => Object.assign(query => {
-    if (typeof query !== 'string' || !query || !voiceSessionId) return Promise.resolve(null);
-    if (!cache.current.has(query)) {
-      const url = new URL(`api/teach/image?voiceSessionId=${encodeURIComponent(voiceSessionId)}&q=${encodeURIComponent(query)}`, document.baseURI);
-      cache.current.set(query, fetch(url).then(async response => response.ok ? URL.createObjectURL(await response.blob()) : null).catch(() => null));
-    }
-    return cache.current.get(query);
-  }, {version: () => 0, missing: () => false}), [voiceSessionId]);
-}
+import React from 'react';
 
 /** The first picture a screen names (an item's img, a column's or a node's, or a photo), for its chapter card. */
 function screenPicture(screen) {
@@ -50,7 +37,7 @@ export function LessonHome({state, actions}) {
             </button>
             <a className="lh-preview" href={new URL(`lesson/${lesson.id}?k=${encodeURIComponent(meta.key ?? '')}`, document.baseURI).href} target="_blank" rel="noopener">先看课件</a>
           </div>
-          <p className="lh-hint">上课时随时可以打断 V：问问题、让它多给你看点什么，它会当场把这一页改给你看。</p>
+          <p className="lh-hint">上课时随时可以打断 V：问问题、让它多给你看点什么，它会像平常一样回答，画板翻到新的一页给你看。</p>
           {state.message && state.message.tone === 'error' && <p className="lh-error" role="alert">{state.message.text}</p>}
         </div>
         <div className="lh-desk" aria-hidden="true">
@@ -75,13 +62,22 @@ export function LessonHome({state, actions}) {
   );
 }
 
-/** In class, the one thing the call page does not have: the explain / silent switch, in the top bar. */
+/**
+ * In class, the one thing the call page does not have: who teaches. Two big choices on the page — the teacher talks
+ * and V keeps quiet (a class), or V teaches (homework, a lesson at home) — not a small toggle.
+ */
 export function LessonMode({state, actions}) {
   const mode = state.lessonState?.mode ?? 'explain';
   return (
-    <button type="button" className="lesson-mode" role="switch" aria-checked={mode === 'explain'} onClick={() => actions.lessonMode(mode === 'explain' ? 'silent' : 'explain')}
-      aria-label={mode === 'explain' ? '当前：V 讲解。点一下切到静音模式（老师来讲）' : '当前：静音模式。点一下切回 V 讲解'}>
-      <span data-on={mode === 'explain'}>讲解</span><span data-on={mode === 'silent'}>静音</span>
-    </button>
+    <div className="lesson-mode" role="radiogroup" aria-label="谁来讲这堂课">
+      <button type="button" role="radio" aria-checked={mode === 'silent'} onClick={() => mode !== 'silent' && actions.lessonMode('silent')}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3.2" /><path d="M3.5 19c.6-3.6 2.8-5.5 5.5-5.5s4.9 1.9 5.5 5.5M15 5h6v7h-4" /></svg>
+        <span><b>老师来讲</b><small>V 安静听，有人问才答</small></span>
+      </button>
+      <button type="button" role="radio" aria-checked={mode === 'explain'} onClick={() => mode !== 'explain' && actions.lessonMode('explain')}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 4.6 5 .7-3.6 3.5.9 5L12 14.4 7.5 16.8l.9-5L4.8 8.3l5-.7z" /></svg>
+        <span><b>V 来讲</b><small>像网课，随时可以打断问</small></span>
+      </button>
+    </div>
   );
 }

@@ -2667,10 +2667,16 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .lh-chapters ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* In class: the explain / silent switch in the call's top bar (the screens are the board's own pages). */
-.lesson-mode { display: inline-flex; margin-left: 12px; padding: 2px; border: 0; border-radius: 12px; background: #f1ebf6; cursor: pointer; font: inherit; letter-spacing: 0; }
-.lesson-mode span { padding: 3px 10px; border-radius: 10px; font-size: 11.5px; font-weight: 700; color: #8a7d98; transition: background .2s ease, color .2s ease; }
-.lesson-mode span[data-on="true"] { background: #fff; color: #d74970; box-shadow: 0 2px 6px -3px #4d356066; }
+/* In class: who teaches, two big choices on the page (the teacher, with V listening; or V, as at home). */
+.lesson-mode { position: fixed; z-index: 30; left: 50%; bottom: calc(var(--controls-height, 72px) + 18px); transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: 22px; background: #ffffffeb; backdrop-filter: blur(14px); box-shadow: 0 0 0 1px #ece3f2, 0 24px 44px -30px #4d3560b3; }
+.lesson-mode button { display: flex; align-items: center; gap: 10px; padding: 10px 18px 10px 14px; border: 0; border-radius: 16px; background: transparent; color: #6d5e7d; font: inherit; cursor: pointer; text-align: left; transition: background .2s ease, color .2s ease, box-shadow .2s ease; }
+.lesson-mode svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.lesson-mode b { display: block; font-size: 16px; font-weight: 800; letter-spacing: .02em; }
+.lesson-mode small { display: block; margin-top: 2px; font-size: 11.5px; color: #9a8ea7; }
+.lesson-mode button[aria-checked="true"] { background: linear-gradient(135deg, #ec6a8d, #c9375f); color: #fff; box-shadow: 0 12px 22px -14px #d74970; }
+.lesson-mode button[aria-checked="true"] small { color: #ffe3ec; }
+@media (min-width: 701px) { .lesson-mode { left: auto; right: 24px; transform: none; top: 14px; bottom: auto; } }
+@media (max-width: 700px) { .lesson-mode button { padding: 8px 12px 8px 10px; } .lesson-mode small { display: none; } .lesson-mode b { font-size: 14.5px; } }
 
 /* A board that stands in for a whole screen (classroom, lesson preview): pictures a child can see from the back. */
 [data-board-grow] .board-thumb { width: 112px; height: 112px; }
