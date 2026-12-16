@@ -1093,8 +1093,8 @@ async function startCall(options = {}) {
     });
     document.body.dataset.avatarImageTimeline='[]';
     // The picture beside the conversation. Like the avatar it only follows the
-    // call; nothing in the call waits for it.
-    if (boardAvailable && !lessonRequest) active.board = createBoardClient({
+    // call; nothing in the call waits for it. (A lesson's screens are pages of it too.)
+    if (boardAvailable) active.board = createBoardClient({
       isCurrent: () => call === active,
       // A new picture goes up together with where the voice is on it: set a
       // moment apart, a lesson showed whole for one frame before hiding.
