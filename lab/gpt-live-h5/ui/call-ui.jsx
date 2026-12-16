@@ -734,7 +734,9 @@ function CallPage({view, actions, options}) {
     requestAnimationFrame(() => requestAnimationFrame(() => { card()?.click(); setHistory(false); }));
   };
   // With a picture up, the picture is the subject and V sits beside it.
+  // (In class on a wide screen V is the page's second subject, beside the lesson: large, under it at the left.)
   const size = !inCall ? Math.min(width * .72, height * .4, 300)
+    : lessonState && wide && !cameraVisible ? Math.min(190, height * .23)
     : (cameraVisible || board) ? (wide ? Math.min(92, height * .13) : 48)
     : wide ? Math.min(viewport.width * .26, height * .48, 360)
     : history ? 52 : compact ? Math.min(width * .38, height * .2, 150) : Math.min(width * .62, height * .3, 250);
@@ -767,6 +769,7 @@ function CallPage({view, actions, options}) {
           {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>{lessonState ? '看课件' : '看画面'}</button>}
         </header>
         {lessonState && <LessonMode state={state} actions={actions} />}
+        {lessonState && wide && <LessonCaptions rows={replyRows} spoken={spokenLine} callerCaption={state.callerCaption} />}
         <section className="stage" aria-label="V">
           <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
           {!inCall && (
@@ -816,6 +819,24 @@ function CallPage({view, actions, options}) {
       {state.reading && document.getElementById('readerDock') && createPortal(dock, document.getElementById('readerDock'))}
       {sheet && working && <TaskSheet state={state} now={now} actions={actions} onClose={() => setSheet(false)} />}
     </>
+  );
+}
+
+/**
+ * In class on a wide screen the conversation is subtitles under the lesson: what V is saying now, and what the caller
+ * said last while it is fresh (so they see they were heard) — not a chat beside the page, which pulled the eye away.
+ */
+function LessonCaptions({rows, spoken, callerCaption}) {
+  const lastUser = rows.findLast(row => row.role === 'user'), lastV = rows.findLast(row => row.role === 'assistant');
+  const now = Date.now();
+  const heard = callerCaption || (lastUser && (!lastV || (lastUser.at ?? 0) >= (lastV.at ?? 0) || now - (lastUser.at ?? 0) < 6000) ? lastUser.text : '');
+  // V's line: the sentence the voice is on (boardNowLine), else the end of V's last reply.
+  const said = spoken?.who === 'v' && spoken.text ? spoken.text : lastV ? (String(lastV.text).match(/[^。！？!?]+[。！？!?]*\s*$/u)?.[0] ?? lastV.text) : '';
+  return (
+    <div className="lesson-captions" aria-live="polite">
+      {heard && <p className="lesson-caption" data-who="user"><b>你</b><span>{heard}</span></p>}
+      {said && <p className="lesson-caption" data-who="v"><b>V</b><span>{said}</span></p>}
+    </div>
   );
 }
 

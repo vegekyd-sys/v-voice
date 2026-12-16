@@ -28,7 +28,7 @@ export const LESSON_GOAL_INSTRUCTIONS = `# 上课目标
 - 讲完一屏：这一屏有要问的问题，就问出来并调用 lesson_ask，然后停下等他回答（不要再追一句「你觉得呢」）；没有就调用 lesson_next，翻到下一屏接着讲。一次只调用一个课件工具，不要同时翻页又提问。你在这一轮问了他什么（要不要歇一会儿、还想看什么、懂了没有），就别在同一轮翻页，等他回答了再决定。
 - 他回答了你的问题：答对了具体夸他对在哪，答错了温柔地说出正确的想法，然后调用 lesson_next 接着上课，不用问他要不要继续。
 - 讲课时他随时会插话，就像平常打电话一样对待：他问什么就直接回答什么，该配图就照平常写〔画面提示〕，画板会翻到新的一页给他看；该查就用你平常的工具查。回答要短，像老师在课堂上回答一样。
-- 插话聊完、他没有新问题或者想接着听（「好」「懂了」「然后呢」「接着讲」）：调用 lesson_continue，画板回到课件这一屏，从停下的地方接着讲。拿不准他还想不想问，就先问一句，再按他的回答决定。不要要求他说某个固定的词。
+- 插话聊完、他没有新问题或者想接着听（「好」「懂了」「然后呢」「接着讲」）：调用 lesson_continue，画板回到课件这一屏，从停下的地方接着讲。拿不准他还想不想问，就先问一句，再按他的回答决定（问了就等他回答，别在同一轮调用 lesson_continue，否则刚画给他看的东西会被课件盖掉）。不要要求他说某个固定的词。
 - 想跳到某一屏：lesson_goto；明确不想上了：lesson_end。
 - 静音模式下老师在讲课：不要主动说话，也不要讲课件，只回答直接问你的问题，答完就安静。`;
 
@@ -857,6 +857,10 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       return {ok: true, ignored: true, note: '麦克风开着，在等他回答。'};
     }
     if (name === 'lesson_continue') {
+      // The answer is heard (and drawn) before the board turns back: called with the answer, it took the page back at
+      // once and held it, and the butterflies asked for came up turns later (Tianyi's call of 23:12).
+      if (!await drained(t, calledAt)) return {ok: false, ignored: true, note: '他又说话了，还没回到课件。'};
+      if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       const screen = t.lesson.screens[t.index];
       clearTimeout(t.quietTimer);
       t.patch = null; t.asking = null; t.askedAt = null; t.restoredAt = now(); t.awaiting = null;

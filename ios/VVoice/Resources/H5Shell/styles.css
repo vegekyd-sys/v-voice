@@ -2693,3 +2693,35 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 [data-board-grow] :is(.board-list, .board-steps) li:has(> .board-thumb) { grid-template-columns: 30px 124px minmax(0, 1fr); }
 [data-board-grow] :is(.board-list, .board-steps) li > .board-thumb { width: 124px; height: 124px; }
 [data-board-grow] .board-compare .board-thumb { height: 150px; }
+
+/* ---------- In class on a wide screen: the lesson full width, subtitles under it, V large at its foot ----------
+   (Tianyi 12-16 23:20: no chat beside the lesson; both sides' words as subtitles under the page; V's own image a
+   visual point of the page; who teaches beside the call's controls, not in a corner.) */
+.lesson-captions { display: none; }
+@media (min-width: 701px) {
+  .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) {
+    max-width: 1600px;
+    grid-template-columns: 240px minmax(0, 1fr) 240px;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    column-gap: 20px;
+    row-gap: 8px;
+    padding: 16px 28px max(14px, env(safe-area-inset-bottom, 0px));
+  }
+  .call-page[data-lesson="true"] .board { grid-column: 1 / -1; grid-row: 1; }
+  .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) .topbar { position: absolute; z-index: 6; top: 14px; right: 40px; height: auto; grid-column: auto; grid-row: auto; }
+  .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) .stage { grid-column: 1; grid-row: 2 / 4; align-self: end; justify-self: center; padding: 0 0 4px; gap: 8px; }
+  .call-page[data-lesson="true"] .chat-panel { grid-column: 2; grid-row: 3; position: relative; display: block; overflow: visible; min-height: var(--controls-height, 72px); background: none; border: 0; border-radius: 0; box-shadow: none; }
+  .call-page[data-lesson="true"] .chat-panel .conversation, .call-page[data-lesson="true"] .chat-panel .board-now { display: none; }
+  .call-page[data-lesson="true"] .chat-panel > .controls { position: relative; padding: 0; }
+  .lesson-captions { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 64px; justify-content: flex-end; padding: 4px 0 2px; }
+  .lesson-caption { margin: 0; max-width: min(920px, 100%); display: flex; align-items: baseline; gap: 10px; padding: 8px 18px 9px 10px; border-radius: 18px; background: #ffffffd9; backdrop-filter: blur(12px); box-shadow: 0 0 0 1px #ece3f2, 0 14px 30px -24px #4d3560a0; animation: lesson-caption-in .25s ease-out; }
+  .lesson-caption b { flex: none; min-width: 26px; height: 22px; padding: 0 6px; display: grid; place-items: center; border-radius: 11px; font-size: 12px; font-weight: 800; color: #fff; background: #d74970; }
+  .lesson-caption span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 21px; font-weight: 600; line-height: 1.5; color: #2d2536; }
+  .lesson-caption[data-who="user"] { background: #f3edf8e6; }
+  .lesson-caption[data-who="user"] b { background: #8c7aa3; }
+  .lesson-caption[data-who="user"] span { font-size: 16px; font-weight: 500; color: #5c4d6b; -webkit-line-clamp: 1; }
+  @keyframes lesson-caption-in { from { opacity: 0; transform: translateY(6px); } }
+  /* Who teaches, beside the controls at the right: the same two choices, stacked. */
+  .call-page[data-lesson="true"] .lesson-mode { position: static; transform: none; grid-column: 3; grid-row: 2 / 4; align-self: end; justify-self: end; flex-direction: column; gap: 4px; padding: 5px; border-radius: 20px; }
+  .call-page[data-lesson="true"] .lesson-mode button { padding: 9px 16px 9px 12px; }
+}
