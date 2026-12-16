@@ -704,6 +704,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     const said = clean(text, 300);
     if (!said) return;
     t.heardAt = now(); t.heardSeq = (t.heardSeq ?? 0) + 1;
+    for (const waiter of [...t.drained]) waiter('heard');
     if (t.mode === 'silent' && kind !== 'typed') {
       record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length});
       void isQuestion(t, said).then(yes => {
@@ -745,7 +746,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       let started = t.speaking, idle = null;
       const finish = ok => { clearTimeout(cap); clearTimeout(idle); t.drained = t.drained.filter(item => item !== waiter); resolve(ok); };
       const settle = () => { clearTimeout(idle); idle = setTimeout(() => finish((t.heardSeq ?? 0) === since), started ? 150 : settleMs); };
-      const waiter = speaking => { if (speaking) { started = true; clearTimeout(idle); } else settle(); };
+      // (The caller speaking ends the wait at once: a tool still waiting holds V's answer to them back — the call of
+      // 23:39, a question asked over a screen's narration answered only when its 25 s of audio had played out.)
+      const waiter = speaking => { if (speaking === 'heard') finish(false); else if (speaking) { started = true; clearTimeout(idle); } else settle(); };
       const cap = setTimeout(() => finish((t.heardSeq ?? 0) === since), capMs);
       t.drained.push(waiter);
       if (!t.speaking) settle();

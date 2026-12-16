@@ -2710,6 +2710,8 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-lesson="true"] .board { grid-column: 1 / -1; grid-row: 1; }
   .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) .topbar { position: absolute; z-index: 6; top: 14px; right: 40px; height: auto; grid-column: auto; grid-row: auto; }
   .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) .stage { grid-column: 1; grid-row: 2 / 4; align-self: end; justify-self: center; padding: 0 0 4px; gap: 8px; }
+  /* (The page clips what passes its edge: the large V's glow is kept inside it — Tianyi 12-16, a cut line at its left.) */
+  .call-page[data-lesson="true"] .avatar-aura { inset: -9%; }
   .call-page[data-lesson="true"] .chat-panel { grid-column: 2; grid-row: 3; position: relative; display: block; overflow: visible; min-height: var(--controls-height, 72px); background: none; border: 0; border-radius: 0; box-shadow: none; }
   .call-page[data-lesson="true"] .chat-panel .conversation, .call-page[data-lesson="true"] .chat-panel .board-now { display: none; }
   .call-page[data-lesson="true"] .chat-panel > .controls { position: relative; padding: 0; }
