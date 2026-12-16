@@ -47,10 +47,10 @@ test('AudioSocket frames parse when TCP splits and merges them', () => {
   assert.deepEqual(got, [[KIND.slin8, 320], [KIND.dtmf, 1], [KIND.hangup, 0]]);
 });
 
-test('policy: only designated people, consenting mainland mobiles, one line, bounded attempts', () => {
+test('policy: only designated people, consenting mainland mobiles, one line at a time', () => {
   assert.throws(() => parsePolicy(policyConfig({callees:[{number:'+14155550100', consent:{by:'x', at:'2026-11-25'}}]})), /mainland/);
   assert.throws(() => parsePolicy(policyConfig({callees:[{number:CALLEE}]})), /consent/);
-  let at = NOON;const p = createCallPolicy(parsePolicy(policyConfig()), {now:() => at});
+  const p = createCallPolicy(parsePolicy(policyConfig()), {now:() => NOON});
   assert.equal(p.admit({initiator:'ou_someoneelse', to:CALLEE}).reason, 'initiator-not-designated');
   assert.equal(p.admit({initiator:ME, to:'+8613900000000'}).reason, 'callee-not-consented');
   assert.equal(p.admit({initiator:ME, to:'13800000000'}).reason, 'number-format');
@@ -58,10 +58,7 @@ test('policy: only designated people, consenting mainland mobiles, one line, bou
   const first = p.admit({initiator:ME, to:CALLEE});assert(first.ok);
   assert.equal(p.admit({initiator:ME, to:CALLEE}).reason, 'line-busy');
   p.release(first.attempt);
-  for (let i = 0; i < 2; i++) {const a = p.admit({initiator:ME, to:CALLEE});assert(a.ok);p.release(a.attempt);}
-  assert.equal(p.admit({initiator:ME, to:CALLEE}).reason, 'daily-limit');
-  at += 86400e3;  // the count is per Shanghai day
-  assert(p.admit({initiator:ME, to:CALLEE}).ok);
+  for (let i = 0; i < 4; i++) {const a = p.admit({initiator:ME, to:CALLEE});assert(a.ok);p.release(a.attempt);}
 });
 
 test('answered call: the callee is heard by V, V is heard by the callee, and a callee hang-up ends Voice', async t => {

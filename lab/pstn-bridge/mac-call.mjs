@@ -9,7 +9,7 @@
 //   {"voice": {"url": "ws://127.0.0.1:<port>/device/voice", "host": "<Voice public host, when tunnelled>", "tokenFile": "<file>"},
 //    "line": {"callerTail": "<last 4 digits>", "callerDevice": "<SIM iPhone device id>"},
 //    "policy": {"initiators": [...], "callees": [{"number": "+86…", "label": "…", "consent": {"by": "…", "at": "…"}}]},
-//    "ledger": "<file for today's attempts>"}
+//    "ledger": "<file recording each call placed>"}
 import {readFileSync, writeFileSync, existsSync} from 'node:fs';
 import * as ws from 'ws';
 import {createCallPolicy,parsePolicy} from './call-policy.mjs';
@@ -22,12 +22,9 @@ const config = JSON.parse(readFileSync(arg('--config'), 'utf8'));
 const initiator = arg('--initiator'), to = arg('--to');
 const audit = event => process.stderr.write(JSON.stringify({at:new Date().toISOString(), ...event}) + '\n');
 
-// Attempts per number per day survive restarts: one process per call would
-// otherwise reset the policy's in-memory count.
+// The ledger is a record of calls placed, kept across runs; it does not limit them.
 const policy = parsePolicy(config.policy), day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const ledger = config.ledger && existsSync(config.ledger) ? JSON.parse(readFileSync(config.ledger, 'utf8')) : [];
-const today = ledger.filter(e => e.day === day && e.to === to).length;
-if (today >= policy.perNumberDaily) {console.log(JSON.stringify({status:'refused', reason:'daily-limit', dials:0}));process.exit(2);}
 const admission = createCallPolicy(policy);
 
 const host = createMacHost({toolsDir:arg('--tools'), callerTail:config.line?.callerTail, callerDevice:config.line?.callerDevice, audit});

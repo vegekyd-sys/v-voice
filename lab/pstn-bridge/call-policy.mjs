@@ -16,17 +16,13 @@ export function parsePolicy(raw) {
     // Consent is a record of who agreed and when, not a flag the caller can set.
     if (typeof c.consent?.by !== 'string' || !c.consent.by || Number.isNaN(Date.parse(c.consent?.at))) throw Error('Each callee needs a consent record (by, at)');
   }
-  const perNumberDaily = raw.perNumberDaily ?? 3;
-  if (!Number.isInteger(perNumberDaily) || perNumberDaily < 1 || perNumberDaily > 5) throw Error('perNumberDaily must be 1-5');
-  return Object.freeze({initiators:Object.freeze([...initiators]), callees:Object.freeze(callees.map(c => Object.freeze({number:c.number, label:c.label ?? null}))), perNumberDaily});
+  return Object.freeze({initiators:Object.freeze([...initiators]), callees:Object.freeze(callees.map(c => Object.freeze({number:c.number, label:c.label ?? null})))});
 }
 
-const shanghaiDay = at => new Date(at + 8 * 3600e3).toISOString().slice(0, 10);
 
 /** Admission is decided once per attempt; a refused or failed attempt is final. */
 export function createCallPolicy(policy, {now = Date.now} = {}) {
   let active = null;
-  const attempts = new Map();  // `${day}|${number}` -> count, including failures
   return {
     admit({initiator, to, callerId}) {
       // Caller ID comes only from the provisioned trunk. A request that tries to
@@ -38,9 +34,6 @@ export function createCallPolicy(policy, {now = Date.now} = {}) {
       if (!callee) return {ok:false, reason:'callee-not-consented'};
       const at = now();
       if (active) return {ok:false, reason:'line-busy'};
-      const key = `${shanghaiDay(at)}|${to}`, used = attempts.get(key) ?? 0;
-      if (used >= policy.perNumberDaily) return {ok:false, reason:'daily-limit'};
-      attempts.set(key, used + 1);
       active = {initiator, to, label:callee.label, admittedAt:at};
       return {ok:true, attempt:active};
     },
