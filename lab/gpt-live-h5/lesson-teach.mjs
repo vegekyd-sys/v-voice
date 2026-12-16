@@ -390,6 +390,8 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     // V is waiting: for the answer to its question, or on a page it rewrote. What was said decides what comes next
     // (a wish for something else used to be taken for the answer, and V talked about its own question instead).
     if (['listening', 'prompting', 'paused'].includes(t.phase)) {
+      // 「嗯」「哦」 on a waiting page is listening, not a turn: V does not answer it.
+      if (t.phase === 'paused' && /^[嗯哦噢啊呃额哈唔]+[。！!，,~～]*$/u.test(cleanText)) { record(t, {type: 'teach.ignored', id: t.id}); return; }
       const waiting = t.phase === 'paused' ? 'go' : 'answer', phase = t.phase, token = ++t.heard;
       if (waiting === 'answer') { clearTimeout(t.listenTimer); t.pause += 1; }
       void kindOf(t, cleanText, waiting).then(what => {

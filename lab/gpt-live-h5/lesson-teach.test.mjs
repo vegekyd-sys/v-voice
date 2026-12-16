@@ -275,6 +275,9 @@ test('while V waits for an answer, a wish for something else rewrites the page i
   await tick();
   assert.equal(teach.state('v4').phase, 'paused');
   assert.equal(teach.state('v4').screen.blocks[0].items[0].img, '凤蝶');
+  teach.voiceEvent('v4', user('嗯嗯'));
+  await tick(20);
+  assert.equal(teach.state('v4').phase, 'paused', '「嗯嗯」 is not a turn');
   // A word on the page that is no wish: a word back, and it still waits.
   teach.voiceEvent('v4', user('哇，好漂亮'));
   await tick(20);
