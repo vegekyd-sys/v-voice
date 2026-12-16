@@ -81,3 +81,25 @@
 - 设备通道开放 `ultra`（`DEVICE_MODELS`）。测试 fixture 里，电话设备走 Ultra 能听到对方，V 的回答也能下行。Ultra 会丢掉没有语音能量的识别结果（wordless），所以测试必须送有声的音频。
 - Candidate：`start-relay-candidate.py --devices FILE` 只为候选版挂载这份设备清单，令牌不得与线上设备重复，也不能认领 MAC 地址（OTA）。线上设备永远不会挂到候选版上。
 - `mac-call.mjs`：在 Mac 上发起一通电话并接进 Voice。私有配置（号码、设备 id、令牌、同意记录）只存在本机文件里；每个号码每天的拨打次数记在本地账本里，进程重启也不会清零。
+
+## 2026-12-17: where the phone line's Voice should run
+
+Recorded calls (`mac-call.mjs --record DIR`: both directions as PCM plus the
+arrival time of every chunk) against a Candidate hosted overseas showed the
+downlink arriving in ~0.7 s clumps 1-3 s apart while the server paced it in real
+time: the overseas path from the Mac's home connection lost ~18% of packets, so
+TCP stalled. One reply took over 10 s to play; the callee heard it as stutter and
+hiss. The helper-to-BlackHole leg alone, recorded locally, was clean (43.7 dB SNR).
+
+The same branch as a Candidate in a domestic region, next to the speaker's
+Voice ("audio stays domestic"), reached over a forward-only SSH key that may open
+just the Candidate's port: ~28 ms hello round trip, downlink chunks every ~13 ms
+(median), 8 helper underruns in 197 s (837 in 90 s before), and the callee
+reported it fast and smooth. The session opened while ringing was ready when the
+callee answered (0 ms). What remains is the model's first text (1.1-2.4 s from
+the domestic host vs ~0.5 s overseas).
+
+Bugs these calls found and the branch fixes: the flush signal killed the helper's
+launcher; a session that receives no audio is closed after ~8 s, so the bridge
+sends silence while it rings; Voice ending the call first left the Mac route
+unrestored; device records can now set `initialIdleMs`.
