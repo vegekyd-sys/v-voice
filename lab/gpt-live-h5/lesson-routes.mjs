@@ -46,7 +46,11 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
     if (!finding.has(`${lesson.id}\n${query}`)) finding.set(`${lesson.id}\n${query}`, (async () => {
       const given = lesson.images?.[query];
       let found = null;
-      if (given?.url) { const response = await fetch(given.url, {signal: AbortSignal.timeout(15000)}).catch(() => null); if (response?.ok) found = {bytes: Buffer.from(await response.arrayBuffer()), type: response.headers.get('content-type') || 'image/jpeg'}; }
+      if (given?.url) {
+        const response = await fetch(given.url, {signal: AbortSignal.timeout(15000)}).catch(() => null);
+        const type = response?.headers.get('content-type') ?? '';
+        if (response?.ok && /^image\//u.test(type)) { found = {bytes: Buffer.from(await response.arrayBuffer()), type}; await store.saveImage(lesson.id, query, found, given.url); return found; }
+      }
       // (V's own web search, in the lesson's conversation, for what the encyclopedias have no picture of: as a call's board does.)
       const look = search ?? (gateway ? text => gateway.request('tools.invoke', {agentId, sessionKey: lesson.origin?.sessionKey ?? `agent:${agentId}:main`, name: 'web_search', args: {query: text, count: 5}}, {timeoutMs: 12000}) : null);
       found ??= photos ? await photos.find(query, look ? {search: look} : {}).catch(() => null) : null;

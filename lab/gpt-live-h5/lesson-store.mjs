@@ -233,16 +233,17 @@ export function createLessonStore({dir = defaultLessonDir(), now = () => new Dat
     async revOf(id) { try { return (await stat(join(home(id), 'lesson.json'))).mtimeMs; } catch { return 0; } },
     imagePath: (id, file) => join(home(id), file),
     imageFile: query => `images/${createHash('sha256').update(String(query)).digest('hex').slice(0, 24)}`,
-    async saveImage(id, query, {bytes, type}) {
+    // (A picture given by URL is kept under its URL too: giving another URL for the name replaces the one shown.)
+    async saveImage(id, query, {bytes, type}, url = '') {
       await mkdir(join(home(id), 'images'), {recursive: true, mode: 0o700});
-      const file = this.imageFile(query);
+      const file = this.imageFile(url ? `${query}\n${url}` : query);
       await writeFile(join(home(id), file), bytes, {mode: 0o600});
       await writeJson(join(home(id), `${file}.json`), {query, type, at: now()});
       return file;
     },
     async readImage(id, query) {
       const lesson = await read(id), given = lesson?.images?.[query];
-      const file = given?.file ?? this.imageFile(query);
+      const file = given?.file ?? this.imageFile(given?.url ? `${query}\n${given.url}` : query);
       try {
         const bytes = await readFile(join(home(id), file));
         const meta = await readJson(join(home(id), `${file}.json`)).catch(() => ({}));

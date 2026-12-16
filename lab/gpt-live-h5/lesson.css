@@ -69,3 +69,10 @@ body { background: #f6f3f9; color: #2d2536; font-family: "PingFang SC", "Hiragin
   .lp-chat { position: fixed; inset: auto 0 0 0; height: min(70vh, 560px); z-index: 20; border-left: 0; border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; box-shadow: 0 -20px 40px -20px #4d356066; }
   .lp-script { max-height: 30vh; }
 }
+.lp-cover { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); background: linear-gradient(160deg, #fff 0%, #f6f0fb 60%, #fde9ef 100%); }
+.lp-cover header { padding: 34px 48px 0; }
+.lp-cover header span { display: inline-block; padding: 4px 12px; border-radius: 999px; background: #d74970; color: #fff; font-size: 15px; font-weight: 700; letter-spacing: .06em; }
+.lp-cover h1 { margin: 14px 0 0; font-size: 44px; font-weight: 800; letter-spacing: .01em; color: #2d2536; }
+.lp-cover header p { margin: 8px 0 0; font-size: 22px; color: #7b7186; }
+.lp-cover .lp-board { padding: 0 28px; }
+.lp-cover .board-top { display: none; }

@@ -10,6 +10,7 @@ import {pageEdits, screenScene, screenScript} from '../lesson-scene.mjs';
 const boot = JSON.parse(document.getElementById('lesson-boot')?.textContent || '{}');
 const api = (path, init) => fetch(new URL(`api/lesson/${boot.id}${path}${path.includes('?') ? '&' : '?'}k=${encodeURIComponent(boot.key)}`, document.baseURI), init);
 const CHARS_PER_SECOND = 5.2;
+const COVER = new URLSearchParams(location.search).get('cover') === '1';
 
 function usePhotos() {
   const cache = useRef(new Map());
@@ -93,6 +94,13 @@ function App() {
 
   if (failed) return <main className="lp-empty"><p>{failed}</p></main>;
   if (!lesson || !screen) return <main className="lp-empty"><p>正在打开课件…</p></main>;
+  // The cover (?cover=1): the lesson's first screen as the board draws it, under its title: the picture on its card.
+  if (COVER) return (
+    <div className="lp-cover">
+      <header><span>V 课件</span><h1>{lesson.title}</h1>{lesson.subtitle && <p>{lesson.subtitle}</p>}</header>
+      <div className="lp-board"><Board scene={scene} spoken={null} loadPhoto={loadPhoto} onClose={() => {}} /></div>
+    </div>
+  );
   const status = lesson.status !== 'published' ? {tone: 'draft', text: '草稿'} : lesson.publishedRev === lesson.rev ? {tone: 'live', text: '已发布'} : {tone: 'changed', text: '有修改未发布'};
   return (
     <div className="lp" data-chat={chatOpen || undefined}>
