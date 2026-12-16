@@ -9,7 +9,7 @@ import {lessonsAdminPage, lessonsListPayload} from './lesson-admin.mjs';
 
 const here = import.meta.dirname;
 const LESSON_PAGE = /^\/lesson\/([a-z0-9][a-z0-9-]{2,47})\/?$/u;
-const LESSON_API = /^\/api\/lesson\/([a-z0-9][a-z0-9-]{2,47})(\/(?:events|image|publish|chat))?$/u;
+const LESSON_API = /^\/api\/lesson\/([a-z0-9][a-z0-9-]{2,47})(\/(?:events|image|publish|chat|rev|teach))?$/u;
 const escapeJson = value => JSON.stringify(value).replace(/</gu, '\\u003c');
 const escapeHtml = value => String(value).replace(/[&<>"']/gu, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 
