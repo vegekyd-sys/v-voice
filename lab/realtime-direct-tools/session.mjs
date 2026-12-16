@@ -358,6 +358,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // caller; otherwise (another voice model, no `lessonGoal`) the lesson takes the call over (no tools, its own rules).
   const goalMode=s=>Boolean(lessonGoal)&&traitsOf(s).callGoals===true;
   const lessonTakesOver=s=>Boolean(s?.teachLesson)&&!goalMode(s);
+  const goalOwnsTurn=s=>{try{return s?.goal?.ownsTurn?.()===true;}catch{return false;}};
   const applyGoal=s=>{
     if(!s?.teachLesson||!goalMode(s)||typeof s.bridge?.setGoal!=='function')return false;
     const goal=lessonGoal(s.id);if(!goal)return false;
@@ -493,6 +494,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       s.cleanupFailed=result.processCleanupFailures>0;
       if(s.cleanupFailed){audit({type:'call.cleanup-unconfirmed',voiceSessionId:id,result});throw Error('电话已结束，后台任务退出尚未确认');}
       sessions.delete(id);audit({type:'call.closed',voiceSessionId:id,why:s.closeWhy});
+      // A lesson on the call ends with it (it went on turning pages for a call already hung up, 12-16).
+      if(s.teachLesson){s.teachLesson=null;try{onLessonEnd(id);}catch{}}
     })();
     try{return await s.closePromise;}finally{s.closePromise=null;}
   };
@@ -1681,7 +1684,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(source||!floor.holds(s,metadata.responseId))observe();
         if(role==='assistant'&&!source&&!voiceTraits(s).ownsToolTurns&&guardReply(s,text,final,metadata.responseId))return;
         if(role==='user'&&s.speakerRouting){s.lastUserAt=Date.now();s.userSpeaking=!final;return;}
-        if(role==='user'&&final&&text.trim()&&!metadata.typed&&!s.teachLesson)floor.judge(s,text,metadata.turnId);
+        // In a lesson that is a goal on the call, words said over V's narration are weighed as on any call (V stops and answers
+        // when they were for it); before, the lesson skipped this and V's answer queued behind the whole screen (Tianyi, 12-16
+        // 23:53: 「多给我讲讲霸王龙」 over screen 1, the picture came, the words never did).
+        if(role==='user'&&final&&text.trim()&&!metadata.typed&&!lessonTakesOver(s)&&!goalOwnsTurn(s))floor.judge(s,text,metadata.turnId);
         const deliver=()=>{
         observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
