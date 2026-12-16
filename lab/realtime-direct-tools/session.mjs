@@ -109,7 +109,7 @@ import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALT
 import {handoffFacts} from './call-handoff.mjs';
 import {createCallContext,keepsLookup,lookupQuery} from './call-context.mjs';
 import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
-import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, ULTRA_MODEL, ULTRA_SPEECH_RULES} from './ultra-voice-provider.mjs';
 import {TEACH_MODE_INSTRUCTIONS} from '../gpt-live-h5/lesson-teach.mjs';
 
 export const DIRECT_MODELS = [
@@ -1152,8 +1152,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         try{found=await playLesson?.(s.id,wanted);}catch{}
         if(found?.ok){
           s.teachLesson=found.lesson;
-          s.bridge?.updateTerminalContext?.('\n\n'+TEACH_MODE_INSTRUCTIONS,null);
           try{s.bridge?.submitToolResult(call.callId,{ok:true,opened:found.title,instruction:'课件已经打开，屏幕进入课件讲解模式。只说一句很短的开场（不超过 10 个字），然后停下；接下来课件系统会安排你讲哪一屏，不要自己开始讲，也不要调用其他工具。'});}catch{}
+          // From here the call is a lesson: no tools, no queued lines, and the lesson's own instructions.
+          try{if(typeof s.bridge?.enterLesson==='function')s.bridge.enterLesson([TEACH_MODE_INSTRUCTIONS,ULTRA_SPEECH_RULES].join('\n\n'));else s.bridge?.updateTerminalContext?.('\n\n'+TEACH_MODE_INSTRUCTIONS,null);}catch{}
           try{found.start?.();}catch{}
         }else{
           try{s.bridge?.submitToolResult(call.callId,{ok:false,error:'没有找到这份课件（只有已经发布的课件才能讲）。请如实告诉用户没找到，问清楚课件的确切名字，不要自己编。'});}catch{}

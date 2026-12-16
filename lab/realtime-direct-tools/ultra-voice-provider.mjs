@@ -1198,6 +1198,13 @@ export class UltraVoiceBridge {
   /** Drop host lines not begun yet (a lesson call stopped by a question). */
   clearQueue() { this.queue = []; }
 
+  /** Hand the call to a stored lesson mid-call: no tools, no queued lines, and the lesson's own instructions. */
+  enterLesson(instructions) {
+    this.tools = [];
+    this.queue = [];
+    this.instructions = instructions;
+  }
+
   /** Words the host has V say as they are (progress, a result, a script), after the reply being said. */
   speakProgress(text, {source = 'V-backend-summary'} = {}) {
     if (!clean(text) || this.closed) return;
