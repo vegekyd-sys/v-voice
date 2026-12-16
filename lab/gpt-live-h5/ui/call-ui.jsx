@@ -831,7 +831,8 @@ function LessonCaptions({rows, spoken, callerCaption}) {
   const now = Date.now();
   const heard = callerCaption || (lastUser && (!lastV || (lastUser.at ?? 0) >= (lastV.at ?? 0) || now - (lastUser.at ?? 0) < 6000) ? lastUser.text : '');
   // V's line: the sentence the voice is on (boardNowLine), else the end of V's last reply.
-  const said = spoken?.who === 'v' && spoken.text ? spoken.text : lastV ? (String(lastV.text).match(/[^。！？!?]+[。！？!?]*\s*$/u)?.[0] ?? lastV.text) : '';
+  // (Only while it is a sentence of V's latest reply: the voice's place could still be in a reply before it.)
+  const said = spoken?.who === 'v' && spoken.text && lastV?.text?.includes(spoken.text) ? spoken.text : lastV ? (String(lastV.text).match(/[^。！？!?]+[。！？!?]*\s*$/u)?.[0] ?? lastV.text) : '';
   return (
     <div className="lesson-captions" aria-live="polite">
       {heard && <p className="lesson-caption" data-who="user"><b>你</b><span>{heard}</span></p>}
