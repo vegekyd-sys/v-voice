@@ -49,12 +49,16 @@ const readJsonFile = async file => { if (typeof file !== 'string') fail('缺 --f
 const stdin = async () => { let text = ''; for await (const chunk of process.stdin) text += chunk; return text; };
 const need = async () => { if (!id) fail('缺课件 id'); const lesson = await store.read(id); if (!lesson) fail(`没有课件 ${id}`); return lesson; };
 
+const withKey = (link, token) => { const url = new URL(link); if (token && !url.searchParams.has('k')) url.searchParams.set('k', token); return url.href; };
+
 async function links(lesson) {
   const config = await store.config();
   const origin = String(config.origin ?? '').replace(/\/+$/u, '');
   return {
     preview: origin ? `${origin}/lesson/${lesson.id}?k=${lesson.token}` : '',
-    play: lesson.status === 'published' && config.playUrl ? config.playUrl.replace('{id}', encodeURIComponent(lesson.id)) : '',
+    // The classroom reads the lesson with its key too: a link without it opens on a browser that has never seen the
+    // preview to a lesson it cannot read.
+    play: lesson.status === 'published' && config.playUrl ? withKey(config.playUrl.replace('{id}', encodeURIComponent(lesson.id)), lesson.token) : '',
   };
 }
 
