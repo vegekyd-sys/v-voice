@@ -69,6 +69,9 @@ export function coveredLines(say, spoken) {
 /** 「继续」「接着讲」「下一页」: the child wants the lesson to go on. */
 export const GO_ON = /^(?:小\s*[vV微薇威维][，,、\s]*)?(?:好的?|嗯+|好了|行|知道了|明白了|看完了|可以了|ok)?[，,。！!\s]*(?:继续|接着(?:讲|说|上课|往下)?|往下讲|讲下去|下一[页屏个]|go on|continue)/iu;
 
+/** 「下一页」「跳过」: the caller wants the next screen, whatever is left of this one. */
+const SKIP = /下一[页屏个张]|翻页|跳过|换一[页屏个]|讲下一|后面的|next/iu;
+
 /** The block vocabulary for the rewrite writer: the lesson writer's own, cut to the block types and fields. */
 export function blockNotes() {
   const text = blockReference(), end = text.indexOf('给小朋友讲、或者用户说');
@@ -764,7 +767,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (!current(t) || !t.started) return;
     const said = clean(text, 300);
     if (!said) return;
-    t.heardAt = now(); t.heardSeq = (t.heardSeq ?? 0) + 1;
+    t.heardAt = now(); t.heardSeq = (t.heardSeq ?? 0) + 1; t.lastHeard = said;
     for (const waiter of [...t.drained]) waiter('heard');
     // (我来讲: the microphone is closed while the teacher teaches; open, the words are for V, a turn like any.)
     if (agent && t.mode === 'silent') { record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length}); return; }
@@ -906,6 +909,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       // A screen turned to and not yet said is not turned past (two page turns in one breath skipped a screen).
       if (t.phase !== 'done' && (t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, ...screenBrief(t), instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完。`};
+      // Back from a talk with the screen not finished: its rest first, unless they asked for the next one (00:33 probe:
+      // 「好，接着讲吧」 after a question cut the first screen at its 4th line, and V turned to the second, three lines unsaid).
+      if (t.phase === 'talking' && t.resumeAt < t.lesson.screens[t.index].say.length && !SKIP.test(t.lastHeard ?? '')) return goalTool(t, 'lesson_continue');
       clearTimeout(t.quietTimer);
       t.patch = null; t.asking = null; t.askedAt = null; t.awaiting = null;
       if (t.index + 1 >= t.lesson.screens.length) {

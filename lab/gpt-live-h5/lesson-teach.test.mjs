@@ -355,6 +355,9 @@ test('as a goal on the call, V takes the lesson itself on the call\'s own board:
   const stayed = await held;
   assert.equal(stayed.ok, false, 'the caller cut in: the page stays');
   assert.equal(stayed.ignored, true, 'and V, who answers the caller anyway, is not set to speak twice');
+  // Back from the talk with a line of the screen unsaid: that line first, then the end.
+  assert.deepEqual((await goal.call('lesson_next', {})).remaining, ['太阳越高，影子越短。']);
+  teach.voiceEvent('g1', say('太阳越高，影子越短。'));
   assert.equal((await goal.call('lesson_next', {})).done, true);
   teach.setMode('g1', 'silent');
   // 「我来讲」: words reach V only through a microphone opened to it, as a turn like any (nothing kept or forwarded).
@@ -434,4 +437,24 @@ test('V cut off mid-screen: the lesson goes on from the lines heard, and the pag
   assert.deepEqual(back.remaining, ['光被手挡住了，就有了影子。']);
   assert.equal(teach.state('c1').shown, 1, 'the line heard before the talk is lit on the page put back');
   teach.close('c1');
+});
+
+test('back from a talk, a screen not finished is finished before the next one, unless the next was asked for', async () => {
+  const teach = createTeachService({complete: fakeComplete(), agent: true, settleMs: 10, silenceMs: 1000});
+  teach.open('k1', LESSON);
+  teach.attach('k1', {narrate: () => {}, stop: () => {}, page: () => {}});
+  teach.voiceEvent('k1', {type: 'ready'});
+  teach.voiceEvent('k1', say('手电筒一照，墙上就有一只小兔子。光被手挡住了，就有了影子。'));
+  teach.voiceEvent('k1', {type: 'speech.cut', said: '手电筒一照，墙上就有一只小兔子。'});
+  teach.voiceEvent('k1', user('小兔子是真的吗？'));
+  teach.voiceEvent('k1', user('好，接着讲吧'));
+  const back = await teach.goalOf('k1').call('lesson_next', {});
+  assert.deepEqual(back.remaining, ['光被手挡住了，就有了影子。'], 'the rest of the screen, not the next one');
+  assert.equal(teach.state('k1').screenIndex, 0);
+  teach.voiceEvent('k1', {type: 'speech.cut', said: ''});
+  teach.voiceEvent('k1', user('讲下一页吧'));
+  await teach.goalOf('k1').call('lesson_continue', {});
+  teach.voiceEvent('k1', user('下一页'));
+  assert.equal((await teach.goalOf('k1').call('lesson_next', {})).screen, 2);
+  teach.close('k1');
 });
