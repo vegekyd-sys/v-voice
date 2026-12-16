@@ -25,6 +25,8 @@ import {CN_MOBILE} from './call-policy.mjs';
 // Everything is put back afterwards. The Phone app's own menu stays on
 // 使用系统设置: choosing BlackHole there moves its output into BlackHole too.
 const SYSTEM = '使用系统设置';
+/** Voice's device rates (device-link.mjs): the Mac leg passes them straight through. */
+export const MAC_RATES = Object.freeze({up:16000, down:24000});
 
 // Continuity silently falls back to any other iPhone on the same Apple Account
 // that still allows this Mac, so readiness fails closed unless the call will
@@ -36,7 +38,7 @@ const SYSTEM = '使用系统设置';
 // one call from the wrong iPhone blocks every later dial until someone looks.
 // Keep numbers and ids out of the repo; pass them from local config.
 export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 'BlackHole 2ch', callOutputDevice = 'BlackHole 16ch', tapTargets = ['avconferenced', 'Phone', 'callservicesd'],
-  muteCallInRoom = true, callVolume = 100, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
+  muteCallInRoom = true, callVolume = 100, prefillMs = 60, spawn = nodeSpawn, audit = () => {}, toolTimeoutMs = 4000}) {
   const ui = join(toolsDir, 'pstn-mac-ui'), audioBin = join(toolsDir, 'pstn-mac-audio');
 
   /** Runs a tool once and returns its JSON result; failures reject. */
@@ -120,10 +122,14 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
       return saved;
     },
     restoreRoute:restore,
-    /** One duplex helper per call: stdin -> BlackHole, call tap -> stdout, 8 kHz PCM16. */
+    /** One duplex helper per call: stdin (24 kHz PCM16, Voice's own rate) -> BlackHole,
+     * call tap -> stdout (16 kHz PCM16). The Mac leg never narrows audio to 8 kHz: the
+     * relay call is wideband, and the helper's resampler is far cleaner than ours.
+     * The helper buffers the whole reply and plays it on the device clock. */
     openAudio({attemptId} = {}) {
       const audio = new EventEmitter();
-      const args = ['duplex', '--rate', '8000', '--play-device', playDevice, '--tap', tapTargets.map(n => `name:${n}`).join(',')];
+      const args = ['duplex', '--rate', String(MAC_RATES.up), '--play-rate', String(MAC_RATES.down), '--play-buffer-ms', '120000',
+        '--prefill-ms', String(prefillMs), '--play-device', playDevice, '--tap', tapTargets.map(n => `name:${n}`).join(',')];
       if (muteCallInRoom) args.push('--mute');
       const child = spawn(audioBin, args, {stdio:['pipe', 'pipe', 'pipe']});
       let carry = null, lastError = null, errText = '';
@@ -147,8 +153,9 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
       child.on('error', error => {lastError = String(error.message);});
       child.on('close', (code, signal) => audio.emit('closed', {code, signal, reason:lastError}));
       return Object.assign(audio, {
-        levels:{},
+        levels:{}, rates:MAC_RATES,
         write:pcm => child.stdin.writable && child.stdin.write(pcm),
+        flush() {try {child.kill('SIGUSR1');} catch {}},
         close() {try {child.stdin.end();} catch {}setTimeout(() => child.kill('SIGTERM'), 500).unref?.();},
       });
     },

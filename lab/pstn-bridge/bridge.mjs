@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {connectVoiceDevice} from './device-link.mjs';
-import {createDownsampler24to8,createUpsampler8to16,rms,PHONE_FRAME_BYTES,PHONE_FRAME_MS} from './audio.mjs';
+import {connectVoiceDevice,VOICE_DOWNLINK_RATE,VOICE_UPLINK_RATE} from './device-link.mjs';
+import {createDownsampler24to8,createUpsampler8to16,upsample8to24,rms,PHONE_FRAME_BYTES,PHONE_FRAME_MS} from './audio.mjs';
 
 // One outbound phone call, end to end:
 //   policy.admit -> dialer.originate (carrier/SIP trunk) -> callee answers ->
@@ -26,7 +26,12 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
     const uuid = randomUUID(), started = now();
     const outcome = extra => ({attemptId:uuid, dials:1, redial:false, ...extra, durationMs:now() - started});
     audit({type:'pstn.dial', attemptId:uuid});
-    let leg;
+    // Voice connects while the phone rings, so the callee's first "喂" is answered
+    // at once instead of after the 2-4 s a session takes to open (2026-12-17 call).
+    const warm = {link:connectVoiceDevice(voice), ready:null, closed:null};
+    warm.link.on('ready', r => {warm.ready ??= r;});
+    warm.link.on('closed', c => {warm.closed ??= c;});
+    let leg, handedOff = false;
     try {
       const legArrived = new Promise(resolve => waiting.set(uuid, resolve));
       const ringing = Promise.race([dialer.originate({to, uuid}),
@@ -40,22 +45,36 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
       }
       leg = answer.leg ?? await Promise.race([legArrived, new Promise(resolve => setTimeout(() => resolve(null), legTimeoutMs).unref?.())]);
       if (!leg) {audit({type:'pstn.no-media', attemptId:uuid});return outcome({status:'failed', reason:'no-media-leg'});}
-      return await converse(leg, uuid, outcome);
+      handedOff = true;
+      return await converse(leg, uuid, outcome, warm);
     } finally {
+      if (!handedOff) warm.link.end();
       waiting.delete(uuid);
       policy.release(admitted.attempt);
     }
   }
 
-  // The callee is on the line. Connect Voice; if it cannot take the call, the
-  // callee hears the fallback line and the call ends instead of hanging silent.
-  function converse(leg, uuid, outcome) {
+  // The callee is on the line. Voice was opened at dial time; if it cannot take
+  // the call, the callee hears the fallback line and the call ends instead of
+  // hanging silent.
+  //
+  // Two kinds of leg: a narrowband one (Asterisk AudioSocket, 8 kHz) that the
+  // bridge converts and paces frame by frame, and a wideband one that states
+  // `leg.rates` (the Mac helper) — it takes Voice's rates as they are and plays
+  // on its own device clock, so the bridge only keeps track of when playout ends.
+  function converse(leg, uuid, outcome, warm) {
     return new Promise(resolve => {
       const answeredAt = now();
-      const up = createUpsampler8to16(), down = createDownsampler24to8();
-      let queue = Buffer.alloc(0), speaking = false, replyDone = false, lastDownAt = 0, loudMs = 0, bargedThisReply = false;
+      const wide = Boolean(leg.rates);
+      if (wide && (leg.rates.up !== VOICE_UPLINK_RATE || leg.rates.down !== VOICE_DOWNLINK_RATE)) throw Error('wideband leg must use Voice rates');
+      const up = wide ? pcm => pcm : createUpsampler8to16(), down = wide ? pcm => pcm : createDownsampler24to8();
+      const upBytesPerMs = (wide ? VOICE_UPLINK_RATE : 8000) / 500, downBytesPerMs = VOICE_DOWNLINK_RATE / 500;
+      let queue = Buffer.alloc(0), speaking = false, replyDone = false, lastDownAt = 0, loudMs = 0, bargedThisReply = false, playEnd = 0;
       let early = [], earlyBytes = 0, finished = false, voiceSessionId = null, hangupBy = null;
-      const link = connectVoiceDevice(voice);
+      // A pre-opened session that Voice closed while the phone rang is replaced.
+      const prewarmed = !warm.closed;
+      if (warm.closed) audit({type:'pstn.prewarm-lost', attemptId:uuid, reason:warm.closed.reason});
+      const link = warm.closed ? connectVoiceDevice(voice) : warm.link;
       const finish = extra => {
         if (finished) return;finished = true;
         clearInterval(pacer);clearTimeout(cap);
@@ -63,8 +82,13 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
         resolve(outcome({voiceSessionId, ...extra, talkMs:now() - answeredAt}));
       };
       const setSpeaking = value => {if (speaking === value) return;speaking = value;link.playback(value);if (value) {bargedThisReply = false;loudMs = 0;}};
-      // Real-time playout: one 20 ms frame per tick, exactly what the phone plays.
       const pacer = setInterval(() => {
+        if (wide) {
+          // The helper plays the reply; it is over once its audio has run out.
+          if (speaking && now() >= playEnd && (replyDone || now() - lastDownAt > replyTailMs)) setSpeaking(false);
+          return;
+        }
+        // Real-time playout: one 20 ms frame per tick, exactly what the phone plays.
         if (queue.length >= PHONE_FRAME_BYTES) {
           leg.sendAudio(queue.subarray(0, PHONE_FRAME_BYTES));queue = queue.subarray(PHONE_FRAME_BYTES);setSpeaking(true);return;
         }
@@ -75,20 +99,28 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
       }, PHONE_FRAME_MS);pacer.unref?.();
       const cap = setTimeout(() => {hangupBy = 'max-duration';link.end();leg.hangup('max-duration');}, maxCallMs);cap.unref?.();
 
-      link.on('ready', ready => {
+      const onReady = ready => {
         voiceSessionId = ready.voiceSessionId;
-        audit({type:'pstn.voice-ready', attemptId:uuid, voiceSessionId, latencyMs:now() - answeredAt});
+        audit({type:'pstn.voice-ready', attemptId:uuid, voiceSessionId, latencyMs:now() - answeredAt, prewarmed});
         // "喂？" said while Voice was connecting is still the callee's first turn.
         for (const pcm of early) link.sendAudio(pcm);early = [];earlyBytes = 0;
-      });
+      };
+      if (link.ready) onReady(warm.ready ?? {voiceSessionId:link.voiceSessionId});else link.on('ready', onReady);
       link.on('audio', pcm24 => {
-        const pcm8 = down(pcm24);lastDownAt = now();replyDone = false;
+        lastDownAt = now();replyDone = false;
+        if (wide) {
+          leg.sendAudio(pcm24);
+          playEnd = Math.max(playEnd, now()) + pcm24.length / downBytesPerMs;
+          setSpeaking(true);
+          return;
+        }
+        const pcm8 = down(pcm24);
         queue = queue.length ? Buffer.concat([queue, pcm8]) : pcm8;
       });
       link.on('reply-done', () => {replyDone = true;});
       // Voice decided the reply is over (barge-in, replacement): drop what the
       // callee has not heard yet. The bridge never makes that decision itself.
-      link.on('clear', () => {queue = Buffer.alloc(0);setSpeaking(false);});
+      link.on('clear', () => {queue = Buffer.alloc(0);playEnd = 0;leg.clearAudio?.();setSpeaking(false);});
       link.on('closed', ({reason, message, normal, wasReady}) => {
         if (finished) return;
         if (normal) {hangupBy ??= reason === 'device' ? 'callee' : 'voice';leg.hangup('voice-ended');return finish({status:'completed', reason, endedBy:hangupBy});}
@@ -96,17 +128,25 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
         audit({type:'pstn.voice-failed', attemptId:uuid, reason, wasReady});
         queue = Buffer.alloc(0);
         const fallback = fallbackPcm8k ?? Buffer.alloc(0);
-        let offset = 0;
         clearInterval(pacer);
+        const done = () => {leg.hangup('fallback');finish({status:'voice-unavailable', reason, wasReady, fallbackPlayed:fallback.length > 0});};
+        if (wide) {
+          leg.clearAudio?.();
+          const pcm24 = upsample8to24(fallback);
+          if (pcm24.length) leg.sendAudio(pcm24);
+          setTimeout(done, pcm24.length / downBytesPerMs + 300).unref?.();
+          return;
+        }
+        let offset = 0;
         const play = setInterval(() => {
-          if (leg.ended || offset >= fallback.length) {clearInterval(play);leg.hangup('fallback');return finish({status:'voice-unavailable', reason, wasReady, fallbackPlayed:fallback.length > 0});}
+          if (leg.ended || offset >= fallback.length) {clearInterval(play);return done();}
           leg.sendAudio(fallback.subarray(offset, offset + PHONE_FRAME_BYTES));offset += PHONE_FRAME_BYTES;
         }, PHONE_FRAME_MS);play.unref?.();
         void message;
       });
 
-      leg.on('audio', pcm8 => {
-        const pcm16 = up(pcm8);
+      leg.on('audio', pcm => {
+        const pcm16 = up(pcm);
         if (!link.ready) {
           early.push(pcm16);earlyBytes += pcm16.length;
           while (earlyBytes > preReadyBufferMs * 32) earlyBytes -= early.shift().length;
@@ -115,7 +155,7 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
         link.sendAudio(pcm16);
         // Talking over V: tell Voice once per reply. Voice decides whether to stop.
         if (speaking && !bargedThisReply) {
-          loudMs = rms(pcm8) >= bargeInRms ? loudMs + pcm8.length / 16 : 0;
+          loudMs = rms(pcm) >= bargeInRms ? loudMs + pcm.length / upBytesPerMs : 0;
           if (loudMs >= bargeInMs) {bargedThisReply = true;audit({type:'pstn.barge-in', attemptId:uuid});link.bargeIn();}
         }
       });

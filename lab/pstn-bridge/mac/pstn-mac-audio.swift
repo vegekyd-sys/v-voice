@@ -151,6 +151,7 @@ final class FloatFifo {
     if k < n { out.advanced(by: k).update(repeating: 0, count: n - k); if countUnderrun && k > 0 { underruns += 1 } }
     return k
   }
+  func clear() { os_unfair_lock_lock(&lock); buf.removeAll(keepingCapacity: true); os_unfair_lock_unlock(&lock) }
   func drain() -> [Float] { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; let o = buf; buf.removeAll(keepingCapacity: true); return o }
   var count: Int { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return buf.count }
 }
@@ -233,7 +234,10 @@ func monoFrom(_ abl: UnsafeMutableAudioBufferListPointer, streams: Range<Int>) -
 final class Player {
   let dev: Device, rate: Double, fifo: FloatFifo, meter = Meter("down"); var unit: AudioUnit?
   var deviceRate: Double, startedAt = Date(), written = 0
-  init(deviceName: String, rate: Double, maxBufferMs: Int = 2000) {
+  /// Playback waits until `prefillFrames` are queued, and again after running dry,
+  /// so a late packet becomes a short pause before a reply instead of clicks inside it.
+  let prefillFrames: Int; var primed = false
+  init(deviceName: String, rate: Double, maxBufferMs: Int = 2000, prefillMs: Int = 0) {
     guard let d = device(named: deviceName), d.outputs > 0 else { fail(4, "play-device-missing", ["device": deviceName]) }
     // Measured on macOS 26.1: starting output IO on a device that also has
     // inputs (BlackHole) makes coreaudiod request Microphone for this process,
@@ -241,7 +245,10 @@ final class Player {
     if d.inputs > 0 { requirePermission("microphone") }
     dev = d; self.rate = rate; deviceRate = d.rate
     fifo = FloatFifo(cap: Int(d.rate) * maxBufferMs / 1000)
+    prefillFrames = Int(d.rate) * prefillMs / 1000
   }
+  /// Drops everything not yet played (the caller's barge-in / reply replaced).
+  func flush() { fifo.clear(); primed = false }
   /// An output-only AUHAL. BlackHole also has input streams; a raw IOProc on it
   /// would claim those too, and macOS then treats the helper as recording the
   /// microphone (a permission request). With input IO disabled it only plays.
@@ -303,7 +310,12 @@ let playerRender: AURenderCallback = { refCon, _, _, _, frames, ioData in
   guard let ioData = ioData else { return noErr }
   let bufs = UnsafeMutableAudioBufferListPointer(ioData)
   guard let first = bufs.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
-  _ = p.fifo.pop(into: first, Int(frames))
+  if !p.primed && p.fifo.count < max(p.prefillFrames, 1) {
+    first.update(repeating: 0, count: Int(frames))
+  } else {
+    p.primed = true
+    if p.fifo.pop(into: first, Int(frames)) < Int(frames) { p.primed = false }
+  }
   for b in bufs.dropFirst() { b.mData?.assumingMemoryBound(to: Float.self).update(from: first, count: Int(frames)) }
   return noErr
 }
@@ -515,7 +527,13 @@ case "duplex", "tap", "play":
   // duplex = play (stdin -> device) + tap (call output -> stdout) in one process,
   // so a global tap can exclude exactly this process and never hears V itself.
   var player: Player?
-  if command != "tap" { player = Player(deviceName: arg("--play-device") ?? "BlackHole 2ch", rate: rate); player!.start() }
+  if command != "tap" {
+    // --play-rate: stdin rate when it differs from the tap's (Voice sends 24 kHz, takes 16 kHz).
+    player = Player(deviceName: arg("--play-device") ?? "BlackHole 2ch", rate: Double(arg("--play-rate") ?? "") ?? rate,
+                    maxBufferMs: Int(arg("--play-buffer-ms") ?? "") ?? 2000, prefillMs: Int(arg("--prefill-ms") ?? "") ?? 0)
+    player!.start()
+    if let p = player { signal(SIGUSR1, SIG_IGN); let src = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main); src.setEventHandler { p.flush(); emit(["type": "play.flushed"]) }; src.resume(); _ = Unmanaged.passRetained(src) }
+  }
   var tap: Tap?
   if command != "play" {
     let spec = arg("--tap") ?? "global"
@@ -540,6 +558,6 @@ case "relay":
   _ = relay
   dispatchMain()
 default:
-  FileHandle.standardError.write("usage: pstn-mac-audio preflight|devices|procs|duplex|tap|play|record|relay [--rate 8000] [--play-device NAME] [--tap global|name:X,pid:N,bundle:B] [--mute]\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: pstn-mac-audio preflight|devices|procs|duplex|tap|play|record|relay [--rate 8000] [--play-rate R] [--play-buffer-ms N] [--prefill-ms N] [--play-device NAME] [--tap global|name:X,pid:N,bundle:B] [--mute]\n".data(using: .utf8)!)
   exit(2)
 }

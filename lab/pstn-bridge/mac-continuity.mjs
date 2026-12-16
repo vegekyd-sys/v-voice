@@ -193,10 +193,13 @@ export function createMacContinuityLine({host, audit = () => {}, now = Date.now,
       leg.emit('hangup', reason);
       (local ? hangUp(a, reason) : Promise.resolve()).finally(() => cleanup(a));
     };
-    a.audio.on('audio', pcm8 => {if (!leg.ended) leg.emit('audio', pcm8);});
+    a.audio.on('audio', pcm => {if (!leg.ended) leg.emit('audio', pcm);});
+    // A wideband host (the duplex helper) states its rates and owns playout timing.
+    if (a.audio.rates) leg.rates = a.audio.rates;
     a.audio.once('closed', info => {if (!leg.ended) {audit({type:'mac.audio-lost', attemptId:a.uuid, ...info});end('remote-error', true);}});
     Object.assign(leg, {
-      sendAudio(pcm8k) {return !leg.ended && a.audio.write(pcm8k);},
+      sendAudio(pcm) {return !leg.ended && a.audio.write(pcm);},
+      clearAudio() {a.audio.flush?.();},
       hangup(reason = 'local-hangup') {end(reason, true);},
     });
     // Watch for the far end going away (or the screen becoming unreadable).

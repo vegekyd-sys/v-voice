@@ -47,7 +47,7 @@ const mmss = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 6
 
 /** callee: answer | busy | vanish | ring | reject-text. Times in ms after 呼叫. */
 function fakeMac({callee = 'answer', ringMs = 120, shownNumber = CALLEE, ready = {ok:true, problems:[]}, promptAppears = true,
-  endWorks = true, snapshotFails = () => false} = {}) {
+  endWorks = true, snapshotFails = () => false, wide = false} = {}) {
   const log = [], audios = [];
   let prompt = false, call = null, t0 = 0;
   const state = () => {
@@ -87,8 +87,11 @@ function fakeMac({callee = 'answer', ringMs = 120, shownNumber = CALLEE, ready =
       a.write = pcm => {a.written.push(pcm);return true;};
       a.close = () => {a.closed = true;};
       a.heardBytes = () => a.written.reduce((n, b) => n + b.length, 0);
-      /** The callee speaking: 20 ms frames of 8 kHz PCM16, in real time. */
-      a.say = async pcm => {for (let i = 0; i < pcm.length; i += 320) {a.emit('audio', pcm.subarray(i, i + 320));await delay(20);}};
+      // wide: the real duplex helper (16 kHz up, 24 kHz down, flush on clear).
+      if (wide) {a.rates = {up:16000, down:24000};a.flushes = 0;a.flush = () => {a.flushes++;};}
+      /** The callee speaking: 20 ms frames of PCM16 at the leg's uplink rate, in real time. */
+      const frame = wide ? 640 : 320;
+      a.say = async pcm => {for (let i = 0; i < pcm.length; i += frame) {a.emit('audio', pcm.subarray(i, i + frame));await delay(20);}};
       audios.push(a);log.push('audio');return a;
     },
     hangUpRemotely() {if (call) call.calleeHungUp = true;call = null;},
@@ -144,6 +147,36 @@ test('mac-continuity answered call: banner checked, 呼叫 pressed once, callee 
   assert.equal(m.policy.active(), null);
 });
 
+test('mac-continuity wideband helper: Voice is ready when the callee picks up, audio passes at Voice rates, a clear flushes the helper', async t => {
+  const v = await voiceFixture();t.after(v.close);
+  const m = await macLine({voice:v, wide:true, ringMs:600});
+  const result = m.bridge.call({initiator:ME, to:CALLEE});
+  await until(() => m.audit.some(e => e.type === 'pstn.voice-ready'), 'voice ready', 6000);
+  const ready = m.audit.find(e => e.type === 'pstn.voice-ready');
+  assert.equal(ready.prewarmed, true);
+  assert(ready.latencyMs < 100, `Voice was already up when the call connected (${ready.latencyMs} ms)`);
+  assert(m.audit.findIndex(e => e.type === 'mac.connected') < m.audit.indexOf(ready));
+  const audio = m.host.audios[0], provider = v.peers[0];
+
+  await audio.say(tone(300, {rate:16000, amplitude:3000}));
+  await until(() => provider.sent.some(e => e.type === 'input_audio_buffer.append'), 'model hears the callee');
+  provider.emit('message', Buffer.from(JSON.stringify({type:'response.created', response_id:'r1'})), false);
+  provider.emit('message', Buffer.from(JSON.stringify({type:'response.output_audio.started', response_id:'r1'})), false);
+  for (let i = 0; i < 10; i++) provider.emit('message', Buffer.from(JSON.stringify({type:'response.output_audio.delta', response_id:'r1', delta:floatAudio(24000 * 0.4)})), false);
+  // Voice paces the reply (a little ahead of real time); it reaches the helper
+  // at 24 kHz as it arrives (8 kHz would be a third of these bytes).
+  await until(() => audio.heardBytes() >= 48000 * 1.2, 'V reaches the helper at 24 kHz', 2500);
+  assert.equal(audio.flushes, 0);
+  await audio.say(tone(400, {rate:16000, amplitude:9000}));
+  await until(() => m.audit.some(e => e.type === 'pstn.barge-in'), 'barge-in');
+  await until(() => v.audit.some(e => e.type === 'audio.clear'), 'Voice cleared playout');
+  await until(() => audio.flushes === 1, 'the helper dropped what the callee had not heard');
+
+  m.host.hangUpRemotely();
+  const outcome = await result;
+  assert.equal(outcome.status, 'completed');assert.equal(outcome.endedBy, 'callee');
+});
+
 test('mac-continuity: V ending the call presses 结束 and verifies the call is gone', async t => {
   const v = await voiceFixture();t.after(v.close);
   const m = await macLine({voice:v});
@@ -167,7 +200,7 @@ test('mac-continuity: if 结束 does not end the call, the Phone app is quit as 
 });
 
 for (const [callee, reason] of [['busy', 'busy-or-rejected'], ['vanish', 'ended-before-answer'], ['ring', 'no-answer']]) {
-  test(`mac-continuity ${callee}: one dial, ${reason}, hung up, Voice never opened, nothing redials`, async t => {
+  test(`mac-continuity ${callee}: one dial, ${reason}, hung up, Voice closed unheard, nothing redials`, async t => {
     const v = await voiceFixture();t.after(v.close);
     const m = await macLine({voice:v, callee, ringMs:150, ringTimeoutMs:900});
     const outcome = await m.bridge.call({initiator:ME, to:CALLEE});
@@ -175,7 +208,8 @@ for (const [callee, reason] of [['busy', 'busy-or-rejected'], ['vanish', 'ended-
     await delay(300);
     assert.equal(m.host.log.filter(x => x.startsWith('open ')).length, 1, 'tel: opened once');
     assert.equal(m.host.log.filter(x => x === 'press 呼叫').length, 1, '呼叫 pressed once');
-    assert.equal(v.peers.length, 0, 'no model session');
+    await until(() => v.peers.every(p => p.readyState === 3), 'the session opened while ringing is closed');
+    assert(!v.peers.some(p => p.sent.some(e => e.type === 'input_audio_buffer.append')), 'Voice heard nothing');
     assert(m.host.audios.every(a => a.closed), 'audio helper stopped');
     assert(m.host.log.includes('restore MacBook Air麦克风'), 'route restored');
     if (callee === 'ring') assert(m.audit.some(e => e.type === 'mac.hung-up'), 'the ringing call was hung up before the line was released');
@@ -267,7 +301,7 @@ test('mac-host: tel: only for admitted mainland mobiles; tool calls carry exact 
   assert.deepEqual(calls.slice(back).map(c => c[0] === '/usr/bin/osascript' ? `osascript ${c[2]}` : c.slice(1).join(' ')),
     ['default-input --set MacBook Air麦克风', 'default-output --set MacBook Air扬声器', 'osascript set volume output volume 63']);
   host.openAudio({attemptId:'a'});
-  assert.deepEqual(calls.at(-1), ['/opt/v-pstn/mac/pstn-mac-audio', 'duplex', '--rate', '8000', '--play-device', 'BlackHole 2ch', '--tap', 'name:avconferenced,name:Phone,name:callservicesd', '--mute']);
+  assert.deepEqual(calls.at(-1), ['/opt/v-pstn/mac/pstn-mac-audio', 'duplex', '--rate', '16000', '--play-rate', '24000', '--play-buffer-ms', '120000', '--prefill-ms', '60', '--play-device', 'BlackHole 2ch', '--tap', 'name:avconferenced,name:Phone,name:callservicesd', '--mute']);
 });
 
 test('mac host readiness refuses unless the relay line is the configured one', async () => {

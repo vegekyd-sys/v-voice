@@ -20,6 +20,16 @@ export function createUpsampler8to16() {
   };
 }
 
+/** 8 kHz -> 24 kHz by linear interpolation, for a whole clip (the fallback line). */
+export function upsample8to24(pcm) {
+  const n = pcm.length >> 1, out = Buffer.alloc(n * 6);
+  for (let i = 0; i < n; i++) {
+    const a = pcm.readInt16LE(i * 2), b = i + 1 < n ? pcm.readInt16LE(i * 2 + 2) : a;
+    for (let k = 0; k < 3; k++) out.writeInt16LE(Math.round(a + (b - a) * k / 3), (i * 3 + k) * 2);
+  }
+  return out;
+}
+
 /** 24 kHz -> 8 kHz: average each group of three samples (a crude low-pass)
  * before decimating, so model speech does not alias into the phone band. */
 export function createDownsampler24to8() {

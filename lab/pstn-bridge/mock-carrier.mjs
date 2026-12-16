@@ -49,8 +49,8 @@ export function createMockCarrier({audioSocket, outcome = 'answer', ringMs = 30}
 }
 
 /** A tone at 8 kHz, loud enough to count as speech on the line. */
-export function tone(ms, {hz = 440, amplitude = 6000} = {}) {
-  const n = 8 * ms, b = Buffer.alloc(n * 2);
-  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(amplitude * Math.sin(2 * Math.PI * hz * i / 8000)), i * 2);
+export function tone(ms, {hz = 440, amplitude = 6000, rate = 8000} = {}) {
+  const n = rate / 1000 * ms, b = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(amplitude * Math.sin(2 * Math.PI * hz * i / rate)), i * 2);
   return b;
 }

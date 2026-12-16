@@ -129,14 +129,15 @@ test('V ending the call hangs up the phone line', async t => {
 });
 
 for (const outcome of ['busy', 'reject', 'congestion', 'no-answer']) {
-  test(`${outcome}: the attempt ends once, nothing redials, and Voice is never opened`, async t => {
+  test(`${outcome}: the attempt ends once, nothing redials, and the Voice session opened while ringing closes unheard`, async t => {
     const v = await voiceFixture();t.after(v.close);
     const line = await lineFixture({voice:v, outcome, ringTimeoutMs:300});t.after(line.close);
     const result = await line.bridge.call({initiator:ME, to:CALLEE});
     assert.equal(result.status, 'not-answered');assert.equal(result.redial, false);
     await delay(500);
     assert.equal(line.carrier.dials.length, 1, 'dialed exactly once');
-    assert.equal(v.peers.length, 0, 'no model session for an unanswered call');
+    await until(() => v.peers.every(p => p.readyState === 3), 'the session opened while ringing is closed');
+    assert(!v.peers.some(p => p.sent.some(e => e.type === 'input_audio_buffer.append')), 'Voice heard nothing from an unanswered call');
     assert.equal(line.policy.active(), null);
   });
 }
