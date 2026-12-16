@@ -1227,7 +1227,9 @@ function useFit(scroller, page, key) {
       // (Held: a flow that stands up when drawn full size made the page flip between two sizes, see board-fit.mjs.)
       // A growing panel is not held: fitted first before its pictures arrive (taller, so smaller), it stayed small
       // for good. Its fit settles by itself: the zoom it ends on is one at which the page was measured to fit.
-      draw(grow ? asked : hold.settle(`${outer.clientWidth}x${room}`, asked));
+      // (A flow lays itself out a frame later than the zoom changes, so a bigger try can wrongly read as too tall all the
+      // way down: a page that fitted at full size is never drawn smaller than full size on a growing panel.)
+      draw(grow ? (asked < 1 && full <= room + 1 ? 1 : asked) : hold.settle(`${outer.clientWidth}x${room}`, asked));
       fitted = geometry();
     };
     fit();
