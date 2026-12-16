@@ -476,3 +476,20 @@ test('back from a talk, a screen not finished is finished before the next one, u
   assert.equal((await teach.goalOf('k1').call('lesson_next', {})).screen, 2);
   teach.close('k1');
 });
+
+test('a lesson step V asked for is dropped when who teaches changes while it waits for V\'s voice', async () => {
+  const lesson = structuredClone(LESSON);
+  lesson.screens[0].ask = '影子是怎么来的呀？';
+  const teach = createTeachService({complete: fakeComplete(), agent: true, settleMs: 10, silenceMs: 1000});
+  teach.open('w1', lesson);
+  teach.attach('w1', {narrate: () => {}, stop: () => {}, page: () => {}});
+  teach.voiceEvent('w1', {type: 'ready'});
+  teach.voiceEvent('w1', say('手电筒一照，墙上就有一只小兔子。光被手挡住了，就有了影子。影子是怎么来的呀？'));
+  teach.voiceEvent('w1', play(true));
+  const asked = teach.goalOf('w1').call('lesson_ask', {});
+  teach.setMode('w1', 'silent');
+  teach.voiceEvent('w1', play(false));
+  assert.equal((await asked).ignored, true);
+  assert.equal(teach.state('w1').phase, 'silent');
+  teach.close('w1');
+});

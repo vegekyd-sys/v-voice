@@ -901,10 +901,15 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       instruction: `现在在第 ${t.index + 1} 屏。马上把这一屏讲完（不要过渡套话，直接讲内容）${screen.ask ? '，讲完把问题问出来并调用 lesson_ask' : '，讲完调用 lesson_next'}。`};
   }
 
+  // (Who teaches changed while a tool waited for V's voice: what V asked for belonged to the other mode — 01:08, V's
+  // question from 「V 来讲」 opened 「我来讲」 waiting on an answer.)
+  const switched = (t, mode) => t.mode !== mode;
+  const SWITCHED = {ok: false, ignored: true, note: '换了人讲课，这一步不做了。'};
+
   async function goalTool(t, name, args = {}) {
     if (!t || !current(t)) return {ok: false, error: '这堂课已经结束了'};
     record(t, {type: 'teach.tool', id: t.id, name});
-    const calledAt = now();
+    const calledAt = now(), mode = t.mode;
     // (`ignored`: a result that is no reason for V to speak again. The caller's words get their own reply; a second one
     // from the tool's return said the same thing twice — the call of 18:53: "是不是困啦" twice, "你觉得呢？" after every question.)
     if (name === 'lesson_next') {
@@ -915,6 +920,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // The page turns when the voice has finished the screen, not when its words were written.
       if (!heard) return {ok: false, ignored: true, note: '他插话了，这一屏还没翻；回应完他再翻。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
+      if (switched(t, mode)) return SWITCHED;
       // A screen turned to and not yet said is not turned past (two page turns in one breath skipped a screen).
       if (t.phase !== 'done' && (t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, ...screenBrief(t), instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完。`};
       // Back from a talk with the screen not finished: its rest first, unless they asked for the next one (00:33 probe:
@@ -936,6 +942,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // (The microphone opens when the question has been heard.)
       if (!await drained(t, calledAt)) return {ok: false, ignored: true, note: '他已经开口了。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
+      if (switched(t, mode)) return SWITCHED;
       const screen = t.lesson.screens[t.index];
       if ((t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完再问。`};
       t.asked = screen.id; t.phase = 'asking'; t.awaiting = {ask: screen.ask ?? '', answer: screen.answer ?? ''};
@@ -950,6 +957,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // once and held it, and the butterflies asked for came up turns later (Tianyi's call of 23:12).
       if (!await drained(t, calledAt)) return {ok: false, ignored: true, note: '他又说话了，还没回到课件。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
+      if (switched(t, mode)) return SWITCHED;
       const screen = t.lesson.screens[t.index];
       clearTimeout(t.quietTimer);
       t.patch = null; t.asking = null; t.askedAt = null; t.restoredAt = now(); t.awaiting = null;
