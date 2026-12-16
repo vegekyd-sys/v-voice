@@ -79,7 +79,7 @@ export function LessonCall({state, actions}) {
   const rows = [...(state.transcript.history ?? []), ...(state.transcript.current ?? [])];
   const said = [...rows].reverse().find(row => row.role === 'assistant' && String(row.text ?? '').trim());
   const saidText = String(said?.text ?? '').replace(/[\s\S]{160}$/u, '…$&').trim();
-  const caption = phase === 'rewriting' ? '别急，我这就把这一页改给你看。' : phase === 'listening' && t?.prompt ? t.prompt : phase === 'silent' || phase === 'idle' ? '' : saidText;
+  const caption = phase === 'rewriting' ? '别急，我这就把这一页改给你看。' : phase === 'listening' && t?.prompt ? t.prompt : phase === 'answering' && t?.edits && screen?.say?.length ? screen.say.join('') : phase === 'silent' || phase === 'idle' ? '' : saidText;
   const ask = async event => {
     event.preventDefault();
     const text = question.trim();
