@@ -59,3 +59,9 @@
 2. 跑 `node lab/pstn-bridge/mac-loopback.mjs --tools <mac目录> --out <报告>`，记下 A/B/C 三项的延迟与电平差。B 项的替身进程输出被 tap 静音；若静音失效会从扬声器发出约 3 s 噪声，白天跑。
 3. 确认新卡号码出现（`relay-status` 的 `outgoingCallerIdKnown` 变 true、手机「本机号码」不空）。
 4. 首通只打本人手机，白天，准入策略里只登记这一个号码。全程开 `log stream`（callservicesd、Phone、avconferenced）并用 `mac/pstn-mac-ui watch` 存读屏快照（含联系人与号码，只留在 Air 本机，不进仓库），结束后用来核对「结束」按钮、计时器、失败文字，以及 `pstn-mac-audio procs` 里通话时到底哪个进程在出声。
+
+## 2026-12-15 首通事故与补丁：主叫线路闸门
+
+- 02:32 经本人同意试拨本人手机一通：拨号链路（确认横幅 → 号码核对 → 按「呼叫」→ 通话界面「结束」）实测走通，但**来电显示是本人主力机号码**，约 5 秒后接力会话被对端结束。原因：卡所在 iPhone 的号码尚未在 Apple 账户（FaceTime/iMessage）激活，`outgoingRelayCallerID` 为空，接力通话退回到同一账户下另一部仍允许此 Mac 的 iPhone。
+- 补丁：`pstn-mac-ui relay-status` 增报 `outgoingCallerIdTail`（只给末四位）；`createMacHost({callerTail})` 的 readiness 在尾号缺配置（`caller-line-unconfigured`）或不一致（`caller-line-mismatch`，含主叫号未知）时拒绝，拨号前即失败、记 0 次拨号。尾号从本机配置传入，不进仓库。
+- 修复激活：卡所在 iPhone 设置 → App → FaceTime 通话，点空白的「主号」→ 同意发送激活短信；之后号码出现并打勾，Mac 端随后弹「添加到 iMessage 和 FaceTime」→ 是。同一账户下其他 iPhone 的「在其他设备上通话」里应关闭此 Mac。

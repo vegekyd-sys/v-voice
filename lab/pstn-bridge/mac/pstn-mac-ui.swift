@@ -133,9 +133,12 @@ func relayStatus() -> [String: Any] {
   func i(_ s: String) -> Any { let sel = NSSelectorFromString(s); guard let m = class_getClassMethod(cls, sel) else { return NSNull() }; return Int(unsafeBitCast(method_getImplementation(m), to: FI.self)(cls, sel)) }
   let callerSel = NSSelectorFromString("outgoingRelayCallerID")
   let caller = class_getClassMethod(cls, callerSel).flatMap { unsafeBitCast(method_getImplementation($0), to: FO.self)(cls, callerSel) }
-  // Never print the caller ID itself: only whether the iPhone reports one.
+  // Never print the caller ID itself: only whether the iPhone reports one and
+  // its last four digits, so the host can refuse to dial from the wrong line.
+  let digits = caller.map { String(describing: $0).filter(\.isNumber) } ?? ""
   return ["ok": true, "relayCallingEnabled": b("isRelayCallingEnabled"), "supportsTelephonyRelayCalling": b("supportsTelephonyRelayCalling"),
-          "relayCallingAvailability": i("relayCallingAvailability"), "outgoingCallerIdKnown": caller != nil]
+          "relayCallingAvailability": i("relayCallingAvailability"), "outgoingCallerIdKnown": caller != nil,
+          "outgoingCallerIdTail": digits.count >= 4 ? String(digits.suffix(4)) : NSNull()]
 }
 
 switch CommandLine.arguments.dropFirst().first ?? "" {
