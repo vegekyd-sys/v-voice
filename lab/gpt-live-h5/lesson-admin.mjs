@@ -32,6 +32,11 @@ export function lessonsAdminPage({lessons, key = ''}) {
   .grid { margin-top:30px; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:18px; }
   .card { position:relative; display:flex; flex-direction:column; gap:10px; padding:24px 24px 20px; border-radius:24px; border:1px solid transparent; background:linear-gradient(#fff,#fff) padding-box, linear-gradient(135deg,#ffd6e2,#e4dbff 52%,#d3e5ff) border-box; box-shadow:0 26px 54px -44px #4d3560a6; transition:transform .18s ease, box-shadow .18s ease; min-height:188px; }
   .card:hover { transform:translateY(-2px); box-shadow:0 32px 58px -42px #4d3560b8; }
+  .card .art { position:absolute; right:22px; top:50%; width:150px; height:150px; object-fit:contain; transform:translateY(-50%) rotate(4deg); filter:drop-shadow(0 18px 22px #4d356038); pointer-events:none; }
+  .card[data-art] > :not(.art):not(.meta):not(.card-top) { padding-right:170px; }
+  .card:first-child .art { width:210px; height:210px; right:36px; }
+  .card:first-child[data-art] > :not(.art):not(.meta):not(.card-top) { padding-right:240px; }
+  @media (max-width:640px) { .card .art, .card:first-child .art { width:96px; height:96px; right:14px; top:58px; transform:rotate(4deg); } .card[data-art] > :not(.art):not(.meta):not(.card-top), .card:first-child[data-art] > :not(.art):not(.meta):not(.card-top) { padding-right:104px; } }
   .card:first-child { grid-column:1 / -1; padding:30px 32px 24px; }
   .card-top { display:flex; align-items:center; gap:8px; }
   .status { display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 10px; border-radius:12px; font-size:11.5px; font-weight:700; background:#efe9f4; color:#6d5e7d; }
@@ -96,6 +101,7 @@ function draw(lessons) {
     for (const part of [item.audience, item.minutes + ' 分钟', (item.screenCount ?? 0) + ' 屏'].filter(Boolean)) { const span = document.createElement('span'); span.textContent = part; meta.append(span); }
     const go = document.createElement('span'); go.className = 'go'; go.textContent = '打开预览 →'; meta.append(go);
     card.append(meta);
+    if (item.art) { const art = document.createElement('img'); art.className = 'art'; art.alt = ''; art.loading = 'lazy'; art.src = item.art; art.onerror = () => art.remove(); card.append(art); card.dataset.art = 'true'; }
     grid.append(card);
   }
 }
@@ -131,5 +137,6 @@ export function lessonsListPayload(rows) {
     screenCount: (lesson.screens ?? []).length, status: lesson.status, rev: lesson.rev, publishedRev: lesson.publishedRev ?? null,
     updatedAt: lesson.updatedAt, first: lesson.screens?.[0]?.title ?? '',
     href: `./lesson/${encodeURIComponent(lesson.id)}?k=${encodeURIComponent(lesson.token ?? '')}`,
+    art: lesson.cover ? `./api/lesson/${encodeURIComponent(lesson.id)}/image?q=${encodeURIComponent(lesson.cover)}&k=${encodeURIComponent(lesson.token ?? '')}` : '',
   }));
 }
