@@ -31,6 +31,10 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
     const warm = {link:connectVoiceDevice(voice), ready:null, closed:null};
     warm.link.on('ready', r => {warm.ready ??= r;});
     warm.link.on('closed', c => {warm.closed ??= c;});
+    // Silence while it rings: a session that receives no audio at all is closed
+    // by Voice after ~8 s (2026-12-17 calls 6-7), long before most callees answer.
+    const SILENCE = Buffer.alloc(VOICE_UPLINK_RATE / 1000 * 2 * 100);
+    warm.keepalive = setInterval(() => {if (warm.link.ready) warm.link.sendAudio(SILENCE);}, 100);warm.keepalive.unref?.();
     let leg, handedOff = false;
     try {
       const legArrived = new Promise(resolve => waiting.set(uuid, resolve));
@@ -48,6 +52,7 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
       handedOff = true;
       return await converse(leg, uuid, outcome, warm);
     } finally {
+      clearInterval(warm.keepalive);
       if (!handedOff) warm.link.end();
       waiting.delete(uuid);
       policy.release(admitted.attempt);
@@ -65,6 +70,7 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
   function converse(leg, uuid, outcome, warm) {
     return new Promise(resolve => {
       const answeredAt = now();
+      clearInterval(warm.keepalive);
       const wide = Boolean(leg.rates);
       if (wide && (leg.rates.up !== VOICE_UPLINK_RATE || leg.rates.down !== VOICE_DOWNLINK_RATE)) throw Error('wideband leg must use Voice rates');
       const up = wide ? pcm => pcm : createUpsampler8to16(), down = wide ? pcm => pcm : createDownsampler24to8();

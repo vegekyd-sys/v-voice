@@ -470,7 +470,9 @@ func runDisclaimed() {
   var exe = [CChar](repeating: 0, count: 4096); var size = UInt32(exe.count); _NSGetExecutablePath(&exe, &size)
   let rc = posix_spawn(&disclaimedChild, exe, nil, &attr, argv, envp)
   guard rc == 0 else { emit(["type": "warn", "reason": "disclaim-spawn-failed", "rc": Int(rc)]); return }
-  for s in [SIGINT, SIGTERM, SIGHUP] { signal(s) { sig in kill(disclaimedChild, sig) } }
+  // SIGUSR1 (flush unplayed audio) too: left unhandled here it would kill the launcher,
+  // and the child with it (2026-12-17 call 7 dropped at the first barge-in).
+  for s in [SIGINT, SIGTERM, SIGHUP, SIGUSR1] { signal(s) { sig in kill(disclaimedChild, sig) } }
   var status: Int32 = 0
   while waitpid(disclaimedChild, &status, 0) < 0 && errno == EINTR {}
   exit((status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f))

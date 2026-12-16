@@ -9,6 +9,8 @@ import {tone} from './mock-carrier.mjs';
 import {createMacContinuityLine,readCallSurfaces,sameNumber} from './mac-continuity.mjs';
 import {createMacHost} from './mac-host.mjs';
 import {CALLEE,floatAudio,ME,NOON,policyConfig,SESSION,TOKEN,until,voiceFixture} from './voice-fixture.mjs';
+// Audio the model received that is not the silence sent while the phone rings.
+const voiced = e => e.type === 'input_audio_buffer.append' && Buffer.from(e.audio, 'base64').some(b => b !== 0);
 
 // A scripted Mac. The confirmation banner copies the accessibility tree seen on
 // macOS 26.1 (Notification Center, FACETIME_NOTIFICATION, 呼叫 / 取消) with a
@@ -134,7 +136,7 @@ test('mac-continuity answered call: banner checked, 呼叫 pressed once, callee 
   const audio = m.host.audios[0];
 
   await audio.say(tone(300));
-  await until(() => v.peers[0].sent.some(e => e.type === 'input_audio_buffer.append'), 'model hears the callee');
+  await until(() => v.peers[0].sent.some(voiced), 'model hears the callee');
   v.peers[0].emit('message', Buffer.from(JSON.stringify({type:'response.created', response_id:'r1'})), false);
   v.peers[0].emit('message', Buffer.from(JSON.stringify({type:'response.output_audio.delta', response_id:'r1', delta:floatAudio(24000 * 0.4)})), false);
   await until(() => audio.heardBytes() >= 0.3 * 16000, 'V reaches the call microphone (BlackHole) at 8 kHz');
@@ -159,7 +161,7 @@ test('mac-continuity wideband helper: Voice is ready when the callee picks up, a
   const audio = m.host.audios[0], provider = v.peers[0];
 
   await audio.say(tone(300, {rate:16000, amplitude:3000}));
-  await until(() => provider.sent.some(e => e.type === 'input_audio_buffer.append'), 'model hears the callee');
+  await until(() => provider.sent.some(voiced), 'model hears the callee');
   provider.emit('message', Buffer.from(JSON.stringify({type:'response.created', response_id:'r1'})), false);
   provider.emit('message', Buffer.from(JSON.stringify({type:'response.output_audio.started', response_id:'r1'})), false);
   for (let i = 0; i < 10; i++) provider.emit('message', Buffer.from(JSON.stringify({type:'response.output_audio.delta', response_id:'r1', delta:floatAudio(24000 * 0.4)})), false);
@@ -209,7 +211,7 @@ for (const [callee, reason] of [['busy', 'busy-or-rejected'], ['vanish', 'ended-
     assert.equal(m.host.log.filter(x => x.startsWith('open ')).length, 1, 'tel: opened once');
     assert.equal(m.host.log.filter(x => x === 'press 呼叫').length, 1, '呼叫 pressed once');
     await until(() => v.peers.every(p => p.readyState === 3), 'the session opened while ringing is closed');
-    assert(!v.peers.some(p => p.sent.some(e => e.type === 'input_audio_buffer.append')), 'Voice heard nothing');
+    assert(!v.peers.some(p => p.sent.some(e => e.type === 'input_audio_buffer.append' && Buffer.from(e.audio, 'base64').some(b => b !== 0))), 'Voice heard only silence');
     assert(m.host.audios.every(a => a.closed), 'audio helper stopped');
     assert(m.host.log.includes('restore MacBook Air麦克风'), 'route restored');
     if (callee === 'ring') assert(m.audit.some(e => e.type === 'mac.hung-up'), 'the ringing call was hung up before the line was released');

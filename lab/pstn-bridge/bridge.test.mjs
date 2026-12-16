@@ -11,6 +11,8 @@ import {createMockCarrier,tone} from './mock-carrier.mjs';
 import {createAmiDialer,originateAction} from './asterisk-ami.mjs';
 import {CALLEE,floatAudio,ME,NOON,policyConfig,SESSION,TOKEN,until,voiceFixture} from './voice-fixture.mjs';
 import {connectVoiceDevice} from './device-link.mjs';
+// Audio the model received that is not the silence sent while the phone rings.
+const voiced = e => e.type === 'input_audio_buffer.append' && Buffer.from(e.audio, 'base64').some(b => b !== 0);
 
 // Everything here is local: a scripted carrier, a real AudioSocket TCP leg, the
 // real Voice device endpoint and shared session, and a scripted model socket.
@@ -72,8 +74,8 @@ test('answered call: the callee is heard by V, V is heard by the callee, and a c
 
   // Listen: 300 ms of callee speech reaches the model as 16 kHz PCM.
   await callee.say(tone(300));
-  await until(() => v.peers[0].sent.filter(e => e.type === 'input_audio_buffer.append').length > 0, 'model hears the callee');
-  const appended = v.peers[0].sent.filter(e => e.type === 'input_audio_buffer.append').reduce((n, e) => n + Buffer.from(e.audio, 'base64').length, 0);
+  await until(() => v.peers[0].sent.some(voiced), 'model hears the callee');
+  const appended = v.peers[0].sent.filter(voiced).reduce((n, e) => n + Buffer.from(e.audio, 'base64').length, 0);
   assert(appended >= 0.25 * 32000, `upsampled audio reached the model (${appended} bytes)`);
 
   // Speak: model audio at 24 kHz is played to the callee at 8 kHz in real time.
@@ -134,7 +136,7 @@ for (const outcome of ['busy', 'reject', 'congestion', 'no-answer']) {
     await delay(500);
     assert.equal(line.carrier.dials.length, 1, 'dialed exactly once');
     await until(() => v.peers.every(p => p.readyState === 3), 'the session opened while ringing is closed');
-    assert(!v.peers.some(p => p.sent.some(e => e.type === 'input_audio_buffer.append')), 'Voice heard nothing from an unanswered call');
+    assert(!v.peers.some(p => p.sent.some(e => e.type === 'input_audio_buffer.append' && Buffer.from(e.audio, 'base64').some(b => b !== 0))), 'Voice heard only silence from an unanswered call');
     assert.equal(line.policy.active(), null);
   });
 }

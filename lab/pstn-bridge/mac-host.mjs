@@ -1,4 +1,4 @@
-import {spawn as nodeSpawn} from 'node:child_process';
+import {execFile,spawn as nodeSpawn} from 'node:child_process';
 import {EventEmitter} from 'node:events';
 import {createWriteStream,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
@@ -133,7 +133,7 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
         '--prefill-ms', String(prefillMs), '--play-device', playDevice, '--tap', tapTargets.map(n => `name:${n}`).join(',')];
       if (muteCallInRoom) args.push('--mute');
       const child = spawn(audioBin, args, {stdio:['pipe', 'pipe', 'pipe']});
-      let carry = null, lastError = null, errText = '';
+      let carry = null, lastError = null, errText = '', player;
       // recordDir (diagnostics, on the owner's say-so): both directions as raw PCM16
       // plus the arrival time of every chunk, to find where a call lags or breaks.
       let rec = null;
@@ -167,7 +167,18 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
       return Object.assign(audio, {
         levels:{}, rates:MAC_RATES,
         write:pcm => {rec?.add('down', pcm);return child.stdin.writable && child.stdin.write(pcm);},
-        flush() {rec?.times.write(JSON.stringify({t:Date.now(), dir:'flush'}) + '\n');try {child.kill('SIGUSR1');} catch {}},
+        // The helper re-launches itself disclaimed (its own permissions); the child
+        // plays. Signal the child: a launcher built before it forwarded SIGUSR1
+        // dies of it, and the call's audio with it.
+        flush() {
+          rec?.times.write(JSON.stringify({t:Date.now(), dir:'flush'}) + '\n');
+          const send = pid => {try {process.kill(pid, 'SIGUSR1');} catch {}};
+          if (player !== undefined) return send(player);
+          execFile('/usr/bin/pgrep', ['-P', String(child.pid)], (error, out) => {
+            player = Number(String(out ?? '').trim().split('\n')[0]) || null;
+            if (player) send(player);else audit({type:'mac.audio.flush-skipped', attemptId, reason:'no-player-process'});
+          });
+        },
         close() {try {child.stdin.end();} catch {}rec?.end();setTimeout(() => child.kill('SIGTERM'), 500).unref?.();},
       });
     },
