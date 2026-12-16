@@ -1823,7 +1823,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     }
     // On the App, a model that stops itself on what it hears (selfInterrupts) hears silence from the caller
     // until the greeting has played out on the phone, or GREETING_QUIET_MS at most.
-    const greet=()=>{if(s.greeted)return;s.greeted=true;if(s.nativeRuntime&&traitsOf(s).selfInterrupts)s.greetingQuiet={until:Date.now()+GREETING_QUIET_MS,heard:false};if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
+    const greet=()=>{if(s.greeted||s.teachLesson)return;s.greeted=true;if(s.nativeRuntime&&traitsOf(s).selfInterrupts)s.greetingQuiet={until:Date.now()+GREETING_QUIET_MS,heard:false};if(s.speakerRouting&&speakerRouting.greet)void speakerRouting.greet(s.id);else s.bridge.triggerGreeting(s.sessionBound?'电话已接通。请用中文向当前会话的通话者简短打个招呼，然后听对方说话。':'电话已接通。请用中文向天懿简短打个招呼，然后听他说话。');};
     client.removeListener('message',earlyGreeting);
     const inputAudio = pcm => {
       s.lastMicAt = Date.now();
@@ -1850,7 +1850,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         }catch(error){emit(s,{type:'error',message:error.message});void close(s.id,'input-error').catch(()=>{});}
         return;
       }
-      try{const e=JSON.parse(data.toString());if(e.type==='device.capabilities'||e.type==='device.result'){receiveDeviceFrame(s,e);return;}if(e.type==='greeting'){if(s.readyAnnounced)greet();else s.greetingWanted=true;}
+      try{const e=JSON.parse(data.toString());if(e.type==='device.capabilities'||e.type==='device.result'){receiveDeviceFrame(s,e);return;}if(e.type==='greeting'){if(s.teachLesson)return;if(s.readyAnnounced)greet();else s.greetingWanted=true;}
       else if(e.type==='output.codec' && e.codec==='opus24-v1' && s.surface==='phone' && !s.nativeRuntime){s.outputEncoder ??= createOpusDownlink();}
       else if(e.type==='input.codec' && e.codec==='opus24-v1' && s.surface==='phone' && !s.nativeRuntime){
         s.micDecoder ??= createMicDecoder();
@@ -1904,7 +1904,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     await Promise.all([connectModel(),connectSpeechControl()]);
     if(!current(s))return;
     if(current(s)&&s.speakerRouting&&speakerRouting?.has(s.id))await speakerRouting.bind(s.id,{
-      greet:()=>s.bridge.triggerGreeting(),
+      greet:()=>{if(!s.teachLesson)s.bridge.triggerGreeting();},
       forward:audio=>s.bridge.sendAudio(audio),context:text=>s.bridge.sendUserMessage(text),clarify:(text,options)=>s.bridge.speakProgress(text,{caption:true,...options}),interrupt:()=>s.bridge.handleBargeIn(),
       cancel:()=>s.bridge.cancelPendingResponse(),invalidate:()=>{s.personaKey=null;},
       end:({turnId})=>{if(!current(s)||!s.bridge.ready)return;s.ending={callId:'speaker-end-'+turnId,hasAudio:false,source:'speaker'};emit(s,{type:'end.accepted',callId:s.ending.callId});s.bridge.speakProgress('好，拜拜，下次聊。',{caption:true});},
