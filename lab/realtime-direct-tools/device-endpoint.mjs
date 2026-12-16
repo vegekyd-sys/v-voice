@@ -61,6 +61,10 @@ export function parseDeviceEntries(records = [], fixedEntries = []) {
     // with needs longer than a household speaker answering one-off questions.
     const followUpMs = record.followUpMs ?? null;
     if (followUpMs !== null && (!Number.isInteger(followUpMs) || followUpMs < 5000 || followUpMs > 60000)) throw Error('Device follow-up window must be 5000-60000 ms');
+    // How long a call may wait for its first words. A phone line starts its call
+    // while the callee's phone is still ringing, so it needs longer than a speaker.
+    const initialIdleMs = record.initialIdleMs ?? null;
+    if (initialIdleMs !== null && (!Number.isInteger(initialIdleMs) || initialIdleMs < 5000 || initialIdleMs > 120000)) throw Error('Device initial idle window must be 5000-120000 ms');
     // Firmware with its own echo cancellation sends abort only once someone has
     // really started talking over V, so that abort may cancel the reply at once.
     if (record.deviceBargeIn !== undefined && typeof record.deviceBargeIn !== 'boolean') throw Error('deviceBargeIn must be true or false');
@@ -71,7 +75,7 @@ export function parseDeviceEntries(records = [], fixedEntries = []) {
     // room background (TV, far voices). On by default with multiSpeaker; 0 = off.
     const nearFieldGateDb = record.nearFieldGateDb ?? (record.multiSpeaker === true ? NEAR_FIELD_DEFAULT_DB : 0);
     if (typeof nearFieldGateDb !== 'number' || !Number.isFinite(nearFieldGateDb) || nearFieldGateDb < 0 || nearFieldGateDb > 30) throw Error('nearFieldGateDb must be 0-30');
-    devices.push(Object.freeze({deviceBargeIn:record.deviceBargeIn === true,followUpMs,multiSpeaker:record.multiSpeaker === true,nearFieldGateDb,inputGain,noiseGateRms,noiseGateHoldMs,playoutLeadMs,volume,outputGain,robot:record.robot === true,robotStatus:record.robotStatus === true,camera:record.camera === true,mac,otaToken:mac ? record.token : null,id:record.id,phoneEntry:record.phoneEntry,accountId:record.accountId,accessContext:voiceAccessContext({...record,kind:record.kind??(record.sessionKey.includes(':group:')?'group':'dm')}),sessionKey:record.sessionKey,model,models:Object.freeze([...models]),voice:typeof record.voice === 'string' ? record.voice : undefined,tokenDigest:digest(record.token),disabled:record.disabled === true}));
+    devices.push(Object.freeze({deviceBargeIn:record.deviceBargeIn === true,followUpMs,initialIdleMs,multiSpeaker:record.multiSpeaker === true,nearFieldGateDb,inputGain,noiseGateRms,noiseGateHoldMs,playoutLeadMs,volume,outputGain,robot:record.robot === true,robotStatus:record.robotStatus === true,camera:record.camera === true,mac,otaToken:mac ? record.token : null,id:record.id,phoneEntry:record.phoneEntry,accountId:record.accountId,accessContext:voiceAccessContext({...record,kind:record.kind??(record.sessionKey.includes(':group:')?'group':'dm')}),sessionKey:record.sessionKey,model,models:Object.freeze([...models]),voice:typeof record.voice === 'string' ? record.voice : undefined,tokenDigest:digest(record.token),disabled:record.disabled === true}));
   }
   return devices;
 }
@@ -269,7 +273,7 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
           return;
         }
       }
-      const limit = call.userTurns ? idleMs : initialIdleMs;
+      const limit = call.userTurns ? idleMs : (device.initialIdleMs ?? initialIdleMs);
       if (at - call.lastActivityAt > limit) call.end('idle');
     };
     // Only firmware that exposes a volume control gets the spoken volume tool.

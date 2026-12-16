@@ -144,7 +144,8 @@ export function createMacHost({toolsDir, callerTail, callerDevice, playDevice = 
         while ((at = errText.indexOf('\n')) >= 0) {
           const line = errText.slice(0, at);errText = errText.slice(at + 1);
           let e;try {e = JSON.parse(line);} catch {continue;}
-          if (e.type === 'level') {audio.levels = {...audio.levels, [e.dir]:e};continue;}
+          // Levels (about once a second per direction) say which way a silent call failed.
+          if (e.type === 'level') {audio.levels = {...audio.levels, [e.dir]:e};audit({type:'mac.audio.level', attemptId, dir:e.dir, rmsDbfs:e.rmsDbfs, peakDbfs:e.peakDbfs, queuedMs:e.queuedMs, underruns:e.underruns});continue;}
           if (e.type === 'error') lastError = e.reason;
           audit({type:`mac.audio.${e.type}`, attemptId, ...e, t:undefined});
         }

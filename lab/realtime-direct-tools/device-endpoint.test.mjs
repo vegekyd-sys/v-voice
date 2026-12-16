@@ -60,6 +60,9 @@ test('device entries require a private token and an existing Feishu session bind
   for (const noiseGateRms of [-1,2001,NaN,'450']) assert.throws(() => parseDeviceEntries([record({noiseGateRms})]), /noise gate/);
   for (const followUpMs of [4999,60001,1.5,'30000']) assert.throws(() => parseDeviceEntries([record({followUpMs})]), /follow-up window/);
   assert.equal(parseDeviceEntries([record()])[0].followUpMs, null);
+  for (const initialIdleMs of [4999,120001,1.5,'60000']) assert.throws(() => parseDeviceEntries([record({initialIdleMs})]), /initial idle window/);
+  assert.equal(parseDeviceEntries([record()])[0].initialIdleMs, null);
+  assert.equal(parseDeviceEntries([record({initialIdleMs:60000})])[0].initialIdleMs, 60000);
   assert.throws(() => parseDeviceEntries([record(), record({id:'speaker-two'})]), /private token/);
   assert.equal(parseDeviceEntries([record({models:['seeduplex','grok'],model:'grok'})])[0].model, 'grok');
   assert.equal(parseDeviceEntries([record({models:['ultra'],model:'ultra'})])[0].model, 'ultra');

@@ -20,7 +20,13 @@ import {createMacContinuityLine} from './mac-continuity.mjs';
 const arg = name => {const i = process.argv.indexOf(name);return i > 0 ? process.argv[i + 1] : undefined;};
 const config = JSON.parse(readFileSync(arg('--config'), 'utf8'));
 const initiator = arg('--initiator'), to = arg('--to');
-const audit = event => process.stderr.write(JSON.stringify({at:new Date().toISOString(), ...event}) + '\n');
+// The Mac's audio route is put back after the leg ends, which can be after the
+// outcome (Voice ending the call first). Exit only once that is done.
+let routeBack = null;const routeSettled = new Promise(resolve => {routeBack = resolve;});
+const audit = event => {
+  process.stderr.write(JSON.stringify({at:new Date().toISOString(), ...event}) + '\n');
+  if (event.type === 'mac.route-restored' || event.type === 'mac.route-restore-failed' || event.type === 'mac.not-ready') routeBack();
+};
 
 // The ledger is a record of calls placed, kept across runs; it does not limit them.
 const policy = parsePolicy(config.policy), day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
@@ -33,5 +39,6 @@ const bridge = createPstnBridge({policy:admission, dialer:line.dialer, media:lin
   voice:{url:config.voice.url, host:config.voice.host ?? null, token:readFileSync(config.voice.tokenFile, 'utf8').trim(), wsModule:ws}});
 const outcome = await bridge.call({initiator, to});
 if (config.ledger && outcome.dials) writeFileSync(config.ledger, JSON.stringify([...ledger, {day, to, at:new Date().toISOString(), status:outcome.status}]), {mode:0o600});
+if (outcome.dials) await Promise.race([routeSettled, new Promise(resolve => setTimeout(resolve, 15000))]);
 console.log(JSON.stringify(outcome));
 process.exit(0);
