@@ -2778,3 +2778,10 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .lc-rail { padding: 0 10px 8px; }
   .lc-rail li button { max-width: 120px; }
 }
+
+/* A board that stands in for a whole screen (classroom, lesson preview): pictures a child can see from the back. */
+[data-board-grow] .board-thumb { width: 112px; height: 112px; }
+[data-board-grow] .board-node strong { font-size: 17px; }
+[data-board-grow] :is(.board-list, .board-steps) li:has(> .board-thumb) { grid-template-columns: 30px 124px minmax(0, 1fr); }
+[data-board-grow] :is(.board-list, .board-steps) li > .board-thumb { width: 124px; height: 124px; }
+[data-board-grow] .board-compare .board-thumb { height: 150px; }
