@@ -364,3 +364,20 @@ test('as a goal on the call, V takes the lesson itself on the call\'s own board:
   assert.equal((await goal.call('lesson_end', {})).end, true);
   teach.close('g1');
 });
+
+test('a screen put up and then left unsaid (the round that was to say it failed) is taught after a while', async () => {
+  const calls = [];
+  const teach = createTeachService({complete: fakeComplete(), agent: true, settleMs: 10, silenceMs: 30});
+  teach.open('s1', LESSON);
+  teach.attach('s1', {narrate: p => calls.push(p), page: () => {}, stop: () => {}});
+  teach.voiceEvent('s1', {type: 'ready'});
+  await tick(60);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].note, /第 1 屏「影子」已经在画板上了，还没开始讲/u);
+  // Said, or someone speaking: no reminder.
+  teach.goto('s1', 1);
+  teach.voiceEvent('s1', say('傍晚太阳低，影子就变长。'));
+  await tick(60);
+  assert.equal(calls.filter(call => /还没开始讲/u.test(call.note ?? '')).length, 1);
+  teach.close('s1');
+});

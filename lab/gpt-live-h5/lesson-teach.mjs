@@ -135,7 +135,7 @@ function lessonSnapshot(lesson) {
  * `complete({messages, signal})`: the fast text model (the board's DeepSeek Flash) that rewrites the page and answers
  * whether a line in silent mode was a question. `now`, `log`: clock and the private call record.
  */
-export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000, agent = false, settleMs = 2500} = {}) {
+export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000, agent = false, settleMs = 2500, silenceMs = 9000} = {}) {
   // `agent`: the lesson is a goal on the call (goalOf): the call's own model hears the caller and decides; the lesson
   // narrates, rewrites pages on its tools and moves on when told. Otherwise the lesson part judges the caller's words.
   const sessions = new Map();
@@ -200,6 +200,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     clearTimeout(t.speechTimer);
     clearTimeout(t.listenTimer);
     clearTimeout(t.quietTimer);
+    clearTimeout(t.silenceTimer);
     for (const waiter of t.drained?.splice(0) ?? []) waiter(false);
     t.rewriteAbort?.abort();
     sessions.delete(id);
@@ -792,6 +793,22 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (!screen) return;
     t.hooks?.page?.(screenOps(screen), Math.round(Array.from(screen.say.join('')).length / 5 * 1000) + 8000);
     t.onBoard = true;
+    watchSilence(t);
+  }
+
+  /**
+   * A screen put up and then nothing said about it: the round that was to say it failed (Eric's call of 22:11, "抱歉，我
+   *这边刚才卡了一下" right after a page turn, and the screen was never taught). Once, after a while of silence on it with
+   * nobody speaking, V is told to teach it.
+   */
+  function watchSilence(t) {
+    clearTimeout(t.silenceTimer);
+    const index = t.index, seq = t.heardSeq ?? 0, said = t.saidOnScreen ?? 0;
+    t.silenceTimer = setTimeout(() => {
+      if (!current(t) || t.index !== index || t.mode !== 'explain' || t.phase !== 'narrating' || t.speaking || (t.heardSeq ?? 0) !== seq || (t.saidOnScreen ?? 0) > said) return;
+      record(t, {type: 'teach.silent-screen', id: t.id, index});
+      t.hooks?.narrate?.({kind: 'screen', index, note: `【课件】第 ${index + 1} 屏「${t.lesson.screens[index].title}」已经在画板上了，还没开始讲：现在把它讲完。`});
+    }, silenceMs);
   }
 
   /** What V is told on turning to a screen: its script, and what to do at its end. */
