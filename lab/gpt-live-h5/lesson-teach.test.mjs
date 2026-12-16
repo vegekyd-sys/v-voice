@@ -408,9 +408,16 @@ test('「我来讲」: the teacher clicks through the lesson like slides, V know
   assert.deepEqual([state.screenIndex, state.shown], [0, 2], 'back: the screen before, all shown');
   teach.step('t1', 1); teach.step('t1', 1);
   assert.match(teach.goalOf('t1').state(), /「我来讲」[\s\S]*第 1 句/u, 'V is told where the teacher is');
+  const presented = teach.state('t1').presented;
   teach.step('t1', 1, {restore: true});
   assert.equal(teach.state('t1').shown, 1, 'a click on something V drew puts the page back, no step');
   assert.equal(pages.length, 5);
+  assert.equal(teach.state('t1').presented, presented + 1, 'and the page knows to fetch it');
+  // V answers the teacher and stops: no lesson question, no taking the lesson back.
+  assert.equal((await teach.goalOf('t1').call('lesson_ask', {})).ignored, true);
+  assert.equal((await teach.goalOf('t1').call('lesson_continue', {})).ignored, true);
+  assert.equal(teach.state('t1').phase, 'silent');
+  assert.match(teach.goalOf('t1').state(), /不要问课件里的问题/u);
   // To 「V 来讲」: V goes on from the teacher's line.
   teach.setMode('t1', 'explain');
   assert.match(calls.at(-1).note, /前 1 句老师已经讲过了，从第 2 句接着讲/u);
@@ -430,10 +437,18 @@ test('V cut off mid-screen: the lesson goes on from the lines heard, and the pag
   // V's text runs ahead of its voice: the whole screen is written, only the first line has been heard.
   teach.voiceEvent('c1', say('手电筒一照，墙上就有一只小兔子。光被手挡住了，就有了影子。'));
   assert.equal(teach.state('c1').reveal, 2);
-  teach.voiceEvent('c1', {type: 'speech.cut', said: '手电筒一照，墙上就有一只小兔子。光'});
   teach.voiceEvent('c1', user('小兔子是真的吗？'));
   teach.voiceEvent('c1', {type: 'response.done', status: 'completed'});
-  const back = await teach.goalOf('c1').call('lesson_continue', {});
+  // The cut voice is gone: the page goes back once V's answer has been heard, not at once.
+  teach.voiceEvent('c1', play(true));
+  let back = null;
+  const going = teach.goalOf('c1').call('lesson_continue', {}).then(result => { back = result; });
+  teach.voiceEvent('c1', {type: 'speech.cut', said: '手电筒一照，墙上就有一只小兔子。光'});
+  teach.voiceEvent('c1', play(false));
+  await tick(30);
+  assert.equal(back, null, 'the answer has not been heard yet');
+  teach.voiceEvent('c1', play(true)); teach.voiceEvent('c1', play(false));
+  await going;
   assert.deepEqual(back.remaining, ['光被手挡住了，就有了影子。']);
   assert.equal(teach.state('c1').shown, 1, 'the line heard before the talk is lit on the page put back');
   teach.close('c1');

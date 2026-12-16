@@ -163,6 +163,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // How many lines of the screen are on the page already, whatever V says next: the lines the teacher has clicked
       // through (我来讲), or the lines heard before V was cut off and the page was put back (no waiting for V to say them again).
       shown: t.shown ?? 0,
+      // (Each time the lesson's page is put on the board: the page fetches the board then, not when someone next speaks —
+      // 「我来讲」 clicked six times on a page put back and never fetched, 12-17 00:56.)
+      presented: t.presented ?? 0,
       restored: Boolean(t.restoredAt && !t.patch && now() - t.restoredAt < 2500),
       askedAt: t.askedAt ?? null, revisedAt: t.patch?.at ?? null,
       startedAt: t.startedAt ?? null,
@@ -742,6 +745,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     // V cut off by the caller (conversation-floor.mjs): the lines heard are those its voice got through, not those its
     // text, written seconds ahead, had reached. The lesson goes on from there and the page keeps only those lit.
     if (event.type === 'speech.cut') {
+      // (The voice that was playing is gone: a page turn waits for the answer's own voice, not the cut one's end — 00:54,
+      // the page went back to the lesson before V's answer to the question had been heard.)
+      t.speaking = false;
       if (t.mode === 'silent' || t.patch) return;
       const screen = t.lesson.screens[t.index];
       if (!screen || typeof event.said !== 'string') return;
@@ -847,7 +853,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       const shown = Math.min(t.shown ?? 0, screen.say.length);
       lines.push(`「我来讲」模式：老师自己点着课件在讲，你不讲课件、不翻页、不主动说话。老师已经讲到这一屏第 ${shown} 句（共 ${screen.say.length} 句）。`);
       lines.push(`这一屏的讲稿：\n${numbered(screen.say)}`);
-      lines.push('老师开麦跟你说话（问你问题、让你补充、让你画个图），就像平常一样回答，结合这一屏的内容，简短，答完就停，不要接着讲课件。老师让你翻页，才用 lesson_next / lesson_goto。');
+      lines.push('老师开麦跟你说话（问你问题、让你补充、让你画个图），就像平常一样回答，结合这一屏的内容，简短，答完就停。不要接着讲课件，不要问课件里的问题（前面屏没回答的谜题也不要再问），不要说「回到我们的案子」这类把话题拉回课件的话。老师让你翻页，才用 lesson_next / lesson_goto。');
       return lines.join('\n');
     }
     if (t.phase === 'done') { lines.push('整堂课讲完了。简单总结一两句，问他还有没有想问的；他要下课就调用 lesson_end。'); return lines.join('\n'); }
@@ -869,7 +875,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     const screen = t.lesson.screens[t.index];
     if (!screen) return;
     t.hooks?.page?.(screenOps(screen), Math.round(Array.from(screen.say.join('')).length / 5 * 1000) + 8000);
-    t.onBoard = true;
+    t.onBoard = true; t.presented = (t.presented ?? 0) + 1;
     watchSilence(t);
   }
 
@@ -923,6 +929,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       t.byTool = true; try { goto(t.id, t.index + 1); } finally { t.byTool = false; }
       return {ok: true, ...screenBrief(t)};
     }
+    // 「我来讲」: the teacher teaches. V answers what it is asked and stops; it does not ask the lesson's questions or take
+    // the lesson back (12-17 00:56: after each answer to the teacher V asked screen 1's riddle again, on screens 3 and 4).
+    if (t.mode === 'silent' && ['lesson_ask', 'lesson_continue'].includes(name)) return {ok: false, ignored: true, note: '「我来讲」模式：老师在讲课。答完老师的话就停，不要问课件的问题，也不要把话题拉回课件。'};
     if (name === 'lesson_ask') {
       // (The microphone opens when the question has been heard.)
       if (!await drained(t, calledAt)) return {ok: false, ignored: true, note: '他已经开口了。'};

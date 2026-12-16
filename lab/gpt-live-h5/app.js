@@ -962,7 +962,7 @@ function openLessonFeed(active) {
           if (typeof state.listen === 'boolean' && state.listen !== active.lessonListen) { active.lessonListen = state.listen; setMuted(!state.listen); }
           // A screen the lesson has just put on the call's board (its start, a page turned, back from a talk): fetched
           // now, not when someone next speaks.
-          const at = `${state.screenIndex}:${state.phase === 'narrating'}`;
+          const at = `${state.screenIndex}:${state.phase === 'narrating'}:${state.presented ?? 0}`;
           if (at !== active.lessonPageAt) { active.lessonPageAt = at; active.boardAssets?.poke(); }
           view.set({lessonState: state});
         }
