@@ -2736,6 +2736,14 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .lc-step { flex: none; width: 32px; height: 32px; border-radius: 50%; background: #ffffffb8; box-shadow: 0 0 0 1px #ebe2f2; font-size: 18px; line-height: 1; color: #6f6082; }
 .lc[data-mode="silent"] .lc-rail li button[aria-current] b { background: #4c4560; }
 
+@media (min-width: 1000px) {
+  .lc { grid-template-columns: minmax(0, 1120px); justify-content: center; }
+  .lc-top { padding: 18px 26px 12px; }
+  .lc-stage { padding: 2px 22px 8px; }
+  .lc-dock { margin: 0 22px 10px; }
+  .lc-rail { padding: 0 24px 14px; }
+}
+
 @media (max-width: 760px) {
   .lc-home { padding: 16px; }
   .lc-home-card { padding: 30px 24px 28px; border-radius: 24px; }
