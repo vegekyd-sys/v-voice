@@ -377,6 +377,27 @@ test('second pass can correct a confirmed sentence in either order, retaining it
   asr.close();
 });
 
+test('a near-complete dialect preview can receive its correction just after 350 ms without delaying other languages or distant partials',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const [lid,tail,delayMs,corrected] of [
+    ['speech_dia_wuu',28,354,true],[undefined,48,355,true],
+    ['speech_dia_wuu',28,405,false],[undefined,220,355,false],
+    ['speech_mand',28,221,false],['speech_dia_cant',28,10,false],
+  ]){
+    const {streams:pair,create}=streams(),heard=[];
+    const asr=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e.body.result.utterances[0].text);}},create);
+    await asr.connect();
+    pair[0].onResult(event(line('临时文字',2000-tail,{},false)));
+    pair[1].onResult(event(line('多语结果',2000,{language:'zh-CN',lid_lang:lid})));
+    t.mock.timers.tick(delayMs);
+    assert.equal(heard.length,corrected?0:1);
+    pair[0].onResult(event(line('二次校正',2002)));
+    t.mock.timers.tick(500);
+    assert.deepEqual(heard,[corrected?'二次校正':'多语结果']);
+    asr.close();
+  }
+});
+
 test('a correction cannot hold foreign speech, cross a boundary, arrive twice, or outlive the call',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const {streams:pair,create}=streams(), finals=[];

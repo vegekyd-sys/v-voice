@@ -15,8 +15,9 @@ const NATIVE_WORDING = new Set(['others','speech_mand','speech_dia_wuu','speech_
 const ALIGN_MS = 20;
 const CORRECTION_MS = 220;
 const DIALECT_CORRECTION_MS = 350;
+const PACKET_MS = 100;
 // Two more 100 ms packets acknowledged beyond the end of the live VAD.
-const RECOVERY_MARGIN_MS = 200;
+const RECOVERY_MARGIN_MS = 2 * PACKET_MS;
 const RECOVERY_TIMEOUT_MS = 800;
 function canCorrect({language, lid_lang} = {}) {
   return language === 'zh-CN' && (!lid_lang || NATIVE_WORDING.has(lid_lang));
@@ -209,6 +210,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       } else match = live;
     }
     const inProgress = !earlier && provisionalEnd > previous && provisionalEnd <= through + ALIGN_MS;
+    const nearEnd = inProgress && through - provisionalEnd <= PACKET_MS;
     if (!earlier) {
       clearTimeout(expiry);
       provisionalEnd = -1;
@@ -220,10 +222,13 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     pending = {line, previous, conflict, at:performance.now()};
     if (split || (!empty && !conflict && !canCorrect(line.additions)) || !previewReady || previewLost) return commit();
     if (match || !inProgress || boundaries.size) return commit(match);
-    // For a dialect (often reported without a lid) the two transcripts
-    // can differ completely. Allow a little more time for the second pass.
-    // Inconsistent labels get at most one more input packet.
-    const limit = conflict ? 100 : line.additions?.lid_lang === 'speech_mand' ? CORRECTION_MS : DIALECT_CORRECTION_MS;
+    // On dialect speech (also reported without a lid), accurate corrections
+    // arrived at 354–355 ms. Only a preview already within one packet of
+    // the same sentence end gets the rest of the fourth packet interval.
+    let limit = DIALECT_CORRECTION_MS;
+    if (conflict) limit = PACKET_MS;
+    else if (line.additions?.lid_lang === 'speech_mand') limit = CORRECTION_MS;
+    else if (!empty && nearEnd) limit = 4 * PACKET_MS;
     pending.timer = setTimeout(() => commit(), limit);
     pending.timer.unref?.();
   }
