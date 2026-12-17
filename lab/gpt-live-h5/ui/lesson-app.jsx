@@ -159,9 +159,9 @@ function App() {
           <h1>{lesson.title}</h1>
           <p>{[lesson.audience, lesson.minutes ? `约 ${lesson.minutes} 分钟` : '', `${screens.length} 屏`].filter(Boolean).join(' · ')}</p>
         </div>
-        <span className="lp-status" data-tone={status.tone}>{status.text} · v{lesson.rev}{lesson.publishedRev && lesson.publishedRev !== lesson.rev ? '（上课用 v'+lesson.publishedRev+'）' : ''}</span>
+        {!boot.key ? <a className="lp-ghost" href="./lessons">全部课程</a> : <span className="lp-status" data-tone={status.tone}>{status.text} · v{lesson.rev}{lesson.publishedRev && lesson.publishedRev !== lesson.rev ? '（上课用 v'+lesson.publishedRev+'）' : ''}</span>}
         <div className="lp-actions">
-          {boot.playUrl && lesson.status === 'published' && <a className="lp-ghost" href={`${boot.playUrl}${boot.playUrl.includes("?") ? "&" : "?"}k=${encodeURIComponent(boot.key ?? "")}`} target="_blank" rel="noopener">在 V Voice 里讲</a>}
+          {boot.playUrl && lesson.status === 'published' && <a className="lp-ghost" href={!boot.key ? boot.playUrl : `${boot.playUrl}${boot.playUrl.includes("?") ? "&" : "?"}k=${encodeURIComponent(boot.key ?? "")}`} target="_blank" rel="noopener">在 V Voice 里讲</a>}
           {boot.key && <Publish lesson={lesson} onDone={load} />}
         </div>
       </header>

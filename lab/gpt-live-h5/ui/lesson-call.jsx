@@ -55,7 +55,7 @@ export function LessonHome({state, actions}) {
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" /></svg>
               {dialing ? '正在连接…' : state.dial.disabled ? '正在准备…' : '开始上课'}
             </button>
-            <a className="lh-preview" href={new URL(`lesson/${lesson.id}?k=${encodeURIComponent(meta.key ?? '')}`, document.baseURI).href} target="_blank" rel="noopener">先看课件</a>
+            <a className="lh-preview" href={new URL(!meta.key ? `lesson/${lesson.id}` : `lesson/${lesson.id}?k=${encodeURIComponent(meta.key ?? '')}`, document.baseURI).href} target="_blank" rel="noopener">先看课件</a>
           </div>
           <p className="lh-hint">{(state.lessonPick ?? 'explain') === 'silent' ? '点画板（或按 → 空格）走下一步，← 退一步。想让 V 帮忙，就打开麦克风问它，它知道你讲到了哪。' : '讲解时默认静音，点开麦克风就能打断 V：问问题、让它多给你看点什么，它会像平常一样回答，画板翻到新的一页给你看。'}</p>
           {state.message && state.message.tone === 'error' && <p className="lh-error" role="alert">{state.message.text}</p>}
