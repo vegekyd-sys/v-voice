@@ -1,5 +1,5 @@
 // Opt-in, published revision only. The browser keeps a random HttpOnly cookie.
-// Operators only see request metadata. A link alone confers no privileges.
+// Operators only see request metadata. Anonymous reading and teaching require an explicit public release.
 import {randomBytes,createHash} from 'node:crypto';
 import {readFile,writeFile,rename,mkdir,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -17,7 +17,7 @@ export function trial(store,id){
   const root=join(store.dir,id,'.trial'), file=join(root,'window.json');
   const windowFor=async lesson=>{
     const w=await read(file);
-    return w && lesson?.status==='published' && lesson.publishedAt===w.version && w.until>Date.now()? w:null;
+    return w && lesson?.id===id && lesson.status==='published' && lesson.publishedAt===w.version && (w.public===true || w.until>Date.now())? w:null;
   };
   const name='v_trial_'+id;
   function device(req){
@@ -34,13 +34,13 @@ export function trial(store,id){
     return rows;
   }
   return {
-    async enable(){
+    async enable({open=false}={}){
       const lesson=await store.published(id);
       if(!lesson?.publishedAt)throw Error('请先发布');
       await mkdir(root,{recursive:true,mode:0o700});
-      const until=Date.now()+86400000;
-      await save(file,{version:lesson.publishedAt,until,epoch:randomBytes(16).toString('hex')});
-      return {until:new Date(until)};
+      const until=open?null:Date.now()+86400000;
+      await save(file,{public:open,version:lesson.publishedAt,until,epoch:randomBytes(16).toString('hex')});
+      return open?{public:true,rev:lesson.rev}:{until:new Date(until)};
     },
     async pending(approve){
       const w=await windowFor(await store.published(id));
@@ -55,15 +55,16 @@ export function trial(store,id){
       return rows.map(({at,browser})=>({at,time:new Date(at),browser}));
     },
     async allowed(req,lesson){
+      const w=await windowFor(lesson);
+      if(w?.public===true)return true;
       const d=device(req);
       if(!d)return false;
-      const w=await windowFor(lesson);
       const r=w&&await read(join(root,d));
       return !!(r?.allowed && r.epoch===w.epoch);
     },
     async handle(req,res,path,base,lesson){
       const w=await windowFor(lesson);
-      if(!w)return false;
+      if(!w || w.public===true)return false;
       res.setHeader('cache-control','no-store');
       res.setHeader('X-Frame-Options','DENY');
       if(req.method==='POST'){

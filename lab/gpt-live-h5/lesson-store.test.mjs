@@ -115,3 +115,24 @@ test('trial approval is browser, lesson and published revision specific; it neve
   await db.unpublish(id);
   assert.equal(await status('GET',''),404);
 });
+
+test('explicit open trial takes no login and cannot publish or access a different edition',async()=>{
+  const {trial}=await import('./lesson-trial.mjs');
+  const db=await store(), {id}=await db.create(LESSON);
+  const v=await db.publish(id), gate=trial(db,id);
+  const req={headers:{},method:'GET'};
+  assert.equal(await gate.allowed(req,v),false);
+  await gate.enable({open:true});
+  assert.equal(await gate.allowed(req,v),true);
+  assert.equal(await gate.allowed(req,{...v,id:'other'}),false);
+  assert.equal(await gate.allowed(req,{...v,publishedAt:'later'}),false);
+  const routes=createLessonRoutes({store:db,grantLessonVisitor(){}});
+  for(const [method,part,status] of [['GET','',200],['POST','/publish',404],['GET','/teach',403]]){
+    const pathname='/api/lesson/'+id+part;
+    let code;
+    await routes.handle({...req,method},{writeHead(c){code=c},end(){}},{pathname,url:new URL('https://test.invalid'+pathname)});
+    assert.equal(code,status);
+  }
+  await gate.enable();
+  assert.equal(await gate.allowed(req,v),false);
+});

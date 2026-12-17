@@ -8,7 +8,7 @@ import {createLessonStore, defaultLessonDir, lessonSummary, blockReference} from
 
 const HELP = `v-lesson — 管理 V Voice 课件
 
-  v-lesson trial <id> [--enable | --approve <申请时间戳>]  开启一日试课、查看或核准浏览器申请
+  v-lesson trial <id> [--open | --enable | --approve <申请时间戳>]  公开当前发布版、开启一日审批试课、查看或核准申请
   v-lesson list                                列出全部课件
   v-lesson get <id> [--screen s2]              读一堂课（或其中一屏）
   v-lesson create --file lesson.json [--to oc_x|ou_x --session-key K]
@@ -96,7 +96,8 @@ try {
     case 'trial': {
       await need();
       const gate=trial(store,id);
-      if(flags.enable)out(await gate.enable());
+      if(flags.open===true)out(await gate.enable({open:true}));
+      else if(flags.enable)out(await gate.enable());
       else out(await gate.pending(flags.approve));
       break;
     }
