@@ -107,7 +107,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy','ultra-tts-failed','ultra-asr-preview-unavailable'].includes(event.stage)){
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
-        if(ms(event.firstPcmMs))safe.firstPcmMs=event.firstPcmMs;
+        for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
         if(event.stage==='ultra-tts-seed3' && event.joined===true)safe.joined=true;
         if(['denied','voice','setup-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
         if(['http','ws'].includes(event.transport))safe.transport=event.transport;

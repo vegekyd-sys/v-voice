@@ -494,8 +494,8 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
     usage:{prompt:8400,completion:104,cached:'SECRET',reasoning:45,details:'SECRET'}};
   assert(f.log.audit(row));
   assert(f.log.audit({...row,stage:'ultra-input',draftsStarted:1,asrCorrected:true,asrWaitMs:29}));
-  assert(f.log.audit({...row,stage:'ultra-tts-seed3',firstPcmMs:360,transport:'ws',joined:true,language:'SECRET'}));
-  assert(f.log.audit({...row,stage:'ultra-tts-fallback',reason:'setup-timeout'}));
+  assert(f.log.audit({...row,stage:'ultra-tts-seed3',firstPcmMs:360,setupMs:55,textToAudioMs:294,transport:'ws',joined:true,language:'SECRET'}));
+  assert(f.log.audit({...row,stage:'ultra-tts-fallback',reason:'setup-timeout',fallbackMs:752,setupMs:'SECRET'}));
   assert(f.log.audit({...row,stage:'ultra-tts-failed',message:'SECRET',reason:'SECRET',firstPcmMs:-1}));
   for(const stage of ['ultra-turn','ultra-tts-seed3','ultra-tts-failed','ultra-asr-preview-unavailable']){
     assert.equal(f.log.audit({...row,stage,voiceSessionId:'v2'}),false);
@@ -511,5 +511,6 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
   assert.deepEqual([input.asrCorrected,input.asrWaitMs],[true,29]);
   assert.deepEqual([voice.transport,voice.firstPcmMs,fallback.reason],['ws',360,'setup-timeout']);
   assert.equal(voice.joined,true);
+  assert.deepEqual([voice.setupMs,voice.textToAudioMs,fallback.fallbackMs,fallback.setupMs],[55,294,752,undefined]);
   assert.equal(failed.firstPcmMs,undefined);
 });

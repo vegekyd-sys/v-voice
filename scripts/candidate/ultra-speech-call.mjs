@@ -66,7 +66,8 @@ const service = createDirectVoiceService({gateway, wsModule, ultra, loadContext:
       (row.diag??=[]).push(item);
     }
     if (e.stage?.startsWith('ultra-tts-')) events.push({stage:e.stage,language:e.language,
-      firstPcmMs:e.firstPcmMs,expressive:e.expressive,joined:e.joined,reason:e.reason});
+      firstPcmMs:e.firstPcmMs,setupMs:e.setupMs,textToAudioMs:e.textToAudioMs,fallbackMs:e.fallbackMs,
+      expressive:e.expressive,joined:e.joined,reason:e.reason});
     if (e.type === 'response.done' && e.status === 'failed') failed = 'Failed speech';
     if (e.stage === 'ultra-failed' || e.type === 'call.connection-error') failed = 'Provider failed';
   }});
@@ -151,7 +152,10 @@ try {
     // Only an explicit ! can begin the next turn while audio is playing.
     for (let at=0; at<last/32+120000; at+=20) {
       await pause(Math.max(0,t+at+20-clock()));
-      if (failed || socket.readyState!==1) throw Error(failed || 'Call closed');
+      if (failed || socket.readyState!==1) {
+        console.log(JSON.stringify({...row,failure:failed||'Call closed',requested:[...controls],events,blocked,done}));
+        throw Error(failed || 'Call closed');
+      }
       socket.send(at*32<last ? pcm.subarray(at*32,at*32+640) : Buffer.alloc(640));
       if (id.endsWith('!') && row.firstVoiceMs!=null && clock()>endAt+row.firstVoiceMs+550) break;
       if (done && clock()>=drained && at>last/32) { playback(false); break; }

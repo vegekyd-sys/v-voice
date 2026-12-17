@@ -1333,3 +1333,15 @@ test('a switch between explicit languages leaves a path for an untagged reply be
   assert.deepEqual(a.old,[]);
   r.close();a.release();
 });
+
+test('per-clause timing distinguishes setup from provider audio and local PCM availability',async t=>{
+  let now=500;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial(),r=a.start(),[ws]=a.sockets;
+  const pending=r.send('你好。');
+  now+=70;ws.open();now+=100;ws.message(ready);
+  now+=280;ws.message(audio(1));now+=15;ws.message(audio(2));
+  ws.message(final('FLUSHED'));await pending;r.close();
+  const {setupMs,textToAudioMs,firstPcmMs}=a.reports[0];
+  assert.deepEqual([setupMs,textToAudioMs,firstPcmMs],[170,280,465]);
+});

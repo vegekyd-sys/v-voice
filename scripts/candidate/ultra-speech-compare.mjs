@@ -100,6 +100,10 @@ async function adapter(dir,candidate) {
             }
           }
           if (e.stage==='ultra-tts-seed3') {
+            if (!row.seed3) {
+              row.setupMs=e.setupMs;
+              row.textToAudioMs=e.textToAudioMs;
+            }
             row.seed3++;
             if (e.joined) row.joined=(row.joined??0)+1;
           }

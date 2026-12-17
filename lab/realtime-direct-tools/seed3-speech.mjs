@@ -198,7 +198,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
       send({event:'init', ...init});
     } else if (state === 'ready' && pending && !pending.sent) {
       pending.sent = true;
-      pending.lastPacket = performance.now();
+      pending.lastPacket = pending.timing.sentAt = performance.now();
       // Start the empty handshake during a gap. A returning packet may
       // already be the last one before the next clause is ready to send.
       pending.watch = setTimeout(pending.slow, STANDBY_CHECK_MS);
@@ -241,6 +241,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
         if (frame.event === 'audio') {
           if (frame.audio) {
             const at = performance.now();
+            pending.timing.audioAt ??= at;
             const gap = at - pending.lastPacket;
             largestGap = Math.max(largestGap, gap);
             if (gap > STANDBY_CHECK_MS) pending.slow();
@@ -285,7 +286,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
         performance.now()-started >= 2 * STANDBY_CHECK_MS && latency() > WARM_RTT_MS);
     },
     prepare(config) { init ??= config; pump(); },
-    async speak(config, content, sink, mayFallback, onSlow, continueText) {
+    async speak(config, content, sink, {mayFallback, onSlow, continueText, timing}) {
       if (state === 'closed') throw failure ?? Error('Seed3 closed');
       if (pending) throw Error('Seed3 overlap');
       const done = Promise.withResolvers();
@@ -293,7 +294,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
       // A long but active stream is not a stall. The independent setup
       // deadlines only bound time before the first submission.
       const timer = setTimeout(() => stop(Error('Seed3 timeout')), timeoutMs);
-      const request = {...done, content, sink, timer, continueText, slow() {
+      const request = {...done, content, sink, timer, continueText, timing, slow() {
         if (pending !== request || !request.watch) return;
         clearTimeout(request.watch);
         request.watch = null;
@@ -583,12 +584,19 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             select(language, render != null);
             const content = render ?? text;
             let first = true;
+            const timing = {};
+            // Only elapsed durations leave the adapter. Separating an empty
+            // handshake from text-to-audio includes transport in both phases.
+            const elapsed = () => ({
+              ...(timing.sentAt == null ? {} : {setupMs:Math.round(timing.sentAt - start)}),
+              ...(timing.audioAt == null ? {} : {textToAudioMs:Math.round(timing.audioAt - timing.sentAt)}),
+            });
             const sink = (opus ? seed3OpusSink : pcmSink)(pcm => {
               if (signal.aborted) return;
               started = true;
               if (first) {
                 first = false;
-                report({stage:'ultra-tts-seed3', transport, language, expressive, joined,
+                report({stage:'ultra-tts-seed3', transport, language, expressive, joined, ...elapsed(),
                   firstPcmMs:Math.round(performance.now()-start)});
               }
               onPcm(pcm);
@@ -631,7 +639,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
                   return more.render;
                 } : undefined;
                 if (continueText && stream.initialized) await nextIO(undefined,{signal});
-                await stream.speak(config, content, sink, !started, () => {
+                const onSlow = () => {
                   if (denied || signal.aborted || backupId || switching) return;
                   // The provider can reject concurrent init on one context.
                   // Validate an independent session without submitting words.
@@ -639,7 +647,8 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
                   backupId = randomUUID();
                   if (!reserve || reserve.closed) reserve = connect(stream);
                   reserve.prepare({...config, session_id:backupId});
-                }, continueText);
+                };
+                await stream.speak(config, content, sink, {mayFallback:!started, onSlow, continueText, timing});
               } else {
                 await httpSpeech({voice, headers:headers(), config, content, sink, fetchImpl,
                   signal, timeoutMs});
@@ -651,7 +660,8 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
               old = true;
               denied ||= /^Seed3 HTTP (401|403)$/u.test(error.message);
               const reason = denied ? 'denied' : error.message === 'Seed3 setup timeout' ? 'setup-timeout' : 'before-audio';
-              report({stage:'ultra-tts-fallback', transport, reason, language, requestedExpression:expressive});
+              report({stage:'ultra-tts-fallback', transport, reason, language, requestedExpression:expressive,
+                ...elapsed(), fallbackMs:Math.round(performance.now()-start)});
               return fallback();
             } finally { sink.close?.(); }
           },
