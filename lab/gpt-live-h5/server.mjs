@@ -1383,7 +1383,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         // V's own web search, in this call's session, for things Wikipedia has no picture of.
         const active = context.active;
         const search = text => (active.gateway??gateway).request('tools.invoke',{agentId:binding.agentId??'makaron',sessionKey:active.sessionKey,name:'web_search',args:{query:text,count:5}},{timeoutMs:12000});
-        const found = await boardPhotos.find(query,{search});
+        // A lesson can contain precise diagrams: never replace a saved illustration with a web search.
+        const classroom = lessonRoutes && teach?.get?.(params.voiceSessionId)?.lesson;
+        const illustration = classroom && Object.hasOwn(classroom.images ?? {},query)
+          ? await lessons.store.readImage(classroom.id,query) : null;
+        const found = illustration ?? await boardPhotos.find(query,{search});
         // 404: there is no such picture. 503: it could not be looked for just now (the image
         // search refused or timed out), so the page may ask again (11/20: a "show me more"
         // gallery lost pictures that were found the second time).
