@@ -250,7 +250,7 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
       onTiming?.('headersMs');
       if (!response.ok || !response.body) throw Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
       const decoder = new TextDecoder(), calls = new Map();
-      let buffer = '';
+      let buffer = '', reasoning = false, usage = false, stopped = false, content = false, unsafe = false;
       for await (const bytes of response.body) {
         buffer += decoder.decode(bytes, {stream: true});
         let at;
@@ -259,11 +259,19 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
           if (!line.startsWith('data:')) continue;
           const data = line.slice(5).trim();
           if (data === '[DONE]') continue;
-          let event; try { event = JSON.parse(data); } catch { continue; }
+          let event; try { event = JSON.parse(data); } catch { unsafe = true; continue; }
           onTiming?.('firstEventMs');
-          if (event.usage) yield {type: 'usage', usage: event.usage};
-          const delta = event.choices?.[0]?.delta ?? {};
+          if (event.usage) {
+            usage = true;
+            yield {type: 'usage', usage: event.usage};
+          }
+          const choice = event.choices?.[0], delta = choice?.delta ?? {};
+          if (choice?.finish_reason === 'stop') stopped = true;
+          else if (choice?.finish_reason) unsafe = true;
+          if (event.error || choice?.error || delta.refusal || delta.function_call ||
+              choice?.message || (choice?.native_finish_reason && choice.native_finish_reason !== 'stop')) unsafe = true;
           if (delta.reasoning || delta.reasoning_content) {
+            reasoning = true;
             onTiming?.('receivedReasoningMs');
             yield {type: 'reasoning'};
           }
@@ -275,10 +283,17 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
             calls.set(part.index ?? 0, call);
           }
           if (typeof delta.content === 'string' && delta.content) {
+            content = true;
             onTiming?.('receivedTextMs');
             yield {type: 'text', text: delta.content};
           }
         }
+      }
+      // A completed reasoning-only stream has no model turn decision.
+      // Even a dash or ellipsis is content. A refusal, partial call, limit
+      // or interrupted stream must never be classified as a blank stop.
+      if (stopped && reasoning && usage && !unsafe && !content && !calls.size && !controller.signal.aborted) {
+        onTiming?.('emptyReplyMs');
       }
       if (calls.size) yield {type: 'tools', calls: [...calls.values()].filter(call => call.name).map(call => ({...call, id: call.id || `call_${randomUUID()}`}))};
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
@@ -1107,6 +1122,24 @@ export class UltraVoiceBridge {
     return weight;
   }
 
+  // Only a committed caller turn can request one replacement for a blank
+  // provider completion. Discarded drafts never retry. No speech or tool
+  // call has been produced, and the original cancellation gate stays live.
+  async *callerReply(stream, request, response, timing) {
+    const caller = this.history.at(-1), tools = this.tools;
+    yield* stream;
+    if (timing.values.emptyReplyMs == null || !response.live || response.inputWait || response.unconfirmed ||
+        response.controller.signal.aborted || this.input || this.closed || this.held || this.calls.size ||
+        this.goal || this.history.at(-1) !== caller || tools !== this.tools) return;
+    timing.mark('emptyRetryMs');
+    let blank = false;
+    yield* this.chat({...request(), onTiming:key=>{
+      if (key === 'emptyReplyMs') blank = true;
+      else timing.mark(key);
+    }});
+    if (blank && response.live && !response.controller.signal.aborted) throw Error('Ultra returned no reply twice');
+  }
+
   /** Replays a stream that may have started before anyone reads it. */
   buffered(stream, draft) {
     const items = [];
@@ -1355,20 +1388,36 @@ export class UltraVoiceBridge {
     try {
       // Prepared speech follows the same ordered TTS, interruption, tool
       // and transcript path as generated speech. Only the text source differs.
-      const stream = prepared ? [
+      let params;
+      const request = () => params ??= {messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null),
+        tools: leadIn || result || speechOnly ? [] : this.tools, signal: response.controller.signal, onTiming:timing.mark};
+      let stream = prepared ? [
         {type:'text', text:prepared.text},
         {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
-      ] : speculation?.stream ?? this.chat({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null),
-        tools: leadIn || result || speechOnly ? [] : this.tools, signal: response.controller.signal, onTiming:timing.mark});
+      ] : speculation?.stream ?? this.chat(request());
+      if (this.multilingual && response.callerTurn && !prepared && !floor && !note && !receiptId &&
+          !leadIn && !result && !listening && !pass && !response.held && !response.duringTool && !this.goal) {
+        stream = this.callerReply(stream, request, response, timing);
+      }
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         while (response.inputWait) await response.inputWait;
         if (!response.live) break;
         if (item.type === 'reasoning') firstReasoning ??= this.now();
         else if (item.type === 'usage') {
+          const previous = usage;
           usage = item.usage;
           if (!result && Number.isSafeInteger(usage?.prompt_tokens) && usage.prompt_tokens > 0)
             this.promptSample = {tokens: usage.prompt_tokens, weight: promptWeight};
+          if (timing.values.emptyRetryMs != null && previous) {
+            // Report both charges. Prompt-window calibration above uses only
+            // the individual request, never the sum of the two prompts.
+            const sum = (a,b) => Number.isSafeInteger(a) && Number.isSafeInteger(b) ? a+b : undefined;
+            usage = {prompt_tokens:sum(previous.prompt_tokens,usage.prompt_tokens),
+              completion_tokens:sum(previous.completion_tokens,usage.completion_tokens),
+              prompt_tokens_details:{cached_tokens:sum(previous.prompt_tokens_details?.cached_tokens,usage.prompt_tokens_details?.cached_tokens)},
+              completion_tokens_details:{reasoning_tokens:sum(previous.completion_tokens_details?.reasoning_tokens,usage.completion_tokens_details?.reasoning_tokens)}};
+          }
         }
         else if (item.type === 'tools' && result) break;
         else if (item.type === 'tools' && !speechOnly) calls = this.calls.fresh(item.calls);

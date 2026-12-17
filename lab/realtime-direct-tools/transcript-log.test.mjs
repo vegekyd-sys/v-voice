@@ -510,7 +510,7 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
   const f=await fixture(t);f.created('v1','ultra');f.created('v2','gpt-live');
   const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',responseId:'SECRET',
     headersMs:680,firstEventMs:682,receivedReasoningMs:695,receivedTextMs:825,firstReasoningMs:770,firstTextMs:855,
-    finalToTextMs:220,ttsSubmitMs:888,ttsFirstPcmMs:360,maxPcmGapMs:62,reasoning:'SECRET',
+    emptyReplyMs:721,emptyRetryMs:725,finalToTextMs:220,ttsSubmitMs:888,ttsFirstPcmMs:360,maxPcmGapMs:62,reasoning:'SECRET',
     usage:{prompt:8400,completion:104,cached:'SECRET',reasoning:45,details:'SECRET'}};
   assert(f.log.audit(row));
   assert(f.log.audit({...row,stage:'ultra-input',draftsStarted:1,asrCorrected:true,asrWaitMs:29}));
@@ -529,7 +529,7 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
   assert.equal(failed.reason,undefined);
   assert.equal(lost.reason,'link-timeout');
   for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs','firstTextMs',
-    'finalToTextMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs'])assert.equal(turn[key],row[key]);
+    'emptyReplyMs','emptyRetryMs','finalToTextMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs'])assert.equal(turn[key],row[key]);
   assert.deepEqual([turn.promptTokens,turn.completionTokens,turn.reasoningTokens,turn.cachedTokens],[8400,104,45,undefined]);
   assert.deepEqual([input.asrCorrected,input.asrWaitMs],[true,29]);
   assert.deepEqual([voice.transport,voice.firstPcmMs,fallback.reason],['ws',360,'setup-timeout']);

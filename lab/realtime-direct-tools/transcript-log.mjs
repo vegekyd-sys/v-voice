@@ -126,7 +126,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         const safe={stage:event.stage};
         for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
         for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs',
-          'firstTextMs','finalToTextMs','speculatedBeforeEndMs','tailWaitMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','finalToSynthesisMs','synthesisToPcmMs']){
+          'firstTextMs','emptyReplyMs','emptyRetryMs','finalToTextMs','speculatedBeforeEndMs','tailWaitMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','finalToSynthesisMs','synthesisToPcmMs']){
           if(ms(event[key]))safe[key]=event[key];
         }
         for(const key of ['prompt','cached','completion','reasoning']){

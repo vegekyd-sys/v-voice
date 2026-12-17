@@ -61,7 +61,7 @@ const service = createDirectVoiceService({gateway, wsModule, ultra, loadContext:
       const item={stage:e.stage};
       if (['passed','timeout','empty','conflict'].includes(e.asrRecovered)) item.asrRecovered=e.asrRecovered;
       if (e.stage==='ultra-asr-discard' && ['missing','empty'].includes(e.reason)) item.reason=e.reason;
-      for (const key of ['firstTextMs','firstReasoningMs','receivedTextMs','headersMs','finalToTextMs',
+      for (const key of ['firstTextMs','firstReasoningMs','receivedTextMs','headersMs','emptyReplyMs','emptyRetryMs','finalToTextMs',
         'speculated','speculatedBeforeEndMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','asrCorrected',
         'asrWaitMs','asrTailMs','finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs','draftsStarted']) {
         if (Number.isFinite(e[key]) || typeof e[key]==='boolean') item[key]=e[key];

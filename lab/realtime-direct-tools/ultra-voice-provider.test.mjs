@@ -1807,3 +1807,87 @@ test('typed classroom question cuts speech, reports the user turn and retains on
   assert.match(JSON.stringify(h.requests[1].messages),/光被挡住了/);
   b.close();
 });
+
+function blankCompletionHarness({multilingual=true, replies, fetchHook}={}) {
+  const requests=[];
+  const chat=createUltraChat({apiKey:'test-key',fetchImpl:async(_,init)=>{
+    requests.push(JSON.parse(init.body));
+    const reply=replies[requests.length-1];
+    if(!reply)throw Error('unexpected request');
+    await fetchHook?.(requests.length,init.signal);
+    const usage={prompt_tokens:120,completion_tokens:reply.text?7:551,
+      completion_tokens_details:{reasoning_tokens:reply.text?2:551},prompt_tokens_details:{cached_tokens:40}};
+    const lines=[
+      {choices:[{delta:{reasoning:'NEVER_EXPOSE'}}]},
+      {choices:[{delta:reply.delta??{content:reply.text??''},finish_reason:reply.finish??'stop'}]},
+      ...(reply.noUsage?[]:[{choices:[],usage}]),
+    ].map(row=>'data: '+JSON.stringify(row)+'\n\n').join('');
+    return new Response(lines+'data: [DONE]\n\n');
+  }});
+  const h=harness({options:{multilingual,chat}});
+  h.bridge.history.push({role:'user',content:'测试问路',language:'吴语（含上海话）'});
+  return {...h,requests};
+}
+
+test('a reasoning-only stop gets one new stream, one answer and combined usage on a committed multilingual call',async t=>{
+  const h=blankCompletionHarness({replies:[{},{text:'从北门进去。'}]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,2);
+  assert.deepEqual(h.requests[0],h.requests[1]);
+  assert.equal(h.calls.length,0);
+  assert.deepEqual(wordsOf(h),['从北门进去。']);
+  assert.equal(h.done.length,1);
+  const report=h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic;
+  assert.ok(report.emptyRetryMs>=report.emptyReplyMs);
+  assert.ok(report.receivedTextMs>=report.emptyRetryMs);
+  assert.deepEqual(report.usage,{prompt:240,completion:558,cached:80,reasoning:553});
+  assert.equal(h.bridge.promptSample.tokens,120);
+  assert.doesNotMatch(JSON.stringify([h.requests,h.events,h.transcripts]),/NEVER_EXPOSE/);
+});
+
+test('silence decisions, filtered or incomplete streams and calls are never regenerated',async t=>{
+  for(const reply of [{text:'-'},{text:'…'},{text:'有答案。'},{finish:'content_filter'},{finish:'length'},
+    {noUsage:true},{delta:{refusal:'refused'}},{delta:{tool_calls:[{index:0,id:'one',function:{name:'web_search',arguments:'{}'}}]}}]){
+    const h=blankCompletionHarness({replies:[reply]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,1,JSON.stringify(reply));
+    assert.equal(h.calls.length,reply.delta?.tool_calls?1:0);
+    if(['-','…'].includes(reply.text))assert.equal(h.audio.length,0);
+  }
+  for(const opts of [{multilingual:false},{floor:true},{listening:true},{note:'只听不说'},{noCaller:true}]){
+    const h=blankCompletionHarness({multilingual:opts.multilingual,replies:[{}]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.runTurn({speechEnd:opts.noCaller?null:performance.now(),...opts});
+    assert.equal(h.requests.length,1);
+  }
+});
+
+test('a second empty stream ends in existing error recovery and never promotes a speech-only turn',async t=>{
+  const h=blankCompletionHarness({replies:[{},{}]});
+  t.after(()=>h.bridge.close());
+  h.bridge.history.at(-1).speechOnly=true;
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,2);
+  assert.ok(h.requests.every(r=>!r.tools));
+  assert.equal(h.calls.length,0);
+  assert.equal(h.done.length,1);
+  assert.ok(h.audio.length>0);
+  assert.ok(!h.bridge.mergeNext);
+  assert.equal(h.events.filter(e=>e.diagnostic?.stage==='ultra-failed').length,1);
+});
+
+test('a cancelled or superseded multilingual stream cannot start a replacement',async t=>{
+  for(const cancel of [true,false]){
+    const h=blankCompletionHarness({replies:[{}],fetchHook:()=>{
+      if(cancel)h.bridge.stopAll('hang-up');
+      else h.bridge.input={id:'later'};
+    }});
+    t.after(()=>h.bridge.close());
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,1);
+    assert.equal(h.calls.length,0);
+    assert.equal(h.audio.length,0);
+  }
+});
