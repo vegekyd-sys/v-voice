@@ -93,12 +93,14 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
   // A control occupies one slot. It never counts towards a cut, transcript
   // or speech decision, even when it arrives one character per delta.
   function piece(chars) {
-    const text = clean(unmark(chars.filter(char => typeof char === 'string').join('')));
+    const plain = unmark(chars.filter(char => typeof char === 'string').join(''));
+    const text = clean(plain);
     if (!SPEAKABLE.test(text)) return [];
+    const space = !first && /^\s/u.test(plain);
     first = false;
     if (!expressive) return [text];
     const render = clean(unmark(chars.map(c => c.tag ?? c).join('')));
-    return [{text, render, language}];
+    return [{text, render, language, space}];
   }
   function flush() { return piece(buffer.splice(0)); }
   const strong = /[。！？!?；;…\n]/u, weak = /[，,、：:]/u;
@@ -122,6 +124,7 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
     }
   };
   return {
+    get language() { return language; },
     push(text) { for (const char of text) buffer.push(char); return take(); },
     control(part) {
       if (part.tag) { buffer.push(part); return []; }
@@ -315,7 +318,7 @@ function createOrderedSpeech({speak, openSpeech, speaker, emit, started, failed,
   const poke = () => { const notify = wake; wake = null; notify?.(); };
   const {signal} = controller;
   const session = openSpeech?.({speaker, signal});
-  if (session) ahead = 1; // Context requests are serial, scoped to this reply.
+  if (session?.serial) ahead = 1; // Context requests are serial, scoped to this reply.
   const synthesize = session?.speak ?? speak;
   const startNext = () => {
     // Concurrency alone does not bound a draft: two fast synthesis workers
@@ -370,6 +373,7 @@ function createOrderedSpeech({speak, openSpeech, speaker, emit, started, failed,
     finished(!signal.aborted);
   })();
   return {
+    prepare:session?.prepare,
     add(text) { if (closed || controller.signal.aborted) return; pieces.push({...(typeof text === 'string' ? {text} : text), audio: [], done: false}); startNext(); poke(); },
     /** No more pieces: resolves once all of them have gone out (true) or the reply was stopped (false). */
     close() { closed = true; poke(); return done; },
@@ -920,11 +924,12 @@ export class UltraVoiceBridge {
       started: piece => {
         if (!response.live) return;
         response.firstAudioAt ??= this.now();
-        response.said.push(piece.text);
+        const caption = (piece.space ? ' ' : '') + piece.text;
+        response.said.push(caption);
         // A result may have landed between the end of writing and the
         // first audible piece. Now we know which sentence is being said.
         if (response.said.length === 1 && this.deferredResult) this.flushResult();
-        this.request.onTranscript?.('assistant', piece.text, false, source, {responseId: response.id});
+        this.request.onTranscript?.('assistant', caption, false, source, {responseId: response.id});
       },
       emit: pcm => { if (response.live) this.request.onAudio?.(pcm, {responseId: response.id, ...(source ? {source} : {})}); },
       failed: error => {
@@ -1032,15 +1037,16 @@ export class UltraVoiceBridge {
     reset();
     // Parse only assistant text. Tools, scripted speech, input and history
     // never pass through the expression protocol.
-    function read(delta) {
+    function read(delta, final = false) {
       let speech = '';
       const pieces = [], lines = [];
-      for (const part of reader?.push(delta) ?? [{text: delta}]) {
+      for (const part of reader?.push(delta, final) ?? [{text: delta}]) {
         if (part.text === undefined) {
           if (!hints.inside) pieces.push(...chunker.control(part));
           continue;
         }
         const split = hints.push(part.text);
+        if (expressive && SPEAKABLE.test(split.speech)) response.speech.prepare?.(chunker.language);
         speech += split.speech;
         lines.push(...split.lines);
         pieces.push(...chunker.push(split.speech));
@@ -1096,7 +1102,7 @@ export class UltraVoiceBridge {
     if (!response.live) { weighed('stopped'); return; }
     if (dashed) calls = null;
     if (!dashed) {
-      const rest = read(thought.flush());
+      const rest = read(thought.flush(), true);
       text += rest.speech;
       for (const piece of [...rest.pieces, ...chunker.flush()]) response.speech.add(piece);
     }

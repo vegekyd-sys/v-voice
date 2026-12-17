@@ -38,7 +38,7 @@ function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = 
   function start() {
     const controller = new AbortController();
     const session = forReply({signal:controller.signal});
-    return {send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
+    return {prepare:session.prepare,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
       close:session.close,abort:()=>controller.abort()};
   }
   return {start, sockets,reports,pcm,old};
@@ -108,6 +108,44 @@ test('an interrupt drops unsent/late samples, does not retry or synthesize on an
     assert.equal(t.pcm.length, phase==='playing'?1:0);
     assert.equal(t.old.length,0);
   }
+});
+
+test('negotiates the first language before a clause is complete, with no speech on an empty draft',async()=>{
+  const t=trial(), r=t.start(), ws=t.sockets[0];
+  r.prepare('ko');
+  ws.open();
+  ws.message(ready);
+  assert.equal(ws.sent[0].language_code,'ko');
+  assert.equal(ws.sent.length,1);
+  const p=r.send('안녕하세요.',{language:'ko'});
+  ws.message(audio(1,2)); ws.message(final('FLUSHED'));
+  await p;
+  assert.deepEqual(ws.sent.map(f=>f.event),['init','text','flush']);
+  r.close();
+  const muted=t.start();
+  muted.prepare('ja');
+  muted.abort();
+  t.sockets[1].open();
+  assert.equal(t.sockets[1].sent.length,0);
+  assert.equal(t.sockets[1].readyState,3);
+});
+
+test('a provider denied during init falls back once, an empty fallback cannot be counted as speech',async()=>{
+  const t=trial(), r=t.start(), ws=t.sockets[0];
+  ws.open();r.prepare('fr');
+  ws.message({event:'error',error:{code:'forbidden'}});
+  await r.send('Bonjour.',{language:'fr',render:'[happy]Bonjour.'});
+  r.close();
+  const next=t.start();
+  await next.send('嗨！');
+  next.close();
+  assert.equal(t.sockets.length,1);
+  assert.equal(t.reports[0].requestedExpression,true);
+  assert.equal(t.reports[1].expressive,false);
+  const silent=createSeed3Speech({apiKey:'example',transport:'http',fetchImpl:async()=>new Response('',{status:403})});
+  const test=silent.forVoice(SEEDUPLEX_VOICES.xiaohe,async()=>{})({signal:new AbortController().signal});
+  await assert.rejects(test.speak('试一下。',{}),/no audio/);
+  test.close();
 });
 
 test('a denied handshake uses only clean text and disables further attempts for that call',async()=>{
@@ -224,4 +262,25 @@ test('partial synthesis failure retires remaining pieces without replay',async()
   assert.equal(r.audio.length,1);
   assert.equal(r.history.findLast(m=>m.role==='assistant').content,'第一句。');
   assert.equal(r.events.at(-1).status,'failed');
+});
+
+test('link targets and controls do not leak across text packets or collapse word boundaries',async()=>{
+  const original='[lang:fr][excited]Bonjour ! Voici [un exemple](https://example.org/page(foo)). Très bien. [lang:ko] 안녕하세요.';
+  const expected='Bonjour ! Voici un exemple. Très bien. 안녕하세요.';
+  for(const pieces of [[original],Array.from(original)]) {
+    const r=await call(pieces);
+    assert.equal(r.transcript.at(-1).text,expected);
+    assert.equal(r.history.at(-1).content,expected);
+    assert.equal(r.requests[0].language_code,'fr');
+    assert.equal(r.requests.at(-1).language_code,'ko');
+    assert.ok(!JSON.stringify(r.requests).includes('example.org'));
+  }
+});
+
+test('tool arguments are never interpreted as expression controls',async()=>{
+  const args={query:'[lang:ja] [whispering] [example]'};
+  const r=await call(['[happy]好呀。',{type:'tools',calls:[{id:'1',name:'search',arguments:JSON.stringify(args)}]}]);
+  assert.deepEqual(r.toolCalls,[{callId:'1',name:'search',args}]);
+  assert.deepEqual(r.requests.map(q=>q.text),['[happy]好呀。']);
+  assert.equal(r.history.at(-1).tool_calls[0].function.arguments,JSON.stringify(args));
 });

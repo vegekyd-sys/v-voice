@@ -2,7 +2,7 @@
 // controls. They cannot add instructions, change voice IDs or reach a tool.
 export const EXPRESSION = `# 声音
 你可以用声音表情，像当面聊天一样自然。按语境自由选择，在需要的位置直接写 [chuckles] 轻笑、[laughs] 笑、[sighs] 叹气、[gasps] 倒吸气，或在一句前写 [happy] [excited] [surprised] [whispering] [sad] [nervous] [tired] 等。平常说话不用加标签。
-用对方正在用或指定的语言、方言自然对答。普通话和英语直接说。说方言时在这段话前标注对应的发音，上海话 [lang:shanghai]、粤语 [lang:yue]、四川话 [lang:sichuan]、闽南语 [lang:minnan]、陕西话 [lang:shaanxi]。其他语言可标注 [lang:ja]、[lang:ko]、[lang:fr] 等语言代码。标注只作用到本次回答结尾，换语言时可以重新标注，恢复普通话用 [lang:zh]。标签只写在口语正文里，标签本身不发音。`;
+用对方正在用或指定的语言、方言自然对答。普通话和英语直接说。说其他语言或方言时，在这段话前写发音代码，例如日语 [lang:ja]、韩语 [lang:ko]、法语 [lang:fr]、西班牙语 [lang:es]、上海话 [lang:shanghai]、粤语 [lang:yue]、四川话 [lang:sichuan]、闽南语 [lang:minnan]、陕西话 [lang:shaanxi]。代码只作用到本次回答结尾，切换时重新标注，恢复普通话或英语用 [lang:zh] 或 [lang:en]。标签只写在口语正文里，标签本身不发音。`;
 
 // Seed 3's shared streaming vocabulary. The HTTP-only extras are intentionally
 // excluded so a voice sounds the same over either transport.
@@ -17,25 +17,43 @@ for (const dialect of DIALECTS) {
 }
 
 // Consume an entire bracketed control before releasing any of it. Input comes
-// from the model text channel, *after* thought and board hints were taken out.
+// from the model text channel after the thought filter. Preserve link labels
+// and drop their targets even when a URL and its punctuation span many deltas.
 export function createExpressionReader() {
-  let pending = '';
-  function push(delta) {
+  let pending = '', depth = 0;
+  function push(delta, final = false) {
     const parts = [];
     pending += delta;
     while (pending) {
+      if (depth) {
+        let at = 0;
+        while (at < pending.length && depth) {
+          const char = pending[at++];
+          if (char === '(') depth++;
+          if (char === ')') depth--;
+        }
+        pending = pending.slice(at);
+        continue;
+      }
       const start = pending.indexOf('[');
       if (start < 0) { parts.push({text: pending}); pending = ''; break; }
       if (start) { parts.push({text: pending.slice(0, start)}); pending = pending.slice(start); }
       const end = pending.indexOf(']');
-      if (end < 0 && pending.length <= 48 && !pending.includes('\n')) break;
-      if (end < 0 || end > 48) { parts.push({text: '['}); pending = pending.slice(1); continue; }
+      if (end < 0 && pending.length <= 128 && !pending.includes('\n')) break;
+      if (end < 0 || end > 128) { pending = pending.slice(1); continue; }
       const raw = pending.slice(1, end).trim();
+      if (!final && end + 1 === pending.length) break;
       pending = pending.slice(end + 1);
+      if (pending[0] === '(') {
+        pending = pending.slice(1);
+        depth = 1;
+        parts.push({text:raw});
+        continue;
+      }
       const key = raw.toLowerCase();
-      if (key.startsWith('lang:')) parts.push({language: CODES.get(key.slice(5).trim()) ?? 'auto'});
+      if (/^lang\s*[:：]/u.test(key)) parts.push({language: CODES.get(key.split(/[:：]/u)[1]?.trim()) ?? 'auto'});
       else if (TAGS.has(key)) parts.push({tag: '[' + key + ']'});
-      else if (!/^[a-z_ -]+$/u.test(raw)) parts.push({text: '[' + raw + ']'});
+      else if (!/^[a-z_-]+$/u.test(raw)) parts.push({text:raw});
     }
     return parts;
   }
