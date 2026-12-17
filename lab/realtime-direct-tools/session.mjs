@@ -1158,7 +1158,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(!current(s)||s.goal!==activeGoal||s.bridge!==owner)return;
         if(result?.end){s.goal=null;s.teachLesson=null;try{s.bridge?.setGoal?.(null);}catch{}try{onLessonEnd(s.id);}catch{}}
         const {end,...shown}=result??{ok:false};
-        try{s.bridge?.submitToolResult(call.callId,shown);}catch{}
+        // A successful page action is a bookmark, not another writing
+        // prompt. Do not send control instructions to the voice model.
+        const slide = shown.ok && !shown.ignored && !shown.done && !end &&
+          ['lesson_continue','lesson_next','lesson_goto'].includes(call.name) && activeGoal.preparedTurn?.();
+        if (slide && s.bridge?.queuePrepared?.(slide)) {
+          s.bridge.submitToolResult(call.callId,{ok:true,ignored:true});
+        } else {
+          try{s.bridge?.submitToolResult(call.callId,shown);}catch{}
+        }
         return;
       }
       // Voice lookup is available to every classroom-capable caller, including Public.

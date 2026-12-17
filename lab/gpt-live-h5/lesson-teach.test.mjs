@@ -301,8 +301,28 @@ test('chat handoff supplies only the current screen and the correct page action'
     teach.voiceEvent('handoff',{type:'ready',fromChat:true});
     assert.ok(opening.current());
     assert.doesNotMatch(opening.note,/手电筒/);
-    assert.deepEqual(opening.prepared(),{text:[...lesson.screens[0].say,ask].filter(Boolean).join('\n'),after:ask?'lesson_ask':'lesson_next'});
+    const {valid,...prepared}=opening.prepared();
+    assert.ok(valid());
+    assert.deepEqual(prepared,{text:[...lesson.screens[0].say,ask].filter(Boolean).join('\n'),after:ask?'lesson_ask':'lesson_next'});
     teach.voiceEvent('handoff',user('等一下'));
     assert.equal(opening.current(),false);
   }
+});
+
+test('switching back reads the next unpublished-to-the-listener line, never the stage directions', () => {
+  const teach=createTeachService(), calls=[];
+  teach.open('mode',LESSON);
+  teach.attach('mode',{narrate:p=>calls.push(p),page(){},stop(){}});
+  teach.voiceEvent('mode',{type:'ready'});
+  assert.ok(calls[0].leadIn.current());
+  teach.setMode('mode','silent');
+  assert.equal(calls[0].leadIn.current(),false);
+  teach.step('mode',1);
+  teach.setMode('mode','explain');
+  const goal=teach.goalOf('mode'), speech=goal.preparedTurn();
+  assert.equal(speech.text,LESSON.screens[0].say[1]);
+  assert.equal(speech.after,'lesson_next');
+  teach.voiceEvent('mode',user('为什么？'));
+  assert.equal(speech.valid(),false);
+  assert.equal(goal.preparedTurn(),null);
 });

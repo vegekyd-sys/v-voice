@@ -1354,8 +1354,18 @@ export class UltraVoiceBridge {
 
   clearGoalNotes() { this.queue = this.queue.filter(item => !item.goalNote); }
 
+  queuePrepared(prepared) {
+    const goal = this.goal, turn = this.turnSeq;
+    if (!prepared || !goal?.preparedSlides || !goal.tools?.some(tool => tool.name === prepared.after)) return false;
+    const valid = () => this.goal === goal && this.turnSeq === turn && (prepared.valid?.() ?? true);
+    this.queue.push({goalNote:true, note:'', prepared, valid});
+    this.flushQueue();
+    return true;
+  }
+
   queueGoalNote(text, leadIn) {
     if (!this.goal || !clean(text) || this.closed) return false;
+    if (!leadIn && this.goal.preparedSlides && this.queuePrepared(this.goal.preparedTurn?.())) return true;
     this.queue.push({note: clean(text), goalNote: true, leadIn});
     this.flushQueue();
     return true;
@@ -1384,10 +1394,7 @@ export class UltraVoiceBridge {
       if (!valid()) return this.flushQueue();
       void this.runTurn({note: item.leadIn.note, leadIn: true}).then(spoken => {
         if (!spoken || !valid()) return;
-        const prepared = goal.preparedSlides && item.leadIn.prepared?.();
-        if (!prepared || !goal.tools?.some(tool => tool.name === prepared.after)) return this.queueGoalNote(item.note);
-        this.queue.push({goalNote:true, note:item.note, prepared, valid});
-        this.flushQueue();
+        if (!this.queuePrepared(item.leadIn.prepared?.())) this.queueGoalNote(item.note);
       });
       return;
     }

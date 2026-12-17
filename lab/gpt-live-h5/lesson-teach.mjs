@@ -165,6 +165,19 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     return () => { const set = watchers.get(id); if (set) { set.delete(listener); if (!set.size) watchers.delete(id); } };
   }
 
+  // The agent decides whether to resume, navigate, or keep talking. Once
+  // a screen is chosen, only its published words belong on the audio track.
+  function preparedTurn(t) {
+    const {generation, index, heardSeq} = t;
+    const valid = () => current(t) && t.generation === generation && t.index === index &&
+      t.heardSeq === heardSeq && t.mode === 'explain' && t.phase === 'narrating';
+    if (!valid()) return null;
+    const screen = t.lesson.screens[index], lines = screen.say.slice(t.resumeAt);
+    const ask = screen.ask && t.asked !== screen.id;
+    if (ask && !lines.at(-1)?.endsWith(screen.ask)) lines.push(screen.ask);
+    return {text:lines.join('\n'), after:ask ? 'lesson_ask' : 'lesson_next', valid};
+  }
+
   function start(id, fromChat = false) {
     const t = get(id);
     if (!t || t.started) return;
@@ -177,14 +190,8 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     if (fromChat) {
       // Introduce the class in conversation, without giving the agent a script to read yet.
       const {generation, index, heardSeq} = t;
-      const screen = t.lesson.screens[index];
       const leadIn = {
-        // Keep the handoff conversational. Once heard, play the approved first
-        // screen, not a second improvised introduction or an editing aside.
-        prepared: () => ({
-          text: [...screen.say, ...(screen.ask && !screen.say.at(-1)?.endsWith(screen.ask) ? [screen.ask] : [])].join('\n'),
-          after: screen.ask ? 'lesson_ask' : 'lesson_next',
-        }),
+        prepared: () => preparedTurn(t),
         note: `【聊天转课堂】刚才点的《${t.lesson.title}》找到了。听课的人可能和点课的人不同。接住刚才的请求，用一两句自然的话把听课的人从聊天带入课里，让他听出现在开始上什么课。知道称呼就亲切地叫他，不确定就不猜。这里只做开场，先不讲内容、不提问、不写画面提示。讲稿随后才到。`,
         current: () => current(t) && t.generation === generation && t.index === index &&
           t.heardSeq === heardSeq && t.mode === 'explain' && t.phase === 'narrating',
@@ -194,7 +201,11 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     }
     // Direct lesson links have no preceding conversation to hand off.
     const note = `【开始上课】课件已在画板上。想想刚才谁在说话、接下来谁听课。结合刚才的对话，用简短、亲切的话把听课的人从聊天带入课里，让他知道课要开始了、要一起探索什么。称呼只用已经确定的。如果刚才或讲稿本身已经自然开场了，就顺势往下讲，不重复报幕。稍留一点气口，接上第 ${t.index + 1} 屏的讲稿。`;
-    t.hooks?.narrate?.({kind: 'start', index: t.index, note});
+    const opening = preparedTurn(t);
+    t.hooks?.narrate?.({kind: 'start', index: t.index, note, leadIn: {
+      note: `【开始上课】听众打开了《${t.lesson.title}》。用一两句亲切的话自然引入这堂课，不提问，不写画面提示。正文随后开始。`,
+      current: opening.valid, prepared: () => opening,
+    }});
   }
 
   function setMode(id, mode, {restore = false} = {}) {
@@ -375,8 +386,9 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
 像平常通话一样接着聊。课件停在书签处，当前没有等待作答的课件题。用户最近提出的问题才是正在讨论的事。
 - 多个人说话时，把相邻的语音片段连起来理解。评价别人、旁人代说、听众随口应声都不等于在答课件题。正在说话时按通话规则判断是否需要停下；若要帮忙，就围绕当前问题换个更容易懂的说法。
 - 从最近的提问和已讲到的部分判断省略的指代。用户要求继续刚才的问题时，优先找最近由用户提出的问题，不要与恢复讲课混为一谈。指代不明时用刚聊的主题简短确认。
-- 对比先说双方结论再解释。尊重听众说的名称，不熟悉的可能是新版内容，先核实再纠正。用已有证据回答，区分适用条件与不确定的细节。需要查证时边查边沟通有用的发现，不要为了凑出精确数字让听众空等。用听众的语言回答。
+- 对比先说双方结论再解释。尊重听众说的名称，不熟悉的可能是新版内容，先核实再纠正。科学问题先区分直接证据、类比和推测。不能用近亲或同类的特点断言某个物种一定如此；证据有限时先说还不确定，即使要求简答也要保留这个区别。需要查证时边查边沟通有用的发现，不要为了凑出精确数字让听众空等。用听众的语言回答。
 - 当对方想接着听课或你判断问答已经结束，用 lesson_continue 恢复进度再讲。可以自然停下等回应。想跳页用 lesson_goto，下课用 lesson_end。`,
+      preparedTurn: () => preparedTurn(t0),
       ownsTurn: () => false,
       speechRate: () => current(t0) && t0.mode === 'explain' && t0.phase === 'narrating' ? -8 : 0,
       state: options => goalState(current(t0) ? t0 : null, options),
