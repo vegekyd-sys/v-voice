@@ -134,3 +134,12 @@ user turn. Silence or failed setup produces no fabricated user reply.
 `pstn.first-audio.latencyMs` is from the bridge's confirmed pickup to its first
 received PCM, not the handpiece's first audible sample. The reports listener
 must remain running to close the original Voice minutes in the authorized chat.
+
+## 接话时延与连接复用
+
+电话每通使用独立的连接池。识别改口时，Ultra 会取消未采用的推理；HTTP/1.1 中止在途请求会关闭连接，单独延长 keep-alive 并不能避免重连。仅对模型源协商 HTTP/2，让取消限于当前流；服务端只支持 HTTP/1.1 时沿用原路径。不重新提交请求，不改合成、判停、打断或工具调用。挂断销毁连接池。
+
+- 离线验证：`node --test lab/pstn-bridge/phone-transport.test.mjs`。使用本地 TLS 和虚构 SSE，覆盖取消、改口、复用和回退；不拨号。
+- 在授权环境按端、按版本分别跑 `scripts/candidate/turn-timing.py`。看 Ultra 的 `finalToFirstPcm`（识别定稿到服务端首音）和 `inputEndToFirstAudioEstimate`（逐轮加上该次识别的音频尾长，缺失时不估算）。只看已关闭的通话。旧版若无配对值，后者样本数为零；不要把不同样本的分位数相加。
+- 对照用相同模型、语音、输入和轮次，分别覆盖连续说话、改口、短问、长停顿、附和和打断。检查 P50/P90、错误和中断，不能用网络探针代替真人验收。服务端估算不含完整的手机、运营商、接力和播放链路；口到耳间隔要在收听端实测。
+- 电话独立启动目录也要更新到同一审核版本，仅发布网页或设备主服务不会更新其私有副本。

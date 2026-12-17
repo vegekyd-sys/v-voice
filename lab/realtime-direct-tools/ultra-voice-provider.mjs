@@ -624,7 +624,8 @@ export class UltraVoiceBridge {
     // winning round would make speculative work look free.
     // Approximate recognition tail on the input sample clock, not handset latency.
     const audioAt = this.evidence?.at();
-    this.request.onDiagnostic?.({stage:'ultra-input', ...(Number.isFinite(end) && audioAt >= end && {asrTailMs: Math.round(audioAt - end)}), draftsStarted:input.draftsStarted ?? 0,
+    const asrTailMs = Number.isFinite(end) && Number.isFinite(audioAt) && audioAt >= end ? Math.round(audioAt - end) : null;
+    this.request.onDiagnostic?.({stage:'ultra-input', ...(asrTailMs !== null && {asrTailMs}), draftsStarted:input.draftsStarted ?? 0,
       pausedDraft, toolPending:this.toolsOut(), recognized:!echo && !wordless});
     if (!echo && evidence?.voice === false) this.request.onDiagnostic?.({stage: 'wordless-turn', chars: count(text), voicedMs: evidence.voicedMs, runMs: evidence.runMs, frames: evidence.frames});
     // A short interjection can arrive as a final only. Open the same floor on both
@@ -684,7 +685,9 @@ export class UltraVoiceBridge {
     if (!echo && !input.bargedIn && !this.floor && (input.overSpeech || this.speaking() && this.request.scriptedPlaying?.() === true)) this.floor = {held: this.response};
     // Where V was in its speech when these words came, for Ultra's word on them.
     this.floorPosition = this.floor ? input.position ?? this.request.spokenSoFar?.() ?? null : null;
-    const speechEnd = this.now();
+    // Keep the matching input clock with this final: several finals may
+    // precede one audible turn, and other replies may finish in between.
+    const timing = {speechEnd: this.now(), asrTailMs};
     this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(voice ? {voice} : {})});
     // The session can resolve an unambiguous "go on" synchronously in
     // onTranscript. No new answer, tool, or history entry belongs to it.
@@ -716,12 +719,12 @@ export class UltraVoiceBridge {
     if (!floor && this.deferredResult) {
       this.deferredResult = null;
       speculation?.controller?.abort();
-      void this.runTurn({speechEnd, pass: true});
+      void this.runTurn({...timing, pass: true});
       return;
     }
     if (!floor && this.toolsOut()) {
       speculation?.controller?.abort();
-      this.waitForResult(speechEnd);
+      this.waitForResult(timing);
       return;
     }
     // Over the end of V's speech (made, still playing, too little left for the session to weigh words over it): it is
@@ -733,13 +736,13 @@ export class UltraVoiceBridge {
       if (count(text) < 2) {
         void this.playbackEnded(TAIL_WAIT_MS).then(() => {
           if (this.closed || this.held || this.turnSeq !== turn || this.input) return;
-          void this.runTurn({speechEnd, note: ULTRA_TAIL_NOTE, listening: true});
+          void this.runTurn({...timing, note: ULTRA_TAIL_NOTE, listening: true});
         });
         return;
       }
       // Write and synthesize during the tail. Sound, captions, pictures and tool
       // calls stay behind the very same gate as an answer held for a pause.
-      void this.runTurn({speechEnd, note: ULTRA_TAIL_NOTE, listening: true, waitForTail: true});
+      void this.runTurn({...timing, note: ULTRA_TAIL_NOTE, listening: true, waitForTail: true});
       return;
     }
     // A caller telling something with pauses (they went on right after their own words twice lately): V lets a pause
@@ -749,10 +752,10 @@ export class UltraVoiceBridge {
     if (patience) {
       // Made now, while they pause, and said once the pause has lasted: a pause costs no more than the answer takes.
       if (speculation) speculation.controller?.abort();
-      void this.runTurn({speechEnd, note: ULTRA_TELLING_NOTE, holdMs: patience});
+      void this.runTurn({...timing, note: ULTRA_TELLING_NOTE, holdMs: patience});
       return;
     }
-    void this.runTurn({speechEnd, floor: Boolean(floor), ...(adopt ? {speculation} : {})});
+    void this.runTurn({...timing, floor: Boolean(floor), ...(adopt ? {speculation} : {})});
   }
 
   dropLastUser() {
@@ -1083,7 +1086,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({receiptId, prepared = null, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+  async runTurn({receiptId, prepared = null, leadIn = false, speechEnd = null, asrTailMs = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
@@ -1226,7 +1229,14 @@ export class UltraVoiceBridge {
       // This starts at the ASR final, not at the physical end of speech.
       if (response.synthesisAt != null) report.finalToSynthesisMs = Math.round(response.synthesisAt - speechEnd);
       if (response.pcmAt != null) report.synthesisToPcmMs = Math.round(response.pcmAt - response.synthesisAt);
-      if (response.firstAudioAt != null) report.speechEndToFirstAudioMs = Math.round(response.firstAudioAt - speechEnd);
+      if (response.firstAudioAt != null) {
+        report.speechEndToFirstAudioMs = Math.round(response.firstAudioAt - speechEnd);
+        // Estimate on the server, not a measurement at the handset.
+        if (asrTailMs !== null) {
+          report.asrTailMs = asrTailMs;
+          report.inputEndToFirstAudioMs = asrTailMs + report.speechEndToFirstAudioMs;
+        }
+      }
       if (waitForTail) {
         report.tailOverlap = true;
         report.tailWaitMs = Math.round(response.unheldAt - speechEnd);
@@ -1243,9 +1253,9 @@ export class UltraVoiceBridge {
     this.request.onToolCall?.({callId: call.id, name: call.name, args});
   }
 
-  waitForResult(speechEnd) {
-    const elapsed = Math.max(0, speechEnd - this.calls.oldest());
-    const waiting = this.afterTools = {speechEnd, turn: this.turnSeq};
+  waitForResult(timing) {
+    const elapsed = Math.max(0, timing.speechEnd - this.calls.oldest());
+    const waiting = this.afterTools = {timing, turn: this.turnSeq};
     if (elapsed >= this.toolWaitMs) return this.answerWaitingCaller(waiting);
     waiting.timer = setTimeout(() => this.answerWaitingCaller(waiting), this.toolWaitMs - elapsed);
     waiting.timer.unref?.();
@@ -1257,7 +1267,7 @@ export class UltraVoiceBridge {
     this.afterTools = null;
     clearTimeout(waiting.timer);
     if (this.closed || this.held || this.turnSeq !== waiting.turn) return;
-    void this.runTurn({speechEnd: waiting.speechEnd});
+    void this.runTurn(waiting.timing);
   }
 
   submitToolResult(id, result) {
@@ -1305,7 +1315,7 @@ export class UltraVoiceBridge {
     // queued text again after the reply, even if several lines arrived.
     this.queue = this.queue.filter(item => !item.typed);
     if (waiting) {
-      void this.runTurn({speechEnd: waiting.speechEnd, pass: true});
+      void this.runTurn({...waiting.timing, pass: true});
       return;
     }
     if (telling) {

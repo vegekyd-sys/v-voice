@@ -1,6 +1,6 @@
 // Each order supplies one isolated phone brief. Use Ultra's shared Goal
 // mechanism, but never construct a personal conversation or give it a Gateway.
-import {Agent} from 'undici';
+import {createPhoneTransport} from './phone-transport.mjs';
 import {randomUUID} from 'node:crypto';
 import {UltraVoiceBridge,ULTRA_MODEL} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import {createConversationFloor, DEFAULT_SPEECH_YIELD} from '../realtime-direct-tools/conversation-floor.mjs';
@@ -62,7 +62,7 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend, convers
       const fail = () => {send({type:'error',message:'语音连接失败'}); client.close();};
       // A normal spoken exchange outlasts fetch's idle connection timeout.
       // Keep sockets for this call only. Allow parallel clauses and cancellation.
-      transport = new Agent({connections: 3, keepAliveTimeout: 45000, keepAliveMaxTimeout: 45000});
+      transport = createPhoneTransport();
       const current = () => !closed;
       const clearReply = (_, reason, metadata) => {
         const retired = metadata?.retiredResponseId;
@@ -82,7 +82,7 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend, convers
           if (closed || !['ultra-input','ultra-turn'].includes(event.stage)) return;
           const timing = {type:'call.provider-status',voiceSessionId:id,stage:event.stage};
           for (const key of ['draftsStarted','recognized','pausedDraft','toolPending','speculated',
-            'asrTailMs','speculatedBeforeEndMs','firstTextMs','finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs']) {
+            'asrTailMs','inputEndToFirstAudioMs','speculatedBeforeEndMs','firstTextMs','finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs']) {
             if (typeof event[key] === 'boolean' || Number.isSafeInteger(event[key])) timing[key] = event[key];
           }
           audit(timing);

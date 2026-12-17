@@ -107,6 +107,8 @@ test('phone uses normal Ultra clause boundaries, keeps one transport per call an
   await until(()=>s.audit.some(e=>e.stage==='ultra-turn'),'reply timings');
   const timing=s.audit.find(e=>e.stage==='ultra-turn');
   for(const key of ['finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs'])assert(Number.isInteger(timing[key]));
+  assert.equal(timing.asrTailMs,0);
+  assert.equal(timing.inputEndToFirstAudioMs,timing.speechEndToFirstAudioMs);
   assert.equal(timing.text,undefined);
   assert.equal(timing.usage,undefined);
   assert.deepEqual(s.synth.slice(1),['明白，你什么时候到？']);

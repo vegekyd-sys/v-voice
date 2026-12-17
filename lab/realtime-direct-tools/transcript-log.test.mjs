@@ -469,15 +469,19 @@ test('input costs include abandoned drafts, never the words or audio', async t =
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
  const f=await fixture(t);f.created('v1','ultra');
  const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,
-   firstTextMs:490,finalToSynthesisMs:560,synthesisToPcmMs:345,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
+   asrTailMs:300,inputEndToFirstAudioMs:1205,firstTextMs:490,finalToSynthesisMs:560,synthesisToPcmMs:345,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
    usage:{secret:'SECRET'},tool:'SECRET',responseId:'SECRET',text:'SECRET',speculatedBeforeEndMs:-1};
  assert(f.log.audit(status));
- assert(f.log.audit({...status,stage:'ultra-held-withdrawn',piecesPrepared:3,speechEndToFirstAudioMs:'SECRET',tailWaitMs:900000}));
+ assert(f.log.audit({...status,stage:'ultra-held-withdrawn',piecesPrepared:3,inputEndToFirstAudioMs:'SECRET',asrTailMs:-1,speechEndToFirstAudioMs:'SECRET',tailWaitMs:900000}));
  assert(f.log.audit({type:'client.playback-stats',voiceSessionId:'v1',stats:{burstStarts:2,burstUnderflows:1,raw:'SECRET'}}));
  await f.log.close();
  const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert.equal(rows[1].finalToFirstPcmMs,905);
+ assert.equal(rows[1].asrTailMs,300);
+ assert.equal(rows[1].inputEndToFirstAudioMs,1205);
+ assert.equal(rows[2].inputEndToFirstAudioMs,undefined);
+ assert.equal(rows[2].asrTailMs,undefined);
  assert.equal(rows[1].finalToSynthesisMs,560);
  assert.equal(rows[1].synthesisToPcmMs,345);
  assert.equal(rows[1].tailWaitMs,400);

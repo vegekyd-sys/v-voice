@@ -110,7 +110,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
         for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
-        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs','finalToSynthesisMs','synthesisToPcmMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['asrTailMs','inputEndToFirstAudioMs','firstTextMs','speculatedBeforeEndMs','tailWaitMs','finalToSynthesisMs','synthesisToPcmMs'])if(ms(event[key]))safe[key]=event[key];
         if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
         if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
         return enqueue({...owner,type:event.type,...safe});
