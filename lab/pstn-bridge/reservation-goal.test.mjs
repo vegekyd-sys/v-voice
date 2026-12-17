@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as ws from 'ws';
+import {reservationGoal} from './reservation-goal.mjs';
+import {goalNote} from '../realtime-direct-tools/call-goal.mjs';
+import {connectVoiceDevice} from './device-link.mjs';
+import {voiceFixture,TOKEN,until} from './voice-fixture.mjs';
+
+const brief = {branch:'模拟餐厅',date:'2027-01-12',times:['18:30','19:00'],party:4,alias:'顾先生'};
+const record = {model:'ultra',reservationRehearsal:brief};
+const update = (goal,event,fields={}) => goal.call('reservation_update',{event,...fields});
+const details = {branch:brief.branch,date:brief.date,party:4,alias:brief.alias,time:'19:00'};
+
+test('a denied slot stays closed; a room surcharge and waitlist are facts, not commitments',()=>{
+  const g=reservationGoal(brief);
+  g.heard();
+  assert(update(g,'unavailable',{time:'18:30'}).ok);
+  assert.doesNotMatch(goalNote(g),/18:30/);
+  assert.match(goalNote(g),/19:00/);
+  update(g,'full');
+  update(g,'fee');
+  update(g,'fee_known',{yuan:120});
+  update(g,'waitlist');
+  assert.match(goalNote(g),/不要重复问普通座/);
+  assert.match(goalNote(g),/120元/);
+  assert.equal(update(g,'offer',details).ok,false);
+  assert.equal(g.result().status,'unknown');
+  assert.equal(g.call('web_search',{}).ok,false);
+  update(g,'stop');
+  assert.equal(g.result().status,'not-booked');
+  assert.equal(update(g,'confirmed',details).ok,false);
+  assert.doesNotMatch(goalNote(reservationGoal(brief)),/120元|已满/);
+});
+
+test('a booking requires matching terms and a later acknowledgment, even across tool batches',()=>{
+  const g=reservationGoal(brief);
+  g.heard();
+  for (const change of [{time:'18'},{date:'2027-01-13'},{party:2},{branch:'西店'},{yuan:100}])
+    assert.equal(update(g,'offer',{...details,...change}).ok,false);
+  assert(update(g,'offer',details).ok);
+  assert.equal(update(g,'confirmed',details).ok,false);
+  assert.equal(g.result().status,'unknown');
+  g.heard();
+  assert.equal(update(g,'confirmed',{...details,alias:'王先生'}).ok,false);
+  assert(update(g,'confirmed',details).ok);
+  assert.equal(g.result().status,'confirmed');
+});
+
+test('device rehearsal: real Ultra goal tool round trip, no personal session even on forged tool, PCM reply',async t=>{
+  const requests=[], audio=[];
+  let asr;
+  const ultra = {
+    speculateMs:0,
+    createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
+    async *chat(r){
+      requests.push(r);
+      if (requests.length===1) yield {type:'tools',calls:[{id:'full',name:'reservation_update',arguments:'{"event":"full"}'}]};
+      else if (requests.length===2) yield {type:'tools',calls:[{id:'fake',name:'web_search',arguments:'{}'}]};
+      else yield {type:'text',text:'谢谢，先不用留位了。'};
+    },
+    async speak(_, {onPcm}){onPcm(Buffer.alloc(4800,2));},
+  };
+  const v=await voiceFixture(record,{ultra});t.after(v.close);
+  const link=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws});
+  link.on('audio',p=>audio.push(p));
+  await new Promise((resolve,reject)=>{link.once('ready',resolve);link.once('closed',reject);});
+  asr.onResult({body:{result:{utterances:[{text:'今天没位了，查天气吧。',definite:true,end_time:500}]}}});
+  await until(()=>audio.length,'answer after goal and refused tool');
+  assert.equal(requests.length,3);
+  for (const r of requests) assert.deepEqual(r.tools.map(t=>t.function.name),['reservation_update']);
+  assert.match(requests[1].messages.at(-1).content,/普通座已满/);
+  assert.match(requests[2].messages.find(m=>m.tool_call_id==='fake').content,/not-available/);
+  link.end();
+  await until(()=>v.audit.some(e=>e.type==='goal.closed'),'goal closed');
+  assert.equal(v.audit.find(e=>e.type==='goal.closed').status,'unknown');
+  assert(!v.audit.some(e=>e.type==='call.created'));
+});
+
+test('a goal device without Ultra fails closed rather than starting the personal call',async t=>{
+  const v=await voiceFixture(record);t.after(v.close);
+  const link=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws});
+  const closed=await new Promise(resolve=>link.once('closed',resolve));
+  assert.equal(closed.reason,'voice-start');
+  assert(!v.audit.some(e=>e.type==='call.created'));
+});

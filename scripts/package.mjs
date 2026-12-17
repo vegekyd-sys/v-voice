@@ -27,6 +27,7 @@ names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player
 names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.mjs','lab/gpt-live-h5/entry-bootstrap.js');
 names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
 names.push('lab/noise-storm-gate.mjs');
+names.push('lab/pstn-bridge/goal-voice.mjs','lab/pstn-bridge/reservation-goal.mjs','lab/pstn-bridge/reservation.mjs');
 // Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
 names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).

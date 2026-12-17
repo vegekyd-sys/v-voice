@@ -74,3 +74,13 @@ bridge.call（准入同上）
 2. 一台 Asterisk（PJSIP 中继 + AMI 账号 + AudioSocket），和桥同机或内网。
 3. 一条 Voice 设备记录（私有配置）与回退录音。
 4. 发起入口（飞书里谁说“给某号打电话”）尚未实现，属于下一步；现在只有 `bridge.call({initiator,to})`。
+
+## Ultra 订位目标（本人演练）
+
+和教育版 #432 共用 `call-goal.mjs`、Ultra 的 `setGoal`、工具和逐轮状态注入；不加载课程，也不替换共用模型指令。只有服务端私有设备记录可以选择演练。用独立测试设备，唯一允许的模型为 ultra，在该条记录上增加如下字段（虚构示例，不能由 call.start 传入）：
+
+    "reservationRehearsal": {"branch":"模拟餐厅","date":"2027-01-12","times":["18:30","19:00"],"party":4,"alias":"顾先生"}
+
+- 设备沿用已有认证和占线检查，演练不创建个人 Voice 会话，不读历史，不挂 Gateway。仅提供 reservation_update；工具执行端也校验名称。Ultra 不可用时报错，不切回个人通话。完成后保留结束态至挂断，下次连接全新建目标。不要把个人设备当作商家线路。
+- reservation-goal.mjs 记录时段排除、满座、收费、候补与复述确认。只有后续发言中匹配的确认才可能在演练内标记 confirmed。goal.closed 只记录结构化演练结果，非商户订单凭据；断线未确认时为 unknown。进度由模型解释，不能把模拟结果当作真实预订，也不能保证模型一定不会复读。
+- 运行 npm run test:pstn-bridge。覆盖本地 WebSocket、Ultra 工具往返、模拟语音输入输出、断开和越权工具拒绝；并非真实 ASR、LLM 或运营商验收。没有新增被叫、自动发起、自动重拨或商户授权。

@@ -1,7 +1,7 @@
 // Offline rehearsal only. No transport, session, tools, transcript or contacts.
 // Events represent an interpreter's structured observations, NOT raw ASR or
 // arbitrary model-generated replies. Only the supplied brief can be spoken.
-export function rehearseReservation({branch, date, times, party, alias}) {
+export function reservationBrief({branch, date, times, party, alias}) {
   const label = s => typeof s === 'string' && /^[\p{Script=Han}a-zA-Z· ]+$/u.test(s) && s.trim();
   if (!label(branch) || !label(alias) || !Number.isSafeInteger(party) || party < 1 ||
       typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(date) ||
@@ -10,6 +10,11 @@ export function rehearseReservation({branch, date, times, party, alias}) {
       !times.every(t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/u.test(t))) {
     throw Error('Incomplete reservation brief');
   }
+  return Object.freeze({branch,date,times:Object.freeze([...new Set(times)]),party,alias});
+}
+
+export function rehearseReservation(input) {
+  const {branch,date,times,party,alias} = reservationBrief(input);
   const allowed = new Set(times), preferred = times[0];
   const [,month,day] = date.split('-');
   const slot = time => month + '月' + day + '日' + time + '，' + party + '位';
