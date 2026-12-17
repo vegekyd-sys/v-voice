@@ -202,9 +202,14 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   const appDownload=iosAppDownload(iosAppDownloadUrl);
   const phoneLogin = feishuLogin ? createFeishuPhoneLogin({...feishuLogin, publicOrigin, basePath, entries,
     ...(feishuLogin.conversations===true?{resolveConversation:createFeishuConversationDirectory({gateway,...feishuLogin})}:{})}) : null;
-  const guestAccess=hosted&&feishuLogin?.conversations===true&&feishuLogin.allowUnidentified===true
+  // Standalone teaching hosts need no Feishu app. Opt in separately from
+  // catalog access; the temporary browser principal is valid only on this host.
+  const standalonePhone = Boolean(hosted && iosPublicEntry && !feishuLogin && lessons?.publicPhone && teach);
+  const guestAccess=standalonePhone
+    ? createVoiceAccess(randomBytes(32).toString('hex'),basePath,Date.now,{entry:'unidentified'})
+    : hosted&&feishuLogin?.conversations===true&&feishuLogin.allowUnidentified===true
     ?createVoiceAccess(createHash('sha256').update('voice-guest:'+feishuLogin.appSecret).digest('hex'),basePath,Date.now,{entry:'unidentified'}):null;
-  const guestDirectory=guestAccess?createUnidentifiedPhoneDirectory({accountId:feishuLogin.accountId,access:guestAccess,publicEntry:iosPublicEntry}):()=>null;
+  const guestDirectory=guestAccess?createUnidentifiedPhoneDirectory({accountId:feishuLogin?.accountId,access:guestAccess,publicEntry:iosPublicEntry}):()=>null;
   const guestBinding=(req,...args)=>withPublicGateway(req,guestDirectory(req,...args));
   // One inbound request may reuse its own just-verified dynamic route. This is
   // never an identity cache across requests; slow request bodies must recheck.
@@ -241,10 +246,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     catch(error){if(!guestAccess||!parseFeishuConversationPhone(url.searchParams.get('phone')))throw error;}
     return guestBinding(req,url.searchParams.get('phone'));
   };
-  const guestModel=()=>phoneModels().find(m=>m.available&&m.id==='seeduplex')?.id??phoneModels().find(m=>m.available&&m.id!=='gpt-live')?.id??'seeduplex';
+  const guestModel=()=>standalonePhone && phoneModels().some(m=>m.available && m.id==='ultra') ? 'ultra' : phoneModels().find(m=>m.available&&m.id==='seeduplex')?.id??phoneModels().find(m=>m.available&&m.id!=='gpt-live')?.id??'seeduplex';
   const entryPresentation=(binding,req)=>{
     const remembered=binding.id==='public'&&req?phoneLogin?.rememberedPhone(req):null;
-    return {...{...(phoneLogin?.confirmation&&parseFeishuConversationPhone(binding.id)?{confirmationAvailable:true}:{}),accessContext:voiceAccessContext(binding,{publicEnabled:iosPublicEntry,publicTools}),...(iosPublicEntry&&guestAccess?{publicHref:`${basePath}/?phone=public`}:{}),...(remembered?{returnToAccountHref:`${basePath}/feishu?phone=${encodeURIComponent(remembered)}`}:{})},...(binding.permissionProfile==='unidentified'?{unidentified:true,accountLoginHref:binding.id==='public'?null:phoneLogin?.confirmation?`${basePath}/feishu/confirm?phone=${encodeURIComponent(binding.id)}`:`${basePath}/feishu?phone=${encodeURIComponent(binding.id)}&oauth=1`,defaultModel:guestModel(),iosBindingAvailable:hosted,speakerRouting:false,comparisonAvailable:false,
+    return {...{...(phoneLogin?.confirmation&&parseFeishuConversationPhone(binding.id)?{confirmationAvailable:true}:{}),accessContext:voiceAccessContext(binding,{publicEnabled:iosPublicEntry,publicTools}),...(iosPublicEntry&&guestAccess?{publicHref:`${basePath}/?phone=public`}:{}),...(remembered?{returnToAccountHref:`${basePath}/feishu?phone=${encodeURIComponent(remembered)}`}:{})},...(binding.permissionProfile==='unidentified'?{unidentified:true,accountLoginHref:binding.id==='public'?null:phoneLogin?.confirmation?`${basePath}/feishu/confirm?phone=${encodeURIComponent(binding.id)}`:`${basePath}/feishu?phone=${encodeURIComponent(binding.id)}&oauth=1`,defaultModel:guestModel(),iosBindingAvailable:hosted&&!standalonePhone,speakerRouting:false,comparisonAvailable:false,
       models:entryModels(binding).map(m=>m.id==='gpt-live'?{...m,available:false}:m)}:binding.callerIdentity?{accountLabel:binding.callerIdentity.displayName||'飞书账号已连接',accountLoginHref:phoneLogin?.confirmation?`${basePath}/feishu/confirm?phone=${encodeURIComponent(binding.id)}`:`${basePath}/feishu?phone=${encodeURIComponent(binding.id)}&retry=1`}:{}),...(binding.cliManaged?{iosBindingAvailable:false,accountLoginHref:null,confirmationAvailable:false}:{})};
   };
   const callReports=createConversationCalls({gateway,directory:callReportsDirectory,publicOrigin,basePath,summarize:callSummarize,audit:callControlAudit});
@@ -490,7 +495,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       try { (params.model === 'seedrealtime' ? seedRealtimeVoice : seeduplexVoice)(params.voice); } catch (error) { return reply(400,{error:error.message}); }
     }
     if (params.model && params.model !== 'gpt-live' && !directVoice) return reply(503,{error:'这个语音模型尚未接入'});
-    // Lesson call (教学版): the published copy and its own key, always Ultra, never a guest's entry.
+    // Direct classroom: verify the published edition and link/trial grant or one-use handoff.
     let teachLesson = null;
     if (params.lesson !== undefined) {
       if (!teach || !lessons) return reply(403,{error:'这个入口不能上课件'});
@@ -1774,6 +1779,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Lessons: on when the service is given a lesson directory (VOICE_LESSONS_DIR). A call teaches a published lesson;
   // VOICE_LESSONS_PLAY_URL is the entry a lesson's preview links to for that ({id} is the lesson).
   const lessons = process.env.VOICE_LESSONS_DIR && process.env.VOICE_LESSON_AGENT!=='0' ? {store: createLessonStore({dir: process.env.VOICE_LESSONS_DIR}),
+    publicPhone: process.env.VOICE_LESSON_PUBLIC_PHONE === '1',
     playUrl: lesson => lesson.status === 'published' && process.env.VOICE_LESSONS_PLAY_URL ? process.env.VOICE_LESSONS_PLAY_URL.replace('{id}', encodeURIComponent(lesson.id)) : ''} : null;
   const port = Number(process.env.GPT_LIVE_H5_PORT ?? process.env.RTC_H5_PORT ?? 26244);
   let gateway, bridge, transcriptLog, avatarLog, productionSpeaker, releaseControl, agentControl, agentSocket, historyDirectories = {};

@@ -332,13 +332,22 @@ export async function resolvePublishedLesson(store, query) {
   const plain = value => String(value ?? '').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase();
   const input = plain(query);
   if (!input) return null;
-  const wanted = input.replace(/^(?:请|帮我|给我)?(?:讲|上|打开|播放|来)/u,'').replace(/(?:那堂|这堂|一节|这节)?(?:课件|课程|课)$/u,'');
+  // Some models pass the whole utterance rather than just the title.
+  // Preserve literal matches; remove audience and demonstratives only around
+  // a request to teach, not from the middle of a published title.
+  const wanted = input
+    .replace(/^(?:小?v)?(?:请|麻烦)?(?:现在)?(?:我们)?(?:开始)?(?:帮我)?(?:给.{1,12}?)?(?:讲讲|讲一下|讲|上|打开|播放|来)/u,'')
+    .replace(/^(?:那|这|一)(?:堂|节|门|个)/u,'')
+    .replace(/(?:的|那堂|这堂|一节|这节)?(?:课件|课程|课)(?:吧|呀|啊)?$/u,'');
   const ranked = [];
   for (const row of await store.list()) {
     if (row.status !== 'published') continue;
     const lesson = await store.published(row.id).catch(()=>null);
     if (!lesson || lesson.status !== 'published') continue;
-    const names = [lesson.id,lesson.title].map(plain).filter(Boolean);
+    // "用 X 讲明白 Y" is often spoken as "X Y". Keep tie handling below.
+    const title=plain(lesson.title);
+    const short=title.replace(/^用(.{2,}?)讲(?:明白|清楚|透)?(.{2,})$/u,'$1$2');
+    const names = [plain(lesson.id),title,short].filter(Boolean);
     const score = names.includes(input) || names.includes(wanted) ? 3 :
       wanted.length >= 2 && names.some(n=>n.includes(wanted)||n.length>=2&&wanted.includes(n)) ? 2 :
       wanted.length >= 2 && [lesson.subtitle,...lesson.screens.map(x=>x.title)].some(x=>plain(x).includes(wanted)) ? 1 : 0;

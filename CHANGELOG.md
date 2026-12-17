@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 — Chat to classroom (teaching candidate, voice-edu-phone.20261217.1)
+
+- Support an explicitly enabled standalone Public phone without Feishu login; prefer Ultra to keep the same call when opening a named lesson. Normalize spoken lesson requests including the learner and the course name.
+
 ## 2026-12-17 — Public course catalog (teaching candidate only, voice-edu-catalog.20261217.1)
 
 - Enable the teaching store with `v-lesson config --catalog public`. List and teach only published editions, with direct guest links and no author access. Withdrawing a course hides it. Keep the owner desk at `lessons?manage=1`. Other stores stay private.
