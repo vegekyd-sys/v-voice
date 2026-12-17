@@ -517,14 +517,17 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
   assert(f.log.audit({...row,stage:'ultra-tts-seed3',firstPcmMs:360,setupMs:55,textToAudioMs:294,transport:'ws',joined:true,language:'SECRET'}));
   assert(f.log.audit({...row,stage:'ultra-tts-fallback',reason:'setup-timeout',fallbackMs:752,setupMs:'SECRET'}));
   assert(f.log.audit({...row,stage:'ultra-tts-failed',message:'SECRET',reason:'SECRET',firstPcmMs:-1}));
+  assert(f.log.audit({...row,stage:'ultra-tts-failed',message:'SECRET',reason:'link-timeout'}));
   for(const stage of ['ultra-turn','ultra-tts-seed3','ultra-tts-failed','ultra-asr-preview-unavailable']){
     assert.equal(f.log.audit({...row,stage,voiceSessionId:'v2'}),false);
   }
   await f.log.close();
   const rows=(await f.rows()).filter(r=>r.type==='call.provider-status');
-  assert.equal(rows.length,5);
+  assert.equal(rows.length,6);
   assert(!JSON.stringify(rows).includes('SECRET'));
-  const [turn,input,voice,fallback,failed]=rows;
+  const [turn,input,voice,fallback,failed,lost]=rows;
+  assert.equal(failed.reason,undefined);
+  assert.equal(lost.reason,'link-timeout');
   for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs','firstTextMs',
     'finalToTextMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs'])assert.equal(turn[key],row[key]);
   assert.deepEqual([turn.promptTokens,turn.completionTokens,turn.reasoningTokens,turn.cachedTokens],[8400,104,45,undefined]);

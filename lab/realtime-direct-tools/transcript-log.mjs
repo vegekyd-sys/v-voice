@@ -115,7 +115,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         const safe={stage:event.stage};
         for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
         if(event.stage==='ultra-tts-seed3' && event.joined===true)safe.joined=true;
-        if(['denied','voice','setup-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
+        if(['denied','voice','setup-timeout','link-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
         if(['http','ws'].includes(event.transport))safe.transport=event.transport;
         return enqueue({...owner,type:event.type,...safe});
       }

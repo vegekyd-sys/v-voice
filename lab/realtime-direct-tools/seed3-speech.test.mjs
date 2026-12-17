@@ -774,6 +774,85 @@ test('each non-empty audio packet renews the stall deadline and a stalled reply 
   r.close();
 });
 
+test('silent transport needs a missing pong and no new audio before failover, never replay after speech',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const partial of [false,true]) {
+    const a=trial(),r=a.start(),ws=a.sockets[0],pings=[];
+    r.prepare('zh-CN-x-shanghai');
+    ws.open();ws.message(ready);
+    ws.ping=tag=>pings.push(tag);
+    const result=r.send('侬好呀！',{language:'zh-CN-x-shanghai'});
+    if (partial) ws.message(audio(1,2));
+    t.mock.timers.tick(1999);
+    assert.equal(pings.length,0);
+    t.mock.timers.tick(1);
+    assert.equal(pings.length,1);
+    assert.ok(pings[0]);
+    ws.emit('pong',Buffer.from('old'));
+    ws.message(audio());
+    t.mock.timers.tick(1499);
+    assert.equal(ws.readyState,1);
+    t.mock.timers.tick(1);
+    if (partial) {
+      await assert.rejects(result,{code:'SEED3_LINK_TIMEOUT'});
+      assert.deepEqual(a.old,[]);
+    } else {
+      await result;
+      assert.deepEqual(a.old,[['侬好呀！','zh-CN-x-shanghai']]);
+      assert.equal(a.reports[0].reason,'link-timeout');
+    }
+    assert.equal(ws.readyState,3);
+    assert.equal(ws.listenerCount('pong'),0);
+    ws.message(audio(9,9));ws.emit('pong',Buffer.from(pings[0]));
+    assert.equal(a.pcm.length,1);
+    r.close();
+    assert.ok(a.sockets.every(s=>s.readyState===3));
+  }
+});
+
+test('a live but slow provider keeps the synthesis window, and progress resets the link check',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial(),r=a.start(),ws=a.sockets[0],pings=[];
+  r.prepare('auto');ws.open();ws.message(ready);
+  ws.ping=tag=>pings.push(tag);
+  const result=r.send('继续讲。');
+  t.mock.timers.tick(2000);
+  ws.emit('pong',Buffer.from(pings[0]));
+  t.mock.timers.tick(2800);
+  assert.equal(ws.readyState,1);
+  ws.message(audio(1,2));
+  t.mock.timers.tick(2000);
+  assert.equal(pings.length,2);
+  assert.notEqual(pings[1],pings[0]);
+  t.mock.timers.tick(1400);
+  ws.message(audio(3,4));
+  t.mock.timers.tick(200);
+  assert.equal(ws.readyState,1);
+  ws.message(final('FLUSHED'));await result;
+  t.mock.timers.tick(12000);
+  assert.equal(pings.length,2);
+  assert.equal(ws.listenerCount('pong'),0);
+  assert.deepEqual(a.old,[]);
+  assert.equal(a.pcm.length,2);
+  r.close();
+});
+
+test('an interrupted link probe cannot start fallback or keep a transport alive',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial(),r=a.start(),ws=a.sockets[0];
+  r.prepare('auto');ws.open();ws.message(ready);ws.ping=()=>{};
+  const result=r.send('暂停。');
+  t.mock.timers.tick(2000);
+  assert.equal(ws.listenerCount('pong'),1);
+  r.abort();
+  await assert.rejects(result,/interrupted/);
+  t.mock.timers.tick(12000);
+  assert.equal(ws.listenerCount('pong'),0);
+  assert.deepEqual(a.old,[]);
+  assert.ok(a.sockets.every(s=>s.readyState===3));
+  r.close();
+});
+
 test('a connected websocket gets time for ready but never sends text after expiry',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const a=trial(),r=a.start(),ws=a.sockets[0];

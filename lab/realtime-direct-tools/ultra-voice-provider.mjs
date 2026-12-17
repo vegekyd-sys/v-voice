@@ -1182,7 +1182,8 @@ export class UltraVoiceBridge {
       },
       failed: error => {
         if (this.openSpeech) response.synthesisFailed = true;
-        this.request.onDiagnostic?.({stage: 'ultra-tts-failed', message: String(error?.message ?? error).slice(0, 120)});
+        this.request.onDiagnostic?.({stage: 'ultra-tts-failed', message: String(error?.message ?? error).slice(0, 120),
+          ...(error?.code === 'SEED3_LINK_TIMEOUT' ? {reason:'link-timeout'} : {})});
       }});
     this.response = response;
     if (!response.held) announce();

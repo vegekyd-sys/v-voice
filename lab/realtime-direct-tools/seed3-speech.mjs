@@ -24,6 +24,8 @@ const FIRST_CLAUSE_SETUP_MS = 350;
 const FIRST_CLAUSE_READY_MS = 750;
 const STANDBY_CHECK_MS = 500;
 const WARM_RTT_MS = FIRST_CLAUSE_SETUP_MS / 2;
+const STALL_CHECK_MS = 2000;
+const PONG_GRACE_MS = 1500;
 const MAX_PLAYBACK_IDLE_MS = 24000;
 function rejection(frame) {
   const error = frame.error;
@@ -139,6 +141,39 @@ export function seed3Routes(resolve = lookup, now = () => performance.now()) {
   };
 }
 
+// A gap can be slow synthesis or a broken transport. Probe only a silent
+// batch. Any new audio, or the pong for this exact ping, rules out a dead
+// link. A responsive server keeps its normal synthesis deadline.
+function watchLink(socket, onLost) {
+  if (!socket.ping) return;
+  let tag, deadline;
+  function answered() {
+    clearTimeout(deadline);
+    socket.off('pong', pong);
+    tag = null;
+  }
+  function pong(data) {
+    if (tag && data?.toString() === tag) answered();
+  }
+  let idle = setTimeout(check, STALL_CHECK_MS);
+  function check() {
+    idle = null;
+    if (socket.readyState !== WebSocket.OPEN) return;
+    tag = randomUUID();
+    socket.on('pong', pong);
+    deadline = setTimeout(onLost, PONG_GRACE_MS);
+    socket.ping(tag);
+  }
+  return {
+    progress() {
+      if (tag) answered();
+      if (idle) idle.refresh();
+      else idle = setTimeout(check, STALL_CHECK_MS);
+    },
+    close() { clearTimeout(idle); answered(); },
+  };
+}
+
 // One ordered stream per pronunciation. Connect while Ultra is still
 // thinking. A flush completes only the current clause, not the reply.
 function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, routes, avoid}) {
@@ -202,6 +237,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
       // Start the empty handshake during a gap. A returning packet may
       // already be the last one before the next clause is ready to send.
       pending.watch = setTimeout(pending.slow, STANDBY_CHECK_MS);
+      pending.link = watchLink(socket, () => stop(Object.assign(Error('Seed3 link timeout'), {code:'SEED3_LINK_TIMEOUT'})));
       submitted = true;
       send({event:'text', content:pending.content});
       const more = pending.continueText?.();
@@ -248,6 +284,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
             else pending.watch?.refresh();
             pending.lastPacket = at;
             pending.timer.refresh();
+            pending.link?.progress();
           }
           pending.sink.write(frame.audio);
         } else {
@@ -307,7 +344,10 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
       const ready = mayFallback && state !== 'ready' ? setTimeout(() => {
         if (pending && !pending.sent) stop(Error('Seed3 setup timeout'));
       }, FIRST_CLAUSE_READY_MS) : null;
-      try { pump(); await done.promise; } finally { clearTimeout(timer); clearTimeout(cold); clearTimeout(ready); clearTimeout(request.watch); }
+      try { pump(); await done.promise; } finally {
+        clearTimeout(timer); clearTimeout(cold); clearTimeout(ready); clearTimeout(request.watch);
+        request.link?.close();
+      }
     },
     stop,
   };
@@ -656,10 +696,13 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             } catch (error) {
               stop(error);
               // Never replay partial audio or mix voices halfway through a reply.
+              const lost = error.code === 'SEED3_LINK_TIMEOUT';
+              if (started && lost) throw error;
               if (signal.aborted || started) throw Error('Seed3 interrupted or incomplete');
               old = true;
               denied ||= /^Seed3 HTTP (401|403)$/u.test(error.message);
-              const reason = denied ? 'denied' : error.message === 'Seed3 setup timeout' ? 'setup-timeout' : 'before-audio';
+              const reason = denied ? 'denied' : lost ? 'link-timeout' :
+                error.message === 'Seed3 setup timeout' ? 'setup-timeout' : 'before-audio';
               report({stage:'ultra-tts-fallback', transport, reason, language, requestedExpression:expressive,
                 ...elapsed(), fallbackMs:Math.round(performance.now()-start)});
               return fallback();
