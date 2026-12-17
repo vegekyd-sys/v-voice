@@ -66,14 +66,7 @@ test('a new panel size or new pieces fit afresh; the same panel only ever goes s
   assert.equal(hold.settle('900x1099', 1), 1, 'a piece went on or came off the page');
 });
 
-test('fitZoom: full size when it fits, never below the floor', () => {
-  assert.equal(fitZoom({room: 1000, least: .62, measure: () => 900}), 1);
-  assert.equal(fitZoom({room: 1000, least: .62, measure: zoom => zoom * 5000}), .62);
-  const zoom = fitZoom({room: 1000, least: .62, measure: zoom => zoom * 1100});
-  assert.ok(zoom < 1 && zoom * 1100 <= 1001, String(zoom));
-});
-
-test('the three-picture page crosses a row boundary at the fitted width, but not on a real resize back', () => {
+test('using the fitted width instead of the unscaled panel would add a row to the three-picture gallery', () => {
   // 1548 x 1043 board with a note below it. At 170% the same gallery
   // measures just 821 CSS px across. Feeding this width back adds a row.
   const budget = galleryBudget({room: 1043 - 68, gap: 34, rows: 1, pieces: [[800, 894]]});
@@ -90,4 +83,11 @@ test('gallery rows split the available height after notes, shared grid rows and 
   const pieces = [[590, 680], [432, 526], [432, 556]];
   assert.equal(galleryBudget({room: 1028, gap: 34, rows: 2, pieces}), 356);
   assert.equal(galleryBudget({room: 1028, gap: 34, rows: 1, pieces}), 746);
+});
+
+test('fitZoom: full size when it fits, never below the floor', () => {
+  assert.equal(fitZoom({room: 1000, least: .62, measure: () => 900}), 1);
+  assert.equal(fitZoom({room: 1000, least: .62, measure: zoom => zoom * 5000}), .62);
+  const zoom = fitZoom({room: 1000, least: .62, measure: zoom => zoom * 1100});
+  assert.ok(zoom < 1 && zoom * 1100 <= 1001, String(zoom));
 });

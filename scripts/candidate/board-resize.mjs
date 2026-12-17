@@ -33,6 +33,7 @@ try {
   await page.setContent('<main style="display:flex" data-board-grow="1.7"></main>');
   await page.addStyleTag({path: resolve(dir, 'styles.css')});
   await page.addScriptTag({content: ui.outputFiles[0].text});
+  let wide;
   for (const [width, height, double, rows] of [[1548, 1110, false, 1], [666, 1110, false, 2], [1548, 1110, false, 1], [824, 1163, true, 1]]) {
     const result = await page.evaluate(async ({width, height, double}) => {
       const main = document.querySelector('main');
@@ -60,7 +61,13 @@ try {
     assert.equal(result.images, double ? 6 : 3);
     assert.equal(result.states.length, 1, JSON.stringify(result));
     assert.equal(result.edits, 0, 'no row breaks should be inserted or removed even between frames');
-    assert.deepEqual(JSON.parse(result.states[0])[1], double ? [rows, rows] : [rows]);
+    const [zoom, counts] = JSON.parse(result.states[0]);
+    assert.deepEqual(counts, double ? [rows, rows] : [rows]);
+    if (double) assert.equal(zoom, '1', 'the initial two-row placeholders must not lock the page at a smaller size');
+    if (width === 1548) {
+      wide ??= zoom;
+      assert.equal(zoom, wide, 'returning to the original panel restores the original zoom');
+    }
     console.log(width, height, result);
   }
   assert.deepEqual(errors, []);
