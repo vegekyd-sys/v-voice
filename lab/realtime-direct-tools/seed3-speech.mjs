@@ -316,6 +316,14 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
         performance.now() - started < 60000;
     },
     get latency() { return latency(); },
+    // A measured cross-region connection can still initialize within the
+    // first-clause budget. Let the new probe run before retiring it.
+    get responsive() {
+      // Keep the handshake cost in primary selection. It is already paid
+      // for an open backup, so only its measured RTT and probe age matter.
+      return state === 'open' && roundTripMs <= FIRST_CLAUSE_SETUP_MS &&
+        (pingAt == null || performance.now() - pingAt <= FIRST_CLAUSE_SETUP_MS);
+    },
     get stale() {
       // Do not throw away the only initialized path while waiting for
       // a confirmation. A normal cross-region RTT can exceed WARM_RTT_MS.
@@ -428,7 +436,10 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           // path, with at most two concurrent connections, neither with text.
           const refresh = () => {
             if (denied || !spare) return;
-            if (alternate && (alternate.closed || spare.closed || (spare.stale && alternate.stale))) {
+            // If both were responsive, keep the second pronunciation path.
+            // An unanswered probe ages past the budget by the next refresh.
+            if (alternate && (alternate.closed || spare.closed ||
+                (spare.stale && alternate.stale && !(spare.responsive && alternate.responsive)))) {
               if (spare.closed || (!alternate.closed && alternate.latency < spare.latency)) [spare,alternate] = [alternate,spare];
               alternate.stop();
               alternate = null;

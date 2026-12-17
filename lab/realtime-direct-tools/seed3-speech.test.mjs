@@ -1672,3 +1672,80 @@ test('a completed report stays independent of intervening speech-only ASR and ca
     assert.ok(diag.some(e=>e.stage==='ultra-tts-seed3'&&e.language===(invalid?'auto':'zh-CN-x-shanghai')));
   }
 });
+
+test('a measured cross-region spare survives re-probing and accepts a different first pronunciation after redial',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial();t.after(()=>a.release());
+  a.warm({speaking:true});
+  const [slow,fast]=a.sockets;
+  for(const s of a.sockets)s.ping=()=>{};
+  now=745;slow.open();now=989;slow.emit('pong');
+  now=1211;fast.open();now=1441;fast.emit('pong');
+  now=5000;a.warm({speaking:true});
+  assert.equal(a.sockets.length,2);
+  now=5230;fast.emit('pong');now=5244;slow.emit('pong');
+  now=5631;
+  const r=a.start(()=>true);
+  r.anticipate('auto');
+  const guessed=a.sockets.find(s=>s.sent[0]?.language_code==='auto');
+  const other=a.sockets.find(s=>s!==guessed);
+  assert.ok(guessed);
+  now=5823;
+  const language='zh-CN-x-shanghai';
+  r.prepare(language);
+  const sent=r.send('侬好呀。',{language});
+  assert.equal(other.sent[0].language_code,language);
+  now=6067;other.message(ready);await tickMicrotasks();
+  assert.equal(a.sockets.flatMap(s=>s.sent).filter(e=>e.event==='text').length,1);
+  assert.ok(!guessed.sent.some(e=>e.event==='text'));
+  now=6321;other.message(audio(1,2));other.message(final('FLUSHED'));
+  await sent;r.close();
+  assert.deepEqual(a.old,[]);
+  assert.equal(a.reports[0].setupMs,244);
+  async function tickMicrotasks(){for(let i=0;i<12;i++)await Promise.resolve();}
+});
+
+test('a stalled probe can still replace a previously responsive cross-region spare',t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial();t.after(()=>a.release());
+  a.warm({speaking:true});
+  for(const s of a.sockets){s.ping=()=>{};s.open();}
+  now=240;for(const s of a.sockets)s.emit('pong');
+  now=3800;a.warm({speaking:true});
+  assert.equal(a.sockets.length,2);
+  now=4800;t.mock.timers.tick(1000);
+  assert.equal(a.sockets.length,3);
+  assert.equal(a.sockets.filter(s=>s.readyState===3).length,1);
+});
+
+test('a completed slow handshake with a recent fast pong remains usable as the spare for another language',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial();t.after(()=>a.release());
+  a.warm({speaking:true});
+  const [late,first]=a.sockets;
+  for(const s of a.sockets)s.ping=()=>{};
+  now=753;first.open();now=925;first.emit('pong');
+  now=1569;late.open();now=1736;late.emit('pong');
+  now=2800;a.warm({speaking:true});
+  assert.equal(late.readyState,1);
+  now=2971;first.emit('pong');
+  now=3623;
+  const r=a.start();
+  r.anticipate('auto');
+  assert.equal(first.sent[0].language_code,'auto');
+  now=4286;
+  const language='zh-CN-x-shanghai';
+  const answer=r.send('侬好呀。',{language});
+  assert.equal(late.sent[0].language_code,language);
+  now+=167;late.message(ready);await tick();
+  assert.equal(a.sockets.flatMap(s=>s.sent).filter(e=>e.event==='text').length,1);
+  late.message(audio(1,2));late.message(final('FLUSHED'));
+  await answer;r.close();
+  assert.equal(a.reports[0].setupMs,167);
+  assert.deepEqual(a.old,[]);
+});
