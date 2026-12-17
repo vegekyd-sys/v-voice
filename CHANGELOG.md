@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18 — Ultra report delivery (voice-ultra-report.20261218.1)
+
+- Speak the completed task's findings when the full report arrives. Keep intervening conversation available for follow-up without answering it again during narration.
+
 ## 2026-12-18 — Voice Classroom and Ultra on TV (voice-classroom.20261218.1)
 
 - Start a published lesson inside a call, interrupt and follow up without losing the bookmark, or take over the slides. Use Ultra for TV home and quick dial; open the presentation when a lesson starts.

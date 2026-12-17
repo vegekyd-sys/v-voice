@@ -1643,3 +1643,32 @@ test('only the voice code of a recovered turn reaches the next regular turn and 
   assert.doesNotMatch(JSON.stringify(bridge.recentTurns()),/上轮的口语回答|只有单路识别|\[lang:/);
   bridge.close();
 });
+
+test('a completed report stays independent of intervening speech-only ASR and cannot request tools in Seed 3',async t=>{
+  for(const invalid of [false,true]){
+    const requests=[],calls=[],captions=[],diag=[];
+    const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async()=>reply()});
+    const bridge=new UltraVoiceBridge({
+      tools:[{name:'mock_action'}],onToolCall:e=>calls.push(e),onDiagnostic:e=>diag.push(e),
+      onTranscript:(role,text,final,_,meta)=>{if(final)captions.push({role,text,meta});},
+    },{
+      multilingual:true,speech3,chat:async function*({messages,tools}){
+        requests.push({messages,tools});
+        if(invalid)yield {type:'tools',calls:[{id:'unexpected',name:'mock_action',arguments:'{}'}]};
+        else yield {type:'text',text:'[lang:shanghai]明朝三点。'};
+      },speak:async()=>{throw Error('unexpected fallback');},
+    });
+    t.after(()=>bridge.close());
+    bridge.history.push({role:'user',content:'未确认的口语插话',speechOnly:true});
+    await bridge.runTurn({result:{id:'completed',question:'核对时间',text:'下午三点。',summary:'下午三点。',shown:false}});
+    assert.deepEqual(requests[0].tools,[]);
+    assert.doesNotMatch(JSON.stringify(requests[0].messages),/未确认的口语插话/);
+    assert.equal(requests[0].messages.at(-1).tool_call_id,'completed');
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(captions.map(e=>e.text),[invalid?'下午三点。':'明朝三点。']);
+    assert.ok(!captions[0].meta?.asrRecovered);
+    assert.equal(bridge.history.at(-1).content,captions[0].text);
+    assert.ok(!bridge.history.at(-1).speechOnly);
+    assert.ok(diag.some(e=>e.stage==='ultra-tts-seed3'&&e.language===(invalid?'auto':'zh-CN-x-shanghai')));
+  }
+});

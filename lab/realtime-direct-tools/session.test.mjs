@@ -4734,6 +4734,39 @@ test('live delivery replaces pacing cues while leaving identity and account boun
  for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
 });
 
+test('Ultra speaks the completed task after showing the full report, with one backend run',async t=>{
+ const report='## 评审记录\n周四下午三点，松林厅，十七人。\n'+'- 测试议题，待确认。\n'.repeat(14);
+ const conclusion='周四下午三点在松林厅开会，共十七人。',speech=[],requests=[];
+ const f=await fixture(undefined,'ultra',{
+  ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   async *chat({messages}){
+    requests.push(messages);
+    if(requests.length===1){
+     yield {type:'text',text:'我去核对。'};
+     yield {type:'tools',calls:[{id:'report-1',name:'delegate_to_v',arguments:'{"question":"核对评审记录"}'}]};
+     return;
+    }
+    const receipt=messages.find(m=>m.tool_call_id==='report-1');
+    yield {type:'text',text:receipt&&JSON.parse(receipt.content).status==='completed'?conclusion:'还在核对。'};
+   },
+   async speak(text,{onPcm}){speech.push(text);onPcm(Buffer.alloc(4800,speech.length));}},
+ });
+ t.after(()=>f.service.dispose());
+ const wait=async(read,why)=>{for(let i=0;i<300&&!read();i++)await delay(5);assert.ok(read(),why);};
+ const audio=()=>f.client.sent.filter(e=>e.type==='audio');
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'帮我核对评审记录。'})),false);
+ await wait(()=>audio().length&&f.audit.some(e=>e.type==='backend.started'),'initial acknowledgement');
+ const first=audio()[0].responseId;
+ f.completeBackend(report);
+ await wait(()=>audio().some(e=>e.responseId!==first),'new audio after the report');
+ assert.deepEqual(f.client.sent.filter(e=>e.type==='backend.result').map(e=>e.text),[report]);
+ assert.equal(f.audit.filter(e=>e.type==='backend.started').length,1);
+ assert.equal(requests.length,2);
+ assert.equal(speech.join(''),'我去核对。'+conclusion);
+ assert.equal(requests[1].at(-1).role,'tool');
+ assert.deepEqual(JSON.parse(requests[1].at(-1).content),{status:'completed',shown:true,result:report.trim()});
+});
+
 test('Ultra owns its tools and goodbye even when the host would insist on another turn',async t=>{
  const asked=[],requests=[];
  const judge=async input=>{asked.push(input);return {promised:true,handOn:true,farewell:true};};
