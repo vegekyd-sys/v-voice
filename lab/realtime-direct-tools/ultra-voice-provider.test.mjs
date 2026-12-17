@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {createUltraSpeech, ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -1330,4 +1330,15 @@ test('goal notes wait for pending tools and cancellation preserves other work an
   assert.match(b.instructions,/new-terminal/);
   assert.doesNotMatch(b.instructions,/old-terminal/);
   b.close();
+});
+
+test('Ultra sends the relative rate only for a paced utterance', async () => {
+  const audio = [];
+  const speak = createUltraSpeech({apiKey:'fixture', fetchImpl:async (_, request) => {
+    audio.push(JSON.parse(request.body).req_params.audio_params);
+    return new Response('{}');
+  }});
+  for (const speechRate of [undefined,-8,0]) await speak('今天的课。', {speechRate, speaker:'test', onPcm() {}});
+  assert.deepEqual(audio.map(item=>item.speech_rate), [undefined,-8,undefined]);
+  assert.deepEqual(audio.map(item=>item.sample_rate), [24000,24000,24000]);
 });

@@ -245,10 +245,10 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
 /** Says a piece of text in a V voice: calls `onPcm` with 24 kHz mono PCM16 as it arrives. */
 export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000} = {}) {
   if (!apiKey) return null;
-  return async function speak(text, {speaker, signal, onPcm}) {
+  return async function speak(text, {speaker, signal, onPcm, speechRate = 0}) {
     const response = await fetchImpl(TTS_ENDPOINT, {method: 'POST', signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(timeoutMs)]),
       headers: {'Content-Type': 'application/json', 'X-Api-Key': apiKey, 'X-Api-Resource-Id': TTS_RESOURCE, 'X-Api-Request-Id': randomUUID()},
-      body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE}}})});
+      body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE, ...(speechRate ? {speech_rate: speechRate} : {})}}})});
     if (!response.ok || !response.body) throw Error(`TTS HTTP ${response.status}`);
     const decoder = new TextDecoder();
     let pending = '', carry = Buffer.alloc(0);
@@ -276,7 +276,7 @@ export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000}
  * audio goes out only after the piece before it, and after `after` (the reply it follows) has gone out.
  * `started(piece)` as a piece's first audio goes out, `emit(pcm, piece)` for its audio.
  */
-function createOrderedSpeech({speak, speaker, emit, started, failed, after = null, beforeFirst, ahead = 2}) {
+function createOrderedSpeech({speak, speaker, speechRate, emit, started, failed, after = null, beforeFirst, ahead = 2}) {
   const pieces = [], controller = new AbortController();
   let closed = false, running = 0, next = 0, waiting = Boolean(after), wake = null, finished, at = 0, last = Infinity;
   const done = new Promise(resolve => { finished = resolve; });
@@ -289,7 +289,7 @@ function createOrderedSpeech({speak, speaker, emit, started, failed, after = nul
     while (!signal.aborted && running < ahead && next < pieces.length && next <= last && (!waiting || next < ahead)) {
       const index = next++, piece = pieces[index];
       running++;
-      void speak(piece.text, {speaker, signal, onPcm: pcm => {
+      void speak(piece.text, {speaker, speechRate, signal, onPcm: pcm => {
         if (!signal.aborted && index <= last) { piece.audio.push(pcm); poke(); }
       }})
         .catch(error => { if (!signal.aborted && index <= last) failed?.(error, piece); })
@@ -891,7 +891,9 @@ export class UltraVoiceBridge {
       after = after ? Promise.all([after, response.gate]) : response.gate;
       this.pendingTurn = response;
     }
-    response.speech = createOrderedSpeech({speak: this.speak, speaker: this.speaker, after,
+    // Snapshot pacing once per reply; queued pieces must not pick up a later turn's mode.
+    const speechRate = source ? 0 : this.goal?.speechRate?.() ?? 0;
+    response.speech = createOrderedSpeech({speak: this.speak, speaker: this.speaker, speechRate, after,
       beforeFirst: () => response.inputWait,
       started: piece => {
         if (!response.live) return;

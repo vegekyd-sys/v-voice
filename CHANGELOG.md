@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 — Classroom opening and reading pace (teaching candidate, voice-edu-opening.20261217.1)
+
+- Give the voice agent conversational context for its opening turn, without a scripted announcement. Slow narrated material slightly and preserve normal conversational pacing outside narration.
+
 ## 2026-12-17 — Chat to classroom (teaching candidate, voice-edu-phone.20261217.1)
 
 - Support an explicitly enabled standalone Public phone without Feishu login; prefer Ultra to keep the same call when opening a named lesson. Normalize spoken lesson requests including the learner and the course name.

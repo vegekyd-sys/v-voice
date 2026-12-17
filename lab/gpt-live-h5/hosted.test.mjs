@@ -497,7 +497,7 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
   for(const text of [ask,ask.replace('12','十二'),'宝可梦的课','宝可梦','宝可梦进化论']) {
     assert.equal((await resolvePublishedLesson(store,text))?.id,lesson.id);
   }
-  const teach=createTeachService(), turns=[], pages=[];
+  const teach=createTeachService(), turns=[], pages=[], rates=[];
   const directVoice=createDirectVoiceService({wsModule,apiKeys:{},
     gateway:{request:async()=>({groups:[]})},loadContext:async()=>assert.fail('no personal history'),
     playLesson:name=>resolvePublishedLesson(store,name),
@@ -507,7 +507,7 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
         turns.push(req);
         if(turns.length===2) yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:ask})}]};
         else yield {type:'text',text:turns.length===1?'你好，今天过得怎么样？':'侦探任务来啦！'};
-      },async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+      },async speak(_,{onPcm,speechRate}){rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
   });
   const f=await fixture(t,{lessons:{store,publicPhone:true},iosPublicEntry:true,teach,directVoice,
     board:{available:true,page:(id,ops)=>pages.push({id,ops})}});
@@ -542,6 +542,11 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
   assert.equal((await state.json()).state.lessonId,lesson.id);
   assert.equal(pages[0].id,voiceSessionId);
   assert.ok(turns[2].tools.some(x=>x.function.name==='lesson_next'));
+  assert.match(turns[2].messages.at(-1).content,/从聊天带入课里/);
+  assert.ok(turns[2].messages.some(x=>x.role==='user' && x.content===ask));
+  await wait(()=>rates.includes(-8));
+  assert.equal(rates[0],0);
+  assert.equal(rates.at(-1),-8);
   socket.close();
 });
 

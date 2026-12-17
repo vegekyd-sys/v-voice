@@ -47,6 +47,10 @@ test('as a goal on the call, V takes the lesson itself on the call\'s own board:
   assert.deepEqual(goal.drops, ['play_lesson'], 'the call keeps its own ways of answering and drawing');
   teach.voiceEvent('g1', {type: 'ready'});
   assert.equal(calls.length, 1, 'the lesson only says where to begin');
+  assert.match(calls[0].note, /刚才的对话/);
+  assert.equal(goal.speechRate(), -8);
+  teach.voiceEvent('g1', say('咱们来上一堂光影课吧。'));
+  assert.equal(teach.state('g1').reveal, 0, 'a greeting is not a script line');
   assert.deepEqual(pages.map(page => page.title), ['影子'], 'the first screen goes up as a page of the call\'s board');
   assert.ok(pages[0].holdMs > 8000);
   assert.equal(teach.state('g1').listen, false, 'the microphone is closed while V explains');
@@ -58,10 +62,12 @@ test('as a goal on the call, V takes the lesson itself on the call\'s own board:
   teach.voiceEvent('g1', user('还能变出别的手影吗？'));
   assert.equal(teach.state('g1').phase, 'talking', 'V answers as on any call');
   assert.equal(teach.state('g1').listen, true);
+  assert.equal(goal.speechRate(), 0);
   assert.match(goal.state(), /聊完调用 lesson_continue/u);
   teach.voiceEvent('g1', {type: 'response.done', status: 'completed'});
   teach.voiceEvent('g1', play(false));
   const back = await goal.call('lesson_continue', {});
+  assert.equal(goal.speechRate(), -8);
   assert.deepEqual(back.remaining, ['光被手挡住了，就有了影子。']);
   assert.deepEqual(pages.map(page => page.title), ['影子', '影子'], 'the board turns back to the lesson\'s screen');
   assert.equal(teach.state('g1').listen, false);
@@ -139,6 +145,7 @@ test('「我来讲」: the teacher clicks through the lesson like slides, V know
   teach.voiceEvent('t1', {type: 'ready'});
   assert.equal(pages.length, 1, 'the first screen goes up, and nothing is said');
   assert.equal(calls.filter(call => call.type === 'narrate').length, 0);
+  assert.equal(teach.goalOf('t1').speechRate(), 0);
   assert.equal(teach.state('t1').listen, false, 'the microphone starts closed');
   assert.equal(teach.step('t1', 1).shown, 1);
   assert.equal(teach.step('t1', 1).shown, 2);
