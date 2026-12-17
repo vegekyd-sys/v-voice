@@ -1,3 +1,5 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+import {createUltraChat} from './ultra-voice-provider.mjs';
 import {VOICE_OPERATION_CONSENT_POLICY,VOICE_CALENDAR_SERVICE_POLICY} from '../../lib/voice-operation-policy.mjs';
 import {conversationReplyText} from '../../lib/conversation-replies.mjs';
 import {test} from 'node:test';
@@ -4739,7 +4741,7 @@ test('Ultra speaks the completed task after showing the full report, with one ba
  const conclusion='周四下午三点在松林厅开会，共十七人。',speech=[],requests=[];
  const f=await fixture(undefined,'ultra',{
   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-   async *chat({messages}){
+   chat:scriptedUltra(createUltraChat, async function* ({messages}){
     requests.push(messages);
     if(requests.length===1){
      yield {type:'text',text:'我去核对。'};
@@ -4748,7 +4750,7 @@ test('Ultra speaks the completed task after showing the full report, with one ba
     }
     const receipt=messages.find(m=>m.tool_call_id==='report-1');
     yield {type:'text',text:receipt&&JSON.parse(receipt.content).status==='completed'?conclusion:'还在核对。'};
-   },
+   }),
    async speak(text,{onPcm}){speech.push(text);onPcm(Buffer.alloc(4800,speech.length));}},
  });
  t.after(()=>f.service.dispose());
@@ -4774,11 +4776,11 @@ test('Ultra owns its tools and goodbye even when the host would insist on anothe
   mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
   taskPromise:judge,mediaPromise:judge,taskPromiseTiming:{settleMs:5,silentMs:10},
   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-   async *chat({messages}){
+   chat:scriptedUltra(createUltraChat, async function* ({messages}){
     requests.push(messages);
-    if(requests.length===1)yield {type:'tools',calls:[{id:'m',name:'memory_search',arguments:'{"query":"车站"}'}]};
+    if(requests.length===1)yield {type:'tools',calls:[{id:'m',name:'memory_search',args:{query:'车站'}}]};
     else yield {type:'text',text:'好，我来画一张图。'};
-   },
+   }),
    async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
  });
  t.after(()=>f.service.dispose());
@@ -4890,10 +4892,10 @@ test('Public Ultra can open a published goal without inheriting history or runni
     openClass(id,item){teach.open(id,item);teach.attach(id,{narrate:({note,leadIn})=>f.service.teachingNarrate(id,note,leadIn),page:ops=>pages.push(ops)});},
     lessonGoal:id=>teach.goalOf(id),onSessionEvent:(id,event)=>teach.voiceEvent(id,event),onLessonEnd:id=>teach.close(id),
     ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-      async *chat(req){requests.push(req);
+      chat:scriptedUltra(createUltraChat, async function* (req){requests.push(req);
         if(requests.length===1)yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:'太阳'})}]};
         else yield {type:'text',text:'今天我们来认识太阳。'};
-      },async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}}
+      }),async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}}
   });
   t.after(()=>f.service.dispose());
   f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'我们开始上太阳这一课'})),false);

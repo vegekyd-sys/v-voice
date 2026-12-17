@@ -5,7 +5,7 @@ import {existsSync,readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 const [,, envFile, dir, speculateArg = '100', windowArg = '400'] = process.argv;
 const raw = JSON.parse(readFileSync(envFile, 'utf8')); const env = raw.env ?? raw;
-const {UltraVoiceBridge, createUltraChat, createUltraSpeech} = await import(dir + '/lab/realtime-direct-tools/ultra-voice-provider.mjs');
+const {UltraVoiceBridge, ultraChatFromEnv, createUltraSpeech} = await import(dir + '/lab/realtime-direct-tools/ultra-voice-provider.mjs');
 const {TOOLS} = await import(dir + '/lab/realtime-direct-tools/tools.mjs');
 const {V_FRONTEND_PERSONA} = await import(dir + '/lab/gpt-live-h5/persona.mjs');
 const policy = dir + '/lab/realtime-direct-tools/live-dialogue-policy.mjs';
@@ -14,8 +14,8 @@ const {V_ONE_VOICE_POLICY} = await import(dir + '/lab/gpt-live-h5/one-voice-poli
 const {voiceHintRules} = await import(dir + '/lab/gpt-live-h5/board-lesson.mjs');
 const {CANVAS_SCRIPT_INSTRUCTIONS} = await import(dir + '/lab/gpt-live-h5/board-cue.mjs');
 const {ASSET_SCRIPT_NOTES} = await import(dir + '/lab/gpt-live-h5/board-assets.mjs');
-// The hint rules a call with the canvas board and its pictures gives Ultra (server.mjs scriptInstructions).
-const boardHintRules = voiceHintRules(CANVAS_SCRIPT_INSTRUCTIONS + ASSET_SCRIPT_NOTES);
+// Only older packages import the whole board vocabulary into Ultra.
+const boardHintRules = voiceHintRules?.(CANVAS_SCRIPT_INSTRUCTIONS + ASSET_SCRIPT_NOTES);
 const now = () => performance.now();
 async function caller(text) {
   const r = await fetch('https://openspeech.bytedance.com/api/v3/tts/unidirectional', {method: 'POST',
@@ -40,7 +40,7 @@ const bridge = new UltraVoiceBridge({instructions, tools, inputSampleRate: 16000
   onResponseDone: () => {}, onClearAudio: (reason) => log.push({clear: reason}),
   onDiagnostic: e => { if (e.stage === 'ultra-turn') log.push({turn: e}); else log.push({diag: e}); },
   onError: e => log.push({error: e.message}), onClose: () => {}},
-  {chat: createUltraChat({apiKey: env.VOICE_LESSON_THINK_GATEWAY_API_KEY, effort: 'low'}), speak: createUltraSpeech({apiKey: env.VOLCENGINE_REALTIME_API_KEY}), asrKey: env.VOLCENGINE_ASR_API_KEY,
+  {chat: ultraChatFromEnv(env)?.chat, speak: createUltraSpeech({apiKey: env.VOLCENGINE_REALTIME_API_KEY}), asrKey: env.VOLCENGINE_ASR_API_KEY,
    speculateMs: Number(speculateArg), endWindowMs: Number(windowArg)});
 await bridge.connect();
 // PROBE_RESULT=1: a long report back from the backend (invented), told whole the way session.mjs hands it over.

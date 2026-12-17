@@ -4,7 +4,7 @@
 // sentence, so the two cannot disagree. V then speaks the script verbatim and
 // the page reveals each piece when the audio reaches the words it hangs on.
 import {photoCount} from './board-photo.mjs';
-import {BOARD_INSTRUCTIONS} from './board-director.mjs';
+import {BOARD_INSTRUCTIONS, boardSkills, wantsModel} from './board-director.mjs';
 import {applyOp, emptyScene, loose, normalizeOp} from './board-scene.mjs';
 import {thinkInstructions, thoughtOf} from './lite-backend.mjs';
 
@@ -185,7 +185,7 @@ const sentences = value => (Array.isArray(value) ? value : []).map(line => Strin
 /** The script as V is given it: sentences in Latin letters need a space between them. */
 export const spokenScript = lines => lines.reduce((all, line) => all + (all && /[A-Za-z0-9.,!?'")]$/u.test(all) && /^[A-Za-z0-9"'(]/u.test(line) ? ' ' : '') + line, '');
 const asks = line => /[？?]\s*$/u.test(line);
-const DIAGRAMS = new Set(['tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw']);
+const DIAGRAMS = new Set(['tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw', 'model']);
 const targets = block => block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? [];
 // 凯旋门 is 巴黎凯旋门 under a shorter name; 火 is not 小火龙.
 const sameThing = (name, picture) => name.includes(picture) || name.length >= 3 && picture.includes(name);
@@ -402,23 +402,6 @@ export function parseIllustration(text, said, taken = []) {
  */
 // Beside a picture from the caller's camera (prepare's `picture`).
 export const CAMERA_NOTE = '用户开着相机，后面附的是镜头的当前画面。用户说的「这个」「我手里的」「眼前的」指画面里的东西，以画面为准，topic 是 V 从画面认出的名字；屏幕上已有的作品和照片不是它。画面里看不清的细节不编。';
-/**
- * The writer's picture-hint rules, for a voice that explains in its own words and writes its hints inline (Ultra:
- * ultra-voice-provider.mjs, a 〔hint〕 after each sentence). The same vocabulary and the same asks as the writer's
- * (diagrams of every kind, 3–6 a page, photographs, galleries, drawn pictures), so a page drawn from what Ultra says
- * is as rich as a lesson's. From the show section to the end; the parts about the writer's JSON input are reworded.
- */
-export function voiceHintRules(instructions = SCRIPT_INSTRUCTIONS) {
-  const text = String(instructions ?? ''), at = text.indexOf('# 画面提示');
-  if (at < 0) return '';
-  return [
-    [/^- (?:每一项的 show 说这一句 say|show 和 say 一样长，show 的第 i 条说第 i 句)\s*念出来时屏幕上该出现什么；这一句不需要新东西就写空字符串 ""。/mu, '- 每句话后面紧跟一个〔画面提示〕，写这一句说出来时屏幕上该出现什么；这一句不需要新东西就不写方括号。方括号里的字不会念出来，一句只写一个，不要攒到最后。'],
-    [/输入里 make 为 true 时，/gu, ''],
-    [/输入里的 assets 是这通电话里已经生成的作品（编号、名字、画面里有什么）/gu, '屏幕素材现状里写着这通电话已经生成的作品（编号、名字、画面里有什么）'],
-    [/讲稿/gu, '你说的话'],
-  ].reduce((rules, [from, to]) => rules.replace(from, to), text.slice(at)).trim();
-}
-
 export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, resultMs = 14000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0, think = null} = {}) {
   // `think` (lite-backend.mjs, VOICE_LESSON_THINK=1): the tool is V's one tool for depth. The writer also decides
   // whether to explain, discuss, answer in a line or offer a hand-off, and is given the call's words and its lookups.
@@ -545,9 +528,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       return {say, sentences: lesson.say};
     },
     /** Whether the board draws an answer from its speaker's own picture hints (`narrate`). */
-    narrates: Boolean(director?.streams === true && complete),
-    /** The writer's own picture-hint rules, reworded for a voice that writes them inline (`voiceHintRules`). */
-    hintRules: director?.streams === true && complete ? voiceHintRules(plainScript) : '',
+    narrates: Boolean(director?.streams === true && complete), boardSkills,
     /**
      * An answer V wrote with a picture hint for each line (a voice model that explains in its own words, Ultra):
      * the board takes them as a lesson's notes and draws the page as richly as for a script. `partial`: the first
@@ -555,7 +536,9 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
      */
     narrate({owner, ask = '', title = '', lines = [], partial = false, result = false} = {}) {
       if (!owner || director?.streams !== true || !complete) return false;
-      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, result ? MAX_SENTENCES * 2 : MAX_SENTENCES);
+      const spoken = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say);
+      // The final moves of a 3D explanation may follow a long flight, assembly or experiment.
+      const kept = wantsModel({lines: spoken}) ? spoken : spoken.slice(0, result ? MAX_SENTENCES * 2 : MAX_SENTENCES);
       if (!kept.some(line => line.show)) return false;
       const words = spokenScript(kept.map(line => line.say));
       if (!partial) {

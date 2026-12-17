@@ -31,32 +31,42 @@ export function spokenPart(text, limit = TYPED_SPOKEN_CHARS) {
   return {text: `${cut > limit / 3 ? head.slice(0, cut + 1) : head}……后面还有，我打字发给你了。`, whole: false};
 }
 
-/**
- * `createTypedSpeech({apiKey})` → `speak(text, {speaker, signal})`, resolving 16 kHz mono PCM16LE.
- * One HTTP request per message; the answer streams JSON lines, each with a piece of audio.
- */
-export function createTypedSpeech({apiKey, fetchImpl = fetch, timeoutMs = 8000, sampleRate = 16000, randomId = randomUUID} = {}) {
+// One Seed TTS transport. Ultra consumes PCM as it arrives. A typed caller
+// instead needs a single buffer to insert into the other end of the call.
+export function createPcmSpeech({apiKey, fetchImpl = fetch, timeoutMs, sampleRate, uid, randomId = randomUUID}) {
   if (!apiKey) return null;
-  return async function speak(text, {speaker = CALLER_SPEAKERS[0], signal} = {}) {
-    const controller = new AbortController(), abort = () => controller.abort();
-    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
-    const timer = setTimeout(abort, timeoutMs);
-    try {
-      const response = await fetchImpl(ENDPOINT, {method: 'POST', signal: controller.signal,
-        headers: {'X-Api-Key': apiKey, 'X-Api-Resource-Id': RESOURCE, 'X-Api-Request-Id': randomId(), 'Content-Type': 'application/json'},
-        body: JSON.stringify({user: {uid: 'v-voice-typed'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: sampleRate}}})});
-      if (!response.ok) throw Error(`语音合成没有完成（${response.status}）`);
-      const pieces = [];
-      for (const line of (await response.text()).split('\n')) {
-        if (!line.trim()) continue;
-        let event; try { event = JSON.parse(line); } catch { throw Error('语音合成返回无效'); }
-        if (typeof event.data === 'string' && event.data) pieces.push(Buffer.from(event.data, 'base64'));
-        // 20000000 is the end of a successful answer; any other code is a refusal.
-        else if (event.code && event.code !== 20000000) throw Error(`语音合成没有完成（${event.code}）`);
-      }
-      const audio = Buffer.concat(pieces);
-      if (audio.length < 2) throw Error('语音合成没有声音');
-      return audio.length % 2 ? audio.subarray(0, audio.length - 1) : audio;
-    } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+  return async function speak(text, {speaker, signal, onPcm, speechRate = 0, dispatcher}) {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const response = await fetchImpl(ENDPOINT, {method: 'POST', ...(dispatcher && {dispatcher}), signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      headers: {'Content-Type': 'application/json', 'X-Api-Key': apiKey, 'X-Api-Resource-Id': RESOURCE, 'X-Api-Request-Id': randomId()},
+      body: JSON.stringify({user: {uid}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: sampleRate, ...(speechRate ? {speech_rate: speechRate} : {})}}})});
+    if (!response.ok || !response.body) throw Error(`TTS HTTP ${response.status}`);
+    let pending = '', carry = Buffer.alloc(0);
+    const line = raw => {
+      if (!raw.trim()) return;
+      let frame;
+      try { frame = JSON.parse(raw); } catch { throw Error('语音合成返回无效'); }
+      if (frame.code && frame.code !== 20000000) throw Error(`TTS ${frame.code}`);
+      if (!frame.data) return;
+      const bytes = Buffer.concat([carry, Buffer.from(frame.data, 'base64')]), even = bytes.length - bytes.length % 2;
+      carry = bytes.subarray(even);
+      if (even) onPcm(bytes.subarray(0, even));
+    };
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop();
+      lines.forEach(line);
+    }
+    line(pending);
   };
+}
+
+export function createTypedSpeech({apiKey, fetchImpl, timeoutMs = 8000, sampleRate = 16000, randomId} = {}) {
+  const say = createPcmSpeech({apiKey, fetchImpl, timeoutMs, sampleRate, randomId, uid: 'v-voice-typed'});
+  return say && (async (text, {speaker = CALLER_SPEAKERS[0], signal} = {}) => {
+    const pieces = [];
+    await say(text, {speaker, signal, onPcm: pcm => pieces.push(pcm)});
+    if (!pieces.length) throw Error('语音合成没有声音');
+    return Buffer.concat(pieces);
+  });
 }

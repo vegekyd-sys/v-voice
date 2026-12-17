@@ -17,10 +17,13 @@
 import {extractResultSummary, speakableResult} from '../gpt-live-h5/result-presentation.mjs';
 import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
-import {ConversationTools} from './conversation-tools.mjs';
 import {randomUUID} from 'node:crypto';
+import {Readable} from 'node:stream';
+import {maxIterations, toolDefinition, createHarnessHost, defineHarness, memoryPersistence,
+  createOpenAIClient, OpenAIBaseChatCompletionsTextAdapter} from '../voice-ai.mjs';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
+import {createPcmSpeech} from './typed-speech.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {GOAL_RULES, goalNote} from './call-goal.mjs';
 
@@ -28,54 +31,11 @@ import {GOAL_RULES, goalNote} from './call-goal.mjs';
 export const ULTRA_CONTEXT_TOKENS = 700_000;
 export const ULTRA_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 export const ULTRA_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
-const TTS_ENDPOINT = 'https://openspeech.bytedance.com/api/v3/tts/unidirectional';
-// The speech model the Doubao realtime key also serves, with the same speakers (typed-speech.mjs).
-const TTS_RESOURCE = 'seed-tts-2.0';
-const OUTPUT_RATE = 24000;
-
-/** How a reply is to be written when every word of it is said aloud as written. The bridge's own, like a model's persona. */
-export const ULTRA_SPEECH_RULES = `# 你在打电话
-你写的每一个字都会马上用 V 的声音念给对方听，所以：
-- 像当面聊天一样说话：口语，第一句要短，先接住对方的话或者先给结论。寒暄、确认、一句话能答的，就说一两句。
-- 不用列表、编号、标题、括号注释、表情、markdown、网址和代码；数字、日期、时间、单位写成口语里怎么说。
-- 第一次查资料或做图，在同一轮里用半句话接住对方最关心的具体点，随即调用工具。没查到的别猜。同一件事后续的查询不再预告，能一起查的独立资料一次查完。结果回来只说新发现。
-- 对方的话是语音识别出来的，可能有错字，也可能被截在半句：听着明显没说完、还要接着说，就只回复一个「…」，等他说完；听不清就简短问一句，不要瞎猜。
-- 电话那头可能不止一个人：明显不是对你说的话（旁边的人互相说话、喊爸爸妈妈、跟别人说的），只回复一个「-」，不出声；拿不准是不是对你说的，就当是对你说的。
-- 角色是 system 的插话是这通电话的情况说明，不是对方说的。
-- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。工具失败了就简单说一句没成，问对方要不要换个办法。`;
-
-/**
- * Where the call offers no lesson tool (MODEL_TRAITS explains:'speech'), Ultra is the one who explains and thinks:
- * every word of a lesson, an opinion or a plan is its own, and the board draws along with what it says.
- */
-export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
-没有别的模型替你讲，也没有讲稿：对方要你讲解、解释、介绍一个东西，或者问你的看法、要你出主意、比较取舍、定计划、跟你讨论、说没听懂要你换个讲法时，你自己想清楚，直接讲。
-- 聊天和讨论时，接着他最后那句话讲。先给你的判断，带一个最能说明问题的具体理由就停。查到一页材料挑对方真正在问的说，别从头念起。追问就往下说，不重讲上一轮。只有对方想听完整经过、明确要逐项讲或讲长故事时，才展开讲全。
-- 陪小朋友玩时，一次往前走一小步，给他接话的机会。直接对他说，用他认识的东西打比方。画面跟着话走，别为了多配几张图把话拉长。
-- 屏幕会按你说的话自动配上图示和真实照片，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把东西的名字说出来，画面就能跟上你。对方要看某样东西的图（“找出来看看”“给我看看”），直接说出它们的名字讲两句，屏幕会自己找真实照片贴上；只有对方明确要你画一张、生成一张新图时，才用生成图片的工具或交给 delegate_to_v。
-- 做图、改图：对方说不对、不好看、不够帅、要更怎样时，改动要大到一眼看得出来，在命令里把要变的地方写具体；整张都不满意就重新做一张，不要在原图上微调。对方说“这两台”“第二张”这种指法，按屏幕素材现状里的编号和先后对上再做，要几样东西就让画面里有几样。图做好后只说 media.see 里真有的东西；没有 see 就只说做好了、请对方看看，不要说你以为改了哪里。
-- 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。`;
-
-/**
- * Picture hints, as the lesson writer gives them (board-lesson.mjs SCRIPT_INSTRUCTIONS): with them the board draws an
- * answer as richly as a lesson (diagrams, photographs, a page of pictures, a picture drawn), not only lists and steps.
- * Only for a call whose board takes them (request.onBoardNotes). Never said: see createHintSplitter.
- */
-export const ULTRA_BOARD_HINT_RULES = `# 画面提示
-屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。
-- 用一句大白话写「用哪种图示、放什么」：照片 photo（真能拍到的东西，写最具体的名字：型号、人名、地名、角色名，说话时也叫这个名字）、图集（对方要看图、多来几张时：「图集：某某的四张图」）、方块阵列 tiles、式子 formula、时间线 timeline、逐项对比 versus、两圈重叠 overlap、分层 stack、示意图 draw（线、圆、方框、曲线自己画：构造、位置关系、坐标轴和曲线）、数轴 scale、关系图 flow、步骤 steps、带图列表 list、大数字 stats、柱状 bars、便签 sticky。
-- 例子：「他是猎鹰9号的设计者。〔photo：猎鹰9号〕」「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」「钱是越滚越快的。〔draw：坐标轴，画单利直线和复利曲线〕」。
-- 第一句就配一张照片或第一个图示；整段配三四个不同种类的图示（照片、示意图、对比、数字搭配着用），不要全是步骤和列表，也不要全是同一种。单张 photo 一段最多两张；对方要看图时用一条「图集：…」，不要每句一张 photo。同一个图示可以跨几句一点点长出来（〔timeline：加一项 1969 登月〕）。
-- 一句一个，紧跟在那句话后面，不要攒到最后一起写。
-- 拍不到、搜不到的画面（想象的场景、故事里的情节），整段又没有照片时，可以有一句写「现画：要画的画面」，写清主体、动作和风格；一次回答最多一张。`;
-/**
- * The frame put before the lesson writer's own hint rules (request.boardHintRules, board-lesson.mjs voiceHintRules):
- * when to write hints and how they are written inline. The rules that follow are the writer's, word for word.
- */
-/** Bound the report supplied as context, independently of the length of the answer. */
+// Only the inline hint vocabulary belongs here. The board loads the drawing skill on demand.
+export const ULTRA_SPEECH_RULES = `电话里每个字都念出来。口语短句，第一句先接住对方或者给结论。寒暄、确认、一句话能答的就说一两句。数字说成人话。不念分析、注释、网址、代码或排版。system 插话是电话情况。听到半句话只回「…」等他说完，明显在跟旁人说话只回「-」，听不清就问。首次查询或做图先说半句具体的回应，同轮调工具，独立查询一起做。后续不再预告，只说新结果，失败就说没成，不猜。`;
+export const ULTRA_OWN_WORDS_RULES = `讲解、讨论、计划自己讲，追问接着讲，完整经过、逐项讲解和长故事按要求讲全。给小朋友留接话机会。时事先 web_search，个人记录先 memory_search，确实要办的事才 delegate_to_v。看图就说出具体名字，明确要创作才做图。按素材编号修改，改得明显，只描述 see 里看到的。`;
+export const ULTRA_BOARD_HINT_RULES = `讲解、介绍、看图时，第一句开始，每句话后紧跟一条给画面作者的指令。指令连同名字全部放在〔〕里，括号外只写人要听的话。照这个格式写：「这就是猎鹰九号。〔photo：猎鹰9号〕」「钱越滚越快。〔draw：画单利直线和复利曲线〕」。多张照片用图集，平面还可以用 versus、timeline、formula、flow、stats。闲聊不用。`;
 const RESULT_CHARS = 8000;
-export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
-屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
@@ -124,7 +84,7 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
  * last words, a line of their own with no hint; a hint left open is dropped. A leading 〔标题：…〕 is the page's title.
  */
 export function createHintSplitter() {
-  let speech = '', inside = false, hint = '', title = '';
+  let speech = '', inside = false, hint = '', title = '', labelled = false;
   const lines = [];
   const close = () => {
     const show = clean(hint).replace(/^画面提示\s*[：:]\s*/u, ''), say = clean(unmark(speech));
@@ -140,13 +100,29 @@ export function createHintSplitter() {
       let said = '';
       const before = lines.length;
       for (const char of String(text ?? '')) {
-        if (inside) { if (char === '〕' || char === '】') { inside = false; close(); } else hint += char; }
+        // A literal 〔画面提示〕model：… is also a stage direction, even across chunks.
+        if (labelled) {
+          if (!hint && /\s/u.test(char)) continue;
+          const end = char === '〔' || char === '【' || (!hint && !/[a-z]/iu.test(char));
+          if (!end) hint += char;
+          if (end || /[。！？\n]/u.test(char)) { labelled = false; close(); }
+          if (!end) continue;
+        }
+        if (inside) {
+          if (char !== '〕' && char !== '】') hint += char;
+          else {
+            inside = false;
+            if (hint.trim() === '画面提示') { labelled = true; hint = ''; }
+            else close();
+          }
+        }
         else if (char === '〔' || char === '【') inside = true;
         else { said += char; speech += char; }
       }
       return {speech: said, lines: lines.slice(before)};
     },
     flush() {
+      if (labelled) { labelled = false; close(); }
       inside = false; hint = '';
       const say = clean(unmark(speech)); speech = '';
       if (SPEAKABLE.test(say)) lines.push({say, show: ''});
@@ -185,10 +161,44 @@ export function createThoughtFilter() {
   };
 }
 
-/** The call's tools as chat-completion function tools (the call offers them in the realtime shape). */
-export function chatTools(tools = []) {
-  return tools.filter(tool => tool?.name).map(({name, description, parameters}) => ({type: 'function', function: {name, ...(description ? {description} : {}), parameters: parameters ?? {type: 'object', properties: {}}}}));
+// Preserve the phone's tool schemas and in-order system interjections (including a
+// correction after an assistant message). The default adapter rewrites both.
+class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
+  mapOptionsToRequest({model, modelOptions, messages, tools}) {
+    return {model, messages, ...modelOptions, ...(tools?.length ? {tools: tools.map(({name, description, inputSchema}) =>
+      ({type: 'function', function: {name, description, parameters: inputSchema}})), tool_choice: 'auto'} : {})};
+  }
+  extractReasoning(chunk) {
+    const delta = chunk.choices?.[0]?.delta;
+    return {text: delta?.reasoning || delta?.reasoning_content};
+  }
+  // Join split names by index before the SDK opens a call. A name can
+  // start with a real tool's name and still be unknown. Text stays live.
+  async *joinNames(stream) {
+    const names = new Map(), pending = [];
+    for await (const chunk of stream) {
+      const choice = chunk.choices?.[0], calls = choice?.delta?.tool_calls;
+      if (calls?.length) {
+        for (const {index, function: fn} of calls) {
+          if (!fn?.name || index == null) continue;
+          if (!names.has(index)) names.set(index, fn);
+          else { names.get(index).name += fn.name; delete fn.name; }
+        }
+        pending.push(...calls);
+        delete choice.delta.tool_calls;
+      }
+      if (pending.length && (choice?.finish_reason || (!choice && chunk.usage)))
+        yield {choices:[{index:0, delta:{tool_calls:pending.splice(0)}}]};
+      yield chunk;
+    }
+  }
+  processStreamChunks(stream, options, state) {
+    return super.processStreamChunks(this.joinNames(stream), options, state);
+  }
 }
+
+export const chatTools = (tools = [], invoke) => tools.filter(tool => tool?.name).map(({name, description = '', parameters}) =>
+  toolDefinition({name, description, inputSchema: parameters ?? {type: 'object', properties: {}}}).server((args, {toolCallId}) => invoke({callId: toolCallId, name, args})));
 
 // Ultra is independent of the lesson writer. Never use its Gateway credential on OpenRouter.
 export function ultraChatFromEnv(env, fetchImpl) {
@@ -199,80 +209,106 @@ export function ultraChatFromEnv(env, fetchImpl) {
   return chat && {chat, model, effort};
 }
 
-/**
- * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
- * at the end when it called any, and {type:'usage', usage}.
- */
+// Each utterance owns one operation, even if several tools and model steps
+// follow. A speech draft cannot authorize a tool. The phone opens that gate
+// only once the caller's words, the floor and the audible reply are settled.
 export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens} = {}) {
   if (!apiKey) return null;
-  return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher}) {
-    const controller = new AbortController(), abort = () => controller.abort();
-    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
-    const timer = setTimeout(abort, timeoutMs);
-    try {
-      const response = await fetchImpl(endpoint, {method: 'POST', ...(dispatcher && {dispatcher}), signal: controller.signal,
-        headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
-        body: JSON.stringify({model, messages, stream: true, temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}), stream_options: {include_usage: true},
-          provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false},
-          ...(effort ? {reasoning: {effort}} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
-      if (!response.ok || !response.body) throw Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
-      const decoder = new TextDecoder(), calls = new Map();
-      let buffer = '';
-      for await (const bytes of response.body) {
-        buffer += decoder.decode(bytes, {stream: true});
-        let at;
-        while ((at = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, at).trim(); buffer = buffer.slice(at + 1);
-          if (!line.startsWith('data:')) continue;
-          const data = line.slice(5).trim();
-          if (data === '[DONE]') continue;
-          let event; try { event = JSON.parse(data); } catch { continue; }
-          if (event.usage) yield {type: 'usage', usage: event.usage};
-          const delta = event.choices?.[0]?.delta ?? {};
-          if (delta.reasoning || delta.reasoning_content) yield {type: 'reasoning'};
-          for (const part of delta.tool_calls ?? []) {
-            const call = calls.get(part.index ?? 0) ?? {id: '', name: '', arguments: ''};
-            if (part.id) call.id = part.id;
-            if (part.function?.name) call.name += part.function.name;
-            if (part.function?.arguments) call.arguments += part.function.arguments;
-            calls.set(part.index ?? 0, call);
-          }
-          if (typeof delta.content === 'string' && delta.content) yield {type: 'text', text: delta.content};
-        }
-      }
-      if (calls.size) yield {type: 'tools', calls: [...calls.values()].filter(call => call.name).map(call => ({...call, id: call.id || `call_${randomUUID()}`}))};
-    } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
-  };
-}
-
-/** Says a piece of text in a V voice: calls `onPcm` with 24 kHz mono PCM16 as it arrives. */
-export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000} = {}) {
-  if (!apiKey) return null;
-  return async function speak(text, {speaker, signal, onPcm, speechRate = 0, dispatcher}) {
-    const response = await fetchImpl(TTS_ENDPOINT, {method: 'POST', ...(dispatcher && {dispatcher}), signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(timeoutMs)]),
-      headers: {'Content-Type': 'application/json', 'X-Api-Key': apiKey, 'X-Api-Resource-Id': TTS_RESOURCE, 'X-Api-Request-Id': randomUUID()},
-      body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE, ...(speechRate ? {speech_rate: speechRate} : {})}}})});
-    if (!response.ok || !response.body) throw Error(`TTS HTTP ${response.status}`);
-    const decoder = new TextDecoder();
-    let pending = '', carry = Buffer.alloc(0);
-    const line = raw => {
-      if (!raw.trim()) return;
-      const frame = JSON.parse(raw);
-      if (frame.code && frame.code !== 20000000) throw Error(`TTS ${frame.code}`);
-      if (!frame.data) return;
-      const bytes = Buffer.concat([carry, Buffer.from(frame.data, 'base64')]), even = bytes.length - bytes.length % 2;
-      carry = bytes.subarray(even);
-      if (even) onPcm(bytes.subarray(0, even));
+  const makeAdapter = dispatcher => new UltraAdapter(model, 'ultra', createOpenAIClient({apiKey, baseURL: endpoint.replace(/\/chat\/completions$/u, ''), maxRetries: 0, logLevel: 'off',
+    fetch: (url, init) => fetchImpl(url, {...init, ...(dispatcher && {dispatcher}), headers: Object.fromEntries(init.headers)})}));
+  const steps = 8; // Leave the last model step for an answer, without any further tool calls.
+  const shared = makeAdapter();
+  return function chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher}) {
+    const adapter = dispatcher ? makeAdapter(dispatcher) : shared;
+    let operation, output, stop, gate, afterTools, malformed, results;
+    const cancel = () => {
+      gate?.resolve();
+      void operation?.cancel().catch(() => {});
     };
-    for await (const bytes of response.body) {
-      pending += decoder.decode(bytes, {stream: true});
-      let at;
-      while ((at = pending.indexOf('\n')) >= 0) { line(pending.slice(0, at)); pending = pending.slice(at + 1); }
+    // Each model step has its own deadline. Time spent in an authorized
+    // external tool must never count against the next response.
+    const listen = input => {
+      gate = afterTools = results = null;
+      messages = input.messages;
+      const deadline = AbortSignal.timeout(timeoutMs);
+      stop = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+      stop.addEventListener('abort', cancel, {once: true});
+      return new ReadableStream({start(controller) { output = controller; }, cancel});
+    };
+    const voice = {
+      name: 'phone',
+      onConfig: ctx => ({providerMessages: messages, ...(ctx.iteration >= steps - 1 ? {tools: []} : {})}),
+      onChunk(_, event) {
+        if (event.type === 'TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed = true;
+        if (event.type === 'TEXT_MESSAGE_CONTENT') output.enqueue({type:'text', text:event.delta});
+        if (event.type === 'REASONING_START') output.enqueue({type:'reasoning'});
+        if (event.type === 'RUN_FINISHED' && event.usage) output.enqueue({type:'usage', usage:event.usage});
+      },
+      async onInterruptBoundary(ctx) {
+        if (ctx.phase !== 'beforeTools') return;
+        if (!tools.length || malformed || ctx.iteration >= steps - 1 || stop.aborted) return ctx.abort();
+        const calls = adapter.convertMessage(ctx.messages.at(-1)).tool_calls;
+        gate = Promise.withResolvers();
+        // Once committed, cutting the spoken acknowledgement must not
+        // cancel work that the caller already authorized.
+        output.enqueue({type:'tools', calls, confirm(next) {
+          if (stop.aborted) return false;
+          stop.removeEventListener('abort', cancel);
+          gate.resolve(next);
+          return true;
+        }});
+        output.close();
+        output = null;
+        afterTools = await gate.promise;
+        if (!afterTools) ctx.abort();
+      },
+      onToolPhaseComplete(_, phase) { results = phase.results; },
+      async onShouldContinue(_, state) {
+        if (!afterTools || !state.lastTurnToolCallCount) return false;
+        const receipts = state.messages.slice(-state.lastTurnToolCallCount).map(m => {
+          const receipt = adapter.convertMessage(m);
+          // The SDK's validation diagnostics can include raw arguments.
+          // Keep a refused call paired, without echoing those diagnostics.
+          if (results.some(r => r.toolCallId === receipt.tool_call_id && r.state === 'output-error'))
+            receipt.content = JSON.stringify({ok:false, reason:'not-available'});
+          return receipt;
+        });
+        return (await afterTools(receipts, results, listen)) && !stop.aborted;
+      },
+    };
+    async function run() {
+      // Deliver text via onChunk, before log batching. Never log raw arguments.
+      const host = createHarnessHost({persistence: memoryPersistence(),
+        logger: {debug() {}, info() {}, warn() {}, error() {}}});
+      const harness = defineHarness({name: 'voice', adapter, tools, agentLoopStrategy: maxIterations(steps), middleware: [voice],
+        modelOptions: {temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}),
+          provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false}, ...(effort ? {reasoning: {effort}} : {})}});
+      let session;
+      try {
+        session = await host.open(harness, {threadId: 'voice'});
+        stop.throwIfAborted();
+        operation = session.send(messages.at(-1)?.content || ' ');
+        await operation;
+        stop.throwIfAborted();
+        output?.close();
+      } catch (error) {
+        const status = /^(?:HTTP )?([45]\d\d)\b/u.exec(error.message)?.[1];
+        output?.error(stop.aborted ? stop.reason : Error(status ? 'Ultra HTTP ' + status : 'Ultra stream failed'));
+      } finally {
+        stop.removeEventListener('abort', cancel);
+        await session?.close();
+        await host.close();
+      }
     }
-    line(pending + decoder.decode());
+    const first = listen({messages, signal});
+    void run().catch(() => output?.error(Error('Ultra session failed')));
+    return first;
   };
 }
 
+export function createUltraSpeech({apiKey, fetchImpl, timeoutMs = 15000} = {}) {
+  return createPcmSpeech({apiKey, fetchImpl, timeoutMs, uid: 'v-voice-ultra', sampleRate: 24000});
+}
 
 /**
  * Pieces of one reply said in order: each is synthesized as soon as it is written (up to `ahead` at once), and its
@@ -401,15 +437,15 @@ export class UltraVoiceBridge {
     // itself (speech-evidence.mjs). 'drop': they neither stop V nor are answered; 'log': only recorded; 'off'.
     this.wordless = ['drop', 'log', 'off'].includes(request.wordless) ? request.wordless : 'log';
     this.evidence = this.wordless === 'off' ? null : createSpeechEvidence({sampleRate: 16000});
-    this.tools = chatTools(request.tools);
+    this.tools = chatTools(request.tools, call => this.invoke(call));
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
-    const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
+    const lessonTool = this.tools.some(tool => tool.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
     this.boardNotes = !lessonTool && typeof request.onBoardNotes === 'function';
     this.callInstructions = [request.instructions, ULTRA_SPEECH_RULES].filter(Boolean).join('\n\n');
-    this.instructions = [this.callInstructions, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
+    this.instructions = [this.callInstructions, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? [ULTRA_BOARD_HINT_RULES, request.boardSkills].filter(Boolean).join('\n') : ''].filter(Boolean).join('\n\n');
     this.history = [];
-    this.calls = new ConversationTools();
+    this.calls = new Map();
     this.backgroundTools = new Map();
     this.queue = [];
     this.finalEnd = -1;
@@ -600,7 +636,9 @@ export class UltraVoiceBridge {
       speculation.controller = new AbortController();
       speculation.startedAt = this.now();
       if (this.input) this.input.draftsStarted = (this.input.draftsStarted ?? 0) + 1;
-      speculation.stream = this.buffered(this.chat({messages: this.messagesWith({role: 'user', content: text}), tools: this.tools, signal: speculation.controller.signal}), speculation);
+      speculation.stream = Readable.from(this.chat({messages: this.messagesWith({role: 'user', content: text}), tools: this.tools, signal: speculation.controller.signal}), {highWaterMark: 256, signal: speculation.controller.signal});
+      // Start reading now. An abandoned draft may reject without ever being adopted.
+      speculation.stream.on('error', () => {}).read(0);
     };
     speculation.timer = setTimeout(prepare, this.speculateMs);
     speculation.timer.unref?.();
@@ -712,13 +750,9 @@ export class UltraVoiceBridge {
     const turn = this.turnSeq = (this.turnSeq ?? 0) + 1;
     clearTimeout(this.afterTools?.timer);
     this.afterTools = null;
-    // The result arrived while the caller was still adding information.
-    // Include both in one round, without starting a competing answer.
     if (!floor && this.deferredResult) {
-      this.deferredResult = null;
       speculation?.controller?.abort();
-      void this.runTurn({speechEnd, pass: true});
-      return;
+      return this.flushResult({speechEnd});
     }
     if (!floor && this.toolsOut()) {
       speculation?.controller?.abort();
@@ -764,10 +798,7 @@ export class UltraVoiceBridge {
     }
   }
 
-  lastUserText() {
-    for (let index = this.history.length - 1; index >= 0; index--) if (this.history[index].role === 'user') return this.history[index].content;
-    return null;
-  }
+  lastUserText() { return this.history.findLast(message => message.role === 'user')?.content ?? null; }
 
   // ---- V's replies ---------------------------------------------------------------------------------------------
 
@@ -880,7 +911,7 @@ export class UltraVoiceBridge {
       return;
     }
     const drops = new Set(goal.drops ?? []);
-    this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
+    this.tools = [...saved.tools.filter(tool => !drops.has(tool.name)), ...chatTools(goal.tools, call => this.invoke(call))];
     // Prepared slides have their own script and navigation. Keep the call's identity,
     // speech, permissions and board channel, not the free-form writer or goal nudges.
     this.boardNotes = saved.boardNotes;
@@ -928,24 +959,6 @@ export class UltraVoiceBridge {
       this.promptSample = null;
     }
     return weight;
-  }
-
-  /** Replays a stream that may have started before anyone reads it. */
-  buffered(stream, draft) {
-    const items = [];
-    let done = false, error = null, wake = null;
-    void (async () => { try { for await (const item of stream) {
-      if (item.type === 'text') draft.firstTextAt ??= this.now();
-      items.push(item); wake?.();
-    } } catch (failure) { error = failure; } finally { done = true; wake?.(); } })();
-    return (async function* () {
-      for (let index = 0; ; index++) {
-        while (index >= items.length && !done) await new Promise(resolve => { wake = resolve; });
-        if (index < items.length) { yield items[index]; continue; }
-        if (error) throw error;
-        return;
-      }
-    })();
   }
 
   /**
@@ -1084,7 +1097,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({receiptId, prepared = null, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = null, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+  async runTurn({receiptId, resume, prepared = null, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = null, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
@@ -1095,8 +1108,6 @@ export class UltraVoiceBridge {
     // Tool results can grow the prompt even without a new caller utterance.
     const promptWeight = this.trimHistory();
     const response = this.beginResponse({leadIn, replace: speechEnd !== null, floor, holdMs, waitForTail});
-    response.duringTool = this.toolsOut();
-    if (response.duringTool && speechEnd !== null) this.calls.followedUp();
     response.callerTurn = speechEnd !== null;
     response.listening = listening; response.pass = pass;
     response.turn = true;
@@ -1111,14 +1122,14 @@ export class UltraVoiceBridge {
       if (response.held) response.board = board;
       else this.request.onBoardNotes(board);
     };
-    let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
+    let text = '', calls = null, confirm, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
       // Prepared speech follows the same ordered TTS, interruption, tool
       // and transcript path as generated speech. Only the text source differs.
       const stream = prepared ? [
         {type:'text', text:prepared.text},
-        {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
-      ] : speculation?.stream ?? this.chat({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null),
+        this.preparedAction(prepared.after),
+      ] : speculation?.stream ?? (resume ?? this.chat)({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null),
         tools: leadIn || result ? [] : this.tools, signal: response.controller.signal});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
@@ -1127,11 +1138,15 @@ export class UltraVoiceBridge {
         if (item.type === 'reasoning') firstReasoning ??= this.now();
         else if (item.type === 'usage') {
           usage = item.usage;
-          if (!result && Number.isSafeInteger(usage?.prompt_tokens) && usage.prompt_tokens > 0)
-            this.promptSample = {tokens: usage.prompt_tokens, weight: promptWeight};
+          if (!result && Number.isSafeInteger(usage?.promptTokens) && usage.promptTokens > 0)
+            this.promptSample = {tokens: usage.promptTokens, weight: promptWeight};
         }
-        else if (item.type === 'tools' && result) break;
-        else if (item.type === 'tools') calls = this.calls.fresh(item.calls);
+        else if (item.type === 'tools' && (result || leadIn)) { item.confirm(); break; }
+        else if (item.type === 'tools') {
+          const ids = item.calls.map(call => call.id);
+          if (ids.length + this.calls.size > 64 || ids.some(id => this.calls.has(id)) || new Set(ids).size !== ids.length) item.confirm();
+          else { calls = item.calls; confirm = item.confirm; }
+        }
         else if (item.type === 'text') {
           firstText ??= speculation?.firstTextAt ?? this.now();
           const kept = thought.push(item.text);
@@ -1174,9 +1189,6 @@ export class UltraVoiceBridge {
     for (const piece of [...chunker.push(rest), ...chunker.flush()]) response.speech.add(piece);
     const lines = dashed ? [] : hints.flush();
     if (!failure && !dashed) notes(lines, false);
-    // A long answer written without hints was drawn a sentence at a time, as a list (a 12-12 probe: one answer in four).
-    // Ultra is reminded once, for the answers after it.
-    const unhinted = this.boardNotes && !this.goal?.preparedSlides && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
     if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
     if (dashed) { spoken = ''; letBe = response.floor; }
@@ -1203,33 +1215,35 @@ export class UltraVoiceBridge {
     if (spoken || calls?.length) {
       // This interruption already included the completed result. A newer
       // one that arrived while writing still deserves a separate turn.
-      if (joined && this.deferredResult === joined) this.deferredResult = null;
+      if (joined && this.deferredResult === joined) { joined.resolve(false); this.deferredResult = null; }
       response.message = {role: 'assistant', content: spoken};
       if (this.goal?.preparedSlides) {
         response.message.playoutId = response.id;
-        if (calls?.some(c => c.name === 'web_search' || c.name === 'web_fetch')) response.message.lookupAt = this.now();
+        if (calls?.some(c => c.function.name === 'web_search' || c.function.name === 'web_fetch')) response.message.lookupAt = this.now();
       }
-      if (calls?.length) response.message.tool_calls = calls.map(call => ({
-        id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'},
-      }));
+      const turn = this.turnSeq, available = this.tools;
+      if (confirm?.((receipts, results, listen) => {
+        for (const {id} of calls) this.calls.delete(id);
+        if (this.history.includes(response.message)) {
+          for (const receipt of receipts) {
+            const output = response.message.lookupAt != null && results.find(r => r.toolCallId === receipt.tool_call_id)?.result;
+            this.history.push({...receipt, ...(output?.error || output?.isError ? {lookupError: true} : {})});
+          }
+        }
+        return this.replyToTools(response.message, results, turn, listen, available);
+      })) {
+        response.toolsCalled = true;
+        for (const {id} of calls) this.calls.set(id, {started: this.now()});
+        response.message.tool_calls = calls;
+      }
       this.history.push(response.message);
     }
-    if (unhinted && spoken) { this.history.push({role: 'system', boardReminder: true, content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
     const base = speculation?.startedAt ?? started;
     const report = {stage: 'ultra-turn', responseId: response.id, speculated: Boolean(speculation), ...(speculation && speechEnd ? {speculatedBeforeEndMs: Math.round(speechEnd - speculation.startedAt)} : {}),
       firstReasoningMs: firstReasoning === null ? null : Math.round(firstReasoning - base), firstTextMs: firstText === null ? null : Math.round(firstText - base),
-      tools: calls?.map(call => call.name) ?? [], chars: Array.from(spoken).length,
-      usage: usage ? {prompt: usage.prompt_tokens ?? null, completion: usage.completion_tokens ?? null, cached: usage.prompt_tokens_details?.cached_tokens ?? null} : null};
+      tools: calls?.map(call => call.function.name) ?? [], chars: Array.from(spoken).length,
+      usage: usage ? {prompt: usage.promptTokens ?? null, completion: usage.completionTokens ?? null, cached: usage.promptTokensDetails?.cachedTokens ?? null} : null};
     response.textDone = true;
-    if (calls?.length) {
-      response.toolsCalled = true;
-      const room = 64 - this.calls.size;
-      this.calls.register(calls, {started: this.now(), spoke: Boolean(spoken)});
-      for (const [index, call] of calls.entries()) {
-        if (index < room) this.callTool(call);
-        else this.toolDone(call.id, {error: '这一轮调用的工具太多了'});
-      }
-    }
     this.flushResult();
     await this.finishResponse(response, response.live ? 'completed' : 'cancelled');
     if (letBe && !response.cancelled) void this.answerAfterSpeech(response.behind);
@@ -1248,14 +1262,8 @@ export class UltraVoiceBridge {
     if (leadIn) return !response.cancelled && !failure && !calls?.length && response.said.length > 0;
   }
 
-  callTool(call) {
-    let args = {};
-    try { args = call.arguments ? JSON.parse(call.arguments) : {}; } catch { args = {}; }
-    this.request.onToolCall?.({callId: call.id, name: call.name, args});
-  }
-
   waitForResult(speechEnd) {
-    const elapsed = Math.max(0, speechEnd - this.calls.oldest());
+    const elapsed = Math.max(0, speechEnd - this.oldestTool());
     const waiting = this.afterTools = {speechEnd, turn: this.turnSeq};
     if (elapsed >= this.toolWaitMs) return this.answerWaitingCaller(waiting);
     waiting.timer = setTimeout(() => this.answerWaitingCaller(waiting), this.toolWaitMs - elapsed);
@@ -1271,68 +1279,91 @@ export class UltraVoiceBridge {
     void this.runTurn({speechEnd: waiting.speechEnd});
   }
 
+  // A prepared slide comes from the published lesson. Its own navigation
+  // action is already chosen, and never needs a model request to select it.
+  preparedAction(name) {
+    const id = randomUUID();
+    return {type: 'tools', calls: [{id, type: 'function', function: {name, arguments: '{}'}}], confirm: next => {
+      if (!next) return false;
+      queueMicrotask(async () => {
+        const result = await this.invoke({callId: id, name, args: {}});
+        await next([{role: 'tool', tool_call_id: id, content: JSON.stringify(result)}],
+          [{toolCallId: id, toolName: name, result}], this.chat);
+      });
+      return true;
+    }};
+  }
+
+  // TanStack starts each server tool. The call session remains the only
+  // authority for which account may run it and how its output is delivered.
+  invoke(call) {
+    const pending = this.calls.get(call.callId);
+    if (!pending || pending.resolve || this.closed || this.held) return {ignored: true};
+    const {promise, resolve} = Promise.withResolvers();
+    pending.resolve = resolve;
+    try { this.request.onToolCall(call); }
+    catch { this.submitToolResult(call.callId, {error: '工具未能启动'}); }
+    return promise;
+  }
+
   submitToolResult(id, result) {
     const call = this.calls.get(id);
-    if (!call || this.closed) return;
-    const output = JSON.stringify(result);
-    if (Buffer.byteLength(output) > TOOL_RESULT_MAX_BYTES) throw Error('工具结果过大，请分页读取');
-    this.toolDone(id, result, output);
+    if (!call?.resolve || this.closed) return;
+    if (Buffer.byteLength(JSON.stringify(result)) > TOOL_RESULT_MAX_BYTES) throw Error('工具结果过大，请分页读取');
+    call.resolve(result);
   }
 
-  toolDone(id, result, output = JSON.stringify(result)) {
-    const batch = this.calls.finish(id, result);
-    this.history.push({role: 'tool', tool_call_id: id, content: output,
-      ...(this.goal?.preparedSlides && (result?.error || result?.isError) ? {lookupError:true} : {})});
-    if (!batch) return;
-    // A long tool (a lesson, the backend) after V has said its short line: nothing more until its result comes.
-    const {quiet, spoke, followedUp} = batch;
-    // The caller spoke while it ran: this round answers them too.
-    const waiting = this.afterTools; this.afterTools = null; clearTimeout(waiting?.timer);
-    if (batch.ignored && !waiting) { this.flushQueue(); return; }
-    // A failed status probe cannot finish the still-running operation it checked.
-    // Independent queries finish on their own even with a picture outstanding.
-    if (batch.statusOnly && result?.error && !spoke && !waiting && this.toolsOut()) return;
-    if (quiet && !waiting) { this.flushQueue(); return; }
-    if (this.held || this.closed) return;
-    this.deferredResult = {spoke, followedUp, waiting, receiptId: id};
+  // Only the phone knows when another answer is welcome. The SDK has
+  // already executed and paired the tools, including out-of-order results.
+  replyToTools(receipt, results, turn, listen, available) {
+    if (this.closed || this.held) return false;
+    const waiting = this.afterTools;
+    this.afterTools = null;
+    clearTimeout(waiting?.timer);
+    const spoke = Boolean(receipt.content);
+    const quiet = results.every(r => (spoke && this.backgroundTools.has(r.toolCallId)) ||
+      this.queue.some(item => item.result?.id === r.toolCallId));
+    const ignored = results.every(r => r.result?.ignored || r.result?.cancelled);
+    const failedProbe = !spoke && this.toolsOut() && results.every(r => r.toolName === 'process' && r.result?.error);
+    if (!waiting && (quiet || ignored || failedProbe)) { this.flushQueue(); return false; }
+
+    // Several results can join the same audible turn. Only one operation
+    // continues, with all of the completed exchanges in the transcript.
+    this.deferredResult?.resolve(false);
+    const {promise, resolve} = Promise.withResolvers();
+    const resume = input => {
+      if (available !== input.tools) { resolve(false); return this.chat(input); }
+      resolve(true);
+      return listen(input);
+    };
+    this.deferredResult = {pass: spoke || turn !== this.turnSeq, receipt, resolve, resume, waiting};
     this.flushResult();
+    return promise;
   }
 
-  // One writer at a time. A final that arrives before we can speak absorbs
-  // this result. Otherwise follow the current sentence, not the whole story.
-  flushResult() {
+  flushResult(waiting = this.deferredResult?.waiting) {
     const pending = this.deferredResult;
     if (!pending || this.closed || this.held || this.input) return;
-    const turns = [...this.responses].filter(r => r.live && r.turn);
-    if (turns.some(r => !r.textDone)) return;
-    const {spoke, followedUp, waiting} = pending;
-    const telling = (spoke || followedUp) && turns.find(r =>
-      !r.toolsCalled && r.message && r.speech.ahead >= 2);
-    // Keep the result pending until the opening is audible. A failed TTS
-    // also releases it, via finishResponse -> flushQueue.
-    if (!waiting && telling && !telling.said.length) return;
+    const {pass, receipt, resume} = pending;
+    if (!waiting) {
+      const turns = [...this.responses].filter(r => r.live && r.turn);
+      if (turns.some(r => !r.textDone)) return;
+      // Follow the current sentence, never preempt its first audible sample.
+      const telling = pass && turns.find(r => !r.toolsCalled && r.message && r.speech.ahead >= 2);
+      if (telling && !telling.said.length) return;
+      if (telling) {
+        telling.speech.endAfterCurrent();
+        telling.message.content = telling.said.join('');
+      }
+    }
     this.deferredResult = null;
-    // The caller's typed words are already in this request. Do not run the
-    // queued text again after the reply, even if several lines arrived.
     this.queue = this.queue.filter(item => !item.typed);
-    if (waiting) {
-      void this.runTurn({speechEnd: waiting.speechEnd, pass: true});
-      return;
-    }
-    if (telling) {
-      telling.speech.endAfterCurrent();
-      telling.message.content = telling.said.join('');
-    }
-    // The tool result is in history, paired with its call. Let Ultra choose
-    // what to say, including silence, without appending another instruction.
-    void this.runTurn({pass: spoke || followedUp, receiptId: pending.receiptId});
+    void this.runTurn({resume, receiptId: receipt.tool_calls[0].id, pass: pass || Boolean(waiting), speechEnd: waiting?.speechEnd});
   }
 
   beginBackgroundTool(id, question, {facts, host = false} = {}) {
     this.adoptBackgroundTool(id, question);
     if (host) return;
-    const call = this.calls.get(id);
-    if (call) call.background = true;
     this.submitToolResult(id, {accepted: true, status: 'working', ...(facts ? {afterCall: facts} : {})});
   }
 
@@ -1529,7 +1560,10 @@ export class UltraVoiceBridge {
   }
 
   /** Whether a tool V called is still out (not a long task it has already answered for). */
-  toolsOut() { return this.calls.oldest() !== Infinity; }
+  oldestTool() {
+    return this.calls.values().next().value?.started ?? Infinity;
+  }
+  toolsOut() { return this.oldestTool() !== Infinity; }
 
   /** A held answer the caller went on over: it goes unheard, and their words wait for what they say next. */
   withdraw(response) {
@@ -1579,6 +1613,7 @@ export class UltraVoiceBridge {
     if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
     clearTimeout(this.afterTools?.timer); this.afterTools = null;
     if (this.input?.draft?.live) this.stop(this.input.draft, 'response-replaced');
+    this.deferredResult?.resolve(false);
     this.deferredResult = null;
     this.input = null; this.floor = null; this.mergeNext = null;
   }
@@ -1661,6 +1696,10 @@ export class UltraVoiceBridge {
   close() {
     if (this.closed) return;
     this.closed = true; this.ready = false;
+    this.deferredResult?.resolve(false);
+    this.deferredResult = null;
+    for (const call of this.calls.values()) call.resolve?.({cancelled: true});
+    this.calls.clear();
     clearTimeout(this.speculation?.timer); this.speculation?.controller?.abort();
     clearTimeout(this.afterTools?.timer); this.afterTools = null;
     for (const response of this.responses) {
