@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-17 — Stable gallery rows when resizing the lesson board (`voice-board-resize.20261217.1`)
+
+- Measure galleries together before fitting the page. Resizing still changes row breaks, while the resulting zoom no longer changes them back.
+- Share available height across gallery rows and restore the fitted size once the new rows have rendered.
+
 ## 2026-12-16 — Ultra handles tool turns and spoken results directly (`voice-ultra-direct.20261216.1`)
 
 - Route Ultra via OpenRouter to DeepSeek Flash 1214, Fireworks Ultrafast, low reasoning. The board and standalone script writer keep their providers. Remove default output token budgets for Ultra, scripts and live board operations.
