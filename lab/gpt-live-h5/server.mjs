@@ -246,7 +246,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     catch(error){if(!guestAccess||!parseFeishuConversationPhone(url.searchParams.get('phone')))throw error;}
     return guestBinding(req,url.searchParams.get('phone'));
   };
-  const guestModel=()=>standalonePhone && phoneModels().some(m=>m.available && m.id==='ultra') ? 'ultra' : phoneModels().find(m=>m.available&&m.id==='seeduplex')?.id??phoneModels().find(m=>m.available&&m.id!=='gpt-live')?.id??'seeduplex';
+  const guestModel=()=>teach && phoneModels().some(m=>m.available && m.id==='ultra') ? 'ultra' : phoneModels().find(m=>m.available&&m.id==='seeduplex')?.id??phoneModels().find(m=>m.available&&m.id!=='gpt-live')?.id??'seeduplex';
   const entryPresentation=(binding,req)=>{
     const remembered=binding.id==='public'&&req?phoneLogin?.rememberedPhone(req):null;
     return {...{...(phoneLogin?.confirmation&&parseFeishuConversationPhone(binding.id)?{confirmationAvailable:true}:{}),accessContext:voiceAccessContext(binding,{publicEnabled:iosPublicEntry,publicTools}),...(iosPublicEntry&&guestAccess?{publicHref:`${basePath}/?phone=public`}:{}),...(remembered?{returnToAccountHref:`${basePath}/feishu?phone=${encodeURIComponent(remembered)}`}:{})},...(binding.permissionProfile==='unidentified'?{unidentified:true,accountLoginHref:binding.id==='public'?null:phoneLogin?.confirmation?`${basePath}/feishu/confirm?phone=${encodeURIComponent(binding.id)}`:`${basePath}/feishu?phone=${encodeURIComponent(binding.id)}&oauth=1`,defaultModel:guestModel(),iosBindingAvailable:hosted&&!standalonePhone,speakerRouting:false,comparisonAvailable:false,

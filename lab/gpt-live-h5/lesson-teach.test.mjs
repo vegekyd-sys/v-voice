@@ -63,7 +63,8 @@ test('as a goal on the call, V takes the lesson itself on the call\'s own board:
   assert.equal(teach.state('g1').phase, 'talking', 'V answers as on any call');
   assert.equal(teach.state('g1').listen, true);
   assert.equal(goal.speechRate(), 0);
-  assert.match(goal.state(), /聊完调用 lesson_continue/u);
+  assert.match(goal.state(), /课件暂停/u);
+  assert.doesNotMatch(goal.state(), /课件以外|lesson_continue|lesson_next|lesson_ask|影子是怎么来的呀/u);
   teach.voiceEvent('g1', {type: 'response.done', status: 'completed'});
   teach.voiceEvent('g1', play(false));
   const back = await goal.call('lesson_continue', {});
@@ -257,9 +258,35 @@ test('interrupt after five audible lines: light those five and resume on line si
   teach.voiceEvent('cut', {type: 'speech.cut', said: lines.slice(0, 5).join('')});
   teach.voiceEvent('cut', done());
   teach.voiceEvent('cut', say('因为你移动了手指。'));
+  teach.voiceEvent('cut', user('你刚才说什么？'));
+  teach.voiceEvent('cut', {type:'speech.cut', said:'因为你'});
   teach.voiceEvent('cut', user('接着讲吧。'));
   const back = await teach.goalOf('cut').call('lesson_continue', {});
   assert.deepEqual(back.remaining, lines.slice(5));
   assert.equal(teach.state('cut').shown, 5);
   assert.equal(teach.state('cut').screenIndex, 0);
+});
+
+test('an interruption keeps page context without assigning the quiz to every follow-up', async () => {
+  const lesson = structuredClone(LESSON);
+  lesson.screens[0].ask = '手影是怎么形成的？';
+  lesson.screens[0].answer = '挡住了光';
+  const teach = createTeachService({settleMs: 1});
+  teach.open('aside', lesson);
+  teach.attach('aside', {narrate() {}, page() {}});
+  const goal = teach.goalOf('aside');
+  assert.equal(goal.preparedSlides, true);
+  const send = event => teach.voiceEvent('aside', event);
+  send({type:'ready'});
+  assert.doesNotMatch(goal.state({incoming:true}), /手影是怎么形成的|lesson_ask|lesson_next/u);
+  assert.match(goal.state(), /手影是怎么形成的/u, 'previewing a partial cannot change actual progress');
+  send(say(lesson.screens[0].say.join('')));
+  await goal.call('lesson_ask', {});
+  send(user('月亮和太阳哪个离地球近？'));
+  assert.match(goal.state(), /上轮互动题：手影/u);
+  send(user('他还在想。'));
+  assert.match(goal.state(), /自由对话/u);
+  assert.doesNotMatch(goal.state(), /手电筒|挡住了光/u);
+  assert.doesNotMatch(goal.state(), /互动题：|手影是怎么形成的|lesson_next|lesson_continue|lesson_ask|聊课件以外/u);
+  teach.close('aside');
 });

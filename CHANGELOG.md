@@ -1,8 +1,21 @@
 # Changelog
 
+## 2026-12-18 — Voice Classroom and Ultra on TV (voice-classroom.20261218.1)
+
+- Start a published lesson inside a call, interrupt and follow up without losing the bookmark, or take over the slides. Use Ultra for TV home and quick dial; open the presentation when a lesson starts.
+- Share the long conversation budget and keep the live dialogue separate from prepared slides. Preserve the isolated outbound goal and shared playback arbitration.
+
 ## 2026-12-18 — Goal-based outbound calls (voice-outbound.20261218.1)
 
 - Owner-authorized, single-use phone mandates, greeting on answer, shared Ultra turn-taking and call reports to the verified origin. Requires a provisioned private phone bridge.
+
+## 2026-12-17 — Classroom conversation (voice-edu-dialog.20261217.1)
+
+- Use the prepared slide script instead of the free-form board brief. Keep question context separate from navigation and scope quiz references to the immediate reply.
+
+## 2026-12-17 — Ultra long calls (voice-ultra-context.20261217.1)
+
+- Replace the default 24,000-character roll-off with a 700,000-token input target calibrated by provider prompt usage, shared across Ultra calls and lessons.
 
 ## 2026-12-17 — Responsive classroom (voice-edu-layout.20261217.1)
 
@@ -12,15 +25,15 @@
 
 - Separate the conversational introduction from the first narrated screen on mid-call requests.
 
-## 2026-12-17 — Classroom opening and reading pace (teaching candidate, voice-edu-opening.20261217.1)
+## 2026-12-17 — Classroom opening and reading pace (voice-edu-opening.20261217.1)
 
 - Give the voice agent conversational context for its opening turn, without a scripted announcement. Slow narrated material slightly and preserve normal conversational pacing outside narration.
 
-## 2026-12-17 — Chat to classroom (teaching candidate, voice-edu-phone.20261217.1)
+## 2026-12-17 — Chat to classroom (voice-edu-phone.20261217.1)
 
 - Support an explicitly enabled standalone Public phone without Feishu login; prefer Ultra to keep the same call when opening a named lesson. Normalize spoken lesson requests including the learner and the course name.
 
-## 2026-12-17 — Public course catalog (teaching candidate only, voice-edu-catalog.20261217.1)
+## 2026-12-17 — Public course catalog (voice-edu-catalog.20261217.1)
 
 - Enable the teaching store with `v-lesson config --catalog public`. List and teach only published editions, with direct guest links and no author access. Withdrawing a course hides it. Keep the owner desk at `lessons?manage=1`. Other stores stay private.
 

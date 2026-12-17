@@ -202,6 +202,12 @@ test('a ready TV Home socket sends the current Doubao call settings on its first
     assert.equal(endpoint.searchParams.get('inputPolicy'),policy);
     assert.equal(endpoint.searchParams.get('voice'),'taozi');
     f.context.discardDesktopRequest();
+    f.view.set({model:'ultra'});
+    vm.runInContext('standbySocket={readyState:1};', f.context);
+    assert.ok(f.context.primeTvDial('home-ultra'));
+    assert.equal(endpoint.searchParams.get('model'),'ultra');
+    f.context.discardDesktopRequest();
+    f.view.set({model:'seeduplex'});
   }
 });
 
