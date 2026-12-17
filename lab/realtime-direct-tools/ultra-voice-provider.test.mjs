@@ -1516,3 +1516,30 @@ test('class playback cut survives completed synthesis and preserves unrelated to
   assert.equal(draft.tool_calls.length,2);
   b.close();
 });
+
+test('a classroom lookup exposes elapsed time to the agent, without a budget or transcript changes', async () => {
+  let now = 500;
+  const h = harness({options:{now:()=>now},tools:[SEARCH],replies:[
+    [{type:'tools',calls:[{id:'w',name:'web_search',arguments:'{}'}]}],
+    [{type:'tools',calls:[{id:'retry',name:'web_search',arguments:'{}'}]}],
+    [{type:'text',text:'有结果了。'}]]});
+  const b = h.bridge;
+  await b.connect();
+  b.setGoal({preparedSlides:true,dialogue:()=>true,tools:[]});
+  h.say('最近一次日食？'); await settle();
+  now+=13000;
+  b.submitToolResult('w',{error:'timeout'}); await settle();
+  assert.match(h.requests.at(-1).messages.at(-1).content,/1次失败.*13秒/);
+  assert.equal(h.calls.at(-1).callId,'retry');
+  now+=2000;
+  b.submitToolResult('retry',{result:'找到资料'}); await settle();
+  const messages = h.requests.at(-1).messages;
+  assert.match(messages.at(-1).content,/2次联网.*1次失败.*15秒/);
+  assert.doesNotMatch(JSON.stringify(messages),/lookupAt|lookupError/);
+  assert.equal(messages.filter(m=>m.role==='tool').length,2);
+  assert.doesNotMatch(JSON.stringify(b.history),/距首次查询/);
+  assert.doesNotMatch(JSON.stringify(b.messagesWith({role:'user',content:'下一个问题'})),/距首次查询/);
+  h.say('月球有多大？'); await settle();
+  assert.equal(b.lookupProgress(),'');
+  b.close();
+});

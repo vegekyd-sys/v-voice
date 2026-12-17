@@ -258,6 +258,8 @@ test('interrupt after five audible lines: light those five and resume on line si
   teach.voiceEvent('cut', {type: 'speech.cut', said: lines.slice(0, 5).join('')});
   teach.voiceEvent('cut', done());
   teach.voiceEvent('cut', say('因为你移动了手指。'));
+  teach.voiceEvent('cut', user('你刚才说什么？'));
+  teach.voiceEvent('cut', {type:'speech.cut', said:'因为你'});
   teach.voiceEvent('cut', user('接着讲吧。'));
   const back = await teach.goalOf('cut').call('lesson_continue', {});
   assert.deepEqual(back.remaining, lines.slice(5));

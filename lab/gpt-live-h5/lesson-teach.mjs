@@ -278,7 +278,9 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       // (The voice that was playing is gone: a page turn waits for the answer's own voice, not the cut one's end — 00:54,
       // the page went back to the lesson before V's answer to the question had been heard.)
       t.speaking = false;
-      if (t.mode === 'silent') return;
+      // A second interruption can cut the answer, not the narration. Its
+      // unrelated words must not rewind the stored slide bookmark.
+      if (t.mode === 'silent' || (t.phase === 'talking' && !t.firstReply)) return;
       const screen = t.lesson.screens[t.index];
       if (!screen || typeof event.said !== 'string') return;
       const heardLines = Math.max(t.lineBase ?? 0, coveredLines(screen.say, event.said));
@@ -366,7 +368,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
 像平常通话一样接着聊。课件停在书签处，当前没有等待作答的课件题。用户最近提出的问题才是正在讨论的事。
 - 多个人说话时，把相邻的语音片段连起来理解。评价别人、旁人代说、听众随口应声都不等于在答课件题。正在说话时按通话规则判断是否需要停下；若要帮忙，就围绕当前问题换个更容易懂的说法。
 - 从最近的提问和已讲到的部分判断省略的指代。用户要求继续刚才的问题时，优先找最近由用户提出的问题，不要与恢复讲课混为一谈。指代不明时用刚聊的主题简短确认。
-- 对比先把双方结论说清再解释。结合已有证据，注意版本差异，按需核实，查不到就坦白。用听众的语言回答。
+- 对比先说双方结论再解释。尊重听众说的名称，不熟悉的可能是新版内容，先核实再纠正。用已有证据回答，区分适用条件与不确定的细节。需要查证时边查边沟通有用的发现，不要为了凑出精确数字让听众空等。用听众的语言回答。
 - 当对方想接着听课或你判断问答已经结束，用 lesson_continue 恢复进度再讲。可以自然停下等回应。想跳页用 lesson_goto，下课用 lesson_end。`,
       ownsTurn: () => false,
       speechRate: () => current(t0) && t0.mode === 'explain' && t0.phase === 'narrating' ? -8 : 0,

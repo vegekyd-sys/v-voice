@@ -768,6 +768,28 @@ export class UltraVoiceBridge {
 
   // ---- V's replies ---------------------------------------------------------------------------------------------
 
+  // The model sees results but not the passage of wall time. Report facts for
+  // the current voice turn only. This neither schedules speech nor limits tools.
+  lookupProgress() {
+    let start, failed = 0;
+    const ids = new Set();
+    const errors = new Set();
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const message = this.history[i];
+      if (message.role === 'user') break;
+      if (message.lookupError) errors.add(message.tool_call_id);
+      if (message.lookupAt == null) continue;
+      start = message.lookupAt;
+      for (const call of message.tool_calls) {
+        if (call.function.name === 'web_search' || call.function.name === 'web_fetch') ids.add(call.id);
+      }
+    }
+    if (!ids.size) return '';
+    for (const id of ids) if (errors.has(id)) failed++;
+    const seconds = Math.max(0, Math.round((this.now() - start) / 1000));
+    return `课件仍暂停。现场通话时间：这次发言后发起了${ids.size}次联网查询或读网页，其中${failed}次失败，距首次查询已过${seconds}秒。听众看不到资料。先说目前能确定的发现，说明还不确定的部分。考虑再查能否改变结论，自己决定是否继续。无需念出统计。`;
+  }
+
   /**
    * The request's messages. Each tool call is followed by its result whatever came in between (the caller may have
    * spoken while it ran), or by word that it is still running; a result whose call was trimmed away is left out.
@@ -825,7 +847,9 @@ export class UltraVoiceBridge {
     if (goal) messages.splice(prepared ? 1 : messages.length, 0, {role: 'system', content: goal});
     if (extra) messages.push({...extra});
     if (dialogue) {
-      messages.push({role:'system', content:'课件暂停，当前不是课堂测验。先分清谁在问谁：用户最近问你的是什么？你刚才实际回答到了哪里？联系这两点理解当前发言。旁人评论不需要代答；若正在回答，就把原问题说清。'});
+      const timing = !incoming && this.lookupProgress();
+      messages.push({role:'system', content: timing ||
+        '课件暂停，当前不是课堂测验。先分清谁在问谁：用户最近问你的是什么？你刚才实际回答到了哪里？联系这两点理解当前发言。旁人评论不需要代答；若正在回答，就把原问题说清。'});
     }
     return messages;
   }
@@ -1153,7 +1177,10 @@ export class UltraVoiceBridge {
       // one that arrived while writing still deserves a separate turn.
       if (joined && this.deferredResult === joined) this.deferredResult = null;
       response.message = {role: 'assistant', content: spoken};
-      if (this.goal?.preparedSlides) response.message.playoutId = response.id;
+      if (this.goal?.preparedSlides) {
+        response.message.playoutId = response.id;
+        if (calls?.some(c => c.name === 'web_search' || c.name === 'web_fetch')) response.message.lookupAt = this.now();
+      }
       if (calls?.length) response.message.tool_calls = calls.map(call => ({
         id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'},
       }));
@@ -1224,7 +1251,8 @@ export class UltraVoiceBridge {
 
   toolDone(id, result, output = JSON.stringify(result)) {
     const batch = this.calls.finish(id, result);
-    this.history.push({role: 'tool', tool_call_id: id, content: output});
+    this.history.push({role: 'tool', tool_call_id: id, content: output,
+      ...(this.goal?.preparedSlides && (result?.error || result?.isError) ? {lookupError:true} : {})});
     if (!batch) return;
     // A long tool (a lesson, the backend) after V has said its short line: nothing more until its result comes.
     const {quiet, spoke, followedUp} = batch;
