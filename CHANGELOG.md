@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18 — Goal-based outbound calls (voice-outbound.20261218.1)
+
+- Owner-authorized, single-use phone mandates, greeting on answer, shared Ultra turn-taking and call reports to the verified origin. Requires a provisioned private phone bridge.
+
 ## 2026-12-17 — Responsive classroom (voice-edu-layout.20261217.1)
 
 - Dock the phone presenter switch in the header, separate captions from call controls, and fit the tablet and desktop classroom to the available space.

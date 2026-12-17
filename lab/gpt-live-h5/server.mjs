@@ -1915,14 +1915,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast');
       return {chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
     })():null;
+    const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.
     // One goal engine for an explicit classroom link and an ordinary phone call.
     const teach = lessons ? createTeachService({log:event=>console.info(JSON.stringify(event))}) : null;
     // "讲某某那堂课": find the published lesson by what the caller said, open it on the call, and let the lesson mode start.
     const playLesson = query => resolvePublishedLesson(lessons.store, query);
-    const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,ultra:ultraVoice,
-      ...(teach?{lessonGoal:id=>teach.goalOf(id),onLessonEnd:id=>teach.close(id)}:{}),places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',onSessionEvent:(id,event)=>teach?.voiceEvent(id,event),playLesson:lessons&&ultraVoice?playLesson:null,
-      endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
+    const directVoice=createDirectVoiceService({gateway,wsModule,...conversation,lesson,ultra:ultraVoice,
+      ...(teach?{lessonGoal:id=>teach.goalOf(id),onLessonEnd:id=>teach.close(id)}:{}),places,assets,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',onSessionEvent:(id,event)=>teach?.voiceEvent(id,event),playLesson:lessons&&ultraVoice?playLesson:null,
+      endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
       mediaCli:process.env.VOICE_MEDIA_CLI==='1'?createVoiceMediaCli({accounts:createMediaAccounts(
@@ -1954,7 +1955,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (process.env.VOICE_DEVICES_FILE) {
       const {createDeviceEndpoint,parseDeviceEntries} = await import('../realtime-direct-tools/device-endpoint.mjs');
       const {createVolumeStore} = await import('../realtime-direct-tools/device-volume.mjs');
-      deviceEndpoint = createDeviceEndpoint({directVoice,wsModule,audit:transcriptLog.audit,
+      const {readPhoneOrder}=await import('../pstn-bridge/report-order.mjs');
+      const orders=join(dirname(process.env.VOICE_DEVICES_FILE),'phone-orders');
+      deviceEndpoint = createDeviceEndpoint({directVoice,conversation,ultra:ultraVoice,
+        phoneOrder:ref=>readPhoneOrder(orders,ref),wsModule,audit:transcriptLog.audit,
         // Spoken volume changes; without a file they last until the service restarts.
         volumeStore:createVolumeStore({file:process.env.VOICE_DEVICE_VOLUME_FILE ?? null}),
         devices:parseDeviceEntries(JSON.parse(await readFile(process.env.VOICE_DEVICES_FILE,"utf8")),process.env.VOICE_ENTRIES_FILE?JSON.parse(await readFile(process.env.VOICE_ENTRIES_FILE,'utf8')):[]),

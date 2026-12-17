@@ -1,3 +1,6 @@
+import {phoneBrief} from '../pstn-bridge/phone-goal.mjs';
+import {phoneVoice} from '../pstn-bridge/goal-voice.mjs';
+import {reservationBrief} from '../pstn-bridge/reservation.mjs';
 import {resolveFixedDeviceRecord,voiceAccessContext} from '../../lib/access-context.mjs';
 import {appendFileSync} from 'node:fs';
 import {createDevicePlayout,DEVICE_PLAYOUT_MAX_BYTES} from './device-playout.mjs';
@@ -11,7 +14,11 @@ import {createNearFieldGate,NEAR_FIELD_DEFAULT_DB} from './near-field-gate.mjs';
 
 // A hardware speaker is one more Voice client. It owns only audio I/O, wake and
 // local playback; model sessions, tools, tasks and endings stay in Voice.
-export const DEVICE_MODELS = ['seeduplex','grok'];
+// Ultra (streaming ASR -> text model -> V's TTS voice) takes 16 kHz in and gives
+// 24 kHz out like the device wire. A record opts in with models:['ultra',...];
+// first used by the phone bridge (lab/pstn-bridge), whose callee is one voice
+// on a phone line, not a room.
+export const DEVICE_MODELS = ['seeduplex','grok','ultra'];
 export const DEVICE_INPUT_SAMPLE_RATE = 16000;
 export const DEVICE_OUTPUT_SAMPLE_RATE = 24000;
 // Said before a household speaker leaves a call that only heard room conversation.
@@ -36,6 +43,10 @@ export function parseDeviceEntries(records = [], fixedEntries = []) {
     if (!Array.isArray(models) || !models.length || models.some(m => !DEVICE_MODELS.includes(m))) throw Error('Unsupported device voice model');
     const model = record.model ?? models[0];
     if (!models.includes(model)) throw Error('The default device model must be allowed');
+    // Only private server configuration can put this device in rehearsal mode.
+    const rehearsal = record.reservationRehearsal === undefined ? null : reservationBrief(record.reservationRehearsal);
+    if (rehearsal && (models.length !== 1 || model !== 'ultra' || record.robot || record.camera || record.mac || record.multiSpeaker))
+      throw Error('Reservation rehearsal needs a dedicated native Ultra device');
     const inputGain = record.inputGain ?? 1;
     if (!Number.isFinite(inputGain) || inputGain < 1 || inputGain > 4) throw Error('Device input gain must be between 1 and 4');
     const noiseGateRms = record.noiseGateRms ?? 0, noiseGateHoldMs = record.noiseGateHoldMs ?? 500;
@@ -57,6 +68,10 @@ export function parseDeviceEntries(records = [], fixedEntries = []) {
     // with needs longer than a household speaker answering one-off questions.
     const followUpMs = record.followUpMs ?? null;
     if (followUpMs !== null && (!Number.isInteger(followUpMs) || followUpMs < 5000 || followUpMs > 60000)) throw Error('Device follow-up window must be 5000-60000 ms');
+    // How long a call may wait for its first words. A phone line starts its call
+    // while the callee's phone is still ringing, so it needs longer than a speaker.
+    const initialIdleMs = record.initialIdleMs ?? null;
+    if (initialIdleMs !== null && (!Number.isInteger(initialIdleMs) || initialIdleMs < 5000 || initialIdleMs > 120000)) throw Error('Device initial idle window must be 5000-120000 ms');
     // Firmware with its own echo cancellation sends abort only once someone has
     // really started talking over V, so that abort may cancel the reply at once.
     if (record.deviceBargeIn !== undefined && typeof record.deviceBargeIn !== 'boolean') throw Error('deviceBargeIn must be true or false');
@@ -67,7 +82,13 @@ export function parseDeviceEntries(records = [], fixedEntries = []) {
     // room background (TV, far voices). On by default with multiSpeaker; 0 = off.
     const nearFieldGateDb = record.nearFieldGateDb ?? (record.multiSpeaker === true ? NEAR_FIELD_DEFAULT_DB : 0);
     if (typeof nearFieldGateDb !== 'number' || !Number.isFinite(nearFieldGateDb) || nearFieldGateDb < 0 || nearFieldGateDb > 30) throw Error('nearFieldGateDb must be 0-30');
-    devices.push(Object.freeze({deviceBargeIn:record.deviceBargeIn === true,followUpMs,multiSpeaker:record.multiSpeaker === true,nearFieldGateDb,inputGain,noiseGateRms,noiseGateHoldMs,playoutLeadMs,volume,outputGain,robot:record.robot === true,robotStatus:record.robotStatus === true,camera:record.camera === true,mac,otaToken:mac ? record.token : null,id:record.id,phoneEntry:record.phoneEntry,accountId:record.accountId,accessContext:voiceAccessContext({...record,kind:record.kind??(record.sessionKey.includes(':group:')?'group':'dm')}),sessionKey:record.sessionKey,model,models:Object.freeze([...models]),voice:typeof record.voice === 'string' ? record.voice : undefined,tokenDigest:digest(record.token),disabled:record.disabled === true}));
+    // Single-model Ultra speakers are not automatically telephone lines.
+    if(record.outboundOnly!==undefined && typeof record.outboundOnly!=='boolean')
+      throw Error('outboundOnly must be true or false');
+    const orderOnly=record.outboundOnly===true;
+    if(orderOnly && (model!=='ultra'||models.length!==1||record.robot||record.camera||mac||record.multiSpeaker||rehearsal))
+      throw Error('outboundOnly needs a dedicated Ultra phone');
+    devices.push(Object.freeze({orderOnly,rehearsal,deviceBargeIn:record.deviceBargeIn === true,followUpMs,initialIdleMs,multiSpeaker:record.multiSpeaker === true,nearFieldGateDb,inputGain,noiseGateRms,noiseGateHoldMs,playoutLeadMs,volume,outputGain,robot:record.robot === true,robotStatus:record.robotStatus === true,camera:record.camera === true,mac,otaToken:mac ? record.token : null,id:record.id,phoneEntry:record.phoneEntry,accountId:record.accountId,accessContext:rehearsal || orderOnly ? undefined : voiceAccessContext({...record,kind:record.kind??(record.sessionKey.includes(':group:')?'group':'dm')}),sessionKey:record.sessionKey,model,models:Object.freeze([...models]),voice:typeof record.voice === 'string' ? record.voice : undefined,tokenDigest:digest(record.token),disabled:record.disabled === true}));
   }
   return devices;
 }
@@ -84,7 +105,7 @@ class DeviceCallClient extends EventEmitter {
   }
 }
 
-export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '/device/voice',xiaozhiPath = null,otaPath = null,xiaozhiPublicUrl = null,audit = () => {},isSessionBusy = () => false,
+export function createDeviceEndpoint({directVoice:personalVoice,conversation,ultra=null,phoneOrder=null,devices = [],wsModule,path = '/device/voice',xiaozhiPath = null,otaPath = null,xiaozhiPublicUrl = null,audit = () => {},isSessionBusy = () => false,
   now = Date.now,idleMs = 15000,initialIdleMs = 12000,followUpMs = 10000,chatterMs = 30000,chatterSpeechGraceMs = 15000,toolHoldMs = 180000,
   staleSpeechMs = 6000,
   unheardTurnMs = 5000,inputSilentMs = 3000,inputLoudRms = 300,maxCallMs = 1800000,tickMs = 1000,pingMs = 20000,maxBufferedBytes = DEVICE_PLAYOUT_MAX_BYTES,stallMs = 20000,uplinkGapMs = 300,uplinkFillMs = 100,robotEvaluate = null,volumeStore = createVolumeStore(),visionPath = null,describeImage = null}) {
@@ -112,17 +133,40 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
   };
 
   function startCall(connection, request = {}) {
-    const {device, ws} = connection;
+    const {ws} = connection;
+    let device=connection.device;
+    const ref=request.reportRef;
+    if(device.orderOnly && ref===undefined)return sendJson(ws,{type:'call.error',reason:'invalid-order'});
+    let brief = device.rehearsal, order;
+    if(ref!==undefined){
+      try {
+        if(!device.orderOnly||typeof ref!=='string'||!/^[a-f0-9-]{36}$/u.test(ref)||!phoneOrder)throw Error();
+        order=phoneOrder(ref);
+        if(order.deviceId!==device.id||!(order.expires>now())||device.model!=='ultra'||device.models.length!==1||
+           device.robot||device.mac||device.camera||device.multiSpeaker||
+           !/^agent:makaron:feishu:(group:oc_|direct:ou_)[a-zA-Z0-9_]+$/u.test(order.sessionKey))throw Error();
+        // A scoped order can only select the isolated goal, never a personal identity.
+        brief=phoneBrief(order.brief);
+        device={...device,sessionKey:order.sessionKey};
+      }catch{return sendJson(ws,{type:'call.error',reason:'invalid-order'});}
+    }
+    const directVoice = brief
+      ? phoneVoice({brief,ultra,conversation,audit,now,outbound:!!ref,backend:order?.backend})
+      : personalVoice;
     if (admissionBlocked()) return sendJson(ws, {type:'call.error',reason:'updating',message:'V 正在更新，请稍后再试'});
     if (connection.call) return sendJson(ws, {type:'call.error',reason:'busy',message:'上一次对话还没有结束'});
-    if (isSessionBusy(device.sessionKey) || [...connections.values()].some(c => c !== connection && c.call && c.device.sessionKey === device.sessionKey)) return sendJson(ws, {type:'call.error',reason:'session-busy',message:'这个会话正在另一台设备上通话'});
+    if (isSessionBusy(device.sessionKey) || [...connections.values()].some(c => c !== connection && c.call && c.call.sessionKey === device.sessionKey)) return sendJson(ws, {type:'call.error',reason:'session-busy',message:'这个会话正在另一台设备上通话'});
     const model = request.model === undefined ? device.model : request.model;
     if (!device.models.includes(model)) return sendJson(ws, {type:'call.error',reason:'model',message:'这个音箱没有开放该语音模型'});
-    const call = {connection,model,startedAt:now(),readyAt:0,lastActivityAt:now(),replyEndedAt:0,userTurns:0,outputBytes:0,inputBytes:0,playing:false,ended:false,client:null,id:null,timer:null,
+    const call = {connection,model,ref,sessionKey:device.sessionKey,isolated:!!brief,startedAt:now(),readyAt:0,lastActivityAt:now(),replyEndedAt:0,userTurns:0,outputBytes:0,inputBytes:0,playing:false,ended:false,client:null,id:null,timer:null,
       tools:new Map(),lastAudioAt:0,speechSince:0,lastLoudInputAt:0,askedAgainFor:0,
       // V's own side of the exchange: what a tool hold is measured from, so
       // room speech alone cannot keep a hold open.
       lastExchangeAt:now()};
+    if (order) {
+      call.order = order;
+      call.onAnswer = directVoice.answered;
+    }
     const touch = () => {call.lastActivityAt = call.lastExchangeAt = now();};
     connection.call = call;
     if (device.nearFieldGateDb) call.nearField = createNearFieldGate({gateDb:device.nearFieldGateDb,sampleRate:DEVICE_INPUT_SAMPLE_RATE});
@@ -265,7 +309,7 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
           return;
         }
       }
-      const limit = call.userTurns ? idleMs : initialIdleMs;
+      const limit = call.userTurns ? idleMs : (device.initialIdleMs ?? initialIdleMs);
       if (at - call.lastActivityAt > limit) call.end('idle');
     };
     // Only firmware that exposes a volume control gets the spoken volume tool.
@@ -375,7 +419,7 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
       }
       // Debug only (off unless VOICE_DEVICE_DUMP_DIR is set): raw uplink per call
       // for diagnosing device audio processing. Never enable in normal use.
-      if (process.env.VOICE_DEVICE_DUMP_DIR) {
+      if (!call.isolated && process.env.VOICE_DEVICE_DUMP_DIR) {
         try {appendFileSync(`${process.env.VOICE_DEVICE_DUMP_DIR}/${call.id}.pcm`, pcm);} catch {}
       }
       call.client.emit('message', pcm, true);
@@ -386,6 +430,17 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
     if (event.type === 'hello') {connection.firmware = String(event.firmware ?? '').replace(/[^a-zA-Z0-9._+-]/g,'').slice(0,80) || null;if(connection.firmware)firmwareReports.set(connection.device.id,{version:connection.firmware,reportedAt:now()});return sendJson(connection.ws, {type:'hello',deviceId:connection.device.id,accessContext:connection.device.accessContext,model:connection.device.model,models:connection.device.models});}
     if (event.type === 'call.start') return startCall(connection, event);
     if (!call) return;
+    // Correlation only: never accept a chat, caller or destination from the wire.
+    if (event.type === 'pstn.answered') {
+      if (call.readyAt && !call.answered && call.ref && call.ref===event.ref) {
+        if (!(call.order?.expires > now())) return call.end('expired-order');
+        try { call.order.claim?.(); } catch { return call.end('order-consumed'); }
+        call.answered = true;
+        audit({type:'device.call',stage:'answered',voiceSessionId:call.id,deviceId:connection.device.id,ref:event.ref});
+        call.onAnswer?.();
+      }
+      return;
+    }
     if (event.type === 'call.end') return call.end('device');
     if (event.type === 'playback.state' && typeof event.speaking === 'boolean') {
       if (call.playing && !event.speaking) {call.replyEndedAt = now();call.turnSinceReply = false;}
@@ -465,9 +520,9 @@ export function createDeviceEndpoint({directVoice,devices = [],wsModule,path = '
       firmware:firmwareReports.get(d.id) ?? null})),
     activeCalls: () => [...connections.values()].filter(c => c.call).length,
     // v-voice calls active: which device, model and since when; no audio or words.
-    callDetails: () => [...connections.values()].filter(c => c.call).map(c => ({deviceId:c.device.id,sessionKey:c.device.sessionKey??null,
+    callDetails: () => [...connections.values()].filter(c => c.call).map(c => ({deviceId:c.device.id,sessionKey:c.call.sessionKey??null,
       model:c.call.model??null,startedAt:c.call.startedAt,connecting:!c.call.readyAt,voiceSessionId:c.call.id??null})),
-    busy: sessionKey => [...connections.values()].some(c => c.call && c.device.sessionKey === sessionKey),
+    busy: sessionKey => [...connections.values()].some(c => c.call && c.call.sessionKey === sessionKey),
     connected: () => [...connections.values()].map(c => ({deviceId:c.device.id,inCall:Boolean(c.call),connectedAt:c.connectedAt})),
     handleUpgrade(req, socket, head, {dialect = 'native'} = {}) {
       if (admissionBlocked()) {socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}

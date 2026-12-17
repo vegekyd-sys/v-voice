@@ -1,4 +1,8 @@
+import {createAudioDeliveryMetrics} from './audio-delivery-metrics.mjs';
+import {createResponsePlayout} from './paced-downlink.mjs';
 import {splitSpoken} from './playback-position.mjs';
+
+export const DEFAULT_SPEECH_YIELD = Object.freeze({decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000});
 
 // A changed ASR partial buys quiet time, never an unlimited extension.
 // Share the limit between a new answer and one over a playing line.
@@ -32,7 +36,7 @@ const IGNORED_TURN = Object.freeze({
  * only the original audio may pass. The reply either replaces it or disappears.
  * Each session owns its own decision and timers, including during handover.
  */
-export function createConversationFloor({floorJudge, speechYield, nativePlaybackPolicy, traitsOf, current, audit, emit, clearReply}) {
+export function createConversationFloor({floorJudge, now = Date.now, speechYield, nativePlaybackPolicy, traitsOf, current, audit, emit, clearReply}) {
   function stillPlaying(s) {
     if (!s.playing) return null;
     const position = s.playback.snapshot({chars: Array.from(s.playbackText.text).length});
@@ -296,11 +300,98 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
         if (!detail?.typed && !s.speakerRouting && s.userSpeaking !== active) {
           if (active) s.replyDelivery?.inputStarted();
           s.userSpeaking = active;
-          s.lastUserAt = Date.now();
+          s.lastUserAt = now();
         }
         emit(s, active ? {type: 'input.speech.started'} : {type: 'input.speech.stopped', recognized});
       },
     };
+  }
+
+  // Both the time left to speak and the cut point use this same queue.
+  function playout(s, {traits = traitsOf(s), send, complete}) {
+    return createResponsePlayout({
+      now, live:()=>current(s), playback:s.playback,
+      paced:traits.paceOutput ?? (traits.providerTurnEvents === true),
+      floorOverSpeech:()=>traitsOf(s).floorOverSpeech === true,
+      delivery:createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})}),
+      send, complete,
+    });
+  }
+
+  // One turn policy across surfaces. Only delivery, authorization and context
+  // belong to the host. A held turn must not leak audio, captions or tool calls.
+  const goalOwnsTurn=s=>{try{return s?.goal?.ownsTurn?.()===true;}catch{return false;}};
+  function bind(s, request, {traits = traitsOf(s), routeOutput = (_kind, _value, send) => send(), playbackEchoGuard = true, guardReply, logIgnored = true} = {}) {
+    const {wordless} = traits;
+    return {...request, ...callbacks(s), ...(wordless ? {wordless} : {}),
+      isPlaybackEcho: (text, {after = false} = {}) => playbackEchoGuard && s.surface === 'phone' &&
+        (after || s.playing === true) && s.playbackText.echo(text, {after}),
+      onToolCall: call => gate(s, 'tool', null, () => {
+        if (s.yieldWait?.timer) armYield(s);
+        routeOutput('tool', call, () => request.onToolCall(call));
+      }, call),
+      onAudio(audio, metadata) {
+        follow(s, metadata);
+        gate(s, 'audio', metadata?.responseId, () => routeOutput('audio', audio, () => request.onAudio(audio, metadata)));
+      },
+      onClearAudio: (reason, metadata) => gate(s, 'clear', null, () => routeOutput('clear', null, () => request.onClearAudio(reason, metadata))),
+      onResponseDone: e => gate(s, 'done', e?.responseId, () => routeOutput('done', e, () => request.onResponseDone(e))),
+      onTranscript(role, text, final, source, metadata = {}) {
+        if (!current(s)) return;
+        if (role === 'user') {
+          const ignored = ['playbackEcho', 'own', 'backchannel', 'wordless'].find(key => metadata[key]);
+          if (ignored) {
+            s.userSpeaking = false;
+            if (ignored === 'playbackEcho') dropEcho(s);
+            if (logIgnored) audit({type:'transcript',voiceSessionId:s.id,role,text,final,[ignored]:true,turnId:metadata.turnId,
+              ...(ignored === 'wordless' && metadata.voice ? {voice:metadata.voice} : {})});
+            return;
+          }
+          if (final && text.trim()) s.callerTurns = (s.callerTurns ?? 0) + 1;
+        }
+        s.activityAt = now();
+        let observed = false;
+        const observe = () => {
+          if (role !== 'assistant' || observed) return;
+          observed = true;
+          s.playbackText.observe(text, {final,source,responseId:metadata.responseId});
+        };
+        if (source || !holds(s,metadata.responseId)) observe();
+        if (role === 'assistant' && !source && !traitsOf(s).ownsToolTurns && guardReply?.(s,text,final,metadata.responseId)) return;
+        if (role === 'user' && s.speakerRouting) { s.lastUserAt = now(); s.userSpeaking = !final; return; }
+        if (role === 'user' && final && text.trim() && !metadata.typed && !goalOwnsTurn(s)) judge(s,text,metadata.turnId);
+        const deliver = () => { observe(); request.onTranscript(role,text,final,source,metadata); };
+        if (role !== 'assistant') return deliver();
+        const send = () => routeOutput('transcript',{role,text,final,source},deliver);
+        if (source) send(); else gate(s,'transcript',metadata.responseId,send);
+      },
+    };
+  }
+
+  function bargeIn(s, event, traits = traitsOf(s)) {
+    // A device loudness event cannot override provider-owned turn detection.
+    if (traits.providerTurnEvents) return;
+    const device = s.surface === 'speaker' && typeof event.deviceId === 'string' ? event.deviceId : null;
+    const confirmed = Boolean(device && event.confirmed === true);
+    s.bridge.handleBargeIn({confirmed});
+    audit({type:'client.barge-in',voiceSessionId:s.id,...(device ? {deviceId:device,confirmed} : {})});
+  }
+
+  function playbackState(s, speaking) {
+    if (s.playing !== speaking) s.playbackStateAt = now();
+    s.playing = speaking;
+    s.bridge?.playbackState?.(speaking);
+    if (s.greetingQuiet) {
+      if (speaking) s.greetingQuiet.heard = true;
+      else if (s.greetingQuiet.heard) s.greetingQuiet = null;
+    }
+    if (!speaking) { s.playback.drained(); releaseDropped(s); }
+  }
+
+  // A later echo cannot veto an interruption already awaiting a verdict.
+  function dropEcho(s) {
+    if (s.floor?.state === 'judging' && s.floor.answer) return;
+    drop(s);
   }
 
   return {
@@ -325,17 +416,11 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
       s.userSpeaking = false;
       if (s.playing) {
         s.playing = false;
-        s.playbackStateAt = Date.now();
+        s.playbackStateAt = now();
         s.bridge?.playbackState?.(false);
       }
     },
-    dropEcho(s) {
-      // This echo is a later ASR event. It cannot veto a real interruption
-      // already waiting for the speaking model's answer.
-      if (s.floor?.state === 'judging' && s.floor.answer) return;
-      drop(s);
-    },
-    toolStarted(s) { if (s.yieldWait?.timer) armYield(s); },
+    bind, playout, playbackState, bargeIn, dropEcho,
     close(s) { reset(s); endYield(s); },
   };
 }

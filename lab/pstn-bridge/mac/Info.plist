@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>ai.versa.v.pstn-mac-audio</string>
+  <key>CFBundleName</key>
+  <string>V 电话音频</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>V 打电话时，把 V 的声音经 BlackHole 送进通话（读取 BlackHole 仅用于自检）。</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>V 打电话时，只录下通话里对方的声音交给 V，不保存。</string>
+</dict>
+</plist>

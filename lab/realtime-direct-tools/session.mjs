@@ -49,11 +49,9 @@ import {VOICE_TASK_CONTROL_POLICY} from '../../lib/voice-task-control.mjs';
 import {NATIVE_DUPLEX_POLICY} from './native-duplex-policy.mjs';
 import {createLookupRecovery} from './lookup-recovery.mjs';
 import {compactSearchResult,isSearchTool,searchMetrics,searchResultText,datedQuery,shanghaiDate,shanghaiNow,searchDateNote} from './search-result.mjs';
-import {createAudioDeliveryMetrics} from './audio-delivery-metrics.mjs';
 import {createPlaybackText} from './playback-echo.mjs';
 import {createPlaybackPosition} from './playback-position.mjs';
-import {createConversationFloor} from './conversation-floor.mjs';
-import {createResponsePlayout} from './paced-downlink.mjs';
+import {createConversationFloor, DEFAULT_SPEECH_YIELD} from './conversation-floor.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
 import {withVisualSubjects} from './visual-subjects.mjs';
 import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,isLiveFrameName,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
@@ -162,7 +160,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,lessonGoal=null,onLessonEnd=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield={decisionMs:3000,addressedMs:10000,minRemainingMs:2000,judgeMs:3000},floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,lessonGoal=null,onLessonEnd=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield=DEFAULT_SPEECH_YIELD,floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -357,7 +355,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   const goalMode=s=>Boolean(lessonGoal)&&traitsOf(s).callGoals===true;
   // (A class opened from a lesson's link, by a browser signed in for lessons only: these tools and the lesson's.)
   const LESSON_GUEST_TOOLS=new Set(['explain_on_board','show_content','end_call','web_search','web_fetch','current_time']);
-  const goalOwnsTurn=s=>{try{return s?.goal?.ownsTurn?.()===true;}catch{return false;}};
   const applyGoal=s=>{
     if(!s?.teachLesson||!goalMode(s)||typeof s.bridge?.setGoal!=='function')return false;
     const goal=lessonGoal(s.id);if(!goal)return false;
@@ -883,10 +880,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     const clipTraits=traitsOf(s).hostToolSpeech||seeingVoice(s)&&traitsFor(traitsOf(s).seeingVoice).hostToolSpeech;
     const noticeClips=clipTraits?loadToolStartClips():null,progressClips=clipTraits&&([SEEDUPLEX_VOICE,SEED_REALTIME_VOICE].includes(s.voice)||seeingVoice(s))?toolProgressClips??loadToolProgressClips():[];
     const traits=traitsOf(s);
-    s.downlink=createResponsePlayout({
-      paced:traits.paceOutput??(traits.providerTurnEvents===true),
-      live:()=>current(s), playback:s.playback, floorOverSpeech:()=>voiceTraits(s).floorOverSpeech===true,
-      delivery:createAudioDeliveryMetrics({report:event=>audit({...event,voiceSessionId:s.id})}),
+    s.downlink=floor.playout(s,{traits,
       send(audio,metadata){
         const encoded=s.outputEncoder?.encode(audio,`${metadata.responseId}|${metadata.source}`)??{audio:audio.toString('base64')};
         emit(s,{type:'audio',sequence:++s.audioSequence,...encoded,sampleRate:24000,...metadata});
@@ -1648,15 +1642,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
-    const request={providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
+    const request=floor.bind(s,{providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
-      isPlaybackEcho:(text,{after=false}={})=>playbackEchoGuard&&s.surface==='phone'&&(after||s.playing===true)&&s.playbackText.echo(text,{after}),
-      ...floor.callbacks(s),
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
       ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});},boardHintRules:lesson.hintRules||''}:{}),
-      ...(traitsOf(s).wordless?{wordless:traitsOf(s).wordless}:{}),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       // (Every recognised word, shown or not, is evidence the caller is speaking: a turn with words is not a room.)
@@ -1665,46 +1656,20 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if (text && !echo && text !== s.lastCaption) { s.lastCaption = text; if (s.userSpeaking) s.lastUserAt = Date.now(); }
         if (s.surface === 'phone' && (!s.nativeRuntime || s.nativeRuntime.features.has('caption')) && !s.speakerRouting) emit(s, {type:'input.caption', text:echo ? '' : text});
       },
-      onToolCall:call=>floor.gate(s,'tool',null,()=>{floor.toolStarted(s);routeOutput('tool',call,()=>void onToolCall(call));},call),
+      onToolCall:call=>void onToolCall(call),
       onAudio:(audio,metadata)=>{
-        floor.follow(s,metadata);
-        floor.gate(s,'audio',metadata?.responseId,()=>routeOutput('audio',audio,()=>{
-          s.lookup?.answered();
-          responseStarted(s,metadata?.responseId);
-          s.narrationBusyUntil=0;
-          if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){
-            s.ending.hasAudio=true;
-            s.ending.responseId=metadata?.responseId;
-            clearTimeout(s.ending.fallbackTimer);
-            clearTimeout(s.ending.noAudioTimer);
-          }
-          deliverAudio(audio,metadata);
-        }));
+        s.lookup?.answered();
+        responseStarted(s,metadata?.responseId);
+        s.narrationBusyUntil=0;
+        if(s.ending&&(!s.nativeDuplex||metadata?.responseId&&metadata.responseId!==s.ending.priorResponseId)){
+          s.ending.hasAudio=true;
+          s.ending.responseId=metadata?.responseId;
+          clearTimeout(s.ending.fallbackTimer);
+          clearTimeout(s.ending.noAudioTimer);
+        }
+        deliverAudio(audio,metadata);
       },
       onTranscript:(role,text,final,source,metadata={})=>{
-        if(!current(s))return;
-        // V's own voice heard again (playback-echo.mjs): kept in the log, never a turn of the caller's.
-        if(role==='user'&&metadata.playbackEcho){s.userSpeaking=false;floor.dropEcho(s);audit({type:'transcript',voiceSessionId:s.id,role,text,final,playbackEcho:true,turnId:metadata.turnId});return;}
-        // A turn the model opened itself on a silent line (主动说话): kept in the log, never the caller's words or request.
-        if(role==='user'&&metadata.own){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,own:true,turnId:metadata.turnId});return;}
-        // A short sound over V the bridge took for listening ("嗯"): kept in the log, never a turn of the caller's.
-        if(role==='user'&&metadata.backchannel){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,backchannel:true,turnId:metadata.turnId});return;}
-        // Words the recognizer wrote with no voice under them (speech-evidence.mjs): kept in the log, never a turn of the caller's.
-        if(role==='user'&&metadata.wordless){s.userSpeaking=false;audit({type:'transcript',voiceSessionId:s.id,role,text,final,wordless:true,turnId:metadata.turnId,...(metadata.voice?{voice:metadata.voice}:{})});return;}
-        if(role==='user'&&final&&text.trim())s.callerTurns=(s.callerTurns??0)+1;
-        s.activityAt=Date.now();
-        // What the phone plays: an answer the floor holds is not playing (and once dropped never will),
-        // so its words wait with it; otherwise they would stand in for the lesson the judge is told of.
-        let observed=false;const observe=()=>{if(role==='assistant'&&!observed){observed=true;s.playbackText.observe(text,{final,source,responseId:metadata.responseId});}};
-        if(source||!floor.holds(s,metadata.responseId))observe();
-        if(role==='assistant'&&!source&&!voiceTraits(s).ownsToolTurns&&guardReply(s,text,final,metadata.responseId))return;
-        if(role==='user'&&s.speakerRouting){s.lastUserAt=Date.now();s.userSpeaking=!final;return;}
-        // In a lesson that is a goal on the call, words said over V's narration are weighed as on any call (V stops and answers
-        // when they were for it); before, the lesson skipped this and V's answer queued behind the whole screen (Tianyi, 12-16
-        // 23:53: 「多给我讲讲霸王龙」 over screen 1, the picture came, the words never did).
-        if(role==='user'&&final&&text.trim()&&!metadata.typed&&!goalOwnsTurn(s))floor.judge(s,text,metadata.turnId);
-        const deliver=()=>{
-        observe();
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
         if(final)s.dialogue?.add(role,text,{source,responseId:metadata.responseId});
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);if(s.ownAnswer)s.ownAnswer.chars+=Array.from(String(text).trim()).length;s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
@@ -1727,16 +1692,14 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         const caption=()=>emit(s,{type:'transcript',role,text,final,...(source?{source}:{}),...(role==='user'&&metadata.turnId?{turnId:metadata.turnId}:{}),...(metadata.typed?{typed:true}:{})});
         // V's words go to the phone (and its board) with their audio, for a model that writes far ahead of it (capabilities.mjs).
         if(role==='assistant'&&s.downlink&&voiceTraits(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId,...(role==='user'&&metadata.voice?{voice:metadata.voice}:{})});
-        };
-        if(role==='assistant'&&!source)floor.gate(s,'transcript',metadata.responseId,()=>routeOutput('transcript',{role,text,final,source},deliver));else if(role==='assistant')routeOutput('transcript',{role,text,final,source},deliver);else deliver();
       },
-      onClearAudio:(reason,metadata)=>floor.gate(s,'clear',null,()=>routeOutput('clear',null,()=>clearReply(s,reason,metadata))),
+      onClearAudio:(reason,metadata)=>clearReply(s,reason,metadata),
       onAudioSegmentDone:id=>floor.gate(s,'segment',id,()=>routeOutput('done',null,()=>{
         s.downlink.segment(id);
         responseStopped(s,id);
       })),
       onReplyClosed:()=>replyClosed(s),
-      onResponseDone:e=>floor.gate(s,'done',e?.responseId,()=>routeOutput('done',e,()=>{
+      onResponseDone:e=>{
         try{onSessionEvent(s.id,{type:'response.done',responseId:e?.responseId,status:e?.status});}catch{}
         s.downlink.finish(e);
         void s.replyDelivery?.finish(e);
@@ -1746,7 +1709,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // (A voice path that hears the caller still speaking is waited for: what they are saying may undo the hang-up.)
         const ending=s.ending,after=()=>{if(!current(s)||s.ending!==ending)return;ending.completed=true;emit(s,{type:'end.after-playback',callId:ending.callId});};
         const held=s.bridge?.endingHeld?.();const finish=()=>s.downlink?s.downlink.after(e.responseId,after):after();if(typeof held?.then==='function')void held.then(finish,finish);else finish();
-      }})),
+      }},
       onEvent:e=>{
         if(e.type==='response.created')floor.gate(s,'created',e.responseId,()=>{
           responseStarted(s,e.responseId);
@@ -1767,7 +1730,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(['reconnecting','recovered'].includes(e.stage))emit(s,{type:`provider.${e.stage}`});},
       onError:e=>{audit({type:'call.connection-error',voiceSessionId:s.id,model:s.model,message:e.message});emit(s,{type:'error',message:e.message});void close(s.id,'provider-error').catch(()=>{});},
       onClose:reason=>{if(current(s))void close(s.id,'provider-'+(reason||'closed')).catch(()=>{});},
-    };
+    },{traits, routeOutput, playbackEchoGuard, guardReply});
     if(!current(s))return;
     // The first upstream connection may reuse the socket opened during admission.
     const createWebSocket=async(url,options)=>{const warm=s.preconnect?.take();s.preconnect=null;return warm??new wsModule.WebSocket(url,options);};
@@ -1914,12 +1877,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(change){emit(s,{type:'uplink.lag',behind:change.behind,lagMs:change.lagMs});
           audit({type:'call.uplink-lag',voiceSessionId:s.id,phase:change.behind?'behind':change.rebased?'rebased':'caught-up',lagMs:change.lagMs});}
       }
-      else if(e.type==='barge-in'&&!traitsOf(s).providerTurnEvents) {
-        // Only a speaker endpoint can mark a barge-in as confirmed speech (device echo cancellation).
-        const device=s.surface==='speaker'&&typeof e.deviceId==='string'?e.deviceId:null,confirmed=Boolean(device&&e.confirmed===true);
-        s.bridge.handleBargeIn({confirmed});audit({type:'client.barge-in',voiceSessionId:s.id,...(device?{deviceId:device,confirmed}:{})});}
+      else if(e.type==='barge-in')floor.bargeIn(s,e,traitsOf(s));
       else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}floor.releaseDropped(s);s.lookup?.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
-      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}if(s.playing!==e.speaking)s.playbackStateAt=Date.now();s.playing=e.speaking;s.bridge?.playbackState?.(e.speaking);if(s.greetingQuiet){if(e.speaking)s.greetingQuiet.heard=true;else if(s.greetingQuiet.heard)s.greetingQuiet=null;}if(!e.speaking){s.playback.drained();floor.releaseDropped(s);}audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
+      else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}floor.playbackState(s,e.speaking);audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){
         const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);
