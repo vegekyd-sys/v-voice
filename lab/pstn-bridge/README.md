@@ -84,3 +84,16 @@ bridge.call（准入同上）
 - 设备沿用已有认证和占线检查，演练不创建个人 Voice 会话，不读历史，不挂 Gateway。仅提供 reservation_update；工具执行端也校验名称。Ultra 不可用时报错，不切回个人通话。完成后保留结束态至挂断，下次连接全新建目标。不要把个人设备当作商家线路。
 - reservation-goal.mjs 记录时段排除、满座、收费、候补与复述确认。只有后续发言中匹配的确认才可能在演练内标记 confirmed。goal.closed 只记录结构化演练结果，非商户订单凭据；断线未确认时为 unknown。进度由模型解释，不能把模拟结果当作真实预订，也不能保证模型一定不会复读。
 - 运行 npm run test:pstn-bridge。覆盖本地 WebSocket、Ultra 工具往返、模拟语音输入输出、断开和越权工具拒绝；并非真实 ASR、LLM 或运营商验收。没有新增被叫、自动发起、自动重拨或商户授权。
+
+### Origin-bound rehearsal calls
+
+Use the host's phone-order entry point for a reservation, not the standalone
+personal mac-call command. Before dialing, the trusted host resolves the actual
+initiating entry with phoneReportOrder. On the audio candidate, receiveOrder
+stores only the authorized session, device, expiry and brief next to the private
+device inventory. Pass its ready reference to mac-call.mjs with --report-ref.
+Keep the order process alive through hangup; it waits for a matching answered
+and closed call and feeds Voice's existing createConversationCalls pipeline.
+The reference does not select the recipient. Never derive a destination from
+a transcript, a contact number or the default device session. A failed transfer
+is a reporting error, not permission to dial again.

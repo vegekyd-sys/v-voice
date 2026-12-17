@@ -120,3 +120,32 @@ test('a farewell is not disconnection: replay the late cancellation after declin
   g.heard();assert(!update(g,'reopened',details).ok);
   assert.equal(g.result().amount,200);
 });
+
+test('alternatives are useful after goodbye without turning suggestions into commitments',()=>{
+  const g=reservationGoal(brief);
+  g.heard();update(g,'full');update(g,'stop');
+  g.heard('六点四十五有靠窗座。');
+  assert(update(g,'alternative',{time:'18:45'}).ok);
+  assert.match(g.state(),/18:45/);
+  assert(!update(g,'confirmed',{...details,time:'18:45'}).ok);
+  assert.equal(g.result().status,'not-booked');
+  assert.deepEqual(g.result().alternatives,['18:45']);
+  assert.match(g.instructions,/不是非订成不可/);
+});
+
+test('the operator order, never a device-selected recipient, scopes this call without a personal session',async t=>{
+  const ref='a988b089-f001-4030-bda0-9337d079729f',sessionKey='agent:makaron:feishu:direct:ou_fixture';
+  const ultra={chat:async function*(){},speak:async()=>{},createAsr:()=>({async connect(){},append(){},close(){}})};
+  const v=await voiceFixture({model:'ultra'},{ultra,phoneOrder:r=>r===ref?{sessionKey,brief,expires:Date.now()+60000,deviceId:'pstn-line'}:null});
+  t.after(v.close);v.directVoice.reserve=()=>assert.fail('personal authority');
+  const link=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws,reportRef:ref});
+  await new Promise((res,rej)=>{link.once('ready',res);link.once('closed',rej);});
+  link.answered('other');link.answered(ref);link.answered(ref);
+  await until(()=>v.audit.some(e=>e.stage==='answered'),'answered');
+  assert.equal(v.audit.find(e=>e.type==='call.created').sessionKey,sessionKey);
+  assert.deepEqual(v.audit.filter(e=>e.stage==='answered').map(e=>e.ref),[ref]);
+  link.end();
+  await until(()=>v.audit.some(e=>e.type==='call.closed'),'closed');
+  const bad=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws,reportRef:'bad'});
+  assert.equal((await new Promise(r=>bad.once('closed',r))).reason,'voice-invalid-order');
+});

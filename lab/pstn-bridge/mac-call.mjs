@@ -36,7 +36,7 @@ const admission = createCallPolicy(policy);
 const host = createMacHost({toolsDir:arg('--tools'), callerTail:config.line?.callerTail, callerDevice:config.line?.callerDevice, recordDir:arg('--record') ?? null, audit});
 const line = createMacContinuityLine({host, audit});
 const bridge = createPstnBridge({policy:admission, dialer:line.dialer, media:line.media, audit,
-  voice:{url:config.voice.url, host:config.voice.host ?? null, token:readFileSync(config.voice.tokenFile, 'utf8').trim(), wsModule:ws}});
+  voice:{reportRef:arg("--report-ref"),url:config.voice.url, host:config.voice.host ?? null, token:readFileSync(config.voice.tokenFile, 'utf8').trim(), wsModule:ws}});
 const outcome = await bridge.call({initiator, to});
 if (config.ledger && outcome.dials) writeFileSync(config.ledger, JSON.stringify([...ledger, {day, to, at:new Date().toISOString(), status:outcome.status}]), {mode:0o600});
 if (outcome.dials) await Promise.race([routeSettled, new Promise(resolve => setTimeout(resolve, 15000))]);

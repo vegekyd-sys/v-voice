@@ -16,7 +16,7 @@ export const policyConfig = (extra = {}) => ({initiators:[ME], callees:[{number:
 export const floatAudio = (n, v = 0.3) => {const b = Buffer.alloc(n * 4);for (let i = 0; i < n; i++) b.writeFloatLE(v * Math.sin(i / 6), i * 4);return b.toString('base64');};
 export const until = async (predicate, label, ms = 5000) => {for (let i = 0; i < ms / 10 && !predicate(); i++) await delay(10);assert(predicate(), label);};
 
-export async function voiceFixture(record = {}, {ultra = null} = {}) {
+export async function voiceFixture(record = {}, {ultra = null, phoneOrder = null} = {}) {
   const peers = [], audit = [];
   class ProviderSocket extends EventEmitter {
     constructor(url) {super();this.url = url;this.readyState = 1;this.sent = [];peers.push(this);setImmediate(() => this.emit('open'));}
@@ -27,7 +27,7 @@ export async function voiceFixture(record = {}, {ultra = null} = {}) {
   }
   const gateway = {request:async method => method === 'tools.catalog' ? {groups:[{tools:[{id:'web_search'}]}]} : {ok:true}};
   const directVoice = createDirectVoiceService({gateway,wsModule:{WebSocket:ProviderSocket,WebSocketServer:class {close() {}}},apiKeys:{seeduplex:'k',grok:'k'},...(ultra ? {ultra} : {}),audit:v => audit.push(v)});
-  const endpoint = createDeviceEndpoint({directVoice,ultra,wsModule:ws,devices:parseDeviceEntries([{id:'pstn-line',token:TOKEN,sessionKey:SESSION,agentId:'makaron',callerId:'tianyi',permissionProfile:'personal-tianyi',model:'seeduplex',deviceBargeIn:true,...record}]),
+  const endpoint = createDeviceEndpoint({directVoice,ultra,phoneOrder,wsModule:ws,devices:parseDeviceEntries([{id:'pstn-line',token:TOKEN,sessionKey:SESSION,agentId:'makaron',callerId:'tianyi',permissionProfile:'personal-tianyi',model:'seeduplex',deviceBargeIn:true,...record}]),
     audit:v => audit.push(v),tickMs:10,idleMs:20000,initialIdleMs:20000,followUpMs:20000,chatterMs:20000});
   const server = createServer((_req, res) => {res.writeHead(404);res.end();});
   server.on('upgrade', (req, socket, head) => endpoint.handleUpgrade(req, socket, head, {dialect:'native'}));

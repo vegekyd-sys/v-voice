@@ -1792,7 +1792,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (process.env.VOICE_DEVICES_FILE) {
       const {createDeviceEndpoint,parseDeviceEntries} = await import('../realtime-direct-tools/device-endpoint.mjs');
       const {createVolumeStore} = await import('../realtime-direct-tools/device-volume.mjs');
-      deviceEndpoint = createDeviceEndpoint({directVoice,ultra:ultraVoice,wsModule,audit:transcriptLog.audit,
+      const {readFileSync:readOrder}=await import('node:fs');
+      const orders=join(dirname(process.env.VOICE_DEVICES_FILE),'phone-orders');
+      deviceEndpoint = createDeviceEndpoint({directVoice,ultra:ultraVoice,
+        phoneOrder:ref=>JSON.parse(readOrder(join(orders,ref+'.json'),'utf8')),wsModule,audit:transcriptLog.audit,
         // Spoken volume changes; without a file they last until the service restarts.
         volumeStore:createVolumeStore({file:process.env.VOICE_DEVICE_VOLUME_FILE ?? null}),
         devices:parseDeviceEntries(JSON.parse(await readFile(process.env.VOICE_DEVICES_FILE,"utf8")),process.env.VOICE_ENTRIES_FILE?JSON.parse(await readFile(process.env.VOICE_ENTRIES_FILE,'utf8')):[]),

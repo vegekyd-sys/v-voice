@@ -11,7 +11,7 @@ export const NORMAL_CLOSE = new Set(['device','session','session-ended','idle','
 
 /** `host`: the Host header Voice expects when the socket arrives through a local
  * forward (an SSH tunnel to a hosted Voice checks Host against its public origin). */
-export function connectVoiceDevice({url, token, wsModule, host = null, readyTimeoutMs = 8000, firmware = 'pstn-bridge-0.1'}) {
+export function connectVoiceDevice({url, token, wsModule, reportRef, host = null, readyTimeoutMs = 8000, firmware = 'pstn-bridge-0.1'}) {
   const link = new EventEmitter();
   const ws = new wsModule.WebSocket(url, {headers:{authorization:`Bearer ${token}`, ...(host ? {host} : {})}});
   let state = 'connecting', voiceSessionId = null;
@@ -35,7 +35,7 @@ export function connectVoiceDevice({url, token, wsModule, host = null, readyTime
     if (state === 'closed') return;
     if (binary) {if (state === 'ready') link.emit('audio', Buffer.from(data));return;}
     let event;try {event = JSON.parse(data.toString());} catch {return;}
-    if (event.type === 'hello' && state === 'hello') {state = 'starting';send({type:'call.start'});return;}
+    if (event.type === 'hello' && state === 'hello') {state = 'starting';send({type:'call.start',reportRef});return;}
     if (event.type === 'call.started') {voiceSessionId = event.voiceSessionId;return;}
     if (event.type === 'call.ready') {
       if (event.inputSampleRate !== VOICE_UPLINK_RATE || event.outputSampleRate !== VOICE_DOWNLINK_RATE) return fail('audio-format', 'Unexpected Voice sample rates');
@@ -54,6 +54,7 @@ export function connectVoiceDevice({url, token, wsModule, host = null, readyTime
   Object.defineProperties(link, {voiceSessionId:{get:() => voiceSessionId}, ready:{get:() => state === 'ready'}});
   return Object.assign(link, {
     sendAudio(pcm16k) {if (state === 'ready' && ws.readyState === 1) ws.send(pcm16k, {binary:true});},
+    answered(ref) {if (state === 'ready') send({type:'pstn.answered',ref});},
     playback(speaking) {if (state === 'ready') send({type:'playback.state', speaking});},
     bargeIn() {if (state === 'ready') send({type:'barge-in'});},
     end() {if (state === 'ready') send({type:'call.end'});else fail('cancelled');},

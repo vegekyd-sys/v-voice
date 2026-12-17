@@ -98,7 +98,7 @@ class DeviceCallClient extends EventEmitter {
   }
 }
 
-export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,devices = [],wsModule,path = '/device/voice',xiaozhiPath = null,otaPath = null,xiaozhiPublicUrl = null,audit = () => {},isSessionBusy = () => false,
+export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,phoneOrder=null,devices = [],wsModule,path = '/device/voice',xiaozhiPath = null,otaPath = null,xiaozhiPublicUrl = null,audit = () => {},isSessionBusy = () => false,
   now = Date.now,idleMs = 15000,initialIdleMs = 12000,followUpMs = 10000,chatterMs = 30000,chatterSpeechGraceMs = 15000,toolHoldMs = 180000,
   staleSpeechMs = 6000,
   unheardTurnMs = 5000,inputSilentMs = 3000,inputLoudRms = 300,maxCallMs = 1800000,tickMs = 1000,pingMs = 20000,maxBufferedBytes = DEVICE_PLAYOUT_MAX_BYTES,stallMs = 20000,uplinkGapMs = 300,uplinkFillMs = 100,robotEvaluate = null,volumeStore = createVolumeStore(),visionPath = null,describeImage = null}) {
@@ -126,16 +126,29 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,devic
   };
 
   function startCall(connection, request = {}) {
-    const {device, ws} = connection;
+    const {ws} = connection;
+    let device=connection.device;
+    const ref=request.reportRef;
+    if(ref!==undefined){
+      try {
+        if(typeof ref!=='string'||!/^[a-f0-9-]{36}$/u.test(ref)||!phoneOrder)throw Error();
+        const order=phoneOrder(ref);
+        if(order.deviceId!==device.id||!(order.expires>now())||device.model!=='ultra'||device.models.length!==1||
+           device.robot||device.mac||device.camera||device.multiSpeaker||
+           !/^agent:makaron:feishu:(group:oc_|direct:ou_)[a-zA-Z0-9_]+$/u.test(order.sessionKey))throw Error();
+        // A scoped order can only select the isolated goal, never a personal identity.
+        device={...device,sessionKey:order.sessionKey,rehearsal:reservationBrief(order.brief)};
+      }catch{return sendJson(ws,{type:'call.error',reason:'invalid-order'});}
+    }
     const directVoice = device.rehearsal
       ? reservationVoice({brief:device.rehearsal,ultra,audit,now})
       : personalVoice;
     if (admissionBlocked()) return sendJson(ws, {type:'call.error',reason:'updating',message:'V 正在更新，请稍后再试'});
     if (connection.call) return sendJson(ws, {type:'call.error',reason:'busy',message:'上一次对话还没有结束'});
-    if (isSessionBusy(device.sessionKey) || [...connections.values()].some(c => c !== connection && c.call && c.device.sessionKey === device.sessionKey)) return sendJson(ws, {type:'call.error',reason:'session-busy',message:'这个会话正在另一台设备上通话'});
+    if (isSessionBusy(device.sessionKey) || [...connections.values()].some(c => c !== connection && c.call && c.call.sessionKey === device.sessionKey)) return sendJson(ws, {type:'call.error',reason:'session-busy',message:'这个会话正在另一台设备上通话'});
     const model = request.model === undefined ? device.model : request.model;
     if (!device.models.includes(model)) return sendJson(ws, {type:'call.error',reason:'model',message:'这个音箱没有开放该语音模型'});
-    const call = {connection,model,startedAt:now(),readyAt:0,lastActivityAt:now(),replyEndedAt:0,userTurns:0,outputBytes:0,inputBytes:0,playing:false,ended:false,client:null,id:null,timer:null,
+    const call = {connection,model,ref,sessionKey:device.sessionKey,isolated:!!device.rehearsal,startedAt:now(),readyAt:0,lastActivityAt:now(),replyEndedAt:0,userTurns:0,outputBytes:0,inputBytes:0,playing:false,ended:false,client:null,id:null,timer:null,
       tools:new Map(),lastAudioAt:0,speechSince:0,lastLoudInputAt:0,askedAgainFor:0,
       // V's own side of the exchange: what a tool hold is measured from, so
       // room speech alone cannot keep a hold open.
@@ -392,7 +405,7 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,devic
       }
       // Debug only (off unless VOICE_DEVICE_DUMP_DIR is set): raw uplink per call
       // for diagnosing device audio processing. Never enable in normal use.
-      if (!connection.device.rehearsal && process.env.VOICE_DEVICE_DUMP_DIR) {
+      if (!call.isolated && process.env.VOICE_DEVICE_DUMP_DIR) {
         try {appendFileSync(`${process.env.VOICE_DEVICE_DUMP_DIR}/${call.id}.pcm`, pcm);} catch {}
       }
       call.client.emit('message', pcm, true);
@@ -403,6 +416,14 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,devic
     if (event.type === 'hello') {connection.firmware = String(event.firmware ?? '').replace(/[^a-zA-Z0-9._+-]/g,'').slice(0,80) || null;if(connection.firmware)firmwareReports.set(connection.device.id,{version:connection.firmware,reportedAt:now()});return sendJson(connection.ws, {type:'hello',deviceId:connection.device.id,accessContext:connection.device.accessContext,model:connection.device.model,models:connection.device.models});}
     if (event.type === 'call.start') return startCall(connection, event);
     if (!call) return;
+    // Correlation only: never accept a chat, caller or destination from the wire.
+    if (event.type === 'pstn.answered') {
+      if (call.readyAt && !call.answered && call.ref && call.ref===event.ref) {
+        call.answered = true;
+        audit({type:'device.call',stage:'answered',voiceSessionId:call.id,deviceId:connection.device.id,ref:event.ref});
+      }
+      return;
+    }
     if (event.type === 'call.end') return call.end('device');
     if (event.type === 'playback.state' && typeof event.speaking === 'boolean') {
       if (call.playing && !event.speaking) {call.replyEndedAt = now();call.turnSinceReply = false;}
@@ -482,9 +503,9 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,devic
       firmware:firmwareReports.get(d.id) ?? null})),
     activeCalls: () => [...connections.values()].filter(c => c.call).length,
     // v-voice calls active: which device, model and since when; no audio or words.
-    callDetails: () => [...connections.values()].filter(c => c.call).map(c => ({deviceId:c.device.id,sessionKey:c.device.sessionKey??null,
+    callDetails: () => [...connections.values()].filter(c => c.call).map(c => ({deviceId:c.device.id,sessionKey:c.call.sessionKey??null,
       model:c.call.model??null,startedAt:c.call.startedAt,connecting:!c.call.readyAt,voiceSessionId:c.call.id??null})),
-    busy: sessionKey => [...connections.values()].some(c => c.call && c.device.sessionKey === sessionKey),
+    busy: sessionKey => [...connections.values()].some(c => c.call && c.call.sessionKey === sessionKey),
     connected: () => [...connections.values()].map(c => ({deviceId:c.device.id,inCall:Boolean(c.call),connectedAt:c.connectedAt})),
     handleUpgrade(req, socket, head, {dialect = 'native'} = {}) {
       if (admissionBlocked()) {socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}

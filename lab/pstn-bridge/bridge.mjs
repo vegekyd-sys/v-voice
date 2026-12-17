@@ -107,6 +107,7 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
 
       const onReady = ready => {
         voiceSessionId = ready.voiceSessionId;
+        if (voice.reportRef) link.answered(voice.reportRef);
         audit({type:'pstn.voice-ready', attemptId:uuid, voiceSessionId, latencyMs:now() - answeredAt, prewarmed});
         // "喂？" said while Voice was connecting is still the callee's first turn.
         for (const pcm of early) link.sendAudio(pcm);early = [];earlyBytes = 0;

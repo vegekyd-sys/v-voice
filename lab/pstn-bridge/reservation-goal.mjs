@@ -4,9 +4,9 @@ import {reservationBrief} from './reservation.mjs';
 
 const tool = {
   type:'function', name:'reservation_update',
-  description:'记录前台刚刚明确提供的新事实。一次一个，不确定就先澄清。unavailable 只排除指定时间；full 表示当晚普通座全满。fee 是收费包间，不是可直接接受的座位。reopened 仅当前台明确告知原先满座时间刚退桌、重新有位且符合条件时使用。offer 只指符合要求的普通座；confirmed 必须在复述后另听到店员明确登记。',
+  description:'记录前台刚刚明确提供的新事实。alternative 记录其他可选时间（不代表同意）；不确定就先澄清。unavailable 只排除指定时间；full 表示当晚普通座全满。fee 是收费包间，不是可直接接受的座位。reopened 仅当前台明确告知原先满座时间刚退桌、重新有位且符合条件时使用。offer 只指符合要求的普通座；confirmed 必须在复述后另听到店员明确登记。',
   parameters:{type:'object', additionalProperties:false, required:['event'],properties:{
-    event:{type:'string',enum:['unavailable','full','fee','fee_known','waitlist','reopened','offer','confirmed','stop']},
+    event:{type:'string',enum:['unavailable','full','fee','fee_known','waitlist','alternative','reopened','offer','confirmed','stop']},
     time:{type:'string',description:'明确的 HH:MM 时间，不要把不完整的数字猜成日期或时间'},
     date:{type:'string',description:'YYYY-MM-DD'}, party:{type:'integer'}, branch:{type:'string'}, alias:{type:'string'},
     yuan:{type:'number',minimum:0,description:'明确的额外收费金额，非百分比'},
@@ -18,22 +18,27 @@ export function reservationGoal(input) {
   const remaining = new Set(times);
   let fee = false, amount, waitlist = false, offered, terminal;
   let turn = 0, offerTurn = -1, stopTurn = -1;
+  const alternatives = new Set();
   const state = () => [
     branch+'，'+date+'，'+party+'位，留名'+alias+'。只接受普通座，无额外收费，靠窗优先。',
-    terminal === 'not-booked' ? '暂未订位，电话仍接通。不主动追问；若店员主动提供刚退的合规新座，用 reopened 继续核实并办理，不能说电话已经结束。' :
-    terminal ? '演练结束：'+terminal+'。只简短道别，不再追问。' :
-      offered ? '待核实登记：'+offered+'。复述门店、日期、时间、人数和留名，等待前台确认。' :
-      remaining.size ? '尚可询问（按优先顺序）：'+[...remaining].join('、')+'。已否定的时段不再问。' :
-      '普通座已满。不要重复问普通座。只收集新选项，否则道谢结束。',
-    offered ? "此前收费仅指包间，与新普通座无关。" : fee ? (amount === undefined ? '有额外费用，问清金额即可，不要承诺。' : '额外收费'+amount+'元已知，不再问金额，也不接受。') : '',
+    alternatives.size ? '可带回的其他时间（尚未同意）：'+[...alternatives].join('、') : '',
+    terminal === 'not-booked' ? '暂未订位。电话仍接通，对方有新信息可继续沟通。可以不订，不用追问。' :
+    terminal ? '已登记：'+offered+'，保留原订位，不擅自更改。' :
+      offered ? '待核实登记：'+offered+'。有位不等于已登记。' :
+      remaining.size ? '仍可直接接受的时间：'+[...remaining].join('、')+'。已否定的时段不再问。' :
+      '普通座已满。不要重复问普通座。有新的选择可以考虑。',
+    offered && fee ? "此前收费仅指包间，与新普通座无关。" : fee ? (amount === undefined ? '包间收费，金额未知，未授权。' : '额外收费'+amount+'元已知，不再问金额，也不接受。') : '',
     waitlist ? '已知可候补，只带回信息，不代排队。' : '',
   ].filter(Boolean).join('\n');
   const reject = reason => ({ok:false,reason,state:state()});
   return {
     kind:'reservation', title:'代客订位演练',tools:[tool],state,
-    instructions:`你是主动给餐厅打电话的 AI 助手 V。前台开口后自报身份，核对分店并询问首选时间。自然口语，每轮只问一个尚未解答的问题。
-按最新进度行动。明确包间金额时先用 fee_known 记录金额，再回应或道别。新事实先用 reservation_update 记录，再根据结果回复。听到孤立数字先问含义。没位时考虑其他获准时段、问清包间费用或候补可能，不要反复索要同一条件；没有新选项就结束。前台主动提出退桌可用时用 reopened 更新，不主动重问。offer、reopened 和 confirmed 都要填本次门店、日期、时间、人数、留名，免费不要填 yuan。听到已登记后记录 confirmed 并复述时间、人数和保留截止时间再告别。未明确授权的条件只收集不承诺，不给电话、不付款、不留候补。不能把有位说成已订。
-这是封闭演练，只有本次订位能力。无关请求简短婉拒，不因此重问上个问题。对方说再见或不继续就记录 stop，结束后不恢复私人助理身份。`,
+    // An external party never gets the ordinary assistant's tools, even after a farewell.
+    isolated:true,
+    instructions:`你是替客人联系餐厅的 AI 助手 V，开场表明身份。目标是帮客人找到合适的用餐安排，不是非订成不可。
+根据对方的回答自己决定说法、顺序、问什么以及何时收尾，不套话，也不用把所有选项问完。优先理解客人的实际需要；靠窗只是偏好。发现更好的选择可以主动了解、比较，有合适的就把握，没有也可以把有价值的备选带回。对方仍在说话就仍在通话，道别不是断线。
+授权范围：本店、当日、约定人数和获准时间内的无额外费用普通座。范围外只了解不承诺；不付订金、不留私人电话、不代排队或改掉已有预订。仅办理本次演练，婉拒无关请求。
+用 reservation_update 保存有用事实。其他时间用 alternative，退桌用 reopened，明确包间费用用 fee_known。offer、reopened、confirmed 填门店、日期、时间、人数、留名，免费省略 yuan。核实关键信息后，前台明确登记才是 confirmed；没订成如实记录。工具记录进度，不规定话术。`,
     heard(text = '') {
       turn++;
       // Retain an explicit room surcharge even if the model goes straight
@@ -44,11 +49,14 @@ export function reservationGoal(input) {
         fee = true; amount = Number(quote[1]);
       }
     },
-    result() {return {status:terminal ?? 'unknown', ...(terminal==='confirmed'?{time:offered}:{}),fee,amount,waitlist};},
+    result() {return {status:terminal ?? 'unknown', ...(terminal==='confirmed'?{time:offered}:{}),fee,amount,waitlist,...(alternatives.size?{alternatives:[...alternatives]}:{})};},
     call(name, a) {
       if (name !== tool.name || terminal === 'confirmed' || !turn || !a || typeof a !== 'object') return reject('inactive');
-      if (terminal === 'not-booked' && (a.event !== 'reopened' || turn <= stopTurn)) return reject('inactive');
+      if (terminal === 'not-booked' && turn <= stopTurn) return reject('inactive');
       switch (a.event) {
+        case 'alternative':
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/u.test(a.time) || times.includes(a.time)) return reject('check-terms');
+          alternatives.add(a.time); break;
         case 'unavailable':
           if (!remaining.delete(a.time)) return reject('not-an-open-slot');
           if (offered === a.time) offered = undefined;

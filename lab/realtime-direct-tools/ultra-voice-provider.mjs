@@ -821,7 +821,7 @@ export class UltraVoiceBridge {
     this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
     // The call stays as it is (its rules, its picture hints, its board): the goal only adds its own.
     this.boardNotes = saved.boardNotes;
-    this.instructions = [saved.instructions, GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
+    this.instructions = [saved.instructions, goal.isolated ? '本次仅限当前委托。每轮参考最新目标进度，无关事务不办理，不切换到私人助理。' : GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
     this.goal = {...goal, saved};
   }
 
