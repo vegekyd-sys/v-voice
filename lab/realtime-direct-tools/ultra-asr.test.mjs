@@ -426,7 +426,9 @@ test('a near-complete dialect preview can receive its correction just after 350 
   t.mock.timers.enable({apis:['setTimeout']});
   for(const [lid,tail,delayMs,corrected] of [
     ['speech_dia_wuu',28,354,true],[undefined,48,355,true],
-    ['speech_dia_wuu',28,405,false],[undefined,220,355,false],
+    ['speech_dia_wuu',89,499,true],['speech_dia_wuu',28,505,false],
+    ['speech_dia_xina',25,420,true],['speech_dia_wuu',121,355,false],
+    [undefined,28,405,false],['others',28,405,false],[undefined,220,355,false],
     ['speech_mand',28,221,false],['speech_dia_cant',28,10,false],
   ]){
     const {streams:pair,create}=streams(),heard=[];

@@ -266,9 +266,8 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     pending = {line, previous, conflict, at:performance.now()};
     if (split || (!empty && !conflict && !canCorrect(line.additions)) || !previewReady || previewLost) return commit();
     if (match || !inProgress || boundaries.size) return commit(match);
-    // On dialect speech (also reported without a lid), accurate corrections
-    // arrived at 354–355 ms. Only a preview already within one packet of
-    // the same sentence end gets the rest of the fourth packet interval.
+    // Near the same sentence end, corrections with no language ID
+    // sometimes arrived just beyond the 350 ms window.
     let limit = DIALECT_CORRECTION_MS;
     if (conflict) {
       // A sentence after a long pause had no specific language
@@ -277,7 +276,12 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       limit = line.additions.lid_lang === 'others' && remaining <= ALIGN_MS
         ? CORRECTION_MS : PACKET_MS;
     } else if (line.additions?.lid_lang === 'speech_mand') limit = CORRECTION_MS;
-    else if (!empty && remaining <= PACKET_MS) limit = 4 * PACKET_MS;
+    else if (!empty && remaining <= PACKET_MS) {
+      // A dialect correction arrived 499 ms after the sentence result.
+      // Only a confirmed, correctable dialect with an aligned live preview
+      // gets a fifth packet. Arrival, new input or a fault ends the wait.
+      limit = (DIALECTS.has(line.additions?.lid_lang) ? 5 : 4) * PACKET_MS;
+    }
     pending.timer = setTimeout(() => commit(), limit);
     pending.timer.unref?.();
   }
