@@ -131,7 +131,7 @@ function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = 
     return {prepare:session.prepare,anticipate:session.anticipate,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
       close:session.close,abort:()=>controller.abort()};
   }
-  return {start, sockets,reports,pcm,old,warm:forReply.warm,release:forReply.release,discard:forReply.discard};
+  return {start, sockets,reports,pcm,old,warm:forReply.warm,prime:forReply.prime,release:forReply.release,discard:forReply.discard};
 }
 
 test('Seed 3 prefers recent fast edges only among current OS DNS answers',async()=>{
@@ -1004,4 +1004,74 @@ test('tool arguments are never interpreted as expression controls',async()=>{
   assert.deepEqual(r.toolCalls,[{callId:'1',name:'search',args}]);
   assert.deepEqual(r.requests.map(q=>q.text),['[happy]好呀。']);
   assert.equal(r.history.at(-1).tool_calls[0].function.arguments,JSON.stringify(args));
+});
+
+test('prime overlaps only the empty init with a draft and keeps an unbound language alternative',async()=>{
+  for(const lang of ['auto','fr']) {
+    const a=trial();
+    a.warm({speaking:true});
+    const [early,standby]=a.sockets;
+    early.open();
+    a.prime();a.prime();
+    early.message(ready);
+    standby.open();
+    assert.deepEqual(early.sent.map(x=>x.event),['init']);
+    assert.equal(early.sent[0].language_code,'auto');
+    assert.deepEqual(standby.sent,[]);
+    const r=a.start();
+    r.anticipate('auto');
+    const p=r.send('Bonjour !',{language:lang});
+    const chosen=lang==='auto'?early:standby;
+    if (lang==='fr') standby.message(ready);
+    assert.equal(chosen.sent[0].language_code,lang);
+    assert.deepEqual(chosen.sent.map(x=>x.event),['init','text','flush']);
+    assert.equal(a.sockets.flatMap(s=>s.sent).filter(e=>e.event==='text').length,1);
+    chosen.message(audio(1,2));chosen.message(final('FLUSHED'));
+    await p;r.close();
+    assert.deepEqual(a.old,[]);
+    assert.ok(a.sockets.every(s=>s.readyState===3));
+  }
+});
+
+test('a spoken forecast can change while waiting for Ultra without sending a draft',async()=>{
+  const a=trial();
+  a.warm({speaking:true});
+  a.sockets[0].open();a.sockets[1].open();
+  a.prime();a.sockets[0].message(ready);
+  const r=a.start();
+  r.anticipate('zh-CN-x-shanghai');
+  r.prepare('ja');
+  const p=r.send('おはよう。',{language:'ja'});
+  for (const ws of a.sockets) if (ws.readyState===0) ws.open();
+  for (const ws of a.sockets) if (ws.readyState===1) ws.message(ready);
+  await tick();
+  const selected=a.sockets.filter(ws=>ws.sent.some(e=>e.event==='text'));
+  assert.equal(selected.length,1);
+  assert.equal(selected[0].sent[0].language_code,'ja');
+  selected[0].message(audio(1,2));selected[0].message(final('FLUSHED'));
+  await p;r.close();
+  assert.deepEqual(a.old,[]);
+});
+
+test('a long playback tail preserves a flushed same-call stream for the next question with a finite lifetime',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const finish of ['reply','timeout','close']) {
+    const a=trial(), prior=await completedCallTurn(a);
+    a.warm({playbackMs:34000});
+    a.sockets[1].open();
+    t.mock.timers.tick(15500);
+    assert.equal(prior.readyState,1);
+    assert.equal(a.sockets[1].readyState,1);
+    if (finish==='reply') {
+      a.warm({speaking:true});a.prime();
+      const r=a.start(()=>true);
+      const p=r.send('是啊。');
+      assert.deepEqual(prior.sent.map(e=>e.event),['init','text','flush','text','flush']);
+      prior.message(audio(1,2));prior.message(final('FLUSHED'));
+      await p;r.close();a.release();
+    } else if (finish==='timeout') t.mock.timers.tick(9000);
+    else a.release();
+    assert.ok(a.sockets.every(s=>s.readyState===3));
+    assert.deepEqual(a.old,[]);
+  }
 });

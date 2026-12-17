@@ -677,6 +677,7 @@ export class UltraVoiceBridge {
         return;
       }
       speculation.onQuiet = null;
+      this.openSpeech?.prime?.();
       speculation.controller = new AbortController();
       speculation.startedAt = this.now();
       if (this.input) this.input.draftsStarted = (this.input.draftsStarted ?? 0) + 1;
@@ -961,7 +962,14 @@ export class UltraVoiceBridge {
         if (response.said.length === 1 && this.deferredResult) this.flushResult();
         this.request.onTranscript?.('assistant', caption, false, source, {responseId: response.id});
       },
-      emit: pcm => { if (response.live) this.request.onAudio?.(pcm, {responseId: response.id, ...(source ? {source} : {})}); },
+      emit: pcm => {
+        if (!response.live) return;
+        const now = this.now();
+        const through = response.playoutUntil ?? now;
+        response.maxPcmGapMs = Math.max(response.maxPcmGapMs ?? 0, now - through);
+        response.playoutUntil = Math.max(now, through) + pcm.length / 48;
+        this.request.onAudio?.(pcm, {responseId: response.id, ...(source ? {source} : {})});
+      },
       failed: error => {
         if (this.openSpeech) response.synthesisFailed = true;
         this.request.onDiagnostic?.({stage: 'ultra-tts-failed', message: String(error?.message ?? error).slice(0, 120)});
@@ -993,7 +1001,9 @@ export class UltraVoiceBridge {
     if (said) this.request.onTranscript?.('assistant', said, true, response.source, {responseId: response.id});
     // The caller can answer with a single syllable. Start the next empty
     // handshake while the phone is still playing this reply.
-    if (said && !this.held && !this.responses.size && status === 'completed') this.openSpeech?.warm?.();
+    if (said && !this.held && !this.responses.size && status === 'completed') {
+      this.openSpeech?.warm?.({playbackMs:Math.max(0, (response.playoutUntil ?? 0)-this.now())});
+    }
     if (this.response === response) this.response = null;
     if (response.announced) this.request.onResponseDone?.({responseId: response.id, status});
     // afterReply in the shared session otherwise waits out a 10 s watchdog.
