@@ -229,6 +229,11 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-outbound.20261218.1',date:'2026-12-18',
+    title:'电话外呼 · 带着目标打电话',status:'released',
+    items:['授权用户可委托 V 拨打电话。每通电话单独说明目的和可决定的范围，接通后 V 主动问候，结束后纪要回到发起会话。','电话与网页、电视共用 Ultra 的断句、附和与打断判断。'],
+  },
+  {
     version:'voice-edu-layout.20261217.1',date:'2026-12-17',
     title:'教学版 · 手机、平板和电脑的课堂布局（候选版）',status:'candidate-validation',
     items:['手机顶部切换谁来讲，点字幕查看对话。平板和电脑按屏幕宽度给课件、字幕和翻页按钮留出空间。'],
