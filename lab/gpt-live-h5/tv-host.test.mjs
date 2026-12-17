@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {createCallView} from './call-view.mjs';
 import {installTvHost,tvDefaultModel} from './tv-host.mjs';
 
-test('TV defaults to Doubao and reports unavailable rather than choosing Grok',()=>{
+test('TV prefers Ultra for live lessons and falls back to Doubao only when unavailable',()=>{
+  const models = [{id:'seeduplex',available:true},{id:'ultra',available:true}];
+  assert.deepEqual(tvDefaultModel(models),{model:'ultra',available:true});
+  models[1].available=false;
+  assert.deepEqual(tvDefaultModel(models),{model:'seeduplex',available:true});
   assert.deepEqual(tvDefaultModel([{id:'grok',available:true},{id:'seeduplex',available:true}]),{model:'seeduplex',available:true});
   assert.deepEqual(tvDefaultModel([{id:'grok',available:true}]),{model:'seeduplex',available:false});
 });
