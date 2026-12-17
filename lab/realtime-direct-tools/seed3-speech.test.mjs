@@ -1082,3 +1082,30 @@ test('a long playback tail preserves a flushed same-call stream for the next que
     assert.deepEqual(a.old,[]);
   }
 });
+
+test('a language change can finish init during inference while an eligible previous stream stays available',async()=>{
+  for (const actual of ['auto','fr','ja']) {
+    const a=trial(), prior=await completedCallTurn(a);
+    a.warm();
+    const other=a.sockets[1];
+    other.open();
+    const r=a.start(()=>true);
+    r.anticipate('fr');
+    assert.deepEqual(other.sent.map(e=>e.event),['init']);
+    assert.equal(other.sent[0].language_code,'fr');
+    assert.notEqual(other.sent[0].session_id,prior.sent[0].session_id);
+    other.message(ready);
+    r.prepare(actual);
+    const talk=r.send('OK.',{language:actual});
+    for(const ws of a.sockets.slice(2)){ws.open();ws.message(ready);}
+    await tick();
+    const chosen=actual==='auto'?prior:actual==='fr'?other:a.sockets[2];
+    assert.equal(a.sockets.flatMap(s=>s.sent).filter(e=>e.event==='text').length,2);
+    assert.equal(chosen.sent[0].language_code,actual);
+    assert.equal(chosen.sent.at(-2).content,'OK.');
+    chosen.message(audio(1,2));chosen.message(final('FLUSHED'));
+    await talk;r.close();a.release();
+    assert.ok(a.sockets.every(s=>s.readyState===3));
+    assert.deepEqual(a.old,[]);
+  }
+});

@@ -420,17 +420,25 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         let anticipated = previous?.language ?? stream?.config?.language_code, competing, otherId, backupId;
         const stop = error => { competing?.stop(); reserve?.stop(); stream?.stop(error); };
         const interrupt = () => stop(Error('Seed3 interrupted'));
-        function changePronunciation() {
+        function changePronunciation(language, inline) {
           stream.stop();
+          // A reserve prepared from the caller's language is still only
+          // a prediction. A third language or a script must get a fresh init.
+          if (reserve?.config && (!inline || reserve.config.language_code !== language)) reserve.stop();
           stream = reserve && !reserve.closed ? reserve : connect();
-          reserve = stream.latency > WARM_RTT_MS ? connect(stream.address) : null;
-          id = randomUUID();
+          reserve = !stream.initialized && stream.latency > WARM_RTT_MS ? connect(stream.address) : null;
+          id = stream.config?.session_id ?? randomUUID();
           anticipated = previous = null;
         }
         function select(language,inline) {
           if (!stream || activeLanguage || denied) return;
           if (anticipated && (language !== anticipated || !inline || stream.closed)) {
-            changePronunciation();
+            changePronunciation(language,inline);
+          } else if (reserve?.config) {
+            // Ultra kept the original pronunciation. Do not race a bound
+            // alternate against a stream in another language.
+            reserve.stop();
+            reserve = null;
           } else if (!anticipated && reserve && !reserve.closed && (stream.closed || reserve.latency < stream.latency)) {
             [stream,reserve] = [reserve,stream];
           }
@@ -451,19 +459,17 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           // It never selects the actual voice language or submits text.
           anticipate(language) {
             if (denied || activeLanguage || signal.aborted) return;
-            if (anticipated && anticipated !== language && !previous && stream?.config) {
-              // A confirmed language is a stronger estimate than auto. Give
-              // the new language time to initialize without committing text.
+            // Preserve the previous pronunciation if the user switches back.
+            // Give a healthy standby the whole model turn to prepare the new
+            // language. It uses an unrelated session and receives no words.
+            if (anticipated && anticipated !== language) {
+              if (reserve && !reserve.closed && reserve.latency <= FIRST_CLAUSE_SETUP_MS) {
+                reserve.prepare(settings(randomUUID(),language,true));
+                return;
+              }
               changePronunciation();
               if (!reserve) reserve = connect(stream.address);
-            }
-            // A retained stream has a fixed pronunciation. If the likely
-            // next one differs and the sole standby is slow, give the latter
-            // a second path while Ultra writes. Bind neither to the estimate.
-            if (previous && anticipated !== language &&
-                (!reserve || reserve.closed || reserve.latency > WARM_RTT_MS)) {
-              changePronunciation();
-              return;
+              if (!Number.isFinite(stream.latency) && !Number.isFinite(reserve.latency)) return;
             }
             // Never tie up the only live socket with an estimate. A model
             // can deliberately switch languages or let the vendor detect it.
