@@ -1494,3 +1494,34 @@ test('a redial waiting for the network ends when the caller dials or hangs up; i
  f.setNow(130001);wait.callback();await settle();
  assert.equal(dials.length,3,'nothing dialled after the window');assert.equal(f.view.get().failureCode,'RELAY_CLOSED');
 });
+
+test("classroom mic: manual interruption survives a progress update, manual mute survives questions and exit", async t => {
+  let actions;
+  const f = await fixture(t, {contentView: {reset() {}, render() {}}, mountCallUi: (_document, _view, ui) => { actions = ui.actions; }});
+  await f.context.startCall();
+  const active = vm.runInContext('call', f.context);
+  let started = false;
+  active.startBoard = () => { started = true; };
+  const mic = active.stream.getAudioTracks()[0];
+  const update = (seq, listen) => f.context.applyLessonState(active, {seq, listen, lessonId:'sun', screenIndex:0});
+  active.boardPhotos = new Map([['sun', Promise.resolve(null)]]);
+  update(1, false);
+  assert.equal(active.boardPhotos.has('sun'), false, 'a previously missed image can now be a published diagram');
+  assert.equal(started, true);
+  assert.equal(mic.enabled, false);
+  actions.mute();
+  update(2, false);
+  assert.equal(mic.enabled, true);
+  update(3, true);
+  update(4, false);
+  assert.equal(mic.enabled, false);
+  update(3, true);
+  assert.equal(mic.enabled, false, 'late poll must not reopen the mic');
+  update(5, true);
+  assert.equal(mic.enabled, true);
+  actions.mute();
+  update(6, false);
+  update(7, true);
+  f.context.applyLessonState(active, null);
+  assert.equal(mic.enabled, false);
+});

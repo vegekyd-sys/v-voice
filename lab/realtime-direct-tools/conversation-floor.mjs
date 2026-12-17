@@ -139,6 +139,9 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
   function cut(s, floor) {
     const id = floor.responseId;
     keepCutRest(s, floor.position);
+    // What of the line had been heard when it was cut (a lesson goes on from there, not from where its text had got).
+    const position = floor.position, chars = Array.from(s.playbackText?.text ?? '');
+    if (chars.length && position?.totalMs > 0) emit(s, {type: 'speech.cut', responseId: id, said: chars.slice(0, Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('')});
     retire(s, id);
     clearReply(s, 'addressed', {retiredResponseId: id});
     open(s);
@@ -317,6 +320,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
 
   // One turn policy across surfaces. Only delivery, authorization and context
   // belong to the host. A held turn must not leak audio, captions or tool calls.
+  const goalOwnsTurn=s=>{try{return s?.goal?.ownsTurn?.()===true;}catch{return false;}};
   function bind(s, request, {traits = traitsOf(s), routeOutput = (_kind, _value, send) => send(), playbackEchoGuard = true, guardReply, logIgnored = true} = {}) {
     const {wordless} = traits;
     return {...request, ...callbacks(s), ...(wordless ? {wordless} : {}),
@@ -355,7 +359,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
         if (source || !holds(s,metadata.responseId)) observe();
         if (role === 'assistant' && !source && !traitsOf(s).ownsToolTurns && guardReply?.(s,text,final,metadata.responseId)) return;
         if (role === 'user' && s.speakerRouting) { s.lastUserAt = now(); s.userSpeaking = !final; return; }
-        if (role === 'user' && final && text.trim() && !metadata.typed) judge(s,text,metadata.turnId);
+        if (role === 'user' && final && text.trim() && !metadata.typed && !goalOwnsTurn(s)) judge(s,text,metadata.turnId);
         const deliver = () => { observe(); request.onTranscript(role,text,final,source,metadata); };
         if (role !== 'assistant') return deliver();
         const send = () => routeOutput('transcript',{role,text,final,source},deliver);

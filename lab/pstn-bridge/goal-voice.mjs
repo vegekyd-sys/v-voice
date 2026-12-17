@@ -29,7 +29,7 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend, convers
   const id = randomUUID();
   const {traitsFor=modelTraits, floorJudge, nativePlaybackPolicy, playbackEchoGuard, speechYield=DEFAULT_SPEECH_YIELD} = conversation;
   const traits = traitsFor('ultra');
-  const s = {id, model:'ultra', surface:'phone', playbackText:createPlaybackText(), userSpeaking:false, lastUserAt:now()};
+  const s = {id, goal, model:'ultra', surface:'phone', playbackText:createPlaybackText(), userSpeaking:false, lastUserAt:now()};
   s.playback = createPlaybackPosition({now, pendingMs:id=>s.downlink?.pendingMs(id)??0});
   let transport, bridge, greet, floor, closed = false;
   const finish = () => {
