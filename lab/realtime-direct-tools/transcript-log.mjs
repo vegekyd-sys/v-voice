@@ -353,10 +353,18 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.confirmed==='boolean')safe.confirmed=event.confirmed;
       return enqueue({...owner,type:event.type,...safe});
     }
+    if(event.type==='goal.closed' && event.kind==='reservation'){
+      if(!['unknown','confirmed','not-booked'].includes(event.status))return false;
+      return enqueue({...owner,type:event.type,kind:'reservation',rehearsal:true,status:event.status,
+        fee:event.fee===true,waitlist:event.waitlist===true,
+        ...(event.fee===true && Number.isFinite(event.amount) && event.amount>=0 ? {amount:event.amount}:{}),
+        ...(event.status==='confirmed' && typeof event.time==='string' && /^([01]\d|2[0-3]):[0-5]\d$/u.test(event.time) ? {time:event.time}:{})});
+    }
     if(event.type==='device.call'){
       // Speaker lifecycle diagnostics: counters and stage names only, no audio.
-      if(!['start','ready','input-speech','closed'].includes(event.stage))return false;
+      if(!['start','ready','answered','input-speech','closed'].includes(event.stage))return false;
       const safe={stage:event.stage};
+      if(event.stage==='answered'&&/^[a-f0-9-]{36}$/u.test(event.ref))safe.ref=event.ref;
       for(const key of ['deviceId','reason'])if(typeof event[key]==='string'&&/^[a-z0-9_-]{1,64}$/u.test(event[key]))safe[key]=event[key];
       for(const key of ['latencyMs','durationMs','inputBytes','outputBytes','userTurns','gatedInputBytes','maxInputGapMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
