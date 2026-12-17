@@ -1006,15 +1006,20 @@ test('tool arguments are never interpreted as expression controls',async()=>{
   assert.equal(r.history.at(-1).tool_calls[0].function.arguments,JSON.stringify(args));
 });
 
-test('prime overlaps only the empty init with a draft and keeps an unbound language alternative',async()=>{
+test('prime overlaps only the empty init with a draft and keeps an unbound language alternative',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
   for(const lang of ['auto','fr']) {
     const a=trial();
     a.warm({speaking:true});
     const [early,standby]=a.sockets;
+    standby.open();
+    a.prime();
+    assert.deepEqual(standby.sent,[]);
+    now+=25;
     early.open();
     a.prime();a.prime();
     early.message(ready);
-    standby.open();
     assert.deepEqual(early.sent.map(x=>x.event),['init']);
     assert.equal(early.sent[0].language_code,'auto');
     assert.deepEqual(standby.sent,[]);
@@ -1033,7 +1038,9 @@ test('prime overlaps only the empty init with a draft and keeps an unbound langu
   }
 });
 
-test('a spoken forecast can change while waiting for Ultra without sending a draft',async()=>{
+test('a spoken forecast can change while waiting for Ultra without sending a draft',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
   const a=trial();
   a.warm({speaking:true});
   a.sockets[0].open();a.sockets[1].open();

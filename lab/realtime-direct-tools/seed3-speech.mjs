@@ -392,8 +392,11 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
       function prime() {
         if (retained || denied || !spare || !alternate || spare.closed || alternate.closed ||
             spare.config || alternate.config) return;
-        const first = spare.latency <= alternate.latency ? spare : alternate;
-        first.prepare(settings(randomUUID(),'auto',true));
+        // An early guess must not bind the only fast path. When both are
+        // healthy the better one remains free for an explicit language.
+        if (Math.max(spare.latency, alternate.latency) > WARM_RTT_MS) return;
+        const second = spare.latency >= alternate.latency ? spare : alternate;
+        second.prepare(settings(randomUUID(),'auto',true));
       }
       function begin({signal, canContinue}) {
         let previous = withdraw();
@@ -406,7 +409,10 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         const pool = take();
         // A primed socket is bound to one pronunciation. Never let it be
         // mistaken for the general-purpose reserve after a latency reorder.
-        if (pool[1]?.config) pool.reverse();
+        if (pool[1]?.config) {
+          if (pool[1].latency > FIRST_CLAUSE_SETUP_MS && pool[0].latency <= WARM_RTT_MS) pool.pop().stop();
+          else pool.reverse();
+        }
         let stream = !old && transport === 'ws' ? previous?.stream ?? pool.shift() ?? connect() : null;
         let reserve = stream ? pool.shift() : null;
         for (const s of pool) s.stop();
@@ -445,15 +451,15 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           // It never selects the actual voice language or submits text.
           anticipate(language) {
             if (denied || activeLanguage || signal.aborted) return;
-            // A retained stream has a fixed pronunciation. If the likely
-            // next one differs and the sole standby is slow, give the latter
-            // a second path while Ultra writes. Bind neither to the estimate.
             if (anticipated && anticipated !== language && !previous && stream?.config) {
               // A confirmed language is a stronger estimate than auto. Give
               // the new language time to initialize without committing text.
               changePronunciation();
               if (!reserve) reserve = connect(stream.address);
             }
+            // A retained stream has a fixed pronunciation. If the likely
+            // next one differs and the sole standby is slow, give the latter
+            // a second path while Ultra writes. Bind neither to the estimate.
             if (previous && anticipated !== language &&
                 (!reserve || reserve.closed || reserve.latency > WARM_RTT_MS)) {
               changePronunciation();
@@ -464,7 +470,12 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             if (!stream || stream.closed || !reserve || reserve.closed || anticipated) return;
             // Leave a uniquely healthy path available for a language switch.
             // If neither is healthy, overlap the first init RTT with writing.
-            if (stream.latency <= WARM_RTT_MS && reserve.latency > WARM_RTT_MS) return;
+            if (stream.latency <= WARM_RTT_MS && reserve.latency > WARM_RTT_MS) {
+              // An already-open reserve can still take the forecast while
+              // the healthy transport remains available for a change.
+              if (reserve.latency > FIRST_CLAUSE_SETUP_MS) return;
+              [stream,reserve] = [reserve,stream];
+            }
             anticipated = language;
             stream.prepare(settings(id,language,true));
           },
