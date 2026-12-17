@@ -1396,3 +1396,54 @@ test('an isolated goal can warm speech but releases audio and history once, on p
   assert.equal(h.bridge.history.length, 1);
   h.bridge.close();
 });
+
+for (const lesson of [false, true]) test('Ultra preserves a long lookup on the next caller turn: '+(lesson?'classroom':'ordinary'), async () => {
+  const ids = Array.from({length: 16}, (_,i)=>'query-'+i);
+  const h = harness({replies: [
+    [{type:'tools',calls:ids.map(id=>({id,name:'web_search',arguments:'{}'}))}],
+    [{type:'text',text:'查到了。'}, {type:'usage',usage:{prompt_tokens:50_000}}],
+    [{type:'text',text:'比较第二组。'}],
+  ]});
+  await h.bridge.connect();
+  if (lesson) h.bridge.setGoal({kind:'lesson',title:'光学',instructions:'解释观察结果',tools:[],state:()=> '折射'});
+  assert.equal(h.bridge.contextTokens,700_000);
+  h.say('比较两种玻璃');
+  await settle();
+  for (const id of ids) h.bridge.submitToolResult(id,{snippet:'光'.repeat(2100)});
+  await settle();
+  h.say('刚才第二组呢');
+  await settle();
+  const sent = h.requests.at(-1);
+  assert.ok(sent.messages.some(m=>m.content==='比较两种玻璃'));
+  assert.deepEqual(sent.messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),ids);
+  assert.ok(sent.tools.some(t=>t.function.name==='web_search'));
+  assert.equal(h.bridge.promptSample.tokens,50_000);
+  h.bridge.close();
+});
+
+test('Ultra uses reported prompt tokens rather than a 700k character cutoff and retires complete turns', async () => {
+  const h=harness({replies:[[{type:'text',text:'收到。'},{type:'usage',usage:{prompt_tokens:699_999}}]]});
+  await h.bridge.connect();
+  const history=h.bridge.history;
+  history.push({role:'user',content:'之前的问题'},{role:'assistant',content:'',tool_calls:[{id:'a'}]},
+    {role:'tool',tool_call_id:'a',content:'data'.repeat(200_000)});
+  h.say('下一题');
+  await settle();
+  assert.equal(h.requests[0].messages.filter(m=>m.role==='tool').length,1);
+  h.say('再看一眼');
+  await settle();
+  const sent=h.requests.at(-1).messages;
+  assert.equal(sent.filter(m=>m.role==='tool'||m.tool_calls).length,0);
+  assert.deepEqual(sent.filter(m=>m.role==='user').map(m=>m.content),['下一题','再看一眼']);
+  h.bridge.close();
+});
+
+test('Ultra over budget preserves the in-flight question and honors a supplied character budget', () => {
+  const {bridge}=harness({options:{historyChars:24}});
+  bridge.history.push({role:'user',content:'旧题'},{role:'assistant',content:'旧回答'},
+    {role:'user',content:'新题'},{role:'assistant',content:'',tool_calls:[{id:'b'}]},{role:'tool',tool_call_id:'b',content:'x'.repeat(120)});
+  bridge.trimHistory();
+  assert.equal(bridge.history[0].content,'新题');
+  assert.equal(bridge.history.length,3);
+  bridge.close();
+});

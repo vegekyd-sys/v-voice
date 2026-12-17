@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 — Ultra long calls (voice-ultra-context.20261217.1)
+
+- Replace the default 24,000-character roll-off with a 700,000-token input target calibrated by provider prompt usage, shared across Ultra calls and lessons.
+
 ## 2026-12-17 — Responsive classroom (voice-edu-layout.20261217.1)
 
 - Dock the phone presenter switch in the header, separate captions from call controls, and fit the tablet and desktop classroom to the available space.

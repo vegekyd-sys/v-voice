@@ -23,6 +23,8 @@ import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provide
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {GOAL_RULES, goalNote} from './call-goal.mjs';
 
+// Input target, not a completion cap. The selected DeepSeek route supports 1,048,576 tokens.
+export const ULTRA_CONTEXT_TOKENS = 700_000;
 export const ULTRA_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 export const ULTRA_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const TTS_ENDPOINT = 'https://openspeech.bytedance.com/api/v3/tts/unidirectional';
@@ -387,9 +389,9 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
-    Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, toolWaitMs, now});
+    Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
@@ -828,13 +830,42 @@ export class UltraVoiceBridge {
     this.goal = {...goal, saved};
   }
 
-  /** Keeps the conversation under `historyChars`, cutting from the front at a caller's turn (never a tool result from its call). */
+  // Calibrate against the last accepted request's actual prompt usage. Only the
+  // changed tail is estimated (roughly three UTF-8 bytes/token); no remote
+  // tokenization round trip on the speech path. An explicit character budget
+  // remains available to callers that supplied one before the token budget.
+  historyWeight({content, tool_calls}) {
+    const body = String(content ?? ''), tools = tool_calls ? JSON.stringify(tool_calls) : '';
+    return this.historyChars != null ? body.length + tools.length
+      : 5 + (Buffer.byteLength(body) + Buffer.byteLength(tools)) / 3;
+  }
+
   trimHistory() {
-    const size = () => this.history.reduce((sum, message) => sum + String(message.content ?? '').length + (message.tool_calls ? JSON.stringify(message.tool_calls).length : 0), 0);
-    while (this.history.length > 2 && size() > this.historyChars) {
-      this.history.shift();
-      while (this.history.length > 1 && this.history[0].role !== 'user') this.history.shift();
+    const budget = this.historyChars ?? this.contextTokens;
+    let weight = this.history.reduce((sum, m) => sum + this.historyWeight(m), 0);
+    let cost = this.historyChars == null && this.promptSample
+      ? this.promptSample.tokens + weight - this.promptSample.weight
+      : weight;
+    if (cost <= budget) return weight;
+    // Keep the latest caller's question and its tool pairs together. Evict
+    // complete older turns in one pass, not a full rescan per evicted turn.
+    const latest = this.history.findLastIndex(m => m.role === 'user');
+    let cut = 0;
+    while (cut < latest && cost > budget) {
+      const removed = this.historyWeight(this.history[cut++]);
+      weight -= removed;
+      cost -= removed;
+      while (cut < latest && this.history[cut].role !== 'user') {
+        const next = this.historyWeight(this.history[cut++]);
+        weight -= next;
+        cost -= next;
+      }
     }
+    if (cut) {
+      this.history.splice(0, cut);
+      this.promptSample = null;
+    }
+    return weight;
   }
 
   /** Replays a stream that may have started before anyone reads it. */
@@ -989,6 +1020,8 @@ export class UltraVoiceBridge {
     if (floor && !note) {
       note = ultraFloorNote(this.floorPosition ?? null);
     }
+    // Tool results can grow the prompt even without a new caller utterance.
+    const promptWeight = this.trimHistory();
     const response = this.beginResponse({leadIn, replace: speechEnd !== null, floor, holdMs, waitForTail});
     response.duringTool = this.toolsOut();
     if (response.duringTool && speechEnd !== null) this.calls.followedUp();
@@ -1014,7 +1047,11 @@ export class UltraVoiceBridge {
         while (response.inputWait) await response.inputWait;
         if (!response.live) break;
         if (item.type === 'reasoning') firstReasoning ??= this.now();
-        else if (item.type === 'usage') usage = item.usage;
+        else if (item.type === 'usage') {
+          usage = item.usage;
+          if (Number.isSafeInteger(usage?.prompt_tokens) && usage.prompt_tokens > 0)
+            this.promptSample = {tokens: usage.prompt_tokens, weight: promptWeight};
+        }
         else if (item.type === 'tools') calls = this.calls.fresh(item.calls);
         else if (item.type === 'text') {
           firstText ??= this.now();

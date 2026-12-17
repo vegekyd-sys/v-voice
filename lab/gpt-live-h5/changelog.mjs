@@ -229,6 +229,11 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-context.20261217.1',date:'2026-12-17',
+    title:'Ultra · 长对话上下文（候选版）',status:'candidate-validation',
+    items:['普通通话和课堂共用约 70 万 token 的上下文预算。长时间讨论或查询资料后，能保留更多前文。'],
+  },
+  {
     version:'voice-edu-layout.20261217.1',date:'2026-12-17',
     title:'教学版 · 手机、平板和电脑的课堂布局（候选版）',status:'candidate-validation',
     items:['手机顶部切换谁来讲，点字幕查看对话。平板和电脑按屏幕宽度给课件、字幕和翻页按钮留出空间。'],
