@@ -18,7 +18,7 @@ import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
 import {randomUUID} from 'node:crypto';
-import {EXPRESSION, createExpressionReader} from './seed3-expression.mjs';
+import {EXPRESSION, createExpressionReader, languageHint} from './seed3-expression.mjs';
 import {multilingualAsr, speechLanguage} from './ultra-asr.mjs';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
@@ -470,6 +470,7 @@ export class UltraVoiceBridge {
 
   async open() {
     if (!this.chat || !this.speak) throw Error('Ultra 语音还没有配置好');
+    this.openSpeech?.warm?.();
     this.asr = this.createAsr({speakerInfo: false, nonstream: true, endWindowMs: this.endWindowMs,
       onResult: event => { try { this.heard(event); } catch (error) { this.fail(error); } },
       onError: () => this.fail(Error('语音识别连接失败')), onClose: () => { if (!this.closed) this.fail(Error('语音识别连接已关闭')); }});
@@ -532,6 +533,7 @@ export class UltraVoiceBridge {
     // (Whether it is V's is told when it ends: an echo ends with V's voice.)
     if (overV && this.request.isPlaybackEcho?.(text, {after: true}) === true) { if (!this.input) this.echoOverV = true; return; }
     if (!this.input) {
+      this.openSpeech?.warm?.();
       if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
       // The caller going on a moment after their own words ended: telling something with pauses, not done. Words waited
       // on (a pause in what they tell) are answered together with these.
@@ -831,7 +833,7 @@ export class UltraVoiceBridge {
     const messages = [{role: 'system', content: this.instructions}];
     for (const {role, content, tool_calls, language} of this.history) {
       if (role === 'tool') continue;
-      if (language) messages.push({role: 'system', content: '来电语种（估计）：' + language});
+      if (language) messages.push({role: 'system', content: languageHint(language, Boolean(this.openSpeech))});
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
       for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
     }
@@ -1487,6 +1489,7 @@ export class UltraVoiceBridge {
   close() {
     if (this.closed) return;
     this.closed = true; this.ready = false;
+    this.openSpeech?.release?.();
     clearTimeout(this.speculation?.timer); this.speculation?.controller?.abort();
     clearTimeout(this.afterTools?.timer); this.afterTools = null;
     for (const response of this.responses) {

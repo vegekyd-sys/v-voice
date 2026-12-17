@@ -190,6 +190,9 @@ test('only a matching Chinese dialect interval uses the native final, never a fo
   multi.onResult(event(line('你钟唔钟意',6000,{language:'yue-CN'})));
   live.onResult(event({...line('前半',6600),start_time:6170},{...line('后半',7002),start_time:6600}));
   multi.onResult(event(line('完整',7000,wuu)));
-  assert.deepEqual(heard.map(u=>u.text), ['侬好','안녕','吃饭','你早','侬好呀','你钟唔钟意','完整']);
+  live.onResult(event({...line('侬欢喜伐',18302),start_time:16000}));
+  multi.onResult(event(line('你会是吧',18300,{language:'zh-CN',lid_lang:'others'})));
+  assert.equal(speechLanguage(heard.at(-1).additions),undefined);
+  assert.deepEqual(heard.map(u=>u.text), ['侬好','안녕','吃饭','你早','侬好呀','你钟唔钟意','完整','侬欢喜伐']);
   asr.close();
 });

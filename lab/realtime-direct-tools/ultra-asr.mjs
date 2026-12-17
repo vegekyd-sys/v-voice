@@ -74,8 +74,8 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       for (const u of event.body?.result?.utterances ?? []) {
         if (u.definite !== true || !Number.isFinite(u.end_time) || u.end_time <= through) continue;
         // Automatic language ASR can turn Shanghainese into unrelated Mandarin.
-        // Only a confirmed Chinese dialect may use the live recognizer's native
-        // wording, and only for this same VAD interval. Never wait for it.
+        // Only confirmed Chinese on the same VAD interval can use the native
+        // recognizer's wording. Never wait for it or infer an unknown dialect.
         const previous = Math.max(through, u.start_time ?? 0);
         through = u.end_time;
         let text = u.text, additions = u.additions, split = false;
@@ -84,10 +84,11 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
           boundaries.delete(end);
           if (end < through - 20) { if (end > previous + 20) split = true; continue; }
           if (split || live.start < previous - 20 || additions?.language !== 'zh-CN') continue;
-          if (!additions.lid_lang && DIALECTS.has(live.lid)) additions = {...additions, lid_lang:live.lid};
+          const unknown = !additions.lid_lang || additions.lid_lang === 'others';
+          if (unknown && DIALECTS.has(live.lid)) additions = {...additions, lid_lang:live.lid};
           // Sentence ASR retains Cantonese wording better. Native live ASR
-          // preserves Wu and Southwestern Mandarin where sentence ASR translates.
-          if (['speech_dia_wuu','speech_dia_xina'].includes(additions.lid_lang)) text = live.text;
+          // preserves dialect words even when LID is absent after long pauses.
+          if (!additions.lid_lang || ['others','speech_dia_wuu','speech_dia_xina'].includes(additions.lid_lang)) text = live.text;
         }
         clearTimeout(expiry);
         expiry = null;

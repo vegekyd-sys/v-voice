@@ -16,6 +16,20 @@ for (const dialect of DIALECTS) {
   CODES.set('zh-cn-x-' + dialect, 'zh-CN-x-' + dialect);
 }
 
+const PRONUNCIATIONS = new Map([
+  ['粤语','yue'], ['吴语（含上海话）','shanghai'], ['闽南语','minnan'],
+  ['西南官话（含四川话）','sichuan'], ['中原官话（含陕西话）','shaanxi'],
+]);
+
+// A hint to the writer, never an implicit instruction to the synthesizer:
+// someone speaking Japanese can still ask for a reply in another language.
+export function languageHint(language, expressive) {
+  const hint = '来电语种（估计）：' + language;
+  if (!expressive) return hint;
+  const code = PRONUNCIATIONS.get(language) ?? CODES.get(language.toLowerCase()) ?? CODES.get(language.split('-')[0]);
+  return code ? hint + '。如用该发音，口语开头标 [lang:' + code + ']。' : hint;
+}
+
 // Consume an entire bracketed control before releasing any of it. Input comes
 // from the model text channel after the thought filter. Preserve link labels
 // and drop their targets even when a URL and its punctuation span many deltas.

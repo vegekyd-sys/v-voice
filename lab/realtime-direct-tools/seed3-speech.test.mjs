@@ -41,7 +41,7 @@ function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = 
     return {prepare:session.prepare,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
       close:session.close,abort:()=>controller.abort()};
   }
-  return {start, sockets,reports,pcm,old};
+  return {start, sockets,reports,pcm,old,warm:forReply.warm,release:forReply.release};
 }
 
 test('Seed 3 is opt-in and the voice map never passes arbitrary IDs to the vendor',async()=>{
@@ -130,6 +130,36 @@ test('negotiates the first language before a clause is complete, with no speech 
   assert.equal(t.sockets[1].readyState,3);
 });
 
+test('standby socket sends no text, is reused once, and cannot outlive the call',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial();
+  a.warm();a.warm();
+  assert.equal(a.sockets.length,1);
+  const [ws]=a.sockets;
+  ws.open();
+  assert.deepEqual(ws.sent,[]);
+  const r=a.start();
+  t.mock.timers.tick(12000);
+  const p=r.send('嗨！');
+  ws.message(ready);ws.message(audio(1,2));ws.message(final('FLUSHED'));
+  await p;r.close();
+  assert.equal(a.sockets.length,1);
+  a.warm();
+  t.mock.timers.tick(12000);
+  assert.equal(a.sockets[1].readyState,3);
+  a.warm();a.release();
+  assert.equal(a.sockets[2].readyState,3);
+  const b=trial();
+  b.warm();
+  b.sockets[0].emit('unexpected-response',{}, {statusCode:403,resume(){}});
+  b.warm();
+  const s=b.start();
+  await s.send('你好');
+  s.close();
+  assert.equal(b.sockets.length,1);
+  assert.equal(b.reports.at(-1).reason,'denied');
+});
+
 test('a provider denied during init falls back once, an empty fallback cannot be counted as speech',async()=>{
   const t=trial(), r=t.start(), ws=t.sockets[0];
   ws.open();r.prepare('fr');
@@ -210,6 +240,20 @@ test('legacy wire is unchanged by default and uses v2 additions only for request
   for (const language of [undefined,'zh-CN-x-shanghai','yue','ja','auto']) await speak('test',{language,speaker:SEEDUPLEX_VOICES.xiaohe,onPcm(){}});
   assert.deepEqual(calls.map(c=>c.additions&&JSON.parse(c.additions)),[undefined,
     {explicit_dialect:'shanghai'},{explicit_dialect:'yue'},{explicit_language:'ja'},{enable_auto_language_recognition:true}]);
+});
+
+test('legacy padding removal preserves attacks, all-quiet packets, pauses and explicit dialects',async()=>{
+  const pad=Buffer.alloc(140*48), word=Buffer.alloc(80*48,2), phrase=Buffer.concat([pad,word]);
+  const api=createSeed3Speech({transport:'ws',apiKey:'example'});
+  for(const [pcm,language,trim] of [[phrase,'auto',90],[pad,'auto',0],[word,'auto',0],[phrase,'yue',0]]) {
+    const begin=api.forVoice(SEEDUPLEX_VOICES.vv,async(_,o)=>{o.onPcm(pcm);o.onPcm(phrase);});
+    const session=begin({signal:new AbortController().signal});
+    const out=[], opts={language,onPcm:bytes=>out.push(bytes)};
+    await session.speak('一。',opts);
+    await session.speak('二。',opts);
+    session.close();
+    assert.deepEqual(out,[pcm.subarray(trim*48),phrase,pcm,phrase]);
+  }
 });
 
 async function call(chunks,{fetchImpl, floor, tools=[]}={}) {
