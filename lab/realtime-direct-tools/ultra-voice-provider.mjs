@@ -550,7 +550,9 @@ export class UltraVoiceBridge {
     if (text === this.input.text) return;
     this.input.text = text;
     this.input.progress?.();
-    this.request.onInputCaption?.(text);
+    // A provisional zh/en guess at foreign speech can be an unrelated
+    // command. It is useful for timing, not a caption of what the caller said.
+    if (!this.multilingual) this.request.onInputCaption?.(text);
     if (start !== null) this.input.start ??= start;
     if (!this.input.bargedIn && count(text) >= this.bargeInChars && this.voiced(this.input.start, this.evidence?.at() ?? 0) !== false) { this.input.bargedIn = true; this.bargeIn(); }
     this.speculate(text, end);
@@ -831,9 +833,11 @@ export class UltraVoiceBridge {
   messagesWith(extra, receiptId) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const messages = [{role: 'system', content: this.instructions}];
-    for (const {role, content, tool_calls, language} of this.history) {
+    const current = this.multilingual && extra?.role !== 'user' ? this.history.findLast(m=>m.role==='user') : null;
+    for (const message of this.history) {
+      const {role, content, tool_calls, language} = message;
       if (role === 'tool') continue;
-      if (language) messages.push({role: 'system', content: languageHint(language, Boolean(this.openSpeech))});
+      if (language && message === current) messages.push({role: 'system', content: languageHint(language, Boolean(this.openSpeech))});
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
       for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
     }

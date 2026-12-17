@@ -20,10 +20,17 @@ const CLOSED = 'TTS_STREAM_FINAL_REASON_CLOSED';
 // an all-quiet packet, later pauses, dialect takes, or Seed 3 expression.
 function legacyOpening(pcm) {
   const step = 480; // 10 ms of 24 kHz s16le mono
-  for (let i = 0; i + 1 < Math.min(pcm.length, 25 * step); i += 2) {
-    if (Math.abs(pcm.readInt16LE(i)) <= 150) continue;
-    const skip = Math.max(0, Math.min(12, Math.floor(i / step) - 5));
-    return pcm.subarray(skip * step);
+  for (let at = 0; at + step <= Math.min(pcm.length, 25 * step); at += step) {
+    // A small DC offset is common. Protect even a quiet onset with actual
+    // variation and leave the entire packet alone when no onset is found.
+    let low = 32767, high = -32768;
+    for (let i = at; i < at + step; i += 2) {
+      const sample = pcm.readInt16LE(i);
+      low = Math.min(low, sample);
+      high = Math.max(high, sample);
+    }
+    if (high <= 200 && low >= -200 && high - low < 140) continue;
+    return pcm.subarray(Math.max(0, Math.min(12 * step, at - 5 * step)));
   }
   return pcm;
 }

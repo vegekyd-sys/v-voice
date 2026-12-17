@@ -27,6 +27,7 @@ test('only sentence ASR opts into multilingual recognition and dialect metadata'
     await ready;
     assert.equal(address.split('/').at(-1), multilingual ? 'bigmodel_nostream' : 'bigmodel_async');
     assert.equal(init.request.enable_auto_lang, multilingual ? true : undefined);
+    assert.equal(init.request.result_type, multilingual ? 'single' : undefined);
     assert.equal(init.request.enable_lid, multilingual ? true : undefined);
     assert.equal(init.request.enable_nonstream, multilingual ? undefined : true);
     assert.equal(init.request.end_window_size, 400);
@@ -61,8 +62,9 @@ function streams(previewConnect = async () => {}) {
 
 test('never answer or execute a speculative tool from an erroneous live recognition', async () => {
   const {streams: pair, create} = streams();
-  const requests = [], calls = [], transcript = [], audio = [];
+  const requests = [], calls = [], transcript = [], audio = [], captions = [];
   const bridge = new UltraVoiceBridge({tools: [], onToolCall: c => calls.push(c),
+    onInputCaption:text=>captions.push(text),
     onTranscript(role, text, final) { if (final) transcript.push([role, text]); },
     onAudio(pcm) { audio.push(pcm); }}, {multilingual: true, createAsr: create, speculateMs: 1,
     chat: async function* ({messages, signal}) {
@@ -86,6 +88,8 @@ test('never answer or execute a speculative tool from an erroneous live recognit
   assert.equal(requests.length, 2);
   assert.equal(requests[0].signal.aborted, true);
   assert.equal(requests[1].messages.at(-2).content, '来电语种（估计）：ja-JP');
+  assert.ok(captions.every(c=>!c));
+  assert.ok(!JSON.stringify(bridge.messagesWith({role:'user',content:'现在换中文。'})).includes('ja-JP'));
   assert.deepEqual(transcript, [['user',words.text],['assistant','春です。']]);
   assert.equal(audio.length, 1);
   assert.deepEqual(calls, []);
@@ -194,5 +198,25 @@ test('only a matching Chinese dialect interval uses the native final, never a fo
   multi.onResult(event(line('你会是吧',18300,{language:'zh-CN',lid_lang:'others'})));
   assert.equal(speechLanguage(heard.at(-1).additions),undefined);
   assert.deepEqual(heard.map(u=>u.text), ['侬好','안녕','吃饭','你早','侬好呀','你钟唔钟意','完整','侬欢喜伐']);
+  asr.close();
+});
+
+test('contiguous recognition windows are one turn, independent packets and separate turns stay separate',async()=>{
+  const {streams: pair, create}=streams();
+  const heard=[];
+  const asr=multilingualAsr({onResult:e=>heard.push(...e.body.result.utterances)},create);
+  await asr.connect();
+  const first={...line('你钟唔',25000,{language:'en-US'}),start_time:0};
+  const last={...line('钟意食叉烧包呀？',26700,{language:'yue-CN'}),start_time:25000};
+  const batch=event(first,last);
+  batch.body.result.text='你钟唔钟意食叉烧包呀？';
+  pair[1].onResult(batch);
+  pair[1].onResult(batch);
+  assert.deepEqual(heard,[{...last,text:batch.body.result.text,start_time:0}]);
+  pair[1].onResult(event({...line('Me gusta.',51700),start_time:26700}));
+  const separate=event({...line('Gracias.',54000),start_time:51700},{...line('Adiós.',55600),start_time:54600});
+  separate.body.result.text='Gracias. Adiós.';
+  pair[1].onResult(separate);
+  assert.deepEqual(heard.slice(1).map(u=>u.text),['Me gusta.','Gracias.','Adiós.']);
   asr.close();
 });

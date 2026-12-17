@@ -52,7 +52,7 @@ export class VolcAsrStream {
         request:{model_name:'bigmodel',enable_itn:true,enable_punc:true,show_utterances:true,
           enable_speaker_info:this.speakerInfo,
           // Sentence ASR detects the language. The live endpoint's optional second pass cannot.
-          ...(this.multilingual?{enable_auto_lang:true}:{enable_nonstream:this.nonstream}),
+          ...(this.multilingual?{enable_auto_lang:true,result_type:'single'}:{enable_nonstream:this.nonstream}),
           ...(this.multilingual||this.languageId?{enable_lid:true}:{}),
           ...(this.endWindowMs?{end_window_size:this.endWindowMs}:{}),
           ...(this.identifyOnly?{ssd_mode:2}:{}),...(this.voiceprints?{voiceprints:this.voiceprints}:{})}},{json:true}));

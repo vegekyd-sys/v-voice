@@ -245,7 +245,10 @@ test('legacy wire is unchanged by default and uses v2 additions only for request
 test('legacy padding removal preserves attacks, all-quiet packets, pauses and explicit dialects',async()=>{
   const pad=Buffer.alloc(140*48), word=Buffer.alloc(80*48,2), phrase=Buffer.concat([pad,word]);
   const api=createSeed3Speech({transport:'ws',apiKey:'example'});
-  for(const [pcm,language,trim] of [[phrase,'auto',90],[pad,'auto',0],[word,'auto',0],[phrase,'yue',0]]) {
+  const soft=Buffer.alloc(80*48);
+  for (let i=0;i<soft.length;i+=2) soft.writeInt16LE(Math.round(80*Math.sin(i/24)),i);
+  for(const [pcm,language,trim] of [[phrase,'auto',90],[pad,'auto',0],[word,'auto',0],[phrase,'yue',0],
+    [Buffer.concat([pad,soft,word]),'auto',90],[Buffer.concat([soft,word]),'auto',0]]) {
     const begin=api.forVoice(SEEDUPLEX_VOICES.vv,async(_,o)=>{o.onPcm(pcm);o.onPcm(phrase);});
     const session=begin({signal:new AbortController().signal});
     const out=[], opts={language,onPcm:bytes=>out.push(bytes)};

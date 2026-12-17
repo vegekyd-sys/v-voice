@@ -17,6 +17,21 @@ export function speechLanguage(additions) {
   return LANGUAGES.has(language) ? language : undefined;
 }
 
+// Sentence ASR can split a single VAD result into contiguous recognition
+// windows (observed after ~25 s of playback). With result_type=single, the
+// packet's text joins them. Answering each window would lose the first half.
+// Never group distinct packets or intervals separated by a gap.
+function sentences(event, through) {
+  const result = event.body?.result;
+  const lines = result?.utterances ?? [];
+  const fresh = lines.filter(u => u.definite === true && Number.isFinite(u.end_time) && u.end_time > through);
+  if (fresh.length > 1 && fresh.length === lines.length && result.text?.trim() &&
+      fresh.every((u,i) => !i || u.start_time === fresh[i-1].end_time && u.end_time > u.start_time)) {
+    return [{...fresh.at(-1), start_time:fresh[0].start_time, text:result.text}];
+  }
+  return fresh;
+}
+
 /**
  * Same 16 kHz mic clock, two different jobs. Only sentence ASR commits turns.
  * The fast zh/en recognizer can invent a completely different command for
@@ -71,8 +86,8 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   const final = create({...common, endWindowMs, multilingual: true,
     onResult(event) {
       if (closed) return;
-      for (const u of event.body?.result?.utterances ?? []) {
-        if (u.definite !== true || !Number.isFinite(u.end_time) || u.end_time <= through) continue;
+      for (const u of sentences(event, through)) {
+        if (u.end_time <= through) continue;
         // Automatic language ASR can turn Shanghainese into unrelated Mandarin.
         // Only confirmed Chinese on the same VAD interval can use the native
         // recognizer's wording. Never wait for it or infer an unknown dialect.
