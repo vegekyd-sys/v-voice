@@ -328,3 +328,75 @@ test('compact only digital silence, retain both clocks and restore caller time a
   assert.deepEqual(heard.map(u=>u.start_time),[0,25900,1380,28000]);
   asr.close();
 });
+
+test('second pass can correct a confirmed sentence in either order, retaining its dialect and original times',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams:pair,create}=streams(), finals=[];
+  const asr=multilingualAsr({onResult:e=>{
+    const [u]=e.body.result.utterances;
+    if(u.definite) finals.push([u.text,u.end_time,speechLanguage(u.additions),e.recognition.corrected]);
+  }},create);
+  await asr.connect();
+  const [native,multi]=pair;
+  assert.equal(native.nonstream,true);
+  assert.equal(native.endWindowMs,400);
+  assert.equal(multi.endWindowMs,400);
+  const zh={language:'zh-CN',lid_lang:'speech_mand'};
+  native.onResult(event(line('错字',650,{},false)));
+  multi.onResult(event(line('初稿',1000,{...zh,lid_lang:'speech_dia_wuu'})));
+  t.mock.timers.tick(270);
+  assert.equal(finals.length,0);
+  native.onResult(event(line('校正',1002)));
+  multi.onResult(event(line('重复',1000,zh)));
+  native.onResult(event({...line('二遍',2000),start_time:1200}));
+  multi.onResult(event(line('一遍',2000,zh)));
+  t.mock.timers.tick(1000);
+  assert.deepEqual(finals,[['校正',1000,'吴语（含上海话）',true],['二遍',2000,undefined,true]]);
+  asr.close();
+});
+
+test('a correction cannot hold foreign speech, cross a boundary, arrive twice, or outlive the call',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams:pair,create}=streams(), finals=[];
+  const asr=multilingualAsr({onResult:e=>{
+    const [u]=e.body.result.utterances;
+    if(u.definite) finals.push(u.text);
+  }},create);
+  await asr.connect();
+  const [native,multi]=pair;
+  const offer=(text,end,lang='zh-CN')=>{
+    native.onResult(event({...line('识别中',end-220,{},false),start_time:end-900}));
+    multi.onResult(event(line(text,end,{language:lang})));
+  };
+  offer('bonjour',1000,'fr-FR');
+  offer('早晨',2000,'yue-CN');
+  offer('第一句',3000);
+  assert.deepEqual(finals,['bonjour','早晨']);
+  t.mock.timers.tick(360);
+  assert.equal(finals.at(-1),'第一句');
+  native.onResult(event(line('迟到的',3000)));
+  offer('第二句',4000);
+  native.onResult(event({...line('只有后半',4000),start_time:2900}));
+  offer('第三句',5000);
+  multi.onResult(event(line('four',6000,{language:'en-US'})));
+  offer('第四句',7000);
+  native.onResult(event({...line('后面的',7300,{},false),start_time:7000}));
+  assert.deepEqual(finals,['bonjour','早晨','第一句','第二句','第三句','four','第四句']);
+  offer('未送达',8000);
+  asr.close();
+  native.onResult(event(line('关机以后',8000)));
+  t.mock.timers.tick(500);
+  assert.equal(finals.at(-1),'第四句');
+});
+
+test('a failed second pass releases a waiting confirmed turn immediately',async()=>{
+  const {streams:pair,create}=streams(), heard=[];
+  const asr=multilingualAsr({onResult:e=>heard.push(e.body.result.utterances[0].text)},create);
+  await asr.connect();
+  pair[0].onResult(event(line('听到',600,{},false)));
+  pair[1].onResult(event(line('听到了吗？',1000,{language:'zh-CN'})));
+  assert.deepEqual(heard,['听到']);
+  pair[0].onError(Error('lost'));
+  assert.deepEqual(heard,['听到','听到了吗？']);
+  asr.close();
+});
