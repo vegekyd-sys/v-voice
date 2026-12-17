@@ -5,8 +5,11 @@ import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 const DIALECTS = new Map([
   ['speech_dia_cant', '粤语'], ['speech_dia_wuu', '吴语（含上海话）'],
   ['speech_dia_nan', '闽南语'], ['speech_dia_xina', '西南官话（含四川话）'],
-  ['speech_dia_zgyu', '中原官话（含陕西话）'],
+  ['speech_dia_zgyu', '中原官话'],
 ]);
+// On matching Chinese intervals the realtime recognizer preserves more
+// regional words and place names. Cantonese is better on sentence ASR.
+const NATIVE_WORDING = new Set(['others','speech_dia_wuu','speech_dia_xina','speech_dia_zgyu']);
 const LANGUAGES = new Set('ja-JP ko-KR fr-FR es-MX pt-BR de-DE id-ID fil-PH ms-MY th-TH ar-SA it-IT bn-BD el-GR nl-NL ru-RU tr-TR vi-VN pl-PL ro-RO ne-NP uk-UA'.split(' '));
 
 export function speechLanguage(additions) {
@@ -156,9 +159,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
           if (split || live.start < previous - 20 || additions?.language !== 'zh-CN') continue;
           const unknown = !additions.lid_lang || additions.lid_lang === 'others';
           if (unknown && DIALECTS.has(live.lid)) additions = {...additions, lid_lang:live.lid};
-          // Sentence ASR retains Cantonese wording better. Native live ASR
-          // preserves dialect words even when LID is absent after long pauses.
-          if (!additions.lid_lang || ['others','speech_dia_wuu','speech_dia_xina'].includes(additions.lid_lang)) text = live.text;
+          if (!additions.lid_lang || NATIVE_WORDING.has(additions.lid_lang)) text = live.text;
         }
         clearTimeout(expiry);
         expiry = null;

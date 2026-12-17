@@ -4,6 +4,7 @@ import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {VolcAsrStream, decodeAsrFrame, encodeAsrFrame} from '../volc-speaker/volc-asr.mjs';
 import {multilingualAsr, speechLanguage} from './ultra-asr.mjs';
+import {languageHint} from './seed3-expression.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
 import {pcm, vowel} from '../../scripts/candidate/noise-sounds.mjs';
 
@@ -260,6 +261,26 @@ test('only a matching Chinese dialect interval uses the native final, never a fo
   multi.onResult(event(line('你会是吧',18300,{language:'zh-CN',lid_lang:'others'})));
   assert.equal(speechLanguage(heard.at(-1).additions),undefined);
   assert.deepEqual(heard.map(u=>u.text), ['侬好','안녕','吃饭','你早','侬好呀','你钟唔钟意','完整','侬欢喜伐']);
+  asr.close();
+});
+
+test('an aligned Central Plains final retains regional wording without locking to one province',async()=>{
+  const {streams:pair,create}=streams();
+  const heard=[];
+  const asr=multilingualAsr({onResult:e=>heard.push(...e.body.result.utterances)},create);
+  await asr.connect();
+  const [live,multi]=pair;
+  const dialect={language:'zh-CN',lid_lang:'speech_dia_zgyu'};
+  live.onResult(event(line('西安城墙',2132)));
+  multi.onResult(event(line('新安城墙',2130,dialect)));
+  multi.onResult(event(line('恁吃饭了没',4800,dialect)));
+  live.onResult(event({...line('不相关',6502),start_time:5110}));
+  multi.onResult(event(line('안녕',6500,{...dialect,language:'ko-KR'})));
+  assert.deepEqual(heard.map(u=>u.text),['西安城墙','恁吃饭了没','안녕']);
+  const label=speechLanguage(heard[0].additions);
+  assert.equal(label,'中原官话');
+  assert.match(languageHint(label,true),/\[lang:henan\].*\[lang:shaanxi\]/u);
+  assert.ok(!languageHint(label,false).includes('[lang:'));
   asr.close();
 });
 

@@ -31,7 +31,7 @@ export function dialectSettings(language) {
 
 const PRONUNCIATIONS = new Map([
   ['粤语','yue'], ['吴语（含上海话）','shanghai'], ['闽南语','minnan'],
-  ['西南官话（含四川话）','sichuan'], ['中原官话（含陕西话）','shaanxi'],
+  ['西南官话（含四川话）','sichuan'],
 ]);
 
 // A hint to the writer, never an implicit instruction to the synthesizer:
@@ -39,6 +39,8 @@ const PRONUNCIATIONS = new Map([
 export function languageHint(language, expressive) {
   const hint = '来电语种（估计）：' + language;
   if (!expressive) return hint;
+  // The same acoustic label occurs in both Henan and Shaanxi.
+  if (language === '中原官话') return hint + '。可能是河南话 [lang:henan]、陕西话 [lang:shaanxi] 等。';
   const code = PRONUNCIATIONS.get(language) ?? CODES.get(language.toLowerCase()) ?? CODES.get(language.split('-')[0]);
   return code ? hint + '。如用该发音，口语开头标 [lang:' + code + ']。' : hint;
 }
