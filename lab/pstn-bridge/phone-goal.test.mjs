@@ -23,12 +23,12 @@ test('a brief is a snapshot of this request only; progress does not grant tools 
     assert.throws(()=>phoneBrief(bad));
 });
 
-async function setup(t,brief,{speak}={}) {
+async function setup(t,brief,{speak,chat}={}) {
   const ref=randomUUID(),pcm=[],requests=[],synth=[];
   let asr;
   const ultra={
     speculateMs:0,createAsr(o){asr=o;return {async connect(){},append(){},close(){}};},
-    async *chat(r){requests.push(r);yield {type:'text',text:'谢谢您的回复。'};},
+    async *chat(r){requests.push(r);if(chat)return yield* chat(r);yield {type:'text',text:'谢谢您的回复。'};},
     async speak(text,o){synth.push(text);if(speak)return speak(text,o,synth.length);o.onPcm(Buffer.alloc(1920,7));}
   };
   const v=await voiceFixture({model:'ultra'},{ultra,phoneOrder:r=>r===ref?{sessionKey:SESSION,brief,expires:Date.now()+60000,deviceId:'pstn-line'}:null});
@@ -88,6 +88,33 @@ test('ring silently, ignore a wrong receipt, then open once without ASR or chat;
   await until(()=>s.requests.length,'response');
   assert.equal(s.requests[0].messages.filter(m=>m.role==='assistant'&&m.content===s.synth[0]).length,1);
   s.link.end();
+});
+
+test('phone starts a short complete clause before the rest, keeps one transport per call and logs timings only',async t=>{
+  let release;
+  const tail = new Promise(resolve=>{release=resolve;});
+  t.after(release);
+  const transports=[];
+  const s=await setup(t,'确认到达时间',{
+    async *chat(){ yield {type:'text',text:'明白，'}; await tail; yield {type:'text',text:'你什么时候到？'}; },
+    async speak(_,o){transports.push(o.dispatcher);o.onPcm(Buffer.alloc(1920,7));}
+  });
+  s.link.answered(s.ref);
+  await until(()=>s.pcm.length,'greeting');
+  s.say('我在路上。');
+  await until(()=>s.pcm.length>=2,'short reply before the next clause');
+  assert.equal(s.synth[1],'明白，');
+  release();
+  await until(()=>s.audit.some(e=>e.stage==='ultra-turn'),'reply timings');
+  const timing=s.audit.find(e=>e.stage==='ultra-turn');
+  for(const key of ['finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs'])assert(Number.isInteger(timing[key]));
+  assert.equal(timing.text,undefined);
+  assert.equal(timing.usage,undefined);
+  assert.equal(s.synth.slice(1).join(''),'明白，你什么时候到？');
+  const pool=s.requests[0].dispatcher;
+  assert(pool && transports.length===3 && transports.every(d=>d===pool));
+  s.link.end();
+  await until(()=>pool.destroyed,'call transport closed');
 });
 
 test('no answer: cancel a pending synthesis without sending or logging an opening',async t=>{

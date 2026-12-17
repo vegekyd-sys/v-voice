@@ -100,6 +100,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.stage==='ultra-input'){
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
         const safe={stage:event.stage,draftsStarted:event.draftsStarted};
+        if(ms(event.asrTailMs))safe.asrTailMs=event.asrTailMs;
         for(const key of ['pausedDraft','toolPending','recognized'])if(typeof event[key]==='boolean')safe[key]=event[key];
         return enqueue({...owner,type:event.type,...safe});
       }
@@ -109,7 +110,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
         for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
-        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs','finalToSynthesisMs','synthesisToPcmMs'])if(ms(event[key]))safe[key]=event[key];
         if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
         if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
         return enqueue({...owner,type:event.type,...safe});

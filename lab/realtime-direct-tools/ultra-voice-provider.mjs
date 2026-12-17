@@ -87,7 +87,7 @@ const count = text => Array.from(words(text)).length;
  * Cuts a streamed reply into pieces to say. The first piece goes at the first pause once it has a few characters
  * (the caller hears V start sooner); later ones at sentence ends, or at a pause once a sentence runs long.
  */
-export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 120} = {}) {
+export function createSpeechChunker({firstMin = 4, shortOpening = false, min = 10, long = 40, max = 120} = {}) {
   let buffer = '', first = true;
   const strong = /[。！？!?；;…\n]/u, weak = /[，,、：:]/u;
   const take = () => {
@@ -98,6 +98,7 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
       for (let index = 0; index < chars.length && cut < 0; index++) {
         if (SPEAKABLE.test(chars[index])) seen++;
         if (strong.test(chars[index]) && seen >= (first ? 1 : min)) cut = index;
+        else if (first && shortOpening && seen >= 2 && chars[index] === '，' && /\p{Script=Han}/u.test(chars[index - 1])) cut = index;
         else if (weak.test(chars[index]) && seen >= (first ? firstMin : long)) cut = index;
         else if (seen >= max) cut = index;
       }
@@ -202,12 +203,12 @@ export function ultraChatFromEnv(env, fetchImpl) {
  */
 export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens} = {}) {
   if (!apiKey) return null;
-  return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens}) {
+  return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher}) {
     const controller = new AbortController(), abort = () => controller.abort();
     if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
     const timer = setTimeout(abort, timeoutMs);
     try {
-      const response = await fetchImpl(endpoint, {method: 'POST', signal: controller.signal,
+      const response = await fetchImpl(endpoint, {method: 'POST', ...(dispatcher && {dispatcher}), signal: controller.signal,
         headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
         body: JSON.stringify({model, messages, stream: true, temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}), stream_options: {include_usage: true},
           provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false},
@@ -245,8 +246,8 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
 /** Says a piece of text in a V voice: calls `onPcm` with 24 kHz mono PCM16 as it arrives. */
 export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000} = {}) {
   if (!apiKey) return null;
-  return async function speak(text, {speaker, signal, onPcm}) {
-    const response = await fetchImpl(TTS_ENDPOINT, {method: 'POST', signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(timeoutMs)]),
+  return async function speak(text, {speaker, signal, onPcm, dispatcher}) {
+    const response = await fetchImpl(TTS_ENDPOINT, {method: 'POST', ...(dispatcher && {dispatcher}), signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(timeoutMs)]),
       headers: {'Content-Type': 'application/json', 'X-Api-Key': apiKey, 'X-Api-Resource-Id': TTS_RESOURCE, 'X-Api-Request-Id': randomUUID()},
       body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE}}})});
     if (!response.ok || !response.body) throw Error(`TTS HTTP ${response.status}`);
@@ -596,7 +597,7 @@ export class UltraVoiceBridge {
       speculation.controller = new AbortController();
       speculation.startedAt = this.now();
       if (this.input) this.input.draftsStarted = (this.input.draftsStarted ?? 0) + 1;
-      speculation.stream = this.buffered(this.chat({messages: this.messagesWith({role: 'user', content: text}), tools: this.tools, signal: speculation.controller.signal}));
+      speculation.stream = this.buffered(this.chat({messages: this.messagesWith({role: 'user', content: text}), tools: this.tools, signal: speculation.controller.signal}), speculation);
     };
     speculation.timer = setTimeout(prepare, this.speculateMs);
     speculation.timer.unref?.();
@@ -619,7 +620,9 @@ export class UltraVoiceBridge {
     const wordless = !echo && this.wordless === 'drop' && evidence?.voice === false;
     // One count per ASR final, including cancelled drafts. Counting only the
     // winning round would make speculative work look free.
-    this.request.onDiagnostic?.({stage:'ultra-input', draftsStarted:input.draftsStarted ?? 0,
+    // Approximate recognition tail on the input sample clock, not handset latency.
+    const audioAt = this.evidence?.at();
+    this.request.onDiagnostic?.({stage:'ultra-input', ...(Number.isFinite(end) && audioAt >= end && {asrTailMs: Math.round(audioAt - end)}), draftsStarted:input.draftsStarted ?? 0,
       pausedDraft, toolPending:this.toolsOut(), recognized:!echo && !wordless});
     if (!echo && evidence?.voice === false) this.request.onDiagnostic?.({stage: 'wordless-turn', chars: count(text), voicedMs: evidence.voicedMs, runMs: evidence.runMs, frames: evidence.frames});
     // A short interjection can arrive as a final only. Open the same floor on both
@@ -835,10 +838,13 @@ export class UltraVoiceBridge {
   }
 
   /** Replays a stream that may have started before anyone reads it. */
-  buffered(stream) {
+  buffered(stream, draft) {
     const items = [];
     let done = false, error = null, wake = null;
-    void (async () => { try { for await (const item of stream) { items.push(item); wake?.(); } } catch (failure) { error = failure; } finally { done = true; wake?.(); } })();
+    void (async () => { try { for await (const item of stream) {
+      if (item.type === 'text') draft.firstTextAt ??= this.now();
+      items.push(item); wake?.();
+    } } catch (failure) { error = failure; } finally { done = true; wake?.(); } })();
     return (async function* () {
       for (let index = 0; ; index++) {
         while (index >= items.length && !done) await new Promise(resolve => { wake = resolve; });
@@ -891,7 +897,14 @@ export class UltraVoiceBridge {
       after = after ? Promise.all([after, response.gate]) : response.gate;
       this.pendingTurn = response;
     }
-    response.speech = createOrderedSpeech({speak: this.speak, speaker: this.speaker, after,
+    const speak = (text, options) => {
+      response.synthesisAt ??= this.now();
+      return this.speak(text, {...options, onPcm: pcm => {
+        if (pcm.length) response.pcmAt ??= this.now();
+        options.onPcm(pcm);
+      }});
+    };
+    response.speech = createOrderedSpeech({speak, speaker: this.speaker, after,
       beforeFirst: () => response.inputWait,
       started: piece => {
         if (!response.live) return;
@@ -991,7 +1004,10 @@ export class UltraVoiceBridge {
     response.listening = listening; response.pass = pass;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
-    let chunker = createSpeechChunker(), hints = createHintSplitter(), noted = false;
+    // A completed short clause ("明白，") can play while the rest streams.
+    // Never cut by time or start TTS on an unconfirmed ASR partial.
+    const makeChunker = () => createSpeechChunker({shortOpening:this.request.shortOpening});
+    let chunker = makeChunker(), hints = createHintSplitter(), noted = false;
     // The picture hints go to the board as a lesson's notes: the first as soon as a line has one (the page is
     // started while V speaks its first words), all of them once the answer is written.
     const notes = (lines, partial) => {
@@ -1012,9 +1028,9 @@ export class UltraVoiceBridge {
         else if (item.type === 'usage') usage = item.usage;
         else if (item.type === 'tools') calls = this.calls.fresh(item.calls);
         else if (item.type === 'text') {
-          firstText ??= this.now();
+          firstText ??= speculation?.firstTextAt ?? this.now();
           const kept = thought.push(item.text);
-          if (kept.reset) { chunker = createSpeechChunker(); hints = createHintSplitter(); text = ''; }
+          if (kept.reset) { chunker = makeChunker(); hints = createHintSplitter(); text = ''; }
           const split = hints.push(kept.text);
           // A reply to words said over V that starts with "-" is "-", whatever follows: Ultra wrote "-" and then its
           // whole last answer again, which was said (Tianyi's call, 12-13: V repeated itself after each 「嗯」).
@@ -1102,6 +1118,8 @@ export class UltraVoiceBridge {
     if (letBe && !response.cancelled) void this.answerAfterSpeech(response.behind);
     if (speechEnd !== null) {
       // This starts at the ASR final, not at the physical end of speech.
+      if (response.synthesisAt != null) report.finalToSynthesisMs = Math.round(response.synthesisAt - speechEnd);
+      if (response.pcmAt != null) report.synthesisToPcmMs = Math.round(response.pcmAt - response.synthesisAt);
       if (response.firstAudioAt != null) report.speechEndToFirstAudioMs = Math.round(response.firstAudioAt - speechEnd);
       if (waitForTail) {
         report.tailOverlap = true;

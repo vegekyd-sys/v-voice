@@ -1,5 +1,6 @@
 // Each order supplies one isolated phone brief. Use Ultra's shared Goal
 // mechanism, but never construct a personal conversation or give it a Gateway.
+import {Agent} from 'undici';
 import {randomUUID} from 'node:crypto';
 import {UltraVoiceBridge,ULTRA_MODEL} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import {goalHandles} from '../realtime-direct-tools/call-goal.mjs';
@@ -22,12 +23,13 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
   now ??= Date.now;
   if (!goal?.isolated) throw Error('External calls require an isolated goal');
   const id = randomUUID();
-  let bridge, greet, closed = false, userSpeaking = false, lastUserAt = now();
+  let transport, bridge, greet, closed = false, userSpeaking = false, lastUserAt = now();
   const finish = () => {
     if (closed) return;
     closed = true;
     controller.abort();
     bridge?.close();
+    void transport?.destroy();
     audit({type:'goal.closed',voiceSessionId:id,kind:goal.kind,...goal.result()});
     audit({type:'call.closed',voiceSessionId:id,why});
   };
@@ -48,7 +50,20 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
       if (callId !== id || closed || bridge) return false;
       const send = event => {if (!closed) client.send(JSON.stringify(event));};
       const fail = () => {send({type:'error',message:'语音连接失败'}); client.close();};
+      // A normal spoken exchange outlasts fetch's idle connection timeout.
+      // Keep sockets for this call only. Allow parallel clauses and cancellation.
+      transport = new Agent({connections: 3, keepAliveTimeout: 45000, keepAliveMaxTimeout: 45000});
       bridge = new UltraVoiceBridge({
+        shortOpening: true,
+        onDiagnostic(event) {
+          if (closed || !['ultra-input','ultra-turn'].includes(event.stage)) return;
+          const timing = {type:'call.provider-status',voiceSessionId:id,stage:event.stage};
+          for (const key of ['draftsStarted','recognized','pausedDraft','toolPending','speculated',
+            'asrTailMs','speculatedBeforeEndMs','firstTextMs','finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs']) {
+            if (typeof event[key] === 'boolean' || Number.isSafeInteger(event[key])) timing[key] = event[key];
+          }
+          audit(timing);
+        },
         instructions, tools:[], inputSampleRate:16000,
         onReady:() => send({type:'ready'}),
         onInputSpeech:active => {userSpeaking = active; lastUserAt = now();},
@@ -84,7 +99,9 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
           bridge.submitToolResult(callId,result);
         },
         onError:fail,
-      }, ultra);
+      }, {...ultra,
+        chat: options => ultra.chat({...options, dispatcher:transport}),
+        speak: (text,options) => ultra.speak(text,{...options, dispatcher:transport})});
       bridge.setGoal(goal);
       if (opening) {
         greet = bridge.prepareGreeting(opening);

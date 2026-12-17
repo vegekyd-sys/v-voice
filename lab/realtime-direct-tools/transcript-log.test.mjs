@@ -451,7 +451,7 @@ test('discussion mode is kept as flags and numbers, never words',async t=>{
 
 test('input costs include abandoned drafts, never the words or audio', async t => {
  const f=await fixture(t); f.created('v1','ultra');
- const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,asrTailMs:463,
    pausedDraft:true,toolPending:'SECRET',recognized:false,text:'SECRET',raw:'SECRET',pcm:'SECRET'};
  assert(f.log.audit(row));
  for(const n of [-1,1001,2.5,'4',null])assert.equal(f.log.audit({...row,draftsStarted:n}),false);
@@ -460,6 +460,7 @@ test('input costs include abandoned drafts, never the words or audio', async t =
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert.equal(rows.length,2);
  assert.equal(rows[1].draftsStarted,4);
+ assert.equal(rows[1].asrTailMs,463);
  assert.equal(rows[1].pausedDraft,true);
  assert.equal(rows[1].recognized,false);
  assert.equal(rows[1].toolPending,undefined);
@@ -468,7 +469,7 @@ test('input costs include abandoned drafts, never the words or audio', async t =
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
  const f=await fixture(t);f.created('v1','ultra');
  const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,
-   firstTextMs:490,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
+   firstTextMs:490,finalToSynthesisMs:560,synthesisToPcmMs:345,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
    usage:{secret:'SECRET'},tool:'SECRET',responseId:'SECRET',text:'SECRET',speculatedBeforeEndMs:-1};
  assert(f.log.audit(status));
  assert(f.log.audit({...status,stage:'ultra-held-withdrawn',piecesPrepared:3,speechEndToFirstAudioMs:'SECRET',tailWaitMs:900000}));
@@ -477,6 +478,8 @@ test('only scalar turn and playback measurements survive, including withdrawn Ul
  const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert.equal(rows[1].finalToFirstPcmMs,905);
+ assert.equal(rows[1].finalToSynthesisMs,560);
+ assert.equal(rows[1].synthesisToPcmMs,345);
  assert.equal(rows[1].tailWaitMs,400);
  assert.equal(rows[1].piecesPrepared,1);
  assert.equal(rows[1].speculatedBeforeEndMs,undefined);

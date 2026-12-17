@@ -49,6 +49,19 @@ test('the chunker says the first clause early and later ones by sentence', () =>
   assert.deepEqual(createSpeechChunker().flush(), []);
 });
 
+test('short openings only split a complete Chinese clause; ASR tail uses the input clock', async () => {
+  const chunk = createSpeechChunker({shortOpening:true});
+  assert.deepEqual(chunk.push('12,345'), []);
+  assert.deepEqual(createSpeechChunker({shortOpening:true}).push('好呀，后面'), ['好呀，']);
+  const h = harness();
+  await h.bridge.connect();
+  h.bridge.sendAudio(Buffer.alloc(16000 * 2 * 1.5));
+  h.say('还有其他选择吗');
+  await settle();
+  assert.equal(h.events.find(e=>e.diagnostic?.stage==='ultra-input').diagnostic.asrTailMs,500);
+  h.bridge.close();
+});
+
 test('tools reach Ultra as chat functions; the speech rules follow the call instructions', () => {
   assert.deepEqual(chatTools([{type: 'function', name: 'end_call', description: '挂断', parameters: {type: 'object'}}]), [{type: 'function', function: {name: 'end_call', description: '挂断', parameters: {type: 'object'}}}]);
   const h = harness();
