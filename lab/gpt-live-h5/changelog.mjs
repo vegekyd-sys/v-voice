@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-board-resize.20261217.1',date:'2026-12-17',
+    title:'讲解画板里的图片不再反复跳动',
+    items:[
+      '调整窗口大小时，图片会随宽度换行。停下后，画面不再在一排和两排之间来回闪动。',
+      '同一页有多组图片时，各组会分配好空间，避免讲解过程中互相挤动。',
+    ],
+  },
+  {
     version:'voice-ultra-direct.20261216.1',date:'2026-12-16',
     title:'Ultra 查资料、做图和做视频后，接着聊更自然',
     items:[
