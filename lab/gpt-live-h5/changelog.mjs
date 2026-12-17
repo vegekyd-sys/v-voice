@@ -229,18 +229,23 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-classroom.20261218.1',date:'2026-12-18',
+    title:'V Voice 教育版正式上线',
+    status:'released',
+    items:[
+      '从聊天到上课，只要一句话。在 Ultra 通话里说“我们来上宝可梦的进化课吧”，V 就会介绍这堂课，打开课件。下课后，不用挂电话，接着聊。',
+      '边听边看。V 会放慢语速，跟着讲解在画板上逐步展示图片、对比图和时间线。',
+      '好奇就打断。讲到霸王龙，可以开麦问“那小鸡也是恐龙吗？”想再追问几句也没关系，说声“接着讲”，V 就从刚才停下的地方继续。',
+      '和孩子轮流当老师。选「我来讲」，自己翻页讲解；切回「V 来讲」，V 会接着往下讲。',
+      '把客厅变成课堂。电视默认使用 Ultra，点课后自动展开课件。手机、平板和电脑上的课件、字幕和按钮也会随屏幕调整。',
+      '首批 5 门互动课：跟皮卡丘探索电的秘密，用宝可梦理解进化，或走进《我的世界》，试试造桥、度过第一夜，听听古城里的声音。',
+    ],
+    showLessonCatalog:true,
+  },
+  {
     version:'voice-ultra-report.20261218.1',date:'2026-12-18',
     title:'Ultra 查完后会直接告诉你结果',status:'released',
     items:['修复了完整报告已显示，V 却仍说正在查询的问题。等待时可以聊别的，报告回来后，V 会接着讲原来的事。'],
-  },
-  {
-    version:'voice-classroom.20261218.1',date:'2026-12-18',
-    title:'和 V 聊着聊着，就能开始上课',status:'released',
-    items:[
-      '在 Ultra 通话中说“给我上那堂宝可梦的课”，V 会先介绍课程，再打开课件。也可以从「全部课程」预览或直接上课。',
-      '讲课时语速稍慢。开麦插话后可以连续追问，说“接着讲”就能回到刚才的进度。随时切换「我来讲」和「V 来讲」。',
-      '电视默认用 Ultra 接听，点课时自动展开课件。手机、平板和电脑也会按屏幕大小调整课件、字幕和翻页按钮。',
-    ],
   },
   {
     version:'voice-ultra-context.20261218.1',date:'2026-12-18',
@@ -1474,6 +1479,12 @@ export function mountChangelog(document, view = globalThis) {
       const item = document.createElement('li');
       item.textContent = text;
       items.append(item);
+    }
+    if (entry.showLessonCatalog && /^https?:$/.test(view.location?.protocol)) {
+      const link = document.createElement('a');
+      link.href = './lessons';
+      link.textContent = '探索全部课程 →';
+      items.lastElementChild.append(' ', link);
     }
     section.append(date, title, items);
     list.append(section);
