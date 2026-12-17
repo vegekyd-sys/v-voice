@@ -1447,3 +1447,27 @@ test('Ultra over budget preserves the in-flight question and honors a supplied c
   assert.equal(bridge.history.length,3);
   bridge.close();
 });
+
+test('prepared slides replace ordinary board obligations but keep optional diagrams and restore the call', async () => {
+  const notes = [];
+  const plain = [{type:'text', text:'月亮绕地球转。地球绕太阳转。它们都在动。'}];
+  const h = harness({tools:[SEARCH], options:{boardNotes:n=>notes.push(n),hintRules:'custom board brief'},
+    replies:[plain, plain, [{type:'text',text:'月亮在这里。〔photo：月球〕'}]]});
+  await h.bridge.connect();
+  h.say('介绍月亮'); await settle();
+  assert.equal(h.bridge.history.at(-1).boardReminder, true);
+  const original = h.bridge.instructions;
+  h.bridge.setGoal({kind:'lesson', preparedSlides:true, instructions:'按讲稿上课', tools:[]});
+  h.say('开始讲'); await settle();
+  const prompt = h.requests.at(-1).messages.map(m=>m.content).join(' ');
+  assert.match(prompt, /按讲稿上课/);
+  assert.doesNotMatch(prompt, /没有讲稿|custom board brief|刚才这段回答没有写画面提示|目标模式/);
+  assert.equal(h.bridge.history.filter(m=>m.boardReminder).length, 1);
+  h.say('月亮是什么样？'); await settle();
+  assert.ok(notes.length);
+  h.bridge.updateTerminalContext('新终端');
+  h.bridge.setGoal(null);
+  assert.equal(h.bridge.instructions, original+'\n新终端');
+  assert.ok(h.bridge.messagesWith().some(m=>m.content.includes('刚才这段回答没有写画面提示')));
+  h.bridge.close();
+});

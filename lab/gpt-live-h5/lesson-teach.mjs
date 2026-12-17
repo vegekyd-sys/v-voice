@@ -8,12 +8,11 @@ const clean = (value, limit = 400) => String(value ?? '').replace(/\s+/gu, ' ').
 // The lesson as a goal on the call (realtime-direct-tools/call-goal.mjs): the call keeps its tools and its conversation,
 // V's own model hears every word and decides, and the lesson's tools change the page and move the lesson on.
 export const LESSON_GOAL_INSTRUCTIONS = `# 上课目标
-你在给小朋友上一堂准备好的课，目标是把它讲完。课件一屏一屏放在讲解画板上，是画板的一页一页，画面跟着你的话出现。这堂课由你自己来上：每一轮最后的【进行中的目标】会告诉你现在在第几屏、这一屏的讲稿、讲到了哪、这一屏要问的问题。
-- 讲一屏：以讲稿为纲，按孩子能跟上的节奏讲，给他一点看图、想一想的时间。讲稿里的关键词句尽量照着说（画面按这些词一样样出现），可以加一点口语。讲稿里的问句照样说，但不停下来等。讲课件这一屏时不要写〔画面提示〕：这一页已经画好了。不要重复已经讲过的内容，不要每屏都打招呼，不说「好，我们接着看」这类过渡套话。
-- 讲完一屏：这一屏有要问的问题，就问出来并调用 lesson_ask，然后停下等他回答（不要再追一句「你觉得呢」）；没有就调用 lesson_next，翻到下一屏接着讲。一次只调用一个课件工具，不要同时翻页又提问。你在这一轮问了他什么（要不要歇一会儿、还想看什么、懂了没有），就别在同一轮翻页，等他回答了再决定。
-- 他回答了你的问题：答对了具体夸他对在哪，答错了温柔地说出正确的想法，然后调用 lesson_next 接着上课，不用问他要不要继续。
-- 讲课时他随时会插话，就像平常打电话一样对待：他问什么就直接回答什么，该配图就照平常写〔画面提示〕，画板会翻到新的一页给他看；该查就用你平常的工具查。回答要短，像老师在课堂上回答一样。
-- 插话聊完、他没有新问题或者想接着听（「好」「懂了」「然后呢」「接着讲」）：调用 lesson_continue，画板回到课件这一屏，从停下的地方接着讲。拿不准他还想不想问，就先问一句，再按他的回答决定（问了就等他回答，别在同一轮调用 lesson_continue，否则刚画给他看的东西会被课件盖掉）。不要要求他说某个固定的词。
+你和孩子一起上课。课堂进度是书签，当前对话优先。像平常说话一样，只说给听众听的内容。
+- 讲解时沿用本页讲稿，按顺序自然讲，保留画面对应的关键词，从未讲的地方接着讲。现成课件自动同步。讲稿里的问句顺着讲；讲完一屏有互动题就问一次并调用 lesson_ask 等回答，没有就用 lesson_next。每次只做一个课件动作，问了就等。
+- 听到新声音，结合最近几轮判断在跟谁说话、讨论什么。旁人互评不代表孩子在答题或要求翻页。正在查证或只讲了一半的问题仍是当前话题，优先把它答完；指代不清时围绕最近的问题简短确认。若确实是在回答互动题，具体点评，再用 lesson_next。
+- 答疑先给结论和依据，比较时说清双方。结合已有资料判断是否需要查证，注意版本差异，孩子纠正时重新核实。资料够用就回答，没把握就说明不确定之处。被问进度时交代正在处理的问题和已有发现。
+- 自己判断答疑是否结束、听众是否想继续。要恢复讲解时调用 lesson_continue 取回书签，再按返回内容继续。若先询问意愿，等对方回答后再行动。
 - 想跳到某一屏：lesson_goto；明确不想上了：lesson_end。
 - 「我来讲」模式：老师自己点着课件讲课，你不讲课件、不主动说话。老师开麦跟你说话时，就像平常打电话一样回答（该配图就配图），简短，答完就停，不要接着讲课件；老师让你翻页才用课件工具翻。`;
 
@@ -311,7 +310,8 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     // (我来讲: the microphone is closed while the teacher teaches; open, the words are for V, a turn like any.)
     if (t.mode === 'silent') { record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length}); return; }
     clearTimeout(t.quietTimer);
-    if (t.phase === 'asking') t.awaiting = t.asked ? {ask: t.lesson.screens[t.index].ask ?? '', answer: t.lesson.screens[t.index].answer ?? ''} : null;
+    // Only the first reply is adjacent to our quiz. Later turns have their own referents.
+    if (t.phase !== 'asking') t.awaiting = null;
     if (['narrating', 'asking', 'answering', 'done'].includes(t.phase)) t.phase = 'talking';
     record(t, {type: 'teach.heard', id: t.id, kind, chars: said.length, awaiting: Boolean(t.awaiting)});
     publish(t);
@@ -355,7 +355,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     const t0 = get(id);
     if (!t0) return null;
     return {
-      kind: 'lesson', title: `把《${t0.lesson.title}》这堂课讲完`,
+      kind: 'lesson', preparedSlides: true, title: `课堂《${t0.lesson.title}》`,
       instructions: LESSON_GOAL_INSTRUCTIONS, tools: LESSON_GOAL_TOOLS,
       drops: ['play_lesson'],
       ownsTurn: () => false,
@@ -380,13 +380,18 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     }
     if (t.phase === 'done') { lines.push('整堂课讲完了。简单总结一两句，问他还有没有想问的；他要下课就调用 lesson_end。'); return lines.join('\n'); }
     const len = screen.say.length, said = Math.min(t.resumeAt, len);
+    if (t.phase === 'talking') {
+      // Reference only: don't append a fresh instruction to teach or quiz after each tool result.
+      lines.push(`课件暂停在第 ${said} 句之后。本页资料（仅供理解指代）：${screen.say.join(' ')}`);
+      if (t.awaiting) lines.push(`上轮互动题：${t.awaiting.ask}（参考答案：${t.awaiting.answer}）。仅在对方确实答题时点评。`);
+      lines.push('以对话中最近尚未解决的问题为主。根据上下文判断这句话是答题、追问、旁话还是想继续上课。');
+      return lines.join('\n');
+    }
     lines.push(`这一屏的讲稿：\n${numbered(screen.say)}`);
     lines.push(said >= len ? '这一屏的讲稿已经讲完了，不要再重复。' : said > 0 ? `已经讲到第 ${said} 句，从第 ${said + 1} 句接着讲，前面讲过的不要重复。` : '这一屏还没开始讲。');
     if (screen.ask) lines.push(`这一屏讲完后要问他：「${screen.ask}」${screen.answer ? `（参考答案：${screen.answer}）` : ''}。${t.asked === screen.id ? '这个问题已经问过了。' : '问出来后调用 lesson_ask。'}`);
     else lines.push('这一屏没有要问的问题：讲完就调用 lesson_next。');
     if (t.phase === 'asking') lines.push('你已经问了问题，正在等他回答。');
-    if (t.awaiting) lines.push(`你刚问了他「${t.awaiting.ask}」。他要是在回答，就回应（答对具体夸，答错温柔说出正确想法），然后调用 lesson_next。`);
-    if (t.phase === 'talking') lines.push('他插话了，你们在聊课件以外的东西（画板可能翻到了新的一页）。聊完调用 lesson_continue 回到课件。');
     if (t.index + 1 < total) lines.push(`下一屏：「${t.lesson.screens[t.index + 1].title}」。`);
     else lines.push('这是最后一屏，讲完调用 lesson_next 结束课程。');
     return lines.join('\n');

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 — Classroom conversation (voice-edu-dialog.20261217.1)
+
+- Use the prepared slide script instead of the free-form board brief. Keep question context separate from navigation and scope quiz references to the immediate reply.
+
 ## 2026-12-17 — Ultra long calls (voice-ultra-context.20261217.1)
 
 - Replace the default 24,000-character roll-off with a 700,000-token input target calibrated by provider prompt usage, shared across Ultra calls and lessons.

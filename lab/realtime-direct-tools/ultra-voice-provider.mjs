@@ -405,7 +405,8 @@ export class UltraVoiceBridge {
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
     this.boardNotes = !lessonTool && typeof request.onBoardNotes === 'function';
-    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
+    this.callInstructions = [request.instructions, ULTRA_SPEECH_RULES].filter(Boolean).join('\n\n');
+    this.instructions = [this.callInstructions, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new ConversationTools();
     this.backgroundTools = new Set();
@@ -774,7 +775,8 @@ export class UltraVoiceBridge {
   messagesWith(extra, receiptId, includeGoal = true) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const messages = [{role: 'system', content: this.instructions}];
-    for (const {role, content, tool_calls} of this.history) {
+    for (const {role, content, tool_calls, boardReminder} of this.history) {
+      if (boardReminder && this.goal?.preparedSlides) continue;
       if (role === 'tool') continue;
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
       for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
@@ -824,9 +826,13 @@ export class UltraVoiceBridge {
     }
     const drops = new Set(goal.drops ?? []);
     this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
-    // The call stays as it is (its rules, its picture hints, its board): the goal only adds its own.
+    // Prepared slides have their own script and navigation. Keep the call's identity,
+    // speech, permissions and board channel, not the free-form writer or goal nudges.
     this.boardNotes = saved.boardNotes;
-    this.instructions = [saved.instructions, goal.isolated ? '本次仅限当前委托。每轮参考最新目标进度，无关事务不办理，不切换到私人助理。' : GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
+    if (goal.preparedSlides && !goal.isolated) {
+      const visuals = this.boardNotes ? '只有在临时答疑需要另配图时，才可在相关句末附上〔图示：内容〕，例如〔photo：月球〕或〔对比：两种轨道〕。' : '';
+      this.instructions = [this.callInstructions, goal.instructions, visuals].filter(Boolean).join('\n\n');
+    } else this.instructions = [saved.instructions, goal.isolated ? '本次仅限当前委托。每轮参考最新目标进度，无关事务不办理，不切换到私人助理。' : GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
     this.goal = {...goal, saved};
   }
 
@@ -1089,7 +1095,7 @@ export class UltraVoiceBridge {
     if (!failure && !dashed) notes(lines, false);
     // A long answer written without hints was drawn a sentence at a time, as a list (a 12-12 probe: one answer in four).
     // Ultra is reminded once, for the answers after it.
-    const unhinted = this.boardNotes && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
+    const unhinted = this.boardNotes && !this.goal?.preparedSlides && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
     if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
     if (dashed) { spoken = ''; letBe = response.floor; }
@@ -1123,7 +1129,7 @@ export class UltraVoiceBridge {
       }));
       this.history.push(response.message);
     }
-    if (unhinted && spoken) { this.history.push({role: 'system', content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
+    if (unhinted && spoken) { this.history.push({role: 'system', boardReminder: true, content: '刚才这段回答没有写画面提示，屏幕只能把话一句句抄成条目。回答不止一两句时，每句话后面都要紧跟〔画面提示〕。'}); this.request.onDiagnostic?.({stage: 'ultra-unhinted', responseId: response.id}); }
     const base = speculation?.startedAt ?? started;
     const report = {stage: 'ultra-turn', responseId: response.id, speculated: Boolean(speculation), ...(speculation && speechEnd ? {speculatedBeforeEndMs: Math.round(speechEnd - speculation.startedAt)} : {}),
       firstReasoningMs: firstReasoning === null ? null : Math.round(firstReasoning - base), firstTextMs: firstText === null ? null : Math.round(firstText - base),
@@ -1360,6 +1366,7 @@ export class UltraVoiceBridge {
   updateTerminalContext(text, previous) {
     const update = base => previous && base.includes(previous) ? base.replace(previous, () => text) : base + '\n' + text;
     if (this.goal) this.goal.saved.instructions = update(this.goal.saved.instructions);
+    this.callInstructions = update(this.callInstructions);
     this.instructions = update(this.instructions);
   }
 
