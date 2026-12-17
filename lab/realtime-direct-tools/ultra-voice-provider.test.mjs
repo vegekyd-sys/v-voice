@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {createUltraSpeech, ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -1287,4 +1287,112 @@ test('Ultra only authenticates with the OpenRouter credential, independently of 
   assert.equal(body.model, route.model);
   assert.equal(body.reasoning.effort, 'low');
   assert.equal(body.max_tokens, undefined);
+});
+
+test('a goal on the call: its rules and tools join the call\'s own, its state ends every request, and the words are ours unless it owns them', async () => {
+  const h = harness({replies: [[{type: 'text', text: '好的，我们看看。'}], [{type: 'text', text: '嗯。'}]]});
+  await h.bridge.connect?.();
+  let owns = false;
+  h.bridge.setGoal({kind: 'lesson', title: '把《影子》讲完', instructions: '# 上课目标\n讲完它。', tools: [{type: 'function', name: 'lesson_continue', parameters: {type: 'object', properties: {}}}],
+    drops: ['explain_on_board'], state: () => '第 2 屏，讲到第 1 句。', ownsTurn: () => owns});
+  h.say('影子为什么是黑的');
+  await settle(); await tick(500); await settle();
+  const sent = h.requests.at(-1);
+  assert.ok(sent, 'the caller\'s words were a turn of ours');
+  assert.deepEqual(sent.tools.map(tool => tool.function.name), ['web_search', 'lesson_continue'], 'the call\'s own tools stay; the one the goal stands in for is put away');
+  assert.match(sent.messages[0].content, /# 目标模式/u);
+  assert.match(sent.messages[0].content, /# 上课目标/u);
+  assert.equal(sent.messages.at(-1).role, 'system');
+  assert.match(sent.messages.at(-1).content, /【进行中的目标】把《影子》讲完\n第 2 屏/u);
+  const before = h.requests.length;
+  owns = true;
+  h.say('同学们看黑板');
+  await settle(); await tick(500); await settle();
+  assert.equal(h.requests.length, before, 'words the goal owns are not a turn of ours');
+  assert.equal(h.transcripts.filter(row => row.role === 'user').at(-1).text, '同学们看黑板');
+  h.bridge.setGoal(null);
+  assert.deepEqual(h.bridge.tools.map(tool => tool.function.name), ['web_search', 'explain_on_board'], 'the call is as it was');
+  assert.doesNotMatch(h.bridge.instructions, /目标模式/u);
+  h.bridge.close();
+});
+
+test('goal notes wait for pending tools and cancellation preserves other work and new terminal context',()=>{
+  const h=harness({replies:[]}), b=h.bridge;
+  b.updateTerminalContext('old-terminal');
+  b.setGoal({instructions:'example',tools:[]});
+  b.updateTerminalContext('new-terminal','old-terminal');
+  b.toolsOut=()=>true;
+  b.queueGoalNote('page one');
+  assert.equal(b.queue.length,1);
+  b.queue.push({turn:true,typed:true},{turn:true,result:true});
+  b.setGoal(null);
+  assert.deepEqual(b.queue,[{turn:true,typed:true},{turn:true,result:true}]);
+  assert.match(b.instructions,/new-terminal/);
+  assert.doesNotMatch(b.instructions,/old-terminal/);
+  b.close();
+});
+
+test('Ultra sends the relative rate only for a paced utterance', async () => {
+  const audio = [];
+  const speak = createUltraSpeech({apiKey:'fixture', fetchImpl:async (_, request) => {
+    audio.push(JSON.parse(request.body).req_params.audio_params);
+    return new Response('{}');
+  }});
+  for (const speechRate of [undefined,-8,0]) await speak('今天的课。', {speechRate, speaker:'test', onPcm() {}});
+  assert.deepEqual(audio.map(item=>item.speech_rate), [undefined,-8,undefined]);
+  assert.deepEqual(audio.map(item=>item.sample_rate), [24000,24000,24000]);
+});
+
+test('a handoff waits for speech, and a changed goal or an interrupted opening cannot start the script', async () => {
+  for (const change of ['exit','interrupt','silent','none']) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = harness({options:{speak: async (_, {onPcm}) => {
+      await gate;
+      if (change !== 'silent') onPcm(Buffer.alloc(4800,1));
+    }}});
+    const b = h.bridge;
+    b.setGoal({instructions:'teach',tools:[],state:()=> 'first page'});
+    let current = true;
+    b.queueGoalNote('begin', {note:'introduce',current:()=>current});
+    await settle();
+    assert.equal(h.requests.length,1);
+    if (change === 'exit') b.setGoal(null);
+    if (change === 'interrupt') current = false;
+    release();
+    await settle();
+    assert.equal(h.requests.length,change === 'none' ? 2 : 1,change);
+    b.close();
+  }
+});
+
+test('isolated mandates cannot take over personal tools, history or a running lesson', () => {
+  const isolated = {isolated:true, tools:[], instructions:'仅沟通这次委托'};
+  const personal = harness().bridge;
+  assert.throws(() => personal.setGoal(isolated), /fresh/);
+  assert.equal(personal.tools.length, 2);
+  personal.close();
+  const clean = harness({tools:[]}).bridge;
+  clean.setGoal({kind:'lesson',tools:[]});
+  assert.throws(() => clean.setGoal(isolated), /fresh/);
+  assert.equal(clean.goal.kind, 'lesson');
+  clean.setGoal(null);
+  clean.history.push({role:'user',content:'前一轮'});
+  assert.throws(() => clean.setGoal(isolated), /fresh/);
+  clean.close();
+});
+
+test('an isolated goal can warm speech but releases audio and history once, on pickup only', async () => {
+  const h = harness({tools:[]});
+  h.bridge.setGoal({isolated:true,tools:[],instructions:'仅沟通这次委托'});
+  assert.doesNotMatch(h.bridge.instructions, /# 目标模式/);
+  const pickup = h.bridge.prepareGreeting('您好，我是 V。');
+  await settle();
+  assert.equal(h.audio.length, 0);
+  assert.equal(h.bridge.history.length, 0);
+  pickup(); pickup();
+  await settle();
+  assert.equal(h.audio.length, 1);
+  assert.equal(h.bridge.history.length, 1);
+  h.bridge.close();
 });

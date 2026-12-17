@@ -2,7 +2,7 @@ import {TvInputGain} from './tv-array-dsp.mjs';
 import {PcmPlaybackQueue} from './relay-audio.mjs';
 
 export const hasTvArrayCapture=()=>globalThis.vTvAudioCapability?.version===1&&typeof globalThis.VTVArray?.start==='function';
-export const tvArraySupportsModel=model=>['seeduplex','grok'].includes(model);
+export const tvArraySupportsModel=model=>['seeduplex','grok','ultra'].includes(model);
 const fault=(code,message)=>Object.assign(Error(message),{code});
 // Only hardware format survives a call. The standby worker trains on synthetic frames.
 let idleRuntime, lastFormat;

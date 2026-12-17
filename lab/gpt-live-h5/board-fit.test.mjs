@@ -91,3 +91,10 @@ test('fitZoom: full size when it fits, never below the floor', () => {
   const zoom = fitZoom({room: 1000, least: .62, measure: zoom => zoom * 1100});
   assert.ok(zoom < 1 && zoom * 1100 <= 1001, String(zoom));
 });
+
+test('a page asked to be bigger is raised back to the biggest zoom that fits after an overshoot', () => {
+  // Taller than the room above zoom 1.1 (a flow standing up), short below it.
+  const measure = zoom => zoom > 1.1 ? 900 : 300;
+  const zoom = fitZoom({measure, room: 440, least: .62, start: 1.5, passes: 6});
+  assert.ok(zoom > 1.0 && zoom <= 1.1, String(zoom));
+});

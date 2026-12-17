@@ -14,7 +14,7 @@ const baseline=JSON.parse(await readFile(join(root,'docs/migration-baseline.json
 const names=[...new Set([...baseline.files.map(f=>f.path),...['v-voice-icon.svg','v-voice-icon-32.png','v-voice-apple-touch.png'].map(n=>'lab/gpt-live-h5/assets/'+n),...AVATAR_FILES.map(n=>'lab/gpt-live-h5/assets/'+n),'plugins/v-voice-gpt-live/package.json','plugins/v-voice-gpt-live/index.mjs','plugins/v-voice-gpt-live/provider.mjs','plugins/v-voice-gpt-live/delivery.mjs','plugins/v-voice-gpt-live/openclaw.plugin.json','lib/voice-task-control.mjs','plugins/v-voice-gpt-live/task-control.mjs','lib/gateway-client.mjs','lib/conversation-entries.mjs','lab/gpt-live-h5/call-control.mjs','lab/speaker-native/client.mjs','lab/gpt-live-h5/capability-policy.mjs','lab/gpt-live-h5/instructions.mjs','lab/gpt-live-h5/media-references.mjs','lab/gpt-live-h5/content-view.mjs','lab/gpt-live-h5/entry-startup.mjs','lab/gpt-live-h5/changelog.mjs','lab/gpt-live-h5/ui-bundle.mjs','lab/gpt-live-h5/call-view.mjs','lab/gpt-live-h5/screen-wake-lock.mjs','lab/gpt-live-h5/avatar-approved-reactions.mjs','lab/realtime-direct-tools/conversation-context.mjs','lab/realtime-direct-tools/lark-readonly.mjs','lab/realtime-direct-tools/task-delivery.mjs','lab/gpt-live-h5/listening.mjs','lab/gpt-live-h5/comparison.html','lab/gpt-live-h5/comparison.mjs','lab/gpt-live-h5/comparison.css','package.json','package-lock.json'])];
 names.push('lib/voice-operation-policy.mjs','lib/release-control.mjs','plugins/v-voice-gpt-live/tasks.mjs','plugins/v-voice-gpt-live/auth.mjs',
  ...['production.mjs','diagnostics.mjs','stream-service.mjs','service.mjs','online-speaker.mjs','embedding-worker.py','requirements-stream.txt','decision.mjs'].map(n=>'lab/speaker-native/'+n),
- ...['volc-asr.mjs','utterances.mjs'].map(n=>'lab/volc-speaker/'+n),
+ ...['volc-asr.mjs','utterances.mjs','tts.mjs'].map(n=>'lab/volc-speaker/'+n),
  'lab/voice-decision-router.mjs');
 names.push('lab/realtime-direct-tools/device-endpoint.mjs','lab/realtime-direct-tools/device-playout.mjs','lab/realtime-direct-tools/device-volume.mjs','lab/realtime-direct-tools/near-field-gate.mjs');
 // Generated progress clips ship once scripts/generate-notice-clips.mjs has made them.
@@ -52,7 +52,7 @@ names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-too
 // What the caller types, said aloud for a model that answers speech only (typedInput).
 names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');
-names.push('lab/realtime-direct-tools/conversation-tools.mjs');
+names.push('lab/realtime-direct-tools/conversation-tools.mjs','lab/realtime-direct-tools/call-goal.mjs');
 names.push('lab/realtime-direct-tools/live-dialogue-policy.mjs','lab/realtime-direct-tools/conversation-floor.mjs','lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
 // The hand-over between V on the phone and V in the backend.
 names.push('lab/realtime-direct-tools/call-handoff.mjs');
@@ -70,6 +70,8 @@ names.push('lab/gpt-live-h5/camera-photo.mjs','lab/gpt-live-h5/assets/v-avatar.j
 names.push('lab/realtime-direct-tools/places.mjs','lab/realtime-direct-tools/places-call.mjs','lab/realtime-direct-tools/place-lookup.mjs','lab/gpt-live-h5/board-places.mjs','lab/gpt-live-h5/place-links.mjs');
 // A call's board kept with its report, and looked back at beside the conversation.
 names.push('lab/gpt-live-h5/board-history.mjs','lab/gpt-live-h5/board-replay.mjs');
+// Lessons (the teaching edition): the store, its HTTP, the preview page. The authoring CLI stays outside the fleet artifact.
+names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs','lab/gpt-live-h5/lesson-teach.mjs','lab/gpt-live-h5/lesson-admin.mjs','lab/gpt-live-h5/lesson-routes.mjs','lab/gpt-live-h5/lesson-trial.mjs','lab/gpt-live-h5/lesson-bundle.mjs','lab/gpt-live-h5/lesson.css');
 // Every relative import of a packaged module must itself be packaged, so a
 // new file can never ship as a release that fails to start.
 // Browser URL aliases served by server.mjs: /voice/speaker-routing.mjs is
