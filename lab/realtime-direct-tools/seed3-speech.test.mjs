@@ -1132,3 +1132,73 @@ test('lesson pacing stays on its own session and preserves dialect settings',asy
   assert.equal(next.sent[0].voice_settings?.speed,undefined);
   a.release();
 });
+
+function orderedTrial(options = {}) {
+  const {sockets,createWebSocket}=socketHarness();
+  const speech3=createSeed3Speech({apiKey:'example',transport:'ws',createWebSocket,opus:false});
+  const captions=[],reports=[],fallback=[],audio=[];
+  const bridge=new UltraVoiceBridge({tools:[],onDiagnostic:e=>reports.push(e),onAudio:b=>audio.push(b),
+    onTranscript(_role,text,final){captions.push([text,final]);}},{
+    speech3,speak:async(text,{onPcm})=>{fallback.push(text);onPcm(Buffer.from([9,8]));},
+  });
+  const r=bridge.beginResponse({replace:true,...options});
+  const add=(text,render=text,language='fr',space=false)=>r.speech.add({text,render,language,space});
+  return {sockets,bridge,r,add,captions,reports,fallback,audio};
+}
+
+test('a ready Seed 3 socket can take one queued continuation without losing controls or caption spaces',async()=>{
+  const {sockets:[ws],bridge,r,add,captions,reports,fallback}=orderedTrial();
+  r.speech.prepare('fr');ws.open();ws.message(ready);
+  add('Bonjour !');add('Très bien.','[happy]Très bien.','fr',true);add('Merci.','Merci.','fr',true);
+  const done=bridge.finishResponse(r);
+  await tick();
+  assert.deepEqual(ws.sent.slice(1),[
+    {event:'text',content:'Bonjour !'},{event:'text',content:' [happy]Très bien.'},{event:'flush'}]);
+  assert.deepEqual(captions,[]);
+  ws.message(audio(1,2));ws.message(final('FLUSHED'));
+  await tick();await tick();
+  assert.deepEqual(ws.sent.slice(-2),[{event:'text',content:'Merci.'},{event:'flush'}]);
+  ws.message(audio(3,4));ws.message(final('FLUSHED'));await done;
+  assert.deepEqual(captions,[['Bonjour ! Très bien.',false],[' Merci.',false],['Bonjour ! Très bien. Merci.',true]]);
+  assert.deepEqual(reports.filter(e=>e.stage==='ultra-tts-seed3').map(e=>[e.joined,e.expressive]),[[true,true],[false,false]]);
+  assert.deepEqual(fallback,[]);
+  bridge.close();
+});
+
+test('failure before a joined batch can fall back once with plain words, never after partial audio',async()=>{
+  for (const partial of [false,true]) {
+    const {sockets:[ws],bridge,r,add,captions,fallback,audio:heard}=orderedTrial();
+    add('好的！','[happy]好的！','auto');add('我来讲故事。','[chuckles]我来讲故事。','auto');
+    const done=bridge.finishResponse(r);
+    ws.open();ws.message(ready);
+    assert.deepEqual(ws.sent.map(f=>f.event),['init','text','text','flush']);
+    if(partial)ws.message(audio(1,2));
+    ws.message({event:'error'});
+    await done;
+    assert.deepEqual(fallback,partial?[]:['好的！我来讲故事。']);
+    assert.equal(heard.length,1);
+    assert.doesNotMatch(JSON.stringify(captions),/happy|chuckles/u);
+    bridge.close();
+  }
+});
+
+test('queued speech remains separate across changes of language, handoffs, protected openings and long sentences',async()=>{
+  for(const kind of ['language','tools','leadIn','floor','cut','length','long','cancel']) {
+    const {sockets:[ws],bridge,r,add,fallback}=orderedTrial({leadIn:kind==='leadIn',floor:kind==='floor'});
+    r.duringTool=kind==='tools';
+    const start=kind==='long'?'这是一段已经足够长无需再拼接下一句的开头。':'好呀！';
+    add(start,start,'auto');
+    const next=kind==='length'?'下'.repeat(145):'下句。';
+    add(next,next,kind==='language'?'ja':'auto');
+    if(kind==='cut') r.speech.endAfterCurrent();
+    if(kind==='cancel')await bridge.finishResponse(r,'cancelled');
+    else {
+      ws.open();ws.message(ready);
+      assert.deepEqual(ws.sent.slice(1),[{event:'text',content:start},{event:'flush'}],kind);
+      await bridge.finishResponse(r,'cancelled');
+    }
+    assert.deepEqual(fallback,[]);
+    assert.equal(ws.readyState,3);
+    bridge.close();
+  }
+});

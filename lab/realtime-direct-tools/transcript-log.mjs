@@ -108,6 +108,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
         if(ms(event.firstPcmMs))safe.firstPcmMs=event.firstPcmMs;
+        if(event.stage==='ultra-tts-seed3' && event.joined===true)safe.joined=true;
         if(['denied','voice','setup-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
         if(['http','ws'].includes(event.transport))safe.transport=event.transport;
         return enqueue({...owner,type:event.type,...safe});

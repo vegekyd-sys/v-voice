@@ -99,7 +99,10 @@ async function adapter(dir,candidate) {
               if(e[key]!=null)row[key]=e[key];
             }
           }
-          if (e.stage==='ultra-tts-seed3') row.seed3++;
+          if (e.stage==='ultra-tts-seed3') {
+            row.seed3++;
+            if (e.joined) row.joined=(row.joined??0)+1;
+          }
           if (e.stage==='ultra-tts-fallback') row.fallback=e.reason;
           if (e.stage==='ultra-tts-legacy') row.legacy++;
           if (e.stage==='ultra-failed' || e.stage==='ultra-tts-failed') failed=e.stage;
@@ -122,7 +125,7 @@ async function adapter(dir,candidate) {
       await bridge.finishResponse(response);
       const out={...row,...playout(packets)};
       if (failed || row.status!=='completed' || out.firstVoiceMs==null ||
-          (candidate && (row.seed3!==pieces.length || row.fallback || row.legacy))) {
+          (candidate && (row.seed3+(row.joined??0)!==pieces.length || row.fallback || row.legacy))) {
         out.failure=failed??row.fallback??'incomplete';
         process.exitCode=1;
       }

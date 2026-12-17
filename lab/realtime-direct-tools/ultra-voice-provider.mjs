@@ -328,7 +328,7 @@ export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000}
  * audio goes out only after the piece before it, and after `after` (the reply it follows) has gone out.
  * `started(piece)` as a piece's first audio goes out, `emit(pcm, piece)` for its audio.
  */
-function createOrderedSpeech({speak, openSpeech, speaker, speechRate, emit, submitted, received, started, failed, after = null, beforeFirst, canContinue, ahead = 2}) {
+function createOrderedSpeech({speak, openSpeech, speaker, speechRate, emit, submitted, received, started, failed, after = null, beforeFirst, canContinue, canBatch, ahead = 2}) {
   const pieces = [], controller = new AbortController();
   let closed = false, running = 0, next = 0, waiting = Boolean(after), wake = null, finished, at = 0, last = Infinity;
   const done = new Promise(resolve => { finished = resolve; });
@@ -345,7 +345,20 @@ function createOrderedSpeech({speak, openSpeech, speaker, speechRate, emit, subm
       const index = next++, piece = pieces[index];
       running++;
       if (!index) submitted?.();
-      void synthesize(piece.text, {speaker, speechRate, signal, render: piece.render, language: piece.language, onPcm: pcm => {
+      // Only the serial WS adapter may take a queued continuation. It
+      // does so before any audio or caption and never waits for new words.
+      // Held replies and tool handoffs need their original sentence boundary.
+      const takeNext = session?.serial && !after && piece.render != null ? () => {
+        const following = pieces[next];
+        if (!following || next !== index + 1 || signal.aborted || last !== Infinity || piece.audio.length ||
+            !canContinue?.() || !canBatch?.() || following.render == null || following.language !== piece.language ||
+            piece.text.length + following.text.length > 140) return;
+        pieces.splice(next, 1);
+        const space = following.space ? ' ' : '';
+        piece.text += space + following.text;
+        return {text:piece.text, render:space + following.render};
+      } : undefined;
+      void synthesize(piece.text, {speaker, speechRate, signal, render: piece.render, language: piece.language, takeNext, onPcm: pcm => {
         if (!signal.aborted && index <= last) {
           if (!index && !piece.audio.length) received?.();
           piece.audio.push(pcm);
@@ -1022,6 +1035,8 @@ export class UltraVoiceBridge {
       // caller turns. Check both on acquisition and after the final flush.
       canContinue: () => !speechRate && replace && !floor && !previous && this.responses.size === 1 &&
         !this.closed && !this.held && response.live && !response.cancelled && !response.synthesisFailed,
+      canBatch: () => !source && !leadIn && !response.inputWait && !response.toolsCalled &&
+        !response.duringTool && !this.calls.size && !this.deferredResult,
       beforeFirst: () => response.inputWait,
       submitted: () => { response.submittedAt = this.now(); },
       received: () => { response.receivedAt = this.now(); },
