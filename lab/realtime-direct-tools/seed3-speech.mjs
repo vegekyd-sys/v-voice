@@ -383,7 +383,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         expiry = setTimeout(release, Math.max(timeoutMs,tail));
         expiry.unref?.();
       };
-      const settings = (id, language, inline) => ({model_id:'doubao-seed-tts-3.0', session_id:id, language_code:language,
+      const baseSettings = (id, language, inline) => ({model_id:'doubao-seed-tts-3.0', session_id:id, language_code:language,
         output_format:opus ? {format:'ogg_opus',sample_rate:48000,bit_rate:64000} : {format:'pcm',sample_rate:24000},
         enable_inline_tag:inline, ...dialectSettings(language)});
       // A speculative answer can already be waiting when ASR confirms the
@@ -396,17 +396,28 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         // healthy the better one remains free for an explicit language.
         if (Math.max(spare.latency, alternate.latency) > WARM_RTT_MS) return;
         const second = spare.latency >= alternate.latency ? spare : alternate;
-        second.prepare(settings(randomUUID(),'auto',true));
+        second.prepare(baseSettings(randomUUID(),'auto',true));
       }
-      function begin({signal, canContinue}) {
+      function begin({signal, canContinue, speechRate = 0}) {
+        // Lesson pacing is fixed for the reply. Seed 2 receives a percentage
+        // change and Seed 3 receives a multiplier in the voice settings.
+        const settings = (...args) => {
+          const config = baseSettings(...args);
+          if (speechRate) config.voice_settings = {...config.voice_settings, speed:1 + speechRate / 100};
+          return config;
+        };
         let previous = withdraw();
-        if (previous && (denied || !previous.stream.reusable || !canContinue?.())) {
+        if (previous && (speechRate || denied || !previous.stream.reusable || !canContinue?.())) {
           previous.stream.stop();
           previous = null;
         }
 
         let old = !voice || denied, started = false, activeLanguage, legacyPieces = 0;
-        const pool = take();
+        const pool = take().filter(socket => {
+          if (!speechRate || !socket.config) return true;
+          socket.stop();
+          return false;
+        });
         // A primed socket is bound to one pronunciation. Never let it be
         // mistaken for the general-purpose reserve after a latency reorder.
         if (pool[1]?.config) {
@@ -502,7 +513,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             const fallback = async () => {
               let sent = false;
               const opening = legacyPieces++ === 0 && language === 'auto';
-              await legacy(text, {speaker, language, signal, onPcm(pcm) {
+              await legacy(text, {speaker, speechRate, language, signal, onPcm(pcm) {
                 if (signal.aborted || !pcm.length) return;
                 if (!sent) {
                   const length = pcm.length;
@@ -583,7 +594,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           },
           close() {
             signal.removeEventListener('abort', interrupt);
-            if (started && !old && !denied && !signal.aborted && stream?.reusable && canContinue?.()) {
+            if (started && !speechRate && !old && !denied && !signal.aborted && stream?.reusable && canContinue?.()) {
               release();
               retained = {stream, id, language:activeLanguage};
               stream = null;

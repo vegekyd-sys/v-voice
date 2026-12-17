@@ -537,7 +537,10 @@ function Timeline({block, view}) {
   const [ref, width] = useWidth();
   // A short history reads left to right when there is room; otherwise down a rail.
   // (A long one goes across in two rows: ten years down one rail is a strip nobody can read.)
-  const across = width >= 560 && block.items.length <= 5, wrap = width >= 560 && block.items.length > 5;
+  const shortSequence = view.lesson && block.items.length <= 3 &&
+    block.items.every(item => !item.d && (item.when ?? '').length <= 6 && (item.h ?? '').length <= 7);
+  const across = width >= 560 && block.items.length <= 5 || shortSequence && width >= block.items.length * 84;
+  const wrap = width >= 560 && block.items.length > 5;
   return (
     <>
       <Heading block={block} />
@@ -1213,9 +1216,16 @@ function useFit(scroller, page, key, galleries) {
       const full = inner.getBoundingClientRect().height;
       if (wide && full > room * 1.25 && !(dense.key === key && dense.on) && inner.querySelectorAll(':scope > .board-block[data-size="wide"]').length >= 2) { setDense({key, on: true}); return; }
       const draw = zoom => { inner.style.zoom = String(zoom); inner.style.setProperty('--zoom', String(zoom)); };
-      const asked = fitZoom({room, least, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
+      // A panel that stands in for a whole screen (the classroom, the lesson preview) asks for a bigger page:
+      // drawn for a phone-sized panel, a lesson on a classroom screen is small print in an empty room.
+      const grow = outer.closest('[data-board-grow]'), start = grow ? Math.max(1, Math.min(Number(grow.dataset.boardGrow) || 1.6, outer.clientWidth / 680)) : 1;
+      const asked = fitZoom({room, least, start, passes: start > 1 ? 6 : 4, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
       // (Held: a flow that stands up when drawn full size made the page flip between two sizes, see board-fit.mjs.)
-      draw(hold.settle(`${outer.clientWidth}x${room}`, asked));
+      // A growing panel is not held: fitted first before its pictures arrive (taller, so smaller), it stayed small
+      // for good. Its fit settles by itself: the zoom it ends on is one at which the page was measured to fit.
+      // (A flow lays itself out a frame later than the zoom changes, so a bigger try can wrongly read as too tall all the
+      // way down: a page that fitted at full size is never drawn smaller than full size on a growing panel.)
+      draw(grow ? (asked < 1 && full <= room + 1 ? 1 : asked) : hold.settle(`${outer.clientWidth}x${room}`, asked));
       fitted = geometry();
     };
     fit();
@@ -1260,7 +1270,7 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   const [chosen, setChosen] = useState({id: '', at: 0, serial: scene.serial});
   const choice = chosen.serial === scene.serial && Date.now() - chosen.at < HOLD_MS ? chosen.id : '';
   useEffect(() => { if (!choice) return; const timer = setTimeout(() => setChosen(old => ({...old})), HOLD_MS - (Date.now() - chosen.at) + 20); return () => clearTimeout(timer); }, [choice, chosen.at]);
-  const view = {galleries, focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
+  const view = {galleries, lesson: scene.lesson, focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
   // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.
@@ -1329,18 +1339,20 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
       </div>
     </div>
   );
+  // (`scene.edits`: pieces of a lesson page rewritten while it is up, {id: 'new' | 'changed'}: drawn being rewritten.
+  // A rewritten piece gets a fresh key so its drawing-on plays again.)
   function piece(block) {
-    const key = `${scene.serial}:${block.id}`, small = SMALL.has(block.t);
+    const key = `${scene.serial}:${block.id}${scene.edits?.[block.id] ? ':' + scene.rev : ''}`, small = SMALL.has(block.t);
     const paper = block.tone ?? PAPER[block.t];
     if (block.t === 'photo') return (
-      <figure key={key} className="board-block board-photo" data-type="photo" data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
+      <figure key={key} className="board-block board-photo" data-type="photo" data-edit={scene.edits?.[block.id]} data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
         <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={block === hero ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
       </figure>
     );
     const View = RENDER[block.t];
     if (!View) return null;
     return (
-      <div key={key} className="board-block" data-type={block.t} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
+      <div key={key} className="board-block" data-type={block.t} data-edit={scene.edits?.[block.id]} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
         data-held={view.focus.split('/')[0] === block.id || undefined} style={{'--tilt': tilt(key, small ? 2.6 : paper ? .6 : 0) + 'deg'}}>
         <BoardGuard retry={`${key}:${scene.rev}`}><View block={block} view={view} /></BoardGuard>
       </div>

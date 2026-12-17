@@ -125,9 +125,9 @@ function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = 
   const forReply = service.forVoice(speaker, async (text, params) => {
     old.push([text,params.language]); params.onPcm(Buffer.from([7,8]));
   }, e => reports.push(e));
-  function start(canContinue) {
+  function start(canContinue,speechRate) {
     const controller = new AbortController();
-    const session = forReply({signal:controller.signal,canContinue});
+    const session = forReply({signal:controller.signal,canContinue,speechRate});
     return {prepare:session.prepare,anticipate:session.anticipate,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
       close:session.close,abort:()=>controller.abort()};
   }
@@ -1110,4 +1110,22 @@ test('a language change can finish init during inference while an eligible previ
     assert.ok(a.sockets.every(s=>s.readyState===3));
     assert.deepEqual(a.old,[]);
   }
+});
+
+test('lesson pacing stays on its own session and preserves dialect settings',async()=>{
+  const a=trial();
+  const first=await completedCallTurn(a);
+  const r=a.start(()=>true,-8);
+  assert.equal(first.readyState,3);
+  const ws=a.sockets.at(-1);
+  ws.open();
+  const p=r.send('我们看这一段。',{language:'zh-CN-x-shanghai'});
+  assert.equal(ws.sent[0].voice_settings.speed,0.92);
+  assert.equal(ws.sent[0].voice_settings.dialect_boost,true);
+  ws.message(ready);ws.message(audio(1,2));ws.message(final('FLUSHED'));
+  await p;r.close();
+  assert.equal(ws.readyState,3);
+  const next=await completedCallTurn(a);
+  assert.equal(next.sent[0].voice_settings?.speed,undefined);
+  a.release();
 });

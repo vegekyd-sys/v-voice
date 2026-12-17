@@ -36,7 +36,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
+ const reservation=await service.reserve({model,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -4844,4 +4844,42 @@ for(const app of [false,true])test(`camera handover on ${app?'App':'Web'} clears
  assert.equal(requests.length,2);
  assert.ok(audio().slice(back).every(e=>e.responseId!==opening&&e.responseId!=='camera-reply'));
  assert.equal(f.client.sent.filter(v=>v.type==='ready').length,1);
+});
+
+test('Public Ultra can open a published goal without inheriting history or running two opening turns',async t=>{
+  const {createTeachService}=await import('../gpt-live-h5/lesson-teach.mjs');
+  const teach=createTeachService(),requests=[],pages=[];
+  const lesson={id:'sun',rev:7,title:'太阳',screens:[{id:'one',title:'阳光',say:['太阳给我们光。'],blocks:[]}]};
+  const f=await fixture(undefined,'ultra',{
+    unidentified:true,publicGateway:{publicVoice:true,request:async()=>({groups:[]})},
+    loadContext:async()=>assert.fail('must not read any account history'),
+    playLesson:async name=>name==='太阳'?lesson:null,
+    openClass(id,item){teach.open(id,item);teach.attach(id,{narrate:({note})=>f.service.teachingNarrate(id,note),page:ops=>pages.push(ops)});},
+    lessonGoal:id=>teach.goalOf(id),onSessionEvent:(id,event)=>teach.voiceEvent(id,event),onLessonEnd:id=>teach.close(id),
+    ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+      async *chat(req){requests.push(req);
+        if(requests.length===1)yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:'太阳'})}]};
+        else yield {type:'text',text:'太阳给我们光。'};
+      },async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+  });
+  t.after(()=>f.service.dispose());
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'我们开始上太阳这一课'})),false);
+  await delay(1200);
+  assert.ok(requests[0]?.tools.some(x=>x.function.name==='play_lesson'));
+  assert.equal(pages.length,1);
+  assert.equal(requests.length,2);
+  assert.ok(requests[1].tools.some(x=>x.function.name==='lesson_next'));
+  assert.equal(requests[1].messages.filter(m=>m.role==='user').length,1);
+});
+
+for (const model of ['grok','seeduplex']) test(model + ' passes a named lesson to the classroom without a second teacher',async t=>{
+ const f=await fixture(undefined,model,{unidentified:true,openClass:()=>assert.fail('no local teacher'),
+   transferClass:(from,item)=>item.id==='sun',playLesson:async()=>({id:'sun',title:'太阳'})});
+ t.after(()=>f.service.dispose());
+ if(model==='seeduplex') {
+   f.event({type:'conversation.item.input_audio_transcription.completed',item_id:'ask',transcript:'开始上太阳这一课'});
+   f.event({type:'response.function_call_arguments.done',items:[{call_id:'start',name:'play_lesson',arguments:JSON.stringify({name:'太阳'})}]});
+ } else f.call('play_lesson',{name:'太阳'});
+ await until(()=>f.client.sent.some(e=>e.type==='lesson.transfer'));
+ assert.equal(f.client.sent.filter(e=>e.type==='lesson.transfer'&&e.from===f.reservation.voiceSessionId).length,1);
 });

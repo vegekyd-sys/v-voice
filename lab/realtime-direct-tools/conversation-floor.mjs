@@ -135,6 +135,9 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
   function cut(s, floor) {
     const id = floor.responseId;
     keepCutRest(s, floor.position);
+    // What of the line had been heard when it was cut (a lesson goes on from there, not from where its text had got).
+    const position = floor.position, chars = Array.from(s.playbackText?.text ?? '');
+    if (chars.length && position?.totalMs > 0) emit(s, {type: 'speech.cut', responseId: id, said: chars.slice(0, Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('')});
     retire(s, id);
     clearReply(s, 'addressed', {retiredResponseId: id});
     open(s);

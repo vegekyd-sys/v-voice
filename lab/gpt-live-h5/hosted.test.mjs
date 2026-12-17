@@ -355,3 +355,207 @@ test("opening the personal page renews a cookie from before, through the real st
   const refused = await f.request("/voice/api/status?entry=tianyi");
   assert.equal(refused.status, 401); assert.equal(refused.headers.get("set-cookie"), null);
 });
+
+test('a lesson\'s link signs a browser in for that lesson only: no ordinary call, no other API, no list of every lesson', async t => {
+  const {mkdtemp} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {createLessonStore} = await import('./lesson-store.mjs');
+  const {createTeachService} = await import('./lesson-teach.mjs');
+  const store = createLessonStore({dir: await mkdtemp(join(tmpdir(), 'lessons-'))});
+  const made = await store.create({title: '影子是怎么来的', audience: '小朋友', minutes: 5, screens: [{id: 's1', title: '影子', say: ['手电筒一照，墙上就有一只小兔子。'], blocks: [{id: 'n', t: 'sticky', text: '光被挡住 = 影子'}]}]});
+  await store.publish(made.id);
+  const other = await store.create({title: '另一堂课', audience: '小朋友', minutes: 5, screens: [{id: 's1', title: '别的', say: ['这是另一堂课。'], blocks: [{id: 'n', t: 'sticky', text: '别的'}]}]});
+  const {request, visitor} = await fixture(t, {lessons: {store, playUrl: () => ''}, teach: createTeachService()});
+  const lesson = await store.read(made.id);
+  const page = await request(`/voice/?lesson=${made.id}&k=${encodeURIComponent(lesson.token)}`);
+  assert.equal(page.status, 200);
+  const set = page.headers.get('set-cookie') ?? '';
+  assert.match(set, /^v_voice_lesson=/u, 'the lesson cookie, not the entry\'s own');
+  const cookie = set.split(';', 1)[0];
+  // An ordinary call and the entry's other APIs are closed to it.
+  const call = await request('/voice/api/session', cookie, {model: 'gpt-live'});
+  assert.equal(call.status, 403);
+  assert.equal((await request('/voice/api/access', cookie, {})).status, 403);
+  // The lessons desk (every lesson with its key) is the entry's own.
+  const desk = await request(`/voice/lessons?k=${encodeURIComponent(lesson.token)}`, cookie);
+  assert.doesNotMatch(await desk.text(), new RegExp((await store.read(other.id)).token));
+  const own = await visitor();
+  const full = await request('/voice/lessons', own);
+  assert.match(await full.text(), new RegExp((await store.read(other.id)).token), 'the entry\'s own browser still sees them all');
+});
+
+test('lesson link: isolated call, chosen screen and teacher, concurrent ordinary call', async t=>{
+  const {mkdtemp}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {createLessonStore}=await import('./lesson-store.mjs');
+  const {createTeachService}=await import('./lesson-teach.mjs');
+  const store=createLessonStore({dir:await mkdtemp(tmpdir()+'/classroom-')});
+  const lesson=await store.create({title:'光',screens:['one','two'].map(id=>({id,title:id,say:['光的故事'],blocks:[{id:'a',t:'sticky',text:'光'}]}))});
+  await store.publish(lesson.id);
+  const reservations=[],teach=createTeachService();
+  const directVoice={attach:()=>true,models:()=>[{id:'ultra',available:true}],reserve:async options=>{
+    reservations.push(options);
+    return {voiceSessionId:'test-'+reservations.length,provider:'ultra',transport:'gateway-relay'};
+  },close:async()=>{},hasSession:()=>true,dispose:async()=>{}};
+  const f=await fixture(t,{lessons:{store},teach,directVoice});
+  const page=await f.request('/voice/?lesson='+lesson.id+'&k='+lesson.token);
+  const cookie=page.headers.get('set-cookie').split(';')[0];
+  const dial=(cookie,opts)=>f.request('/voice/api/session',cookie,{model:'ultra',...opts});
+  const params={lesson:lesson.id,lessonKey:lesson.token,lessonScreen:1,lessonMode:'silent'};
+  assert.equal((await dial(cookie,{...params,lessonScreen:2})).status,400);
+  const res=await dial(cookie,params);
+  assert.equal(res.status,200);
+  const guest=reservations[0];
+  assert.equal(guest.unidentified,true);
+  assert.equal(guest.gateway.publicVoice,true);
+  assert.equal(guest.replyTarget,undefined);
+  assert.equal(guest.ownerMedia,undefined);
+  assert.equal(guest.openClass,undefined);
+  assert.equal(teach.state('test-1').screenIndex,1);
+  assert.equal(teach.state('test-1').mode,'silent');
+  const own=await f.visitor();
+  assert.equal((await dial(own,{})).status,200);
+  assert.notEqual(reservations[1].sessionKey,guest.sessionKey);
+  assert.equal(reservations[1].transferClass('test-2',await store.published(lesson.id)),true);
+  assert.equal((await dial(own,{lessonFrom:'test-2'})).status,200);
+  assert.equal(reservations[2].teachLesson.id,lesson.id);
+  assert.equal((await dial(own,{lessonFrom:'test-2'})).status,409);
+  const {WebSocket}=await import('ws');
+  const search=new URLSearchParams({...params,model:'ultra',dialVersion:'2'});
+  const socket=new WebSocket('ws://127.0.0.1:'+f.bridge.server.address().port+'/voice/api/dial?'+search,{
+    origin,headers:{host:new URL(origin).host,cookie}
+  });
+  t.after(()=>socket.terminate());
+  const reservation=await new Promise((resolve,reject)=>{
+    socket.once('error',reject);
+    socket.once('message',raw=>resolve(JSON.parse(raw)));
+  });
+  socket.close();
+  assert.equal(reservation.type,'reservation');
+  const state=teach.state(reservation.voiceSessionId);
+  assert.deepEqual([state.screenIndex,state.mode],[1,'silent']);
+});
+
+test('public class catalog: anonymous preview and classroom only, no draft, credentials or ordinary call', async t => {
+  const {mkdtemp} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {createLessonStore} = await import('./lesson-store.mjs');
+  const {createTeachService} = await import('./lesson-teach.mjs');
+  const store = createLessonStore({dir: await mkdtemp(tmpdir()+'/public-courses-')});
+  const raw = {title:'月相',screens:[{id:'one',title:'新月',say:['看月亮。'],blocks:[{id:'a',t:'sticky',text:'月亮'}]}]};
+  const draft = await store.create({...raw,title:'未公开'}, {id:'draft-only'});
+  const live = await store.create({...raw,notes:'制作备注'}, {id:'moon'});
+  await store.publish(live.id);
+  await store.replace(live.id,{...raw,title:'修改中的标题'});
+  const reservations = [];
+  const directVoice={attach:()=>true,models:()=>[{id:'ultra',available:true}],reserve:async options=>{
+    reservations.push(options);
+    return {voiceSessionId:'test-catalog',provider:'ultra',transport:'gateway-relay'};
+  },close:async()=>{},hasSession:()=>true,dispose:async()=>{}};
+  const {request} = await fixture(t,{lessons:{store},teach:createTeachService(),directVoice});
+  assert.equal((await request('/voice/lessons')).status,403);
+  await store.setConfig({publicCatalog:true});
+  for (const path of ['lessons','api/lessons?manage=1','api/lesson/moon','lesson/moon']) {
+    const response = await request('/voice/'+path);
+    assert.equal(response.status,200);
+    const body = await response.text();
+    assert.match(body,/月相/);
+    for (const privateText of [live.token,draft.token,'未公开','修改中的标题','制作备注','?k=','&k=']) assert.ok(!body.includes(privateText));
+  }
+  const list = await (await request('/voice/api/lessons')).json();
+  assert.equal(list.lessons.length,1);
+  assert.equal(list.lessons[0].play,'./?lesson=moon');
+  assert.equal(list.lessons[0].href,'./lesson/moon');
+  assert.equal((await request('/voice/lesson/draft-only')).status,404);
+  const page = await request('/voice/?lesson=moon');
+  assert.equal(page.status,200);
+  const cookie=page.headers.get('set-cookie').split(';')[0];
+  assert.equal((await request('/voice/api/lesson/moon/publish',cookie,{rev:2})).status,404);
+  assert.equal((await request('/voice/api/session',cookie,{model:'ultra'})).status,403);
+  assert.equal((await request('/voice/api/session',cookie,{model:'ultra',lesson:'moon'})).status,200);
+  assert.equal(reservations[0].teachLesson.title,live.title);
+  assert.equal(reservations[0].lessonGuest,true);
+  assert.equal(reservations[0].gateway.publicVoice,true);
+  await store.unpublish('moon');
+  assert.deepEqual((await (await request('/voice/api/lessons')).json()).lessons,[]);
+  assert.equal((await request('/voice/lesson/moon',cookie)).status,404);
+});
+
+test('standalone Public: ordinary dial, chat, then a spoken lesson request on the same socket', {timeout:12000}, async t=>{
+  const {mkdtemp}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {createLessonStore,resolvePublishedLesson}=await import('./lesson-store.mjs');
+  const {createTeachService}=await import('./lesson-teach.mjs');
+  const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+  const wsModule=await import('ws');
+  const store=createLessonStore({dir:await mkdtemp(tmpdir()+'/catalog-dial-')});
+  const lesson=await store.create({title:'用宝可梦讲明白进化论',screens:[
+    {id:'one',title:'侦探任务',say:['侦探任务来啦！'],blocks:[{id:'a',t:'sticky',text:'进化'}]}]});
+  await store.publish(lesson.id);
+  const ask='现在开始给12上那个宝可梦的课';
+  for(const text of [ask,ask.replace('12','十二'),'宝可梦的课','宝可梦','宝可梦进化论']) {
+    assert.equal((await resolvePublishedLesson(store,text))?.id,lesson.id);
+  }
+  const teach=createTeachService(), turns=[], pages=[], rates=[];
+  const directVoice=createDirectVoiceService({wsModule,apiKeys:{},
+    gateway:{request:async()=>({groups:[]})},loadContext:async()=>assert.fail('no personal history'),
+    playLesson:name=>resolvePublishedLesson(store,name),
+    lessonGoal:id=>teach.goalOf(id),onSessionEvent:(id,event)=>teach.voiceEvent(id,event),onLessonEnd:id=>teach.close(id),
+    ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+      async *chat(req){
+        turns.push(req);
+        if(turns.length===2) yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:ask})}]};
+        else yield {type:'text',text:turns.length===1?'你好，今天过得怎么样？':turns.length===3?'十二，咱们来上宝可梦课啦！':'侦探任务来啦！'};
+      },async speak(_,{onPcm,speechRate}){rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
+  });
+  const f=await fixture(t,{lessons:{store,publicPhone:true},iosPublicEntry:true,teach,directVoice,
+    board:{available:true,page:(id,ops)=>pages.push({id,ops})}});
+  const path='/voice/?phone=public';
+  const entry=await f.request(path);
+  assert.equal(entry.status,200);
+  const cookie=entry.headers.get('set-cookie').split(';')[0];
+  const status=await (await f.request('/voice/api/status?phone=public',cookie)).json();
+  assert.equal(status.unidentified,true);
+  assert.equal(status.defaultModel,'ultra');
+  assert.equal((await f.request('/voice/api/status',cookie)).status,401);
+  const socket=new wsModule.WebSocket('ws://127.0.0.1:'+f.bridge.server.address().port+'/voice/api/dial?phone=public&model=ultra&dialVersion=2',{
+    origin,headers:{host:new URL(origin).host,cookie}
+  });
+  t.after(()=>socket.terminate());
+  const messages=[];
+  socket.on('message',(raw,binary)=>{if(!binary)messages.push(JSON.parse(raw));});
+  socket.on('error',()=>{});
+  const wait=async predicate=>{for(let i=0;i<150;i++){if(predicate())return;await new Promise(r=>setTimeout(r,20));} assert.fail('timeout: '+messages.map(x=>x.type).join(','));};
+  await wait(()=>messages.some(e=>e.type==='ready'));
+  const {voiceSessionId,lessonFeed}=messages.find(e=>e.type==='reservation');
+  assert.equal(lessonFeed,true);
+  socket.send(JSON.stringify({type:'text',text:'你好，聊聊天吧'}));
+  await wait(()=>turns.length===1&&messages.some(e=>e.type==='audio.done'));
+  assert.equal(teach.state(voiceSessionId),null);
+  assert.ok(turns[0].tools.some(x=>x.function.name==='play_lesson'));
+  assert.ok(!turns[0].tools.some(x=>['memory_search','exec','feishu_calendar'].includes(x.function.name)));
+  socket.send(JSON.stringify({type:'text',text:ask}));
+  await wait(()=>turns.length===4&&pages.length>0);
+  const state=await f.request('/voice/api/teach?phone=public&voiceSessionId='+voiceSessionId,cookie);
+  assert.equal(state.status,200);
+  assert.equal((await state.json()).state.lessonId,lesson.id);
+  assert.equal(pages[0].id,voiceSessionId);
+  assert.deepEqual(turns[2].tools,[]);
+  assert.ok(!turns[2].messages.some(m=>m.content?.includes('侦探任务来啦')));
+  assert.ok(turns[3].tools.some(x=>x.function.name==='lesson_next'));
+  assert.ok(turns[3].messages.some(m=>m.role==='assistant' && m.content.includes('十二，咱们')));
+  assert.ok(turns[3].messages.some(m=>m.content?.includes('侦探任务来啦')));
+  assert.equal(rates[1],0);
+  assert.match(turns[2].messages.at(-1).content,/从聊天带入课里/);
+  assert.ok(turns[2].messages.some(x=>x.role==='user' && x.content===ask));
+  await wait(()=>rates.includes(-8));
+  assert.equal(rates[0],0);
+  assert.equal(rates.at(-1),-8);
+  socket.close();
+});
+
+test('a public catalog alone does not enable the standalone Public phone',async t=>{
+  const f=await fixture(t,{iosPublicEntry:true});
+  assert.equal((await f.request('/voice/?phone=public')).status,401);
+});

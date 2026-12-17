@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-17 — Responsive classroom (voice-edu-layout.20261217.1)
+
+- Dock the phone presenter switch in the header, separate captions from call controls, and fit the tablet and desktop classroom to the available space.
+
+## 2026-12-17 — Spoken handoff (voice-edu-opening.20261217.2)
+
+- Separate the conversational introduction from the first narrated screen on mid-call requests.
+
+## 2026-12-17 — Classroom opening and reading pace (teaching candidate, voice-edu-opening.20261217.1)
+
+- Give the voice agent conversational context for its opening turn, without a scripted announcement. Slow narrated material slightly and preserve normal conversational pacing outside narration.
+
+## 2026-12-17 — Chat to classroom (teaching candidate, voice-edu-phone.20261217.1)
+
+- Support an explicitly enabled standalone Public phone without Feishu login; prefer Ultra to keep the same call when opening a named lesson. Normalize spoken lesson requests including the learner and the course name.
+
+## 2026-12-17 — Public course catalog (teaching candidate only, voice-edu-catalog.20261217.1)
+
+- Enable the teaching store with `v-lesson config --catalog public`. List and teach only published editions, with direct guest links and no author access. Withdrawing a course hides it. Keep the owner desk at `lessons?manage=1`. Other stores stay private.
+
 ## 2026-12-17 — Stable gallery rows when resizing the lesson board (`voice-board-resize.20261217.1`)
 
 - Measure galleries together before fitting the page. Resizing still changes row breaks, while the resulting zoom no longer changes them back.
