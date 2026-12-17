@@ -22,10 +22,12 @@ async function fixture(t, {h2 = true, chat = true} = {}) {
   const tls = {key:readFileSync(join(dir,'key.pem')),cert};
   const server = h2 ? createSecureServer({...tls,allowHTTP1:true}) : createServer(tls);
   const sessions = new Set(), requests = [];
+  const pending = Promise.withResolvers();
   server.on('session', session => sessions.add(session));
   server.on('request', (req,res) => {
     req.resume();
     requests.push({version:req.httpVersion,method:req.method});
+    if (req.url === '/pending') { pending.resolve(); return; }
     res.writeHead(200, {'content-type':'text/event-stream'});
     const content = req.url.slice(1);
     res.write('data: ' + JSON.stringify({choices:[{delta:{content}}]}) + '\n\n');
@@ -41,7 +43,7 @@ async function fixture(t, {h2 = true, chat = true} = {}) {
     server.close();
   });
   const stream = (name,signal) => createUltraChat({apiKey:'fixture',endpoint:origin+'/'+name})({messages:[],signal,dispatcher});
-  return {stream,sessions,requests};
+  return {stream,sessions,requests,received:pending.promise};
 }
 
 test('replacing a streaming draft keeps the same encrypted chat session', {timeout:10000}, async t => {
@@ -67,3 +69,15 @@ for (const [name,options] of [['chat without h2',{h2:false}],['non-chat origin',
     assert.deepEqual(requests,[{version:'1.1',method:'POST'}]);
   });
 }
+
+test('a final can replace the draft even before response headers arrive', {timeout:10000}, async t => {
+  const {stream,received,sessions} = await fixture(t);
+  const controller = new AbortController();
+  const draft = stream('pending',controller.signal).next();
+  await received;
+  controller.abort();
+  const next = Array.fromAsync(stream('final'));
+  await assert.rejects(draft, {name:'AbortError'});
+  assert.deepEqual(await next, [{type:'text',text:'final'}]);
+  assert.equal(sessions.size,1);
+});

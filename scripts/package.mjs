@@ -29,7 +29,7 @@ names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
 names.push('lab/noise-storm-gate.mjs');
 names.push('lab/pstn-bridge/owner-tools.mjs','lab/pstn-bridge/owner-order.mjs','lab/pstn-bridge/order-stream.mjs','lab/pstn-bridge/dial-permit.mjs','lab/pstn-bridge/call-policy.mjs');
 names.push('lab/pstn-bridge/report-order.mjs','lab/pstn-bridge/after-call.mjs','lab/pstn-bridge/call-report.mjs');
-names.push('lab/pstn-bridge/phone-goal.mjs','lab/pstn-bridge/goal-voice.mjs','lab/pstn-bridge/reservation-goal.mjs','lab/pstn-bridge/reservation.mjs');
+names.push('lab/pstn-bridge/phone-goal.mjs','lab/pstn-bridge/goal-voice.mjs','lab/pstn-bridge/phone-transport.mjs','lab/pstn-bridge/reservation-goal.mjs','lab/pstn-bridge/reservation.mjs');
 // Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
 names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
