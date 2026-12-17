@@ -56,7 +56,17 @@ const ultra = {model:route.model, speak, speech3, multilingual:Boolean(speech3),
   }};
 const service = createDirectVoiceService({gateway, wsModule, ultra, loadContext:async()=>'', apiKeys:{},
   audit(e) {
-    if (e.stage?.startsWith('ultra-tts-')) events.push({stage:e.stage,language:e.language,firstPcmMs:e.firstPcmMs,expressive:e.expressive,reason:e.reason});
+    if (row && ['ultra-turn','ultra-input','ultra-asr-preview-unavailable'].includes(e.stage)) {
+      const item={stage:e.stage};
+      for (const key of ['firstTextMs','firstReasoningMs','receivedTextMs','headersMs','finalToTextMs',
+        'speculated','speculatedBeforeEndMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','asrCorrected',
+        'asrWaitMs','speechEndToFirstAudioMs','draftsStarted']) {
+        if (Number.isFinite(e[key]) || typeof e[key]==='boolean') item[key]=e[key];
+      }
+      (row.diag??=[]).push(item);
+    }
+    if (e.stage?.startsWith('ultra-tts-')) events.push({stage:e.stage,language:e.language,
+      firstPcmMs:e.firstPcmMs,expressive:e.expressive,joined:e.joined,reason:e.reason});
     if (e.type === 'response.done' && e.status === 'failed') failed = 'Failed speech';
     if (e.stage === 'ultra-failed' || e.type === 'call.connection-error') failed = 'Provider failed';
   }});
@@ -119,6 +129,8 @@ try {
       chunks.push(pcm);
       row.firstPcmMs ??= at-endAt;
       const lead=heard(pcm);
+      // Playout underflow at the relay, excluding silence before first voice.
+      if (row.firstVoiceMs!=null) row.maxGapMs=Math.max(row.maxGapMs??0,Math.round(at-drained));
       drained=Math.max(at,drained);
       if (lead!==null) row.firstVoiceMs ??= Math.round(drained-endAt+lead/48);
       drained+=pcm.length/48;
