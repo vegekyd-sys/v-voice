@@ -485,3 +485,30 @@ test('only scalar turn and playback measurements survive, including withdrawn Ul
  assert.equal(rows[2].tailWaitMs,undefined);
  assert.deepEqual(rows[3].stats,{burstStarts:2,burstUnderflows:1});
 });
+
+test('Ultra stage attribution is numeric, scoped to the provider, and records no prompt or inference content',async t=>{
+  const f=await fixture(t);f.created('v1','ultra');f.created('v2','gpt-live');
+  const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',responseId:'SECRET',
+    headersMs:680,firstEventMs:682,receivedReasoningMs:695,receivedTextMs:825,firstReasoningMs:770,firstTextMs:855,
+    finalToTextMs:220,ttsSubmitMs:888,ttsFirstPcmMs:360,maxPcmGapMs:62,reasoning:'SECRET',
+    usage:{prompt:8400,completion:104,cached:'SECRET',reasoning:45,details:'SECRET'}};
+  assert(f.log.audit(row));
+  assert(f.log.audit({...row,stage:'ultra-input',draftsStarted:1,asrCorrected:true,asrWaitMs:29}));
+  assert(f.log.audit({...row,stage:'ultra-tts-seed3',firstPcmMs:360,transport:'ws',language:'SECRET'}));
+  assert(f.log.audit({...row,stage:'ultra-tts-fallback',reason:'setup-timeout'}));
+  assert(f.log.audit({...row,stage:'ultra-tts-failed',message:'SECRET',reason:'SECRET',firstPcmMs:-1}));
+  for(const stage of ['ultra-turn','ultra-tts-seed3','ultra-tts-failed','ultra-asr-preview-unavailable']){
+    assert.equal(f.log.audit({...row,stage,voiceSessionId:'v2'}),false);
+  }
+  await f.log.close();
+  const rows=(await f.rows()).filter(r=>r.type==='call.provider-status');
+  assert.equal(rows.length,5);
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  const [turn,input,voice,fallback,failed]=rows;
+  for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs','firstTextMs',
+    'finalToTextMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs'])assert.equal(turn[key],row[key]);
+  assert.deepEqual([turn.promptTokens,turn.completionTokens,turn.reasoningTokens,turn.cachedTokens],[8400,104,45,undefined]);
+  assert.deepEqual([input.asrCorrected,input.asrWaitMs],[true,29]);
+  assert.deepEqual([voice.transport,voice.firstPcmMs,fallback.reason],['ws',360,'setup-timeout']);
+  assert.equal(failed.firstPcmMs,undefined);
+});

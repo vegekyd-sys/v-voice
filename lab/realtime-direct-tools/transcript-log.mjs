@@ -100,7 +100,16 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.stage==='ultra-input'){
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
         const safe={stage:event.stage,draftsStarted:event.draftsStarted};
-        for(const key of ['pausedDraft','toolPending','recognized'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        if(ms(event.asrWaitMs))safe.asrWaitMs=event.asrWaitMs;
+        for(const key of ['pausedDraft','toolPending','recognized','asrCorrected'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy','ultra-tts-failed','ultra-asr-preview-unavailable'].includes(event.stage)){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        if(ms(event.firstPcmMs))safe.firstPcmMs=event.firstPcmMs;
+        if(['denied','voice','setup-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
+        if(['http','ws'].includes(event.transport))safe.transport=event.transport;
         return enqueue({...owner,type:event.type,...safe});
       }
       // Only timings/counts for Ultra's ASR final -> bridge audio path. A
@@ -109,7 +118,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
         for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
-        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs',
+          'firstTextMs','finalToTextMs','speculatedBeforeEndMs','tailWaitMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs']){
+          if(ms(event[key]))safe[key]=event[key];
+        }
+        for(const key of ['prompt','cached','completion','reasoning']){
+          const n=event.usage?.[key];
+          if(Number.isSafeInteger(n)&&n>=0&&n<=2_000_000)safe[key+'Tokens']=n;
+        }
         if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
         if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
         return enqueue({...owner,type:event.type,...safe});

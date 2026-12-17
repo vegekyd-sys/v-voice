@@ -1288,3 +1288,51 @@ test('Ultra only authenticates with the OpenRouter credential, independently of 
   assert.equal(body.reasoning.effort, 'low');
   assert.equal(body.max_tokens, undefined);
 });
+
+test('Ultra separates wire arrival from a speculative reader and never exposes reasoning text',async()=>{
+  let now=0;
+  const data=body=>new TextEncoder().encode('data: '+JSON.stringify(body)+'\n\n');
+  const chat=createUltraChat({apiKey:'test-key',fetchImpl:async()=>{
+    now=75;
+    return {ok:true,body:(async function*(){
+      now=93;yield data({choices:[{delta:{reasoning:'private'}}]});
+      now=168;yield data({choices:[{delta:{content:'好'}}]});
+      now=202;yield data({choices:[{delta:{content:'呀'}}]});
+    })()};
+  }});
+  const b=new UltraVoiceBridge({tools:[]},{chat,now:()=>now});
+  const timing=b.requestTiming(30);
+  const buffered=b.buffered(chat({messages:[],onTiming:timing.mark}));
+  await tick();
+  now=502;
+  const items=[];
+  for await(const item of buffered)items.push(item);
+  assert.deepEqual(timing.values,{headersMs:45,firstEventMs:63,receivedReasoningMs:63,receivedTextMs:138});
+  assert.deepEqual(items,[{type:'reasoning'},{type:'text',text:'好'},{type:'text',text:'呀'}]);
+});
+
+test('only the first submitted clause contributes synthesis startup and server playout gaps are measured separately',async()=>{
+  let now=1000, report;
+  const b=new UltraVoiceBridge({tools:[],onDiagnostic:e=>{if(e.stage==='ultra-turn')report=e;}},{
+    now:()=>now,chat:async function*({onTiming}){
+      now+=100;onTiming('headersMs');
+      now+=45;onTiming('receivedTextMs');
+      yield {type:'text',text:'很高兴见到你。'};
+      yield {type:'usage',usage:{completion_tokens_details:{reasoning_tokens:18}}};
+    },speak:async(_,opts)=>{
+      now+=221;opts.onPcm(Buffer.alloc(4800));
+      await tick();
+      now+=152;opts.onPcm(Buffer.alloc(960));
+    }
+  });
+  b.history.push({role:'user',content:'你好'});
+  await b.runTurn({speechEnd:990});
+  assert.equal(report.headersMs,100);
+  assert.equal(report.receivedTextMs,145);
+  assert.equal(report.finalToTextMs,155);
+  assert.equal(report.ttsSubmitMs,145);
+  assert.equal(report.ttsFirstPcmMs,221);
+  assert.equal(report.speechEndToFirstAudioMs,376);
+  assert.equal(report.maxPcmGapMs,52);
+  assert.equal(report.usage.reasoning,18);
+});
