@@ -485,3 +485,18 @@ test('only scalar turn and playback measurements survive, including withdrawn Ul
  assert.equal(rows[2].tailWaitMs,undefined);
  assert.deepEqual(rows[3].stats,{burstStarts:2,burstUnderflows:1});
 });
+
+test('reservation rehearsal minutes are scoped to the server call owner, not tool fields', async t=>{
+  const f=await fixture(t); f.created();
+  const event={type:'goal.closed',voiceSessionId:'v1',kind:'reservation',status:'not-booked',time:'19:00',fee:true,amount:150,sessionKey:'foreign',privateNote:'do-not-log'};
+  assert.equal(f.log.audit({...event,voiceSessionId:'missing'}),false);
+  assert(f.log.audit(event));
+  assert(f.log.audit({type:'call.closed',voiceSessionId:'v1'}));
+  assert.equal(f.log.audit(event),false);
+  await f.log.close();
+  const rows=await f.rows(), saved=rows.find(e=>e.type==='goal.closed');
+  assert.equal(saved.sessionKey,rows[0].sessionKey);
+  assert.equal(saved.rehearsal,true);assert.equal(saved.amount,150);
+  assert.equal(saved.time,undefined);
+  assert(!JSON.stringify(saved).includes('do-not-log'));
+});

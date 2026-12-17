@@ -4,7 +4,7 @@ import * as ws from 'ws';
 import {reservationGoal} from './reservation-goal.mjs';
 import {goalNote} from '../realtime-direct-tools/call-goal.mjs';
 import {connectVoiceDevice} from './device-link.mjs';
-import {voiceFixture,TOKEN,until} from './voice-fixture.mjs';
+import {voiceFixture,TOKEN,until,SESSION} from './voice-fixture.mjs';
 
 const brief = {branch:'模拟餐厅',date:'2027-01-12',times:['18:30','19:00'],party:4,alias:'顾先生'};
 const record = {model:'ultra',reservationRehearsal:brief};
@@ -61,6 +61,7 @@ test('device rehearsal: real Ultra goal tool round trip, no personal session eve
     async speak(_, {onPcm}){onPcm(Buffer.alloc(4800,2));},
   };
   const v=await voiceFixture(record,{ultra});t.after(v.close);
+  v.directVoice.reserve=()=>assert.fail('must never start a personal call');
   const link=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws});
   link.on('audio',p=>audio.push(p));
   await new Promise((resolve,reject)=>{link.once('ready',resolve);link.once('closed',reject);});
@@ -73,11 +74,17 @@ test('device rehearsal: real Ultra goal tool round trip, no personal session eve
   link.end();
   await until(()=>v.audit.some(e=>e.type==='goal.closed'),'goal closed');
   assert.equal(v.audit.find(e=>e.type==='goal.closed').status,'unknown');
-  assert(!v.audit.some(e=>e.type==='call.created'));
+  assert.equal(v.audit.find(e=>e.type==='call.created').sessionKey,SESSION);
+  const turns=v.audit.filter(e=>e.type==='transcript');
+  assert.deepEqual(turns.map(e=>e.role),['user','assistant']);
+  assert.equal(turns[1].text,'谢谢，先不用留位了。');
+  assert(!JSON.stringify(requests).includes(SESSION));
+  assert.equal(v.audit.filter(e=>e.type==='call.closed').length,1);
 });
 
 test('a goal device without Ultra fails closed rather than starting the personal call',async t=>{
   const v=await voiceFixture(record);t.after(v.close);
+  v.directVoice.reserve=()=>assert.fail('must never start a personal call');
   const link=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws});
   const closed=await new Promise(resolve=>link.once('closed',resolve));
   assert.equal(closed.reason,'voice-start');
