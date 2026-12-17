@@ -329,6 +329,27 @@ test('compact only digital silence, retain both clocks and restore caller time a
   asr.close();
 });
 
+test('an absent dialect ID only matters for a corrected Chinese turn with no competing label',async()=>{
+  const {streams:pair,create}=streams(), finals=[];
+  const asr=multilingualAsr({onResult:e=>finals.push(e.recognition?.dialectMissing)},create);
+  await asr.connect();
+  const [native,multi]=pair;
+  const emit=(end,language,lid_lang,nativeLid)=>{
+    if (nativeLid!==false) native.onResult(event({...line('校正',end,{lid_lang:nativeLid}),start_time:end-950}));
+    multi.onResult(event(line('成句',end,{language,lid_lang})));
+  };
+  emit(1000,'zh-CN');
+  emit(2000,'zh-CN','speech_mand');
+  emit(3000,'zh-CN','speech_dia_wuu');
+  emit(4000,'zh-CN',undefined,'speech_dia_wuu');
+  emit(5000,'en-US');
+  emit(6000,'zh-CN',undefined,false);
+  emit(7000,'en-US','speech_dia_wuu');
+  emit(8000,'fr-FR');
+  assert.deepEqual(finals,[true,undefined,undefined,undefined,undefined,undefined,undefined,undefined]);
+  asr.close();
+});
+
 test('second pass can correct a confirmed sentence in either order, retaining its dialect and original times',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const {streams:pair,create}=streams(), finals=[];

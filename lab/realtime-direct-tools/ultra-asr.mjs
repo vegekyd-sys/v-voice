@@ -173,7 +173,11 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         corrected = true;
       }
     }
-    deliver({...line, text, additions}, {corrected, ...(conflict ? {recovered:'conflict'} : {}),
+    // Written Chinese is not a dialect decision. Distinguish an absent
+    // acoustic label from explicit Mandarin, English or another language.
+    const dialectMissing = corrected && !conflict && additions?.language === 'zh-CN' && !additions.lid_lang;
+    deliver({...line, text, additions}, {corrected, ...(dialectMissing ? {dialectMissing} : {}),
+      ...(conflict ? {recovered:'conflict'} : {}),
       waitMs:Math.round(performance.now()-at)});
   }
   function confirm(line) {

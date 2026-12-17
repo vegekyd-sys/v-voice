@@ -18,7 +18,7 @@ import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
 import {randomUUID} from 'node:crypto';
-import {EXPRESSION, createExpressionReader, languageHint, pronunciation} from './seed3-expression.mjs';
+import {EXPRESSION, createExpressionReader, languageHint, matchesDialect, pronunciation} from './seed3-expression.mjs';
 import {multilingualAsr, speechLanguage} from './ultra-asr.mjs';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
@@ -845,7 +845,9 @@ export class UltraVoiceBridge {
     this.mergeNext = null;
     const adopt = !speechOnly && !language && speculation?.stream && words(speculation.text) === words(text) && merged === text && !this.calls.size && !this.floor;
     if (speculation && !adopt) speculation.controller?.abort();
-    this.history.push({role: 'user', content: merged, ...(language ? {language} : {}), ...(speechOnly ? {speechOnly} : {})});
+    const dialectMissing = this.multilingual && recognition?.dialectMissing && !language && !speechOnly && merged === text;
+    this.history.push({role: 'user', content: merged, ...(language ? {language} : {}), ...(speechOnly ? {speechOnly} : {}),
+      ...(dialectMissing ? {dialectMissing} : {})});
     this.trimHistory();
     // Over a script the floor judge weighs these words: V's reading goes on until it says they were for V.
     const floor = this.floor; this.floor = null;
@@ -949,6 +951,12 @@ export class UltraVoiceBridge {
     // names the present caller language independently of the last reply.
     const previous = this.multilingual && !receiptId && extra?.role === 'user' ? this.history.at(-1)
       : current && !extra && !receiptId && this.history.at(-1) === current ? this.history.at(-2) : null;
+    // Restore the previous pair's actual acoustic metadata at its original
+    // turns, never as a prediction about this caller utterance. Only one
+    // adjacent, completed exchange with matching pronunciation qualifies.
+    const prior = current?.dialectMissing && previous && !previous.speechOnly ? this.history.at(-3) : null;
+    const priorHint = prior?.role === 'user' && !prior.speechOnly &&
+      matchesDialect(prior.language,this.pronunciations.get(previous)) ? prior : null;
     // The draft in history can contain a quiz or navigation the listener has
     // not heard. Project live playout for this request, preserving tool pairs.
     const playing = new Map();
@@ -981,8 +989,10 @@ export class UltraVoiceBridge {
         continue;
       }
       if (message.speechOnly && message === current) messages.push({role:'system',content:'本轮语音的语种未获一致确认，仅可语音对话，工具不可用。'});
-      if (language && message === current) messages.push({role: 'system', content: languageHint(language, Boolean(this.openSpeech))});
-      const code = message === previous && (current?.language || current?.speechOnly) ? this.pronunciations.get(message) : null;
+      if (language && (message === current || message === priorHint)) {
+        messages.push({role: 'system', content: languageHint(language, Boolean(this.openSpeech))});
+      }
+      const code = message === previous && (current?.language || current?.speechOnly || priorHint) ? this.pronunciations.get(message) : null;
       messages.push({role, content: code ? '[lang:' + code + '] ' + content : content ?? '', ...(tool_calls ? {tool_calls} : {})});
       for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
     }

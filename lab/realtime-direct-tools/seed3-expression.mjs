@@ -34,6 +34,10 @@ const PRONUNCIATIONS = new Map([
   ['西南官话（含四川话）','sichuan'],
 ]);
 
+export function matchesDialect(language, code) {
+  return Boolean(code && PRONUNCIATIONS.get(language) === code);
+}
+
 export function pronunciation(language) {
   if (!language) return;
   const code = PRONUNCIATIONS.get(language) ?? language.toLowerCase();

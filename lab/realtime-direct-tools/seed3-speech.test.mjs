@@ -1386,6 +1386,46 @@ test('a confirmed language sees just the preceding model pronunciation, never em
   b.close();
 });
 
+test('a corrected turn without dialect ID can see one matching pair at the original turns, with no voice override',async()=>{
+  const written=[],spoken=[],captions=[];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async(_,opts)=>{
+    spoken.push(json(opts).language_code);return reply();
+  }});
+  const bridge=new UltraVoiceBridge({tools:[],onTranscript:(_role,text)=>captions.push(text)},{
+    multilingual:true,speech3,chat:async function*({messages}){
+      written.push(messages);
+      yield {type:'text',text:written.length===1?'[lang:shanghai][happy]侬好！':'[lang:fr]Bonjour !'};
+    },speak:async()=>{throw Error('unexpected fallback');},
+  });
+  bridge.history.push({role:'user',content:'第一句',language:'吴语（含上海话）'});
+  await bridge.runTurn({speechEnd:10});
+  const [caller,answer]=bridge.history;
+  assert.equal(bridge.messagesWith({role:'user',content:'预写'}).at(-2).content,'侬好！');
+  for (const [language,code] of [['粤语','shanghai'],['吴语（含上海话）','fr'],['fr-FR','fr']]) {
+    const reply={role:'assistant',content:'前一个回答'};
+    bridge.pronunciations.set(reply,code);
+    bridge.history=[{...caller,language},reply,{role:'user',content:'当前句',dialectMissing:true}];
+    const m=bridge.messagesWith();
+    assert.equal(m.at(-2).content,'前一个回答');
+    assert.equal(m.filter(x=>x.content.startsWith('来电语种')).length,0);
+  }
+  bridge.history=[caller,answer,{role:'user',content:'标准普通话'}];
+  assert.equal(bridge.messagesWith().at(-2).content,'侬好！');
+  bridge.history=[caller,answer];
+  bridge.heard({recognition:{corrected:true,dialectMissing:true},
+    body:{result:{utterances:[{definite:true,text:'换法语吧',end_time:1000,additions:{language:'zh-CN'}}]}}});
+  await tick();await tick();
+  const m=written[1];
+  assert.equal(m.at(-4).content,languageHint(caller.language,true));
+  assert.deepEqual(m.slice(-3),[
+    {role:'user',content:'第一句'},{role:'assistant',content:'[lang:shanghai] 侬好！'},{role:'user',content:'换法语吧'}]);
+  assert.deepEqual(spoken,['zh-CN-x-shanghai','fr']);
+  bridge.history.push({role:'user',content:'又一句',dialectMissing:true});
+  assert.equal(bridge.messagesWith().filter(x=>x.content.startsWith('来电语种')).length,0);
+  assert.doesNotMatch(JSON.stringify([captions,bridge.recentTurns()]),/dialectMissing|\[lang:|happy/);
+  bridge.close();
+});
+
 test('a switch between explicit languages leaves a path for an untagged reply before the first word',async()=>{
   const a=trial();
   const first=a.start(()=>true),ko=a.sockets[0];
