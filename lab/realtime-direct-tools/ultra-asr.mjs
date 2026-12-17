@@ -23,14 +23,15 @@ function canCorrect({language, lid_lang} = {}) {
   return language === 'zh-CN' && (!lid_lang || NATIVE_WORDING.has(lid_lang));
 }
 // The bilingual language ID sometimes says English for a Han-only
-// transcript with a Chinese dialect ID. Treat inconsistent metadata as
+// transcript with a Chinese dialect ID or no specific ID. Treat it as
 // unconfirmed. Never replace any English, mixed or third-language text.
 function hanOnly(text) {
   return /\p{Script=Han}/u.test(text) && !/[^\p{Script=Han}\p{P}\p{N}\s]/u.test(text);
 }
 function conflictingLanguage({text, additions}) {
-  return additions?.language === 'en-US' && DIALECTS.has(additions.lid_lang) &&
-    NATIVE_WORDING.has(additions.lid_lang) && hanOnly(text);
+  if (additions?.language !== 'en-US' || !hanOnly(text)) return false;
+  const lid = additions.lid_lang;
+  return lid === 'others' || (DIALECTS.has(lid) && NATIVE_WORDING.has(lid));
 }
 const LANGUAGES = new Set('ja-JP ko-KR fr-FR es-MX pt-BR de-DE id-ID fil-PH ms-MY th-TH ar-SA it-IT bn-BD el-GR nl-NL ru-RU tr-TR vi-VN pl-PL ro-RO ne-NP uk-UA'.split(' '));
 
@@ -210,7 +211,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       } else match = live;
     }
     const inProgress = !earlier && provisionalEnd > previous && provisionalEnd <= through + ALIGN_MS;
-    const nearEnd = inProgress && through - provisionalEnd <= PACKET_MS;
+    const remaining = inProgress ? Math.abs(through - provisionalEnd) : Infinity;
     if (!earlier) {
       clearTimeout(expiry);
       provisionalEnd = -1;
@@ -226,9 +227,14 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     // arrived at 354–355 ms. Only a preview already within one packet of
     // the same sentence end gets the rest of the fourth packet interval.
     let limit = DIALECT_CORRECTION_MS;
-    if (conflict) limit = PACKET_MS;
-    else if (line.additions?.lid_lang === 'speech_mand') limit = CORRECTION_MS;
-    else if (!empty && nearEnd) limit = 4 * PACKET_MS;
+    if (conflict) {
+      // A sentence after a long pause had no specific language
+      // ID. When both recognizers already agree on the endpoint, give
+      // the correction its usual window. Either result remains speech only.
+      limit = line.additions.lid_lang === 'others' && remaining <= ALIGN_MS
+        ? CORRECTION_MS : PACKET_MS;
+    } else if (line.additions?.lid_lang === 'speech_mand') limit = CORRECTION_MS;
+    else if (!empty && remaining <= PACKET_MS) limit = 4 * PACKET_MS;
     pending.timer = setTimeout(() => commit(), limit);
     pending.timer.unref?.();
   }

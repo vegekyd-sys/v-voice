@@ -577,6 +577,48 @@ test('a contradictory bilingual ID can only correct aligned Han-only text for sp
   }
 });
 
+test('an unclassified bilingual ID cannot bypass a same-boundary second pass or authorize its text',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const [preview,late,correction,expected] of [
+    [1001,165,'对齐的校正？','对齐的校正？'],
+    [1001,165,'English words','原文。'],
+    [1001,165,'混合 words','原文。'],
+    [1001,221,'迟到的校正','原文。'],
+    [870,165,'句尾未对齐','原文。'],
+  ]) {
+    const {streams:pair,create}=streams(),heard=[];
+    const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);}},create);
+    await a.connect();
+    pair[0].onResult(event(line('实时',preview,{},false)));
+    pair[1].onResult(event(line('原文。',1000,{language:'en-US',lid_lang:'others'})));
+    assert.equal(heard.length,0);
+    t.mock.timers.tick(late);
+    pair[0].onResult(event(line(correction,1001)));
+    t.mock.timers.tick(2000);
+    assert.equal(heard.length,1);
+    assert.equal(heard[0].body.result.utterances[0].text,expected);
+    assert.equal(heard[0].recognition.recovered,'conflict');
+    assert.equal(heard[0].recognition.corrected,expected===correction);
+    assert.equal(speechLanguage(heard[0].body.result.utterances[0].additions),undefined);
+    a.close();
+  }
+});
+
+test('ordinary English, mixed text and third languages keep immediate priority without a specific dialect',async()=>{
+  for(const [language,words] of [['en-US','Where to?'],['en-US','123'],['en-US','去 B 楼'],['ja-JP','東京'],['fr-FR','Paris']]){
+    const {streams:pair,create}=streams(),heard=[];
+    const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);}},create);
+    await a.connect();
+    pair[0].onResult(event(line('实时',1001,{},false)));
+    pair[1].onResult(event(line(words,1000,{language,lid_lang:'others'})));
+    assert.equal(heard.length,1);
+    pair[0].onResult(event(line('不相关的校正',1001)));
+    assert.deepEqual(heard.map(x=>x.body.result.utterances[0].text),[words]);
+    assert.equal(heard[0].recognition.recovered,undefined);
+    a.close();
+  }
+});
+
 test('a native final close to partial expiry still gets one bounded wait for language detection',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const {streams:pair,create}=streams(),heard=[];
