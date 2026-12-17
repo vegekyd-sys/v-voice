@@ -82,7 +82,13 @@ export function parseDeviceEntries(records = [], fixedEntries = []) {
     // room background (TV, far voices). On by default with multiSpeaker; 0 = off.
     const nearFieldGateDb = record.nearFieldGateDb ?? (record.multiSpeaker === true ? NEAR_FIELD_DEFAULT_DB : 0);
     if (typeof nearFieldGateDb !== 'number' || !Number.isFinite(nearFieldGateDb) || nearFieldGateDb < 0 || nearFieldGateDb > 30) throw Error('nearFieldGateDb must be 0-30');
-    devices.push(Object.freeze({rehearsal,deviceBargeIn:record.deviceBargeIn === true,followUpMs,initialIdleMs,multiSpeaker:record.multiSpeaker === true,nearFieldGateDb,inputGain,noiseGateRms,noiseGateHoldMs,playoutLeadMs,volume,outputGain,robot:record.robot === true,robotStatus:record.robotStatus === true,camera:record.camera === true,mac,otaToken:mac ? record.token : null,id:record.id,phoneEntry:record.phoneEntry,accountId:record.accountId,accessContext:rehearsal ? undefined : voiceAccessContext({...record,kind:record.kind??(record.sessionKey.includes(':group:')?'group':'dm')}),sessionKey:record.sessionKey,model,models:Object.freeze([...models]),voice:typeof record.voice === 'string' ? record.voice : undefined,tokenDigest:digest(record.token),disabled:record.disabled === true}));
+    // Single-model Ultra speakers are not automatically telephone lines.
+    if(record.outboundOnly!==undefined && typeof record.outboundOnly!=='boolean')
+      throw Error('outboundOnly must be true or false');
+    const orderOnly=record.outboundOnly===true;
+    if(orderOnly && (model!=='ultra'||models.length!==1||record.robot||record.camera||mac||record.multiSpeaker||rehearsal))
+      throw Error('outboundOnly needs a dedicated Ultra phone');
+    devices.push(Object.freeze({orderOnly,rehearsal,deviceBargeIn:record.deviceBargeIn === true,followUpMs,initialIdleMs,multiSpeaker:record.multiSpeaker === true,nearFieldGateDb,inputGain,noiseGateRms,noiseGateHoldMs,playoutLeadMs,volume,outputGain,robot:record.robot === true,robotStatus:record.robotStatus === true,camera:record.camera === true,mac,otaToken:mac ? record.token : null,id:record.id,phoneEntry:record.phoneEntry,accountId:record.accountId,accessContext:rehearsal || orderOnly ? undefined : voiceAccessContext({...record,kind:record.kind??(record.sessionKey.includes(':group:')?'group':'dm')}),sessionKey:record.sessionKey,model,models:Object.freeze([...models]),voice:typeof record.voice === 'string' ? record.voice : undefined,tokenDigest:digest(record.token),disabled:record.disabled === true}));
   }
   return devices;
 }
@@ -130,10 +136,11 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,phone
     const {ws} = connection;
     let device=connection.device;
     const ref=request.reportRef;
+    if(device.orderOnly && ref===undefined)return sendJson(ws,{type:'call.error',reason:'invalid-order'});
     let brief = device.rehearsal, order;
     if(ref!==undefined){
       try {
-        if(typeof ref!=='string'||!/^[a-f0-9-]{36}$/u.test(ref)||!phoneOrder)throw Error();
+        if(!device.orderOnly||typeof ref!=='string'||!/^[a-f0-9-]{36}$/u.test(ref)||!phoneOrder)throw Error();
         order=phoneOrder(ref);
         if(order.deviceId!==device.id||!(order.expires>now())||device.model!=='ultra'||device.models.length!==1||
            device.robot||device.mac||device.camera||device.multiSpeaker||
@@ -144,7 +151,7 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,phone
       }catch{return sendJson(ws,{type:'call.error',reason:'invalid-order'});}
     }
     const directVoice = brief
-      ? phoneVoice({brief,ultra,audit,now,outbound:!!ref})
+      ? phoneVoice({brief,ultra,audit,now,outbound:!!ref,backend:order?.backend})
       : personalVoice;
     if (admissionBlocked()) return sendJson(ws, {type:'call.error',reason:'updating',message:'V 正在更新，请稍后再试'});
     if (connection.call) return sendJson(ws, {type:'call.error',reason:'busy',message:'上一次对话还没有结束'});

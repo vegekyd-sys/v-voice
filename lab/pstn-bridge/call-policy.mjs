@@ -10,7 +10,7 @@ export const isDialTarget = value => typeof value === 'string' && (CN_MOBILE.tes
 
 export function parsePolicy(raw, {macContinuity = false} = {}) {
   const initiators = raw?.initiators, callees = raw?.callees;
-  if (!Array.isArray(initiators) || !initiators.length || initiators.some(id => typeof id !== 'string' || !/^ou_[A-Za-z0-9]+$/u.test(id))) throw Error('Name the Feishu users allowed to start calls');
+  if (!Array.isArray(initiators) || initiators.length !== 1 || initiators.some(id => typeof id !== 'string' || !/^ou_[A-Za-z0-9]+$/u.test(id))) throw Error('Configure exactly one verified owner');
   if (!Array.isArray(callees) || !callees.length) throw Error('List the consenting callee numbers');
   const seen = new Set();
   for (const c of callees) {

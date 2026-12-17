@@ -21,7 +21,7 @@ Mac 接力已验证本人测试手机双向通话；SIP、上海座机与餐厅�
         → 现有 device-endpoint + session.mjs：模型、工具、会话绑定、结束逻辑全部复用
 ```
 
-电话是 Voice 的又一台“设备”：设备记录决定绑定哪个飞书会话与权限，桥不传 sessionKey 或身份。Voice 侧零改动；建议设备记录开 `deviceBargeIn:true`（手机端有回声消除，线路上的插话基本是真人声）。
+上图为 SIP 实验接法，不是已授权的拨号入口。Mac 外呼使用下方专用设备和每通独立委托，桥不选择飞书收件人或个人会话。建议设备记录开 `deviceBargeIn:true`（手机端有回声消除，线路上的插话基本是真人声）。
 
 ## 行为约定
 
@@ -73,7 +73,7 @@ bridge.call（准入同上）
 1. 企业主体开通的外呼线路（SIP 中继或厂商 SIP 对接）及其主叫号。
 2. 一台 Asterisk（PJSIP 中继 + AMI 账号 + AudioSocket），和桥同机或内网。
 3. 一条 Voice 设备记录（私有配置）与回退录音。
-4. 发起入口（飞书里谁说“给某号打电话”）尚未实现，属于下一步；现在只有 `bridge.call({initiator,to})`。
+4. SIP 实验的 `bridge.call` 是内部媒体原语，不是可公开的拨号接口；接入真线路前也必须核验本人授权。
 
 ## Ultra 订位目标（本人演练）
 
@@ -85,23 +85,32 @@ bridge.call（准入同上）
 - reservation-goal.mjs 记录时段排除、满座、收费、候补与复述确认。只有后续发言中匹配的确认才可能在演练内标记 confirmed。goal.closed 只记录结构化演练结果，非商户订单凭据；断线未确认时为 unknown。进度由模型解释，不能把模拟结果当作真实预订，也不能保证模型一定不会复读。
 - 运行 npm run test:pstn-bridge。覆盖本地 WebSocket、Ultra 工具往返、模拟语音输入输出、断开和越权工具拒绝；并非真实 ASR、LLM 或运营商验收。没有新增被叫、自动发起、自动重拨或商户授权。
 
-### Origin-bound rehearsal calls
+## 本人授权的外呼（Mac，非公开接口）
 
-Use the host's phone-order entry point for a reservation, not the standalone
-personal mac-call command. Before dialing, the trusted host resolves the actual
-initiating entry with phoneReportOrder. On the audio candidate, receiveOrder
-stores only the authorized session, device, expiry and brief next to the private
-device inventory. Pass its ready reference to mac-call.mjs with --report-ref.
-Keep the order process alive through hangup; it waits for a matching answered
-and closed call and feeds Voice's existing createConversationCalls pipeline.
-The reference does not select the recipient. Never derive a destination from
-a transcript, a contact number or the default device session. A failed transfer
-is a reporting error, not permission to dial again.
+可信后台使用 `owner-order.mjs` 的 `createOwnerPhone`，不要把它或 `bridge.call` 注册为公开工具。入口只传原始请求 ID，不把群名、消息正文、转发内容、ASR 或模型声称的身份当作授权。
+
+1. 在私有后台固定唯一的 owner（租户、应用账号、Open ID）。`loadApprovedRequest(id)` 只读本人明确批准、服务端不可变的委托记录，必须与真实入口事件绑定。飞书取已验签事件的发送人、群或私聊；个人入口用服务端登录会话和 ownerPermits 复核。群成员资格只用于纪要路由。授权过期、请求已消费或入口不匹配均不执行。
+2. `claims` 是控制端持久化私有目录，重启不清空。同一入口请求只认领一次。唯一 ref 对应一次任务和一个号码。音频端准备好以后才下发签名许可。控制端保管 Ed25519 私钥对象，Mac 私有配置 `ownerPublicKey` 固定对应的公钥（SPKI PEM），`policy.initiators` 只允许本人。Mac 在打开拨号弹窗前验签并独立消费许可；旧的 --initiator、--to、--report-ref 参数已禁用。失败同样不重拨。
+3. 音频端私有设备清单仅配置一台 `outboundOnly:true` 的 Ultra 设备。缺少委托绝不回退到个人会话；普通音箱不接受电话委托。音频端与控制端使用每通独立的经认证双向子进程管道；Mac 由有辅助功能权限的图形会话启动。两条管道的标准输出仅用于协议，不打印任务、授权、密钥或完整搜索结果。旧版设备不能与新版控制端混用。
+
+控制端装配示意（依赖来自可信宿主，不接收客户端 JSON 中的函数或命令）：
+
+    const dispatch = createOwnerPhone({
+      ...voiceReportDependencies, owner, signer, claims, login,
+      ownerGateway, ownerSessionKey, researchGateway,
+      loadApprovedRequest, openAudio, openMac
+    });
+    const receipt = await dispatch(requestId);
+
+- `openAudio()` 启动 `serveOrder(process.stdin,process.stdout,process.env)`，与 Voice 共享私有设备清单及转写目录。确认可监听转写才发 ready；`openMac()` 启动 mac-call.mjs，只从私有 stdin 读取许可。挂断后必须同时匹配 Mac 的 Voice 会话、音频端 ref 和原会话，再复用线上飞书纪要。个人入口走既有绑定，飞书群和私聊回原会话；不因失败改投其他会话。
+- `loadApprovedRequest` 返回 `{source:'feishu',event,approval}` 或 `{source:'personal',request,approval}`。approval 包含 requestId、approved、to、expires（毫秒时间戳）、brief 和可选的 lookups、after 或 afterTask。宿主从已批准工作项构造适配器，不反序列化执行代码。
+- 每通可有不同的查询主题。后台对 `memory_search` / `web_search` 绑定 query；业务系统用只读 `read(signal)`；较复杂的 `research` 复用 Voice 后台任务，在宿主提供的**独立、限制为只读的**研究通道执行，不能用普通个人通道代替。读权限须由宿主策略实际限制，不能仅凭提示词。每项必须指定 `share`，只返回允许对该被叫和纪要接收方披露的短事实，否则返回 null。不具备通话双方分享授权的资料不要放进计划。
+- `prepare:true` 拨号前预查；通话中 Ultra 自选主题核实，不能改搜索词、工具、账号或收件人。资料不可用时不猜测。挂断时撤销查询。只有正常完成且纪要送达才触发预先授权的 `after` 业务回调，或将固定的 `afterTask` 交给原 Voice 后台，附纪要 ID，不把对方的话拼进执行指令。不自动再次外呼。纪要及跟进出错需按回执处理，不重放原委托。
+- 验证：`npm run test:pstn-bridge`。真实 Node 子进程、WebSocket 和本机套接字，模拟通话、授权事件、模型、工具及飞书回执。上线另需接入可信工作项存储和宿主能力、配置独立设备及密钥，并用获准号码联测。仅部署代码不会自动启用拨号。
 
 ### Per-call outbound Goals and pickup
 
-Use the same authorized host call `phoneReportOrder({origin,brief,ref},deps)` for
-different requests. Supply a fresh UUID and either a sentence for `brief` or:
+Supply a fresh owner-approved work item with a sentence for `brief` or:
 
     {"purpose":"问周六参观是否需要预约","preferences":"上午优先，下午也可以","authority":"只询问，不登记","requester":"李先生"}
 
