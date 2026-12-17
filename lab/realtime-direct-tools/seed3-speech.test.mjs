@@ -612,6 +612,9 @@ test('pronunciation warmup always uses a vendor code while Ultra can write a sho
     assert.ok(languageHint(hint,true).includes('[lang:'+tag+']'));
   }
   assert.equal(pronunciation('中原官话'),undefined);
+  assert.match(languageHint('吴语（含上海话）',true),/\[lang:shanghai\].*转写.*普通话/u);
+  assert.doesNotMatch(languageHint('吴语（含上海话）',false),/\[lang:|转写/u);
+  assert.doesNotMatch(languageHint('fr-FR',true),/普通话/u);
 });
 
 test('a slow reserve does not force a language switch onto a worse connection',async t=>{

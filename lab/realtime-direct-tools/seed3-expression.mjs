@@ -47,7 +47,12 @@ export function languageHint(language, expressive) {
   if (!expressive) return hint;
   // The same acoustic label occurs in both Henan and Shaanxi.
   if (language === '中原官话') return hint + '。可能是河南话 [lang:henan]、陕西话 [lang:shaanxi] 等。';
-  const code = PRONUNCIATIONS.get(language) ?? pronunciation(language);
+  // ASR normalizes dialects to written Mandarin during correction. Give
+  // Ultra the original acoustic label alongside the transcript. The model
+  // still chooses the language, including an explicit change mid-turn.
+  const dialect = PRONUNCIATIONS.get(language);
+  if (dialect) return hint + ' [lang:' + dialect + ']。下句是语音转写，方言可能已经写成普通话。同语对答请在口语开头保留原声发音代码。换语言时按实际发音标注。';
+  const code = pronunciation(language);
   return code ? hint + '。如用该发音，口语开头标 [lang:' + code + ']。' : hint;
 }
 
