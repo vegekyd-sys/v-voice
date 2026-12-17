@@ -515,7 +515,7 @@ export class UltraVoiceBridge {
 
   async open() {
     if (!this.chat || !this.speak) throw Error('Ultra 语音还没有配置好');
-    this.openSpeech?.warm?.();
+    this.openSpeech?.warm?.({opening:true});
     this.asr = this.createAsr({speakerInfo: false, nonstream: true, endWindowMs: this.endWindowMs,
       onResult: event => { try { this.heard(event); } catch (error) { this.fail(error); } },
       onError: () => this.fail(Error('语音识别连接失败')), onClose: () => { if (!this.closed) this.fail(Error('语音识别连接已关闭')); }});
@@ -1284,7 +1284,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({receiptId, prepared = null, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+  async runTurn({receiptId, prepared = null, leadIn = false, greeting = false, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
@@ -1301,6 +1301,7 @@ export class UltraVoiceBridge {
     if (response.duringTool && speechEnd !== null) this.calls.followedUp();
     response.callerTurn = speechEnd !== null;
     if (response.callerTurn) response.speech.anticipate?.(pronunciation(this.history.at(-1)?.language) ?? 'auto');
+    else if (greeting) response.speech.anticipate?.('auto');
     response.listening = listening; response.pass = pass;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
@@ -1636,7 +1637,10 @@ export class UltraVoiceBridge {
       return;
     }
     if (item.prepared && !item.valid()) return this.flushQueue();
-    if (item.note !== undefined || item.turn) { void this.runTurn({prepared:item.prepared, note: item.note ?? null, result: item.result === true}); return; }
+    if (item.note !== undefined || item.turn) {
+      void this.runTurn({prepared:item.prepared, note: item.note ?? null, result: item.result === true, greeting:item.greeting});
+      return;
+    }
     const response = this.beginResponse({source: item.source});
     response.message = {role: 'assistant', content: item.text};
     this.history.push(response.message);
@@ -1696,7 +1700,7 @@ export class UltraVoiceBridge {
 
   triggerGreeting(text) {
     this.history.push({role: 'system', content: text});
-    this.queue.push({turn: true});
+    this.queue.push({turn: true, greeting:true});
     this.flushQueue();
   }
 

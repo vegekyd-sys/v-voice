@@ -399,9 +399,9 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         return pool.sort((a,b) => a.latency - b.latency);
       };
       const release = () => { discard(); for (const socket of take()) socket.stop(); };
-      // A warm socket has no transcript or voice context. Open the second
-      // only if setup is slow or we need to prepare for a language change.
-      const warm = ({speaking = false, playbackMs = 0} = {}) => {
+      // A warm socket has no transcript or voice context. At call startup
+      // a greeting can arrive before the slow-setup timer has fired.
+      const warm = ({opening = false, speaking = false, playbackMs = 0} = {}) => {
         if (!voice || denied || transport !== 'ws') return;
         if (retained?.stream.closed) discard();
         if (spare?.closed) spare = null;
@@ -422,7 +422,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           spare.probe();
           alternate?.probe();
         }
-        if (speaking && !retained) {
+        if ((opening || speaking) && !retained) {
           // A short question can end while both handshakes are still stuck.
           // Check once more while hearing the caller. Always keep the better
           // path, with at most two concurrent connections, neither with text.

@@ -555,6 +555,57 @@ test('negotiates the first language before a clause is complete, with no speech 
   assert.equal(t.sockets[1].readyState,3);
 });
 
+test('a cold greeting can start a voice handshake while Ultra writes, without committing its language or text',async()=>{
+  for (const language of ['auto','fr','hangup','no greeting']) {
+    const {sockets,createWebSocket}=socketHarness();
+    const speech3=createSeed3Speech({apiKey:'example',transport:'ws',createWebSocket,opus:false});
+    const pending=Promise.withResolvers(),pcm=[],fallback=[];
+    const bridge=new UltraVoiceBridge({tools:[],onAudio:b=>pcm.push(b)},{
+      speech3,multilingual:true,createAsr:()=>({async connect(){},close(){}}),
+      chat:async function*(){yield {type:'text',text:await pending.promise};},
+      speak:async text=>fallback.push(text),
+    });
+    try {
+      await bridge.connect();
+      assert.equal(sockets.length,2);
+      if (language==='no greeting') {
+        for (const ws of sockets) ws.open();
+        assert.ok(sockets.every(ws=>ws.sent.length===0));
+        bridge.close();
+        assert.ok(sockets.every(ws=>ws.readyState===3));
+        continue;
+      }
+      bridge.triggerGreeting('Say hello.');
+      assert.equal(sockets.length,2);
+      const [first,spare]=sockets;
+      first.open();spare.open();
+      assert.deepEqual(first.sent.map(f=>f.event),['init']);
+      assert.equal(first.sent[0].language_code,'auto');
+      assert.deepEqual(spare.sent,[]);
+      first.message(ready);
+      if (language==='hangup') bridge.close();
+      pending.resolve(language==='fr'?'[lang:fr]Bonjour !':'你好。');
+      await tick();await tick();
+      if (language==='hangup') {
+        assert.ok(sockets.every(ws=>ws.readyState===3));
+        assert.ok(sockets.every(ws=>!ws.sent.some(f=>f.event==='text')));
+        assert.deepEqual(pcm,[]);
+        continue;
+      }
+      const chosen=language==='fr'?spare:first;
+      if (language==='fr') spare.message(ready);
+      await tick();
+      assert.equal(chosen.sent[0].language_code,language);
+      assert.deepEqual(chosen.sent.map(f=>f.event),['init','text','flush']);
+      assert.equal(sockets.flatMap(ws=>ws.sent).filter(f=>f.event==='text').length,1);
+      chosen.message(audio(1,2));chosen.message(final('FLUSHED'));
+      await tick();
+      assert.equal(pcm.length,1);
+      assert.deepEqual(fallback,[]);
+    } finally { pending.resolve('');bridge.close(); }
+  }
+});
+
 test('standby socket sends no text, is reused once, and cannot outlive the call',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const a=trial();
