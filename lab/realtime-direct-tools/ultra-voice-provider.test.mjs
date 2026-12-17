@@ -1315,3 +1315,19 @@ test('a goal on the call: its rules and tools join the call\'s own, its state en
   assert.doesNotMatch(h.bridge.instructions, /目标模式/u);
   h.bridge.close();
 });
+
+test('goal notes wait for pending tools and cancellation preserves other work and new terminal context',()=>{
+  const h=harness({replies:[]}), b=h.bridge;
+  b.updateTerminalContext('old-terminal');
+  b.setGoal({instructions:'example',tools:[]});
+  b.updateTerminalContext('new-terminal','old-terminal');
+  b.toolsOut=()=>true;
+  b.queueGoalNote('page one');
+  assert.equal(b.queue.length,1);
+  b.queue.push({turn:true,typed:true},{turn:true,result:true});
+  b.setGoal(null);
+  assert.deepEqual(b.queue,[{turn:true,typed:true},{turn:true,result:true}]);
+  assert.match(b.instructions,/new-terminal/);
+  assert.doesNotMatch(b.instructions,/old-terminal/);
+  b.close();
+});

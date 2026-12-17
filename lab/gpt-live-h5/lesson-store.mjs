@@ -11,7 +11,7 @@
 // Files are written whole (temp file, then rename) and read on every request, so the CLI and the server never
 // hold a stale copy.
 import {randomBytes, createHash} from 'node:crypto';
-import {mkdir, readFile, readdir, rename, rm, writeFile, stat} from 'node:fs/promises';
+import {mkdir, readFile, readdir, rename, rm, rmdir, writeFile, stat} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {normalizeOp, BOARD_LIMITS} from './board-scene.mjs';
@@ -158,10 +158,34 @@ export function createLessonStore({dir = defaultLessonDir(), now = () => new Dat
   const home = id => { if (!lessonIdValid(id)) throw lessonError(`课件 id 无效：${id}`); return join(dir, id); };
   const writeJson = async (file, value) => { const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`; await writeFile(temp, JSON.stringify(value, null, 1), {mode: 0o600}); await rename(temp, file); };
   const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
+  // CLI and web publish from different processes. Never let an older writer
+  // replace a more recent draft; a concurrent editor retries on a fresh revision.
+  async function locked(id, action) {
+    await mkdir(home(id), {recursive: true, mode: 0o700});
+    const lock = join(home(id), '.writing');
+    try { await mkdir(lock, {mode: 0o700}); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      throw Object.assign(lessonError('课件正在保存，请刷新后重试'), {code:'LESSON_STALE'});
+    }
+    try { return await action(); } finally { await rmdir(lock); }
+  }
   async function read(id) {
     try { return await readJson(join(home(id), 'lesson.json')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   }
   async function save(lesson, previous = null) {
+    return locked(lesson.id, async () => {
+      const actual = await read(lesson.id);
+      if (actual?.rev !== previous?.rev) throw Object.assign(lessonError('课件已更新，请刷新后重试'), {code:'LESSON_STALE'});
+      // Publishing changes the live pointer, not the draft's revision.
+      if (actual) {
+        const {publishedRev, publishedAt, ...body} = lesson;
+        lesson = {...body, ...pick(actual, ['status', 'publishedRev', 'publishedAt'])};
+      }
+      return persist(lesson, previous);
+    });
+  }
+  async function persist(lesson, previous) {
     await mkdir(join(home(lesson.id), 'revs'), {recursive: true, mode: 0o700});
     if (previous) {
       await writeJson(join(home(lesson.id), 'revs', `${previous.rev}.json`), previous);
@@ -177,6 +201,11 @@ export function createLessonStore({dir = defaultLessonDir(), now = () => new Dat
     config,
     async setConfig(change) { await mkdir(dir, {recursive: true, mode: 0o700}); const value = {...await config(), ...change}; await writeJson(join(dir, 'config.json'), value); return value; },
     read,
+    async edition(id, rev) {
+      if (!Number.isSafeInteger(rev) || rev < 1) throw lessonError('版本号无效');
+      try { return await readJson(join(home(id),'editions',rev+'.json')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
+    },
     async published(id) { try { return await readJson(join(home(id), 'published.json')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } },
     async list() {
       let names = [];
@@ -213,20 +242,48 @@ export function createLessonStore({dir = defaultLessonDir(), now = () => new Dat
       const back = await readJson(join(home(id), 'revs', `${revs[0]}.json`));
       return save({...pick(old, SYSTEM_KEYS), ...Object.fromEntries(Object.entries(back).filter(([key]) => !SYSTEM_KEYS.includes(key))), rev: old.rev + 1, updatedAt: now(), undoneTo: back.rev}, old);
     },
-    async setOrigin(id, origin) { const old = await read(id); if (!old) throw lessonError(`没有课件 ${id}`); return save({...old, origin, updatedAt: now()}); },
-    async publish(id) {
-      const old = await read(id);
-      if (!old) throw lessonError(`没有课件 ${id}`);
-      const at = now(), lesson = {...old, status: 'published', publishedRev: old.rev, publishedAt: at};
-      await writeJson(join(home(id), 'published.json'), lesson);
-      return save(lesson);
+    async setOrigin(id, origin) { const old = await read(id); if (!old) throw lessonError(`没有课件 ${id}`); return save({...old, origin, updatedAt: now()}, old); },
+    async publish(id, expectedRev = null) {
+      return locked(id, async () => {
+        const old = await read(id);
+        if (!old) throw lessonError(`没有课件 ${id}`);
+        if (expectedRev !== null && expectedRev !== old.rev)
+          throw Object.assign(lessonError('课件刚被改过，请刷新后再发布'), {code:'LESSON_STALE'});
+        const previous = await this.published(id);
+        if (previous?.rev===old.rev && previous.frozen) return previous;
+        const at = now();
+        const draft = {...old, status:'published', publishedRev:old.rev, publishedAt:at};
+        // Re-publishing an unchanged, withdrawn revision reuses its original bytes.
+        const archived = await this.edition(id, old.rev);
+        const images = archived?.frozen ? archived.images : {};
+        // A saved diagram belongs to the edition, not to the mutable path in the draft.
+        if (!archived?.frozen) for (const name of Object.keys(old.images ?? {})) {
+          const image = await this.readImage(id, name, old);
+          if (!image) throw lessonError(`请先在预览中确认图片「${name}」已加载再发布`);
+          const file = 'images/edition-' + createHash('sha256').update(image.bytes).digest('hex');
+          await writeFile(join(home(id), file), image.bytes, {mode:0o600});
+          await writeJson(join(home(id), file+'.json'), {type:image.type});
+          images[name] = {file};
+        }
+        const lesson = {...draft, images, frozen:true};
+        const releases = join(home(id), 'editions');
+        await mkdir(releases, {recursive:true, mode:0o700});
+        if (previous && previous.rev !== old.rev && !await this.edition(id, previous.rev))
+          await writeJson(join(releases,previous.rev+'.json'),previous);
+        if (!archived?.frozen) await writeJson(join(releases, old.rev+'.json'), lesson);
+        await writeJson(join(home(id), 'published.json'), lesson);
+        await persist(draft);
+        return lesson;
+      });
     },
     async unpublish(id) {
-      const old = await read(id);
-      if (!old) throw lessonError(`没有课件 ${id}`);
-      await rm(join(home(id), 'published.json'), {force: true});
-      const {publishedRev, publishedAt, ...rest} = old;
-      return save({...rest, status: 'draft'});
+      return locked(id, async () => {
+        const old = await read(id);
+        if (!old) throw lessonError(`没有课件 ${id}`);
+        await rm(join(home(id), 'published.json'), {force:true});
+        const {publishedRev, publishedAt, ...rest} = old;
+        return persist({...rest, status:'draft'});
+      });
     },
     async remove(id) { if (!await read(id)) throw lessonError(`没有课件 ${id}`); await rm(home(id), {recursive: true, force: true}); return true; },
     /** Has the lesson changed since `rev`? (the preview's live refresh) */
@@ -241,8 +298,10 @@ export function createLessonStore({dir = defaultLessonDir(), now = () => new Dat
       await writeJson(join(home(id), `${file}.json`), {query, type, at: now()});
       return file;
     },
-    async readImage(id, query) {
-      const lesson = await read(id), given = lesson?.images?.[query];
+    async readImage(id, query, edition = null) {
+      const lesson = edition ?? await read(id);
+      if (lesson?.id !== id) return null;
+      const given = lesson.images?.[query];
       const file = given?.file ?? this.imageFile(given?.url ? `${query}\n${given.url}` : query);
       try {
         const bytes = await readFile(join(home(id), file));
@@ -266,3 +325,27 @@ export function lessonKeyOk(lesson, key) {
 export const lessonSummary = lesson => ({id: lesson.id, title: lesson.title, subtitle: lesson.subtitle || '', audience: lesson.audience || '', minutes: lesson.minutes,
   screens: lesson.screens.length, status: lesson.status, rev: lesson.rev, publishedRev: lesson.publishedRev ?? null,
   changedSincePublish: lesson.status === 'published' && lesson.publishedRev !== lesson.rev, updatedAt: lesson.updatedAt, cover: lesson.cover || ''});
+
+// Publishing is the voice catalogue boundary. Never return author metadata,
+// a mutable draft or an arbitrary first match for an ambiguous request.
+export async function resolvePublishedLesson(store, query) {
+  const plain = value => String(value ?? '').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase();
+  const input = plain(query);
+  if (!input) return null;
+  const wanted = input.replace(/^(?:请|帮我|给我)?(?:讲|上|打开|播放|来)/u,'').replace(/(?:那堂|这堂|一节|这节)?(?:课件|课程|课)$/u,'');
+  const ranked = [];
+  for (const row of await store.list()) {
+    if (row.status !== 'published') continue;
+    const lesson = await store.published(row.id).catch(()=>null);
+    if (!lesson || lesson.status !== 'published') continue;
+    const names = [lesson.id,lesson.title].map(plain).filter(Boolean);
+    const score = names.includes(input) || names.includes(wanted) ? 3 :
+      wanted.length >= 2 && names.some(n=>n.includes(wanted)||n.length>=2&&wanted.includes(n)) ? 2 :
+      wanted.length >= 2 && [lesson.subtitle,...lesson.screens.map(x=>x.title)].some(x=>plain(x).includes(wanted)) ? 1 : 0;
+    if (score) ranked.push({score,lesson});
+  }
+  ranked.sort((a,b)=>b.score-a.score);
+  if (!ranked.length || ranked[0].score===ranked[1]?.score) return null;
+  const {token,origin,...lesson} = ranked[0].lesson;
+  return lesson;
+}

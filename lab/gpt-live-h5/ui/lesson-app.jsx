@@ -29,13 +29,16 @@ function voiceOf(screen, line) {
 }
 const COVER = new URLSearchParams(location.search).get('cover') === '1';
 
-function usePhotos() {
-  const cache = useRef(new Map());
+function usePhotos(rev) {
+  const cache = useMemo(() => new Map(), [rev]);
+  useEffect(() => () => {
+    for (const pending of cache.values()) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
+  }, [cache]);
   return useMemo(() => Object.assign(query => {
     if (typeof query !== 'string' || !query) return Promise.resolve(null);
-    if (!cache.current.has(query)) cache.current.set(query, api(`/image?q=${encodeURIComponent(query)}`).then(async response => response.ok ? URL.createObjectURL(await response.blob()) : null).catch(() => null));
-    return cache.current.get(query);
-  }, {version: () => 0, missing: () => false}), []);
+    if (!cache.has(query)) cache.set(query, api(`/image?rev=${rev}&q=${encodeURIComponent(query)}`).then(async response => response.ok ? URL.createObjectURL(await response.blob()) : null).catch(() => null));
+    return cache.get(query);
+  }, {version: () => rev, missing: () => false}), [cache, rev]);
 }
 
 function App() {
@@ -48,7 +51,7 @@ function App() {
   const [mute, setMute] = useState(false);
   const previous = useRef(null);
   const [edits, setEdits] = useState({});
-  const loadPhoto = usePhotos();
+  const loadPhoto = usePhotos(lesson?.rev);
 
   const load = useCallback(async () => {
     const response = await api('');
@@ -156,10 +159,10 @@ function App() {
           <h1>{lesson.title}</h1>
           <p>{[lesson.audience, lesson.minutes ? `约 ${lesson.minutes} 分钟` : '', `${screens.length} 屏`].filter(Boolean).join(' · ')}</p>
         </div>
-        <span className="lp-status" data-tone={status.tone}>{status.text}</span>
+        <span className="lp-status" data-tone={status.tone}>{status.text} · v{lesson.rev}{lesson.publishedRev && lesson.publishedRev !== lesson.rev ? '（上课用 v'+lesson.publishedRev+'）' : ''}</span>
         <div className="lp-actions">
           {boot.playUrl && lesson.status === 'published' && <a className="lp-ghost" href={`${boot.playUrl}${boot.playUrl.includes("?") ? "&" : "?"}k=${encodeURIComponent(boot.key ?? "")}`} target="_blank" rel="noopener">在 V Voice 里讲</a>}
-          <Publish lesson={lesson} onDone={load} />
+          {boot.key && <Publish lesson={lesson} onDone={load} />}
         </div>
       </header>
       <div className="lp-scrim" hidden={!railOpen} onClick={() => setRailOpen(false)} />

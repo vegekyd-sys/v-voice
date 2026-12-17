@@ -1,22 +1,7 @@
-// The teaching edition: a call that teaches a stored lesson, screen by screen, in V's own voice (Ultra), with a
-// big explain / silent switch. A question or a wish ("给我看更多蝴蝶") spoken or typed while a screen is up rewrites that
-// screen in place (the page itself changes, marked as edited), V says the rewritten page and then waits on it: the
-// lesson goes on from where it was interrupted when the child says to go on (「继续」), as on a call. The page reads this state over SSE; the call's voice is driven
-// through the hooks the server attaches (narrate: Ultra writes and says the screen in its own words; speak: a line
-// said as written; stop: stop saying it).
-// No Node-only imports besides lesson-store / lesson-scene helpers: everything here is testable with fixtures.
-import {normalizeScreen, blockReference} from './lesson-store.mjs';
-import {pageEdits, screenOps, screenScript} from './lesson-scene.mjs';
+// A stored lesson is a goal on an ordinary voice call. The voice owns the conversation;
+// this service owns only the published screen, playback checkpoint and teacher controls.
+import {screenOps} from './lesson-scene.mjs';
 import {loose} from './board-scene.mjs';
-
-export const TEACH_MODE_INSTRUCTIONS = `# 课件讲解模式
-你正在讲一堂已经准备好的课件。屏幕上的每一页由课件系统放好、跟着你的话出现；你不需要调用任何工具（这通电话也没有工具），不要写画面提示〔〕，不要提“界面”“系统”或讲解板。
-- 系统每次给你一屏的标题和讲稿。请用你自己的话、像面对面给小朋友讲课那样自然地把这一屏讲出来：以讲稿为纲，关键名词、例子、数字和比喻都要说到；可以加一点口语衔接，但不要逐字背；不要加开场白，不要自己进入下一屏——讲完这一屏就停下等系统给下一屏。
-- 讲稿里本来就有的设问句（比如「你最喜欢的宝可梦是谁？」）照样说出来，说完不要停下等回答，接着往下讲；讲稿以外不要自己加问题。要问小朋友问题时，系统会单独告诉你问哪一句。问完就停下，安静等他回答，不要自问自答。
-- 系统把小朋友的回答交给你时：答对了就具体地夸他对在哪里；答错或只对一半，就温柔地说出正确的想法，不批评；然后自然收回来。
-- 讲课时有人打断、提问或想多看点什么，课件系统会把当前这一页当场改写，并把改写后的内容交给你讲。这时只讲给你的改写内容，讲完停下，等他说「继续」再接着上课。
-- 系统说“回到第 N 屏继续”时，从给你的那几句接着讲，不要重复已经讲过的内容。
-- 静音模式下老师自己在讲，你不要主动说话；系统把改写后的内容交给你时才开口。`;
 
 const clean = (value, limit = 400) => String(value ?? '').replace(/\s+/gu, ' ').trim().slice(0, limit);
 
@@ -66,81 +51,19 @@ export function coveredLines(say, spoken) {
   return covered;
 }
 
-/** 「继续」「接着讲」「下一页」: the child wants the lesson to go on. */
-export const GO_ON = /^(?:小\s*[vV微薇威维][，,、\s]*)?(?:好的?|嗯+|好了|行|知道了|明白了|看完了|可以了|ok)?[，,。！!\s]*(?:继续|接着(?:讲|说|上课|往下)?|往下讲|讲下去|下一[页屏个]|go on|continue)/iu;
-
 /** 「下一页」「跳过」: the caller wants the next screen, whatever is left of this one. */
 const SKIP = /下一[页屏个张]|翻页|跳过|换一[页屏个]|讲下一|后面的|next/iu;
 
-/** The block vocabulary for the rewrite writer: the lesson writer's own, cut to the block types and fields. */
-export function blockNotes() {
-  const text = blockReference(), end = text.indexOf('给小朋友讲、或者用户说');
-  return (end > 0 ? text.slice(0, end) : text).slice(0, 3200).trim();
-}
-
-export const REWRITE_HEAD = `你是 V 的课件改写作者。V 正在上一堂课，屏幕上正放着一屏课件；有人打断，问了一个问题，或者想多看点什么（「给我看更多蝴蝶」）。请就在当前这一屏上就地改写，把他要的东西给他——不是另起一屏，也不是弹出一个问答框。
-
-规则：
-- 只输出一个 JSON 对象：{"title": "...", "say": [...], "blocks": [...]}，前后不要任何别的话。
-- title 用原来的标题（最多 12 个字），不要改屏的 id。
-- say 是接下来 V 要念出来的话：3 到 6 句，每句不超过 34 个字，口语、短句、像给 5 岁小朋友讲课；第一句直接回应他，最后一句自然收住，留个口子（比如「你最喜欢哪一只？」「还想看什么就告诉我。」），不要让他说某个固定的词；不要提问句留给用户回答。
-- blocks 用讲解板的区块格式（见下方）。是提问：尽量保留原来的区块，内容仍然合适的区块原样保留（同 id、同内容），只改动需要改的地方，或新增 1 个区块把这个问题讲明白。是想多看某样东西（「更多」「还有哪些」「给我看看」）：这一页就换成他想看的，用 list（或 steps）摆 4 到 6 个条目，每个条目的 img 写一个具体、搜得到图的名字（如「凤蝶」「蓝闪蝶」「枯叶蝶」，不要都写成同一个词），h 只写名字，say 里每个条目说一句、按顺序讲到；原来的区块最多留 1 个。整屏区块不超过 5 个。区块的 q 是从 say 里原样抄的一段话（4 到 10 个字），用来让画面跟着声音出现；改写过的区块要写新的 q，也可以不写（系统会自动对上）。
-- 给小朋友讲：字少、图多；能用原来的图就用原来的；不要生造不存在的宝可梦或事实。
-- 不要说“好问题”“这个问题很好”之类的客套，不要提到系统或改写。
-- 如果给你的 screen 已经是刚才为上一个问题改写过的，就在它的基础上接着改（「再多一点」就再换一批没出现过的）。
-`;
-
-/** Build the rewrite prompt for one screen and one question. */
-export function rewriteMessages({lesson, screen, question, history = []}) {
-  const past = history.slice(-6).map(turn => `${turn.role === 'user' ? '问' : '答'}：${clean(turn.text, 120)}`).join('\n');
-  return [
-    {role: 'system', content: `${REWRITE_HEAD}\n\n${blockNotes()}`},
-    {role: 'user', content: JSON.stringify({
-      lesson: clean(lesson.title, 60),
-      audience: clean(lesson.audience || '小朋友', 40),
-      screen: {id: screen.id, title: screen.title, say: screen.say, blocks: screen.blocks},
-      question: clean(question, 300),
-      ...(past ? {earlier: past} : {}),
-    })},
-  ];
-}
-
-/** Read the rewrite writer's reply into a valid screen (blocks normalized and anchored to its script); null if unusable. */
-export function parseRewrite(text, original, index = 0) {
-  const raw = String(text ?? ''), start = raw.indexOf('{'), end = raw.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  let value;
-  try { value = JSON.parse(raw.slice(start, end + 1)); } catch { return null; }
-  if (!value || typeof value !== 'object') return null;
-  try {
-    const screen = normalizeScreen({
-      id: original.id,
-      title: clean(value.title, 40) || original.title,
-      say: Array.isArray(value.say) ? value.say.map(line => clean(line, 120)).filter(Boolean).slice(0, 8) : [],
-      blocks: Array.isArray(value.blocks) ? value.blocks : [],
-    }, index);
-    const changed = JSON.stringify(screen.say) !== JSON.stringify(original.say) || JSON.stringify(screen.blocks) !== JSON.stringify(original.blocks);
-    return changed ? screen : null;
-  } catch { return null; }
-}
-
-const DEFAULT_JUDGE = /\?|？|为什么|为什么呀|怎么|是不是|对吗|对不对|吗[。！!]?$|呢[。！!]?$|什么|哪|谁|多少|几个|能不能|会不会|可不可以|有没有|小V|小 v/iu;
-
 function lessonSnapshot(lesson) {
   return {
-    id: lesson.id, title: lesson.title, subtitle: lesson.subtitle || '', audience: lesson.audience || '',
+    id: lesson.id, rev: lesson.rev, publishedAt: lesson.publishedAt, title: lesson.title, subtitle: lesson.subtitle || '', audience: lesson.audience || '',
     minutes: lesson.minutes ?? 10, images: structuredClone(lesson.images ?? {}),
     screens: structuredClone(lesson.screens ?? []),
   };
 }
 
-/**
- * `complete({messages, signal})`: the fast text model (the board's DeepSeek Flash) that rewrites the page and answers
- * whether a line in silent mode was a question. `now`, `log`: clock and the private call record.
- */
-export function createTeachService({complete = null, now = () => Date.now(), log = () => {}, rewriteTimeoutMs = 7000, judgeTimeoutMs = 2500, screenPauseMs = 800, listenMs = 14000, agent = false, settleMs = 2500, silenceMs = 9000} = {}) {
-  // `agent`: the lesson is a goal on the call (goalOf): the call's own model hears the caller and decides; the lesson
-  // narrates, rewrites pages on its tools and moves on when told. Otherwise the lesson part judges the caller's words.
+export function createTeachService({now = () => Date.now(), log = () => {}, listenMs = 14000, settleMs = 2500, silenceMs = 9000} = {}) {
+  let sequence = 0;
   const sessions = new Map();
   const watchers = new Map();  // voice calls watching for a lesson to begin (or change) on them
 
@@ -150,15 +73,12 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   }
 
   function snapshot(t) {
-    const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
+    const screen = t.lesson.screens[t.index];
     return {
       lessonId: t.lesson.id, title: t.lesson.title, subtitle: t.lesson.subtitle, audience: t.lesson.audience, minutes: t.lesson.minutes,
-      rev: t.rev, seq: t.seq,
+      rev: t.lesson.rev, seq: t.seq,
       screenIndex: t.index, screenCount: t.lesson.screens.length, titles: t.lesson.screens.map(item => item.title),
-      screen, edits: t.patch?.edits ?? null, original: t.patch ? t.lesson.screens[t.index] : null,
-      question: t.patch?.question ?? t.asking ?? null,
-      prompt: t.phase === 'prompting' || t.phase === 'listening' || t.phase === 'replying' ? (t.prompt ?? null) : null,
-      listenUntil: t.phase === 'listening' ? (t.listenUntil ?? null) : null,
+      screen, listen: t.mode !== 'silent' && !['narrating', 'idle'].includes(t.phase),
       mode: t.mode, phase: t.phase, reveal: t.reveal, speaking: t.speaking,
       // How many lines of the screen are on the page already, whatever V says next: the lines the teacher has clicked
       // through (我来讲), or the lines heard before V was cut off and the page was put back (no waiting for V to say them again).
@@ -166,18 +86,13 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // (Each time the lesson's page is put on the board: the page fetches the board then, not when someone next speaks —
       // 「我来讲」 clicked six times on a page put back and never fetched, 12-17 00:56.)
       presented: t.presented ?? 0,
-      restored: Boolean(t.restoredAt && !t.patch && now() - t.restoredAt < 2500),
-      askedAt: t.askedAt ?? null, revisedAt: t.patch?.at ?? null,
+      restored: Boolean(t.restoredAt && now() - t.restoredAt < 2500),
       startedAt: t.startedAt ?? null,
-      // (A lesson that is a goal: whether the microphone should be open: closed while V explains, open when V asks,
-      // when the caller has cut in, and in silent mode. Its screens are pages of the call's own board.)
-      // (我来讲: closed; the teacher opens it to talk to V.)
-      ...(agent ? {listen: t.mode !== 'silent' && !['narrating', 'idle'].includes(t.phase)} : {}),
     };
   }
   function publish(t) {
     if (!current(t)) return;
-    t.seq += 1;
+    t.seq = ++sequence;
     const state = snapshot(t);
     t.lastState = state;
     for (const listener of t.listeners) { try { listener(state); } catch {} }
@@ -192,12 +107,11 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   };
 
   function open(id, lesson) {
+    close(id);
     const t = {
       id, lesson: lessonSnapshot(lesson), index: 0, mode: 'explain', phase: 'idle', reveal: 0, speech: '',
-      patch: null, asking: null, askedAt: null, restoreAt: 0, restoredAt: 0, resumeAt: 0,
-      turn: null, speechDone: false, speaking: false, started: false, startedAt: 0, seq: 0, rev: 0,
-      hooks: null, listeners: new Set(), log: [], pause: 0, applied: false, eventHook: null,
-      lastState: null, commit: null, prompt: null, prompted: new Set(), listenUntil: 0, heard: 0, drained: [], heardAt: 0, asked: null,
+      hooks: null, listeners: new Set(), log: [], lastState: null, drained: [],
+      resumeAt: 0, started: false, speaking: false, asked: null, generation: 0,
     };
     sessions.set(id, t);
     publish(t);
@@ -206,13 +120,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   function close(id) {
     const t = sessions.get(id);
     if (!t) return;
-    clearTimeout(t.pauseTimer);
-    clearTimeout(t.speechTimer);
-    clearTimeout(t.listenTimer);
     clearTimeout(t.quietTimer);
     clearTimeout(t.silenceTimer);
-    for (const waiter of t.drained?.splice(0) ?? []) waiter(false);
-    t.rewriteAbort?.abort();
+    for (const waiter of t.drained?.splice(0) ?? []) waiter('heard');
     sessions.delete(id);
     notify(id, null);
   }
@@ -256,369 +166,24 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     return () => { const set = watchers.get(id); if (set) { set.delete(listener); if (!set.size) watchers.delete(id); } };
   }
 
-  /** The narration note for one screen: the title and the script lines to cover, in V's own words. */
-  function screenNote(t, from = 0) {
-    const screen = t.lesson.screens[t.index], total = t.lesson.screens.length;
-    const lines = screen.say.slice(from);
-    const intro = from > 0
-      ? `【课件｜回到第 ${t.index + 1}/${total} 屏「${screen.title}」接着讲】\n刚才被打断了，下面是还没讲的几句。请从被打断的地方接着说，不要重复已经讲过的内容；讲完就停下等系统给下一屏。`
-      : `【课件｜第 ${t.index + 1}/${total} 屏「${screen.title}」】\n请现在讲这一屏。用你自己的话自然地说给小朋友听：以讲稿为纲，关键名词、例子、数字都要说到；不要逐字背，不要加开场白；讲稿里的设问句照样说出来，但不要停下等回答，讲稿以外不要加问题；只讲这一屏，讲完停下来等系统给下一屏。`;
-    return `${intro}\n\n讲稿：\n${lines.map((line, at) => `${from + at + 1}. ${line}`).join('\n')}`;
-  }
-
-  function narrate(t, from = 0) {
-    if (!current(t)) return;
-    const screen = t.lesson.screens[t.index];
-    if (!screen) return;
-    clearTimeout(t.pauseTimer);
-    t.pause += 1;
-    t.patch = null; t.asking = null; t.askedAt = null;
-    t.reveal = Math.min(from, screen.say.length);
-    t.resumeAt = t.reveal;
-    t.speech = ''; t.speechDone = false; t.turn = 'narrate'; t.phase = 'narrating';
-    t.voiceKind = 'narrate';
-    record(t, {type: 'teach.narrate', id: t.id, index: t.index, from});
-    t.hooks?.narrate?.({kind: from > 0 ? 'resume' : 'screen', index: t.index, from, note: screenNote(t, from)});
-    publish(t);
-  }
-
   function start(id) {
     const t = get(id);
     if (!t || t.started) return;
     t.started = true; t.startedAt = now();
     record(t, {type: 'teach.start', id: t.id, mode: t.mode});
-    if (t.mode === 'silent') { t.phase = 'silent'; t.shown = 0; if (agent) present(t); publish(t); return; }
+    if (t.mode === 'silent') { t.phase = 'silent'; t.shown = 0; present(t); publish(t); return; }
     // A goal: V takes the lesson from here, screen by screen; the lesson only says where to begin.
-    if (agent) { t.phase = 'narrating'; t.turnedAt = now(); t.saidOnScreen = 0; present(t); publish(t); t.hooks?.narrate?.({kind: 'start', index: t.index, note: `【开始上课】课件已经在画板上了，从第 ${t.index + 1} 屏「${t.lesson.screens[t.index].title}」讲起。`}); return; }
-    narrate(t, 0);
-  }
-
-  /** The rewrite model returned a new version of the current screen: show it, at once, then have V say it. */
-  function applyRewrite(t, screen, question) {
-    if (!current(t)) return;
-    const original = t.lesson.screens[t.index];
-    const edits = pageEdits(original, screen).edits;
-    const at = now();
-    t.patch = {screen, edits, question: t.asking ?? t.patch?.question ?? question, askedAt: t.askedAt ?? at, at};
-    t.phase = 'answering'; t.turn = 'answer'; t.voiceKind = 'answer';
-    t.reveal = 0; t.speech = ''; t.speechDone = false;
-    t.restoredAt = 0;
-    record(t, {type: 'teach.page-changed', id: t.id, index: t.index, ms: t.askedAt ? Math.max(0, at - t.askedAt) : null});
-    publish(t);
-    const text = screen.say.join('');
-    record(t, {type: 'teach.answer', id: t.id, chars: Array.from(text).length});
-    if (agent) return; // (V's own model says it: the tool's result.)
-    if (t.hooks?.speak) t.hooks.speak(text, {kind: 'answer'});
-    else if (t.hooks?.narrate) t.hooks.narrate({kind: 'answer', index: t.index, note: `请只讲下面这几句，自然地用你自己的话说出来，讲完停下：\n${screen.say.join('\n')}`});
-  }
-
-  /** The rewrite writer's page for a question on the screen up now (a follow-up builds on the page an answer left up); null if none. */
-  async function pageFor(t, question) {
-    // A follow-up ("再多一点") builds on the page the last answer left up; otherwise the screen as written.
-    const base = t.patch?.screen ?? t.lesson.screens[t.index];
-    if (!complete) return null;
-    t.rewriteAbort?.abort();
-    const controller = new AbortController();
-    t.rewriteAbort = controller;
-    const timer = setTimeout(() => controller.abort(), rewriteTimeoutMs);
-    try {
-      let text = '';
-      for await (const chunk of complete({messages: rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), signal: controller.signal})) text += chunk;
-      clearTimeout(timer);
-      let parsed = parseRewrite(text, base, t.index);
-      if (!parsed && !controller.signal.aborted) {
-        // One more try, told what was wrong: the writer answered something that was not a valid page.
-        const retry = new AbortController();
-        t.rewriteAbort = retry;
-        const retryTimer = setTimeout(() => retry.abort(), Math.max(2000, rewriteTimeoutMs - 2500));
-        let again = '';
-        for await (const chunk of complete({messages: [...rewriteMessages({lesson: t.lesson, screen: base, question, history: t.history ?? []}), {role: 'assistant', content: text.slice(0, 1200)}, {role: 'user', content: '上面这份输出没法当作一屏可用的页面（需要是 JSON：title、say、blocks，区块格式正确，至少 2 句 say，至少 1 个区块）。请只重新输出这个 JSON 对象本身。'}], signal: retry.signal})) again += chunk;
-        clearTimeout(retryTimer);
-        parsed = parseRewrite(again, base, t.index);
-        text = again;
-      }
-      if (!parsed) record(t, {type: 'teach.rewrite-invalid', id: t.id, head: text.slice(0, 160)});
-      else t.history = [...(t.history ?? []), {role: 'user', text: question}, {role: 'assistant', text: parsed.say.join('')}].slice(-8);
-      return parsed;
-    } catch (error) {
-      clearTimeout(timer);
-      record(t, {type: 'teach.rewrite-failed', id: t.id, error: String(error?.message ?? error).slice(0, 140)});
-      return null;
-    } finally {
-      if (t.rewriteAbort === controller) t.rewriteAbort = null;
-    }
-  }
-
-  async function rewrite(t, question, askedAt) {
-    const parsed = await pageFor(t, question);
-    if (!current(t) || t.phase !== 'rewriting' || t.asking !== question) return;
-    if (parsed) { applyRewrite(t, parsed, question); return; }
-    // No usable rewrite: V answers the question in its own words instead, then goes back to the lesson.
-    t.turn = 'narrate'; t.voiceKind = 'answer'; t.phase = 'answering';
-    t.voiceKind = 'answer';
-    record(t, {type: 'teach.rewrite-fallback', id: t.id, ms: now() - askedAt});
-    t.hooks?.narrate?.({kind: 'answer', index: t.index, note: `小朋友刚才提问：「${clean(question, 120)}」。请用两三句很短、很简单的话直接回答，不要离题，也不要说“好问题”；说完停下。`});
-    publish(t);
-  }
-
-  /** Whether a line said in silent mode (when the teacher is talking) was a question for V. */
-  async function isQuestion(t, text) {
-    if (!complete) return DEFAULT_JUDGE.test(text);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), judgeTimeoutMs);
-    try {
-      let answer = '';
-      const screen = t.lesson.screens[t.index];
-      for await (const chunk of complete({messages: [
-        {role: 'system', content: '判断这句话是不是在向 V（讲课助手）提问。老师在正常讲课时说的话不算提问；包含真正的疑问、问为什么/是什么/对不对之类要 V 回答的问题才算。只回答「是」或「否」，不要输出别的。'},
-        {role: 'user', content: `当前这一屏：${screen.title}\n这句话：「${clean(text, 300)}」`},
-      ], signal: controller.signal})) answer += chunk;
-      clearTimeout(timer);
-      const trimmed = clean(answer, 20);
-      if (/^是/u.test(trimmed)) return true;
-      if (/^否/u.test(trimmed)) return false;
-    } catch { clearTimeout(timer); }
-    return DEFAULT_JUDGE.test(text);
-  }
-
-  /**
-   * What a line said while V waits for the child (its question asked, or a page it rewrote left up) is: 'answer' to
-   * V's question, 'request' (a question or a wish for V: 「为什么」「给我看更多蝴蝶」), 'go' (go on with the lesson), or
-   * 'chat' (anything else: 「哇」「好漂亮」). The fast model decides; without it, or when it is slow, the words do.
-   */
-  async function kindOf(t, text, waiting) {
-    if (GO_ON.test(text)) return 'go';
-    const fallback = DEFAULT_JUDGE.test(text) || /给我看|看看|再来|再多|更多|还有|换一?个|讲讲|说说|想看|想知道/u.test(text) ? 'request' : waiting === 'answer' ? 'answer' : 'chat';
-    if (!complete) return fallback;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), judgeTimeoutMs);
-    try {
-      let answer = '';
-      const screen = t.patch?.screen ?? t.lesson.screens[t.index];
-      const asked = waiting === 'answer' && t.prompt ? `V 刚问了小朋友：「${clean(t.prompt, 120)}」，正在等他回答。` : `V 刚讲完这一页，停在这里等他说「继续」。`;
-      for await (const chunk of complete({messages: [
-        {role: 'system', content: '一个小朋友在跟讲课助手 V 上课。判断他刚说的这句话属于哪一类，只输出一个词：\n回答 = 在回答 V 刚问的问题（哪怕答错、答非所问的猜测）\n要求 = 向 V 提问，或者想看、想听别的东西（「为什么」「给我看更多蝴蝶」「换一个例子」「那青蛙呢」）\n继续 = 让 V 接着往下讲\n闲聊 = 别的（感叹、嗯嗯、跟旁人说话）'},
-        {role: 'user', content: `${asked}\n当前这一页：${screen?.title ?? ''}\n他说：「${clean(text, 300)}」`},
-      ], signal: controller.signal})) answer += chunk;
-      clearTimeout(timer);
-      const word = clean(answer, 20);
-      if (/^回答/u.test(word)) return waiting === 'answer' ? 'answer' : 'chat';
-      if (/^要求/u.test(word)) return 'request';
-      if (/^继续/u.test(word)) return 'go';
-      if (/^闲聊/u.test(word)) return 'chat';
-    } catch { clearTimeout(timer); }
-    return fallback;
-  }
-
-  /** Someone asked (voice or keyboard). Stop the narration, rewrite this screen, say it, then go back. */
-  function ask(t, text, kind) {
-    if (!current(t)) return;
-    const at = now();
-    // One question heard as two finals (「小V，」 then the rest): the second, within a few seconds, joins the
-    // first instead of starting over. The page rewritten so far stays up until the joined question is rewritten.
-    const joining = kind === 'voice' && t.asking && t.askedAt && at - t.askedAt < 5000 && (t.phase === 'rewriting' || t.phase === 'answering');
-    const question = clean(joining ? `${t.asking} ${text}` : text, 300);
-    if (!question) return;
-    record(t, {type: 'teach.ask', id: t.id, kind, text: question, phase: t.phase, index: t.index, reveal: t.reveal, at});
-    clearTimeout(t.pauseTimer);
-    clearTimeout(t.listenTimer);
-    t.pause += 1;
-    if (t.phase === 'narrating') t.resumeAt = t.reveal;
-    if (t.phase === 'prompting' || t.phase === 'listening' || t.phase === 'replying' && t.voiceKind === 'reply') { t.resumeAt = t.lesson.screens[t.index].say.length; t.prompt = null; t.promptAnswer = null; }
-    t.asking = question; t.askedAt = joining ? t.askedAt : at;
-    t.phase = 'rewriting'; t.turn = null; t.speech = ''; t.speechDone = false;
-    t.hooks?.stop?.();
-    publish(t);
-    void rewrite(t, question, at);
-  }
-
-  function userSaid(t, text, kind) {
-    const cleanText = clean(text, 300);
-    if (!cleanText) return;
-    // V is waiting: for the answer to its question, or on a page it rewrote. What was said decides what comes next
-    // (a wish for something else used to be taken for the answer, and V talked about its own question instead).
-    if (['listening', 'prompting', 'paused'].includes(t.phase)) {
-      // 「嗯」「哦」 on a waiting page is listening, not a turn: V does not answer it.
-      if (t.phase === 'paused' && /^[嗯哦噢啊呃额哈唔]+[。！!，,~～]*$/u.test(cleanText)) { record(t, {type: 'teach.ignored', id: t.id}); return; }
-      const waiting = t.phase === 'paused' ? 'go' : 'answer', phase = t.phase, token = ++t.heard;
-      if (waiting === 'answer') { clearTimeout(t.listenTimer); t.pause += 1; }
-      void kindOf(t, cleanText, waiting).then(what => {
-        if (!current(t) || t.heard !== token || t.phase !== phase) return;
-        record(t, {type: 'teach.heard', id: t.id, phase, what, kind, chars: cleanText.length});
-        if (what === 'answer') { t.hooks?.stop?.(); reply(t, cleanText); return; }
-        if (what === 'request') { ask(t, cleanText, kind); return; }
-        if (what === 'go') { if (phase === 'paused') goOn(t); else { t.hooks?.stop?.(); reply(t, null); } return; }
-        if (phase === 'paused') chat(t, cleanText);
-        else { t.hooks?.stop?.(); reply(t, cleanText); }
-      });
-      return;
-    }
-    if (t.mode === 'silent' && kind !== 'typed') {
-      record(t, {type: 'teach.heard-silent', id: t.id, chars: cleanText.length});
-      void isQuestion(t, cleanText).then(yes => {
-        if (!current(t) || t.mode !== 'silent') return;
-        if (yes) ask(t, cleanText, kind);
-        else record(t, {type: 'teach.ignored', id: t.id});
-      });
-      return;
-    }
-    ask(t, cleanText, kind);
-  }
-
-  /** V finished saying what it was saying (and the phone has played it out): move on. */
-  function finished(t) {
-    if (!current(t)) return;
-    clearTimeout(t.speechTimer);
-    t.speechDone = false;
-    const turn = t.turn, kind = t.voiceKind;
-    t.turn = null; t.speechDone = false;
-    if (kind === 'answer' || kind === 'chat') {
-      // The answer stays on the page, all of it shown, and the lesson waits there: it goes on when the child says
-      // so (「继续」 or the button), or a teacher in silent mode does. A further question builds on this page.
-      t.asking = null; t.askedAt = null;
-      if (t.patch) t.reveal = t.patch.screen.say.length;
-      record(t, {type: 'teach.waiting', id: t.id, index: t.index, edited: Boolean(t.patch)});
-      t.phase = t.mode === 'silent' ? 'silent' : agent ? 'talking' : 'paused';
-      publish(t);
-      return;
-    }
-    if (kind === 'narrate') {
-      if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
-      if (t.reveal < t.lesson.screens[t.index].say.length) t.reveal = t.lesson.screens[t.index].say.length;
-      const item = pendingPrompt(t);
-      if (item) { prompt(t, item); return; }
-      publish(t);
-      advanceScreen(t);
-      return;
-    }
-    if (kind === 'ask') {
-      if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
-      listen(t);
-      return;
-    }
-    if (kind === 'reply') {
-      t.prompt = null; t.promptAnswer = null;
-      if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
-      publish(t);
-      advanceScreen(t);
-    }
-  }
-
-  /** The child said to go on: the screen as written comes back and the lesson goes on from where it was interrupted. */
-  function goOn(t) {
-    if (!current(t)) return;
-    clearTimeout(t.pauseTimer); clearTimeout(t.listenTimer);
-    const screen = t.lesson.screens[t.index];
-    t.patch = null; t.asking = null; t.askedAt = null; t.restoredAt = now();
-    t.reveal = Math.min(t.resumeAt, screen.say.length);
-    record(t, {type: 'teach.restored', id: t.id, index: t.index, reveal: t.reveal});
-    if (t.mode === 'silent') { t.phase = 'silent'; publish(t); return; }
-    if (t.resumeAt >= screen.say.length) {
-      const item = pendingPrompt(t);
-      if (item) { prompt(t, item); return; }
-      advanceScreen(t); return;
-    }
-    narrate(t, t.resumeAt);
-  }
-
-  /** Something said on a waiting page that is neither a wish nor 「继续」 (「哇，好漂亮」): a word back, and it waits on. */
-  function chat(t, text) {
-    if (!current(t)) return;
-    t.turn = 'chat'; t.voiceKind = 'chat'; t.phase = 'replying'; t.speech = ''; t.speechDone = false;
-    record(t, {type: 'teach.chat', id: t.id, index: t.index});
-    t.hooks?.narrate?.({kind: 'reply', index: t.index, note: `【小朋友在这一页上说了一句话】\n他说：「${clean(text, 200)}」\n请用一句很短的话自然地接一下，然后告诉他：还想看什么就说，说「继续」我们就接着上课。不要提新问题。`});
-    publish(t);
-  }
-
-  /** The screen's question for the child, if it has one and it has not been asked on this visit. */
-  function pendingPrompt(t) {
-    const screen = t.lesson.screens[t.index];
-    const ask = clean(screen?.ask, 120);
-    if (!ask || t.prompted.has(screen.id)) return null;
-    return {ask, answer: clean(screen.answer, 240)};
-  }
-
-  /** V asks the child the screen's question, then the lesson waits for the answer (or, after a while, gives it). */
-  function prompt(t, item) {
-    if (!current(t)) return;
-    const screen = t.lesson.screens[t.index];
-    t.prompted.add(screen.id);
-    t.prompt = item.ask; t.promptAnswer = item.answer;
-    t.turn = 'ask'; t.voiceKind = 'ask'; t.phase = 'prompting'; t.speech = ''; t.speechDone = false;
-    record(t, {type: 'teach.prompt', id: t.id, index: t.index});
-    t.hooks?.narrate?.({kind: 'prompt', index: t.index, note: `【课件｜第 ${t.index + 1} 屏讲完了，现在问小朋友一个问题】\n请用一两句很自然的话把下面这个问题问出来（可以叫他的名字），问完就停下，安静地等他回答，不要自己回答：\n${item.ask}`});
-    publish(t);
-  }
-
-  function listen(t) {
-    if (!current(t)) return;
-    const token = ++t.pause;
-    t.phase = 'listening'; t.turn = null;
-    t.listenUntil = now() + listenMs;
-    record(t, {type: 'teach.listen', id: t.id, index: t.index});
-    publish(t);
-    clearTimeout(t.listenTimer);
-    t.listenTimer = setTimeout(() => {
-      if (!current(t) || t.pause !== token || t.phase !== 'listening') return;
-      reply(t, null);
-    }, listenMs);
-    t.listenTimer.unref?.();
-  }
-
-  /** The child answered (or did not): V says something back, then the lesson goes on. */
-  function reply(t, answer) {
-    if (!current(t)) return;
-    clearTimeout(t.listenTimer);
-    t.pause += 1;
-    t.turn = 'reply'; t.voiceKind = 'reply'; t.phase = 'replying'; t.speech = ''; t.speechDone = false;
-    const key = t.promptAnswer ? `\n参考答案：${t.promptAnswer}` : '';
-    const note = answer
-      ? `【小朋友回答了】\n你刚才问：${t.prompt}\n他说：「${clean(answer, 200)}」${key}\n请用两三句短话回应：答对了就具体地夸他对在哪里；答错或只对一半，就温柔地把正确的想法说出来，不批评；如果他其实是在提问，就简短回答。不要再提新问题，最后一句自然地收回来（比如“我们接着看”）。`
-      : `【小朋友没有回答】\n你刚才问：${t.prompt}${key}\n请用两三句短话，温柔地把答案说出来（可以说“没关系，我们一起想”），不要再提新问题，最后一句自然地收回来。`;
-    record(t, {type: 'teach.reply', id: t.id, index: t.index, answered: Boolean(answer)});
-    t.hooks?.narrate?.({kind: 'reply', index: t.index, note});
-    publish(t);
-  }
-
-  function advanceScreen(t) {
-    const token = ++t.pause;
-    t.phase = 'narrating';
-    t.pauseTimer = setTimeout(() => {
-      if (!current(t) || t.pause !== token || t.mode === 'silent') return;
-      if (t.index + 1 >= t.lesson.screens.length) { t.phase = 'done'; record(t, {type: 'teach.done', id: t.id}); publish(t); return; }
-      t.index += 1; t.reveal = 0; t.resumeAt = 0; t.restoredAt = 0;
-      record(t, {type: 'teach.next', id: t.id, index: t.index});
-      narrate(t, 0);
-    }, screenPauseMs);
-    t.pauseTimer.unref?.();
+    t.phase = 'narrating'; t.turnedAt = now(); t.saidOnScreen = 0; present(t); publish(t); t.hooks?.narrate?.({kind: 'start', index: t.index, note: `【开始上课】课件已经在画板上了，从第 ${t.index + 1} 屏「${t.lesson.screens[t.index].title}」讲起。`});
   }
 
   function setMode(id, mode, {restore = false} = {}) {
     const t = get(id);
     if (!t || !['explain', 'silent'].includes(mode) || t.mode === mode) return t ? snapshot(t) : null;
-    t.mode = mode;
+    t.generation++; t.mode = mode;
     record(t, {type: 'teach.mode', id: t.id, mode, phase: t.phase});
-    if (agent) return switchMode(t, restore);
-    if (mode === 'silent') {
-      clearTimeout(t.pauseTimer); clearTimeout(t.listenTimer); t.pause += 1; t.prompt = null; t.promptAnswer = null;
-      t.hooks?.stop?.();
-      t.turn = null; t.speechDone = false; t.phase = 'silent';
-      publish(t);
-      return snapshot(t);
-    }
-    // Back to explaining: go on from where the screen's script stands (or start this screen).
-    if (t.started) {
-      const from = t.patch ? t.resumeAt : t.reveal;
-      narrate(t, Math.min(from, t.lesson.screens[t.index].say.length));
-    }
-    return snapshot(t);
+    return switchMode(t, restore);
   }
 
-  /**
-   * A lesson that is a goal, switched between 「V 来讲」 and 「我来讲」 mid-class: the screen and how far into it the class
-   * is are kept. To 我来讲: V stops, and the page keeps what has been said on it. To V 来讲: V goes on from the line the
-   * teacher (or V before) had got to, on the lesson's page (put back if something else was drawn meanwhile).
-   */
   function switchMode(t, restore) {
     const screen = t.lesson.screens[t.index], len = screen?.say.length ?? 0;
     clearTimeout(t.quietTimer); clearTimeout(t.silenceTimer); t.awaiting = null;
@@ -669,20 +234,14 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     const t = get(id);
     if (!t) return null;
     const at = Math.max(0, Math.min(t.lesson.screens.length - 1, Number(index) | 0));
-    clearTimeout(t.pauseTimer); clearTimeout(t.listenTimer); t.pause += 1;
     // (A turn V itself asked for goes on in V's own reply: nothing to stop.)
-    if (!(agent && t.byTool)) t.hooks?.stop?.();
-    t.patch = null; t.asking = null; t.askedAt = null; t.turn = null; t.speechDone = false; t.prompt = null; t.promptAnswer = null; t.speech = '';
-    t.prompted.delete(t.lesson.screens[Math.max(0, Math.min(t.lesson.screens.length - 1, Number(index) | 0))]?.id);
+    if (!t.byTool) t.hooks?.stop?.();
+    t.generation++; t.speech = ''; t.asked = null;
     t.index = at; t.reveal = 0; t.resumeAt = 0; t.restoredAt = 0; t.turnedAt = now(); t.saidOnScreen = 0; t.shown = 0; t.lineBase = 0;
     record(t, {type: 'teach.goto', id: t.id, index: at});
-    if (agent) {
-      clearTimeout(t.quietTimer); t.awaiting = null;
-      t.phase = t.mode === 'explain' ? 'narrating' : 'silent'; present(t); publish(t);
-      if (t.mode === 'explain' && !t.byTool) t.hooks?.narrate?.({kind: 'screen', index: at, note: `【翻页】屏幕翻到了第 ${at + 1} 屏「${t.lesson.screens[at].title}」，从这一屏讲起。`});
-      return snapshot(t);
-    }
-    if (t.mode === 'explain') narrate(t, 0); else { t.phase = 'silent'; publish(t); }
+    clearTimeout(t.quietTimer); t.awaiting = null;
+    t.phase = t.mode === 'explain' ? 'narrating' : 'silent'; present(t); publish(t);
+    if (t.mode === 'explain' && !t.byTool) t.hooks?.narrate?.({kind: 'screen', index: at, note: `【翻页】屏幕翻到了第 ${at + 1} 屏「${t.lesson.screens[at].title}」，从这一屏讲起。`});
     return snapshot(t);
   }
 
@@ -690,52 +249,6 @@ export function createTeachService({complete = null, now = () => Date.now(), log
   function voiceEvent(id, event) {
     const t = get(id);
     if (!t || !event) return;
-    if (agent) { agentEvent(t, event); return; }
-    if (event.type === 'ready') { start(id); return; }
-    if (event.type === 'playback.state') {
-      t.speaking = event.speaking === true;
-      if (!t.speaking && t.speechDone && ['narrating', 'answering', 'prompting', 'replying'].includes(t.phase)) finished(t);
-      return;
-    }
-    if (event.type === 'response.done') {
-      if (event.status && event.status !== 'completed') return;
-      if (!t.turn) return;
-      t.speechDone = true;
-      // The audio plays on after the voice finished writing it: the phone says when it has drained
-      // (playback.state), and if that word never comes the length of what was said is the backstop.
-      clearTimeout(t.speechTimer);
-      const chars = Array.from(t.speech ?? '').length;
-      t.speechTimer = setTimeout(() => { if (current(t) && t.turn) { t.speechDone = false; t.speaking = false; finished(t); } }, Math.min(90000, 3500 + chars * 230));
-      t.speechTimer.unref?.();
-      if (!t.speaking) finished(t);
-      return;
-    }
-    if (event.type === 'transcript') {
-      if (event.role === 'assistant') {
-        const text = String(event.text ?? '');
-        if (event.final) t.speech = text; else t.speech = t.speech + text;
-        t.speaking = true;
-        if (t.turn === 'narrate' || t.turn === 'answer') {
-          const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
-          if (!screen) return;
-          const covered = coveredLines(screen.say, t.speech);
-          if (covered > t.reveal) { t.reveal = covered; publish(t); }
-        }
-        return;
-      }
-      if (event.role === 'user' && event.final) {
-        if (agent) heard(t, event.text, event.typed || event.source === 'typed' ? 'typed' : 'voice');
-        else userSaid(t, event.text, event.typed || event.source === 'typed' ? 'typed' : 'voice');
-      }
-    }
-  }
-
-  /**
-   * A lesson that is a goal (agent): V's own model takes it screen by screen and decides on every word; the lesson only
-   * follows. What V says lights the page up as far as it has got; what the caller says opens the floor (and stops the
-   * screen where it was); a question V asked and no answer comes to is noted to V once, after a while.
-   */
-  function agentEvent(t, event) {
     if (event.type === 'ready') { start(t.id); return; }
     if (event.type === 'playback.state') {
       t.speaking = event.speaking === true;
@@ -751,7 +264,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // (The voice that was playing is gone: a page turn waits for the answer's own voice, not the cut one's end — 00:54,
       // the page went back to the lesson before V's answer to the question had been heard.)
       t.speaking = false;
-      if (t.mode === 'silent' || t.patch) return;
+      if (t.mode === 'silent') return;
       const screen = t.lesson.screens[t.index];
       if (!screen || typeof event.said !== 'string') return;
       const heardLines = Math.max(t.lineBase ?? 0, coveredLines(screen.say, event.said));
@@ -766,9 +279,9 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // (Only V teaching the screen moves the lesson on: its answer in a talk, about the screen's own things, read as the
       // screen's lines and the screen was taken as said — a probe of 00:42, three lines skipped after a question.)
       if (t.mode === 'silent' || t.phase !== 'narrating') return;
-      const screen = t.patch ? t.patch.screen : t.lesson.screens[t.index];
+      const screen = t.lesson.screens[t.index];
       const covered = screen ? coveredLines(screen.say, t.speech) : 0;
-      if (covered > t.reveal) { t.reveal = covered; if (!t.patch) t.resumeAt = Math.max(t.resumeAt, covered); publish(t); }
+      if (covered > t.reveal) { t.reveal = covered; t.resumeAt = Math.max(t.resumeAt, covered); publish(t); }
       return;
     }
     if (event.role === 'user' && event.final) heard(t, event.text, event.typed || event.source === 'typed' ? 'typed' : 'voice');
@@ -781,17 +294,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     t.heardAt = now(); t.heardSeq = (t.heardSeq ?? 0) + 1; t.lastHeard = said;
     for (const waiter of [...t.drained]) waiter('heard');
     // (我来讲: the microphone is closed while the teacher teaches; open, the words are for V, a turn like any.)
-    if (agent && t.mode === 'silent') { record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length}); return; }
-    if (t.mode === 'silent' && kind !== 'typed') {
-      record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length});
-      void isQuestion(t, said).then(yes => {
-        if (!current(t) || t.mode !== 'silent') return;
-        if (yes) { record(t, {type: 'teach.forwarded', id: t.id}); t.hooks?.forward?.(said); }
-        else record(t, {type: 'teach.ignored', id: t.id});
-      });
-      return;
-    }
-    if (t.mode === 'silent') return;
+    if (t.mode === 'silent') { record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length}); return; }
     clearTimeout(t.quietTimer);
     if (t.phase === 'asking') t.awaiting = t.asked ? {ask: t.lesson.screens[t.index].ask ?? '', answer: t.lesson.screens[t.index].answer ?? ''} : null;
     if (['narrating', 'asking', 'answering', 'done'].includes(t.phase)) t.phase = 'talking';
@@ -817,7 +320,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
    * at their end (turn the page, open the microphone for its question) is for when they have been heard. Speech that
    * has not started yet is waited for a moment (`settleMs`). False when the caller spoke meanwhile.
    */
-  function drained(t, _since, capMs = 30000) {
+  function drained(t, capMs = 90000) {
     const since = t.heardSeq ?? 0;
     return new Promise(resolve => {
       let started = t.speaking, idle = null;
@@ -826,7 +329,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // (The caller speaking ends the wait at once: a tool still waiting holds V's answer to them back — the call of
       // 23:39, a question asked over a screen's narration answered only when its 25 s of audio had played out.)
       const waiter = speaking => { if (speaking === 'heard') finish(false); else if (speaking) { started = true; clearTimeout(idle); } else settle(); };
-      const cap = setTimeout(() => finish((t.heardSeq ?? 0) === since), capMs);
+      const cap = setTimeout(() => finish(false), capMs);
       t.drained.push(waiter);
       if (!t.speaking) settle();
     });
@@ -841,8 +344,8 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       instructions: LESSON_GOAL_INSTRUCTIONS, tools: LESSON_GOAL_TOOLS,
       drops: ['play_lesson'],
       ownsTurn: () => false,
-      state: () => goalState(get(id)),
-      call: (name, args) => goalTool(get(id), name, args),
+      state: () => goalState(current(t0) ? t0 : null),
+      call: (name, args) => goalTool(t0, name, args),
     };
   }
 
@@ -906,24 +409,24 @@ export function createTeachService({complete = null, now = () => Date.now(), log
 
   // (Who teaches changed while a tool waited for V's voice: what V asked for belonged to the other mode — 01:08, V's
   // question from 「V 来讲」 opened 「我来讲」 waiting on an answer.)
-  const switched = (t, mode) => t.mode !== mode;
+  const switched = (t, generation) => t.generation !== generation;
   const SWITCHED = {ok: false, ignored: true, note: '换了人讲课，这一步不做了。'};
 
   async function goalTool(t, name, args = {}) {
     if (!t || !current(t)) return {ok: false, error: '这堂课已经结束了'};
     record(t, {type: 'teach.tool', id: t.id, name});
-    const calledAt = now(), mode = t.mode;
+    const generation = t.generation;
     // (`ignored`: a result that is no reason for V to speak again. The caller's words get their own reply; a second one
     // from the tool's return said the same thing twice — the call of 18:53: "是不是困啦" twice, "你觉得呢？" after every question.)
     if (name === 'lesson_next') {
       if (t.turning) return {ok: false, ignored: true, note: '已经在翻页了'};
       t.turning = true;
       let heard;
-      try { heard = await drained(t, calledAt); } finally { t.turning = false; }
+      try { heard = await drained(t); } finally { t.turning = false; }
       // The page turns when the voice has finished the screen, not when its words were written.
       if (!heard) return {ok: false, ignored: true, note: '他插话了，这一屏还没翻；回应完他再翻。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
-      if (switched(t, mode)) return SWITCHED;
+      if (switched(t, generation)) return SWITCHED;
       // A screen turned to and not yet said is not turned past (two page turns in one breath skipped a screen).
       // (Not in 「我来讲」: the teacher shows the screen, and asking V to turn it is no cue for V to teach it.)
       if (t.mode !== 'silent' && t.phase !== 'done' && (t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, ...screenBrief(t), instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完。`};
@@ -931,7 +434,7 @@ export function createTeachService({complete = null, now = () => Date.now(), log
       // 「好，接着讲吧」 after a question cut the first screen at its 4th line, and V turned to the second, three lines unsaid).
       if (t.phase === 'talking' && t.resumeAt < t.lesson.screens[t.index].say.length && !SKIP.test(t.lastHeard ?? '')) return goalTool(t, 'lesson_continue');
       clearTimeout(t.quietTimer);
-      t.patch = null; t.asking = null; t.askedAt = null; t.awaiting = null;
+      t.awaiting = null;
       if (t.index + 1 >= t.lesson.screens.length) {
         t.phase = 'done'; record(t, {type: 'teach.done', id: t.id}); publish(t);
         return {ok: true, done: true, instruction: '整堂课讲完了。用一两句话总结，问他还有没有想问的。'};
@@ -944,13 +447,13 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (t.mode === 'silent' && ['lesson_ask', 'lesson_continue'].includes(name)) return {ok: false, ignored: true, note: '「我来讲」模式：老师在讲课。答完老师的话就停，不要问课件的问题，也不要把话题拉回课件。'};
     if (name === 'lesson_ask') {
       // (The microphone opens when the question has been heard.)
-      if (!await drained(t, calledAt)) return {ok: false, ignored: true, note: '他已经开口了。'};
+      if (!await drained(t)) return {ok: false, ignored: true, note: '他已经开口了。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
-      if (switched(t, mode)) return SWITCHED;
+      if (switched(t, generation)) return SWITCHED;
       const screen = t.lesson.screens[t.index];
       if ((t.saidOnScreen ?? 0) < 12 && t.turnedAt && now() - t.turnedAt < 60000) return {ok: false, instruction: `第 ${t.index + 1} 屏还没讲，先把它讲完再问。`};
       t.asked = screen.id; t.phase = 'asking'; t.awaiting = {ask: screen.ask ?? '', answer: screen.answer ?? ''};
-      t.prompted.add(screen.id);
+
       record(t, {type: 'teach.prompt', id: t.id, index: t.index});
       publish(t);
       if (!t.speaking) quietLater(t);
@@ -959,12 +462,12 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     if (name === 'lesson_continue') {
       // The answer is heard (and drawn) before the board turns back: called with the answer, it took the page back at
       // once and held it, and the butterflies asked for came up turns later (Tianyi's call of 23:12).
-      if (!await drained(t, calledAt)) return {ok: false, ignored: true, note: '他又说话了，还没回到课件。'};
+      if (!await drained(t)) return {ok: false, ignored: true, note: '他又说话了，还没回到课件。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
-      if (switched(t, mode)) return SWITCHED;
+      if (switched(t, generation)) return SWITCHED;
       const screen = t.lesson.screens[t.index];
       clearTimeout(t.quietTimer);
-      t.patch = null; t.asking = null; t.askedAt = null; t.restoredAt = now(); t.awaiting = null;
+      t.restoredAt = now(); t.awaiting = null;
       t.reveal = Math.min(t.resumeAt, screen.say.length); t.phase = 'narrating';
       // What was said of the screen before the talk is on the page at once; only the rest waits for V's voice.
       t.shown = t.reveal; t.lineBase = t.reveal;
@@ -997,13 +500,5 @@ export function createTeachService({complete = null, now = () => Date.now(), log
     publish(t);
   }
 
-  /** The page's 「继续」 button: as if the child said it. */
-  function resume(id) {
-    const t = get(id);
-    if (!t) return null;
-    if (t.phase === 'paused' || t.mode === 'silent' && t.patch) goOn(t);
-    return snapshot(t);
-  }
-
-  return {open, close, attach, get, state, subscribe, watch, waitFor, logOf, start, startFrom, setMode, step, goto, resume, voiceEvent, snapshot, rewriteMessages, goalOf};
+  return {open, close, attach, get, state, subscribe, watch, logOf, waitFor, start, startFrom, setMode, step, goto, voiceEvent, goalOf};
 }

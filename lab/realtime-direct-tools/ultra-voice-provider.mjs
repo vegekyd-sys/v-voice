@@ -402,9 +402,8 @@ export class UltraVoiceBridge {
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
-    // In a lesson call (request.teaching) the lesson part owns the page and the turn: no own-words rules, no hints.
-    this.boardNotes = !request.teaching && !lessonTool && typeof request.onBoardNotes === 'function';
-    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, request.teaching || lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
+    this.boardNotes = !lessonTool && typeof request.onBoardNotes === 'function';
+    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new ConversationTools();
     this.backgroundTools = new Set();
@@ -802,7 +801,7 @@ export class UltraVoiceBridge {
   /** Whether the caller's words go to the lesson part instead of being a turn of ours. */
   lessonOwnsTurn() {
     if (this.goal) { try { return this.goal.ownsTurn?.() === true; } catch { return false; } }
-    return this.request.teaching === true;
+    return false;
   }
 
   /**
@@ -810,6 +809,8 @@ export class UltraVoiceBridge {
    * stands in for put away meanwhile), and its state at the end of every request. The conversation goes on as it was.
    */
   setGoal(goal) {
+    this.clearGoalNotes();
+    if (this.speculation) {clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null;}
     const saved = this.goal?.saved ?? {tools: this.tools, instructions: this.instructions, boardNotes: this.boardNotes};
     if (!goal) {
       if (this.goal) Object.assign(this, saved);
@@ -1225,14 +1226,13 @@ export class UltraVoiceBridge {
 
   queueTurn(note) { this.queue.push({note}); this.flushQueue(); }
 
-  /** Drop host lines not begun yet (a lesson call stopped by a question). */
-  clearQueue() { this.queue = []; }
+  clearGoalNotes() { this.queue = this.queue.filter(item => !item.goalNote); }
 
-  /** Hand the call to a stored lesson mid-call: no tools, no queued lines, and the lesson's own instructions. */
-  enterLesson(instructions) {
-    this.tools = [];
-    this.queue = [];
-    this.instructions = instructions;
+  queueGoalNote(text) {
+    if (!this.goal || !clean(text) || this.closed) return false;
+    this.queue.push({note: clean(text), goalNote: true});
+    this.flushQueue();
+    return true;
   }
 
   /** Words the host has V say as they are (progress, a result, a script), after the reply being said. */
@@ -1251,7 +1251,6 @@ export class UltraVoiceBridge {
     const item = this.queue[0];
     if ((item.note !== undefined || item.turn) && this.toolsOut()) return;
     this.queue.shift();
-    if (item.userMessage !== undefined) { this.history.push({role: 'user', content: item.userMessage}); this.trimHistory(); void this.runTurn({}); return; }
     if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null, result: item.result === true}); return; }
     const response = this.beginResponse({source: item.source});
     response.message = {role: 'assistant', content: item.text};
@@ -1259,22 +1258,6 @@ export class UltraVoiceBridge {
     const chunker = createSpeechChunker();
     for (const piece of [...chunker.push(item.text), ...chunker.flush()]) response.speech.add(piece);
     void this.finishResponse(response);
-  }
-
-  /** A line for V queued behind what it is saying now (a lesson's screen script note, after a short opening line). */
-  queueUserMessage(text) {
-    if (!clean(text) || this.closed) return false;
-    this.queue.push({userMessage: clean(text)});
-    this.flushQueue();
-    return true;
-  }
-
-  /** A turn of ours on what is already in the conversation (a question the lesson part heard in silent mode). */
-  takeTurn() {
-    if (this.closed) return false;
-    this.queue.push({turn: true});
-    this.flushQueue();
-    return true;
   }
 
   /** A message for V that is not speech: what the caller typed, or the host's word on the call. */
@@ -1294,8 +1277,9 @@ export class UltraVoiceBridge {
   }
 
   updateTerminalContext(text, previous) {
-    if (previous && this.instructions.includes(previous)) this.instructions = this.instructions.replace(previous, () => text);
-    else this.instructions += '\n' + text;
+    const update = base => previous && base.includes(previous) ? base.replace(previous, () => text) : base + '\n' + text;
+    if (this.goal) this.goal.saved.instructions = update(this.goal.saved.instructions);
+    this.instructions = update(this.instructions);
   }
 
   /**

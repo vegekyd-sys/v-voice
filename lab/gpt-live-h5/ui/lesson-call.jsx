@@ -7,7 +7,7 @@ import React, {useEffect} from 'react';
 
 /** Who teaches: the same two choices on the cover and in class. */
 export const LESSON_MODES = [
-  {mode: 'explain', name: 'V 来讲', note: 'V 讲给孩子听，随时可以插话问'},
+  {mode: 'explain', name: 'V 来讲', note: 'V 讲给孩子听，点开麦克风就能插话'},
   {mode: 'silent', name: '我来讲', note: '像放 PPT，点一下走一步；开麦就能问 V'},
 ];
 const MODE_ICONS = {
@@ -31,7 +31,7 @@ export function LessonHome({state, actions}) {
   const meta = state.lesson;
   const lesson = meta?.data;
   if (!lesson) return <main className="lh"><div className="lh-loading"><span>V 课堂</span><p>正在打开课件…</p></div></main>;
-  const picture = query => query ? new URL(`api/lesson/${encodeURIComponent(lesson.id)}/image?q=${encodeURIComponent(query)}&k=${encodeURIComponent(meta.key ?? '')}`, document.baseURI).href : '';
+  const picture = query => query ? new URL(`api/lesson/${encodeURIComponent(lesson.id)}/image?edition=live&q=${encodeURIComponent(query)}&k=${encodeURIComponent(meta.key ?? '')}`, document.baseURI).href : '';
   const dialing = state.call === 'dialing';
   // The cover: the lesson's own picture, then the pictures of its first screens, three on the desk.
   const pictures = [...new Set([lesson.cover, ...lesson.screens.map(screenPicture)].filter(Boolean))].slice(0, 3);
@@ -57,7 +57,7 @@ export function LessonHome({state, actions}) {
             </button>
             <a className="lh-preview" href={new URL(`lesson/${lesson.id}?k=${encodeURIComponent(meta.key ?? '')}`, document.baseURI).href} target="_blank" rel="noopener">先看课件</a>
           </div>
-          <p className="lh-hint">{(state.lessonPick ?? 'explain') === 'silent' ? '点画板（或按 → 空格）走下一步，← 退一步。想让 V 帮忙，就打开麦克风问它，它知道你讲到了哪。' : '上课时随时可以打断 V：问问题、让它多给你看点什么，它会像平常一样回答，画板翻到新的一页给你看。'}</p>
+          <p className="lh-hint">{(state.lessonPick ?? 'explain') === 'silent' ? '点画板（或按 → 空格）走下一步，← 退一步。想让 V 帮忙，就打开麦克风问它，它知道你讲到了哪。' : '讲解时默认静音，点开麦克风就能打断 V：问问题、让它多给你看点什么，它会像平常一样回答，画板翻到新的一页给你看。'}</p>
           {state.message && state.message.tone === 'error' && <p className="lh-error" role="alert">{state.message.text}</p>}
         </div>
         <div className="lh-desk" aria-hidden="true">

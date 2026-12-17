@@ -10,13 +10,13 @@ const HELP = `v-lesson — 管理 V Voice 课件
 
   v-lesson trial <id> [--open | --enable | --approve <申请时间戳>]  公开当前发布版、开启一日审批试课、查看或核准申请
   v-lesson list                                列出全部课件
-  v-lesson get <id> [--screen s2]              读一堂课（或其中一屏）
+  v-lesson get <id> [--rev N] [--screen s2]              读一堂课（或其中一屏）
   v-lesson create --file lesson.json [--to oc_x|ou_x --session-key K]
                                                新建（绑定飞书对话：之后预览页侧栏就是这段对话）
   v-lesson replace <id> --file lesson.json     整堂课换成新内容（保留 id、链接和发布状态）
   v-lesson patch <id> --file patch.json        按步骤修改（见 v-lesson help patch）
   v-lesson undo <id>                           退回上一版
-  v-lesson publish <id> | unpublish <id>       发布到 V Voice / 撤下
+  v-lesson publish <id> [--rev N] | unpublish <id>       发布到 V Voice / 撤下
   v-lesson link <id>                           预览链接（和 V Voice 里讲这堂课的链接）
   v-lesson card <id>                           飞书卡片 JSON（封面 + 预览 / 发布按钮）
   v-lesson delete <id> --yes                   删除
@@ -109,8 +109,9 @@ try {
       break;
     }
     case 'get': {
-      const lesson = await need();
-      const {token, ...shown} = lesson;
+      const lesson = flags.rev === undefined ? await need() :
+        await store.edition(id, Number(flags.rev)) ?? fail('没有这个发布版本');
+      const {token, origin, ...shown} = lesson;
       out(flags.screen ? lesson.screens.find(screen => screen.id === flags.screen) ?? fail(`没有屏 ${flags.screen}`) : shown);
       break;
     }
@@ -141,7 +142,7 @@ try {
       break;
     }
     case 'undo': { await need(); const lesson = await store.undo(id); out({ok: true, ...lessonSummary(lesson), undoneTo: lesson.undoneTo}); break; }
-    case 'publish': { await need(); const lesson = await store.publish(id); out({ok: true, ...lessonSummary(lesson), ...await links(lesson)}); break; }
+    case 'publish': { await need(); const lesson = await store.publish(id, flags.rev===undefined?null:Number(flags.rev)); out({ok: true, ...lessonSummary(lesson), ...await links(lesson)}); break; }
     case 'unpublish': { await need(); const lesson = await store.unpublish(id); out({ok: true, ...lessonSummary(lesson)}); break; }
     case 'link': { const lesson = await need(); out(await links(lesson)); break; }
     case 'bind': { // attach the lesson to a chat (its conversation, for the preview's side panel)

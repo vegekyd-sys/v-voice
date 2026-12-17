@@ -136,3 +136,42 @@ test('explicit open trial takes no login and cannot publish or access a differen
   await gate.enable();
   assert.equal(await gate.allowed(req,v),false);
 });
+
+test('publish pins the approved bytes even when the same image path changes in the draft',async()=>{
+  const db=await store(), {id}=await db.create(LESSON);
+  const save=word=>db.saveImage(id,'diagram',{bytes:Buffer.from(word),type:'image/png'});
+  const file=await save('first');
+  await db.replace(id,{...LESSON,images:{diagram:{file}}});
+  const first=await db.publish(id,2);
+  await save('second');
+  await db.patch(id,[{op:'set',key:'title',value:'新版影子'}]);
+  await assert.rejects(db.publish(id,2),{code:'LESSON_STALE'});
+  const read=async edition=>(await db.readImage(id,'diagram',edition)).bytes.toString();
+  assert.equal(await read(await db.published(id)),'first');
+  assert.equal(await read(),'second');
+  await db.publish(id,3);
+  assert.equal(await read(await db.published(id)),'second');
+  assert.equal(await read(first),'first');
+  await db.unpublish(id);
+  await save('third');
+  await db.publish(id,3);
+  assert.equal(await read(await db.published(id)),'second');
+  assert.equal(await read(await db.edition(id,2)),'first');
+});
+
+test('voice only resolves unique published editions, never empty subtitles or drafts',async()=>{
+  const {resolvePublishedLesson}=await import('./lesson-store.mjs');
+  const db=await store(),{id}=await db.create(LESSON);
+  const find=q=>resolvePublishedLesson(db,q);
+  assert.equal(await find(LESSON.title),null);
+  await db.publish(id);
+  assert.equal(await find('火星探测'),null);
+  const match=await find('现在我们开始上影子是怎么来的这一课');
+  assert.equal(match.id,id);
+  assert.ok(!('token' in match));
+  const other=await db.create(LESSON,{id:'other-copy'});
+  await db.publish(other.id);
+  assert.equal(await find(LESSON.title),null);
+  await db.unpublish(id);
+  assert.equal((await find(LESSON.title)).id,other.id);
+});

@@ -23,7 +23,7 @@ export const publicLesson = lesson => { const {token, origin, ...rest} = lesson;
  * `gateway`: the Gateway client, for V's web search when a picture is looked for. `playUrl(lesson)`: where a call
  * teaches it, or ''. `speech(text)`: a line said in V's voice ({audio, mime}), for the preview's rehearsal; null: silent.
  */
-export function createLessonRoutes({store, basePath = '', photos = null, search = null, gateway = null, agentId = 'makaron', playUrl = () => '', teach = null, speech = null, grantLessonVisitor = null, hasLessonVisitor = null, log = () => {}} = {}) {
+export function createLessonRoutes({store, basePath = '', photos = null, search = null, gateway = null, agentId = 'makaron', playUrl = () => '', speech = null, grantLessonVisitor = null, hasLessonVisitor = null, log = () => {}} = {}) {
   const bundle = () => readFile(join(here, 'lesson-bundle.mjs'));
   const send = (res, status, body, type = 'application/json; charset=utf-8') => { res.writeHead(status, {'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'}); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   const readBody = async (req, limit = 16384) => { let raw = ''; for await (const chunk of req) { raw += chunk; if (raw.length > limit) throw Object.assign(new Error('太长了'), {status: 413}); } try { return JSON.parse(raw || '{}'); } catch { return {}; } };
@@ -31,9 +31,9 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
   // A picture asked for once is kept with the lesson: the preview and every class show the same one.
   const finding = new Map();
   async function picture(lesson, query) {
-    const kept = await store.readImage(lesson.id, query);
-    if (kept) return kept;
-    if (!finding.has(`${lesson.id}\n${query}`)) finding.set(`${lesson.id}\n${query}`, (async () => {
+    const kept = await store.readImage(lesson.id, query, lesson);
+    if (kept || lesson.images?.[query]?.file) return kept;
+    if (!finding.has(`${lesson.id}:${lesson.rev}\n${query}`)) finding.set(`${lesson.id}:${lesson.rev}\n${query}`, (async () => {
       const given = lesson.images?.[query];
       let found = null;
       if (given?.url) {
@@ -46,8 +46,8 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
       found ??= photos ? await photos.find(query, look ? {search: look} : {}).catch(() => null) : null;
       if (found) await store.saveImage(lesson.id, query, found);
       return found;
-    })().finally(() => setTimeout(() => finding.delete(`${lesson.id}\n${query}`), 30000)));
-    return finding.get(`${lesson.id}\n${query}`);
+    })().finally(() => setTimeout(() => finding.delete(`${lesson.id}:${lesson.rev}\n${query}`), 30000)));
+    return finding.get(`${lesson.id}:${lesson.rev}\n${query}`);
   }
 
   // A line said once is kept (by its words): the rehearsal plays it again, and the next line is fetched ahead.
@@ -90,7 +90,10 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
       }
       const view = async id => {
         const key = url.searchParams.get('k');
-        if (key || !grantLessonVisitor || req.method!=='GET') return opened(id,key);
+        if (key || !grantLessonVisitor || req.method!=='GET') {
+          const draft = await opened(id,key);
+          return draft && req.method === 'GET' && url.searchParams.get('edition') === 'live' ? store.published(id) : draft;
+        }
         const published=await store.published(id);
         return published && await trial(store,id).allowed(req,published) ? published : null;
       };
@@ -126,46 +129,26 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         res.once('close', () => clearInterval(timer));
         return true;
       }
-      // The classroom's live state (the call in lesson mode): the current screen, its edits, whether it is being
-      // rewritten, explain/silent, and how far the voice has got. Opened by the lesson's key, read-only.
-      if (part === '/teach' && req.method === 'GET') {
-        if (!teach) { send(res, 404, {error: '教学版还没打开'}); return true; }
-        const voiceSessionId = url.searchParams.get('voiceSessionId') ?? '';
-        const state = teach.get(voiceSessionId)?.lesson.id === lesson.id ? teach.state(voiceSessionId) : null;
-        if (!state) { send(res, 404, {error: '这堂课还没开始'}); return true; }
-        res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive'});
-        const push = value => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(value)}\n\n`); };
-        push(state);
-        const unsubscribe = teach.subscribe(voiceSessionId, push);
-        const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 10000);
-        res.once('close', () => { unsubscribe(); clearInterval(beat); });
-        return true;
-      }
-      if (part === '/teach' && req.method === 'POST') {
-        if (!teach) { send(res, 404, {error: '教学版还没打开'}); return true; }
-        const body = await readBody(req);
-        const voiceSessionId = typeof body.voiceSessionId === 'string' ? body.voiceSessionId : '';
-        if (teach.get(voiceSessionId)?.lesson.id !== lesson.id) { send(res, 404, {error: '这堂课还没开始'}); return true; }
-        if (body.action === 'mode') { const next = teach.setMode(voiceSessionId, body.mode); send(res, 200, {ok: true, state: next}); return true; }
-        if (body.action === 'goto') { const next = teach.goto(voiceSessionId, body.index); send(res, 200, {ok: true, state: next}); return true; }
-        if (body.action === 'resume') { send(res, 200, {ok: true, state: teach.resume(voiceSessionId)}); return true; }
-        if (body.action === 'start') { teach.start(voiceSessionId); send(res, 200, {ok: true, state: teach.state(voiceSessionId)}); return true; }
-        send(res, 400, {error: '没有这个操作'}); return true;
-      }
+      if (part === '/teach') { send(res,403,{error:'请在当前通话中操作'}); return true; }
       // The preview follows edits by asking for the file's timestamp (the candidate's tunnel buffers event streams).
-      if (part === '/rev' && req.method === 'GET') { send(res, 200, {mtime: await store.revOf(lesson.id)}); return true; }
+      if (part === '/rev' && req.method === 'GET') { send(res, 200, {mtime: isTrial ? Date.parse(lesson.publishedAt) : await store.revOf(lesson.id)}); return true; }
       if (part === '/image' && req.method === 'GET') {
         const query = url.searchParams.get('q') ?? '';
         if (!query || query.length > 60) { send(res, 400, {error: '缺图片名'}); return true; }
         const found = await picture(lesson, query);
         if (!found) { send(res, 404, {error: '没有找到这张图'}); return true; }
-        res.writeHead(200, {'content-type': found.type, 'content-length': found.bytes.length, 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'});
+        res.writeHead(200, {'content-type': found.type, 'content-length': found.bytes.length, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'});
         res.end(found.bytes); return true;
       }
       if (part === '/publish' && req.method === 'POST') {
         const body = await readBody(req);
-        if (Number.isInteger(body.rev) && body.rev !== lesson.rev) { send(res, 409, {error: `课件刚被改过（现在是第 ${lesson.rev} 版），看一眼再发布`}); return true; }
-        const done = await store.publish(lesson.id);
+        if (!Number.isInteger(body.rev) || body.rev !== lesson.rev) { send(res, 409, {error: `课件刚被改过（现在是第 ${lesson.rev} 版），看一眼再发布`}); return true; }
+        let done;
+        try { done = await store.publish(lesson.id, body.rev); }
+        catch (error) {
+          if (!['LESSON_STALE','LESSON_INVALID'].includes(error.code)) throw error;
+          send(res,409,{error:error.message}); return true;
+        }
         log({type: 'lesson.published', id: lesson.id, rev: done.rev, from: 'preview'});
         send(res, 200, lessonSummary(done)); return true;
       }

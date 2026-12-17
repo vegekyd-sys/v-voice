@@ -39,7 +39,7 @@ const $ = (id) => document.getElementById(id);
 // app.js is the call engine; everything the page shows is written to this view
 // and rendered by the React UI. Audio elements and the reader stay in the HTML.
 const view = createCallView();
-const tvHost=installTvHost({view,window,actions:{dial:()=>startCall(),primeDial:primeTvDial,dialFromHome:id=>startCall({homeRequest:id}),end:()=>stopCall(),mute:()=>setMuted(!view.get().muted),speaker:()=>setOutputMuted(!view.get().outputMuted)},onError:error=>setStatus(error.message,{tone:'error'})});
+const tvHost=installTvHost({view,window,actions:{dial:()=>startCall(),primeDial:primeTvDial,dialFromHome:id=>startCall({homeRequest:id}),end:()=>stopCall(),mute:toggleMicrophone,speaker:()=>setOutputMuted(!view.get().outputMuted)},onError:error=>setStatus(error.message,{tone:'error'})});
 if (tvHost && hasTvArrayCapture()) void warmTvOpus();
 if(tvHost)warmTvAudio();
 const contentView = document.querySelector ? createContentView(document, window, { onReading: reading => view.set({ reading }) }) : null;
@@ -135,7 +135,7 @@ if (document.querySelector) mountCallUi(document, view, {
     // 「我来讲」: one click on the board, one step of the lesson (the microphone closes: the teacher is back to teaching).
     lessonStep: dir => { if (view.get().lessonState?.mode !== 'silent') return; if (!view.get().muted) setMuted(true); void lessonAction('step', {dir: dir < 0 ? -1 : 1, restore: dir > 0 && !onLessonPage()}); },
     lessonGoto: index => lessonAction('goto', {index}),
-    mute: () => setMuted(!view.get().muted),
+    mute: toggleMicrophone,
     speaker: () => setOutputMuted(!view.get().outputMuted),
     compose: open => view.set(state => ({ composer: { ...state.composer, open } })),
     composerOpen: () => view.get().composer.open,
@@ -182,7 +182,10 @@ function callParameters(model, nativeDeviceActions) {
 }
 function dialEndpoint(params,resumed,greeting){
       const endpoint=new URL('./api/dial',document.baseURI);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
-      endpoint.search=new URLSearchParams({...(phoneEntry?{phone:phoneEntry}:{}),model:params.model,dialVersion:'2',...(greeting?{greeting:'1'}:{}),...(params.improvLive?{improvLive:'1'}:{}),...(resumed?{resumed:JSON.stringify(resumed)}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:JSON.stringify(params.nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{}),...(params.lesson?{lesson:params.lesson,lessonKey:params.lessonKey}:{})});
+      endpoint.search=new URLSearchParams({...(phoneEntry?{phone:phoneEntry}:{}),model:params.model,dialVersion:'2',...(greeting?{greeting:'1'}:{}),...(params.improvLive?{improvLive:'1'}:{}),...(resumed?{resumed:JSON.stringify(resumed)}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:JSON.stringify(params.nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{}),...(params.lesson?{lesson:params.lesson,lessonKey:params.lessonKey}:{}),
+        ...(params.lessonScreen!==undefined?{lessonScreen:params.lessonScreen}:{}),
+        ...(params.lessonMode?{lessonMode:params.lessonMode}:{}),
+        ...(params.lessonFrom?{lessonFrom:params.lessonFrom}:{})});
       return endpoint;
 }
 function discardDesktopRequest(){
@@ -280,6 +283,11 @@ function setCallState(state) {
 function setVoiceState(state) {
   document.body.dataset.voiceState = state;
   view.voice(state);
+}
+function toggleMicrophone() {
+  if (!call) return;
+  call.manualMute = !view.get().muted;
+  setMuted(call.manualMute);
 }
 function setMuted(muted) {
   if (!call?.stream) return;
@@ -646,19 +654,20 @@ function loadBoardPhoto(query) {
   if (!active?.board || typeof query !== 'string') return Promise.resolve(null);
   active.boardPhotos ??= new Map();
   active.boardPhotosMissing ??= new Set();
-  if (!active.boardPhotos.has(query)) {
+  const cache = active.boardPhotos;
+  if (!cache.has(query)) {
     const ask = () => fetch(apiUrl('board-image'), { method: 'POST',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, query }) })
       .then(async response => response.ok ? {url: URL.createObjectURL(await response.blob())} : {none: response.status === 404})
       .catch(() => ({none: false}));
-    const patient = (result, waits) => result.url || result.none || call !== active || !waits.length ? result
-      : new Promise(resolve => setTimeout(resolve, waits[0])).then(() => call === active ? ask().then(next => patient(next, waits.slice(1))) : result);
+    const patient = (result, waits) => result.url || result.none || call !== active || active.boardPhotos !== cache || !waits.length ? result
+      : new Promise(resolve => setTimeout(resolve, waits[0])).then(() => call === active && active.boardPhotos === cache ? ask().then(next => patient(next, waits.slice(1))) : result);
     const pending = ask()
       .then(result => patient(result, BOARD_PHOTO_RETRY_MS))
       .then(result => {
         // (A photograph the page now has is on the call's shelf: the shelf is asked again so it can be picked and saved.)
         if (result.url) { active.boardAssets?.poke(); return result.url; }
-        if (result.none) active.boardPhotosMissing.add(query);
+        if (result.none && active.boardPhotos === cache) active.boardPhotosMissing.add(query);
         else if (active.boardPhotos.get(query) === pending) active.boardPhotos.delete(query);
         return null;
       });
@@ -670,7 +679,21 @@ function loadBoardPhoto(query) {
 loadBoardPhoto.missing = query => Boolean(call?.boardPhotosMissing?.has(query));
 // How many times the service has replaced the picture for this query (it was not the thing): a print or a
 // thumbnail asks again when this changes (see `photosReplaced`).
-loadBoardPhoto.version = query => call?.boardPhotoVersions?.get(query) ?? 0;
+loadBoardPhoto.version = query => {
+  const version = call?.boardPhotoVersions?.get(query) ?? 0;
+  return call?.lessonEdition ? call.lessonEdition + ':' + version : version;
+};
+// A named lesson may reuse a search term from the preceding conversation.
+// Do not substitute that photo for the published diagram (or vice versa).
+function setLessonEdition(active, edition) {
+  if (active.lessonEdition === edition) return;
+  active.lessonEdition = edition;
+  for (const pending of active.boardPhotos?.values() ?? []) {
+    void pending.then(url => { if (url) setTimeout(() => URL.revokeObjectURL(url), 2000); });
+  }
+  active.boardPhotos = new Map();
+  active.boardPhotosMissing = new Set();
+}
 // The shelf says a picture was replaced (`v` went up) or taken off (`gone`): the one the page holds is let go,
 // so the next ask fetches the new one; a picture taken off is "none" at once.
 function photosReplaced(active, photos) {
@@ -937,54 +960,71 @@ async function redialLostCall(active, failure, closed = {}) {
   const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS};
   await redialWhenOnline(pending, context, lost);
 }
-// The lesson on this call, read by long poll. A classroom call retries; an ordinary call (which can switch to a
-// lesson when asked by voice) keeps one long poll going with no timers of its own and stops on the first error,
-// so it never touches the call's own start and hang-up timing.
+// Both action replies and long polls use the same monotone sequence.
+function applyLessonState(active, state) {
+  if (call !== active) return;
+  if (!state) {
+    if (active.lessonListen === undefined) return;
+    active.lessonListen = undefined;
+    active.lessonPageAt = undefined;
+    setLessonEdition(active, null);
+    view.set({lessonState:null});
+    setMuted(Boolean(active.manualMute));
+    return;
+  }
+  if (state.seq <= (active.lessonSeq ?? -1)) return;
+  active.lessonSeq = state.seq;
+  setLessonEdition(active, state.lessonId + ':' + state.rev);
+  active.startBoard?.();
+  if (state.listen !== active.lessonListen) {
+    active.lessonListen = state.listen;
+    setMuted(active.manualMute || !state.listen);
+  }
+  const at = state.lessonId + ':' + state.screenIndex + ':' + state.presented;
+  view.set({lessonState:state});
+  if (at !== active.lessonPageAt) {active.lessonPageAt=at; active.boardAssets?.poke();}
+}
+
 function openLessonFeed(active) {
-  if (!active?.voiceSessionId) return;
-  active.lessonFeed?.close?.();
+  active.lessonFeed?.close();
   const stop = new AbortController();
-  active.lessonFeed = {close: () => stop.abort()};
-  let since = -1;
-  const wait = ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); stop.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, {once: true}); });
-  (async () => {
-    while (!stop.signal.aborted && call === active) {
-      try {
-        const url = apiUrl('teach') + '&voiceSessionId=' + encodeURIComponent(active.voiceSessionId) + '&wait=1&since=' + since;
-        const response = await fetch(url, {signal: stop.signal, cache: 'no-store'});
-        if (!response.ok) { if (response.status === 409 || !lessonRequest) break; await wait(500); continue; }
-        const body = await response.json();
-        const state = body?.state;
-        if (state && state.seq !== since && call === active) {
-          since = state.seq;
-          // The microphone follows the lesson: closed while V explains, open when V asks or the caller has cut in
-          // (and in silent mode). Only a change moves it: the caller may open it themselves to ask in between.
-          if (typeof state.listen === 'boolean' && state.listen !== active.lessonListen) { active.lessonListen = state.listen; setMuted(!state.listen); }
-          // A screen the lesson has just put on the call's board (its start, a page turned, back from a talk): fetched
-          // now, not when someone next speaks.
-          const at = `${state.screenIndex}:${state.phase === 'narrating'}:${state.presented ?? 0}`;
-          if (at !== active.lessonPageAt) { active.lessonPageAt = at; active.boardAssets?.poke(); }
-          view.set({lessonState: state});
-        }
-        // No lesson (any more) on the call: the next wait is the server's long one for a lesson to begin, not a loop.
-        else if (!state) { since = -1; if (active.lessonListen === false) { active.lessonListen = undefined; setMuted(false); } await wait(lessonRequest ? 350 : 1000); }
-      } catch { if (stop.signal.aborted || !lessonRequest) break; await wait(300); }
+  let timer, retry = 250;
+  active.lessonFeed = {close: () => {stop.abort();clearTimeout(timer);}};
+  async function poll() {
+    if (stop.signal.aborted || call !== active) return;
+    const since = active.lessonListen === undefined ? -1 : active.lessonSeq;
+    const before = active.lessonSeq;
+    let delay = 0;
+    try {
+      const url = apiUrl('teach')+'&voiceSessionId='+encodeURIComponent(active.voiceSessionId)+'&wait=1&since='+since;
+      const response = await fetch(url,{signal:stop.signal,cache:'no-store'});
+      if ([401,403,404,409].includes(response.status)) return;
+      if (!response.ok) throw Error('lesson feed unavailable');
+      const {state} = await response.json();
+      if (stop.signal.aborted || call !== active) return;
+      if (state || active.lessonSeq===before) applyLessonState(active,state);
+      retry=250;
+      if (!state) delay=350;
+    } catch {
+      delay=retry; retry=Math.min(5000, retry*2);
     }
-  })();
+    if (!stop.signal.aborted && call===active) timer=setTimeout(poll,delay);
+  }
+  void poll();
 }
 async function lessonAction(action, body) {
   const active = call;
   if (!active?.voiceSessionId) return;
   try {
     const result = await api('teach', {voiceSessionId: active.voiceSessionId, action, ...body});
-    if (call === active && result?.state) view.set({lessonState: result.state});
+    if (result?.state) applyLessonState(active,result.state);
   } catch (error) { if (call === active) setStatus(error.message ?? '操作没有成功', {tone: 'problem'}); }
 }
 async function loadLesson() {
   if (!lessonRequest) return;
   view.set({ lessonPick: lessonPicked() });
   try {
-    const response = await lessonApi('');
+    const response = await lessonApi('?edition=live');
     if (!response.ok) return;
     const data = await response.json();
     view.set({lesson: {id: lessonRequest.id, key: lessonRequest.key, data}});
@@ -1000,7 +1040,7 @@ async function startCall(options = {}) {
   }
   if(options.homeRequest&&options.homeRequest===expiredDesktopId){setStatus('拨号已超时，请重新拨号。',{tone:'error'});return;}
   if (view.get().confirmOnDial) { await confirmation.start(); return; }
-  if(tvHost&&hasTvArrayCapture()&&!tvArraySupportsModel(view.get().model)){setStatus("当前电视阵列输入支持豆包和 Grok，请选择豆包。",{tone:"error"});return;}
+  if(tvHost&&hasTvArrayCapture()&&!tvArraySupportsModel(options.lessonFrom || lessonRequest ? 'ultra' : view.get().model)){setStatus("当前电视阵列输入支持豆包和 Grok，请选择豆包。",{tone:"error"});return;}
   if (!liveReady) { setStatus(entryError ?? "当前页面仅作预览，真实通话还未连接 VLab 候选服务。"); return; }
   for (const name of ["voice.dial.requested", "voice.microphone.ready", "voice.reservation.ready", "voice.connection.ready", "voice.output.received", "voice.output.rendered"])
     performance.clearMarks?.(name);
@@ -1008,7 +1048,7 @@ async function startCall(options = {}) {
   view.set(state => ({ dial: { ...state.dial, disabled: true }, stopLabel: "取消拨号", badge: "连接中", modelDisabled: true }));
   setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
   resetTranscript();view.set({failureCode:null});
-  const chosenModel = view.get().model;
+  const chosenModel = options.lessonFrom || lessonRequest ? 'ultra' : view.get().model;
   const active = { redial:options.redial ?? null, resumed:options.resumed ?? null, directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
   if(desktopRequest&&desktopRequest.id===options.homeRequest){
@@ -1058,7 +1098,10 @@ async function startCall(options = {}) {
     });
     const acceptCapture=capture=>{
       if(call!==active){capture.dispose();throw new DOMException('Call ended','AbortError');}
-      active.capture=capture;active.stream=capture.stream;markVoiceTiming("voice.microphone.ready");
+      active.capture=capture;active.stream=capture.stream;
+      if (options.muted) active.manualMute = true;
+      if (active.manualMute || active.lessonListen === false || lessonRequest && lessonPicked()==='silent') setMuted(true);
+      markVoiceTiming("voice.microphone.ready");
       if(fixtureId)active.fixture=capture;return capture;
     };
     // The TV already has a native microphone grant. Prepare its local DSP and
@@ -1078,6 +1121,7 @@ async function startCall(options = {}) {
     const selectedModel = RELAY_MODELS.includes(chosenModel)?chosenModel:'gpt-live';
     const nativeDeviceActions=active.dialConnection?desktopDeviceActions:await browserDeviceActions();
     const params = callParameters(selectedModel, nativeDeviceActions);
+    if (options.lessonFrom) params.lessonFrom = options.lessonFrom;
     let reservation;
     if(webDialVersion===2&&(phoneEntry||tvHost&&location.protocol==='https:')&&RELAY_MODELS.includes(selectedModel)){
       if(!active.dialConnection){
@@ -1115,74 +1159,78 @@ async function startCall(options = {}) {
     document.body.dataset.avatarImageTimeline='[]';
     // The picture beside the conversation. Like the avatar it only follows the
     // call; nothing in the call waits for it. (A lesson's screens are pages of it too.)
-    if (boardAvailable) active.board = createBoardClient({
-      isCurrent: () => call === active,
-      // A new picture goes up together with where the voice is on it: set a
-      // moment apart, a lesson showed whole for one frame before hiding.
-      onScene: (scene, canvas) => { if (call === active) { const spoken = active.boardFollow?.(scene, canvas); view.set({ board: active.boardPage ?? scene, boardCanvas: canvas ?? null, boardSpoken: spoken ?? view.get().boardSpoken }); active.boardAssets?.scene(scene); } },
-      observe: event => {
-        // (A picture said to be wrong is being replaced: the shelf is asked until the new one is in.)
-        if (event.type === 'swap') active.boardAssets?.poke();
-        const trace = JSON.parse(document.body.dataset.boardTimeline ?? '[]');
-        trace.push({ ...event, at: Math.round(performance.now()) });
-        document.body.dataset.boardTimeline = JSON.stringify(trace.slice(-80));
-      },
-      request: async (payload, { signal, onEvent }) => {
-        const response = await fetch(apiUrl('board'), { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...payload }), signal });
-        if (!response.ok || !response.body) throw new Error('board unavailable');
-        await readEventStream(response, onEvent);
-      },
-    });
-    // The shelf of made things beside it (board-assets.mjs): asked for when a tool starts or ends
-    // and while anything is still being made. A service without one refuses, and the page stops asking.
-    if (active.board) active.boardAssets = createAssetsClient({
-      isCurrent: () => call === active, rev: () => active.board.scene.rev,
-      onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf });
-        // (While something is being made the way to the CDN it will come from is kept open: media-references.mjs.)
-        if ([...shelf.assets.values()].some(item => item.state === 'making')) mediaWarmer.warm(); else mediaWarmer.stop(); } },
-      onSync: value => active.board.sync(value),
-      request: async body => {
-        const response = await fetch(apiUrl('board-assets'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...body }) });
-        if (!response.ok) throw new Error('board assets unavailable');
-        return response.json();
-      },
-    });
-    if (active.board) {
-      // Move the focus mark with V's voice. Relay calls know how much of the
-      // reply's audio has played; elsewhere the caption itself is the clock.
-      const cursor = createSpokenCursor(), lessonGate = createLessonGate(), pages = createPageFollower();
-      active.boardFollow = (scene = active.board.scene, canvas = active.board.canvas) => {
-        const snapshot = presentation.snapshot();
-        // Only the reply V is giving now: after the caller has spoken again,
-        // audio such as a progress cue is not the earlier reply being re-read.
-        const last = [...snapshot.history, ...snapshot.current].filter(item => !item.document && item.text?.trim()).sort((a, b) => a.at - b.at).at(-1);
-        const row = last?.role === 'assistant' ? last : null, speaking = Boolean(row) && view.get().voice === 'speaking';
-        const voiceAt = () => {
-          const stats = active.relay?.stats, textLength = Array.from(row.text).length;
-          return stats ? cursor.index({ key: row.key, textLength, outputBytes: stats.outputBytes, queuedBytes: stats.queuedOutputBytes, charsPerSecond: spokenRate(row.text) }) : textLength;
+    active.startBoard = () => {
+      if (active.board) return;
+      active.board = createBoardClient({
+        isCurrent: () => call === active,
+        // A new picture goes up together with where the voice is on it: set a
+        // moment apart, a lesson showed whole for one frame before hiding.
+        onScene: (scene, canvas) => { if (call === active) { const spoken = active.boardFollow?.(scene, canvas); view.set({ board: active.boardPage ?? scene, boardCanvas: canvas ?? null, boardSpoken: spoken ?? view.get().boardSpoken }); active.boardAssets?.scene(scene); } },
+        observe: event => {
+          // (A picture said to be wrong is being replaced: the shelf is asked until the new one is in.)
+          if (event.type === 'swap') active.boardAssets?.poke();
+          const trace = JSON.parse(document.body.dataset.boardTimeline ?? '[]');
+          trace.push({ ...event, at: Math.round(performance.now()) });
+          document.body.dataset.boardTimeline = JSON.stringify(trace.slice(-80));
+        },
+        request: async (payload, { signal, onEvent }) => {
+          const response = await fetch(apiUrl('board'), { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...payload }), signal });
+          if (!response.ok || !response.body) throw new Error('board unavailable');
+          await readEventStream(response, onEvent);
+        },
+      });
+      // The shelf of made things beside it (board-assets.mjs): asked for when a tool starts or ends
+      // and while anything is still being made. A service without one refuses, and the page stops asking.
+      if (active.board) active.boardAssets = createAssetsClient({
+        isCurrent: () => call === active, rev: () => active.board.scene.rev,
+        onChange: shelf => { if (call === active) { photosReplaced(active, shelf.photos); view.set({ boardAssets: shelf });
+          // (While something is being made the way to the CDN it will come from is kept open: media-references.mjs.)
+          if ([...shelf.assets.values()].some(item => item.state === 'making')) mediaWarmer.warm(); else mediaWarmer.stop(); } },
+        onSync: value => active.board.sync(value),
+        request: async body => {
+          const response = await fetch(apiUrl('board-assets'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voiceSessionId: active.voiceSessionId, ...body }) });
+          if (!response.ok) throw new Error('board assets unavailable');
+          return response.json();
+        },
+      });
+      if (active.board) {
+        // Move the focus mark with V's voice. Relay calls know how much of the
+        // reply's audio has played; elsewhere the caption itself is the clock.
+        const cursor = createSpokenCursor(), lessonGate = createLessonGate(), pages = createPageFollower();
+        active.boardFollow = (scene = active.board.scene, canvas = active.board.canvas) => {
+          const snapshot = presentation.snapshot();
+          // Only the reply V is giving now: after the caller has spoken again,
+          // audio such as a progress cue is not the earlier reply being re-read.
+          const last = [...snapshot.history, ...snapshot.current].filter(item => !item.document && item.text?.trim()).sort((a, b) => a.at - b.at).at(-1);
+          const row = last?.role === 'assistant' ? last : null, speaking = Boolean(row) && view.get().voice === 'speaking';
+          const voiceAt = () => {
+            const stats = active.relay?.stats, textLength = Array.from(row.text).length;
+            return stats ? cursor.index({ key: row.key, textLength, outputBytes: stats.outputBytes, queuedBytes: stats.queuedOutputBytes, charsPerSecond: spokenRate(row.text) }) : textLength;
+          };
+          // (A script gone on on pages beside its own: the screen turns as the voice comes to each, also across a pause in the voice.)
+          const at = row ? voiceAt() : 0;
+          const page = pages.page({ scene, canvas, text: row?.text ?? '', index: at, complete: Boolean(row?.complete), over: Boolean(row?.complete) && !speaking && at >= Array.from(row.text).length });
+          active.boardPage = page;
+          const lessonNow = view.get().lessonState, script = lessonNow?.screen;
+          const lesson = page.lesson && script && page.title === script.title ? { say: script.say ?? [], shown: lessonNow.shown ?? 0, manual: lessonNow.mode === 'silent' } : null;
+          const spoken = lessonGate.view({ scene: page, text: row?.text ?? '', speaking, speaksOf, unspoken, lesson,
+            progress: () => {
+              const index = voiceAt();
+              // (`said`: how far into this reply the voice is, for the line under a phone's page.)
+              return { ...spokenProgress(page, page.lesson && !row.complete ? withCuesToCome(page, row.text) : row.text, index), said: index, reply: row.key };
+            } });
+          return spoken;
         };
-        // (A script gone on on pages beside its own: the screen turns as the voice comes to each, also across a pause in the voice.)
-        const at = row ? voiceAt() : 0;
-        const page = pages.page({ scene, canvas, text: row?.text ?? '', index: at, complete: Boolean(row?.complete), over: Boolean(row?.complete) && !speaking && at >= Array.from(row.text).length });
-        active.boardPage = page;
-        const lessonNow = view.get().lessonState, script = lessonNow?.screen;
-        const lesson = page.lesson && script && page.title === script.title ? { say: script.say ?? [], shown: lessonNow.shown ?? 0, manual: lessonNow.mode === 'silent' } : null;
-        const spoken = lessonGate.view({ scene: page, text: row?.text ?? '', speaking, speaksOf, unspoken, lesson,
-          progress: () => {
-            const index = voiceAt();
-            // (`said`: how far into this reply the voice is, for the line under a phone's page.)
-            return { ...spokenProgress(page, page.lesson && !row.complete ? withCuesToCome(page, row.text) : row.text, index), said: index, reply: row.key };
-          } });
-        return spoken;
-      };
-      active.boardFocusTimer = setInterval(() => {
-        if (call !== active) return;
-        const spoken = active.boardFollow();
-        if (JSON.stringify(view.get().boardSpoken) !== JSON.stringify(spoken)) view.set({ boardSpoken: spoken });
-        if (active.boardPage && view.get().board !== active.boardPage) view.set({ board: active.boardPage });
-      }, 400);
-    }
+        active.boardFocusTimer = setInterval(() => {
+          if (call !== active) return;
+          const spoken = active.boardFollow();
+          if (JSON.stringify(view.get().boardSpoken) !== JSON.stringify(spoken)) view.set({ boardSpoken: spoken });
+          if (active.boardPage && view.get().board !== active.boardPage) view.set({ board: active.boardPage });
+        }, 400);
+      }
+    };
+    if (boardAvailable || lessonRequest || options.lessonFrom) active.startBoard();
     if (avatar) active.avatarReactions = createAvatarReactions({
       observe:event=>{
         if(event.type==='applied')active.avatarTelemetry?.decision(event);
@@ -1220,6 +1268,11 @@ async function startCall(options = {}) {
         onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{
           if(call!==active)return;
+          if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
+            const muted = view.get().muted;
+            void stopCall().then(() => startCall({lessonFrom:value.from, muted}));
+            return;
+          }
           if (value.type === 'input.caption') {
             if (!reservation.speakerRouting && !view.get().muted && typeof value.text === 'string') view.set({callerCaption: value.text});
             return;
@@ -1494,8 +1547,8 @@ function applyEntryStatus(status) {
     boardAvailable = status.board === true;
     const phoneOptions = phoneModelOptions(status, view.get().model);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));
-    const model = tvHost ? tvDefaultModel(models).model : lessonRequest && models.some(m => m.id === 'ultra' && m.available) ? 'ultra' : phoneOptions.model;
-    if(tvHost&&!tvDefaultModel(models).available){liveReady=false;entryError='豆包暂不可用，请稍后重试。';}
+    const model = lessonRequest ? 'ultra' : tvHost ? tvDefaultModel(models).model : phoneOptions.model;
+    if(tvHost&&!lessonRequest&&!tvDefaultModel(models).available){liveReady=false;entryError='豆包暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
     const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];

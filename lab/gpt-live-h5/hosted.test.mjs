@@ -384,3 +384,55 @@ test('a lesson\'s link signs a browser in for that lesson only: no ordinary call
   const full = await request('/voice/lessons', own);
   assert.match(await full.text(), new RegExp((await store.read(other.id)).token), 'the entry\'s own browser still sees them all');
 });
+
+test('lesson link: isolated call, chosen screen and teacher, concurrent ordinary call', async t=>{
+  const {mkdtemp}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {createLessonStore}=await import('./lesson-store.mjs');
+  const {createTeachService}=await import('./lesson-teach.mjs');
+  const store=createLessonStore({dir:await mkdtemp(tmpdir()+'/classroom-')});
+  const lesson=await store.create({title:'光',screens:['one','two'].map(id=>({id,title:id,say:['光的故事'],blocks:[{id:'a',t:'sticky',text:'光'}]}))});
+  await store.publish(lesson.id);
+  const reservations=[],teach=createTeachService();
+  const directVoice={attach:()=>true,models:()=>[{id:'ultra',available:true}],reserve:async options=>{
+    reservations.push(options);
+    return {voiceSessionId:'test-'+reservations.length,provider:'ultra',transport:'gateway-relay'};
+  },close:async()=>{},hasSession:()=>true,dispose:async()=>{}};
+  const f=await fixture(t,{lessons:{store},teach,directVoice});
+  const page=await f.request('/voice/?lesson='+lesson.id+'&k='+lesson.token);
+  const cookie=page.headers.get('set-cookie').split(';')[0];
+  const dial=(cookie,opts)=>f.request('/voice/api/session',cookie,{model:'ultra',...opts});
+  const params={lesson:lesson.id,lessonKey:lesson.token,lessonScreen:1,lessonMode:'silent'};
+  assert.equal((await dial(cookie,{...params,lessonScreen:2})).status,400);
+  const res=await dial(cookie,params);
+  assert.equal(res.status,200);
+  const guest=reservations[0];
+  assert.equal(guest.unidentified,true);
+  assert.equal(guest.gateway.publicVoice,true);
+  assert.equal(guest.replyTarget,undefined);
+  assert.equal(guest.ownerMedia,undefined);
+  assert.equal(guest.openClass,undefined);
+  assert.equal(teach.state('test-1').screenIndex,1);
+  assert.equal(teach.state('test-1').mode,'silent');
+  const own=await f.visitor();
+  assert.equal((await dial(own,{})).status,200);
+  assert.notEqual(reservations[1].sessionKey,guest.sessionKey);
+  assert.equal(reservations[1].transferClass('test-2',await store.published(lesson.id)),true);
+  assert.equal((await dial(own,{lessonFrom:'test-2'})).status,200);
+  assert.equal(reservations[2].teachLesson.id,lesson.id);
+  assert.equal((await dial(own,{lessonFrom:'test-2'})).status,409);
+  const {WebSocket}=await import('ws');
+  const search=new URLSearchParams({...params,model:'ultra',dialVersion:'2'});
+  const socket=new WebSocket('ws://127.0.0.1:'+f.bridge.server.address().port+'/voice/api/dial?'+search,{
+    origin,headers:{host:new URL(origin).host,cookie}
+  });
+  t.after(()=>socket.terminate());
+  const reservation=await new Promise((resolve,reject)=>{
+    socket.once('error',reject);
+    socket.once('message',raw=>resolve(JSON.parse(raw)));
+  });
+  socket.close();
+  assert.equal(reservation.type,'reservation');
+  const state=teach.state(reservation.voiceSessionId);
+  assert.deepEqual([state.screenIndex,state.mode],[1,'silent']);
+});

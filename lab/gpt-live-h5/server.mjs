@@ -31,7 +31,7 @@ import {createConversationCalls,callIdValid,callSummarizerFromEnv} from '../../l
 import {createBoardHistory} from './board-history.mjs';
 import {createLessonRoutes} from './lesson-routes.mjs';
 import {trial} from './lesson-trial.mjs';
-import {createLessonStore, lessonIdValid, lessonKeyOk} from './lesson-store.mjs';
+import {resolvePublishedLesson, createLessonStore, lessonIdValid, lessonKeyOk} from './lesson-store.mjs';
 import {createTeachService} from './lesson-teach.mjs';
 import {readRelayUsage} from '../../lib/relay-usage.mjs';
 import {createIosBindings,iosAppDownload,IosBindingAuthorizationError} from '../../lib/ios-bindings.mjs';
@@ -317,7 +317,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   // SeedRealtime and its live camera: the owner's entry and every Feishu group or DM phone (a caller Gateway admitted).
   // Unidentified guests and Public do not get it. Making pictures and keeping reference images stay with the owner (ownerMedia, referenceAllowed).
   const visionAllowed = binding => ['personal-tianyi','feishu-current'].includes(binding.permissionProfile) && phoneModels().some(m => m.directVision && m.available);
-  const entryModels = binding => phoneModels().filter(m => !m.directVision || visionAllowed(binding));
+  const entryModels = binding => phoneModels().flatMap(m => {
+    if (!m.directVision || visionAllowed(binding)) return [m];
+    return lessons && m.id==='ultra' ? [{...m,directVision:false}] : [];
+  });
   const referenceAllowed = binding => binding.permissionProfile === 'personal-tianyi' && director?.uploadReference && boardAssets && boardAllowed(binding);
   const improvAllowed = binding => Boolean(director) && binding.permissionProfile === 'personal-tianyi';
   const entrySnapshot=(binding,req)=>({ready:backendReady(),preview,defaultModel,
@@ -430,18 +433,37 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     return {...(/^[a-f0-9-]{36}$/u.test(String(raw.previousCall??''))?{previousCall:raw.previousCall}:{}),code: int(raw.code, 4999), clean: raw.clean === true, quietMs: int(raw.quietMs, 600000), silentMs: int(raw.silentMs, 600000), heldMs: int(raw.heldMs, 86400000), online: raw.online !== false, hidden: raw.hidden === true,
       net: typeof raw.net === 'string' && /^[a-z0-9-]{1,12}$/u.test(raw.net) ? raw.net : null};
   };
+  const openClass = (id, lesson, {lessonScreen = 0, lessonMode = 'explain'} = {}) => {
+    teach.open(id, lesson);
+    if (lessonScreen) teach.startFrom(id, lessonScreen);
+    if (lessonMode === 'silent') teach.setMode(id,'silent');
+    teach.attach(id, {
+      narrate: ({note}) => directVoice.teachingNarrate(id, note),
+      stop: () => directVoice.teachingStop(id),
+      page: (ops, holdMs) => board?.page?.(id, ops, holdMs),
+    });
+  };
   const reservePhoneCall = async ({context,binding,params,req,ip,cancelled=()=>false,prefetched=null}) => {
     const reply=(status,body)=>({status,body});
+    const transfer = context.lessonTransfer;
+    context.lessonTransfer = null;
+    const transferred = Boolean(transfer && transfer.from === params.lessonFrom &&
+      transfer.until > Date.now() && transfer.sessionKey === binding.sessionKey);
+    if (params.lessonFrom !== undefined && !transferred) return reply(409,{error:'课堂切换已过期，请重新点课'});
+    if (transferred) params = {...params,lesson:transfer.id};
+    if (params.lesson !== undefined) params = {...params,model:'ultra',inputPolicy:'native',voice:params.model==='ultra'?params.voice:undefined};
     // An old cached native preference must not silently start another model or
     // end an existing call. The existing options refresh selects the new default.
     if ((!params.model || params.model === 'gpt-live') && !enableGptLiveOne) return reply(409,{error:'GPT Live One 已下线，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
     if (params.model === 'gpt-live-11' && !enableGptLive11) return reply(409,{error:'GPT Live 1.1 尚未开放，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
     if (params.model === 'grok' && !enableGrok) return reply(409,{error:'Grok 目前仅供测试，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
-    if (modelTraits(params.model).directVision && !visionAllowed(binding)) return reply(403,{error:'这个入口尚未开放实时看图模型'});
+    if (modelTraits(params.model).directVision && !visionAllowed(binding) && !(params.model==='ultra' && lessons)) return reply(403,{error:'这个入口尚未开放实时看图模型'});
     const externalCancelled=cancelled;
     cancelled=()=>externalCancelled()||Boolean(binding.cliManaged&&!agentControl?.active(binding.id));
-    const unidentified=binding.permissionProfile==='unidentified';
-    const lessonGuest=Boolean(hosted&&req&&readVisitor(req,binding)?.lessonOnly);
+    const visitor = hosted && req ? readVisitor(req,binding) : null;
+    const lessonGuest = Boolean(visitor?.lessonOnly);
+    const unidentified=binding.permissionProfile==='unidentified'||lessonGuest;
+    const sessionKey = lessonGuest ? 'voice:guest:'+createHash('sha256').update('lesson:'+visitor.id).digest('hex') : binding.sessionKey;
     if(lessonGuest&&params.lesson===undefined)return reply(403,{error:'这个链接只能用来上课。'});
     if(unidentified){
       params={...params,model:params.model??guestModel(),inputPolicy:'native'};
@@ -471,18 +493,20 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     // Lesson call (教学版): the published copy and its own key, always Ultra, never a guest's entry.
     let teachLesson = null;
     if (params.lesson !== undefined) {
-      if (!teach || !lessons || unidentified) return reply(403,{error:'这个入口不能上课件'});
+      if (!teach || !lessons) return reply(403,{error:'这个入口不能上课件'});
       const id = String(params.lesson ?? '');
       const found = lessonIdValid(id) ? await lessons.store.published(id).catch(() => null) : null;
-      if (!found || found.status !== 'published' || !(lessonKeyOk(found, String(params.lessonKey ?? '')) || (lessonGuest && await trial(lessons.store,id).allowed(req,found)))) return reply(404,{error:'这堂课还没有发布，或者链接已经失效。'});
+      if (!found || found.status !== 'published' || !(lessonKeyOk(found, String(params.lessonKey ?? '')) || (transferred && found.publishedAt===transfer.version) || await trial(lessons.store,id).allowed(req,found))) return reply(404,{error:'这堂课还没有发布，或者链接已经失效。'});
       if (!directVoice?.models().some(m=>m.id==='ultra'&&m.available)) return reply(503,{error:'Ultra 语音还没准备好，稍后再试。'});
+      if (params.lessonMode!==undefined && !['silent','explain'].includes(params.lessonMode) ||
+          params.lessonScreen!==undefined && (!Number.isSafeInteger(params.lessonScreen)||params.lessonScreen<0||params.lessonScreen>=found.screens.length))
+        return reply(400,{error:'课件页码或讲解模式无效'});
       teachLesson = found;
-      params = {...params, model: 'ultra', inputPolicy: 'native'};
     }
     if (context.creatingSession) return reply( 409, { error: "正在连接 V，请稍等。" });
     // All devices share the selected personal conversation. Do not let a
     // second device replace another device's voice owner or pending work.
-    if ([...contexts.values()].some(item => item !== context && item.sessionKey === binding.sessionKey && (item.active || item.creatingSession)) || deviceEndpoint?.busy(binding.sessionKey)) {
+    if ([...contexts.values()].some(item => item !== context && item.sessionKey === sessionKey && (item.active || item.creatingSession)) || deviceEndpoint?.busy(sessionKey)) {
       return reply( 409, { error: "另一台设备正在和 V 通话，请先结束那边的通话。" });
     }
     if (hosted) {
@@ -492,11 +516,12 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if (!allow(`call:${ip}`, callAttemptLimit(binding))) return reply( 429, { error: "通话开始得太频繁，请稍后再试" });
       context.ip = ip;
     }
+    context.sessionKey = sessionKey;
     context.creatingSession = true;
     // For v-voice calls active: entry kind, names the server already holds, terminal.
     const meta={entryKind:bindingEntryKind(binding),terminal:binding.cliManaged?'cli':iosBindings?.read(req,binding)?'ios':'web',
       label:binding.permissionProfile==='unidentified'?null:binding.displayName??null,caller:binding.callerIdentity?.displayName??null,
-      model:params.model??'gpt-live',sessionKey:binding.sessionKey??null,startedAt:Date.now()};
+      model:params.model??'gpt-live',sessionKey:sessionKey??null,startedAt:Date.now()};
     context.dialing=meta;
     try {
       // New phone entries cannot create a guessed or stale conversation.
@@ -517,9 +542,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           verificationMs:Math.round(verifiedAt-verifyStartedAt),previousCloseMs:Math.round(closedAt-verifiedAt),
           reservationMs:Math.round(now-closedAt),toReservationMs:Math.round(now-(resolved?admitted.startedAt:verifyStartedAt))});
       };
-      const sessionKey = binding.sessionKey;
-      const callGateway=binding.gateway??gateway;
-      const replyTarget=binding.replyTarget??replyTargets.get(binding.id)??null;
+      const callGateway=lessonGuest ? createPublicVoiceGateway({gateway,sessionKey,
+        isAuthorized:()=>lessonAccess.read(req)?.id===visitor.id}) : binding.gateway??gateway;
+      const replyTarget=lessonGuest ? null : binding.replyTarget??replyTargets.get(binding.id)??null;
       // Use the verified App grant, not user agent or caller-supplied flags.
       // Shared by HTTP dialing (including GPT) and the native fast socket.
       const reportOptions={statusCard:!iosBindings?.read(req,binding)};
@@ -529,18 +554,19 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         // the deployment selects the phone default, not browser heuristics.
         // Clients opt in only after implementing native response ownership and reversible pause.
         const inputPolicy = params.inputPolicy ?? 'speaker';
-        const improv = params.improvLive === true && !params.nativeRuntimeVersion && improvAllowed(binding) ? createImprovShow({run:director,story:process.env.VOICE_IMPROV_STORY!=='0'}) : null;
+        const improv = !teachLesson && params.improvLive === true && !params.nativeRuntimeVersion && improvAllowed(binding) ? createImprovShow({run:director,story:process.env.VOICE_IMPROV_STORY!=='0'}) : null;
         // Tianyi's own entries pay for media like the session's background tasks do: with the owner's account.
-        const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson,teaching:true}:{}),...(lessonGuest?{lessonGuest:true}:{})});
-        context.active={improv,sessionKey,gateway:callGateway,reservation,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie,meta};
-        if(teachLesson&&teach){
-          const voiceSessionId=reservation.voiceSessionId;
-          teach.open(voiceSessionId,teachLesson);
-          if(Number.isInteger(params.lessonScreen)&&params.lessonScreen>0)teach.startFrom(voiceSessionId,params.lessonScreen);
-          // (Who teaches, chosen on the cover: 「我来讲」 is the lesson's silent mode, from its first screen.)
-          if(params.lessonMode==='silent')teach.setMode(voiceSessionId,'silent');
-          teach.attach(voiceSessionId,{narrate:payload=>directVoice.teachingNarrate(voiceSessionId,typeof payload==='string'?payload:payload?.note??''),speak:text=>directVoice.teachingSpeak(voiceSessionId,text),stop:()=>directVoice.teachingStop(voiceSessionId),forward:()=>directVoice.teachingForward(voiceSessionId),page:(ops,holdMs)=>board?.page?.(voiceSessionId,ops,holdMs)});
-        }
+        const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
+          ...(lessons && teach && !lessonGuest && !params.nativeRuntimeVersion ? {
+            openClass,
+            transferClass: (from, lesson) => {
+              if (context.active?.reservation.voiceSessionId !== from) return false;
+              context.lessonTransfer = {from,id:lesson.id,version:lesson.publishedAt,sessionKey,until:Date.now()+30000};
+              return true;
+            }
+          } : {}),...(lessonGuest?{lessonGuest:true}:{})});
+        context.active={improv,sessionKey,bindingKey:binding.sessionKey,gateway:callGateway,reservation,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie,meta};
+        if (teachLesson) openClass(reservation.voiceSessionId,teachLesson,params);
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
         carryOn(context,reservation.voiceSessionId);
         if(cancelled()){await close(context);return reply(499,{error:"拨号已取消"});}
@@ -631,7 +657,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   // The preview's rehearsal says the script in the voice the classroom teaches in (Ultra's, Volcengine TTS 2.0).
   const lessonSpeechKey = process.env.VOLCENGINE_REALTIME_API_KEY ?? process.env.DOUBAO_SPEECH_API_KEY;
   const lessonSpeech = lessonSpeechKey ? text => synthesizeReply(lessonSpeechKey, text, {speaker: SEEDUPLEX_VOICES.xiaohe}) : null;
-  const lessonRoutes = lessons ? createLessonRoutes({store: lessons.store, basePath, gateway, photos: boardPhotos, teach, speech: lessonSpeech, grantLessonVisitor,
+  const lessonRoutes = lessons ? createLessonRoutes({store: lessons.store, basePath, gateway, photos: boardPhotos, speech: lessonSpeech, grantLessonVisitor,
     // (The lessons desk lists every lesson with its key: the entry's own browser only, never one signed in by a lesson.)
     hasLessonVisitor: req => { if (!hosted) return true; const visitor = readVisitor(req, lessonHome()); return Boolean(visitor && !visitor.lessonOnly); },
     playUrl: lesson => lessons.playUrl?.(lesson) ?? '', log: event => console.info(JSON.stringify(event))}) : null;
@@ -1073,7 +1099,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         }
         res.writeHead(200, { "content-type": type, "cache-control": (pathname.startsWith("/assets/tv-aec/webrtcaec3-0.3.0.") || pathname.startsWith("/assets/opus-0.1.1/")) ? "public, max-age=31536000, immutable" : bundled && url.searchParams.get("v") === bundled.revision ? "private, max-age=31536000, immutable" : pathname.startsWith("/assets/v-operator-") ? "public, max-age=86400" : "no-store" }); res.end(contents); return;
       }
-      if(binding.permissionProfile==='unidentified'&&!pathname.startsWith('/api/page/')&&!new Set(['/api/board','/api/board-image','/api/board-assets','/api/status','/api/session','/api/presentation','/api/events','/api/content-shown','/api/avatar','/api/avatar-events','/api/heartbeat','/api/close','/api/ios-binding','/api/ios-binding/redeem','/api/ios-binding/access','/api/ios-binding/revoke',...(binding.cliManaged?['/api/access']:[])]).has(pathname))return json(res,403,{error:'当前是身份未确认的临时通话。'});
+      if(binding.permissionProfile==='unidentified'&&!pathname.startsWith('/api/page/')&&!new Set([...LESSON_VISITOR_PATHS,'/api/ios-binding','/api/ios-binding/redeem','/api/ios-binding/access','/api/ios-binding/revoke',...(binding.cliManaged?['/api/access']:[])]).has(pathname))return json(res,403,{error:'当前是身份未确认的临时通话。'});
       const readBody = async () => {
         const chunks = []; let size = 0;
         for await (const chunk of req) { size += chunk.length; if (size > 70000) throw new Error("Request too large"); chunks.push(chunk); }
@@ -1218,7 +1244,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const watched = url.searchParams.get('voiceSessionId') ?? '';
         if (!active?.direct || active.reservation.voiceSessionId !== watched) return json(res, 409, {error: '通话已结束，请重新开始'});
         const lesson = teach.get(watched)?.lesson, query = (url.searchParams.get('q') ?? '').slice(0, 60);
-        if (!lesson || !query) return json(res, 404, {error: '没有这张图'});
+        if (!lesson || !query || !Object.hasOwn(lesson.images ?? {},query)) return json(res, 404, {error: '没有这张图'});
         const found = await lessonRoutes.picture(lesson, query);
         if (!found) return json(res, 404, {error: '没有找到这张图'});
         res.writeHead(200, {'content-type': found.type, 'content-length': found.bytes.length, 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'});
@@ -1347,7 +1373,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         return json(res,200,{picture:null,...reaction,revision:params.revision,reason:outcome?.reason??'unknown',durationMs:outcome?.durationMs});
       }
       if (pathname === '/api/board') {
-        if (!boardAllowed(binding)) return json(res,404,{error:'没有这个入口'});
+        if (!boardAllowed(binding) && !teach?.get(params.voiceSessionId)) return json(res,404,{error:'没有这个入口'});
         const request = boundedBoardRequest(params), active = context.active;
         if (!request) return json(res,400,{error:'画面上下文无效'});
         // One operation per event, flushed as the model writes it. The page
@@ -1372,7 +1398,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         res.end();return;
       }
       if (pathname === '/api/board-image') {
-        if (!boardAllowed(binding) || !boardPhotos) return json(res,404,{error:'没有这个入口'});
+        if ((!boardAllowed(binding) && !teach?.get(params.voiceSessionId)) || !boardPhotos) return json(res,404,{error:'没有这个入口'});
         // Only a photograph the director has put on this call's board.
         const query = typeof params.query === 'string' ? params.query : '';
         // (Any page of this call's canvas: earlier pages stay on it.)
@@ -1385,9 +1411,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const search = text => (active.gateway??gateway).request('tools.invoke',{agentId:binding.agentId??'makaron',sessionKey:active.sessionKey,name:'web_search',args:{query:text,count:5}},{timeoutMs:12000});
         // A lesson can contain precise diagrams: never replace a saved illustration with a web search.
         const classroom = lessonRoutes && teach?.get?.(params.voiceSessionId)?.lesson;
-        const illustration = classroom && Object.hasOwn(classroom.images ?? {},query)
-          ? await lessons.store.readImage(classroom.id,query) : null;
-        const found = illustration ?? await boardPhotos.find(query,{search});
+        const found = classroom && Object.hasOwn(classroom.images ?? {},query)
+          ? await lessonRoutes.picture(classroom,query) : await boardPhotos.find(query,{search});
         // 404: there is no such picture. 503: it could not be looked for just now (the image
         // search refused or timed out), so the page may ask again (11/20: a "show me more"
         // gallery lost pictures that were found the second time).
@@ -1408,14 +1433,13 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (params.action === 'mode') return json(res, 200, {ok: true, state: teach.setMode(params.voiceSessionId, params.mode, {restore: params.restore === true})});
         if (params.action === 'step') return json(res, 200, {ok: true, state: teach.step(params.voiceSessionId, params.dir === -1 ? -1 : 1, {restore: params.restore === true})});
         if (params.action === 'goto') return json(res, 200, {ok: true, state: teach.goto(params.voiceSessionId, params.index)});
-        if (params.action === 'resume') return json(res, 200, {ok: true, state: teach.resume(params.voiceSessionId)});
         if (params.action === 'start') { teach.start(params.voiceSessionId); return json(res, 200, {ok: true, state: teach.state(params.voiceSessionId)}); }
         return json(res, 400, {error: '没有这个操作'});
       }
       if (pathname === '/api/board-assets') {
         // The call's shelf of made things (board-assets.mjs): what each id on the board is, which
         // one the caller has tapped, and the whole board when the page's copy is behind.
-        if (!boardAllowed(binding) || !boardAssets) return json(res,404,{error:'没有这个入口'});
+        if ((!boardAllowed(binding) && !teach?.get(params.voiceSessionId)) || !boardAssets) return json(res,404,{error:'没有这个入口'});
         const owner = params.voiceSessionId;
         if (typeof params.pick === 'string' && (params.pick === '' || SHELF_ID.test(params.pick))) boardAssets.pick(owner, params.pick);
         // (`address`: where the thing can be saved from. A found photograph is lent out for it.)
@@ -1573,9 +1597,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(stopping||releaseGate.blocked()||!backendReady())return reject(503);
       if(typeof directVoice.attach!=='function')return reject(404);
       const dialVersion=url.searchParams.get('dialVersion');
-      const allowed=new Set(['phone','model','voice','nativeRuntimeVersion','nativeDeviceActions','dialVersion','resumed','lesson','lessonKey',...(dialVersion==='1'?['nativeMediaVersion','nativeFeatures']:[]),...(dialVersion==='2'?['inputPolicy','improvLive','greeting']:[])]);
+      const allowed=new Set(['phone','model','voice','nativeRuntimeVersion','nativeDeviceActions','dialVersion','resumed','lesson','lessonKey','lessonMode','lessonScreen','lessonFrom',...(dialVersion==='1'?['nativeMediaVersion','nativeFeatures']:[]),...(dialVersion==='2'?['inputPolicy','improvLive','greeting']:[])]);
       if([...url.searchParams.keys()].some(k=>!allowed.has(k)||url.searchParams.getAll(k).length!==1)
         ||!['1','2'].includes(dialVersion)
+        ||url.searchParams.has('lessonScreen')&&!/^[0-9]{1,4}$/.test(url.searchParams.get('lessonScreen'))
+        ||url.searchParams.has('lessonMode')&&!['silent','explain'].includes(url.searchParams.get('lessonMode'))
         ||(dialVersion==='1'?url.searchParams.get('nativeRuntimeVersion')!=='1':url.searchParams.has('nativeRuntimeVersion'))
         ||url.searchParams.has('nativeMediaVersion')&&url.searchParams.get('nativeMediaVersion')!=='1'
         ||url.searchParams.has('nativeFeatures')&&!/^[a-z]{1,16}(,[a-z]{1,16}){0,15}$/u.test(url.searchParams.get('nativeFeatures'))
@@ -1584,7 +1610,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         ||url.searchParams.has('inputPolicy')&&!['native','speaker'].includes(url.searchParams.get('inputPolicy'))
         ||!RELAY_MODELS.includes(url.searchParams.get('model')))return reject(400);
       const dialModel=url.searchParams.get('model');
-      const binding=await resolveBinding(req,url,typeof directVoice.prefetch==='function'?{speculate:hint=>{if(!prefetched)prefetched=directVoice.prefetch({...hint,model:dialModel});}}:undefined).catch(()=>null);if(!binding)return reject(404);
+      const binding=await resolveBinding(req,url,!url.searchParams.has('lesson')&&!url.searchParams.has('lessonFrom')&&typeof directVoice.prefetch==='function'?{speculate:hint=>{if(!prefetched)prefetched=directVoice.prefetch({...hint,model:dialModel});}}:undefined).catch(()=>null);if(!binding)return reject(404);
       if(phoneLogin?.protects(binding)&&!phoneLogin.permits(req,binding)&&!iosBindings?.read(req,binding))return reject(401);
       const visitor=hosted?readVisitor(req,binding):null;
       if(hosted?!visitor:!String(req.headers.cookie??'').split(/;\s*/u).includes(`v_live_experiment=${cookie}`))return reject(401);
@@ -1599,7 +1625,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       releaseClosedDirectCalls();context.touchedAt=Date.now();
       let actions;try{actions=url.searchParams.has('nativeDeviceActions')?JSON.parse(url.searchParams.get('nativeDeviceActions')):undefined;normalizeDeviceActions(actions);}catch{return reject(400);}
       const params={model:url.searchParams.get('model'),...(dialVersion==='2'&&url.searchParams.get('improvLive')==='1'?{improvLive:true}:{}),...(dialVersion==='1'?{nativeRuntimeVersion:1,...(url.searchParams.get('nativeMediaVersion')==='1'?{nativeMediaVersion:1}:{}),...(url.searchParams.has('nativeFeatures')?{nativeFeatures:url.searchParams.get('nativeFeatures')}:{}),inputPolicy:phoneInputPolicy}:url.searchParams.has('inputPolicy')?{inputPolicy:url.searchParams.get('inputPolicy')}:{}),...(actions?{nativeDeviceActions:actions}:{}),
-        ...(url.searchParams.has('voice')?{voice:url.searchParams.get('voice')}:{}),...(url.searchParams.has('resumed')?{resumed:(()=>{try{return JSON.parse(url.searchParams.get('resumed'));}catch{return {};}})()}:{}),...(url.searchParams.has('lesson')?{lesson:url.searchParams.get('lesson'),lessonKey:url.searchParams.get('lessonKey')??''}:{})};
+        ...(url.searchParams.has('voice')?{voice:url.searchParams.get('voice')}:{}),...(url.searchParams.has('resumed')?{resumed:(()=>{try{return JSON.parse(url.searchParams.get('resumed'));}catch{return {};}})()}:{}),...(url.searchParams.has('lessonFrom')?{lessonFrom:url.searchParams.get('lessonFrom')}:{}),
+        ...(url.searchParams.has('lessonMode')?{lessonMode:url.searchParams.get('lessonMode')}:{}),
+        ...(url.searchParams.has('lessonScreen')?{lessonScreen:Number(url.searchParams.get('lessonScreen'))}:{}),
+        ...(url.searchParams.has('lesson')?{lesson:url.searchParams.get('lesson'),lessonKey:url.searchParams.get('lessonKey')??''}:{})};
       accept(client=>{
         client.on('error',()=>{});
         // Until attach owns the socket, reject all input. No microphone data
@@ -1691,7 +1720,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if(!context||!req.headers.cookie){socket.destroy();return;}
     // Re-check the live access cookie, not just a remembered session ticket.
     const binding=await resolveBinding(req,url).catch(()=>null);
-    if(!binding||binding.id!==context.entry||binding.sessionKey!==context.active.sessionKey){socket.destroy();return;}
+    if(!binding||binding.id!==context.entry||binding.sessionKey!==(context.active.bindingKey??context.active.sessionKey)){socket.destroy();return;}
     if(phoneLogin?.protects(binding)&&!phoneLogin.permits(req,binding)&&!iosBindings?.read(req,binding)){socket.destroy();return;}
     const visitor=hosted?readVisitor(req,binding):null;
     const originalVisitor=hosted?readVisitor({headers:{cookie:context.active.cookie}},binding):null;
@@ -1744,7 +1773,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const preview = process.env.GPT_LIVE_H5_PREVIEW === "1";
   // Lessons: on when the service is given a lesson directory (VOICE_LESSONS_DIR). A call teaches a published lesson;
   // VOICE_LESSONS_PLAY_URL is the entry a lesson's preview links to for that ({id} is the lesson).
-  const lessons = process.env.VOICE_LESSONS_DIR ? {store: createLessonStore({dir: process.env.VOICE_LESSONS_DIR}),
+  const lessons = process.env.VOICE_LESSONS_DIR && process.env.VOICE_LESSON_AGENT!=='0' ? {store: createLessonStore({dir: process.env.VOICE_LESSONS_DIR}),
     playUrl: lesson => lesson.status === 'published' && process.env.VOICE_LESSONS_PLAY_URL ? process.env.VOICE_LESSONS_PLAY_URL.replace('{id}', encodeURIComponent(lesson.id)) : ''} : null;
   const port = Number(process.env.GPT_LIVE_H5_PORT ?? process.env.RTC_H5_PORT ?? 26244);
   let gateway, bridge, transcriptLog, avatarLog, productionSpeaker, releaseControl, agentControl, agentSocket, historyDirectories = {};
@@ -1881,42 +1910,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       return {chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
     })():null;
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.
-    // (VOICE_LESSON_AGENT=0: the lesson takes an Ultra call over, as before the lesson was a goal on the call.)
-    const teach=createTeachService({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:String(process.env.VOICE_LESSON_REWRITE_MAX_TOKENS??'1400')}),log:event=>console.info(JSON.stringify(event)),agent:process.env.VOICE_LESSON_AGENT!=='0'});
-    const hooksFor = id => ({narrate: payload => directVoice.teachingNarrate(id, typeof payload === 'string' ? payload : payload?.note ?? ''), speak: text => directVoice.teachingSpeak(id, text), stop: () => directVoice.teachingStop(id), forward: () => directVoice.teachingForward(id), page: (ops, holdMs) => board?.page(id, ops, holdMs)});
+    // One goal engine for an explicit classroom link and an ordinary phone call.
+    const teach = lessons ? createTeachService({log:event=>console.info(JSON.stringify(event))}) : null;
     // "讲某某那堂课": find the published lesson by what the caller said, open it on the call, and let the lesson mode start.
-    const playLesson = async (voiceSessionId, query) => {
-      if (!teach || !lessons) return {ok: false};
-      const all = await lessons.store.list().catch(() => []);
-      const live = [];
-      for (const item of all) if (item.status === 'published') live.push(await lessons.store.published(item.id).catch(() => null) ?? item);
-      const plain = value => String(value ?? '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
-      const asked = plain(query).replace(/^(请|帮我|给我)?(讲|上|打开|播放|来|说说)/u, '').replace(/(那堂|这堂|一个|一节|这节)?(课|课件|课程|堂课)?$/u, '');
-      const bigrams = value => { const chars = [...value]; return new Set(chars.slice(0, -1).map((char, at) => char + chars[at + 1])); };
-      const wantedGrams = bigrams(asked);
-      const overlap = title => { const text = plain(title); if (!text || !wantedGrams.size) return 0; let hit = 0; for (const gram of wantedGrams) if (text.includes(gram)) hit++; return hit / wantedGrams.size; };
-      const score = item => {
-        const title = plain(item.title), id = plain(item.id);
-        if (!asked) return 0;
-        if (id === asked || title === asked) return 4;
-        if (title.includes(asked) || asked.includes(title)) return 3;
-        const part = overlap(item.title);
-        if (part >= 0.5) return 2 + part;
-        if (plain(item.subtitle).includes(asked) || asked.includes(plain(item.subtitle))) return 2;
-        if ((item.screens ?? []).some(screen => plain(screen.title).includes(asked) || asked.includes(plain(screen.title)))) return 1.5;
-        return part >= 0.3 ? part : 0;
-      };
-      const ranked = live.map(item => ({item, points: score(item)})).filter(row => row.points > 0).sort((a, b) => b.points - a.points);
-      const pick = ranked[0]?.item;
-      if (!pick) return {ok: false};
-      const existing = teach.get(voiceSessionId);
-      if (existing?.lesson.id === pick.id) return {ok: true, lesson: pick, title: pick.title, start: () => {}};
-      teach.open(voiceSessionId, pick);
-      teach.attach(voiceSessionId, hooksFor(voiceSessionId));
-      return {ok: true, lesson: pick, title: pick.title, start: () => teach.start(voiceSessionId)};
-    };
+    const playLesson = query => resolvePublishedLesson(lessons.store, query);
     const directVoice=createDirectVoiceService({gateway,wsModule,traitsFor,lesson,ultra:ultraVoice,
-      ...(process.env.VOICE_LESSON_AGENT!=='0'?{lessonGoal:id=>teach.goalOf(id),onLessonEnd:id=>teach.close(id)}:{}),places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',onSessionEvent:(id,event)=>teach.voiceEvent(id,event),playLesson:lessons?playLesson:null,
+      ...(teach?{lessonGoal:id=>teach.goalOf(id),onLessonEnd:id=>teach.close(id)}:{}),places,assets,floorJudge,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',onSessionEvent:(id,event)=>teach?.voiceEvent(id,event),playLesson:lessons&&ultraVoice?playLesson:null,
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0',...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
