@@ -5,6 +5,8 @@ import { WebSocket } from 'ws';
 export const ASR_RESOURCE = 'volc.seedasr.sauc.duration';
 export const ASR_URL = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async';
 
+const MULTILINGUAL_URL = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream';
+
 export function encodeAsrFrame(type, data, {json=false,last=false}={}) {
   const payload = gzipSync(json ? Buffer.from(JSON.stringify(data)) : data);
   const size = Buffer.alloc(4); size.writeUInt32BE(payload.length);
@@ -27,18 +29,18 @@ export function decodeAsrFrame(data) {
 }
 
 export class VolcAsrStream {
-  constructor({apiKey,resource=ASR_RESOURCE,voiceprints,identifyOnly=false,speakerInfo=true,nonstream=true,endWindowMs=null,onResult=()=>{},onError=()=>{},onClose=()=>{},createWebSocket=(url,options)=>new WebSocket(url,options),setupTimeoutMs=10000}){
+  constructor({apiKey,resource=ASR_RESOURCE,voiceprints,identifyOnly=false,speakerInfo=true,nonstream=true,multilingual=false,endWindowMs=null,onResult=()=>{},onError=()=>{},onClose=()=>{},createWebSocket=(url,options)=>new WebSocket(url,options),setupTimeoutMs=10000}){
     this.apiKey=apiKey;this.resource=resource;this.voiceprints=voiceprints;this.identifyOnly=identifyOnly;
     this.pendingAudio=Buffer.alloc(0);this.onResult=onResult;this.onError=onError;this.onClose=onClose;this.requestId=randomUUID();
     this.createWebSocket=createWebSocket;this.setupTimeoutMs=setupTimeoutMs;
-    this.speakerInfo=speakerInfo;this.nonstream=nonstream;
+    this.speakerInfo=speakerInfo;this.nonstream=nonstream;this.multilingual=multilingual;
     // (`endWindowMs`: the quiet after which an utterance is final, end_window_size; the service's own default is used without it.)
     this.endWindowMs=Number.isInteger(endWindowMs)&&endWindowMs>=200?endWindowMs:null;
   }
   connect(){return new Promise((resolve,reject)=>{
     let settled=false;const settle=error=>{if(settled)return;settled=true;clearTimeout(timer);if(error)reject(error);else resolve(this);};
     const timer=setTimeout(()=>{settle(Error('ASR initialization timed out'));this.socket?.close();},this.setupTimeoutMs);timer.unref?.();
-    this.socket=this.createWebSocket(ASR_URL,{headers:{'X-Api-Key':this.apiKey,'X-Api-Resource-Id':this.resource,
+    this.socket=this.createWebSocket(this.multilingual?MULTILINGUAL_URL:ASR_URL,{headers:{'X-Api-Key':this.apiKey,'X-Api-Resource-Id':this.resource,
       'X-Api-Request-Id':this.requestId,'X-Api-Connect-Id':this.requestId},handshakeTimeout:15000,maxPayload:4*1024*1024});
     this.socket.on('upgrade',r=>{this.logId=r.headers['x-tt-logid'];});
     this.socket.once('unexpected-response',(_req,response)=>{
@@ -48,7 +50,10 @@ export class VolcAsrStream {
       this.socket.send(encodeAsrFrame(1,{user:{uid:'v-speaker-lab'},
         audio:{format:'pcm',codec:'raw',rate:16000,bits:16,channel:1},
         request:{model_name:'bigmodel',enable_itn:true,enable_punc:true,show_utterances:true,
-          enable_speaker_info:this.speakerInfo,enable_nonstream:this.nonstream,...(this.endWindowMs?{end_window_size:this.endWindowMs}:{}),
+          enable_speaker_info:this.speakerInfo,
+          // Sentence ASR detects the language. The live endpoint's optional second pass cannot.
+          ...(this.multilingual?{enable_auto_lang:true,enable_lid:true}:{enable_nonstream:this.nonstream}),
+          ...(this.endWindowMs?{end_window_size:this.endWindowMs}:{}),
           ...(this.identifyOnly?{ssd_mode:2}:{}),...(this.voiceprints?{voiceprints:this.voiceprints}:{})}},{json:true}));
       // A WebSocket open is not application readiness. Wait for the service's
       // initialization response before the caller can start uploading speech.

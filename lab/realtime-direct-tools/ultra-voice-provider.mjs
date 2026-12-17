@@ -18,6 +18,7 @@ import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
 import {randomUUID} from 'node:crypto';
+import {multilingualAsr, speechLanguage} from './ultra-asr.mjs';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
@@ -386,12 +387,17 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, speak, createAsr, asrKey, multilingual = false, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars = 24000, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
-    this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
+    this.multilingual = multilingual;
+    const recognizer = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
+    this.createAsr = multilingual ? options => multilingualAsr({...options,
+      onDiscard: () => this.discardPreview(),
+      onPreviewUnavailable: () => request.onDiagnostic?.({stage: 'ultra-asr-preview-unavailable'}),
+    }, recognizer) : recognizer;
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
     // Words with no voice under them (the phone rubbing on clothes, 12-12 call 1b2f4566): checked against the sound
     // itself (speech-evidence.mjs). 'drop': they neither stop V nor are answered; 'log': only recorded; 'off'.
@@ -402,7 +408,8 @@ export class UltraVoiceBridge {
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
     this.boardNotes = !lessonTool && typeof request.onBoardNotes === 'function';
-    this.instructions = [request.instructions, ULTRA_SPEECH_RULES, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
+    this.instructions = [request.instructions, ULTRA_SPEECH_RULES,
+      multilingual ? '来电语种是声音识别的线索，可能有误。用对方正在用或指定的语言、方言自然交流。' : '', lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new ConversationTools();
     this.backgroundTools = new Set();
@@ -445,9 +452,25 @@ export class UltraVoiceBridge {
       // (A first utterance at the stream's start comes without start_time: a zero is left out. Taking it as 0 only ever
       // looks at more of the line, so a missing time can keep words, never drop them.)
       const start = Number.isFinite(utterance.start_time) ? utterance.start_time : 0;
-      if (utterance.definite === true) { this.finalEnd = end; this.utteranceEnded(text, {start, end}); }
+      if (utterance.definite === true) { this.finalEnd = end; this.utteranceEnded(text, {start, end, language: this.multilingual ? speechLanguage(utterance.additions) : undefined}); }
       else this.partial(text, {start, end});
     }
+  }
+
+  discardPreview() {
+    if (this.closed || this.held || !this.input) return;
+    this.input.releaseDraft?.();
+    clearTimeout(this.speculation?.timer);
+    this.speculation?.controller?.abort();
+    this.speculation = null;
+    this.input = null;
+    this.echoOverV = false;
+    this.floor = null;
+    this.request.onInputCaption?.('');
+    this.request.onInputSpeech?.(false, {recognized: false});
+    this.request.onEvent?.({type: 'input_audio_buffer.speech_stopped'});
+    if (this.afterTools?.due) this.answerWaitingCaller(this.afterTools);
+    this.flushQueue();
   }
 
   partial(text, {start = null, end = null} = {}) {
@@ -600,7 +623,7 @@ export class UltraVoiceBridge {
     speculation.timer.unref?.();
   }
 
-  utteranceEnded(text, {start = null, end = null} = {}) {
+  utteranceEnded(text, {start = null, end = null, language} = {}) {
     const input = this.input ?? {id: randomUUID()};
     const pausedDraft = Boolean(input.releaseDraft);
     input.releaseDraft?.();
@@ -683,9 +706,9 @@ export class UltraVoiceBridge {
     const merged = this.mergeNext ? `${this.mergeNext}${/[\p{P}]$/u.test(this.mergeNext) ? '' : '，'}${text}` : text;
     if (this.mergeNext) this.dropLastUser();
     this.mergeNext = null;
-    const adopt = speculation?.stream && words(speculation.text) === words(text) && merged === text && !this.calls.size && !this.floor;
+    const adopt = !language && speculation?.stream && words(speculation.text) === words(text) && merged === text && !this.calls.size && !this.floor;
     if (speculation && !adopt) speculation.controller?.abort();
-    this.history.push({role: 'user', content: merged});
+    this.history.push({role: 'user', content: merged, ...(language ? {language} : {})});
     this.trimHistory();
     // Over a script the floor judge weighs these words: V's reading goes on until it says they were for V.
     const floor = this.floor; this.floor = null;
@@ -759,8 +782,9 @@ export class UltraVoiceBridge {
   messagesWith(extra, receiptId) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const messages = [{role: 'system', content: this.instructions}];
-    for (const {role, content, tool_calls} of this.history) {
+    for (const {role, content, tool_calls, language} of this.history) {
       if (role === 'tool') continue;
+      if (language) messages.push({role: 'system', content: '来电语种（估计）：' + language});
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
       for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
     }
