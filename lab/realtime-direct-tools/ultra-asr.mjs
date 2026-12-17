@@ -9,12 +9,27 @@ const DIALECTS = new Map([
 ]);
 // Only the language confirmed by sentence ASR may authorize a correction.
 // A mislabeled Chinese partial of foreign speech can be a plausible command.
-const NATIVE_WORDING = new Set(['others','speech_mand','speech_dia_wuu','speech_dia_xina','speech_dia_zgyu']);
+// The same Wu samples can arrive as Mandarin, Wu or Jilu. Keep Cantonese,
+// Minnan and unknown regions verbatim instead of accidentally translating them.
+const NATIVE_WORDING = new Set(['others','speech_mand','speech_dia_wuu','speech_dia_xina','speech_dia_zgyu','speech_dia_jliu']);
 const ALIGN_MS = 20;
 const CORRECTION_MS = 220;
 const DIALECT_CORRECTION_MS = 350;
+// Two more 100 ms packets acknowledged beyond the end of the live VAD.
+const RECOVERY_MARGIN_MS = 200;
+const RECOVERY_TIMEOUT_MS = 800;
 function canCorrect({language, lid_lang} = {}) {
   return language === 'zh-CN' && (!lid_lang || NATIVE_WORDING.has(lid_lang));
+}
+// The bilingual language ID sometimes says English for a Han-only
+// transcript with a Chinese dialect ID. Treat inconsistent metadata as
+// unconfirmed. Never replace any English, mixed or third-language text.
+function hanOnly(text) {
+  return /\p{Script=Han}/u.test(text) && !/[^\p{Script=Han}\p{P}\p{N}\s]/u.test(text);
+}
+function conflictingLanguage({text, additions}) {
+  return additions?.language === 'en-US' && DIALECTS.has(additions.lid_lang) &&
+    NATIVE_WORDING.has(additions.lid_lang) && hanOnly(text);
 }
 const LANGUAGES = new Set('ja-JP ko-KR fr-FR es-MX pt-BR de-DE id-ID fil-PH ms-MY th-TH ar-SA it-IT bn-BD el-GR nl-NL ru-RU tr-TR vi-VN pl-PL ro-RO ne-NP uk-UA'.split(' '));
 
@@ -88,10 +103,9 @@ function microphoneClock(endWindowMs) {
 }
 
 /**
- * Same 16 kHz mic clock, two different jobs. Only sentence ASR commits turns.
- * The fast zh/en recognizer can invent a completely different command for
- * foreign audio. Its partials can warm a draft, never finalize it, even if the
- * multilingual service fails. Both recognizers run during the same utterance.
+ * Same 16 kHz microphone clock. Sentence ASR determines the language. The
+ * live recognizer's second pass can rescue missing sentences for voice only.
+ * A partial can warm a draft, never supply words for a completed turn.
  */
 export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   const {onResult, onDiscard, onPreviewUnavailable, onPreviewEnd, ...common} = options;
@@ -104,17 +118,52 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   }
   let closed = false, previewReady = false, previewLost = false;
   const boundaries = new Map();
-  let pending;
+  let pending, rescue, acknowledged = -1, recoveredThrough = -1;
+  function clearRescue() {
+    clearTimeout(rescue?.timer);
+    rescue = null;
+  }
+  // In auto-language mode the provider can acknowledge every audio packet
+  // across a pause without returning the sentence at all. Its next sentence
+  // starts at the skipped boundary. Never make normal turns wait for this.
+  function recover(reason) {
+    if (!rescue || closed || pending) return;
+    const {end, native, at} = rescue;
+    if (reason === 'passed' && acknowledged < end + RECOVERY_MARGIN_MS) return;
+    clearRescue();
+    if (end <= through + ALIGN_MS || native.start < through - ALIGN_MS ||
+        boundaries.size !== 1 || boundaries.get(end) !== native ||
+        provisionalEnd < native.start || provisionalEnd > end + ALIGN_MS) return;
+    boundaries.delete(end);
+    through = end;
+    clearTimeout(expiry);
+    provisionalEnd = -1;
+    recovered(end, native, at, reason);
+  }
+  function recovered(end, native, at, reason) {
+    // Ignore a late copy (the two clocks can differ by a few ms).
+    recoveredThrough = end + ALIGN_MS;
+    const additions = DIALECTS.has(native.lid) ? {language:'zh-CN', lid_lang:native.lid} : undefined;
+    deliver({text:native.text, start_time:native.start, end_time:end, definite:true, additions},
+      {corrected:true, recovered:reason, waitMs:Math.round(performance.now()-at)});
+  }
   // Either result can win the race. Hold at most one confirmed Chinese
   // sentence, only while the live recognizer is working on this interval.
   // A following utterance, stream failure or expiry releases it immediately.
   function commit(native) {
     if (!pending) return;
-    const {line, timer, at, previous} = pending;
+    const {line, timer, at, previous, conflict} = pending;
     pending = null;
     clearTimeout(timer);
     let {text, additions} = line;
+    if (!text?.trim()) {
+      if (native && native.start >= previous - ALIGN_MS) return recovered(line.end_time,native,at,'empty');
+      return onDiscard?.('empty');
+    }
     let corrected = false;
+    if (conflict && native && hanOnly(native.text) && native.start >= previous - ALIGN_MS) {
+      additions = {...additions, language:'zh-CN'};
+    }
     if (native && native.start >= previous - ALIGN_MS && canCorrect(additions)) {
       if ((!additions.lid_lang || additions.lid_lang === 'others') && DIALECTS.has(native.lid)) {
         additions = {...additions, lid_lang:native.lid};
@@ -124,11 +173,13 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         corrected = true;
       }
     }
-    deliver({...line, text, additions}, {corrected, waitMs:Math.round(performance.now()-at)});
+    deliver({...line, text, additions}, {corrected, ...(conflict ? {recovered:'conflict'} : {}),
+      waitMs:Math.round(performance.now()-at)});
   }
   function confirm(line) {
-    if (line.end_time <= through) return;
+    if (line.end_time <= Math.max(through, recoveredThrough)) return;
     commit();
+    clearRescue();
     const previous = Math.max(through, line.start_time ?? 0);
     through = line.end_time;
     let match, split = false;
@@ -142,13 +193,16 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     clearTimeout(expiry);
     const inProgress = provisionalEnd > previous && provisionalEnd <= through + ALIGN_MS;
     provisionalEnd = -1;
-    if (!line.text?.trim()) { onDiscard?.(); return; }
-    pending = {line, previous, at:performance.now()};
-    if (split || !canCorrect(line.additions) || !previewReady || previewLost) return commit();
+    const empty = !line.text?.trim();
+    if (empty && line.additions?.language && !canCorrect(line.additions)) return onDiscard?.('empty');
+    const conflict = !empty && conflictingLanguage(line);
+    pending = {line, previous, conflict, at:performance.now()};
+    if (split || (!empty && !conflict && !canCorrect(line.additions)) || !previewReady || previewLost) return commit();
     if (match || !inProgress || boundaries.size) return commit(match);
     // For a dialect (often reported without a lid) the two transcripts
     // can differ completely. Allow a little more time for the second pass.
-    const limit = line.additions.lid_lang === 'speech_mand' ? CORRECTION_MS : DIALECT_CORRECTION_MS;
+    // Inconsistent labels get at most one more input packet.
+    const limit = conflict ? 100 : line.additions?.lid_lang === 'speech_mand' ? CORRECTION_MS : DIALECT_CORRECTION_MS;
     pending.timer = setTimeout(() => commit(), limit);
     pending.timer.unref?.();
   }
@@ -158,8 +212,12 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     clearTimeout(expiry);
     // A noise-only partial may have no corresponding multilingual final.
     expiry = setTimeout(() => {
+      // A late second pass has its own bounded wait for the other socket.
+      // Do not retire that turn on the older partial's clock.
+      if (rescue) return;
+      boundaries.clear();
       provisionalEnd = -1;
-      onDiscard?.();
+      onDiscard?.('missing');
     }, endWindowMs + 1500);
     expiry.unref?.();
   }
@@ -192,24 +250,45 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         if (end <= through + ALIGN_MS) continue;
         if (u.definite === true) {
           if (u.text?.trim()) {
-            boundaries.set(end, {start: u.start_time ?? 0, text: u.text, lid: u.additions?.lid_lang});
+            if (boundaries.has(end)) continue;
+            const native = {start:u.start_time ?? 0, text:u.text, lid:u.additions?.lid_lang};
+            boundaries.set(end, native);
             if (boundaries.size > 8) boundaries.delete(boundaries.keys().next().value);
-            // A native final can refine the time of an existing draft, never
-            // introduce a turn or finalize the words on its own.
             if (provisionalEnd >= 0 && end > provisionalEnd) onPreviewEnd?.(u.text, clock.original(end));
+            clearRescue();
+            if (Number.isFinite(native.start) && native.start >= 0 && native.start >= through - ALIGN_MS &&
+                end > native.start && provisionalEnd >= native.start && provisionalEnd <= end + ALIGN_MS &&
+                boundaries.size === 1) {
+              // A stalled transport may not provide audio_info. Give a late
+              // foreign final priority without holding the caller indefinitely.
+              rescue = {end, native, at:performance.now()};
+              rescue.timer = setTimeout(() => recover('timeout'), RECOVERY_TIMEOUT_MS);
+              rescue.timer.unref?.();
+            }
           }
           continue;
         }
         if (!u.text?.trim() || end < provisionalEnd) continue;
+        if (rescue && end > rescue.end + ALIGN_MS) {
+          clearRescue();
+        }
         provisionalEnd = end;
         discardLater();
         deliver({text:u.text, start_time:u.start_time, end_time:end});
       }
+      // A split native packet must never commit its first fragment alone.
+      recover('passed');
     }});
   const final = create({...common, endWindowMs, multilingual: true,
     onResult(event) {
       if (closed) return;
       for (const u of sentences(event, through)) confirm(u);
+      // Always process all words in this packet before advancing its clock.
+      const duration = event.body?.audio_info?.duration;
+      if (Number.isSafeInteger(duration) && duration > acknowledged) {
+        acknowledged = duration;
+        recover('passed');
+      }
     }});
   return {
     async connect() {
@@ -237,6 +316,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       closed = true;
       queued = [];
       clearTimeout(expiry);
+      clearRescue();
       clearTimeout(pending?.timer);
       pending = null;
       preview.close();

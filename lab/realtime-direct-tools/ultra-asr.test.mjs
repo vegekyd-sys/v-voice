@@ -401,3 +401,235 @@ test('a failed second pass releases a waiting confirmed turn immediately',async(
   assert.deepEqual(heard,['听到','听到了吗？']);
   asr.close();
 });
+
+function progress(duration, ...lines) {
+  return {...event(),body:{audio_info:{duration},result:{utterances:lines}}};
+}
+
+test('a skipped sentence is recovered once from the corrected native final, in either arrival order', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const first of ['native','progress']) {
+    const {streams:pair,create}=streams(),heard=[];
+    const asr=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);},onDiscard:()=>assert.fail('rescued line expired')},create);
+    await asr.connect();
+    const [live,multi]=pair;
+    const offer=()=>live.onResult(event({...line('你听得懂我讲的话吗？',25341,{lid_lang:'speech_dia_wuu'}),start_time:23372}));
+    live.onResult(event({...line('能听得懂我讲的闲话吗',25341,{},false),start_time:23372}));
+    multi.onResult(progress(25540));
+    if(first==='native')offer();
+    assert.equal(heard.length,0);
+    multi.onResult(progress(25541));
+    if(first==='progress')offer();
+    assert.equal(heard.length,1);
+    const u=heard[0].body.result.utterances[0];
+    assert.deepEqual([u.start_time,u.end_time,u.text,speechLanguage(u.additions)],
+      [23372,25341,'你听得懂我讲的话吗？','吴语（含上海话）']);
+    assert.equal(heard[0].recognition.recovered,'passed');
+    offer();
+    multi.onResult(progress(26100,line('late copy',25350,{language:'zh-CN'})));
+    t.mock.timers.tick(3000);
+    assert.equal(heard.length,1);
+    // A missed sentence must not suppress the next one or override another language.
+    live.onResult(event({...line('误听',27992),start_time:26002}));
+    multi.onResult(progress(28500,{...line('bonjour',27990,{language:'fr-FR'}),start_time:25340}));
+    assert.equal(heard.length,2);
+    assert.equal(heard[1].body.result.utterances[0].text,'bonjour');
+    assert.equal(heard[1].recognition.recovered,undefined);
+    asr.close();
+  }
+});
+
+test('a regional label seen on Wu speech can be corrected without rewriting Cantonese, Minnan or foreign audio',async()=>{
+  const {streams:pair,create}=streams(),heard=[];
+  const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e.body.result.utterances[0].text);}},create);
+  await a.connect();
+  let at=0;
+  for (const [language,lid_lang] of [['zh-CN','speech_dia_jliu'],['zh-CN','speech_dia_cant'],
+    ['zh-CN','speech_dia_nan'],['zh-CN','speech_dia_unknown'],['fr-FR','speech_dia_jliu']]) {
+    pair[0].onResult(event({...line('校正',at+1002),start_time:at+25}));
+    pair[1].onResult(event({...line('原文',at+1000,{language,lid_lang}),start_time:at}));
+    at+=1000;
+  }
+  assert.deepEqual(heard,['校正','原文','原文','原文','原文']);
+  a.close();
+});
+
+test('a contradictory bilingual ID can only correct aligned Han-only text for speech, within one packet',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const [language,words,second,late,expected] of [
+    ['en-US','错误音译。','完整的问句？',7,'完整的问句？'],
+    ['en-US','错误音译。','正确的问句？',101,'错误音译。'],
+    ['en-US','Hello.','中文',0,'Hello.'],
+    ['en-US','试一下 English','中文',0,'试一下 English'],
+    ['en-US','原文','English',0,'原文'],
+    ['ko-KR','오늘','错误的中文',0,'오늘'],
+    ['ja-JP','東京','错误的中文',0,'東京'],
+  ]){
+    const {streams:pair,create}=streams(),heard=[];
+    const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);}},create);
+    await a.connect();
+    pair[0].onResult(event(line('实时',850,{},false)));
+    pair[1].onResult(event(line(words,1000,{language,lid_lang:'speech_dia_wuu'})));
+    const conflict=language==='en-US'&&['错误音译。','原文'].includes(words);
+    assert.equal(heard.length,conflict?0:1);
+    t.mock.timers.tick(late);
+    pair[0].onResult(event(line(second,1002)));
+    t.mock.timers.tick(3000);
+    assert.equal(heard.length,1);
+    const u=heard[0].body.result.utterances[0];
+    assert.equal(u.text,expected);
+    assert.equal(heard[0].recognition.recovered,conflict?'conflict':undefined);
+    if(late===7)assert.equal(speechLanguage(u.additions),'吴语（含上海话）');
+    a.close();
+  }
+});
+
+test('a native final close to partial expiry still gets one bounded wait for language detection',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams:pair,create}=streams(),heard=[];
+  const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);},onDiscard:()=>assert.fail('lost completed speech')},create);
+  await a.connect();
+  pair[0].onResult(event(line('实时',820,{},false)));
+  t.mock.timers.tick(1500);
+  pair[0].onResult(event(line('完整问句',1002)));
+  t.mock.timers.tick(799);
+  assert.equal(heard.length,0);
+  t.mock.timers.tick(1);
+  assert.equal(heard.length,1);
+  assert.equal(heard[0].recognition.recovered,'timeout');
+  a.close();
+});
+
+test('an advanced clock cannot recover the first half of a split native packet',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams:pair,create}=streams(),heard=[];
+  const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);}},create);
+  await a.connect();
+  pair[0].onResult(event(line('半句',820,{},false)));
+  pair[1].onResult(progress(2400));
+  pair[0].onResult(event(line('上半句',1002),{...line('下半句',1780),start_time:1002}));
+  t.mock.timers.tick(900);
+  assert.equal(heard.length,0);
+  pair[1].onResult(event(line('完整一句',1780,{language:'zh-CN'})));
+  assert.deepEqual(heard.map(e=>e.body.result.utterances[0].text),['完整一句']);
+  a.close();
+});
+
+test('foreign wording in the same packet takes precedence over the audio progress watermark',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams:pair,create}=streams(),heard=[];
+  const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);}},create);
+  await a.connect();
+  pair[0].onResult(event(line('错误',810,{},false),line('打开导航',1002)));
+  pair[1].onResult(progress(1850,line('어떤 계절인가요?',1000,{language:'ko-KR',lid_lang:'speech_dia_nan'})));
+  t.mock.timers.tick(4000);
+  assert.equal(heard.length,1);
+  assert.equal(heard[0].body.result.utterances[0].text,'어떤 계절인가요?');
+  assert.equal(heard[0].recognition.recovered,undefined);
+  a.close();
+});
+
+test('a stalled sentence socket can only recover an intact final belonging to the open turn',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const mode of ['timeout','late-foreign','newer','partial','split','empty','closed','expired','orphan']){
+    const {streams:pair,create}=streams(),heard=[];
+    const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);}},create);
+    await a.connect();
+    const [live,multi]=pair;
+    if(mode!=='orphan')live.onResult(event(line('片段',850,{},false)));
+    if(mode==='expired')t.mock.timers.tick(2000);
+    if(mode!=='partial')live.onResult(event(line('终稿',1002)));
+    if(mode==='split')live.onResult(event({...line('下半截',1720),start_time:1002}));
+    if(mode==='newer')live.onResult(event({...line('继续',1580,{},false),start_time:1002}));
+    if(mode==='closed')a.close();
+    t.mock.timers.tick(799);
+    assert.equal(heard.length,0);
+    if(mode==='late-foreign')multi.onResult(event(line('Quelle heure ?',1000,{language:'fr-FR'})));
+    if(mode==='empty')multi.onResult(event(line('',1000)));
+    t.mock.timers.tick(3000);
+    if(mode==='timeout'||mode==='empty'){
+      assert.equal(heard.length,1);
+      assert.equal(heard[0].recognition.recovered,mode);
+      assert.equal(heard[0].body.result.utterances[0].text,'终稿');
+    }else if(mode==='late-foreign'){
+      assert.equal(heard.length,1);
+      assert.equal(heard[0].body.result.utterances[0].text,'Quelle heure ?');
+    }else assert.equal(heard.length,0,mode);
+    a.close();
+  }
+});
+
+test('an empty sentence waits for an aligned final only, never reinterprets an identified foreign rejection',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const lang of [undefined,'zh-CN','ko-KR']){
+    const {streams:pair,create}=streams(),heard=[];
+    const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e);}},create);
+    await a.connect();
+    pair[0].onResult(event(line('听见',840,{},false)));
+    pair[1].onResult(event(line('',1000,{language:lang})));
+    pair[0].onResult(event(line('听得见吗',1002)));
+    t.mock.timers.tick(2300);
+    assert.equal(heard.length,lang==='ko-KR'?0:1);
+    if(heard.length)assert.equal(heard[0].recognition.recovered,'empty');
+    a.close();
+  }
+});
+
+test('five missed caller sentences then two after redial speak from finals without adopting a tool draft or duplicating a late sentence',async t=>{
+  for(const total of [5,2]){
+    let clock=0;
+    const {streams:pair,create}=streams(),requests=[],heard=[],audio=[],diag=[],calls=[],boards=[];
+    const bridge=new UltraVoiceBridge({tools:[{name:'mock_action'}],inputSampleRate:16000,wordless:'drop',
+      onTranscript:(role,text,final,_,meta)=>{if(role==='user'&&final)heard.push({text,meta});},
+      onDiagnostic:e=>diag.push(e),onAudio:b=>audio.push(b),onToolCall:c=>calls.push(c),onBoardNotes:b=>boards.push(b)},
+    {multilingual:true,createAsr:create,speculateMs:1,now:()=>clock,
+      chat:async function* (opts) {
+        requests.push(opts);
+        if(opts.tools.length===0)yield {type:'text',text:'听得见。〔一张图〕'};
+        yield {type:'tools',calls:[{id:'bad',name:'mock_action',arguments:'{}'}]};
+      },speak:async (_,o)=>o.onPcm(Buffer.alloc(960))});
+    await bridge.connect();
+    t.after(()=>bridge.close());
+    for(let i=0;i<total;i++){
+      clock+=4200;
+      const begin=i*1200, text='第'+i+'次问题？';
+      bridge.sendAudio(pcm(vowel(0.5,-26,150)));
+      bridge.sendAudio(Buffer.alloc(32000*.7));
+      pair[0].onResult(event({...line(text,begin+500,{},false),start_time:begin}));
+      await delay(6);
+      pair[0].onResult(event({...line(text,begin+700,{lid_lang:'speech_dia_wuu'}),start_time:begin}));
+      pair[1].onResult(progress(begin+1200));
+      pair[1].onResult(event(line('迟来的错字',begin+701,{language:'zh-CN'})));
+      await delay(10);
+      assert.equal(heard.length,i+1);
+      assert.equal(heard[i].meta.asrRecovered,true);
+      assert.equal(heard[i].text,text);
+      assert.equal(requests.at(-1).tools.length,0);
+      assert.equal(requests.at(-1).messages.findLast(m=>m.role==='user').content,text);
+      assert.match(JSON.stringify(requests.at(-1).messages),/上海话/);
+      assert.equal(audio.length,i+1);
+    }
+    assert.equal(diag.filter(e=>e.stage==='ultra-input'&&e.asrRecovered==='passed').length,total);
+    assert.ok(requests.some(r=>r.tools.length && r.signal.aborted));
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(boards,[]);
+    assert.equal(bridge.lastUserText(),null);
+    assert.doesNotMatch(JSON.stringify(bridge.recentTurns()),/次问题/);
+    assert.doesNotMatch(JSON.stringify(bridge.messagesWith({role:'user',content:'下一题'})),/次问题/);
+    bridge.close();
+  }
+});
+
+test('missing language confirmation cannot turn silence into a response',async()=>{
+  const {streams:pair,create}=streams(),diag=[];
+  const bridge=new UltraVoiceBridge({tools:[],inputSampleRate:16000,wordless:'drop',
+    onDiagnostic:e=>diag.push(e),onAudio:()=>assert.fail('noise spoke')},
+  {multilingual:true,createAsr:create,speculateMs:0,chat:()=>assert.fail('noise asked'),speak:async()=>{}});
+  await bridge.connect();
+  bridge.sendAudio(Buffer.alloc(32000));
+  pair[0].onResult(event(line('声音',300,{},false),line('噪音',520)));
+  pair[1].onResult(progress(1000));
+  assert.equal(diag.find(e=>e.stage==='ultra-input').recognized,false);
+  assert.equal(bridge.input,null);
+  bridge.close();
+});

@@ -465,6 +465,23 @@ test('input costs include abandoned drafts, never the words or audio', async t =
  assert.equal(rows[1].toolPending,undefined);
 });
 
+test('only known ASR recovery and discard reasons reach Ultra diagnostics', async t=>{
+ const f=await fixture(t);f.created('v1','ultra');f.created('v2','grok');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:0,
+  text:'SECRET',pcm:'SECRET',raw:'SECRET',asrRecovered:'SECRET'};
+ for(const asrRecovered of ['passed','timeout','empty','conflict','SECRET'])assert(f.log.audit({...row,asrRecovered}));
+ const skip={...row,stage:'ultra-asr-discard',reason:'missing'};
+ assert(f.log.audit(skip));
+ assert(f.log.audit({...skip,reason:'empty'}));
+ assert.equal(f.log.audit({...skip,reason:'SECRET'}),false);
+ assert.equal(f.log.audit({...skip,voiceSessionId:'v2'}),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-input').map(r=>r.asrRecovered),['passed','timeout','empty','conflict',undefined]);
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-asr-discard').map(r=>r.reason),['missing','empty']);
+});
+
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
  const f=await fixture(t);f.created('v1','ultra');
  const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,

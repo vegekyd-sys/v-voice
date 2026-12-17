@@ -1345,3 +1345,30 @@ test('per-clause timing distinguishes setup from provider audio and local PCM av
   const {setupMs,textToAudioMs,firstPcmMs}=a.reports[0];
   assert.deepEqual([setupMs,textToAudioMs,firstPcmMs],[170,280,465]);
 });
+
+test('only the voice code of a recovered turn reaches the next regular turn and its draft',async()=>{
+  const written=[],captions=[];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async()=>reply()});
+  const bridge=new UltraVoiceBridge({tools:[{name:'mock_action'}],onTranscript:(role,text,final,_,meta)=>captions.push({role,text,final,meta})},{
+    multilingual:true,speech3,chat:async function*({messages,tools}) {
+      written.push({messages,tools});
+      yield {type:'text',text:written.length===1?'[lang:shanghai]上轮的口语回答。':'[lang:fr]Bonjour !'};
+    },speak:async()=>{throw Error('unexpected fallback');},
+  });
+  bridge.history.push({role:'user',content:'只有单路识别',speechOnly:true});
+  await bridge.runTurn({speechEnd:10});
+  assert.equal(written[0].tools.length,0);
+  assert.ok(captions.some(e=>e.final&&e.meta.asrRecovered&&e.text==='上轮的口语回答。'));
+  const draft=bridge.messagesWith({role:'user',content:'次轮草稿'});
+  bridge.history.push({role:'user',content:'Bonjour',language:'fr-FR'});
+  await bridge.runTurn({speechEnd:20});
+  assert.ok(written[1].tools.length>0);
+  for(const messages of [draft,written[1].messages]){
+    assert.doesNotMatch(JSON.stringify(messages),/只有单路识别|上轮的口语回答/);
+    assert.equal(messages.filter(m=>m.role==='system'&&m.content.startsWith('上一句回答的发音代码是 [lang:shanghai]')).length,1);
+  }
+  assert.match(written[1].messages.at(-2).content,/fr-FR/);
+  assert.doesNotMatch(JSON.stringify(bridge.messagesWith({role:'user',content:'又一轮'})),/上一句回答的发音代码是/);
+  assert.doesNotMatch(JSON.stringify(bridge.recentTurns()),/上轮的口语回答|只有单路识别|\[lang:/);
+  bridge.close();
+});

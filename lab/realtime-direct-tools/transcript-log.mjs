@@ -101,8 +101,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
         const safe={stage:event.stage,draftsStarted:event.draftsStarted};
         if(ms(event.asrWaitMs))safe.asrWaitMs=event.asrWaitMs;
+        if(['passed','timeout','empty','conflict'].includes(event.asrRecovered))safe.asrRecovered=event.asrRecovered;
         for(const key of ['pausedDraft','toolPending','recognized','asrCorrected'])if(typeof event[key]==='boolean')safe[key]=event[key];
         return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-asr-discard'){
+        if(owner.provider!=='ultra'||!['missing','empty'].includes(event.reason))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,reason:event.reason});
       }
       if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy','ultra-tts-failed','ultra-asr-preview-unavailable'].includes(event.stage)){
         if(owner.provider!=='ultra')return false;

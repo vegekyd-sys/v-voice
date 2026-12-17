@@ -56,8 +56,10 @@ const ultra = {model:route.model, speak, speech3, multilingual:Boolean(speech3),
   }};
 const service = createDirectVoiceService({gateway, wsModule, ultra, loadContext:async()=>'', apiKeys:{},
   audit(e) {
-    if (row && ['ultra-turn','ultra-input','ultra-asr-preview-unavailable'].includes(e.stage)) {
+    if (row && ['ultra-turn','ultra-input','ultra-asr-preview-unavailable','ultra-asr-discard'].includes(e.stage)) {
       const item={stage:e.stage};
+      if (['passed','timeout','empty','conflict'].includes(e.asrRecovered)) item.asrRecovered=e.asrRecovered;
+      if (e.stage==='ultra-asr-discard' && ['missing','empty'].includes(e.reason)) item.reason=e.reason;
       for (const key of ['firstTextMs','firstReasoningMs','receivedTextMs','headersMs','finalToTextMs',
         'speculated','speculatedBeforeEndMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','asrCorrected',
         'asrWaitMs','speechEndToFirstAudioMs','draftsStarted']) {
