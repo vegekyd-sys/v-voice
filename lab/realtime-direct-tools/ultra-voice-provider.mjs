@@ -336,7 +336,16 @@ function createOrderedSpeech({speak, openSpeech, speaker, speechRate, emit, subm
   const done = new Promise(resolve => { finished = resolve; });
   const poke = () => { const notify = wake; wake = null; notify?.(); };
   const {signal} = controller;
-  const session = openSpeech?.({speaker, speechRate, signal, canContinue});
+  const session = openSpeech?.({speaker, speechRate, signal, canContinue,
+    // A single model delta can already contain several changes of language.
+    // Report only whether another transport is needed, never the queued text.
+    hasQueuedSwitch(language) {
+      for (let i = next; i < pieces.length && i <= last; i++) {
+        if (pieces[i].render != null && pieces[i].language !== language) return true;
+      }
+      return false;
+    },
+  });
   if (session?.serial) ahead = 1; // A speech context only accepts one request at a time.
   const synthesize = session?.speak ?? speak;
   const startNext = () => {

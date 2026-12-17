@@ -468,7 +468,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         const second = spare.latency >= alternate.latency ? spare : alternate;
         second.prepare(baseSettings(randomUUID(),'auto',true));
       }
-      function begin({signal, canContinue, speechRate = 0}) {
+      function begin({signal, canContinue, hasQueuedSwitch, speechRate = 0}) {
         // Lesson pacing is fixed for the reply. Seed 2 receives a percentage
         // change and Seed 3 receives a multiplier in the voice settings.
         const settings = (...args) => {
@@ -542,6 +542,15 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             reserve = null;
           }
         }
+        function warmSwitch() {
+          // Never add a third socket during a ready race. Revisit the
+          // switch as soon as its loser has closed. Keep init and text on
+          // the ordered path after the previous flush.
+          switching = true;
+          if (competing) return;
+          if (backupId) { reserve.stop(); reserve = null; backupId = null; }
+          if (!reserve || reserve.closed) reserve = connect();
+        }
         signal.addEventListener('abort', interrupt, {once:true});
         return {
           serial:!old,
@@ -587,14 +596,9 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             stream.prepare(settings(id,language,true));
           },
           prepare(language) {
-            if (old || signal.aborted || competing) return;
-            if (stream && !denied && activeLanguage && language !== activeLanguage) {
-              // Only open the transport for the next pronunciation. Do not
-              // send init or text until the current language has flushed.
-              switching = true;
-              if (backupId) { reserve.stop(); reserve = null; backupId = null; }
-              if (!reserve || reserve.closed) reserve = connect();
-            } else select(language,true);
+            if (old || signal.aborted || denied || !stream) return;
+            if (activeLanguage && language !== activeLanguage) warmSwitch();
+            else select(language,true);
           },
           async speak(text, {render, language = 'auto', onPcm, takeNext}) {
             signal.throwIfAborted();
@@ -666,6 +670,9 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
                   reserve = backupId = null;
                 }
                 activeLanguage = language;
+                // The first spare was just consumed. Ultra may have finished
+                // writing the entire reply, so no further prepare() will run.
+                if (!denied && (switching || (changing && hasQueuedSwitch?.(language)))) warmSwitch();
                 // Use a single flush for a short opening and its already
                 // available continuation. Keep separate text events, so Seed
                 // can start speaking at the first cut. Give the current IO

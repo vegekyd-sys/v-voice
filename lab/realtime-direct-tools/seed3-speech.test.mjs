@@ -769,6 +769,31 @@ test('two cold paths compete only for ready and keep the winning context on a la
   }
 });
 
+test('a switch requested during the first ready race preconnects once the losing socket is gone',async()=>{
+  for(const winner of [0,1]){
+    const a=trial();a.warm({speaking:true});
+    const r=a.start();
+    const p=r.send('试一试。');
+    r.prepare('zh-CN-x-shanghai');
+    assert.equal(a.sockets.length,2);
+    const selected=a.sockets[winner],unused=a.sockets[1-winner];
+    selected.open();selected.message(ready);
+    await tick();
+    assert.equal(unused.readyState,3);
+    assert.equal(a.sockets.length,3);
+    const next=a.sockets[2];next.open();
+    assert.deepEqual(next.sent,[]);
+    selected.message(audio(1,2));selected.message(final('FLUSHED'));await p;
+    const second=r.send('侬好呀。',{language:'zh-CN-x-shanghai'});
+    assert.equal(next.sent[0].language_code,'zh-CN-x-shanghai');
+    assert.equal(next.sent[0].session_id,selected.sent[0].session_id);
+    next.message(ready);next.message(audio(3,4));next.message(final('FLUSHED'));await second;
+    r.close();
+    assert.deepEqual(a.sockets.flatMap(s=>s.sent.filter(f=>f.event==='text').map(f=>f.content)),['试一试。','侬好呀。']);
+    assert.ok(a.sockets.every(s=>s.readyState===3));
+  }
+});
+
 test('abort and timeout during parallel init close both sockets without duplicate speech',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   for (const abort of [true,false]) {
@@ -1310,6 +1335,47 @@ function orderedTrial(options = {}) {
   const add=(text,render=text,language='fr',space=false)=>r.speech.add({text,render,language,space});
   return {sockets,bridge,r,add,captions,reports,fallback,audio};
 }
+
+test('queued switches back to Mandarin and on to a fourth clause warm one empty transport at a time',async t=>{
+  for(const cancel of [false,true]){
+    const {sockets,bridge,r,add,captions,fallback}=orderedTrial();
+    t.after(()=>bridge.close());
+    const phrases=[['auto','会啊。'],['zh-CN-x-shanghai','侬好呀。'],['zh','再试试。'],['fr','Bonjour !']];
+    for(const [language,text] of phrases){
+      r.speech.prepare(language);
+      add(text,text,language);
+    }
+    for(const [index,[language,text]] of phrases.entries()){
+      const ws=sockets[index];
+      if(!index)ws.open();
+      assert.equal(ws.sent[0].language_code,language);
+      assert.equal(ws.sent[0].session_id,sockets[0].sent[0].session_id);
+      ws.message(ready);
+      assert.deepEqual(ws.sent.slice(1),[{event:'text',content:text},{event:'flush'}]);
+      assert.equal(sockets.length,Math.min(phrases.length,index+2));
+      assert.ok(sockets.filter(s=>s.readyState!==3).length<=2);
+      const later=sockets[index+1];
+      if(later){
+        later.open();
+        assert.deepEqual(later.sent,[]);
+      }
+      if(cancel&&index===1){
+        await bridge.finishResponse(r,'cancelled');
+        assert.deepEqual(later.sent,[]);
+        break;
+      }
+      ws.message(audio(1,2));ws.message(final('FLUSHED'));
+      await tick();await tick();
+    }
+    if(!cancel){
+      await bridge.finishResponse(r);
+      assert.equal(captions.at(-1)[0],phrases.map(x=>x[1]).join(''));
+    }
+    bridge.close();
+    assert.deepEqual(fallback,[]);
+    assert.ok(sockets.every(s=>s.readyState===3));
+  }
+});
 
 test('a ready Seed 3 socket can take one queued continuation without losing controls or caption spaces',async()=>{
   const {sockets:[ws],bridge,r,add,captions,reports,fallback}=orderedTrial();
