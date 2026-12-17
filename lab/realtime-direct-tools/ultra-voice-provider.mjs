@@ -809,6 +809,9 @@ export class UltraVoiceBridge {
    * stands in for put away meanwhile), and its state at the end of every request. The conversation goes on as it was.
    */
   setGoal(goal) {
+    // An external mandate belongs on a fresh bridge, never on someone's live call.
+    if (goal?.isolated && (this.goal || this.history.length || this.tools.length || this.boardNotes))
+      throw Error('Isolated goals require a fresh, tool-free bridge');
     this.clearGoalNotes();
     if (this.speculation) {clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null;}
     const saved = this.goal?.saved ?? {tools: this.tools, instructions: this.instructions, boardNotes: this.boardNotes};
@@ -821,7 +824,7 @@ export class UltraVoiceBridge {
     this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
     // The call stays as it is (its rules, its picture hints, its board): the goal only adds its own.
     this.boardNotes = saved.boardNotes;
-    this.instructions = [saved.instructions, GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
+    this.instructions = [saved.instructions, goal.isolated ? '本次仅限当前委托。每轮参考最新目标进度，无关事务不办理，不切换到私人助理。' : GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
     this.goal = {...goal, saved};
   }
 
@@ -853,11 +856,11 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, leadIn = false, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
+  beginResponse({source, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
     const previous = this.response?.live ? this.response : null;
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor};
-    let after = !replace && !floor && previous ? previous.speech.done : null;
+    let after = !replace && !floor && previous ? previous.speech.done : audioGate;
     if (floor) response.behind = previous;
     this.responses.add(response);
     const announce = () => {
@@ -1281,6 +1284,34 @@ export class UltraVoiceBridge {
     this.queue.push({turn: true, typed: true});
     this.flushQueue();
     return true;
+  }
+
+  // Outbound only. Synthesize one short line in parallel with ringing. The
+  // shared speech queue gates even the first PCM, and close() aborts it.
+  prepareGreeting(text) {
+    if (!clean(text) || this.closed || !this.idle()) throw Error('Invalid opening');
+    let release;
+    const audioGate = new Promise(resolve => { release = resolve; });
+    const response = this.beginResponse({audioGate});
+    response.speech.add(text);
+    const finished = this.finishResponse(response);
+    return () => {
+      if (!release || this.closed || !response.live) return;
+      response.message = {role:'assistant',content:text};
+      this.history.push(response.message);
+      release();
+      release = null;
+      // A failed/empty warm TTS must not leave an imaginary greeting in
+      // history. Retry as ordinary speech only if nobody has taken the turn.
+      void finished.then(() => {
+        if (this.closed || response.cancelled || response.said.length) return;
+        const index = this.history.indexOf(response.message);
+        if (index < 0) return;
+        const last = index === this.history.length - 1;
+        this.history.splice(index,1);
+        if (last && this.idle()) this.speakProgress(text, {source:'phone-opening'});
+      });
+    };
   }
 
   triggerGreeting(text) {

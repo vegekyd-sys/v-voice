@@ -11,7 +11,6 @@
 //   drops                     names of the call's own tools it stands in for while it is on (they come back after)
 //   state()                   its current state, one short text: given to the model at the end of every request
 //   call(name, args)          runs one of its tools: a result for the model ({..., end: true} ends the goal)
-//   speechRate()              optional relative synthesis rate for this reply (0 = normal pace)
 //   ownsTurn()                true while the caller's words are the goal's to judge, not a turn of the model's
 //                             (a lesson in silent mode: the teacher is talking to the class)
 

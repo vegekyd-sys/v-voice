@@ -1365,3 +1365,34 @@ test('a handoff waits for speech, and a changed goal or an interrupted opening c
     b.close();
   }
 });
+
+test('isolated mandates cannot take over personal tools, history or a running lesson', () => {
+  const isolated = {isolated:true, tools:[], instructions:'仅沟通这次委托'};
+  const personal = harness().bridge;
+  assert.throws(() => personal.setGoal(isolated), /fresh/);
+  assert.equal(personal.tools.length, 2);
+  personal.close();
+  const clean = harness({tools:[]}).bridge;
+  clean.setGoal({kind:'lesson',tools:[]});
+  assert.throws(() => clean.setGoal(isolated), /fresh/);
+  assert.equal(clean.goal.kind, 'lesson');
+  clean.setGoal(null);
+  clean.history.push({role:'user',content:'前一轮'});
+  assert.throws(() => clean.setGoal(isolated), /fresh/);
+  clean.close();
+});
+
+test('an isolated goal can warm speech but releases audio and history once, on pickup only', async () => {
+  const h = harness({tools:[]});
+  h.bridge.setGoal({isolated:true,tools:[],instructions:'仅沟通这次委托'});
+  assert.doesNotMatch(h.bridge.instructions, /# 目标模式/);
+  const pickup = h.bridge.prepareGreeting('您好，我是 V。');
+  await settle();
+  assert.equal(h.audio.length, 0);
+  assert.equal(h.bridge.history.length, 0);
+  pickup(); pickup();
+  await settle();
+  assert.equal(h.audio.length, 1);
+  assert.equal(h.bridge.history.length, 1);
+  h.bridge.close();
+});
