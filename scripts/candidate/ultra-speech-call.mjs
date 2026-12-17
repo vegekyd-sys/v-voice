@@ -3,6 +3,7 @@
 // Inputs: mono 16 kHz PCM16LE. Suffix a stem with ! to speak over that answer on the next turn.
 // No production URL, gateway client, user history, tools or account identity. No local mic/speakers.
 // Emits one JSON line per synthetic turn. --save writes private 24 kHz PCM for listening.
+// --greeting includes the phone's actual greeting and waits for it to play out.
 // --require-seed3 rejects an otherwise successful call if any turn used fallback.
 import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -15,7 +16,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 
 const [,,dir, fixtures, transport, ...args] = process.argv;
 const strict = args.includes('--require-seed3');
-const ids = args.filter(arg => !['--save','--require-seed3'].includes(arg));
+const ids = args.filter(arg => !['--save','--greeting','--require-seed3'].includes(arg));
 if (strict && transport === '2') throw Error('Require ws or http to verify Seed 3');
 if (!dir || !fixtures || !['2','ws','http'].includes(transport) || !ids.length ||
     !ids.every(id => /^[a-zA-Z0-9_-]+!?$/u.test(id))) throw Error('Expected a voice directory, PCM directory, transport and synthetic fixture names');
@@ -62,7 +63,7 @@ const service = createDirectVoiceService({gateway, wsModule, ultra, loadContext:
       if (e.stage==='ultra-asr-discard' && ['missing','empty'].includes(e.reason)) item.reason=e.reason;
       for (const key of ['firstTextMs','firstReasoningMs','receivedTextMs','headersMs','finalToTextMs',
         'speculated','speculatedBeforeEndMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','asrCorrected',
-        'asrWaitMs','speechEndToFirstAudioMs','draftsStarted']) {
+        'asrWaitMs','asrTailMs','finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs','draftsStarted']) {
         if (Number.isFinite(e[key]) || typeof e[key]==='boolean') item[key]=e[key];
       }
       (row.diag??=[]).push(item);
@@ -144,12 +145,19 @@ try {
   while (!ready && !failed && clock()-start<15000) await pause(10);
   if (!ready) throw Error(failed || 'No ready event');
   console.log(JSON.stringify({model:route.model,transport,readyMs:clock()-start,output}));
-  for (const [index,id] of ids.entries()) {
-    const pcm=readFileSync(join(fixtures,id.replace(/!$/u,'')+'.pcm'));
-    const last=heard(pcm,1);
-    if (!last || pcm.length%2) throw Error('Empty or malformed fixture');
-    row={id,clears:0,overlap:playing}; chunks=[]; done=false; events.length=0; controls.clear();
+  for (let index=args.includes('--greeting')?-1:0; index<ids.length; index++) {
+    const greeting=index<0, id=greeting?'opening':ids[index];
+    const pcm=greeting?null:readFileSync(join(fixtures,id.replace(/!$/u,'')+'.pcm'));
+    const last=greeting?0:heard(pcm,1);
+    if (!greeting && (!last || pcm.length%2)) throw Error('Empty or malformed fixture');
+    row={id,clears:0,overlap:playing,...(greeting?{greeting:true}:{})};
+    chunks=[]; done=false; events.length=0; controls.clear();
+    const quiet=Buffer.alloc(640);
     const t=clock(); endAt=t+last/32;
+    if (greeting) {
+      quiet[8]=1; // Keep the ASR clock running without simulating speech.
+      socket.send(JSON.stringify({type:'greeting'}));
+    }
     // Never attribute the tail of a long answer to the next question.
     // Only an explicit ! can begin the next turn while audio is playing.
     for (let at=0; at<last/32+120000; at+=20) {
@@ -158,12 +166,15 @@ try {
         console.log(JSON.stringify({...row,failure:failed||'Call closed',requested:[...controls],events,blocked,done}));
         throw Error(failed || 'Call closed');
       }
-      socket.send(at*32<last ? pcm.subarray(at*32,at*32+640) : Buffer.alloc(640));
+      socket.send(at*32<last ? pcm.subarray(at*32,at*32+640) : quiet);
       if (id.endsWith('!') && row.firstVoiceMs!=null && clock()>endAt+row.firstVoiceMs+550) break;
-      if (done && clock()>=drained && at>last/32) { playback(false); break; }
+      if (done && clock()>=drained && at>last/32) {
+        playback(false);
+        if (!greeting || clock()>=drained+1000) break;
+      }
     }
     const out=Buffer.concat(chunks);
-    if (output) writeFileSync(join(output,index+'-'+id.replace(/!$/u,'')+'.pcm'),out,{mode:0o600});
+    if (output) writeFileSync(join(output,greeting?'opening.pcm':index+'-'+id.replace(/!$/u,'')+'.pcm'),out,{mode:0o600});
     console.log(JSON.stringify({...row,audioMs:Math.round(out.length/48),requested:[...controls],events,blocked,done}));
     if (blocked) throw Error('Fixture attempted a gateway action');
     if (strict && (!events.some(e => e.stage === 'ultra-tts-seed3') || events.some(e => e.stage !== 'ultra-tts-seed3'))) {
@@ -171,7 +182,8 @@ try {
     }
     if (row.inputs?.length > 1) throw Error('More than one caller turn for a single fixture');
     if (row.overlap && !row.clears) throw Error('Interruption was not acknowledged');
-    if (!row.input || row.firstVoiceMs==null || (!id.endsWith('!') && (!done || playing))) throw Error('Incomplete test call');
+    if (greeting && row.inputs?.length) throw Error('Unexpected caller speech during greeting');
+    if ((!greeting && !row.input) || row.firstVoiceMs==null || (!id.endsWith('!') && (!done || playing))) throw Error('Incomplete test call');
     if (/\[lang:|\[(?:chuckles|happy|laughs|sighs|whispering|excited)\]/iu.test(row.reply ?? '')) throw Error('Speech control in transcript');
   }
 } finally {

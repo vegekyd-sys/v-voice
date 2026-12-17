@@ -7,6 +7,8 @@
 // routing, changing only the speech instructions. No ASR or speech requests.
 // --only=tts sends identical synthetic replies (<stem>.txt) cut once with
 // the baseline chunker. No ASR or model. Fail closed on any fallback.
+// In this mode --language=zh-CN-x-shanghai, for example, requests a specific
+// pronunciation on Seed 3 while the baseline keeps its production interface.
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -15,12 +17,18 @@ import {parseArgs} from 'node:util';
 
 const {values,positionals} = parseArgs({allowPositionals:true, options:{
   redial:{type:'boolean'}, 'candidate-first':{type:'boolean'}, only:{type:'string',default:'all'},
+  language:{type:'string'},
 }});
 const [base,head,folder,...names] = positionals;
 if (!folder || !names.length || names.some(name=>!/^[a-zA-Z0-9_-]+$/u.test(name))) throw Error('Expected two packages, a fixture directory and synthetic PCM stems');
 
-const {only}=values;
+const {only,language='auto'}=values;
 if (!['all','asr','ultra','tts'].includes(only)) throw Error('Unknown stage');
+if (values.language !== undefined) {
+  if (only!=='tts') throw Error('--language is only valid with --only=tts');
+  const {pronunciation}=await import(pathToFileURL(resolve(head,'lab/realtime-direct-tools/seed3-expression.mjs')));
+  if (pronunciation(language)!==language) throw Error('Expected a canonical Seed 3 pronunciation code');
+}
 const now = () => Math.round(performance.now());
 function voiced(pcm, step, last=false) {
   let boundary=0;
@@ -100,6 +108,10 @@ async function adapter(dir,candidate) {
             }
           }
           if (e.stage==='ultra-tts-seed3') {
+            if (only==='tts') {
+              row.language=e.language;
+              if (e.language!==language) failed='wrong pronunciation';
+            }
             if (!row.seed3) {
               row.setupMs=e.setupMs;
               row.textToAudioMs=e.textToAudioMs;
@@ -122,10 +134,10 @@ async function adapter(dir,candidate) {
     prime(){bridge?.openSpeech?.prime?.();},
     prepare(){
       response=bridge.beginResponse({replace:true});
-      response.speech.anticipate?.('auto');
+      response.speech.anticipate?.(language);
     },
     async synthesize(pieces) {
-      for (const text of pieces) response.speech.add(candidate?{text,render:text,language:'auto'}:text);
+      for (const text of pieces) response.speech.add(candidate?{text,render:text,language}:text);
       await bridge.finishResponse(response);
       const out={...row,...playout(packets)};
       if (failed || row.status!=='completed' || out.firstVoiceMs==null ||
