@@ -304,7 +304,7 @@ test('contiguous recognition windows are one turn, independent packets and separ
   asr.close();
 });
 
-test('compact only digital silence, retain both clocks and restore caller time across consecutive gaps',async()=>{
+test('compact digital silence, retain both clocks and restore caller time across consecutive gaps',async()=>{
   const {streams: pair,create}=streams();
   const heard=[];
   const asr=multilingualAsr({onResult:e=>heard.push(...e.body.result.utterances)},create);
@@ -327,6 +327,51 @@ test('compact only digital silence, retain both clocks and restore caller time a
   assert.deepEqual(heard.map(u=>u.end_time),[1380,26500,28000,31020]);
   assert.deepEqual(heard.map(u=>u.start_time),[0,25900,1380,28000]);
   asr.close();
+});
+
+test('long near-silent hiss keeps a rolling onset through the heartbeat and both original clocks',async()=>{
+  const {streams:pair,create}=streams(),heard=[];
+  const a=multilingualAsr({onResult:e=>heard.push(...e.body.result.utterances)},create);
+  await a.connect();
+  let seed=37;
+  function hiss() {
+    const b=Buffer.alloc(640);
+    for (let i=0;i<b.length;i+=2) {
+      seed=(seed*16807)%2147483647;
+      b.writeInt16LE(Math.round((seed/2147483647-.5)*30),i);
+    }
+    return b;
+  }
+  const input=Array.from({length:148},hiss);
+  for (const frame of input) a.append(frame);
+  const soft=pcm(vowel(.02,-62,180));
+  a.append(soft);
+  const [live,multi]=pair;
+  // 1 s tail, 60 ms into the first heartbeat, plus 120 ms of
+  // continuously retained samples and the first new 20 ms of speech.
+  assert.equal(live.chunks.length,50+3+6+1);
+  assert.deepEqual(live.chunks,multi.chunks);
+  assert.deepEqual(live.chunks.slice(-10),[...input.slice(-9),soft]);
+  multi.onResult(event({...line('新一轮',1200),start_time:1180}));
+  assert.deepEqual(heard.map(u=>[u.start_time,u.end_time]),[[2960,2980]]);
+  a.close();
+});
+
+test('very soft sustained voice, sparse transients and stronger noise are not idle hiss',async()=>{
+  const {streams:pair,create}=streams();
+  const a=multilingualAsr({onResult(){}},create);
+  await a.connect();
+  const frames=[];
+  for(const chunk of [pcm(vowel(2,-71,155)),pcm(vowel(2,-51,220))]){
+    for(let i=0;i<chunk.length;i+=640) frames.push(chunk.subarray(i,i+640));
+  }
+  const sparse=Buffer.alloc(640);sparse.writeInt16LE(1,320);
+  const louder=Buffer.alloc(640);
+  for(let j=0;j<640;j+=2) louder.writeInt16LE((j%6)*31-70,j);
+  for(const p of [sparse,louder]) for(let j=0;j<95;j++)frames.push(p);
+  for(const p of frames)a.append(p);
+  for(const lane of pair)assert.deepEqual(lane.chunks,frames);
+  a.close();
 });
 
 test('an absent dialect ID only matters for a corrected Chinese turn with no competing label',async()=>{

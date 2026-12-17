@@ -58,42 +58,85 @@ function sentences(event, through) {
   return fresh;
 }
 
-// Long digital silence counts towards the provider's recognition window. A
-// question after 25 seconds of playback could be cut in half and each half
-// assigned a different language. Preserve the VAD tail and a 100 ms heartbeat
-// every two seconds. No level threshold: even one nonzero sample goes through.
-// Both streams see exactly the same packets. The bridge (echo, evidence and
-// speculation) always sees positions in the original microphone recording.
+// Long gaps containing a very low noise floor also count towards the
+// provider's recognition window. Protect even extremely soft structured
+// sound. A quiet vowel has strong adjacent correlation, unlike broadband
+// hiss. Do not gate on volume alone or modify the samples sent to ASR.
+function quietHiss(pcm) {
+  // Mono 16 kHz PCM16LE. Require at least 10 ms of evidence. A single
+  // transient above -60 dBFS keeps the whole packet.
+  if (!Buffer.isBuffer(pcm) || pcm.length < 320 || pcm.length > 3200 || pcm.length % 2) return false;
+  let energy = 0, adjacent = 0, previous = 0, crossings = 0;
+  for (let i = 0; i < pcm.length; i += 2) {
+    const sample = pcm.readInt16LE(i);
+    if (Math.abs(sample) > 32) return false;
+    energy += sample * sample;
+    adjacent += previous * sample;
+    if (previous * sample < 0) crossings++;
+    previous = sample;
+  }
+  const n = pcm.length / 2;
+  // RMS below -68 dBFS, frequent zero crossings and little
+  // correlation. Preserve sparse clicks, tone, DC and quiet speech.
+  return energy <= n * 13 ** 2 && crossings >= n / 4 && Math.abs(adjacent) * 4 < energy;
+}
+
+// Both recognizers get the same packets. Keep the full VAD tail, a 100 ms
+// heartbeat every two seconds, and the last 120 ms of low noise before a
+// new sound. The bridge always sees the original audio and timestamps.
 function microphoneClock(endWindowMs) {
   const bytesPerMs = 32;
   const tail = bytesPerMs * Math.max(1000, endWindowMs + 500);
-  const gaps = [];
-  let sent = 0, skipped = 0, quiet = 0, heartbeat = 0;
-  function keep(pcm) {
-    if (pcm.some(byte => byte !== 0)) { quiet = 0; heartbeat = 0; }
-    else {
-      quiet += pcm.length;
-      if (quiet > tail && heartbeat <= 0) {
-        skipped += pcm.length;
-        if (gaps.at(-1)?.at !== sent) {
-          gaps.push({at:sent});
-          // Beyond the two-minute evidence buffer, even in a muted call.
-          if (gaps.length > 128) gaps.shift();
-        }
-        gaps.at(-1).skipped = skipped;
+  const gaps = [], lead = [];
+  let sent = 0, skipped = 0, quiet = 0, heartbeat = 0, buffered = 0;
+  function skip(size) {
+    if (!size) return;
+    skipped += size;
+    if (gaps.at(-1)?.at !== sent) {
+      gaps.push({at:sent});
+      // Beyond the two-minute evidence buffer, even in a muted call.
+      if (gaps.length > 128) gaps.shift();
+    }
+    gaps.at(-1).skipped = skipped;
+  }
+  function forward(pcm, send) {
+    sent += pcm.length;
+    send(pcm);
+  }
+  function append(pcm, send) {
+    const silent = !pcm.some(byte => byte !== 0);
+    let keep = true;
+    quiet += pcm.length;
+    if (!silent && !quietHiss(pcm)) {
+      for (const part of lead) forward(part, send);
+      lead.length = buffered = quiet = heartbeat = 0;
+    } else if (quiet > tail) {
+      if (heartbeat > 0) {
+        heartbeat -= pcm.length;
+        quiet = tail;
+      } else {
+        keep = false;
         if (quiet >= tail + 1900 * bytesPerMs) {
           quiet = tail;
           heartbeat = 100 * bytesPerMs;
         }
-        return false;
       }
-      if (heartbeat > 0) {
-        heartbeat -= pcm.length;
-        quiet = tail;
+      // Even during a heartbeat, play from the front of the queue so
+      // an onset always gets the most recent samples, in original order.
+      if (!silent || lead.length) {
+        lead.push(Buffer.from(pcm));
+        buffered += pcm.length;
+        while (buffered > 120 * bytesPerMs) {
+          const part = lead.shift();
+          buffered -= part.length;
+          if (keep) forward(part, send);
+          else skip(part.length);
+        }
+        return;
       }
     }
-    sent += pcm.length;
-    return true;
+    if (keep) forward(pcm, send);
+    else skip(pcm.length);
   }
   function original(ms, start = false) {
     // At an omitted interval's boundary an end belongs to the preceding
@@ -101,7 +144,7 @@ function microphoneClock(endWindowMs) {
     const gap = gaps.findLast(g => start ? g.at <= ms * bytesPerMs : g.at < ms * bytesPerMs);
     return gap ? ms + gap.skipped / bytesPerMs : ms;
   }
-  return {keep, original};
+  return {append, original, close() { lead.length = buffered = 0; }};
 }
 
 /**
@@ -324,6 +367,16 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         recover('passed');
       }
     }});
+  function send(pcm) {
+    if (closed) return;
+    final.append(pcm);
+    if (previewLost) return;
+    if (previewReady) preview.append(pcm);
+    // Give both VADs the very same frame zero. One second of 16 kHz PCM
+    // bounds initialization backlog. A slow helper never stalls the main ASR.
+    else if ((bytes += pcm.length) <= 32000) queued.push(Buffer.from(pcm));
+    else losePreview();
+  }
   return {
     async connect() {
       preview.connect().then(() => {
@@ -336,18 +389,12 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       catch (error) { this.close(); throw error; }
     },
     append(pcm) {
-      if (closed || !pcm.length || !clock.keep(pcm)) return;
-      final.append(pcm);
-      if (previewLost) return;
-      if (previewReady) preview.append(pcm);
-      // Give both VADs the very same frame zero. One second of 16 kHz PCM
-      // bounds initialization backlog. A slow helper never stalls the main ASR.
-      else if ((bytes += pcm.length) <= 32000) queued.push(Buffer.from(pcm));
-      else losePreview();
+      if (!closed && pcm.length) clock.append(pcm, send);
     },
     close() {
       if (closed) return;
       closed = true;
+      clock.close();
       queued = [];
       clearTimeout(expiry);
       clearRescue();
