@@ -54,3 +54,16 @@ export function createZoomHold() {
     reset() { panel = null; low = 1; },
   };
 }
+
+// Galleries must not subtract each other's rendered heights: they can all
+// switch to fewer rows, see the space freed by their neighbours and switch
+// straight back. Share the remaining height between their grid rows instead.
+export function galleryBudget({room, gap, rows, pieces}) {
+  let reach = -Infinity;
+  for (const [top, bottom] of [...pieces].sort((a, b) => a[0] - b[0])) {
+    if (top >= reach) room -= bottom - top + gap;
+    else if (bottom > reach) room -= bottom - reach;
+    reach = Math.max(reach, bottom);
+  }
+  return Math.floor((room - gap * (rows - 1)) / rows);
+}
