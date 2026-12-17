@@ -124,7 +124,12 @@ export function seed3Routes(resolve = lookup, now = () => performance.now()) {
         if (!entries?.length) return done(Error('Seed3 DNS returned no addresses'));
         // Leave dual-stack address selection to Node.
         if (entries.every(e => e.family === entries[0].family)) {
-          const rank = a => a.address === avoid ? Infinity : cost(a.address);
+          // Two handshakes can start before either DNS result arrives.
+          // Resolve the sibling's address here, not when connect() began.
+          const other = avoid?.address;
+          // Do not divert a fresh connection away from the only proven
+          // fast edge just because a related socket is already there.
+          const rank = a => a.address === other && cost(other) >= STANDBY_CHECK_MS ? Infinity : cost(a.address);
           entries = entries.toSorted((a,b) => rank(a) - rank(b));
         }
         if (options.all) return done(null,entries);
@@ -141,6 +146,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
   const ready = Promise.withResolvers();
   let address;
   const lookup = (host, options, done) => routes.lookup(host,options,(error, result, family) => {
+    avoid = null; // a retained socket must not keep previous streams alive
     if (!error) address = options.all ? result[0]?.address : result;
     done(error,result,family);
   },avoid);
@@ -148,9 +154,26 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
     {headers, handshakeTimeout: timeoutMs, maxPayload: 4 * 1024 * 1024, lookup});
   let state = 'connecting', pending, failure, init, submitted = false;
   let openMs = Infinity, roundTripMs = Infinity, largestGap = 0, initAt;
+  let pingAt, observedAt = -Infinity;
   // A ping alone can look fast on a path which stalled on larger TLS
   // records. Budget for TCP, TLS and the upgrade before trusting a warm link.
-  const latency = () => Number.isFinite(roundTripMs) ? Math.max(roundTripMs, openMs / 4) : openMs;
+  const latency = () => Math.max(Number.isFinite(roundTripMs) ? Math.max(roundTripMs, openMs / 4) : openMs,
+    pingAt == null ? 0 : performance.now() - pingAt);
+  function probe() {
+    if (!socket.ping || socket.readyState !== WebSocket.OPEN || pending || pingAt != null ||
+        performance.now() - observedAt < 1500) return;
+    pingAt = performance.now();
+    socket.once('pong', () => {
+      const ms = performance.now() - pingAt;
+      // An init can have completed since this ping. Keep the slower
+      // observation for that handshake, and allow newer probes to recover.
+      roundTripMs = observedAt >= pingAt ? Math.max(roundTripMs, ms) : ms;
+      observedAt = performance.now();
+      pingAt = null;
+      if (state !== 'closed' && latency() > WARM_RTT_MS) routes.record(address, 3 * latency());
+    });
+    socket.ping();
+  }
   socket.once('upgrade', response => { address = response.socket?.remoteAddress; });
   const send = event => socket.send(JSON.stringify(event));
   function stop(error) {
@@ -190,14 +213,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
     if (state === 'closed') { socket.close(); return; }
     openMs = performance.now() - started;
     state = 'open';
-    if (!init && socket.ping) {
-      const sent = performance.now();
-      socket.once('pong', () => {
-        roundTripMs = performance.now() - sent;
-        if (state !== 'closed' && latency() > WARM_RTT_MS) routes.record(address, 3 * latency());
-      });
-      socket.ping();
-    }
+    if (!init) probe();
     pump();
   });
   socket.once('unexpected-response', (_request, response) => {
@@ -215,6 +231,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
         // Keep the slower of ping and init. A healthy ping can precede
         // a stalled ready, and a quick ready can mask a lossy connection.
         roundTripMs = Math.max(Number.isFinite(roundTripMs) ? roundTripMs : 0, performance.now() - initAt);
+        observedAt = performance.now();
         state = 'ready';
         ready.resolve(true);
         pump();
@@ -245,6 +262,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
   return {
     get closed() { return state === 'closed'; },
     get address() { return address; },
+    probe,
     get initialized() { return state === 'ready'; },
     get config() { return init; },
     canHandOff(standby) {
@@ -351,9 +369,16 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           spare = connect();
           clearTimeout(retry);
           retry = setTimeout(() => {
-            if (!denied && !alternate && !retained && spare.latency > WARM_RTT_MS) alternate = connect(spare.address);
+            if (!denied && !alternate && !retained && spare.latency > WARM_RTT_MS) alternate = connect(spare);
           }, STANDBY_CHECK_MS);
           retry.unref?.();
+        }
+        if (speaking) {
+          // Playback can leave a socket idle for seconds. Recheck idle
+          // links during ASR, without delaying text or pinging active audio.
+          retained?.stream.probe();
+          spare.probe();
+          alternate?.probe();
         }
         if (speaking && !retained) {
           // A short question can end while both handshakes are still stuck.
@@ -366,7 +391,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
               alternate.stop();
               alternate = null;
             }
-            alternate ??= connect(spare.latency > WARM_RTT_MS ? spare.address : undefined);
+            alternate ??= connect(spare.latency > WARM_RTT_MS ? spare : null);
           };
           clearTimeout(retry);
           refresh();
@@ -427,6 +452,12 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           if (pool[1].latency > FIRST_CLAUSE_SETUP_MS && pool[0].latency <= WARM_RTT_MS) pool.pop().stop();
           else pool.reverse();
         }
+        // A recently stalled idle connection can cost much more than
+        // starting a new context. Only switch if there is a verified spare.
+        if (previous && previous.stream.latency > FIRST_CLAUSE_SETUP_MS && pool[0]?.latency <= WARM_RTT_MS) {
+          previous.stream.stop();
+          previous = null;
+        }
         let stream = !old && transport === 'ws' ? previous?.stream ?? pool.shift() ?? connect() : null;
         let reserve = stream ? pool.shift() : null;
         for (const s of pool) s.stop();
@@ -440,7 +471,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           // a prediction. A third language or a script must get a fresh init.
           if (reserve?.config && (!inline || reserve.config.language_code !== language)) reserve.stop();
           stream = reserve && !reserve.closed ? reserve : connect();
-          reserve = !stream.initialized && stream.latency > WARM_RTT_MS ? connect(stream.address) : null;
+          reserve = !stream.initialized && stream.latency > WARM_RTT_MS ? connect(stream) : null;
           id = stream.config?.session_id ?? randomUUID();
           anticipated = previous = null;
         }
@@ -482,7 +513,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
                 return;
               }
               changePronunciation();
-              if (!reserve) reserve = connect(stream.address);
+              if (!reserve) reserve = connect(stream);
               // Even if both transports are connecting, let one send init
               // right on open instead of paying the RTT after the first word.
             }
@@ -591,7 +622,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
                   // Validate an independent session without submitting words.
                   // Only a later clause, after FLUSHED, can use this backup.
                   backupId = randomUUID();
-                  reserve = connect(stream.address);
+                  reserve = connect(stream);
                   reserve.prepare({...config, session_id:backupId});
                 }, continueText);
               } else {

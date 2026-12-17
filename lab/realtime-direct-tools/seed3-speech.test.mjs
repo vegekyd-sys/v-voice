@@ -155,9 +155,9 @@ test('Seed 3 prefers recent fast edges only among current OS DNS answers',async(
   assert.deepEqual(await read(),[c,b,a]);
   assert.deepEqual(addresses,[a,b,c]);
   assert.deepEqual(await read(false),c);
-  assert.deepEqual(await read(true,c.address),[b,a,c]);
+  assert.deepEqual(await read(true,{address:c.address}),[c,b,a]);
   addresses=[c];
-  assert.deepEqual(await read(false,c.address),c);
+  assert.deepEqual(await read(false,{address:c.address}),c);
   addresses=[a,b];
   assert.deepEqual(await read(),[b,a]);
   addresses=[v6,a,b,c];
@@ -1201,4 +1201,39 @@ test('queued speech remains separate across changes of language, handoffs, prote
     assert.equal(ws.readyState,3);
     bridge.close();
   }
+});
+
+test('a simultaneous standby lookup can avoid the primary even when its address was unknown at start',async()=>{
+  let deliver;
+  const routes=seed3Routes((_host,_opts,resolve)=>{deliver=resolve;});
+  const primary={};
+  const read=new Promise(resolve=>routes.lookup('voice.example.test',{all:true},(e,a)=>{assert.ifError(e);resolve(a);},primary));
+  const first={family:4,address:'192.0.2.1'},second={family:4,address:'192.0.2.2'};
+  primary.address=first.address;
+  deliver(null,[first,second]);
+  assert.deepEqual(await read,[second,first]);
+});
+
+test('a stale idle path with no pong yields to a measured healthy empty connection during ASR',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial(),last=await completedCallTurn(a);
+  let pings=0;
+  last.ping=()=>{pings++;};
+  a.warm();
+  const idle=a.sockets[1];idle.ping=()=>{};
+  now=100;idle.open();now=175;idle.emit('pong');
+  now=1850;a.warm({speaking:true});a.warm({speaking:true});
+  assert.equal(pings,1);
+  assert.equal(idle.sent.length,0);
+  now=1920;idle.emit('pong');
+  now=2250;
+  const next=a.start(()=>true);
+  assert.equal(last.sent.at(-1).event,'close');
+  const spoken=next.send('又见面啦。');
+  assert.equal(idle.sent[0].event,'init');
+  idle.message(ready);idle.message(audio(5,6));idle.message(final('FLUSHED'));await spoken;
+  assert.equal(idle.sent.filter(e=>e.event==='text').length,1);
+  assert.deepEqual(a.old,[]);
+  next.close();a.release();
 });
