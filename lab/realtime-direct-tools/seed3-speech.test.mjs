@@ -1167,6 +1167,41 @@ test('a long playback tail preserves a flushed same-call stream for the next que
   }
 });
 
+test('a caller after playback can finish a question before the old idle clock retires speech',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const kind of ['same','switch','silent']) {
+    const a=trial(),prior=await completedCallTurn(a);
+    a.warm({playbackMs:6000});
+    const spare=a.sockets[1];spare.open();
+    // Playback still has 6 seconds to go when synthesis finishes. A foreign
+    // question can have no partial at all before the final arrives 3.5 s later.
+    t.mock.timers.tick(6000);
+    if (kind==='same') a.warm({speaking:true});
+    t.mock.timers.tick(3500);
+    if (kind==='silent') {
+      t.mock.timers.tick(4501);
+      assert.ok(a.sockets.every(ws=>ws.readyState===3));
+      continue;
+    }
+    const next=a.start(()=>true);
+    const language=kind==='same'?'auto':'fr';
+    next.anticipate(language);
+    if (kind==='switch') {
+      assert.deepEqual(spare.sent.map(e=>e.event),['init']);
+      assert.equal(spare.sent[0].language_code,'fr');
+      spare.message(ready);
+    } else assert.deepEqual(spare.sent,[]);
+    const chosen=kind==='same'?prior:spare;
+    const p=next.send('OK.',{language});
+    assert.equal(chosen.sent.at(-1).event,'flush');
+    assert.equal(a.sockets.flatMap(s=>s.sent).filter(m=>m.event==='text').length,2);
+    chosen.message(audio(3,4));chosen.message(final('FLUSHED'));
+    await p;next.close();a.release();
+    assert.ok(a.sockets.every(ws=>ws.readyState===3));
+    assert.deepEqual(a.old,[]);
+  }
+});
+
 test('a language change can finish init during inference while an eligible previous stream stays available',async()=>{
   for (const actual of ['auto','fr','ja']) {
     const a=trial(), prior=await completedCallTurn(a);

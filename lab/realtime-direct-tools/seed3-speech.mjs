@@ -378,6 +378,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
       const voice = VOICES.get(speaker);
       // Keep a denied project off the critical path for the rest of this call.
       let denied = false, spare, alternate, expiry, retry, retained, idle;
+      const pauseMs = Math.min(timeoutMs, 8000);
       // A completed stream can stay with the same caller for a short pause.
       // It never joins the empty standby pool, even after a language change.
       const withdraw = () => {
@@ -439,11 +440,11 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           retry = setTimeout(refresh, 2 * STANDBY_CHECK_MS);
           retry.unref?.();
         }
-        // Synthesis can finish many seconds before playback. Keep an empty
-        // transport available through that tail, and bound both timers even
-        // if the client never reports a playback stop.
-        const tail = Math.min(MAX_PLAYBACK_IDLE_MS, Math.max(0, playbackMs) + 2500);
-        if (retained && tail > Math.min(timeoutMs, 8000)) {
+        // Count the caller's pause from playout, not the last server packet.
+        // Foreign speech may have no partial to warm a replacement before
+        // the final arrives. Bound both timers even without a playback stop.
+        const tail = Math.min(MAX_PLAYBACK_IDLE_MS, Math.max(0, playbackMs) + pauseMs);
+        if (retained && tail > pauseMs) {
           clearTimeout(idle);
           idle = setTimeout(discard,tail);
           idle.unref?.();
@@ -723,7 +724,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
                 expiry = setTimeout(release,timeoutMs);
                 expiry.unref?.();
               }
-              idle = setTimeout(discard, Math.min(timeoutMs, 8000));
+              idle = setTimeout(discard, pauseMs);
               idle.unref?.();
             }
             stop();
