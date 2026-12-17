@@ -61,14 +61,32 @@ export function createSpokenCursor({now = () => performance.now()} = {}) {
  * `progress(text, index)` is spokenProgress for this scene.
  */
 const everyPiece = scene => scene.blocks.flatMap(block => [block.id, ...(block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? []).map(item => `${block.id}/${item.id}`)]);
+/**
+ * A lesson's page as far as its first `lines` lines (`say`, the screen's script): what is still to come of it. The
+ * script stands in for V's voice, so a piece lights at the same words it would light at when V says them.
+ */
+export function scriptProgress(scene, say, lines) {
+  const script = (say ?? []).map(line => String(line ?? '').trim()).filter(Boolean);
+  const heard = script.slice(0, Math.max(0, lines)).join('');
+  return spokenProgress(scene, script.join(''), lines >= script.length ? Array.from(script.join('')).length + 1 : Array.from(heard).length);
+}
+
 export function createLessonGate({now = () => Date.now(), patienceMs = 15000} = {}) {
   let serial = null, spoke = false, since = 0, shown = new Set();
   return {
-    view({scene, text, speaking, progress, speaksOf, unspoken}) {
+    /**
+     * `lesson` (the page is the screen the class is on): `say` its script, `shown` how many of its lines are on the page
+     * whatever V says (heard before V was cut off and the page was put back; clicked through by the teacher), `manual`
+     * the teacher is clicking through it (「我来讲」): the page shows those lines and nothing V says lights more.
+     */
+    view({scene, text, speaking, progress, speaksOf, unspoken, lesson = null}) {
       if (!scene.lesson || !scene.blocks.length) return speaking && scene.blocks.length ? progress() : null;
+      if (lesson?.manual) return scriptProgress(scene, lesson.say, lesson.shown);
       // A picture drawn for words V is already saying has nothing to wait for:
       // what has been said shows at once, the rest as the voice gets there.
       if (scene.serial !== serial) { serial = scene.serial; spoke = scene.late === true; since = now(); shown = new Set(); }
+      // (Put back after a talk: what was said before stays lit, instead of waiting dark for V to say it again — 12-17.)
+      if (lesson?.shown > 0) { const left = scriptProgress(scene, lesson.say, lesson.shown).ahead; for (const id of everyPiece(scene)) if (!left.includes(id)) shown.add(id); }
       const pieces = unspoken(scene).ahead;
       // What has appeared stays: a later reply that happens to use a piece's
       // words again ("对啦，小火龙怕水") must not take it off the page. Nor is a piece that
@@ -82,7 +100,7 @@ export function createLessonGate({now = () => Date.now(), patienceMs = 15000} = 
       };
       if (speaking && (spoke || speaksOf(scene, text))) { spoke = true; return following(); }
       // Not begun (and not given up on): nothing is shown yet.
-      if (!spoke && now() - since < patienceMs) return unspoken(scene);
+      if (!spoke && now() - since < patienceMs) { const waiting = unspoken(scene); return {...waiting, ahead: waiting.ahead.filter(id => !shown.has(id))}; }
       visible([]);
       return speaking ? following() : null;
     },

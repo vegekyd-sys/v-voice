@@ -245,10 +245,10 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
 /** Says a piece of text in a V voice: calls `onPcm` with 24 kHz mono PCM16 as it arrives. */
 export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000} = {}) {
   if (!apiKey) return null;
-  return async function speak(text, {speaker, signal, onPcm}) {
+  return async function speak(text, {speaker, signal, onPcm, speechRate = 0}) {
     const response = await fetchImpl(TTS_ENDPOINT, {method: 'POST', signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(timeoutMs)]),
       headers: {'Content-Type': 'application/json', 'X-Api-Key': apiKey, 'X-Api-Resource-Id': TTS_RESOURCE, 'X-Api-Request-Id': randomUUID()},
-      body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE}}})});
+      body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE, ...(speechRate ? {speech_rate: speechRate} : {})}}})});
     if (!response.ok || !response.body) throw Error(`TTS HTTP ${response.status}`);
     const decoder = new TextDecoder();
     let pending = '', carry = Buffer.alloc(0);
@@ -276,7 +276,7 @@ export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000}
  * audio goes out only after the piece before it, and after `after` (the reply it follows) has gone out.
  * `started(piece)` as a piece's first audio goes out, `emit(pcm, piece)` for its audio.
  */
-function createOrderedSpeech({speak, speaker, emit, started, failed, after = null, beforeFirst, ahead = 2}) {
+function createOrderedSpeech({speak, speaker, speechRate, emit, started, failed, after = null, beforeFirst, ahead = 2}) {
   const pieces = [], controller = new AbortController();
   let closed = false, running = 0, next = 0, waiting = Boolean(after), wake = null, finished, at = 0, last = Infinity;
   const done = new Promise(resolve => { finished = resolve; });
@@ -289,7 +289,7 @@ function createOrderedSpeech({speak, speaker, emit, started, failed, after = nul
     while (!signal.aborted && running < ahead && next < pieces.length && next <= last && (!waiting || next < ahead)) {
       const index = next++, piece = pieces[index];
       running++;
-      void speak(piece.text, {speaker, signal, onPcm: pcm => {
+      void speak(piece.text, {speaker, speechRate, signal, onPcm: pcm => {
         if (!signal.aborted && index <= last) { piece.audio.push(pcm); poke(); }
       }})
         .catch(error => { if (!signal.aborted && index <= last) failed?.(error, piece); })
@@ -769,7 +769,7 @@ export class UltraVoiceBridge {
    * The request's messages. Each tool call is followed by its result whatever came in between (the caller may have
    * spoken while it ran), or by word that it is still running; a result whose call was trimmed away is left out.
    */
-  messagesWith(extra, receiptId) {
+  messagesWith(extra, receiptId, includeGoal = true) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const messages = [{role: 'system', content: this.instructions}];
     for (const {role, content, tool_calls} of this.history) {
@@ -792,7 +792,7 @@ export class UltraVoiceBridge {
       }
     }
     // The call's goal (call-goal.mjs): where it stands, read on every request, after the conversation.
-    const goal = this.goal ? goalNote(this.goal) : '';
+    const goal = includeGoal && this.goal ? goalNote(this.goal) : '';
     if (goal) messages.push({role: 'system', content: goal});
     if (extra) messages.push(extra);
     return messages;
@@ -809,6 +809,9 @@ export class UltraVoiceBridge {
    * stands in for put away meanwhile), and its state at the end of every request. The conversation goes on as it was.
    */
   setGoal(goal) {
+    // An external mandate belongs on a fresh bridge, never on someone's live call.
+    if (goal?.isolated && (this.goal || this.history.length || this.tools.length || this.boardNotes))
+      throw Error('Isolated goals require a fresh, tool-free bridge');
     this.clearGoalNotes();
     if (this.speculation) {clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null;}
     const saved = this.goal?.saved ?? {tools: this.tools, instructions: this.instructions, boardNotes: this.boardNotes};
@@ -853,7 +856,7 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
+  beginResponse({source, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
     const previous = this.response?.live ? this.response : null;
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor};
@@ -891,7 +894,9 @@ export class UltraVoiceBridge {
       after = after ? Promise.all([after, response.gate]) : response.gate;
       this.pendingTurn = response;
     }
-    response.speech = createOrderedSpeech({speak: this.speak, speaker: this.speaker, after,
+    // Snapshot pacing once per reply; queued pieces must not pick up a later turn's mode.
+    const speechRate = source || leadIn ? 0 : this.goal?.speechRate?.() ?? 0;
+    response.speech = createOrderedSpeech({speak: this.speak, speaker: this.speaker, speechRate, after,
       beforeFirst: () => response.inputWait,
       started: piece => {
         if (!response.live) return;
@@ -976,7 +981,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({receiptId, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+  async runTurn({receiptId, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
@@ -984,7 +989,7 @@ export class UltraVoiceBridge {
     if (floor && !note) {
       note = ultraFloorNote(this.floorPosition ?? null);
     }
-    const response = this.beginResponse({replace: speechEnd !== null, floor, holdMs, waitForTail});
+    const response = this.beginResponse({leadIn, replace: speechEnd !== null, floor, holdMs, waitForTail});
     response.duringTool = this.toolsOut();
     if (response.duringTool && speechEnd !== null) this.calls.followedUp();
     response.callerTurn = speechEnd !== null;
@@ -1003,7 +1008,7 @@ export class UltraVoiceBridge {
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
-      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId), tools: this.tools, signal: response.controller.signal});
+      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn), tools: leadIn ? [] : this.tools, signal: response.controller.signal});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         while (response.inputWait) await response.inputWait;
@@ -1110,6 +1115,7 @@ export class UltraVoiceBridge {
       }
     }
     this.request.onDiagnostic?.(report);
+    if (leadIn) return !response.cancelled && !failure && !calls?.length && response.said.length > 0;
   }
 
   callTool(call) {
@@ -1228,9 +1234,9 @@ export class UltraVoiceBridge {
 
   clearGoalNotes() { this.queue = this.queue.filter(item => !item.goalNote); }
 
-  queueGoalNote(text) {
+  queueGoalNote(text, leadIn) {
     if (!this.goal || !clean(text) || this.closed) return false;
-    this.queue.push({note: clean(text), goalNote: true});
+    this.queue.push({note: clean(text), goalNote: true, leadIn});
     this.flushQueue();
     return true;
   }
@@ -1251,6 +1257,16 @@ export class UltraVoiceBridge {
     const item = this.queue[0];
     if ((item.note !== undefined || item.turn) && this.toolsOut()) return;
     this.queue.shift();
+    if (item.leadIn) {
+      // A conversational handoff is its own reply. Wait for actual speech, not text generation.
+      const goal = this.goal, turn = this.turnSeq;
+      const valid = () => !this.closed && !this.held && this.goal === goal && this.turnSeq === turn && item.leadIn.current();
+      if (!valid()) return this.flushQueue();
+      void this.runTurn({note: item.leadIn.note, leadIn: true}).then(spoken => {
+        if (spoken && valid()) this.queueGoalNote(item.note);
+      });
+      return;
+    }
     if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null, result: item.result === true}); return; }
     const response = this.beginResponse({source: item.source});
     response.message = {role: 'assistant', content: item.text};

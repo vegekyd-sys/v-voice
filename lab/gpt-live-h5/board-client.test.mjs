@@ -298,3 +298,22 @@ test('a script gone on on pages beside its own: the screen turns as the voice co
   const {more, ...opened} = second;
   assert.equal(createPageFollower().page({scene: opened, canvas, text, index: at('服务在跑')}), opened);
 });
+
+test('a lesson page put back after a talk keeps lit what was said; clicked through by the teacher, it shows line by line', async () => {
+  const {createLessonGate} = await import('./board-client.mjs');
+  const {applyOp, emptyScene, speaksOf, spokenProgress, unspoken} = await import('./board-scene.mjs');
+  const say = ['杰尼龟喷水。', '小火龙怕水。'];
+  const scene = [{op: 'scene', title: '谁怕谁', lesson: true}, {op: 'put', block: {id: 'f', t: 'flow', nodes: [{id: 'a', label: '杰尼龟', q: '杰尼龟喷水'}, {id: 'b', label: '小火龙', q: '小火龙怕水'}], edges: [['a', 'b', '打得过']]}}].reduce(applyOp, emptyScene());
+  const gate = createLessonGate({now: () => 0});
+  const view = (text, speaking, index, lesson) => gate.view({scene, text, speaking, speaksOf, unspoken, lesson, progress: () => spokenProgress(scene, text, index)});
+  // Put back with one line said: that line is up before V has said a word, the rest waits for V.
+  assert.deepEqual(view('', false, 0, {say, shown: 1}).ahead, ['f/b', 'f/a>b']);
+  assert.deepEqual(view('小火龙怕水。', true, 1, {say, shown: 1}).ahead, ['f/b', 'f/a>b']);
+  assert.deepEqual(view('小火龙怕水。', true, 6, {say, shown: 1}).ahead, []);
+  // 「我来讲」: only the lines clicked through, whatever is said.
+  const manual = createLessonGate({now: () => 0});
+  const step = shown => manual.view({scene, text: '小火龙怕水。', speaking: true, speaksOf, unspoken, progress: () => null, lesson: {say, shown, manual: true}});
+  assert.deepEqual(step(0).ahead, ['f/a', 'f/b', 'f/a>b']);
+  assert.equal(step(1).focus, 'f/a');
+  assert.deepEqual(step(2).ahead, []);
+});

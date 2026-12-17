@@ -1,7 +1,7 @@
 // The phone-first call page. V is the subject: a large portrait whose light
 // shows speaking, listening and thinking; one short status line; and the
 // current turn of the conversation below it. All state comes from call-view.mjs.
-import React, {memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
 import {clock, resolveStatus, splitTurns, voiceChoice} from '../call-view.mjs';
@@ -15,6 +15,7 @@ import {modelTraits} from '../model-traits.mjs';
 import {emptyScene} from '../board-scene.mjs';
 const liveOnlyScene = emptyScene();
 import {boardNowLine} from '../board-client.mjs';
+import {LessonHome, LessonMode} from './lesson-call.jsx';
 
 const Icon = ({d, children}) => <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">{d ? <path d={d} /> : children}</svg>;
 const PHONE = 'm8.5 3.5 2.1 4.4-2.3 2.3a15.5 15.5 0 0 0 5.5 5.5l2.3-2.3 4.4 2.1v3a2 2 0 0 1-2.2 2C10.4 20 4 13.6 3.5 5.7a2 2 0 0 1 2-2.2h3Z';
@@ -645,6 +646,9 @@ function CallPage({view, actions, options}) {
   const wide = viewport.width >= 701;
   const width = Math.min(viewport.width, 560), {height} = viewport;
   const compact = inCall && !wide && (overflow || height < 560 || state.composer.open && height < 700);
+  // A lesson on the call (a goal of the call's): its screens are pages of the call's own board, drawn and followed as
+  // any page is; the page adds only the explain / silent switch.
+  const lessonState = inCall ? state.lessonState : null;
   const scene = inCall && (!state.tvHost || state.tvLayout === 'full') && (state.board?.blocks.length || state.board?.title) ? state.board : null;
   const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
@@ -719,7 +723,10 @@ function CallPage({view, actions, options}) {
   const cameraLine = state.callerCaption ? {who:'user',text:state.callerCaption}
     : spokenLine?.text && (spokenLine.who === 'v' || lastRow?.role !== 'assistant') ? spokenLine
     : lastRow ? {who:lastRow.role === 'user' ? 'user' : 'v',text:lastRow.text} : null;
-  const nowLine = !wide && !history && (cameraVisible ? cameraLine : board?.cue ? spokenLine : null);
+  // Stored lessons do not always have cue metadata. Use the sentence under
+  // playback rather than letting the full transcript compete with the board.
+  const lessonLine = !wide && lessonState && board && !cameraVisible && !history;
+  const nowLine = !wide && !history && (cameraVisible ? cameraLine : lessonLine ? (state.callerCaption || !spokenLine?.text ? cameraLine : spokenLine) : board?.cue ? spokenLine : null);
   // The report's card is in the conversation; under a cue page on a phone the conversation is one line,
   // so it is opened first (11/15: the button did nothing).
   const openReport = () => {
@@ -730,7 +737,9 @@ function CallPage({view, actions, options}) {
     requestAnimationFrame(() => requestAnimationFrame(() => { card()?.click(); setHistory(false); }));
   };
   // With a picture up, the picture is the subject and V sits beside it.
+  // (In class on a wide screen V is the page's second subject, beside the lesson: large, under it at the left.)
   const size = !inCall ? Math.min(width * .72, height * .4, 300)
+    : lessonState && !cameraVisible ? (wide ? Math.min(164, viewport.width * .135, height * .21) : 44)
     : (cameraVisible || board) ? (wide ? Math.min(92, height * .13) : 48)
     : wide ? Math.min(viewport.width * .26, height * .48, 360)
     : history ? 52 : compact ? Math.min(width * .38, height * .2, 150) : Math.min(width * .62, height * .3, 250);
@@ -756,12 +765,14 @@ function CallPage({view, actions, options}) {
       </button>
       <main ref={main} className="call-page" data-call={state.call} data-confirmation={Boolean(state.confirmation)} data-voice={voice} data-work={String(working)}
         data-alert={status && ['error', 'warn'].includes(status.key) ? status.key : undefined} data-history={String(!wide && history)} data-compact={String(compact)}
-        data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined}
+        data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined} data-lesson={lessonState ? 'true' : undefined}
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
         <header className="topbar" aria-live="off">
           {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}
-          {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>看画面</button>}
+          {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>{lessonState ? '看课件' : '看画面'}</button>}
         </header>
+        {lessonState && wide && <LessonMode state={state} actions={actions} />}
+        {lessonState && wide && <LessonCaptions rows={replyRows} spoken={spokenLine} callerCaption={state.callerCaption} />}
         <section className="stage" aria-label="V">
           <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
           {!inCall && (
@@ -791,6 +802,7 @@ function CallPage({view, actions, options}) {
             </div>
           )}
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
+          {lessonState && !wide && <LessonMode state={state} actions={actions} />}
         </section>
         {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
         </div>}
@@ -802,7 +814,10 @@ function CallPage({view, actions, options}) {
           <aside className="chat-panel" aria-label="聊天内容">
             {nowLine
               // A phone with a cue page: the page is the subject; under it only what V is saying now. Tap for the whole conversation.
-              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</button>
+              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">
+                  {lessonLine ? <><b>{nowLine.who === 'user' ? '你' : 'V'}</b><span>{nowLine.text}</span></>
+                    : <>{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</>}
+                </button>
               : <Conversation photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
             {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight} />}
           </aside>
@@ -814,9 +829,35 @@ function CallPage({view, actions, options}) {
   );
 }
 
+/**
+ * In class on a wide screen the conversation is subtitles under the lesson: what V is saying now, and what the caller
+ * said last while it is fresh (so they see they were heard) — not a chat beside the page, which pulled the eye away.
+ */
+function LessonCaptions({rows, spoken, callerCaption}) {
+  const lastUser = rows.findLast(row => row.role === 'user'), lastV = rows.findLast(row => row.role === 'assistant');
+  const now = Date.now();
+  const heard = callerCaption || (lastUser && (!lastV || (lastUser.at ?? 0) >= (lastV.at ?? 0) || now - (lastUser.at ?? 0) < 6000) ? lastUser.text : '');
+  // V's line: the sentence the voice is on (boardNowLine), else the end of V's last reply.
+  // (Only while it is a sentence of V's latest reply: the voice's place could still be in a reply before it.)
+  const said = spoken?.who === 'v' && spoken.text && lastV?.text?.includes(spoken.text) ? spoken.text : lastV ? (String(lastV.text).match(/[^。！？!?]+[。！？!?]*\s*$/u)?.[0] ?? lastV.text) : '';
+  return (
+    <div className="lesson-captions" aria-live="polite">
+      {heard && <p className="lesson-caption" data-who="user"><b>你</b><span>{heard}</span></p>}
+      {said && <p className="lesson-caption" data-who="v"><b>V</b><span>{said}</span></p>}
+    </div>
+  );
+}
+
 /** Renders synchronously so the call engine can bind its elements right after. */
+function CallRoot({view, actions, options}) {
+  const state = useView(view);
+  // Before the class: the lesson's own cover. In class: the call page itself, with the lesson on it.
+  if (state.lesson && (state.call === 'idle' || state.call === 'dialing') && !state.lessonState) return <LessonHome state={state} actions={actions} />;
+  return <CallPage view={view} actions={actions} options={options} />;
+}
+
 export function mountCallUi(document, view, {actions, renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}) {
   const root = createRoot(document.getElementById('app'));
-  flushSync(() => root.render(<CallPage view={view} actions={actions} options={{renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}} />));
+  flushSync(() => root.render(<CallRoot view={view} actions={actions} options={{renderAssistant, onDocumentShown, loadBoardPhoto, boardWorks}} />));
   return root;
 }

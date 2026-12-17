@@ -1,0 +1,85 @@
+/* The lesson preview page (lesson.html). The board itself is styled by styles.css, exactly as in a call. */
+html, body { height: 100%; margin: 0; }
+body { background: #f6f3f9; color: #2d2536; font-family: "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
+#lesson-app { height: 100%; }
+.lp-empty { display: grid; place-items: center; height: 100%; color: #7b7186; font-size: 17px; }
+.lp {
+  --line: #ebe4f1; --soft: #faf8fc; --ink: #2d2536; --muted: #857b90; --pen: #d74970;
+  height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 380px; grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "top top" "stage script";
+  background: radial-gradient(1100px 600px at 30% -10%, #fff 0%, transparent 70%), #f5f2f8;
+}
+.lp-top { grid-area: top; display: flex; align-items: center; gap: 14px; padding: 12px 22px; border-bottom: 1px solid var(--line); background: #ffffffe6; backdrop-filter: blur(10px); position: relative; z-index: 3; }
+.lp-rail-toggle { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px 0 10px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+.lp-rail-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.lp-rail-toggle[aria-expanded="true"] { background: #f3edf8; border-color: #dccdea; }
+.lp-heading { min-width: 0; flex: 1 1 auto; }
+.lp-heading h1 { margin: 0; font-size: 18px; font-weight: 750; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-heading p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.lp-status { flex: none; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 650; background: #efe9f4; color: #6d5e7d; }
+.lp-status[data-tone="live"] { background: #dff5ea; color: #19794b; }
+.lp-status[data-tone="changed"] { background: #fff0d6; color: #9a5d00; }
+.lp-actions { flex: none; display: flex; gap: 8px; align-items: center; }
+.lp-actions :is(button, a) { font: inherit; font-size: 13.5px; font-weight: 650; border-radius: 10px; padding: 8px 14px; cursor: pointer; text-decoration: none; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+.lp-actions .lp-primary { background: var(--pen); border-color: var(--pen); color: #fff; }
+.lp-actions .lp-primary:disabled { background: #ece6f1; border-color: #ece6f1; color: #8f8599; cursor: default; }
+/* The table of contents: folded away, opened over the page from the 目录 button. */
+.lp-scrim { position: fixed; inset: 0; z-index: 4; background: #2d253626; }
+.lp-rail { position: fixed; z-index: 5; top: 0; bottom: 0; left: 0; width: min(300px, 86vw); overflow-y: auto; padding: 18px 12px; background: #fff; box-shadow: 24px 0 48px -28px #4d356080; display: flex; flex-direction: column; gap: 2px; animation: lp-rail-in .18s ease-out; }
+.lp-rail[hidden], .lp-scrim[hidden] { display: none; }
+@keyframes lp-rail-in { from { transform: translateX(-16px); opacity: 0; } }
+.lp-rail-head { margin: 2px 10px 10px; font-size: 15px; font-weight: 750; }
+.lp-rail-head small { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.lp-rail button { display: flex; gap: 10px; align-items: baseline; text-align: left; font: inherit; font-size: 14px; padding: 9px 10px; border-radius: 10px; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.lp-rail button:hover { background: var(--soft); }
+.lp-rail button b { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #ece5f2; font-size: 12px; color: #6d5e7d; }
+.lp-rail button[aria-current] { background: #f6eff9; }
+.lp-rail button[aria-current] b { background: var(--pen); color: #fff; }
+.lp-stage { grid-area: stage; min-height: 0; min-width: 0; display: flex; padding: 14px 10px 14px 18px; }
+.lp-board { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; }
+.lp-board .board-close { display: none; }
+/* The script, on the right: where the screen is, the rehearsal, the lines, and the notes. */
+.lp-script { grid-area: script; min-height: 0; overflow-y: auto; margin: 14px 18px 14px 4px; padding: 18px 20px 20px; border-radius: 18px; background: #fff; box-shadow: 0 1px 0 #fff inset, 0 0 0 1px var(--line), 0 26px 50px -42px #4d356099; display: flex; flex-direction: column; gap: 14px; }
+.lp-script-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lp-where span { font-size: 12px; font-weight: 650; letter-spacing: .04em; color: var(--pen); }
+.lp-where h2 { margin: 3px 0 0; font-size: 19px; line-height: 1.3; font-weight: 750; }
+.lp-pager { flex: none; display: flex; gap: 6px; }
+.lp-pager button { width: 34px; height: 32px; border-radius: 9px; border: 1px solid var(--line); background: #fff; font-size: 18px; color: var(--ink); cursor: pointer; }
+.lp-pager button:disabled { opacity: .35; cursor: default; }
+.lp-play { display: flex; gap: 8px; }
+.lp-play-main { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 42px; border: 0; border-radius: 12px; background: linear-gradient(135deg, #e35a7e, #c9375f); color: #fff; font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; box-shadow: 0 12px 22px -16px #d74970; }
+.lp-play-main[data-on] { background: #2d2536; box-shadow: none; }
+.lp-play-main svg { width: 16px; height: 16px; fill: currentColor; }
+.lp-mute { flex: none; width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+.lp-mute svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.lp-mute[aria-pressed="true"] { color: var(--muted); background: var(--soft); }
+.lp-lines { margin: 0; padding: 0; list-style: none; counter-reset: line; display: grid; gap: 2px; }
+.lp-lines li { counter-increment: line; }
+.lp-lines li button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 22px 1fr; gap: 8px; width: 100%; padding: 7px 10px 7px 6px; border-radius: 10px; font-size: 15px; line-height: 1.6; color: var(--ink); transition: background .2s ease, color .2s ease; }
+.lp-lines li button::before { content: counter(line); font-size: 12px; line-height: 24px; text-align: right; color: #b3a9bd; font-variant-numeric: tabular-nums; }
+.lp-lines li button:hover { background: var(--soft); }
+.lp-lines li[data-done] button { color: #a49bad; }
+.lp-lines li[data-now] button { background: #fff4c4; color: var(--ink); }
+.lp-lines li[data-now] button::before { color: var(--pen); font-weight: 700; }
+.lp-hint { margin: -4px 0 0; font-size: 12px; color: var(--muted); }
+.lp-notes { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--soft); display: grid; gap: 8px; font-size: 13px; line-height: 1.55; }
+.lp-notes dt { font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
+.lp-notes dd { margin: 1px 0 0; }
+.lp-footnote { margin: auto 0 0; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--muted); line-height: 1.55; }
+
+@media (max-width: 960px) {
+  .lp { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; grid-template-areas: "top" "stage" "script"; height: auto; min-height: 100%; }
+  .lp-top { flex-wrap: wrap; padding: 10px 12px; gap: 10px; position: sticky; top: 0; }
+  .lp-heading { flex: 1 1 calc(100% - 110px); }
+  .lp-actions { flex: 1 1 100%; flex-wrap: wrap; }
+  .lp-actions :is(button, a) { padding: 7px 12px; font-size: 13px; }
+  .lp-stage { padding: 10px 8px 0; height: min(68vh, 560px); }
+  .lp-script { margin: 10px 10px 16px; overflow: visible; }
+}
+.lp-cover { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); background: linear-gradient(160deg, #fff 0%, #f6f0fb 60%, #fde9ef 100%); }
+.lp-cover header { padding: 34px 48px 0; }
+.lp-cover header span { display: inline-block; padding: 4px 12px; border-radius: 999px; background: #d74970; color: #fff; font-size: 15px; font-weight: 700; letter-spacing: .06em; }
+.lp-cover h1 { margin: 14px 0 0; font-size: 44px; font-weight: 800; letter-spacing: .01em; color: #2d2536; }
+.lp-cover header p { margin: 8px 0 0; font-size: 22px; color: #7b7186; }
+.lp-cover .lp-board { padding: 0 28px; }
+.lp-cover .board-top { display: none; }
