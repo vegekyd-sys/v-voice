@@ -3,6 +3,7 @@
 // Inputs: mono 16 kHz PCM16LE. Suffix a stem with ! to speak over that answer on the next turn.
 // No production URL, gateway client, user history, tools or account identity. No local mic/speakers.
 // Emits one JSON line per synthetic turn. --save writes private 24 kHz PCM for listening.
+// --require-seed3 rejects an otherwise successful call if any turn used fallback.
 import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, join} from 'node:path';
@@ -13,7 +14,9 @@ import {once} from 'node:events';
 import {setTimeout as pause} from 'node:timers/promises';
 
 const [,,dir, fixtures, transport, ...args] = process.argv;
-const ids = args.filter(arg => arg !== '--save');
+const strict = args.includes('--require-seed3');
+const ids = args.filter(arg => !['--save','--require-seed3'].includes(arg));
+if (strict && transport === '2') throw Error('Require ws or http to verify Seed 3');
 if (!dir || !fixtures || !['2','ws','http'].includes(transport) || !ids.length ||
     !ids.every(id => /^[a-zA-Z0-9_-]+!?$/u.test(id))) throw Error('Expected a voice directory, PCM directory, transport and synthetic fixture names');
 const load = file => import(pathToFileURL(resolve(dir,file)));
@@ -95,10 +98,11 @@ try {
     if (event.type==='error') failed='Relay error';
     if (!row) return;
     if (event.type==='transcript' && event.final) {
-      if (event.role==='user') { row.asrMs ??= at-endAt;
+      if (event.role==='user') {
+        row.asrMs ??= at-endAt;
         (row.inputs ??= []).push(event.text);
-        row.input=row.inputs.join(' '); }
-      else row.reply=event.text;
+        row.input=row.inputs.join(' ');
+      } else row.reply=event.text;
     }
     if (event.type==='audio.clear') {
       if (event.retiredResponseId) retired.add(event.retiredResponseId);
@@ -142,6 +146,9 @@ try {
     if (output) writeFileSync(join(output,index+'-'+id.replace(/!$/u,'')+'.pcm'),out,{mode:0o600});
     console.log(JSON.stringify({...row,audioMs:Math.round(out.length/48),requested:[...controls],events,blocked,done}));
     if (blocked) throw Error('Fixture attempted a gateway action');
+    if (strict && (!events.some(e => e.stage === 'ultra-tts-seed3') || events.some(e => e.stage !== 'ultra-tts-seed3'))) {
+      throw Error('Seed 3 audio required, fallback cannot pass this check');
+    }
     if (row.inputs?.length > 1) throw Error('More than one caller turn for a single fixture');
     if (row.overlap && !row.clears) throw Error('Interruption was not acknowledged');
     if (!row.input || row.firstVoiceMs==null || (!id.endsWith('!') && !done)) throw Error('Incomplete test call');

@@ -178,6 +178,31 @@ test('a provider denied during init falls back once, an empty fallback cannot be
   test.close();
 });
 
+test('bound connection delay after text is available, never race an accepted clause or replay it',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial(), r=a.start(), slow=a.sockets[0];
+  const p=r.send('早上好！');
+  t.mock.timers.tick(350);
+  await p;
+  slow.open();slow.message(ready);
+  assert.deepEqual(slow.sent,[]);
+  assert.equal(a.reports[0].reason,'setup-timeout');
+  assert.equal(a.old.length,1);
+  r.close();
+  const next=a.start(), ws=a.sockets[1], accepted=next.send('晚上好！');
+  ws.open();ws.message(ready);
+  t.mock.timers.tick(500);
+  ws.message(audio(1,2));ws.message(final('FLUSHED'));
+  await accepted;
+  const switched=next.send('Bonjour !',{language:'fr'});
+  t.mock.timers.tick(600);
+  const fr=a.sockets[2];
+  fr.open();fr.message(ready);fr.message(audio(3,4));fr.message(final('FLUSHED'));
+  await switched;
+  assert.equal(a.old.length,1);
+  next.close();
+});
+
 test('a denied handshake uses only clean text and disables further attempts for that call',async()=>{
   const t = trial();
   const r = t.start();

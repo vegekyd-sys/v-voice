@@ -15,6 +15,13 @@ const VOICES = new Map([
 const HOST = 'voice.cn-beijing.volces.com/api/v3/text-to-speech/';
 const FLUSHED = 'TTS_STREAM_FINAL_REASON_FLUSHED';
 const CLOSED = 'TTS_STREAM_FINAL_REASON_CLOSED';
+// Usually already ready after the ASR and text streams. If not, spend at
+// most one typical legacy first-packet interval on an *unsent* first clause.
+const FIRST_CLAUSE_SETUP_MS = 350;
+function rejection(frame) {
+  const error = frame.error;
+  return Error(error?.type === 'authorization_error' || error?.code === 'forbidden' ? 'Seed3 HTTP 403' : 'Seed3 rejected');
+}
 
 // V2 auto-language can start with ~140 ms of low-level padding. Look only
 // inside the first packet already in hand. Keep 50 ms of attack, never trim
@@ -68,7 +75,7 @@ async function httpSpeech({voice, headers, config, content, sink, fetchImpl, sig
     for await (const line of lines) {
       if (!line.trim()) continue;
       const frame = JSON.parse(line);
-      if (frame.event === 'error') throw Error(frame.error?.code === 'forbidden' ? 'Seed3 HTTP 403' : 'Seed3 rejected');
+      if (frame.event === 'error') throw rejection(frame);
       if (frame.event === 'audio') sink.write(frame.audio);
       if (frame.event === 'final' && frame.is_final === true && frame.reason === CLOSED) return sink.finish();
     }
@@ -121,7 +128,7 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied}) {
     if (state === 'closed') return;
     try {
       const frame = JSON.parse(bytes.toString());
-      if (frame.event === 'error') return stop(Error(frame.error?.code === 'forbidden' ? 'Seed3 HTTP 403' : 'Seed3 rejected'));
+      if (frame.event === 'error') return stop(rejection(frame));
       if (frame.event === 'ready' && state === 'initializing') { state = 'ready'; pump(); }
       if (frame.event === 'audio' || frame.event === 'final') {
         if (!pending?.sent) throw Error('Seed3 unexpected frame');
@@ -138,14 +145,17 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied}) {
   return {
     get closed() { return state === 'closed'; },
     prepare(config) { init ??= config; pump(); },
-    async speak(config, content, sink) {
+    async speak(config, content, sink, mayFallback) {
       if (state === 'closed') throw failure ?? Error('Seed3 closed');
       if (pending) throw Error('Seed3 overlap');
       const done = Promise.withResolvers();
       init ??= config;
       pending = {...done, content, sink};
       const timer = setTimeout(() => stop(Error('Seed3 timeout')), timeoutMs);
-      try { pump(); await done.promise; } finally { clearTimeout(timer); }
+      const setup = !mayFallback || state === 'ready' ? null : setTimeout(() => {
+        if (pending && !pending.sent) stop(Error('Seed3 setup timeout'));
+      }, FIRST_CLAUSE_SETUP_MS);
+      try { pump(); await done.promise; } finally { clearTimeout(timer); clearTimeout(setup); }
     },
     stop,
   };
@@ -236,7 +246,7 @@ export function createSeed3Speech({apiKey, transport, timeoutMs = 10000, fetchIm
               if (stream) {
                 if (activeLanguage && activeLanguage !== language) { stream.stop(); stream = connect(); }
                 activeLanguage = language;
-                await stream.speak(config, content, sink);
+                await stream.speak(config, content, sink, !started);
               } else {
                 await httpSpeech({voice, headers:headers(), config, content, sink, fetchImpl,
                   signal:AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])});
@@ -247,7 +257,8 @@ export function createSeed3Speech({apiKey, transport, timeoutMs = 10000, fetchIm
               if (signal.aborted || started) throw Error('Seed3 interrupted or incomplete');
               old = true;
               denied ||= /^Seed3 HTTP (401|403)$/u.test(error.message);
-              report({stage:'ultra-tts-fallback', transport, reason:denied ? 'denied' : 'before-audio', language, requestedExpression:expressive});
+              const reason = denied ? 'denied' : error.message === 'Seed3 setup timeout' ? 'setup-timeout' : 'before-audio';
+              report({stage:'ultra-tts-fallback', transport, reason, language, requestedExpression:expressive});
               return fallback();
             }
           },
