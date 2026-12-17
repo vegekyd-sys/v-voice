@@ -229,6 +229,11 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-report.20261218.1',date:'2026-12-18',
+    title:'Ultra 查完后会直接告诉你结果',status:'released',
+    items:['修复了完整报告已显示，V 却仍说正在查询的问题。等待时可以聊别的，报告回来后，V 会接着讲原来的事。'],
+  },
+  {
     version:'voice-classroom.20261218.1',date:'2026-12-18',
     title:'和 V 聊着聊着，就能开始上课',status:'released',
     items:[
