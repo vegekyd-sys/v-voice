@@ -37,7 +37,7 @@ export function reservationVoice({brief, ultra, audit, now}) {
           if (final && text?.trim()) audit({type:'transcript',voiceSessionId:id,role,text,final:true,
             turnId:meta?.turnId,responseId:meta?.responseId});
           if (role === 'user' && final) {
-            goal.heard();
+            goal.heard(text);
             send({type:'transcript',role,final});
           }
         },

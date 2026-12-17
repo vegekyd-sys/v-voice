@@ -102,3 +102,21 @@ test('a newly released table can reopen only an authorized slot and still needs 
   g.heard(); assert(update(g,'confirmed',details).ok);
   assert.equal(g.result().time,'19:00');
 });
+
+test('a farewell is not disconnection: replay the late cancellation after declining a surcharge',()=>{
+  const g=reservationGoal(brief);
+  g.heard('包厢不用加200块钱。'); assert(!g.result().fee);
+  g.heard('要吗？然后包厢要加200块钱。');
+  assert.equal(g.result().amount,200);
+  g.heard('再见。');update(g,'stop');
+  assert(!update(g,'reopened',details).ok);
+  g.heard('先帮我查天气'); assert(!update(g,'confirmed',details).ok);
+  assert(!update(g,'reopened',{...details,time:'22:00'}).ok);
+  assert.equal(g.result().status,'not-booked');
+  g.heard('刚退了一桌，七点四人大厅，不加钱。');
+  assert(update(g,'reopened',details).ok);
+  assert(!update(g,'confirmed',details).ok);
+  g.heard('已登记。');assert(update(g,'confirmed',details).ok);
+  g.heard();assert(!update(g,'reopened',details).ok);
+  assert.equal(g.result().amount,200);
+});
