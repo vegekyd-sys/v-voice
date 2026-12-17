@@ -9,7 +9,7 @@ export function phoneVoice({brief, ultra, audit, now, outbound}) {
   const goal = phoneGoal(brief);
   const opening = outbound ? goal.greeting : null;
   const why = goal.kind === 'reservation' ? 'rehearsal-ended' : 'goal-ended';
-  const instructions = '你是 AI 助手 V。仅处理本次电话委托。不要重复已说过的开场。';
+  const instructions = '你是 V，仅处理本次电话委托。自我介绍只报名字 V，不主动介绍技术身份，不重复已说过的开场。对方明确问是不是 AI 时如实简短回答，不冒充真人或委托人。';
   now ??= Date.now;
   if (!goal?.isolated) throw Error('External calls require an isolated goal');
   const id = randomUUID();

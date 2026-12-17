@@ -27,7 +27,7 @@ export function rehearseReservation(input) {
   const review = reason => finish('review', '我先和委托人确认一下，谢谢您。', {reason});
   const exact = e => e.branch === branch && e.date === date && e.party === party && allowed.has(e.time);
   return {
-    opening:'您好，我是 AI 助手 V，帮客人订位。请问是' + branch + '吗？',
+    opening:'您好，我是 V，帮客人订位。请问是' + branch + '吗？',
     next(e) {
       if (phase === 'done') throw Error('Rehearsal already ended');
       if (e.type === 'disconnect') return finish('unknown', '');

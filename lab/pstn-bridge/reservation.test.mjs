@@ -7,7 +7,7 @@ const offer = {type:'offer', branch:brief.branch, date:brief.date, time:'18:30',
 const confirmed = {...offer, type:'confirmed', alias:brief.alias};
 function start() {
   const r = rehearseReservation(brief);
-  assert.match(r.opening,/AI 助手/);
+  assert.equal(r.opening,'您好，我是 V，帮客人订位。请问是样例餐厅东店吗？');
   assert.match(r.next({type:'branch',branch:brief.branch}).say,/18:30，4位/);
   return r;
 }

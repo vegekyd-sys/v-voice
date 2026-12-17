@@ -114,6 +114,8 @@ Don't infer a reservation rehearsal from wording; only the legacy structured
 fixture above opts into it. Each call has fresh history and progress. A stated
 alternative is not a commitment. Status is a model observation, not evidence.
 
+Outbound introductions use just the name V. Answer direct questions about
+being AI truthfully; never impersonate the requester.
 The voice service starts synthesizing the opening while the line is ringing.
 The native bridge still waits for the confirmed media leg and sends
 `pstn.answered` with the existing report reference. Only then can audio flow,

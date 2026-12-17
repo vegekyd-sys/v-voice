@@ -59,6 +59,7 @@ test('the same device takes distinct people and assignments on consecutive calls
     asr.onResult({body:{result:{utterances:[{text:'请问有什么事？',definite:true,end_time:1000}]}}});
     await until(()=>requests.length===i+1,'first reply');
     const payload=JSON.stringify(requests[i]);
+    assert.doesNotMatch(payload,/AI 助手/);
     for(const word of Object.values(briefs[i])) assert(payload.includes(word));
     for(const word of Object.values(briefs[1-i])) assert(!payload.includes(word));
     assert.deepEqual(requests[i].tools.map(x=>x.function.name),['phone_progress']);
@@ -71,7 +72,7 @@ test('the same device takes distinct people and assignments on consecutive calls
 test('ring silently, ignore a wrong receipt, then open once without ASR or chat; remember the introduction',async t=>{
   const s=await setup(t,{contact:'李女士',purpose:'了解大致安排',requester:'陈先生'});
   assert.equal(s.synth.length,1);
-  assert.match(s.synth[0],/AI 助手 V.*李女士/);
+  assert.equal(s.synth[0],'您好，我是 V，请问是李女士吗？');
   assert.doesNotMatch(s.synth[0],/陈先生|安排/);
   s.link.answered(randomUUID());
   s.say('这是响铃时的提示，不能当作对方发言');
@@ -102,7 +103,9 @@ test('empty greeting synthesis retries once after pickup, never during ringback'
   await delay(40);assert.equal(s.synth.length,1);
   s.link.answered(s.ref);
   await until(()=>s.pcm.length,'retry opening');
-  assert.equal(s.lines().length,1);
+  assert.equal(s.synth[0],'您好，我是 V，方便说两句吗？');
+  assert.equal(s.synth.slice(1).join(''),s.synth[0]);
+  assert.deepEqual(s.lines().map(m=>m.text),[s.synth[0]]);
   assert.equal(s.requests.length,0);
   s.link.end();
 });
@@ -111,7 +114,7 @@ test('a typed rehearsal still greets without waiting for the front desk',async t
   const s=await setup(t,{branch:'模拟餐厅',date:'2027-01-12',times:['18:30'],party:4,alias:'顾先生'});
   s.link.answered(s.ref);
   await until(()=>s.pcm.length,'greeting');
-  assert.match(s.synth[0],/AI 助手.*订/);
+  assert.equal(s.synth[0],'您好，我是 V，想帮客人订个位。');
   assert.equal(s.requests.length,0);
   s.link.end();
 });

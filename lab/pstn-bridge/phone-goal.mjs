@@ -42,7 +42,7 @@ export function phoneGoal(input) {
   ].filter(Boolean).join('\n');
   return {
     kind:'outbound', title:'本通电话委托', isolated:true, state,
-    greeting:contact ? '您好，我是 AI 助手 V，请问是'+contact+'吗？' : '您好，我是 AI 助手 V，方便说两句吗？',
+    greeting:contact ? '您好，我是 V，请问是'+contact+'吗？' : '您好，我是 V，方便说两句吗？',
     instructions:`你正在主动致电。开场已经说过的话不要再重复；对方回应后自然地说明来意。
 从这一次委托理解真正需要，自己决定问法、顺序、取舍和何时收尾，不念任务清单。偏好不是硬性条件，不必强求达成；可以了解更好的方案。
 已回答的不要重复追问，听不清才澄清。对方忙或不愿意就尊重并结束。情况变化时可以继续处理，备选、暂留与正式确认要区分。
