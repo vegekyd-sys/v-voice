@@ -29,11 +29,11 @@ export function decodeAsrFrame(data) {
 }
 
 export class VolcAsrStream {
-  constructor({apiKey,resource=ASR_RESOURCE,voiceprints,identifyOnly=false,speakerInfo=true,nonstream=true,multilingual=false,endWindowMs=null,onResult=()=>{},onError=()=>{},onClose=()=>{},createWebSocket=(url,options)=>new WebSocket(url,options),setupTimeoutMs=10000}){
+  constructor({apiKey,resource=ASR_RESOURCE,voiceprints,identifyOnly=false,speakerInfo=true,nonstream=true,multilingual=false,languageId=false,endWindowMs=null,onResult=()=>{},onError=()=>{},onClose=()=>{},createWebSocket=(url,options)=>new WebSocket(url,options),setupTimeoutMs=10000}){
     this.apiKey=apiKey;this.resource=resource;this.voiceprints=voiceprints;this.identifyOnly=identifyOnly;
     this.pendingAudio=Buffer.alloc(0);this.onResult=onResult;this.onError=onError;this.onClose=onClose;this.requestId=randomUUID();
     this.createWebSocket=createWebSocket;this.setupTimeoutMs=setupTimeoutMs;
-    this.speakerInfo=speakerInfo;this.nonstream=nonstream;this.multilingual=multilingual;
+    this.speakerInfo=speakerInfo;this.nonstream=nonstream;this.multilingual=multilingual;this.languageId=languageId;
     // (`endWindowMs`: the quiet after which an utterance is final, end_window_size; the service's own default is used without it.)
     this.endWindowMs=Number.isInteger(endWindowMs)&&endWindowMs>=200?endWindowMs:null;
   }
@@ -52,7 +52,8 @@ export class VolcAsrStream {
         request:{model_name:'bigmodel',enable_itn:true,enable_punc:true,show_utterances:true,
           enable_speaker_info:this.speakerInfo,
           // Sentence ASR detects the language. The live endpoint's optional second pass cannot.
-          ...(this.multilingual?{enable_auto_lang:true,enable_lid:true}:{enable_nonstream:this.nonstream}),
+          ...(this.multilingual?{enable_auto_lang:true}:{enable_nonstream:this.nonstream}),
+          ...(this.multilingual||this.languageId?{enable_lid:true}:{}),
           ...(this.endWindowMs?{end_window_size:this.endWindowMs}:{}),
           ...(this.identifyOnly?{ssd_mode:2}:{}),...(this.voiceprints?{voiceprints:this.voiceprints}:{})}},{json:true}));
       // A WebSocket open is not application readiness. Wait for the service's

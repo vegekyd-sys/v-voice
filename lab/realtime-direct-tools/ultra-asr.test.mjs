@@ -43,6 +43,7 @@ test('language hints are closed, foreign language takes precedence over noisy di
   assert.equal(speechLanguage({language:'zh-CN',lid_lang:'speech_mand'}),undefined);
   assert.equal(speechLanguage({language:'en-US',lid_lang:'speech_dia_wuu'}),undefined);
   assert.equal(speechLanguage({language:'ignored input'}),undefined);
+  assert.equal(speechLanguage(null),undefined);
 });
 
 function streams(previewConnect = async () => {}) {
@@ -103,14 +104,52 @@ test('a delayed helper cannot block media or move a partial onto the previous tu
   gate.resolve();
   await gate.promise;
   asr.append(Buffer.alloc(640));
-  pair[0].onResult(event(line('来了', 240, {}, false)));
-  assert.equal(heard.at(-1).start_time, 500);
+  pair[0].onResult(event(line('迟到的上一句', 240, {}, false)));
+  assert.equal(heard.length, 1);
+  pair[0].onResult(event({...line('来了', 740, {}, false), start_time:500}));
+  assert.equal(heard.at(-1).start_time,500);
   assert.equal(heard.at(-1).end_time, 740);
   assert.equal(pair[1].chunks.length, 2);
-  assert.equal(pair[0].chunks.length, 1);
+  assert.deepEqual(pair[0].chunks,pair[1].chunks);
   asr.close();
   pair[1].onResult(event(line('late', 2000)));
   assert.equal(heard.length, 2);
+});
+
+test('slow helper is dropped after one second without delaying the sentence stream',async()=>{
+  const gate=Promise.withResolvers();
+  const {streams: pair, create}=streams(()=>gate.promise);
+  let lost=0;
+  const asr=multilingualAsr({onPreviewUnavailable:()=>lost++},create);
+  await asr.connect();
+  for (let i=0;i<55;i++) asr.append(Buffer.alloc(640));
+  gate.resolve();
+  await gate.promise;
+  assert.equal(lost,1);
+  assert.ok(pair[0].closed);
+  assert.equal(pair[0].chunks.length,0);
+  assert.equal(pair[1].chunks.length,55);
+  asr.close();
+});
+
+test('a missing live final or sentence final cannot leave an endless draft',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams: pair,create}=streams();
+  let dropped=0;
+  const asr=multilingualAsr({onDiscard:()=>dropped++,onResult(){}},create);
+  await asr.connect();
+  pair[0].onResult(event(line('片段',400,{},false)));
+  t.mock.timers.tick(1200);
+  pair[0].onResult(event(line('片段二',1400,{},false)));
+  t.mock.timers.tick(1200);
+  assert.equal(dropped,0);
+  t.mock.timers.tick(1200);
+  assert.equal(dropped,1);
+  pair[0].onResult(event(line('可以',3400,{},false)));
+  pair[1].onResult(event(line('可以',3600)));
+  t.mock.timers.tick(3000);
+  assert.equal(dropped,1);
+  asr.close();
 });
 
 test('helper failure degrades to sentence-only without replay, main failure closes both', async () => {
@@ -144,6 +183,13 @@ test('only a matching Chinese dialect interval uses the native final, never a fo
   multi.onResult(event(line('吃饭',3000,wuu)));
   multi.onResult(event(line('你早',4000,wuu)));
   live.onResult(event({...line('late',4002),start_time:3000}));
-  assert.deepEqual(heard.map(u=>u.text), ['侬好','안녕','吃饭','你早']);
+  live.onResult(event({...line('侬好呀',5002,{lid_lang:'speech_dia_wuu'}),start_time:4170}));
+  multi.onResult(event(line('你好啊',5000,{language:'zh-CN'})));
+  assert.equal(speechLanguage(heard.at(-1).additions),'吴语（含上海话）');
+  live.onResult(event({...line('你中唔意',6002),start_time:5200}));
+  multi.onResult(event(line('你钟唔钟意',6000,{language:'yue-CN'})));
+  live.onResult(event({...line('前半',6600),start_time:6170},{...line('后半',7002),start_time:6600}));
+  multi.onResult(event(line('完整',7000,wuu)));
+  assert.deepEqual(heard.map(u=>u.text), ['侬好','안녕','吃饭','你早','侬好呀','你钟唔钟意','完整']);
   asr.close();
 });

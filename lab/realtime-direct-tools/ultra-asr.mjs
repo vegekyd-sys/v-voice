@@ -9,7 +9,8 @@ const DIALECTS = new Map([
 ]);
 const LANGUAGES = new Set('ja-JP ko-KR fr-FR es-MX pt-BR de-DE id-ID fil-PH ms-MY th-TH ar-SA it-IT bn-BD el-GR nl-NL ru-RU tr-TR vi-VN pl-PL ro-RO ne-NP uk-UA'.split(' '));
 
-export function speechLanguage({language, lid_lang} = {}) {
+export function speechLanguage(additions) {
+  const {language, lid_lang} = additions ?? {};
   if (language === 'yue-CN') return '粤语';
   // lid_lang is unreliable for foreign speech (e.g. Korean tagged as Minnan).
   if (language === 'zh-CN') return DIALECTS.get(lid_lang);
@@ -27,7 +28,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   const endWindowMs = Math.max(300, common.endWindowMs ?? 400);
   let closed = false, previewReady = false, previewLost = false;
   const boundaries = new Map();
-  let bytes = 0, offset = 0, through = -1, provisionalEnd = -1, expiry;
+  let queued = [], bytes = 0, through = -1, provisionalEnd = -1, expiry;
   function discardLater() {
     if (provisionalEnd < 0 || closed) return;
     clearTimeout(expiry);
@@ -41,31 +42,30 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   function losePreview() {
     if (closed || previewLost) return;
     previewLost = true;
+    queued = [];
     discardLater();
     onPreviewUnavailable?.();
     preview.close();
   }
-  const preview = create({...common, endWindowMs, nonstream: false,
+  const preview = create({...common, endWindowMs, nonstream: false, languageId: true,
     onError: losePreview, onClose: losePreview,
     onResult(event) {
       if (closed || !previewReady || previewLost) return;
       for (const u of event.body?.result?.utterances ?? []) {
-        const end = u.end_time + offset;
+        const end = u.end_time;
         // The two recognizers round the same boundary a few milliseconds apart.
         if (!Number.isFinite(end) || end <= through + 20) continue;
         if (u.definite === true) {
           if (u.text?.trim()) {
-            boundaries.set(end, {start: (u.start_time ?? 0) + offset, text: u.text});
+            boundaries.set(end, {start: u.start_time ?? 0, text: u.text, lid: u.additions?.lid_lang});
             if (boundaries.size > 8) boundaries.delete(boundaries.keys().next().value);
           }
-          if (end >= provisionalEnd && !expiry) discardLater();
           continue;
         }
         if (!u.text?.trim() || end < provisionalEnd) continue;
         provisionalEnd = end;
-        clearTimeout(expiry);
-        expiry = null;
-        onResult({body: {result: {utterances: [{text: u.text, start_time: (u.start_time ?? 0) + offset, end_time: end}]}}});
+        discardLater();
+        onResult({body: {result: {utterances: [{text: u.text, start_time: u.start_time ?? 0, end_time: end}]}}});
       }
     }});
   const final = create({...common, endWindowMs, multilingual: true,
@@ -76,42 +76,51 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         // Automatic language ASR can turn Shanghainese into unrelated Mandarin.
         // Only a confirmed Chinese dialect may use the live recognizer's native
         // wording, and only for this same VAD interval. Never wait for it.
-        const previous = through;
+        const previous = Math.max(through, u.start_time ?? 0);
         through = u.end_time;
-        let text = u.text;
-        const dialect = u.additions?.language === 'yue-CN' ||
-          (u.additions?.language === 'zh-CN' && DIALECTS.has(u.additions.lid_lang));
+        let text = u.text, additions = u.additions, split = false;
         for (const [end, live] of boundaries) {
           if (end > through + 20) continue;
           boundaries.delete(end);
-          if (dialect && end >= through - 20 && live.start >= previous - 20 && u.text?.trim()) text = live.text;
+          if (end < through - 20) { if (end > previous + 20) split = true; continue; }
+          if (split || live.start < previous - 20 || additions?.language !== 'zh-CN') continue;
+          if (!additions.lid_lang && DIALECTS.has(live.lid)) additions = {...additions, lid_lang:live.lid};
+          // Sentence ASR retains Cantonese wording better. Native live ASR
+          // preserves Wu and Southwestern Mandarin where sentence ASR translates.
+          if (['speech_dia_wuu','speech_dia_xina'].includes(additions.lid_lang)) text = live.text;
         }
         clearTimeout(expiry);
         expiry = null;
         provisionalEnd = -1;
         if (!u.text?.trim()) { onDiscard?.(); continue; }
-        onResult({body: {result: {utterances: [{...u, text}]}}});
+        onResult({body: {result: {utterances: [{...u, text, additions}]}}});
       }
     }});
   return {
     async connect() {
       preview.connect().then(() => {
         if (closed || previewLost) return;
-        offset = bytes / 32;
         previewReady = true;
+        for (const pcm of queued) preview.append(pcm);
+        queued = [];
       }, losePreview);
       try { await final.connect(); }
       catch (error) { this.close(); throw error; }
     },
     append(pcm) {
       if (closed) return;
-      bytes += pcm.length;
       final.append(pcm);
-      if (previewReady && !previewLost) preview.append(pcm);
+      if (previewLost || !pcm.length) return;
+      if (previewReady) preview.append(pcm);
+      // Give both VADs the very same frame zero. One second of 16 kHz PCM
+      // bounds initialization backlog. A slow helper never stalls the main ASR.
+      else if ((bytes += pcm.length) <= 32000) queued.push(Buffer.from(pcm));
+      else losePreview();
     },
     close() {
       if (closed) return;
       closed = true;
+      queued = [];
       clearTimeout(expiry);
       preview.close();
       final.close();
