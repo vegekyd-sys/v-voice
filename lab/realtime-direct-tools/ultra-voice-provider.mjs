@@ -769,7 +769,7 @@ export class UltraVoiceBridge {
    * The request's messages. Each tool call is followed by its result whatever came in between (the caller may have
    * spoken while it ran), or by word that it is still running; a result whose call was trimmed away is left out.
    */
-  messagesWith(extra, receiptId) {
+  messagesWith(extra, receiptId, includeGoal = true) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const messages = [{role: 'system', content: this.instructions}];
     for (const {role, content, tool_calls} of this.history) {
@@ -792,7 +792,7 @@ export class UltraVoiceBridge {
       }
     }
     // The call's goal (call-goal.mjs): where it stands, read on every request, after the conversation.
-    const goal = this.goal ? goalNote(this.goal) : '';
+    const goal = includeGoal && this.goal ? goalNote(this.goal) : '';
     if (goal) messages.push({role: 'system', content: goal});
     if (extra) messages.push(extra);
     return messages;
@@ -853,7 +853,7 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
+  beginResponse({source, leadIn = false, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
     const previous = this.response?.live ? this.response : null;
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor};
@@ -892,7 +892,7 @@ export class UltraVoiceBridge {
       this.pendingTurn = response;
     }
     // Snapshot pacing once per reply; queued pieces must not pick up a later turn's mode.
-    const speechRate = source ? 0 : this.goal?.speechRate?.() ?? 0;
+    const speechRate = source || leadIn ? 0 : this.goal?.speechRate?.() ?? 0;
     response.speech = createOrderedSpeech({speak: this.speak, speaker: this.speaker, speechRate, after,
       beforeFirst: () => response.inputWait,
       started: piece => {
@@ -978,7 +978,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({receiptId, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+  async runTurn({receiptId, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
@@ -986,7 +986,7 @@ export class UltraVoiceBridge {
     if (floor && !note) {
       note = ultraFloorNote(this.floorPosition ?? null);
     }
-    const response = this.beginResponse({replace: speechEnd !== null, floor, holdMs, waitForTail});
+    const response = this.beginResponse({leadIn, replace: speechEnd !== null, floor, holdMs, waitForTail});
     response.duringTool = this.toolsOut();
     if (response.duringTool && speechEnd !== null) this.calls.followedUp();
     response.callerTurn = speechEnd !== null;
@@ -1005,7 +1005,7 @@ export class UltraVoiceBridge {
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
-      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId), tools: this.tools, signal: response.controller.signal});
+      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn), tools: leadIn ? [] : this.tools, signal: response.controller.signal});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         while (response.inputWait) await response.inputWait;
@@ -1112,6 +1112,7 @@ export class UltraVoiceBridge {
       }
     }
     this.request.onDiagnostic?.(report);
+    if (leadIn) return !response.cancelled && !failure && !calls?.length && response.said.length > 0;
   }
 
   callTool(call) {
@@ -1230,9 +1231,9 @@ export class UltraVoiceBridge {
 
   clearGoalNotes() { this.queue = this.queue.filter(item => !item.goalNote); }
 
-  queueGoalNote(text) {
+  queueGoalNote(text, leadIn) {
     if (!this.goal || !clean(text) || this.closed) return false;
-    this.queue.push({note: clean(text), goalNote: true});
+    this.queue.push({note: clean(text), goalNote: true, leadIn});
     this.flushQueue();
     return true;
   }
@@ -1253,6 +1254,16 @@ export class UltraVoiceBridge {
     const item = this.queue[0];
     if ((item.note !== undefined || item.turn) && this.toolsOut()) return;
     this.queue.shift();
+    if (item.leadIn) {
+      // A conversational handoff is its own reply. Wait for actual speech, not text generation.
+      const goal = this.goal, turn = this.turnSeq;
+      const valid = () => !this.closed && !this.held && this.goal === goal && this.turnSeq === turn && item.leadIn.current();
+      if (!valid()) return this.flushQueue();
+      void this.runTurn({note: item.leadIn.note, leadIn: true}).then(spoken => {
+        if (spoken && valid()) this.queueGoalNote(item.note);
+      });
+      return;
+    }
     if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null, result: item.result === true}); return; }
     const response = this.beginResponse({source: item.source});
     response.message = {role: 'assistant', content: item.text};

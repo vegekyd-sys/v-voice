@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 — Spoken handoff (voice-edu-opening.20261217.2)
+
+- Separate the conversational introduction from the first narrated screen on mid-call requests.
+
 ## 2026-12-17 — Classroom opening and reading pace (teaching candidate, voice-edu-opening.20261217.1)
 
 - Give the voice agent conversational context for its opening turn, without a scripted announcement. Slow narrated material slightly and preserve normal conversational pacing outside narration.

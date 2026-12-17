@@ -1342,3 +1342,26 @@ test('Ultra sends the relative rate only for a paced utterance', async () => {
   assert.deepEqual(audio.map(item=>item.speech_rate), [undefined,-8,undefined]);
   assert.deepEqual(audio.map(item=>item.sample_rate), [24000,24000,24000]);
 });
+
+test('a handoff waits for speech, and a changed goal or an interrupted opening cannot start the script', async () => {
+  for (const change of ['exit','interrupt','silent','none']) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = harness({options:{speak: async (_, {onPcm}) => {
+      await gate;
+      if (change !== 'silent') onPcm(Buffer.alloc(4800,1));
+    }}});
+    const b = h.bridge;
+    b.setGoal({instructions:'teach',tools:[],state:()=> 'first page'});
+    let current = true;
+    b.queueGoalNote('begin', {note:'introduce',current:()=>current});
+    await settle();
+    assert.equal(h.requests.length,1);
+    if (change === 'exit') b.setGoal(null);
+    if (change === 'interrupt') current = false;
+    release();
+    await settle();
+    assert.equal(h.requests.length,change === 'none' ? 2 : 1,change);
+    b.close();
+  }
+});

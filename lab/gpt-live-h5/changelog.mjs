@@ -229,9 +229,9 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
-    version:'voice-edu-opening.20261217.1',date:'2026-12-17',
+    version:'voice-edu-opening.20261217.2',date:'2026-12-17',
     title:'教学版 · 从聊天自然接到上课（候选版）',status:'candidate-validation',
-    items:['V 可以接着刚才的对话引入课堂。讲课时稍慢一些，插话答疑和日常聊天仍用平时的语速。'],
+    items:['聊天中点课，V 先回应点课的人、介绍这堂课，再开始讲第一页。讲课时稍慢一些，插话答疑和日常聊天仍用平时的语速。'],
   },
   {
     version:'voice-edu-phone.20261217.1',date:'2026-12-17',

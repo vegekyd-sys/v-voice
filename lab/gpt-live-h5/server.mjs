@@ -443,7 +443,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if (lessonScreen) teach.startFrom(id, lessonScreen);
     if (lessonMode === 'silent') teach.setMode(id,'silent');
     teach.attach(id, {
-      narrate: ({note}) => directVoice.teachingNarrate(id, note),
+      narrate: ({note, leadIn}) => directVoice.teachingNarrate(id, note, leadIn),
       stop: () => directVoice.teachingStop(id),
       page: (ops, holdMs) => board?.page?.(id, ops, holdMs),
     });

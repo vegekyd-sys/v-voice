@@ -1197,7 +1197,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           if (!applyGoal(s)) throw Error('课堂未就绪');
           // The opening note owns the first turn. No second tool-result answer.
           bridge.submitToolResult(call.callId,{ok:true,opened:lesson.title,ignored:true});
-          onSessionEvent(s.id,{type:'ready'});
+          onSessionEvent(s.id,{type:'ready',fromChat:true});
         } catch {
           if (current(s) && bridge===s.bridge) {
             if (s.teachLesson) {s.teachLesson=null;s.goal=null;bridge.setGoal?.(null);onLessonEnd(s.id);}
@@ -2018,7 +2018,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     hasLiveFrame:id=>frames.has(id),
     models,reserve,prefetch,close,
     /** A lesson call's voice is run by the lesson part: say this line as written, or ask V to narrate a note in its own words. */
-    teachingNarrate(id,note){const s=sessions.get(id);return current(s)&&s.bridge?.queueGoalNote?.(note)===true;},
+    teachingNarrate(id,note,leadIn){const s=sessions.get(id);return current(s)&&s.bridge?.queueGoalNote?.(note,leadIn)===true;},
     teachingStop(id){const s=sessions.get(id);if(!current(s)||!s.bridge)return false;s.bridge.handleBargeIn?.({confirmed:true});s.bridge.clearGoalNotes?.();return true;},
     openDeviceChannel({voiceSessionId,nativeDeviceActions,terminalKind='web',unidentified=false,callerIdentity,gateway:callGateway=gateway,agentId='makaron',sessionKey,backendDeviceURL,send,isCurrent,onContext=()=>{}}){
       if(unidentified||!nativeDeviceActions||typeof voiceSessionId!=='string'||!voiceSessionId||voiceSessionId.length>160||typeof isCurrent!=='function'||typeof send!=='function')return null;

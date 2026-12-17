@@ -166,7 +166,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     return () => { const set = watchers.get(id); if (set) { set.delete(listener); if (!set.size) watchers.delete(id); } };
   }
 
-  function start(id) {
+  function start(id, fromChat = false) {
     const t = get(id);
     if (!t || t.started) return;
     t.started = true; t.startedAt = now();
@@ -175,7 +175,18 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     // A goal: V takes the lesson from here, screen by screen; the lesson only says where to begin.
     t.phase = 'narrating'; t.turnedAt = now(); t.saidOnScreen = 0;
     present(t); publish(t);
-    // One-turn context, not an extra utterance or part of the numbered script.
+    if (fromChat) {
+      // Introduce the class in conversation, without giving the agent a script to read yet.
+      const {generation, index, heardSeq} = t;
+      const leadIn = {
+        note: `【聊天转课堂】刚才点的《${t.lesson.title}》找到了。听课的人可能和点课的人不同。接住刚才的请求，用一两句自然的话把听课的人从聊天带入课里，让他听出现在开始上什么课。知道称呼就亲切地叫他，不确定就不猜。这里只做开场，先不讲内容、不提问、不写画面提示。讲稿随后才到。`,
+        current: () => current(t) && t.generation === generation && t.index === index &&
+          t.heardSeq === heardSeq && t.mode === 'explain' && t.phase === 'narrating',
+      };
+      t.hooks?.narrate?.({kind: 'start', index, leadIn, note: '开场已经说过了，顺着刚才的话直接讲当前屏的讲稿，不重复开场。'});
+      return;
+    }
+    // Direct lesson links have no preceding conversation to hand off.
     const note = `【开始上课】课件已在画板上。想想刚才谁在说话、接下来谁听课。结合刚才的对话，用简短、亲切的话把听课的人从聊天带入课里，让他知道课要开始了、要一起探索什么。称呼只用已经确定的。如果刚才或讲稿本身已经自然开场了，就顺势往下讲，不重复报幕。稍留一点气口，接上第 ${t.index + 1} 屏的讲稿。`;
     t.hooks?.narrate?.({kind: 'start', index: t.index, note});
   }
@@ -253,7 +264,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
   function voiceEvent(id, event) {
     const t = get(id);
     if (!t || !event) return;
-    if (event.type === 'ready') { start(t.id); return; }
+    if (event.type === 'ready') { start(t.id, event.fromChat); return; }
     if (event.type === 'playback.state') {
       t.speaking = event.speaking === true;
       for (const waiter of [...t.drained]) waiter(t.speaking);
