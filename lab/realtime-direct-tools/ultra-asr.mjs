@@ -32,6 +32,52 @@ function sentences(event, through) {
   return fresh;
 }
 
+// Long digital silence counts towards the provider's recognition window. A
+// question after 25 seconds of playback could be cut in half and each half
+// assigned a different language. Preserve the VAD tail and a 100 ms heartbeat
+// every two seconds. No level threshold: even one nonzero sample goes through.
+// Both streams see exactly the same packets. The bridge (echo, evidence and
+// speculation) always sees positions in the original microphone recording.
+function microphoneClock(endWindowMs) {
+  const bytesPerMs = 32;
+  const tail = bytesPerMs * Math.max(1000, endWindowMs + 500);
+  const gaps = [];
+  let sent = 0, skipped = 0, quiet = 0, heartbeat = 0;
+  function keep(pcm) {
+    if (pcm.some(byte => byte !== 0)) { quiet = 0; heartbeat = 0; }
+    else {
+      quiet += pcm.length;
+      if (quiet > tail && heartbeat <= 0) {
+        skipped += pcm.length;
+        if (gaps.at(-1)?.at !== sent) {
+          gaps.push({at:sent});
+          // Beyond the two-minute evidence buffer, even in a muted call.
+          if (gaps.length > 128) gaps.shift();
+        }
+        gaps.at(-1).skipped = skipped;
+        if (quiet >= tail + 1900 * bytesPerMs) {
+          quiet = tail;
+          heartbeat = 100 * bytesPerMs;
+        }
+        return false;
+      }
+      if (heartbeat > 0) {
+        heartbeat -= pcm.length;
+        quiet = tail;
+      }
+    }
+    sent += pcm.length;
+    return true;
+  }
+  function original(ms, start = false) {
+    // At an omitted interval's boundary an end belongs to the preceding
+    // packet, a start to the following one.
+    const gap = gaps.findLast(g => start ? g.at <= ms * bytesPerMs : g.at < ms * bytesPerMs);
+    return gap ? ms + gap.skipped / bytesPerMs : ms;
+  }
+  return {keep, original};
+}
+
 /**
  * Same 16 kHz mic clock, two different jobs. Only sentence ASR commits turns.
  * The fast zh/en recognizer can invent a completely different command for
@@ -41,6 +87,12 @@ function sentences(event, through) {
 export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   const {onResult, onDiscard, onPreviewUnavailable, ...common} = options;
   const endWindowMs = Math.max(300, common.endWindowMs ?? 400);
+  const clock = microphoneClock(endWindowMs);
+  function deliver(u) {
+    const line = {text:u.text, definite:u.definite, additions:u.additions,
+      start_time:clock.original(u.start_time ?? 0, true), end_time:clock.original(u.end_time)};
+    onResult({body:{result:{utterances:[line]}}});
+  }
   let closed = false, previewReady = false, previewLost = false;
   const boundaries = new Map();
   let queued = [], bytes = 0, through = -1, provisionalEnd = -1, expiry;
@@ -80,7 +132,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         if (!u.text?.trim() || end < provisionalEnd) continue;
         provisionalEnd = end;
         discardLater();
-        onResult({body: {result: {utterances: [{text: u.text, start_time: u.start_time ?? 0, end_time: end}]}}});
+        deliver({text:u.text, start_time:u.start_time, end_time:end});
       }
     }});
   const final = create({...common, endWindowMs, multilingual: true,
@@ -109,7 +161,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         expiry = null;
         provisionalEnd = -1;
         if (!u.text?.trim()) { onDiscard?.(); continue; }
-        onResult({body: {result: {utterances: [{...u, text, additions}]}}});
+        deliver({...u, text, additions});
       }
     }});
   return {
@@ -124,9 +176,9 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       catch (error) { this.close(); throw error; }
     },
     append(pcm) {
-      if (closed) return;
+      if (closed || !pcm.length || !clock.keep(pcm)) return;
       final.append(pcm);
-      if (previewLost || !pcm.length) return;
+      if (previewLost) return;
       if (previewReady) preview.append(pcm);
       // Give both VADs the very same frame zero. One second of 16 kHz PCM
       // bounds initialization backlog. A slow helper never stalls the main ASR.

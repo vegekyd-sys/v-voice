@@ -126,7 +126,7 @@ test('slow helper is dropped after one second without delaying the sentence stre
   let lost=0;
   const asr=multilingualAsr({onPreviewUnavailable:()=>lost++},create);
   await asr.connect();
-  for (let i=0;i<55;i++) asr.append(Buffer.alloc(640));
+  for (let i=0;i<55;i++) asr.append(Buffer.alloc(640,1));
   gate.resolve();
   await gate.promise;
   assert.equal(lost,1);
@@ -218,5 +218,30 @@ test('contiguous recognition windows are one turn, independent packets and separ
   separate.body.result.text='Gracias. Adiós.';
   pair[1].onResult(separate);
   assert.deepEqual(heard.slice(1).map(u=>u.text),['Me gusta.','Gracias.','Adiós.']);
+  asr.close();
+});
+
+test('compact only digital silence, retain both clocks and restore caller time across consecutive gaps',async()=>{
+  const {streams: pair,create}=streams();
+  const heard=[];
+  const asr=multilingualAsr({onResult:e=>heard.push(...e.body.result.utterances)},create);
+  await asr.connect();
+  const [live,multi]=pair;
+  const silence=Buffer.alloc(640), voice=Buffer.alloc(640);
+  voice.writeInt16LE(1,638);
+  for (let i=0;i<50;i++) asr.append(voice);
+  for (let i=0;i<1250;i++) asr.append(silence);
+  assert.equal(multi.chunks.length,50+50+12*5);
+  assert.deepEqual(live.chunks,multi.chunks);
+  for (let i=0;i<100;i++) asr.append(voice);
+  assert.equal(multi.chunks.length,260);
+  multi.onResult(event(line('第一句',1380)));
+  live.onResult(event({...line('第',3700,{},false),start_time:3100}));
+  multi.onResult(event({...line('第二句',5200),start_time:1380}));
+  for (let i=0;i<150;i++) asr.append(silence);
+  asr.append(voice);
+  multi.onResult(event({...line('第三句',6320),start_time:5200}));
+  assert.deepEqual(heard.map(u=>u.end_time),[1380,26500,28000,31020]);
+  assert.deepEqual(heard.map(u=>u.start_time),[0,25900,1380,28000]);
   asr.close();
 });
