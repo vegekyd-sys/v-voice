@@ -1,4 +1,5 @@
-import {reservationVoice} from '../pstn-bridge/goal-voice.mjs';
+import {phoneBrief} from '../pstn-bridge/phone-goal.mjs';
+import {phoneVoice} from '../pstn-bridge/goal-voice.mjs';
 import {reservationBrief} from '../pstn-bridge/reservation.mjs';
 import {resolveFixedDeviceRecord,voiceAccessContext} from '../../lib/access-context.mjs';
 import {appendFileSync} from 'node:fs';
@@ -129,30 +130,36 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,phone
     const {ws} = connection;
     let device=connection.device;
     const ref=request.reportRef;
+    let brief = device.rehearsal, order;
     if(ref!==undefined){
       try {
         if(typeof ref!=='string'||!/^[a-f0-9-]{36}$/u.test(ref)||!phoneOrder)throw Error();
-        const order=phoneOrder(ref);
+        order=phoneOrder(ref);
         if(order.deviceId!==device.id||!(order.expires>now())||device.model!=='ultra'||device.models.length!==1||
            device.robot||device.mac||device.camera||device.multiSpeaker||
            !/^agent:makaron:feishu:(group:oc_|direct:ou_)[a-zA-Z0-9_]+$/u.test(order.sessionKey))throw Error();
         // A scoped order can only select the isolated goal, never a personal identity.
-        device={...device,sessionKey:order.sessionKey,rehearsal:reservationBrief(order.brief)};
+        brief=phoneBrief(order.brief);
+        device={...device,sessionKey:order.sessionKey};
       }catch{return sendJson(ws,{type:'call.error',reason:'invalid-order'});}
     }
-    const directVoice = device.rehearsal
-      ? reservationVoice({brief:device.rehearsal,ultra,audit,now})
+    const directVoice = brief
+      ? phoneVoice({brief,ultra,audit,now,outbound:!!ref})
       : personalVoice;
     if (admissionBlocked()) return sendJson(ws, {type:'call.error',reason:'updating',message:'V 正在更新，请稍后再试'});
     if (connection.call) return sendJson(ws, {type:'call.error',reason:'busy',message:'上一次对话还没有结束'});
     if (isSessionBusy(device.sessionKey) || [...connections.values()].some(c => c !== connection && c.call && c.call.sessionKey === device.sessionKey)) return sendJson(ws, {type:'call.error',reason:'session-busy',message:'这个会话正在另一台设备上通话'});
     const model = request.model === undefined ? device.model : request.model;
     if (!device.models.includes(model)) return sendJson(ws, {type:'call.error',reason:'model',message:'这个音箱没有开放该语音模型'});
-    const call = {connection,model,ref,sessionKey:device.sessionKey,isolated:!!device.rehearsal,startedAt:now(),readyAt:0,lastActivityAt:now(),replyEndedAt:0,userTurns:0,outputBytes:0,inputBytes:0,playing:false,ended:false,client:null,id:null,timer:null,
+    const call = {connection,model,ref,sessionKey:device.sessionKey,isolated:!!brief,startedAt:now(),readyAt:0,lastActivityAt:now(),replyEndedAt:0,userTurns:0,outputBytes:0,inputBytes:0,playing:false,ended:false,client:null,id:null,timer:null,
       tools:new Map(),lastAudioAt:0,speechSince:0,lastLoudInputAt:0,askedAgainFor:0,
       // V's own side of the exchange: what a tool hold is measured from, so
       // room speech alone cannot keep a hold open.
       lastExchangeAt:now()};
+    if (order) {
+      call.order = order;
+      call.onAnswer = directVoice.answered;
+    }
     const touch = () => {call.lastActivityAt = call.lastExchangeAt = now();};
     connection.call = call;
     if (device.nearFieldGateDb) call.nearField = createNearFieldGate({gateDb:device.nearFieldGateDb,sampleRate:DEVICE_INPUT_SAMPLE_RATE});
@@ -419,8 +426,11 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,phone
     // Correlation only: never accept a chat, caller or destination from the wire.
     if (event.type === 'pstn.answered') {
       if (call.readyAt && !call.answered && call.ref && call.ref===event.ref) {
+        if (!(call.order?.expires > now())) return call.end('expired-order');
+        try { call.order.claim?.(); } catch { return call.end('order-consumed'); }
         call.answered = true;
         audit({type:'device.call',stage:'answered',voiceSessionId:call.id,deviceId:connection.device.id,ref:event.ref});
+        call.onAnswer?.();
       }
       return;
     }

@@ -97,3 +97,29 @@ and closed call and feeds Voice's existing createConversationCalls pipeline.
 The reference does not select the recipient. Never derive a destination from
 a transcript, a contact number or the default device session. A failed transfer
 is a reporting error, not permission to dial again.
+
+### Per-call outbound Goals and pickup
+
+Use the same authorized host call `phoneReportOrder({origin,brief,ref},deps)` for
+different requests. Supply a fresh UUID and either a sentence for `brief` or:
+
+    {"purpose":"问周六参观是否需要预约","preferences":"上午优先，下午也可以","authority":"只询问，不登记","requester":"李先生"}
+
+Only purpose is required. Optionally set contact for a named recipient. The
+first line then checks the name before mentioning the requester or the task.
+Provide only what can be used on this call. Never paste chat history. These
+fields describe the conversation; they do not authorize a caller, a number,
+report sharing, a payment or a tool. Route and authorize the caller separately.
+Don't infer a reservation rehearsal from wording; only the legacy structured
+fixture above opts into it. Each call has fresh history and progress. A stated
+alternative is not a commitment. Status is a model observation, not evidence.
+
+The voice service starts synthesizing the opening while the line is ringing.
+The native bridge still waits for the confirmed media leg and sends
+`pstn.answered` with the existing report reference. Only then can audio flow,
+and the brief is consumed at pickup (not at preconnect). The first line uses
+the ordinary Ultra queue, interruption and transcript paths, not a synthetic
+user turn. Silence or failed setup produces no fabricated user reply.
+`pstn.first-audio.latencyMs` is from the bridge's confirmed pickup to its first
+received PCM, not the handpiece's first audible sample. The reports listener
+must remain running to close the original Voice minutes in the authorized chat.

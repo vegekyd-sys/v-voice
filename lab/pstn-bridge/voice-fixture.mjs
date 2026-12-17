@@ -35,4 +35,3 @@ export async function voiceFixture(record = {}, {ultra = null, phoneOrder = null
   return {peers, audit, directVoice, endpoint, url:`ws://127.0.0.1:${server.address().port}/device/voice`,
     close:async () => {await endpoint.dispose();await directVoice.dispose();await new Promise(resolve => server.close(resolve));}};
 }
-

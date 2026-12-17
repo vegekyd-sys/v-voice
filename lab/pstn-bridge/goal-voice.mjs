@@ -1,35 +1,45 @@
-// A private device entry opts into one rehearsal. Use Ultra's shared Goal
+// Each order supplies one isolated phone brief. Use Ultra's shared Goal
 // mechanism, but never construct a personal conversation or give it a Gateway.
 import {randomUUID} from 'node:crypto';
 import {UltraVoiceBridge,ULTRA_MODEL} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import {goalHandles} from '../realtime-direct-tools/call-goal.mjs';
-import {reservationGoal} from './reservation-goal.mjs';
+import {phoneGoal} from './phone-goal.mjs';
 
-export function reservationVoice({brief, ultra, audit, now}) {
-  const goal = reservationGoal(brief);
+export function phoneVoice({brief, ultra, audit, now, outbound}) {
+  const goal = phoneGoal(brief);
+  const opening = outbound ? goal.greeting : null;
+  const why = goal.kind === 'reservation' ? 'rehearsal-ended' : 'goal-ended';
+  const instructions = '你是 AI 助手 V。仅处理本次电话委托。不要重复已说过的开场。';
+  now ??= Date.now;
+  if (!goal?.isolated) throw Error('External calls require an isolated goal');
   const id = randomUUID();
-  let bridge, closed = false, userSpeaking = false, lastUserAt = now();
+  let bridge, greet, closed = false, userSpeaking = false, lastUserAt = now();
   const finish = () => {
     if (closed) return;
     closed = true;
     bridge?.close();
     audit({type:'goal.closed',voiceSessionId:id,kind:goal.kind,...goal.result()});
-    audit({type:'call.closed',voiceSessionId:id,why:'rehearsal-ended'});
+    audit({type:'call.closed',voiceSessionId:id,why});
   };
   return {
     async reserve({sessionKey}) {
-      if (!ultra?.chat || !ultra.speak || !(ultra.createAsr || ultra.asrKey)) throw Error('Reservation needs Ultra');
+      if (!ultra?.chat || !ultra.speak || !(ultra.createAsr || ultra.asrKey)) throw Error('Phone goal needs Ultra');
       // Only the audit sink gets the verified owner. Ultra never receives it.
       audit({type:'call.created',voiceSessionId:id,sessionKey,provider:'ultra',model:ultra.model ?? ULTRA_MODEL});
       audit({type:'call.entry',voiceSessionId:id,entryKind:'device',terminal:'device'});
       return {voiceSessionId:id};
     },
+    answered() {
+      const play = greet;
+      greet = null;
+      if (!closed && play) { bridge.hold(false); play(); }
+    },
     attach(callId, _ticket, client) {
       if (callId !== id || closed || bridge) return false;
       const send = event => {if (!closed) client.send(JSON.stringify(event));};
-      const fail = () => {send({type:'error',message:'订位演练连接失败'}); client.close();};
+      const fail = () => {send({type:'error',message:'语音连接失败'}); client.close();};
       bridge = new UltraVoiceBridge({
-        instructions:'这是一次模拟订位通话。只处理本次演练，不执行外部操作。', tools:[], inputSampleRate:16000,
+        instructions, tools:[], inputSampleRate:16000,
         onReady:() => send({type:'ready'}),
         onInputSpeech:active => {userSpeaking = active; lastUserAt = now();},
         onTranscript(role, text, final, _source, meta) {
@@ -37,7 +47,7 @@ export function reservationVoice({brief, ultra, audit, now}) {
           if (final && text?.trim()) audit({type:'transcript',voiceSessionId:id,role,text,final:true,
             turnId:meta?.turnId,responseId:meta?.responseId});
           if (role === 'user' && final) {
-            goal.heard(text);
+            goal.heard?.(text);
             send({type:'transcript',role,final});
           }
         },
@@ -55,10 +65,16 @@ export function reservationVoice({brief, ultra, audit, now}) {
         onError:fail,
       }, ultra);
       bridge.setGoal(goal);
+      if (opening) {
+        greet = bridge.prepareGreeting(opening);
+        // The ASR transport stays warm, but even spurious recognition during
+        // ringback must not create a reply or preempt the prepared greeting.
+        bridge.hold(true);
+      }
       client.once('close',finish);
       client.on('message',(data,binary) => {
         if (closed) return;
-        if (binary) return bridge.sendAudio(data);
+        if (binary) return bridge.sendAudio(greet ? Buffer.alloc(data.length) : data);
         const event = JSON.parse(data.toString());
         if (event.type === 'playback.state') bridge.playbackState(event.speaking === true);
         if (event.type === 'barge-in') bridge.handleBargeIn({confirmed:event.confirmed === true});

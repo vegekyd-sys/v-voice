@@ -113,7 +113,13 @@ export function createPstnBridge({policy, dialer, media, voice, fallbackPcm8k = 
         for (const pcm of early) link.sendAudio(pcm);early = [];earlyBytes = 0;
       };
       if (link.ready) onReady(warm.ready ?? {voiceSessionId:link.voiceSessionId});else link.on('ready', onReady);
+      let firstAudio = true;
       link.on('audio', pcm24 => {
+        if (finished || leg.ended) return;
+        if (firstAudio && pcm24.length) {
+          firstAudio = false;
+          audit({type:'pstn.first-audio',attemptId:uuid,voiceSessionId,latencyMs:now()-answeredAt});
+        }
         lastDownAt = now();replyDone = false;
         if (wide) {
           leg.sendAudio(pcm24);

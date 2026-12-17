@@ -178,10 +178,11 @@ export function createMacContinuityLine({host, audit = () => {}, now = Date.now,
         if (!seen) {seen = true;audit({type:'mac.dialing', attemptId:uuid});a.audio = await host.openAudio({attemptId:uuid});a.audio.on?.('error', () => {});}
         if (c.failed) {failedHint = c.failed;return notAnswered('busy-or-rejected', {hint:'failure-text'});}
         if (c.ended) return notAnswered(failedHint ? 'busy-or-rejected' : 'ended-before-answer');
-        // Connected only when the call timer is seen twice and moving forward.
+        // Immediately verify the first timer with a second fresh snapshot.
         if (c.timer) {
           if (lastTimer !== null && seconds(c.timer) >= lastTimer) return connected(a);
           lastTimer = seconds(c.timer);
+          continue;
         } else lastTimer = null;
         await sleep(pollMs);
       }

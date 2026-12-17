@@ -101,14 +101,14 @@ function fakeMac({callee = 'answer', ringMs = 120, shownNumber = CALLEE, ready =
   return host;
 }
 
-async function macLine({voice, target = CALLEE, ringTimeoutMs = 3000, token = TOKEN, ...mac} = {}) {
+async function macLine({voice, reportRef, target = CALLEE, ringTimeoutMs = 3000, token = TOKEN, ...mac} = {}) {
   const host = fakeMac(mac), audit = [];
   const line = createMacContinuityLine({host, audit:e => audit.push(e), pollMs:20, promptTimeoutMs:300, callUiTimeoutMs:300, noAnswerAfterMs:2000, hangupVerifyMs:200});
   const config = policyConfig();
   config.callees[0].number = target;
   const policy = createCallPolicy(parsePolicy(config, {macContinuity:true}), {now:() => NOON});
   const bridge = createPstnBridge({policy, dialer:line.dialer, media:line.media, ringTimeoutMs,
-    voice:{url:voice.url, token, wsModule:ws, readyTimeoutMs:1500}, fallbackPcm8k:tone(100), audit:e => audit.push(e)});
+    voice:{url:voice.url, reportRef, token, wsModule:ws, readyTimeoutMs:1500}, fallbackPcm8k:tone(100), audit:e => audit.push(e)});
   return {host, line, policy, bridge, audit};
 }
 
@@ -380,4 +380,24 @@ test('Shanghai rehearsal: wrong area cancels, correct banner dials once even if 
     assert.equal(m.host.log.filter(x => x === 'press 呼叫').length,dials);
     assert(m.host.log.includes('restore MacBook Air麦克风'));
   }
+});
+
+test('wideband outbound: prepared greeting reaches a silent handset only after the Mac detects pickup',async t=>{
+  const ref='5a349805-69c0-4507-a1a8-12925c29e7bf';
+  const ultra={createAsr:()=>({async connect(){},append(){},close(){}}),
+    async *chat(){assert.fail('opening should not wait for a chat turn');},
+    async speak(_,o){o.onPcm(tone(160,{rate:24000}));}};
+  const v=await voiceFixture({model:'ultra'},{ultra,phoneOrder:()=>({sessionKey:SESSION,deviceId:'pstn-line',brief:'确认明天是否营业',expires:Date.now()+60000})});
+  t.after(v.close);
+  const m=await macLine({voice:v,reportRef:ref,wide:true,ringMs:350});
+  const done=m.bridge.call({initiator:ME,to:CALLEE});
+  await until(()=>m.host.audios[0] && v.audit.some(e=>e.stage==='ready'),'ringing');
+  assert.equal(m.host.audios[0].heardBytes(),0);
+  await until(()=>m.host.audios[0].heardBytes()>0,'first audio without callee speech');
+  const first=m.audit.find(e=>e.type==='pstn.first-audio');
+  assert(m.audit.findIndex(e=>e.type==='mac.connected')<m.audit.indexOf(first));
+  assert.equal(m.audit.filter(e=>e.type==='pstn.first-audio').length,1);
+  t.diagnostic('local simulated pickup to first PCM: '+first.latencyMs+' ms');
+  m.host.hangUpRemotely();
+  assert.equal((await done).dials,1);
 });
