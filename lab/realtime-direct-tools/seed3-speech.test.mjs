@@ -145,16 +145,19 @@ test('Seed 3 prefers recent fast edges only among current OS DNS answers',async(
     calls++;
     cb(failure,addresses);
   },()=>now);
-  const read=(all=true)=>new Promise((resolve,reject)=>routes.lookup(host,{all,hints:32},(error,result,family)=>{
+  const read=(all=true,avoid)=>new Promise((resolve,reject)=>routes.lookup(host,{all,hints:32},(error,result,family)=>{
     if(error) return reject(error);
     resolve(all?result:{address:result,family});
-  }));
+  },avoid));
   assert.deepEqual(await read(),[a,b,c]);
   routes.record(a.address,1500);
   routes.record(c.address,240);
   assert.deepEqual(await read(),[c,b,a]);
   assert.deepEqual(addresses,[a,b,c]);
   assert.deepEqual(await read(false),c);
+  assert.deepEqual(await read(true,c.address),[b,a,c]);
+  addresses=[c];
+  assert.deepEqual(await read(false,c.address),c);
   addresses=[a,b];
   assert.deepEqual(await read(),[b,a]);
   addresses=[v6,a,b,c];
@@ -166,7 +169,7 @@ test('Seed 3 prefers recent fast edges only among current OS DNS answers',async(
   await assert.rejects(read(),/no addresses/);
   failure=Error('DNS unavailable');
   await assert.rejects(read(),/DNS unavailable/);
-  assert.equal(calls,8);
+  assert.equal(calls,10);
 });
 
 test('WS uses the configured resolver without changing TLS or leaking the connected address into diagnostics',async()=>{
@@ -303,6 +306,51 @@ test('retained speech expires separately from an empty standby and ends on clear
     a.release();
     assert.equal(fresh.readyState,3);
   }
+});
+
+test('a congested stream can hand off only the next clause to a healthy connection',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial(), r=a.start(), [ws]=a.sockets;
+  const one=r.send('开头。');
+  ws.open();ws.message(ready);
+  now=100;
+  ws.message(audio(1,2));
+  assert.equal(a.sockets.length,1);
+  now=750;
+  ws.message(audio(3,4));
+  const backup=a.sockets[1];
+  now=800;backup.open();
+  ws.message(audio(5,6));
+  assert.equal(a.sockets.length,2);
+  assert.deepEqual(backup.sent,[]);
+  ws.message(final('FLUSHED'));await one;
+  const two=r.send('后续。');
+  assert.deepEqual(ws.sent.map(f=>f.event),['init','text','flush','close']);
+  assert.deepEqual(backup.sent.map(f=>f.event),['init']);
+  assert.equal(backup.sent[0].session_id,ws.sent[0].session_id);
+  backup.message(ready);
+  assert.equal(backup.sent[1].content,'后续。');
+  backup.message(audio(7,8));backup.message(final('FLUSHED'));await two;
+  r.close();
+  assert.deepEqual(Buffer.concat(a.pcm),Buffer.from([1,2,3,4,5,6,7,8]));
+  assert.equal(a.old.length,0);
+});
+
+test('a slow or not-yet-open backup cannot delay speech or keep an interrupted reply alive',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial(), r=a.start(), [ws]=a.sockets;
+  const one=r.send('开头。');
+  ws.open();ws.message(ready);
+  now=810;ws.message(audio(1,2));ws.message(final('FLUSHED'));await one;
+  const two=r.send('接着说。');
+  assert.equal(ws.sent.at(-2).content,'接着说。');
+  r.abort();await assert.rejects(two);
+  assert.ok(a.sockets.every(s=>s.readyState===3));
+  assert.equal(a.sockets.length,2);
+  assert.deepEqual(a.sockets[1].sent,[]);
+  assert.equal(a.old.length,0);
 });
 
 test('a pronunciation change can warm the next transport but keeps text and init in order',async()=>{
