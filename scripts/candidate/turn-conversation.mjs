@@ -1,3 +1,4 @@
+import {scriptedUltra} from './scripted-ultra.mjs';
 // Real session, audio delivery, tool and display paths. No network or providers.
 // Only relative timings are retained. Dialogue and tool outputs are invented.
 import assert from 'node:assert/strict';
@@ -36,6 +37,7 @@ const change = [
 ];
 
 async function replay(root, scene, app) {
+  const {createUltraChat} = await load(root,'realtime-direct-tools/ultra-voice-provider');
   const {createDirectVoiceService} = await load(root,'realtime-direct-tools/session');
   const {createAssetShelf} = await load(root,'gpt-live-h5/board-assets');
   const {createBoardDirector} = await load(root,'gpt-live-h5/board-director');
@@ -75,7 +77,7 @@ async function replay(root, scene, app) {
     }})},
     ultra:{asrKey:'fixture',speculateMs:0,now:Date.now,
       createAsr(options) { asr=options; return {connect:async()=>{},close(){},append(){}}; },
-      async *chat({messages}) {
+      chat:scriptedUltra(createUltraChat, async function* ({messages}) {
         if (scene === 'change' && round===0) { round++; yield words('这是个测试故事。'); return; }
         const [ms,...items] = script[scene==='change' ? round++-1 : round++] ?? [10, words('-')];
         if (items[0]?.calls?.[0]?.id === 'new' && !invoked.length) {
@@ -83,7 +85,7 @@ async function replay(root, scene, app) {
         }
         await pause(ms);
         yield* items;
-      },
+      }),
       async speak(text,{onPcm,signal}) {
         const opening = scene === 'change' && round === 1;
         if (!opening) await pause(170);
@@ -128,6 +130,7 @@ async function replay(root, scene, app) {
       say('我想',false,700);
       await step(3712);
       say('我想看成都的。',true,800);
+      await flush(); // Open the request before the next simulated 10 ms audio tick.
     }
     await step(scene==='picture'?21000:14000);
     const audio = out.filter(e=>['audio','audio.append'].includes(e.op??e.type) && e.at>start);
@@ -149,18 +152,21 @@ for (const app of [false,true]) for (const scene of ['notes','picture','change']
   const before = await replay(base,scene,app);
   const after = await replay(target,scene,app);
   console.log(JSON.stringify({transport:app?'native':'web',scene,before,after}));
+  // Current Ultra leaves reminders and spoken acknowledgements to the model.
+  // Compare observable behavior as well as the number of model/tool calls.
+  assert.deepEqual(after, before);
   if (scene==='change') {
-    assert.equal(before.early,1);
     assert.equal(after.early,0);
     assert.equal(after.calls,1);
     assert.equal(after.speechMs.length,1);
-  } else {
-    assert.equal(after.answerMs,before.answerMs);
-    assert.equal(after.modelRounds,before.modelRounds);
-    if (scene==='notes') assert.ok(after.speechMs[0]<3000 && after.speechMs.length===2);
-    if (scene==='picture') {
-      assert.equal(after.shownMs,before.shownMs);
-      assert.ok(after.speechMs[2]>after.shownMs && after.speechMs[2]-after.shownMs<=200);
-    }
+  }
+  if (scene==='notes') {
+    assert.equal(after.calls,8);
+    assert.equal(after.modelRounds,7);
+    assert.deepEqual(after.speechMs,[after.answerMs]);
+  }
+  if (scene==='picture') {
+    assert.equal(after.speechMs.length,2);
+    assert.ok(after.speechMs[0]<3000 && after.shownMs<after.answerMs);
   }
 }

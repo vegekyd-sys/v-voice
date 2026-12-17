@@ -39,8 +39,16 @@
     "ws": "8.18.3"
   },
   "devDependencies": {
+    "@tanstack/ai": "1.15.0",
+    "@tanstack/ai-harness": "0.9.0",
+    "@tanstack/ai-persistence": "1.2.0",
+    "@tanstack/ai-skills": "1.0.8",
+    "@tanstack/ai-utils": "1.2.0",
+    "@tanstack/openai-base": "1.4.0",
     "esbuild": "0.25.10",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "three": "0.186.1",
+    "zod": "4.6.7"
   }
 }

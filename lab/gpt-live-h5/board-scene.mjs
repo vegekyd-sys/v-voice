@@ -4,6 +4,7 @@
 // the page (which applies and renders it). Pure data: no DOM, no network.
 
 import {compileFormula, fitRange, sampleFormula} from './board-plot.mjs';
+import {normalizeModel} from './board-model.mjs';
 
 export const BOARD_LIMITS = Object.freeze({blocks: 8, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
 // How many blocks a page of the canvas holds. A page taller than its panel is drawn smaller to fit, down to a
@@ -20,7 +21,9 @@ export const BOARD_BLOCK_TYPES = Object.freeze(['note', 'sticky', 'photo', 'list
   'places', 'map',
 
   // A pitch with names placed on it (VOICE_BOARD_CANVAS): a line-up by position.
-  'stage']);
+  'stage',
+  // A 3D model shown a step at a time as V's voice reaches each step (board-model.mjs).
+  'model']);
 // What a drawing is made of, and how many numbers each takes (0: a run of points, `poly` closed and
 // `curve` open and smooth, three to eight of them). `axes` and `plot` are a graph: a plot is a formula
 // or a few data points in the numbers of the axes before it (board-plot.mjs), not of the sheet.
@@ -286,6 +289,12 @@ const BLOCKS = {
       return q ? [from, to, text(label, 12), q] : [from, to, text(label, 12)];
     }).filter(Boolean);
     return optional({base: 'pitch', items: chips, edges}, 'h', text(raw.h, 40));
+  },
+  // A 3D model (board-model.mjs): parts placed by number, and steps that show, move and light them
+  // and turn the view, each step hanging on V's words like an item. Data only; nothing in it is run.
+  model(raw) {
+    const body = normalizeModel(raw);
+    return body ? optional(body, 'h', text(raw.h, 40)) : null;
   },
   // Places found in a call (board-places.mjs): a card for each. The facts on a card come from the place lookup
   // (places.mjs), never from a model; `d` is the one line of why, `q` where V names it.
@@ -619,7 +628,16 @@ export function spokenProgress(scene, spoken, index) {
     // The quote counts once V has started saying it, not only when finished.
     // First occurrence: a later mention of the same words ("Server Hello
     // Done") must not pull the mark back to an item V has left.
-    const found = heard.indexOf(quoteHead(quote));
+    // A model jumps to its latest released step. “二级发动机” in a
+    // description of the nozzle must not release “二级发动机关机” at launch.
+    // A single clause can carry several successive 3D movements. Space
+    // those steps across the same phrase so the last one doesn't hide the rest.
+    let head = quoteHead(quote);
+    if (block.t === 'model' && quote === own) {
+      const group = block.items.filter(step => step.q === item.q);
+      if (group.length > 1) head = quote.slice(0, Math.ceil(quote.length * (group.indexOf(item) + 1) / group.length));
+    }
+    const found = heard.indexOf(head, block.t === 'model' ? all.indexOf(quote) : 0);
     if (found < 0) { ahead.push(`${block.id}/${item.id}`); continue; }
     // When V comes back to an item and says its words again in full, the mark
     // comes back too. Only the full words count for a return, so "Server
@@ -769,9 +787,11 @@ export function normalizeScene(raw) {
 }
 
 /** The scene as the director model reads it back: compact, ids first. */
-export const sceneDigest = scene => scene.pending !== null
+export const sceneDigest = (scene, detail = false) => scene.pending !== null
   ? {title: scene.pending, focus: '', blocks: [], note: '新画面已开，还没有内容；放入第一个区块后屏幕才会换过去'}
-  : scene.blocks.length || scene.title ? {title: scene.title, focus: scene.focus, blocks: scene.blocks} : null;
+  : scene.blocks.length || scene.title ? {title: scene.title, focus: scene.focus,
+      // Later, unrelated requests need the diagram title, not its geometry.
+      blocks: detail ? scene.blocks : scene.blocks.map(b => b.t === 'model' ? {id: b.id, t: b.t, h: b.h, items: b.items.map(({id,h}) => ({id,h}))} : b)} : null;
 
 /**
  * The page's blocks with its pen marks made: each mark V has reached (not in
@@ -805,12 +825,29 @@ export const zoneDigest = scene => ({id: zoneId(scene), title: scene.title, room
   has: (block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? []).map(item => item.h ?? item.label).filter(Boolean).slice(0, 8)}))});
 
 /** Split a streamed model reply into JSON lines. Fences and prose are skipped. */
-export function createLineParser(onValue) {
+// `.5` → `0.5` and `-.5` → `-0.5` where a JSON value starts, leaving strings as they are.
+function leadingZeros(text) {
+  let out = '', quoted = false, last = '';
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) { out += char; if (char === '\\') { out += text[++index] ?? ''; } else if (char === '"') quoted = false; continue; }
+    if (char === '"') quoted = true;
+    else if (char === '.' && /[0-9]/u.test(text[index + 1] ?? '') && /[[:,-]/u.test(last)) out += '0';
+    out += char;
+    if (!/\s/u.test(char)) last = char;
+  }
+  return out;
+}
+
+export function createLineParser(onValue, onBroken = () => {}) {
   let buffer = '';
   const line = raw => {
     const value = raw.trim().replace(/,$/u, '');
     if (!value.startsWith('{')) return;
-    try { onValue(JSON.parse(value)); } catch { /* A broken line is dropped; later lines still apply. */ }
+    let parsed;
+    // (A model may write a number as .5, as code does; outside the strings it is read as 0.5.)
+    try { parsed = JSON.parse(value); } catch { try { parsed = JSON.parse(leadingZeros(value)); } catch { onBroken(); return; } }
+    try { onValue(parsed); } catch { onBroken(); }
   };
   return {
     feed(chunk) {

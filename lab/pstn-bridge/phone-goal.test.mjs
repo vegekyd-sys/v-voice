@@ -1,3 +1,5 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+import {createUltraChat} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -46,7 +48,7 @@ test('the same device takes distinct people and assignments on consecutive calls
   const mic=fixtureMic();
   const requests=[];
   const ultra={speculateMs:0,createAsr:mic.createAsr,
-    async *chat(r){requests.push(r);yield {type:'text',text:'谢谢。'};},async speak(_,o){o.onPcm(Buffer.alloc(1920,7));}};
+    chat:scriptedUltra(createUltraChat, async function* (r){requests.push(r);yield {type:'text',text:'谢谢。'};}),async speak(_,o){o.onPcm(Buffer.alloc(1920,7));}};
   const refs=briefs.map(()=>randomUUID());
   const v=await voiceFixture({model:'ultra'},{ultra,phoneOrder:ref=>({deviceId:'pstn-line',sessionKey:SESSION,brief:briefs[refs.indexOf(ref)],expires:Date.now()+60000})});
   t.after(v.close);

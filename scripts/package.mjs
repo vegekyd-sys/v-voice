@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {build} from 'esbuild';
 import {readFile,writeFile,mkdir,copyFile,chmod,stat} from 'node:fs/promises';import {existsSync} from 'node:fs';
 import {resolve,dirname,join,relative} from 'node:path';
 import {createHash} from 'node:crypto';import {execFileSync} from 'node:child_process';
@@ -55,7 +56,7 @@ names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-too
 // What the caller types, said aloud for a model that answers speech only (typedInput).
 names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');
-names.push('lab/realtime-direct-tools/conversation-tools.mjs','lab/realtime-direct-tools/call-goal.mjs');
+names.push('lab/realtime-direct-tools/call-goal.mjs');
 names.push('lab/realtime-direct-tools/live-dialogue-policy.mjs','lab/realtime-direct-tools/conversation-floor.mjs','lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
 // The hand-over between V on the phone and V in the backend.
 names.push('lab/realtime-direct-tools/call-handoff.mjs');
@@ -70,6 +71,8 @@ names.push('lab/gpt-live-h5/frame-mark.mjs');
 names.push('lab/gpt-live-h5/upload-backpressure.mjs');
 names.push('lab/gpt-live-h5/camera-photo.mjs','lab/gpt-live-h5/assets/v-avatar.jpg','lab/gpt-live-h5/board-assets.mjs','lab/gpt-live-h5/board-assets-client.mjs','lab/gpt-live-h5/board-picture-size.mjs','lab/realtime-direct-tools/media-script.mjs','lab/realtime-direct-tools/material-check.mjs','lab/gpt-live-h5/board-scene.mjs','lab/gpt-live-h5/board-plot.mjs','lab/gpt-live-h5/board-director.mjs','lab/gpt-live-h5/board-client.mjs','lab/gpt-live-h5/board-sketch.mjs','lab/gpt-live-h5/board-photo.mjs','lab/gpt-live-h5/board-lesson.mjs','lab/gpt-live-h5/lite-backend.mjs','lab/gpt-live-h5/board-cue.mjs','lab/gpt-live-h5/board-clause.mjs','lab/gpt-live-h5/board-eye.mjs');
 // Places as an explanation (docs/places.md): the lookup, the tool's call, the writer and the cards' links.
+// The board's 3D model: its spec (imported by board-scene.mjs) and its renderer, built on its own and loaded only when a model is up.
+names.push('lab/gpt-live-h5/skills/visual-3d/SKILL.md','lab/gpt-live-h5/board-model.mjs','lab/gpt-live-h5/board-three.js');
 names.push('lab/realtime-direct-tools/places.mjs','lab/realtime-direct-tools/places-call.mjs','lab/realtime-direct-tools/place-lookup.mjs','lab/gpt-live-h5/board-places.mjs','lab/gpt-live-h5/place-links.mjs');
 // A call's board kept with its report, and looked back at beside the conversation.
 names.push('lab/gpt-live-h5/board-history.mjs','lab/gpt-live-h5/board-replay.mjs');
@@ -80,6 +83,8 @@ names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs'
 // Browser URL aliases served by server.mjs: /voice/speaker-routing.mjs is
 // speaker-native/client.mjs, so its ./relay-audio.mjs is the gpt-live-h5 one.
 const urlAliases={'lab/gpt-live-h5/speaker-routing.mjs':'lab/speaker-native/client.mjs','lab/speaker-native/relay-audio.mjs':'lab/gpt-live-h5/relay-audio.mjs'};
+const sdk='lab/voice-ai.mjs';
+names.push(sdk);
 const packaged=new Set(names),missing=[];
 for(const name of packaged){
  if(!/\.m?js$/u.test(name))continue;
@@ -93,9 +98,16 @@ if(missing.length)throw Error('Packaged modules import unpackaged files:\n'+miss
 const target=resolve(process.argv[2]??join(root,'artifacts',commit));
 await mkdir(dirname(target),{recursive:true});
 await mkdir(target,{recursive:false});
+// Ship just the server SDK code used by Voice, not its development install.
+const notices=await Promise.all(['@tanstack/ai/LICENSE','@tanstack/devtools-event-client/LICENSE','@ag-ui/core/LICENSE',
+ 'partial-json/LICENSE','fast-json-patch/LICENSE.txt'].map(file=>readFile(join(root,'node_modules',file),'utf8')));
+const runtime=await build({absWorkingDir:root,entryPoints:[sdk],bundle:true,platform:'node',target:'node22',format:'esm',minify:true,
+ legalComments:'eof',write:false,footer:{js:'/* @cfworker/json-schema MIT Copyright (c) 2020 Jeremy Danyow\n'+notices.join('\n')+'*/'}});
 const files=[];
 for(const name of [...new Set(names)].sort()){
- const bytes=await readFile(join(root,name)),dest=join(target,name);await mkdir(dirname(dest),{recursive:true});await copyFile(join(root,name),dest);
+ const dest=join(target,name);await mkdir(dirname(dest),{recursive:true});
+ if(name===sdk)await writeFile(dest,runtime.outputFiles[0].contents);else await copyFile(join(root,name),dest);
+ const bytes=await readFile(dest);
  files.push({path:name,sha256:createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});
 }
 const backendFiles=files.filter(file=>file.path==='scripts/device-call.mjs'||file.path.startsWith('skills/device-use/'));

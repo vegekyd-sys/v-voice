@@ -25,7 +25,7 @@ test('one request with the realtime key; the streamed pieces of audio are joined
   let asked;
   const speak = createTypedSpeech({apiKey: 'fixture-key', randomId: () => 'fixture-request', fetchImpl: async (url, init) => {
     asked = {url, init};
-    return {ok: true, text: async () => line({code: 0, data: Buffer.from([1, 0, 2, 0]).toString('base64')}) + line({code: 0, data: Buffer.from([3, 0, 4]).toString('base64')}) + line({code: 20000000, message: 'ok', data: null})};
+    return new Response(line({code: 0, data: Buffer.from([1, 0, 2, 0]).toString('base64')}) + line({code: 0, data: Buffer.from([3, 0, 4]).toString('base64')}) + line({code: 20000000, message: 'ok', data: null}));
   }});
   const audio = await speak('你好', {speaker: 'zh_male_m191_uranus_bigtts'});
   assert.deepEqual([...audio], [1, 0, 2, 0, 3, 0], 'an odd trailing byte is dropped');
@@ -37,13 +37,16 @@ test('one request with the realtime key; the streamed pieces of audio are joined
 });
 
 test('a refusal, an empty answer or a slow one is an error, never silence', async () => {
-  const refuse = createTypedSpeech({apiKey: 'k', fetchImpl: async () => ({ok: true, text: async () => line({code: 55000000, message: 'mismatch'})})});
+  const refuse = createTypedSpeech({apiKey: 'k', fetchImpl: async () => new Response(line({code: 55000000, message: 'mismatch'}))});
   await assert.rejects(refuse('你好'), /55000000/u);
-  const empty = createTypedSpeech({apiKey: 'k', fetchImpl: async () => ({ok: true, text: async () => line({code: 20000000})})});
+  const empty = createTypedSpeech({apiKey: 'k', fetchImpl: async () => new Response(line({code: 20000000}))});
   await assert.rejects(empty('你好'), /没有声音/u);
   const status = createTypedSpeech({apiKey: 'k', fetchImpl: async () => ({ok: false, status: 403, text: async () => ''})});
   await assert.rejects(status('你好'), /403/u);
-  const slow = createTypedSpeech({apiKey: 'k', timeoutMs: 20, fetchImpl: (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(Error('aborted'))))});
+  const slow = createTypedSpeech({apiKey: 'k', timeoutMs: 20, fetchImpl: (url, init) => new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, 500);
+    init.signal.addEventListener('abort', () => { clearTimeout(timer); reject(Error('aborted')); });
+  })});
   await assert.rejects(slow('你好'), /aborted/u);
   assert.equal(createTypedSpeech({}), null, 'no key, no speech');
 });

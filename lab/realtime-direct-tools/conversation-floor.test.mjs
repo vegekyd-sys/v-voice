@@ -1,8 +1,9 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createConversationFloor} from './conversation-floor.mjs';
 import {modelTraits} from './capabilities.mjs';
-import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, createUltraChat} from './ultra-voice-provider.mjs';
 import {pcm, vowel} from '../../scripts/candidate/noise-sounds.mjs';
 
 function fixture(t, {model, gpt = false, judge = async () => ({toV: true})} = {}) {
@@ -35,7 +36,7 @@ async function ultra(t, chat = async function* () { yield {type: 'text', text: '
   const f = fixture(t, {model:'ultra', judge:()=>assert.fail('unexpected external judge')});
   const {s, floor, request} = f;
   const heard = [], turns = [];
-  s.bridge = new UltraVoiceBridge({...request, instructions: '', tools: [], inputSampleRate: 16000,
+  s.bridge = new UltraVoiceBridge({...request, instructions: '', tools: [{name:'web_search'}], inputSampleRate: 16000,
     onTranscript(role, text, final, _, meta) {
       if (role === 'user' && meta.playbackEcho) floor.dropEcho(s);
       else if (role === 'user' && final) floor.judge(s, text, meta.turnId);
@@ -46,7 +47,7 @@ async function ultra(t, chat = async function* () { yield {type: 'text', text: '
     onAudio(_, meta) { floor.gate(s, 'audio', meta.responseId, () => heard.push('audio')); },
     onToolCall(call) { floor.gate(s, 'tool', null, () => heard.push('tool'), call); },
     onResponseDone(e) { floor.gate(s, 'done', e.responseId, () => turns.push(e.status)); },
-  }, {speculateMs: 0, chat,
+  }, {speculateMs: 0, chat: scriptedUltra(createUltraChat, chat),
     createAsr: () => ({connect: async () => {}, append() {}, close() {}}),
     speak: async (_, {onPcm}) => onPcm(Buffer.alloc(960))});
   t.after(() => s.bridge.close());
@@ -307,6 +308,8 @@ test('a correction arriving before Ultra has judged the first words cancels that
   });
   s.bridge.utteranceEnded('查一下周四');
   const pending = s.bridge.response;
+  await flush(); // The model HTTP request has started but the caller has not heard anything.
+  assert.equal(calls.length, 1);
   s.bridge.utteranceEnded('不，改成周五');
   await flush();
   finishFirst();
