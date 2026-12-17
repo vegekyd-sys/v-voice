@@ -218,8 +218,9 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
         if (frame.event === 'audio') {
           if (frame.audio) {
             const at = performance.now();
-            largestGap = Math.max(largestGap, at - pending.lastPacket);
-            if (largestGap > STANDBY_CHECK_MS) pending.slow();
+            const gap = at - pending.lastPacket;
+            largestGap = Math.max(largestGap, gap);
+            if (gap > STANDBY_CHECK_MS) pending.slow();
             else pending.watch?.refresh();
             pending.lastPacket = at;
             pending.timer.refresh();
@@ -241,10 +242,10 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
     get initialized() { return state === 'ready'; },
     canHandOff(standby) {
       if (!standby?.initialized || largestGap <= STANDBY_CHECK_MS) return false;
-      // Normally require a healthy standby. After a multi-second stall even
-      // a slower one can be worth a switch if its setup fits the budget.
-      const budget = Math.min(FIRST_CLAUSE_SETUP_MS, Math.max(WARM_RTT_MS, largestGap / 4));
-      return standby.latency <= budget;
+      // Setup cost has already been paid. After a long stall a confirmed
+      // faster path can help even when both cold handshakes were slow.
+      if (standby.latency > FIRST_CLAUSE_SETUP_MS && standby.latency >= latency()) return false;
+      return standby.latency <= Math.max(WARM_RTT_MS, largestGap / 4);
     },
     ready:ready.promise,
     get reusable() {

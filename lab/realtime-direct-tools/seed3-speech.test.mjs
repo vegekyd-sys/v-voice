@@ -370,6 +370,38 @@ test('a congested stream can hand off only the next clause to a healthy connecti
   assert.equal(a.old.length,0);
 });
 
+test('after a long gap a confirmed faster path can take over even if both initial handshakes were slow',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  for (const otherRtt of [250,550]) {
+    now=0;
+    const a=trial();
+    a.warm();
+    const [primary]=a.sockets;
+    primary.ping=()=>{};
+    now=1300;primary.open();
+    now+=460;primary.emit('pong');
+    const r=a.start(),one=r.send('这一句慢了。');
+    now+=150;primary.message(ready);
+    now+=450;primary.message(audio(1,2));
+    now+=6500;primary.message(audio(3,4));
+    const backup=a.sockets[1];
+    now+=1480;backup.open();
+    now+=otherRtt;backup.message(ready);
+    assert.equal(backup.sent.length,1);
+    assert.equal(primary.readyState,1);
+    primary.message(final('FLUSHED'));await one;
+    const next=r.send('继续讲下一句。');
+    const selected=backup.sent.some(e=>e.event==='text')?backup:primary;
+    selected.message(audio(5,6));selected.message(final('FLUSHED'));await next;
+    r.close();
+    assert.equal(selected===backup,otherRtt===250);
+    assert.equal(selected.sent.findLast(e=>e.event==='text').content,'继续讲下一句。');
+    assert.equal(a.sockets.flatMap(s=>s.sent).filter(e=>e.event==='text').length,2);
+    assert.deepEqual(Buffer.concat(a.pcm),Buffer.from([1,2,3,4,5,6]));
+  }
+});
+
 test('a rejected or pending backup cannot take the current stream down, or capture the next pronunciation',async t=>{
   let now=0;
   t.mock.method(performance,'now',()=>now);

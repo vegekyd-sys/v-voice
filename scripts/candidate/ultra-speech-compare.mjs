@@ -76,7 +76,7 @@ async function adapter(dir,candidate) {
     },
     begin(stop) { row={inputs:0,seed3:0,legacy:0}; endAt=stop; packets=[]; finished=null; },
     send(pcm) {
-      if (failed==='connection') throw Error('Speech connection failed');
+      if (failed==='connection') throw Error((candidate?'Candidate':'Main')+' speech connection failed');
       bridge.sendAudio(pcm);
     },
     done() { return finished!=null && now()-finished>350; },
