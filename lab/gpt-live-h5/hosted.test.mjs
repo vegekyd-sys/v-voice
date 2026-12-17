@@ -491,13 +491,13 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
   const wsModule=await import('ws');
   const store=createLessonStore({dir:await mkdtemp(tmpdir()+'/catalog-dial-')});
   const lesson=await store.create({title:'用宝可梦讲明白进化论',screens:[
-    {id:'one',title:'侦探任务',say:['侦探任务来啦！'],blocks:[{id:'a',t:'sticky',text:'进化'}]}]});
+    {id:'one',title:'侦探任务',say:['侦探任务来啦！'],ask:'它们是一家人吗？',blocks:[{id:'a',t:'sticky',text:'进化'}]}]});
   await store.publish(lesson.id);
   const ask='现在开始给12上那个宝可梦的课';
   for(const text of [ask,ask.replace('12','十二'),'宝可梦的课','宝可梦','宝可梦进化论']) {
     assert.equal((await resolvePublishedLesson(store,text))?.id,lesson.id);
   }
-  const teach=createTeachService(), turns=[], pages=[], rates=[];
+  const teach=createTeachService(), turns=[], pages=[], rates=[], spoken=[];
   const directVoice=createDirectVoiceService({wsModule,apiKeys:{},
     gateway:{request:async()=>({groups:[]})},loadContext:async()=>assert.fail('no personal history'),
     playLesson:name=>resolvePublishedLesson(store,name),
@@ -507,7 +507,7 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
         turns.push(req);
         if(turns.length===2) yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:ask})}]};
         else yield {type:'text',text:turns.length===1?'你好，今天过得怎么样？':turns.length===3?'十二，咱们来上宝可梦课啦！':'侦探任务来啦！'};
-      },async speak(_,{onPcm,speechRate}){rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
+      },async speak(text,{onPcm,speechRate}){spoken.push(text);rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
   });
   const f=await fixture(t,{lessons:{store,publicPhone:true},iosPublicEntry:true,teach,directVoice,
     board:{available:true,page:(id,ops)=>pages.push({id,ops})}});
@@ -536,16 +536,16 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
   assert.ok(turns[0].tools.some(x=>x.function.name==='play_lesson'));
   assert.ok(!turns[0].tools.some(x=>['memory_search','exec','feishu_calendar'].includes(x.function.name)));
   socket.send(JSON.stringify({type:'text',text:ask}));
-  await wait(()=>turns.length===4&&pages.length>0);
+  await wait(()=>rates.includes(-8)&&pages.length>0&&spoken.join('').includes('一家人吗'));
   const state=await f.request('/voice/api/teach?phone=public&voiceSessionId='+voiceSessionId,cookie);
   assert.equal(state.status,200);
   assert.equal((await state.json()).state.lessonId,lesson.id);
   assert.equal(pages[0].id,voiceSessionId);
   assert.deepEqual(turns[2].tools,[]);
   assert.ok(!turns[2].messages.some(m=>m.content?.includes('侦探任务来啦')));
-  assert.ok(turns[3].tools.some(x=>x.function.name==='lesson_next'));
-  assert.ok(turns[3].messages.some(m=>m.role==='assistant' && m.content.includes('十二，咱们')));
-  assert.ok(turns[3].messages.some(m=>m.content?.includes('侦探任务来啦')));
+  assert.equal(turns.length,3,'no second prompt that could turn the handoff into spoken instructions');
+  assert.equal(spoken.join('').replace(/\s/gu,''),'你好，今天过得怎么样？十二，咱们来上宝可梦课啦！侦探任务来啦！它们是一家人吗？');
+  assert.ok(teach.goalOf(voiceSessionId).tools.some(x=>x.name==='lesson_next'));
   assert.equal(rates[1],0);
   assert.match(turns[2].messages.at(-1).content,/从聊天带入课里/);
   assert.ok(turns[2].messages.some(x=>x.role==='user' && x.content===ask));
