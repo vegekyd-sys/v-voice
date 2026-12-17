@@ -774,8 +774,22 @@ export class UltraVoiceBridge {
    */
   messagesWith(extra, receiptId, includeGoal = true) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
-    const messages = [{role: 'system', content: this.instructions}];
-    for (const {role, content, tool_calls, boardReminder} of this.history) {
+    const incoming = extra?.role === 'user';
+    const dialogue = includeGoal && this.goal?.dialogue?.(incoming);
+    const instructions = dialogue ? [this.callInstructions, this.goal.dialogueRules, this.goal.visuals].filter(Boolean).join('\n\n') : this.instructions;
+    const messages = [{role: 'system', content: instructions}];
+    // The draft in history can contain a quiz or navigation the listener has
+    // not heard. Project live playout for this request, preserving tool pairs.
+    const playing = new Map();
+    if (this.goal?.preparedSlides) {
+      for (const response of this.responses) {
+        if (response.live && response.message) playing.set(response.message, response.said.join(''));
+      }
+    }
+    for (const message of this.history) {
+      const {role, tool_calls, boardReminder} = message;
+      const content = playing.get(message) ?? message.content;
+      if (!content && !tool_calls && playing.has(message)) continue;
       if (boardReminder && this.goal?.preparedSlides) continue;
       if (role === 'tool') continue;
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
@@ -801,6 +815,7 @@ export class UltraVoiceBridge {
     // The slide is background, not a new instruction after the caller's words.
     if (goal) messages.splice(prepared ? 1 : messages.length, 0, {role: 'system', content: goal});
     if (extra) messages.push(extra);
+    if (dialogue) messages.push({role:'system', content:'现场对话中，课件已暂停，没有在等学生作答。以刚才双方实际说的话判断当前话题，区分旁话、追问和恢复讲课的意愿。'});
     return messages;
   }
 
@@ -831,11 +846,12 @@ export class UltraVoiceBridge {
     // Prepared slides have their own script and navigation. Keep the call's identity,
     // speech, permissions and board channel, not the free-form writer or goal nudges.
     this.boardNotes = saved.boardNotes;
+    let visuals;
     if (goal.preparedSlides && !goal.isolated) {
-      const visuals = this.boardNotes ? '只有在临时答疑需要另配图时，才可在相关句末附上〔图示：内容〕，例如〔photo：月球〕或〔对比：两种轨道〕。' : '';
+      visuals = this.boardNotes ? '只有在临时答疑需要另配图时，才可在相关句末附上〔图示：内容〕，例如〔photo：月球〕或〔对比：两种轨道〕。' : '';
       this.instructions = [this.callInstructions, goal.instructions, visuals].filter(Boolean).join('\n\n');
     } else this.instructions = [saved.instructions, goal.isolated ? '本次仅限当前委托。每轮参考最新目标进度，无关事务不办理，不切换到私人助理。' : GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
-    this.goal = {...goal, saved};
+    this.goal = {...goal, saved, visuals};
   }
 
   // Calibrate against the last accepted request's actual prompt usage. Only the

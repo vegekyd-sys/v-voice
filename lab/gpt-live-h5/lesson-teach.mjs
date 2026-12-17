@@ -359,6 +359,15 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       kind: 'lesson', preparedSlides: true, title: `课堂《${t0.lesson.title}》`,
       instructions: LESSON_GOAL_INSTRUCTIONS, tools: LESSON_GOAL_TOOLS,
       drops: ['play_lesson'],
+      // A live exchange is not a request to narrate or administer another quiz.
+      dialogue: incoming => current(t0) && t0.mode === 'explain' &&
+        (incoming || t0.phase === 'talking') && !(incoming ? t0.phase === 'asking' : t0.awaiting),
+      dialogueRules: `# 现场问答
+像平常通话一样接着聊。课件停在书签处，当前没有等待作答的课件题。用户最近提出的问题才是正在讨论的事。
+- 多个人说话时，把相邻的语音片段连起来理解。评价别人、旁人代说、听众随口应声都不等于在答课件题。正在说话时按通话规则判断是否需要停下；若要帮忙，就围绕当前问题换个更容易懂的说法。
+- 从最近的提问和已讲到的部分判断省略的指代。对方想回到某个问题，先接续还没讲完的问答；指代不明就简短确认，不凭空补出另一道题。
+- 对比先把双方结论说清再解释。结合已有证据，注意版本差异，按需核实，查不到就坦白。用听众的语言回答。
+- 当对方想接着听课或你判断问答已经结束，用 lesson_continue 恢复进度再讲。可以自然停下等回应。想跳页用 lesson_goto，下课用 lesson_end。`,
       ownsTurn: () => false,
       speechRate: () => current(t0) && t0.mode === 'explain' && t0.phase === 'narrating' ? -8 : 0,
       state: options => goalState(current(t0) ? t0 : null, options),
@@ -451,7 +460,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       let heard;
       try { heard = await drained(t); } finally { t.turning = false; }
       // The page turns when the voice has finished the screen, not when its words were written.
-      if (!heard) return {ok: false, ignored: true, note: '他插话了，这一屏还没翻；回应完他再翻。'};
+      if (!heard) return {ok: false, ignored: true, note: '有人插话，翻页未执行。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       if (switched(t, generation)) return SWITCHED;
       // A screen turned to and not yet said is not turned past (two page turns in one breath skipped a screen).
@@ -474,7 +483,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     if (t.mode === 'silent' && ['lesson_ask', 'lesson_continue'].includes(name)) return {ok: false, ignored: true, note: '「我来讲」模式：老师在讲课。答完老师的话就停，不要问课件的问题，也不要把话题拉回课件。'};
     if (name === 'lesson_ask') {
       // (The microphone opens when the question has been heard.)
-      if (!await drained(t)) return {ok: false, ignored: true, note: '他已经开口了。'};
+      if (!await drained(t)) return {ok: false, ignored: true, note: '播报中途被打断，提问未完成，没有进入等待答题状态。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       if (switched(t, generation)) return SWITCHED;
       const screen = t.lesson.screens[t.index];

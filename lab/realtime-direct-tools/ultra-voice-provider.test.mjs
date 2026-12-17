@@ -1475,3 +1475,20 @@ test('prepared slides replace ordinary board obligations but keep optional diagr
   assert.ok(h.bridge.messagesWith().some(m=>m.content.includes('刚才这段回答没有写画面提示')));
   h.bridge.close();
 });
+
+test('a classroom interruption sees the delivered prefix, not the unsaid question or the navigation brief', async () => {
+  const h = harness({tools:[SEARCH]});
+  const b = h.bridge;
+  const message = {role:'assistant',content:'这是月球。下一题，太阳离我们多远？'};
+  const response = {live:true, message, said:['这是月球。']};
+  b.history.push(message);
+  b.responses.add(response);
+  b.setGoal({preparedSlides:true, instructions:'讲课和提问', dialogue:incoming=>incoming,dialogueRules:'自由讨论',tools:[]});
+  const draft = b.messagesWith({role:'user',content:'我想换个角度理解。'});
+  assert.match(draft[0].content,/自由讨论/);
+  assert.doesNotMatch(JSON.stringify(draft),/下一题|讲课和提问/);
+  assert.equal(draft.find(m=>m.role==='assistant').content,'这是月球。');
+  b.responses.delete(response);
+  assert.equal(b.messagesWith().at(-1).content, message.content);
+  b.close();
+});
