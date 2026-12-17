@@ -265,6 +265,37 @@ test('two eligible caller turns can share one flushed stream, never a pending on
   assert.deepEqual(Buffer.concat(t.pcm),Buffer.from([1,2,3,4]));
 });
 
+test('a slow standalone reserve gets a second path on a possible language change without binding either',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial(), completed=await completedCallTurn(a);
+  a.warm();const first=a.sockets[1];
+  const next=a.start(()=>true);
+  next.anticipate('ja');
+  assert.equal(completed.readyState,3);
+  assert.equal(a.sockets.length,3);
+  const second=a.sockets[2];
+  now=80;second.open();
+  now=400;first.open();
+  assert.deepEqual([first.sent,second.sent],[[],[]]);
+  const spoken=next.send('Bonjour !',{language:'fr'});
+  assert.equal(second.sent[0].language_code,'fr');
+  assert.notEqual(second.sent[0].session_id,completed.sent[0].session_id);
+  assert.equal(first.readyState,3);
+  second.message(ready);second.message(audio(1,2));second.message(final('FLUSHED'));
+  await spoken;next.close();a.release();
+  assert.deepEqual(a.old,[]);
+});
+
+test('a scripted take cannot seed inline controls on a later call turn',async()=>{
+  const t=trial(),r=t.start(()=>true),[ws]=t.sockets;
+  ws.open();
+  const p=r.send('普通讲稿。',{render:undefined});
+  ws.message(ready);ws.message(audio(1,2));ws.message(final('FLUSHED'));await p;r.close();
+  assert.equal(ws.readyState,3);
+  assert.equal(ws.sent[0].enable_inline_tag,false);
+});
+
 test('reuse cannot cross a pronunciation switch, scripted reply, or interrupted stream',async()=>{
   for (const kind of ['language','script','interrupt','closed']) {
     const t=trial(), ws=await completedCallTurn(t);
@@ -323,18 +354,99 @@ test('a congested stream can hand off only the next clause to a healthy connecti
   now=800;backup.open();
   ws.message(audio(5,6));
   assert.equal(a.sockets.length,2);
-  assert.deepEqual(backup.sent,[]);
+  assert.deepEqual(backup.sent.map(f=>f.event),['init']);
+  assert.notEqual(backup.sent[0].session_id,ws.sent[0].session_id);
+  backup.message(ready);
+  assert.equal(ws.readyState,1);
+  assert.equal(backup.sent.length,1);
   ws.message(final('FLUSHED'));await one;
   const two=r.send('后续。');
   assert.deepEqual(ws.sent.map(f=>f.event),['init','text','flush','close']);
-  assert.deepEqual(backup.sent.map(f=>f.event),['init']);
-  assert.equal(backup.sent[0].session_id,ws.sent[0].session_id);
-  backup.message(ready);
+  assert.deepEqual(backup.sent.map(f=>f.event),['init','text','flush']);
   assert.equal(backup.sent[1].content,'后续。');
   backup.message(audio(7,8));backup.message(final('FLUSHED'));await two;
   r.close();
   assert.deepEqual(Buffer.concat(a.pcm),Buffer.from([1,2,3,4,5,6,7,8]));
   assert.equal(a.old.length,0);
+});
+
+test('a rejected or pending backup cannot take the current stream down, or capture the next pronunciation',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  for (const state of ['rejected','pending','different']) {
+    const a=trial(),r=a.start(),[ws]=a.sockets;
+    const one=r.send('开头。');
+    ws.open();ws.message(ready);
+    now+=800;ws.message(audio(1,2));
+    const backup=a.sockets[1];backup.open();
+    if (state==='rejected') backup.message({event:'error',error:{code:'internal_error'}});
+    if (state==='different') { backup.message(ready); r.prepare('ja'); }
+    ws.message(final('FLUSHED'));await one;
+    if (state==='different') {
+      const two=r.send('こんにちは。',{language:'ja'});
+      const next=a.sockets[2];next.open();
+      assert.equal(next.sent[0].language_code,'ja');
+      assert.equal(next.sent[0].session_id,ws.sent[0].session_id);
+      next.message(ready);next.message(audio(3,4));next.message(final('FLUSHED'));await two;
+    } else {
+      const two=r.send('后续。');
+      assert.equal(ws.sent.at(-2).content,'后续。');
+      assert.equal(ws.readyState,1);
+      ws.message(audio(3,4));ws.message(final('FLUSHED'));await two;
+    }
+    r.close();
+    assert.deepEqual(backup.sent.map(f=>f.event),['init']);
+    assert.deepEqual(Buffer.concat(a.pcm),Buffer.from([1,2,3,4]));
+    assert.deepEqual(a.old,[]);
+    assert.ok(a.sockets.every(s=>s.readyState===3));
+  }
+});
+
+test('a stalled request warms an empty backup before any more audio arrives and drops it on interruption',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial(),r=a.start(),[ws]=a.sockets;
+  const p=r.send('这句正在说。');
+  ws.open();ws.message(ready);
+  t.mock.timers.tick(450);
+  assert.equal(a.sockets.length,1);
+  t.mock.timers.tick(100);
+  assert.equal(a.sockets.length,2);
+  const standby=a.sockets[1];standby.open();
+  assert.deepEqual(standby.sent.map(f=>f.event),['init']);
+  t.mock.timers.tick(500);
+  assert.equal(a.sockets.length,2);
+  r.abort();
+  await assert.rejects(p);
+  assert.ok(a.sockets.every(ws=>ws.readyState===3));
+  t.mock.timers.tick(12000);
+  assert.equal(a.sockets.length,2);
+  assert.deepEqual(a.old,[]);
+});
+
+test('the caller can replace a stuck empty connection once, never after a reply took it',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let time=0;
+  t.mock.method(performance,'now',()=>time);
+  const a=trial();
+  a.warm({speaking:true});
+  const first=a.sockets[0];time=880;first.open();
+  time=1010;t.mock.timers.tick(1010);
+  assert.equal(a.sockets.length,3);
+  assert.equal(a.sockets[1].readyState,3);
+  assert.equal(first.readyState,1);
+  const best=a.sockets[2];time=1100;best.open();
+  const r=a.start();r.prepare('es');
+  assert.equal(best.sent[0].language_code,'es');
+  assert.equal(first.readyState,3);
+  t.mock.timers.tick(10000);
+  assert.equal(a.sockets.length,3);
+  r.abort();
+  const b=trial();
+  b.warm({speaking:true});
+  const q=b.start();
+  t.mock.timers.tick(12000);
+  assert.equal(b.sockets.length,2);
+  q.abort();
 });
 
 test('a slow or not-yet-open backup cannot delay speech or keep an interrupted reply alive',async t=>{
@@ -602,9 +714,10 @@ test('only the worse of two stale warm connections is replaced when speech begin
 
 test('each non-empty audio packet renews the stall deadline and a stalled reply never replays',async t=>{
   const schedule=globalThis.setTimeout;
-  let refreshes=0, expire;
+  let refreshes=0, watched=0, expire;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
     const timer=schedule(fn,ms,...args);
+    if (ms===500) t.mock.method(timer,'refresh',()=>{ watched++;return timer; });
     if (ms===10000) {
       expire=fn;
       t.mock.method(timer,'refresh',()=>{ refreshes++;return timer; });
@@ -616,6 +729,7 @@ test('each non-empty audio packet renews the stall deadline and a stalled reply 
   const p=r.send('继续说。');
   ws.message(audio(1,2));ws.message(audio());ws.message(audio(3,4));
   assert.equal(refreshes,2);
+  assert.equal(watched,2);
   expire();
   await assert.rejects(p,/incomplete/);
   assert.deepEqual(a.old,[]);
@@ -659,7 +773,8 @@ test('bound connection delay after text is available, never race an accepted cla
   await accepted;
   const switched=next.send('Bonjour !',{language:'fr'});
   t.mock.timers.tick(600);
-  const fr=a.sockets[2];
+  assert.equal(a.sockets[2].readyState,3); // unused, bound to the old pronunciation
+  const fr=a.sockets[3];
   fr.open();fr.message(ready);fr.message(audio(3,4));fr.message(final('FLUSHED'));
   await switched;
   assert.equal(a.old.length,1);
