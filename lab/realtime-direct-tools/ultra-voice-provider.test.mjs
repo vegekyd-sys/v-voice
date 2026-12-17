@@ -1553,3 +1553,37 @@ test('a classroom lookup exposes elapsed time to the agent, without a budget or 
   assert.equal(b.lookupProgress(),'');
   b.close();
 });
+
+test('prepared handoff reads the approved lines, without a second model introduction', async () => {
+  const h = harness({replies:[[{type:'text',text:'今天来认识影子。'}],[{type:'text',text:'No, wait. 重新开场。'}]]});
+  const b = h.bridge;
+  b.setGoal({preparedSlides:true, instructions:'teach', tools:[{...LESSON,name:'lesson_ask'}], state:()=> 'slide'});
+  b.queueGoalNote('begin', {note:'introduce', current:()=>true, prepared:()=>({text:'光被挡住了。你看见了什么？',after:'lesson_ask'})});
+  await settle();
+  assert.equal(h.requests.length,1);
+  assert.deepEqual(h.transcripts.filter(t=>t.final).map(t=>t.text),['今天来认识影子。','光被挡住了。你看见了什么？']);
+  assert.deepEqual(h.calls.map(c=>c.name),['lesson_ask']);
+  b.close();
+});
+
+test('typed classroom question cuts speech, reports the user turn and retains only the heard prefix', async () => {
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const h = harness({replies:[[{type:'text',text:'光被挡住了。后面没有听见。'}],[{type:'text',text:'因为不透光。'}]],
+    options:{speak:async(text,{onPcm})=>{onPcm(Buffer.alloc(4800,1));await gate;}}});
+  const b=h.bridge;
+  b.setGoal({preparedSlides:true, instructions:'teach', tools:[], state:()=> 'slide'});
+  b.queueGoalNote('begin');
+  await settle();
+  assert.ok(h.audio.length);
+  const responseId=b.response.id;
+  b.sendUserMessage('为什么？',{typed:true,position:{responseId,playedText:'光被挡住了。'}});
+  release();
+  await settle();
+  assert.equal(h.transcripts.filter(t=>t.role==='user'&&t.typed).length,1);
+  assert.equal(h.requests.length,2);
+  assert.equal(h.clears.length,1);
+  assert.doesNotMatch(JSON.stringify(h.requests[1].messages),/没有听见/);
+  assert.match(JSON.stringify(h.requests[1].messages),/光被挡住了/);
+  b.close();
+});

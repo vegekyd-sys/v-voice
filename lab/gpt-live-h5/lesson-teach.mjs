@@ -177,7 +177,14 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     if (fromChat) {
       // Introduce the class in conversation, without giving the agent a script to read yet.
       const {generation, index, heardSeq} = t;
+      const screen = t.lesson.screens[index];
       const leadIn = {
+        // Keep the handoff conversational. Once heard, play the approved first
+        // screen, not a second improvised introduction or an editing aside.
+        prepared: () => ({
+          text: [...screen.say, ...(screen.ask && !screen.say.at(-1)?.endsWith(screen.ask) ? [screen.ask] : [])].join('\n'),
+          after: screen.ask ? 'lesson_ask' : 'lesson_next',
+        }),
         note: `【聊天转课堂】刚才点的《${t.lesson.title}》找到了。听课的人可能和点课的人不同。接住刚才的请求，用一两句自然的话把听课的人从聊天带入课里，让他听出现在开始上什么课。知道称呼就亲切地叫他，不确定就不猜。这里只做开场，先不讲内容、不提问、不写画面提示。讲稿随后才到。`,
         current: () => current(t) && t.generation === generation && t.index === index &&
           t.heardSeq === heardSeq && t.mode === 'explain' && t.phase === 'narrating',

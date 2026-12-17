@@ -1878,7 +1878,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           audit({type:'call.uplink-lag',voiceSessionId:s.id,phase:change.behind?'behind':change.rebased?'rebased':'caught-up',lagMs:change.lagMs});}
       }
       else if(e.type==='barge-in')floor.bargeIn(s,e,traitsOf(s));
-      else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}floor.releaseDropped(s);s.lookup?.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});s.bridge.sendUserMessage(e.text);}
+      else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}floor.releaseDropped(s);s.lookup?.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});
+        if(s.goal?.preparedSlides){
+          const pos=floor.callbacks(s).spokenSoFar();
+          if(typeof pos?.playedText==='string')emit(s,{type:'speech.cut',responseId:pos.responseId,said:pos.playedText});
+          s.bridge.sendUserMessage(e.text,{typed:true,position:pos});
+        }else s.bridge.sendUserMessage(e.text);
+      }
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}floor.playbackState(s,e.speaking);audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){
         const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));

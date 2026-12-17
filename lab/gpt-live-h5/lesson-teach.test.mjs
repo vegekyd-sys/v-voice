@@ -290,3 +290,19 @@ test('an interruption keeps page context without assigning the quiz to every fol
   assert.doesNotMatch(goal.state(), /互动题：|手影是怎么形成的|lesson_next|lesson_continue|lesson_ask|聊课件以外/u);
   teach.close('aside');
 });
+
+test('chat handoff supplies only the current screen and the correct page action', () => {
+  for (const ask of ['', '影子是怎么来的？']) {
+    const teach=createTeachService(), lesson=structuredClone(LESSON);
+    lesson.screens[0].ask=ask;
+    teach.open('handoff',lesson);
+    let opening;
+    teach.attach('handoff',{narrate:p=>{opening=p.leadIn;},page(){}});
+    teach.voiceEvent('handoff',{type:'ready',fromChat:true});
+    assert.ok(opening.current());
+    assert.doesNotMatch(opening.note,/手电筒/);
+    assert.deepEqual(opening.prepared(),{text:[...lesson.screens[0].say,ask].filter(Boolean).join('\n'),after:ask?'lesson_ask':'lesson_next'});
+    teach.voiceEvent('handoff',user('等一下'));
+    assert.equal(opening.current(),false);
+  }
+});

@@ -1083,7 +1083,7 @@ export class UltraVoiceBridge {
    * One round of Ultra: what it writes is said as it comes; tool calls go to the call (session.mjs), and the next
    * round starts once each of them has its result.
    */
-  async runTurn({receiptId, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
+  async runTurn({receiptId, prepared = null, leadIn = false, speechEnd = null, speculation = null, note = null, floor = false, result = false, listening = false, holdMs = 0, waitForTail = false, pass = false} = {}) {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
@@ -1112,7 +1112,12 @@ export class UltraVoiceBridge {
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
-      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null), tools: leadIn ? [] : this.tools, signal: response.controller.signal});
+      // Prepared speech follows the same ordered TTS, interruption, tool
+      // and transcript path as generated speech. Only the text source differs.
+      const stream = prepared ? [
+        {type:'text', text:prepared.text},
+        {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
+      ] : speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null), tools: leadIn ? [] : this.tools, signal: response.controller.signal});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         while (response.inputWait) await response.inputWait;
@@ -1378,11 +1383,16 @@ export class UltraVoiceBridge {
       const valid = () => !this.closed && !this.held && this.goal === goal && this.turnSeq === turn && item.leadIn.current();
       if (!valid()) return this.flushQueue();
       void this.runTurn({note: item.leadIn.note, leadIn: true}).then(spoken => {
-        if (spoken && valid()) this.queueGoalNote(item.note);
+        if (!spoken || !valid()) return;
+        const prepared = goal.preparedSlides && item.leadIn.prepared?.();
+        if (!prepared || !goal.tools?.some(tool => tool.name === prepared.after)) return this.queueGoalNote(item.note);
+        this.queue.push({goalNote:true, note:item.note, prepared, valid});
+        this.flushQueue();
       });
       return;
     }
-    if (item.note !== undefined || item.turn) { void this.runTurn({note: item.note ?? null, result: item.result === true}); return; }
+    if (item.prepared && !item.valid()) return this.flushQueue();
+    if (item.note !== undefined || item.turn) { void this.runTurn({prepared:item.prepared, note: item.note ?? null, result: item.result === true}); return; }
     const response = this.beginResponse({source: item.source});
     response.message = {role: 'assistant', content: item.text};
     this.history.push(response.message);
@@ -1392,8 +1402,19 @@ export class UltraVoiceBridge {
   }
 
   /** A message for V that is not speech: what the caller typed, or the host's word on the call. */
-  sendUserMessage(text) {
+  sendUserMessage(text, {typed = false, position = null} = {}) {
     if (!clean(text) || this.closed) return false;
+    if (typed && this.goal?.preparedSlides) {
+      // A deliberate keyboard question is not an ASR backchannel. Release
+      // pending slide tools and cut the audio at the actual playout prefix.
+      this.turnSeq = (this.turnSeq ?? 0) + 1;
+      this.clearGoalNotes();
+      this.clearResponse('typed-question');
+      if (position?.responseId && typeof position.playedText === 'string') {
+        this.floorVerdict('cut', {clearedResponseId:position.responseId, playedText:position.playedText});
+      }
+      this.request.onTranscript?.('user', text, true, undefined, {typed:true, turnId:randomUUID()});
+    }
     this.history.push({role: 'user', content: clean(text)});
     this.trimHistory();
     this.queue.push({turn: true, typed: true});
