@@ -507,12 +507,22 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           // It never selects the actual voice language or submits text.
           anticipate(language) {
             if (denied || activeLanguage || signal.aborted) return;
-            // Preserve the previous pronunciation if the user switches back.
-            // Give a healthy standby the whole model turn to prepare the new
-            // language. It uses an unrelated session and receives no words.
+            // The writer can choose a third pronunciation or leave a
+            // foreign-language reply on auto. Do not leave both connections
+            // pinned to different explicit languages until the first word.
             if (anticipated && anticipated !== language) {
               if (reserve && !reserve.closed && reserve.latency <= FIRST_CLAUSE_SETUP_MS) {
-                reserve.prepare(settings(randomUUID(),language,true));
+                if (anticipated === 'auto' || language === 'auto') {
+                  reserve.prepare(settings(randomUUID(),language,true));
+                } else {
+                  stream.stop();
+                  previous = null;
+                  stream = reserve;
+                  reserve = connect();
+                  anticipated = language;
+                  id = randomUUID();
+                  stream.prepare(settings(id,language,true));
+                }
                 return;
               }
               changePronunciation();

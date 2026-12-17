@@ -1267,13 +1267,15 @@ test('an idle unbound standby survives a same-call pause and accepts the next pr
       a.warm({speaking:true});
       const reply=a.start(()=>true);
       reply.anticipate('ja');
+      assert.equal(first.readyState,3);
+      assert.equal(a.sockets.filter(s=>s.readyState!==3).length,2);
       assert.deepEqual(spare.sent.map(f=>f.event),['init']);
       assert.equal(spare.sent[0].language_code,'ja');
       const two=reply.send('おはよう。',{language:'ja'});
       spare.message(ready);spare.message(audio(3,4));spare.message(final('FLUSHED'));await two;
       reply.close();
     }
-    assert.equal(a.sockets.length,2);
+    assert.equal(a.sockets.length,outcome==='switch'?3:2);
     a.release();
     assert.ok(a.sockets.every(s=>s.readyState===3));
     assert.deepEqual(a.old,[]);
@@ -1303,4 +1305,31 @@ test('a confirmed language sees just the preceding model pronunciation, never em
   assert.equal(written[3].at(-3).content,'こんにちは。你好！');
   assert.doesNotMatch(JSON.stringify([captions,b.history]),/\[lang:|happy/u);
   b.close();
+});
+
+test('a switch between explicit languages leaves a path for an untagged reply before the first word',async()=>{
+  const a=trial();
+  const first=a.start(()=>true),ko=a.sockets[0];
+  ko.open();
+  const one=first.send('안녕하세요.',{language:'ko'});
+  ko.message(ready);ko.message(audio(1,2));ko.message(final('FLUSHED'));
+  await one;first.close();
+  a.warm();
+  const fr=a.sockets[1];fr.open();
+  const r=a.start(()=>true);
+  r.anticipate('fr');
+  assert.equal(ko.readyState,3);
+  assert.equal(fr.sent[0].language_code,'fr');
+  assert.equal(a.sockets.length,3);
+  const idle=a.sockets[2];idle.open();fr.message(ready);
+  assert.deepEqual(idle.sent,[]);
+  r.prepare('auto');
+  const two=r.send('Bonjour.');
+  assert.equal(fr.readyState,3);
+  assert.equal(idle.sent[0].language_code,'auto');
+  idle.message(ready);idle.message(audio(3,4));idle.message(final('FLUSHED'));await two;
+  assert.equal(a.sockets.length,3);
+  assert.deepEqual(fr.sent.map(e=>e.event),['init']);
+  assert.deepEqual(a.old,[]);
+  r.close();a.release();
 });
