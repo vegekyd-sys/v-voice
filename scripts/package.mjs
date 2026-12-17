@@ -52,7 +52,7 @@ names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-too
 // What the caller types, said aloud for a model that answers speech only (typedInput).
 names.push('lab/realtime-direct-tools/typed-speech.mjs');
 names.push('lab/realtime-direct-tools/playback-echo.mjs');
-names.push('lab/realtime-direct-tools/conversation-tools.mjs');
+names.push('lab/realtime-direct-tools/conversation-tools.mjs','lab/realtime-direct-tools/call-goal.mjs');
 names.push('lab/realtime-direct-tools/live-dialogue-policy.mjs','lab/realtime-direct-tools/conversation-floor.mjs','lab/realtime-direct-tools/floor-judge.mjs','lab/realtime-direct-tools/playback-position.mjs','lab/realtime-direct-tools/paced-downlink.mjs');
 // The hand-over between V on the phone and V in the backend.
 names.push('lab/realtime-direct-tools/call-handoff.mjs');
