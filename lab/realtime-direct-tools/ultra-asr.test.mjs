@@ -12,12 +12,12 @@ const event = (...utterances) => ({body: {result: {utterances}}});
 const line = (text, end_time, additions, definite = true) => ({text, end_time, additions, definite});
 
 test('only sentence ASR opts into multilingual recognition and dialect metadata', async () => {
-  for (const multilingual of [true, false]) {
+  for (const [multilingual,single] of [[true,false],[false,false],[false,true]]) {
     let init, address;
     const socket = new EventEmitter();
     socket.send = bytes => { init = decodeAsrFrame(bytes).body; };
     socket.close = () => {};
-    const stream = new VolcAsrStream({apiKey: 'mock', multilingual, speakerInfo: false, endWindowMs: 400,
+    const stream = new VolcAsrStream({apiKey: 'mock', multilingual, single, speakerInfo: false, endWindowMs: 400,
       createWebSocket(url, options) {
         address = url;
         assert.equal(options.headers['X-Api-Resource-Id'], 'volc.seedasr.sauc.duration');
@@ -29,7 +29,7 @@ test('only sentence ASR opts into multilingual recognition and dialect metadata'
     await ready;
     assert.equal(address.split('/').at(-1), multilingual ? 'bigmodel_nostream' : 'bigmodel_async');
     assert.equal(init.request.enable_auto_lang, multilingual ? true : undefined);
-    assert.equal(init.request.result_type, multilingual ? 'single' : undefined);
+    assert.equal(init.request.result_type, multilingual || single ? 'single' : undefined);
     assert.equal(init.request.enable_lid, multilingual ? true : undefined);
     assert.equal(init.request.enable_nonstream, multilingual ? undefined : true);
     assert.equal(init.request.end_window_size, 400);
@@ -339,6 +339,7 @@ test('second pass can correct a confirmed sentence in either order, retaining it
   await asr.connect();
   const [native,multi]=pair;
   assert.equal(native.nonstream,true);
+  assert.equal(native.single,true);
   assert.equal(native.endWindowMs,400);
   assert.equal(multi.endWindowMs,400);
   const zh={language:'zh-CN',lid_lang:'speech_mand'};

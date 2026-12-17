@@ -172,7 +172,9 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     onPreviewUnavailable?.();
     preview.close();
   }
-  const preview = create({...common, endWindowMs, nonstream: true, languageId: true,
+  // Keep the production second pass, return only the current sentence and
+  // ask for language identification once, on the multilingual connection.
+  const preview = create({...common, endWindowMs, nonstream: true, single: true,
     onError: losePreview, onClose: losePreview,
     onResult(event) {
       if (closed || !previewReady || previewLost) return;
