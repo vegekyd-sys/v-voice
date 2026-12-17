@@ -105,7 +105,7 @@ class DeviceCallClient extends EventEmitter {
   }
 }
 
-export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,phoneOrder=null,devices = [],wsModule,path = '/device/voice',xiaozhiPath = null,otaPath = null,xiaozhiPublicUrl = null,audit = () => {},isSessionBusy = () => false,
+export function createDeviceEndpoint({directVoice:personalVoice,conversation,ultra=null,phoneOrder=null,devices = [],wsModule,path = '/device/voice',xiaozhiPath = null,otaPath = null,xiaozhiPublicUrl = null,audit = () => {},isSessionBusy = () => false,
   now = Date.now,idleMs = 15000,initialIdleMs = 12000,followUpMs = 10000,chatterMs = 30000,chatterSpeechGraceMs = 15000,toolHoldMs = 180000,
   staleSpeechMs = 6000,
   unheardTurnMs = 5000,inputSilentMs = 3000,inputLoudRms = 300,maxCallMs = 1800000,tickMs = 1000,pingMs = 20000,maxBufferedBytes = DEVICE_PLAYOUT_MAX_BYTES,stallMs = 20000,uplinkGapMs = 300,uplinkFillMs = 100,robotEvaluate = null,volumeStore = createVolumeStore(),visionPath = null,describeImage = null}) {
@@ -151,7 +151,7 @@ export function createDeviceEndpoint({directVoice:personalVoice,ultra=null,phone
       }catch{return sendJson(ws,{type:'call.error',reason:'invalid-order'});}
     }
     const directVoice = brief
-      ? phoneVoice({brief,ultra,audit,now,outbound:!!ref,backend:order?.backend})
+      ? phoneVoice({brief,ultra,conversation,audit,now,outbound:!!ref,backend:order?.backend})
       : personalVoice;
     if (admissionBlocked()) return sendJson(ws, {type:'call.error',reason:'updating',message:'V 正在更新，请稍后再试'});
     if (connection.call) return sendJson(ws, {type:'call.error',reason:'busy',message:'上一次对话还没有结束'});

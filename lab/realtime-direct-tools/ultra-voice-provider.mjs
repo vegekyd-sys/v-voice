@@ -87,7 +87,7 @@ const count = text => Array.from(words(text)).length;
  * Cuts a streamed reply into pieces to say. The first piece goes at the first pause once it has a few characters
  * (the caller hears V start sooner); later ones at sentence ends, or at a pause once a sentence runs long.
  */
-export function createSpeechChunker({firstMin = 4, shortOpening = false, min = 10, long = 40, max = 120} = {}) {
+export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 120} = {}) {
   let buffer = '', first = true;
   const strong = /[。！？!?；;…\n]/u, weak = /[，,、：:]/u;
   const take = () => {
@@ -98,7 +98,6 @@ export function createSpeechChunker({firstMin = 4, shortOpening = false, min = 1
       for (let index = 0; index < chars.length && cut < 0; index++) {
         if (SPEAKABLE.test(chars[index])) seen++;
         if (strong.test(chars[index]) && seen >= (first ? 1 : min)) cut = index;
-        else if (first && shortOpening && seen >= 2 && chars[index] === '，' && /\p{Script=Han}/u.test(chars[index - 1])) cut = index;
         else if (weak.test(chars[index]) && seen >= (first ? firstMin : long)) cut = index;
         else if (seen >= max) cut = index;
       }
@@ -1004,10 +1003,7 @@ export class UltraVoiceBridge {
     response.listening = listening; response.pass = pass;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
-    // A completed short clause ("明白，") can play while the rest streams.
-    // Never cut by time or start TTS on an unconfirmed ASR partial.
-    const makeChunker = () => createSpeechChunker({shortOpening:this.request.shortOpening});
-    let chunker = makeChunker(), hints = createHintSplitter(), noted = false;
+    let chunker = createSpeechChunker(), hints = createHintSplitter(), noted = false;
     // The picture hints go to the board as a lesson's notes: the first as soon as a line has one (the page is
     // started while V speaks its first words), all of them once the answer is written.
     const notes = (lines, partial) => {
@@ -1030,7 +1026,7 @@ export class UltraVoiceBridge {
         else if (item.type === 'text') {
           firstText ??= speculation?.firstTextAt ?? this.now();
           const kept = thought.push(item.text);
-          if (kept.reset) { chunker = makeChunker(); hints = createHintSplitter(); text = ''; }
+          if (kept.reset) { chunker = createSpeechChunker(); hints = createHintSplitter(); text = ''; }
           const split = hints.push(kept.text);
           // A reply to words said over V that starts with "-" is "-", whatever follows: Ultra wrote "-" and then its
           // whole last answer again, which was said (Tianyi's call, 12-13: V repeated itself after each 「嗯」).

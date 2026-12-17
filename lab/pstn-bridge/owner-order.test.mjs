@@ -16,7 +16,7 @@ import {readPhoneOrder,receiveOrder} from './report-order.mjs';
 import {dialViaPipe,receiveRemote} from './order-stream.mjs';
 import {connectVoiceDevice} from './device-link.mjs';
 import {parsePolicy} from './call-policy.mjs';
-import {voiceFixture,ME,CALLEE,TOKEN,policyConfig,until} from './voice-fixture.mjs';
+import {fixtureMic,voiceFixture,ME,CALLEE,TOKEN,policyConfig,until} from './voice-fixture.mjs';
 
 const {privateKey:signer,publicKey}=generateKeyPairSync('ed25519');
 const pin=publicKey.export({type:'spki',format:'pem'});
@@ -88,7 +88,7 @@ test('owner -> memory prep -> remote Ultra -> scoped web / project -> original m
   const directory=await temp(),log=createVoiceTranscriptLog({directory});
   const env={VOICE_DEVICES_FILE:join(directory,'devices.json'),RTC_H5_TRANSCRIPT_DIR:directory};
   await writeFile(env.VOICE_DEVICES_FILE,JSON.stringify([{id:'pstn-line',model:'ultra',outboundOnly:true}]));
-  let asr,reads=0;
+  const mic=fixtureMic();let reads=0;
   const requests=[],sent=[],invoked=[],updates=[];
   const attempts=[
     ['consult_v',{label:'查公开公告',query:'泄漏原始记忆'}],
@@ -96,7 +96,7 @@ test('owner -> memory prep -> remote Ultra -> scoped web / project -> original m
     ['consult_v',{label:'查公开公告'}],
     ['consult_v',{label:'查项目进度'}]
   ];
-  const ultra={speculateMs:0,createAsr(o){asr=o;return {async connect(){},append(){},close(){}};},
+  const ultra={speculateMs:0,createAsr:mic.createAsr,
     async *chat(r){
       const i=requests.length;requests.push(structuredClone(r.messages));
       if(i<attempts.length){
@@ -142,7 +142,7 @@ test('owner -> memory prep -> remote Ultra -> scoped web / project -> original m
       assert.equal(invoked.length,1);
       link.answered(ref);
       await until(()=>v.audit.some(e=>e.type==='transcript'),'greeting');
-      asr.onResult({body:{result:{utterances:[{text:'你查一下公告和进度。',definite:true,end_time:900}]}}});
+      await mic.say(link,'你查一下公告和进度。');
       await until(()=>v.audit.some(e=>e.text==='知道了，谢谢。'),'reply');
       link.end();
       await until(()=>v.audit.some(e=>e.type==='call.closed'),'closed');

@@ -5,7 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import * as ws from 'ws';
 import {phoneBrief,phoneGoal} from './phone-goal.mjs';
 import {connectVoiceDevice} from './device-link.mjs';
-import {voiceFixture,SESSION,TOKEN,until} from './voice-fixture.mjs';
+import {fixtureMic,voiceFixture,SESSION,TOKEN,until} from './voice-fixture.mjs';
 
 test('a brief is a snapshot of this request only; progress does not grant tools or end a live call',()=>{
   const input={purpose:'了解周六开放时间',preferences:'尽量上午',authority:'不预约'};
@@ -23,30 +23,29 @@ test('a brief is a snapshot of this request only; progress does not grant tools 
     assert.throws(()=>phoneBrief(bad));
 });
 
-async function setup(t,brief,{speak,chat}={}) {
+async function setup(t,brief,{speak,chat,conversation}={}) {
   const ref=randomUUID(),pcm=[],requests=[],synth=[];
-  let asr;
+  const mic=fixtureMic();
   const ultra={
-    speculateMs:0,createAsr(o){asr=o;return {async connect(){},append(){},close(){}};},
+    speculateMs:0,createAsr:mic.createAsr,
     async *chat(r){requests.push(r);if(chat)return yield* chat(r);yield {type:'text',text:'谢谢您的回复。'};},
     async speak(text,o){synth.push(text);if(speak)return speak(text,o,synth.length);o.onPcm(Buffer.alloc(1920,7));}
   };
-  const v=await voiceFixture({model:'ultra'},{ultra,phoneOrder:r=>r===ref?{sessionKey:SESSION,brief,expires:Date.now()+60000,deviceId:'pstn-line'}:null});
+  const v=await voiceFixture({model:'ultra'},{ultra,conversation,phoneOrder:r=>r===ref?{sessionKey:SESSION,brief,expires:Date.now()+60000,deviceId:'pstn-line'}:null});
   t.after(v.close);
   v.directVoice.reserve=()=>assert.fail('personal session');
   const link=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws,reportRef:ref});
   link.on('audio',p=>pcm.push(p));
   await new Promise((resolve,reject)=>{link.once('ready',resolve);link.once('closed',reject);});
-  let end=0;
-  const say=text=>asr.onResult({body:{result:{utterances:[{text,definite:true,end_time:end+=1000}]}}});
+  const say=(text,options)=>mic.say(link,text,options);
   return {link,ref,say,pcm,requests,synth,audit:v.audit,lines:()=>v.audit.filter(e=>e.type==='transcript')};
 }
 
 test('the same device takes distinct people and assignments on consecutive calls',async t=>{
   const briefs=[{purpose:'了解店铺营业时间',requester:'林女士'},{purpose:'问包裹什么时候送达',requester:'陈先生'}];
-  let asr;
+  const mic=fixtureMic();
   const requests=[];
-  const ultra={speculateMs:0,createAsr(o){asr=o;return {async connect(){},append(){},close(){}};},
+  const ultra={speculateMs:0,createAsr:mic.createAsr,
     async *chat(r){requests.push(r);yield {type:'text',text:'谢谢。'};},async speak(_,o){o.onPcm(Buffer.alloc(1920,7));}};
   const refs=briefs.map(()=>randomUUID());
   const v=await voiceFixture({model:'ultra'},{ultra,phoneOrder:ref=>({deviceId:'pstn-line',sessionKey:SESSION,brief:briefs[refs.indexOf(ref)],expires:Date.now()+60000})});
@@ -56,7 +55,7 @@ test('the same device takes distinct people and assignments on consecutive calls
     await new Promise((resolve,reject)=>{link.once('ready',resolve);link.once('closed',reject);});
     link.answered(ref);
     await until(()=>v.audit.filter(e=>e.stage==='answered').length===i+1,'connected');
-    asr.onResult({body:{result:{utterances:[{text:'请问有什么事？',definite:true,end_time:1000}]}}});
+    await mic.say(link,'请问有什么事？');
     await until(()=>requests.length===i+1,'first reply');
     const payload=JSON.stringify(requests[i]);
     assert.doesNotMatch(payload,/AI 助手/);
@@ -75,7 +74,7 @@ test('ring silently, ignore a wrong receipt, then open once without ASR or chat;
   assert.equal(s.synth[0],'您好，我是 V，请问是李女士吗？');
   assert.doesNotMatch(s.synth[0],/陈先生|安排/);
   s.link.answered(randomUUID());
-  s.say('这是响铃时的提示，不能当作对方发言');
+  await s.say('这是响铃时的提示，不能当作对方发言');
   await delay(50);
   assert.equal(s.pcm.length+s.lines().length+s.requests.length,0);
   s.link.answered(s.ref);s.link.answered(s.ref);
@@ -84,35 +83,35 @@ test('ring silently, ignore a wrong receipt, then open once without ASR or chat;
   assert.equal(s.pcm.length,1);
   assert.equal(s.requests.length,0);
   assert.deepEqual(s.lines().map(m=>m.text),s.synth);
-  s.say('是我，请讲。');
+  await s.say('是我，请讲。');
   await until(()=>s.requests.length,'response');
   assert.equal(s.requests[0].messages.filter(m=>m.role==='assistant'&&m.content===s.synth[0]).length,1);
   s.link.end();
 });
 
-test('phone starts a short complete clause before the rest, keeps one transport per call and logs timings only',async t=>{
-  let release;
+test('phone uses normal Ultra clause boundaries, keeps one transport per call and logs timings only',async t=>{
+  let release, streamed=false;
   const tail = new Promise(resolve=>{release=resolve;});
   t.after(release);
   const transports=[];
   const s=await setup(t,'确认到达时间',{
-    async *chat(){ yield {type:'text',text:'明白，'}; await tail; yield {type:'text',text:'你什么时候到？'}; },
+    async *chat(){ yield {type:'text',text:'明白，'}; streamed=true; await tail; yield {type:'text',text:'你什么时候到？'}; },
     async speak(_,o){transports.push(o.dispatcher);o.onPcm(Buffer.alloc(1920,7));}
   });
   s.link.answered(s.ref);
   await until(()=>s.pcm.length,'greeting');
-  s.say('我在路上。');
-  await until(()=>s.pcm.length>=2,'short reply before the next clause');
-  assert.equal(s.synth[1],'明白，');
+  await s.say('我在路上。');
+  await until(()=>streamed,'first clause consumed');
+  assert.equal(s.synth.length,1,'no phone-only two-character split');
   release();
   await until(()=>s.audit.some(e=>e.stage==='ultra-turn'),'reply timings');
   const timing=s.audit.find(e=>e.stage==='ultra-turn');
   for(const key of ['finalToSynthesisMs','synthesisToPcmMs','speechEndToFirstAudioMs'])assert(Number.isInteger(timing[key]));
   assert.equal(timing.text,undefined);
   assert.equal(timing.usage,undefined);
-  assert.equal(s.synth.slice(1).join(''),'明白，你什么时候到？');
+  assert.deepEqual(s.synth.slice(1),['明白，你什么时候到？']);
   const pool=s.requests[0].dispatcher;
-  assert(pool && transports.length===3 && transports.every(d=>d===pool));
+  assert(pool && transports.length===2 && transports.every(d=>d===pool));
   s.link.end();
   await until(()=>pool.destroyed,'call transport closed');
 });
@@ -159,4 +158,41 @@ test('only the answered session can claim a trusted brief, not an abandoned warm
   assert.throws(()=>earlier.claim());
   assert.throws(()=>readPhoneOrder(dir,ref));
   assert.throws(()=>readPhoneOrder(dir,'../'+ref));
+});
+
+test('silence and the greeting heard back cannot open a turn or enter the call report',async t=>{
+  const s=await setup(t,'问营业时间');
+  s.link.answered(s.ref);
+  await until(()=>s.pcm.length,'greeting');
+  s.link.playback(true);
+  await s.say(s.synth[0]);
+  await s.say('你听到了吗？',{silent:true});
+  assert.deepEqual(s.audit.filter(e=>e.stage==='ultra-input').map(e=>e.recognized),[false,false]);
+  assert.deepEqual(s.lines().map(e=>e.text),[s.synth[0]]);
+  assert.equal(s.requests.length,0);
+  s.link.playback(false);
+  await s.say('现在方便，请讲。');
+  await until(()=>s.requests.length,'a voiced answer passes');
+  s.link.end();
+});
+
+for(const cut of [false,true])test('Ultra, not device volume, decides whether to '+(cut?'yield to an interruption':'continue over an acknowledgment'),async t=>{
+  let clears=0;
+  const s=await setup(t,'了解工作情况',{
+    conversation:{floorJudge:()=>assert.fail('Ultra answers its own floor')},
+    async *chat(){yield {type:'text',text:cut?'好，你先讲。':'-'};},
+    async speak(_,o,n){o.onPcm(Buffer.alloc(n===1?48000*4:1920,3));}
+  });
+  s.link.on('clear',()=>clears++);
+  s.link.answered(s.ref);
+  await until(()=>s.pcm.length,'greeting plays');
+  s.link.playback(true);
+  s.link.bargeIn();
+  await s.say(cut?'等一下我有个问题。':'嗯。');
+  await until(()=>s.audit.some(e=>e.type==='floor.judged'),'turn verdict');
+  assert.equal(s.audit.find(e=>e.type==='floor.judged').outcome,cut?'cut':'dropped');
+  if(cut)await until(()=>clears,'interrupted audio cleared');
+  assert.equal(clears,cut?1:0);
+  assert.deepEqual(s.synth.slice(1),cut?['好，你先讲。']:[]);
+  s.link.end();
 });

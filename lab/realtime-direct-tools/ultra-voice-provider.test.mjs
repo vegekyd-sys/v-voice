@@ -49,10 +49,7 @@ test('the chunker says the first clause early and later ones by sentence', () =>
   assert.deepEqual(createSpeechChunker().flush(), []);
 });
 
-test('short openings only split a complete Chinese clause; ASR tail uses the input clock', async () => {
-  const chunk = createSpeechChunker({shortOpening:true});
-  assert.deepEqual(chunk.push('12,345'), []);
-  assert.deepEqual(createSpeechChunker({shortOpening:true}).push('好呀，后面'), ['好呀，']);
+test('ASR tail uses the input clock', async () => {
   const h = harness();
   await h.bridge.connect();
   h.bridge.sendAudio(Buffer.alloc(16000 * 2 * 1.5));

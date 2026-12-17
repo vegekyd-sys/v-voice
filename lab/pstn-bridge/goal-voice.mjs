@@ -3,10 +3,14 @@
 import {Agent} from 'undici';
 import {randomUUID} from 'node:crypto';
 import {UltraVoiceBridge,ULTRA_MODEL} from '../realtime-direct-tools/ultra-voice-provider.mjs';
+import {createConversationFloor, DEFAULT_SPEECH_YIELD} from '../realtime-direct-tools/conversation-floor.mjs';
+import {createPlaybackText} from '../realtime-direct-tools/playback-echo.mjs';
+import {createPlaybackPosition} from '../realtime-direct-tools/playback-position.mjs';
+import {modelTraits} from '../realtime-direct-tools/capabilities.mjs';
 import {goalHandles} from '../realtime-direct-tools/call-goal.mjs';
 import {phoneGoal} from './phone-goal.mjs';
 
-export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
+export function phoneVoice({brief, ultra, audit, now, outbound, backend, conversation = {}}) {
   const goal = phoneGoal(brief);
   const controller=new AbortController();
   const delegated=outbound && goal.kind==='outbound' && backend?.labels?.length;
@@ -23,11 +27,17 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
   now ??= Date.now;
   if (!goal?.isolated) throw Error('External calls require an isolated goal');
   const id = randomUUID();
-  let transport, bridge, greet, closed = false, userSpeaking = false, lastUserAt = now();
+  const {traitsFor=modelTraits, floorJudge, nativePlaybackPolicy, playbackEchoGuard, speechYield=DEFAULT_SPEECH_YIELD} = conversation;
+  const traits = traitsFor('ultra');
+  const s = {id, model:'ultra', surface:'phone', playbackText:createPlaybackText(), userSpeaking:false, lastUserAt:now()};
+  s.playback = createPlaybackPosition({now, pendingMs:id=>s.downlink?.pendingMs(id)??0});
+  let transport, bridge, greet, floor, closed = false;
   const finish = () => {
     if (closed) return;
     closed = true;
     controller.abort();
+    floor?.close(s);
+    s.downlink?.close();
     bridge?.close();
     void transport?.destroy();
     audit({type:'goal.closed',voiceSessionId:id,kind:goal.kind,...goal.result()});
@@ -53,8 +63,21 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
       // A normal spoken exchange outlasts fetch's idle connection timeout.
       // Keep sockets for this call only. Allow parallel clauses and cancellation.
       transport = new Agent({connections: 3, keepAliveTimeout: 45000, keepAliveMaxTimeout: 45000});
-      bridge = new UltraVoiceBridge({
-        shortOpening: true,
+      const current = () => !closed;
+      const clearReply = (_, reason, metadata) => {
+        const retired = metadata?.retiredResponseId;
+        floor.endYield(s, retired);
+        s.downlink.drop(retired, () => send({type:'audio.clear',reason}));
+      };
+      // Use the same turn arbitration and playout clock as web/TV, without
+      // opening a personal session or sending the device personal UI events.
+      floor = createConversationFloor({floorJudge, speechYield, nativePlaybackPolicy, now,
+        traitsOf:()=>traits, current, audit:({heard,...event})=>audit(event), emit:()=>{}, clearReply});
+      s.downlink = floor.playout(s, {
+        send:pcm=>send({type:'audio',audio:pcm.toString('base64')}),
+        complete:()=>send({type:'audio.done'}),
+      });
+      const request = floor.bind(s, {
         onDiagnostic(event) {
           if (closed || !['ultra-input','ultra-turn'].includes(event.stage)) return;
           const timing = {type:'call.provider-status',voiceSessionId:id,stage:event.stage};
@@ -66,9 +89,8 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
         },
         instructions, tools:[], inputSampleRate:16000,
         onReady:() => send({type:'ready'}),
-        onInputSpeech:active => {userSpeaking = active; lastUserAt = now();},
         onTranscript(role, text, final, _source, meta) {
-          if (closed || meta?.playbackEcho || meta?.wordless || meta?.own) return;
+          if (closed) return;
           if (final && text?.trim()) audit({type:'transcript',voiceSessionId:id,role,text,final:true,
             turnId:meta?.turnId,responseId:meta?.responseId});
           if (role === 'user' && final) {
@@ -76,11 +98,11 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
             send({type:'transcript',role,final});
           }
         },
-        onAudio:pcm => send({type:'audio',audio:pcm.toString('base64')}),
-        onClearAudio:() => send({type:'audio.clear'}),
+        onAudio:s.downlink.audio,
+        onClearAudio:(reason,meta)=>clearReply(s,reason,meta),
         onResponseDone({responseId,status}) {
           audit({type:'response.done',voiceSessionId:id,responseId,status});
-          send({type:'audio.done'});
+          s.downlink.finish({responseId,status});
         },
         onToolCall({name, args, callId}) {
           if (closed) return;
@@ -99,7 +121,8 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
           bridge.submitToolResult(callId,result);
         },
         onError:fail,
-      }, {...ultra,
+      }, {playbackEchoGuard, logIgnored:false});
+      s.bridge = bridge = new UltraVoiceBridge(request, {...ultra,
         chat: options => ultra.chat({...options, dispatcher:transport}),
         speak: (text,options) => ultra.speak(text,{...options, dispatcher:transport})});
       bridge.setGoal(goal);
@@ -114,14 +137,14 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend}) {
         if (closed) return;
         if (binary) return bridge.sendAudio(greet ? Buffer.alloc(data.length) : data);
         const event = JSON.parse(data.toString());
-        if (event.type === 'playback.state') bridge.playbackState(event.speaking === true);
-        if (event.type === 'barge-in') bridge.handleBargeIn({confirmed:event.confirmed === true});
+        if (event.type === 'playback.state' && typeof event.speaking === 'boolean') floor.playbackState(s,event.speaking);
+        if (event.type === 'barge-in') floor.bargeIn(s,event);
       });
       void bridge.connect().catch(fail);
       return true;
     },
     activity() {
-      return {userSpeaking,lastUserAt,responseActive:bridge?.replyOpen(),playing:bridge?.speaking(),pendingTools:bridge?.toolsOut()};
+      return {userSpeaking:s.userSpeaking,lastUserAt:s.lastUserAt,responseActive:bridge?.replyOpen(),playing:bridge?.speaking(),pendingTools:bridge?.toolsOut()};
     },
     async close() {finish();},
   };

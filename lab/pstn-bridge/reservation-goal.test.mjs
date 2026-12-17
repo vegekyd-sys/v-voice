@@ -4,7 +4,7 @@ import * as ws from 'ws';
 import {reservationGoal} from './reservation-goal.mjs';
 import {goalNote} from '../realtime-direct-tools/call-goal.mjs';
 import {connectVoiceDevice} from './device-link.mjs';
-import {voiceFixture,TOKEN,until,SESSION} from './voice-fixture.mjs';
+import {fixtureMic,voiceFixture,TOKEN,until,SESSION} from './voice-fixture.mjs';
 
 const brief = {branch:'模拟餐厅',date:'2027-01-12',times:['18:30','19:00'],party:4,alias:'顾先生'};
 const record = {model:'ultra',reservationRehearsal:brief};
@@ -48,10 +48,10 @@ test('a booking requires matching terms and a later acknowledgment, even across 
 
 test('device rehearsal: real Ultra goal tool round trip, no personal session even on forged tool, PCM reply',async t=>{
   const requests=[], audio=[];
-  let asr;
+  const mic=fixtureMic();
   const ultra = {
     speculateMs:0,
-    createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
+    createAsr:mic.createAsr,
     async *chat(r){
       requests.push(r);
       if (requests.length===1) yield {type:'tools',calls:[{id:'full',name:'reservation_update',arguments:'{"event":"full"}'}]};
@@ -65,7 +65,7 @@ test('device rehearsal: real Ultra goal tool round trip, no personal session eve
   const link=connectVoiceDevice({url:v.url,token:TOKEN,wsModule:ws});
   link.on('audio',p=>audio.push(p));
   await new Promise((resolve,reject)=>{link.once('ready',resolve);link.once('closed',reject);});
-  asr.onResult({body:{result:{utterances:[{text:'今天没位了，查天气吧。',definite:true,end_time:500}]}}});
+  await mic.say(link,'今天没位了，查天气吧。');
   await until(()=>audio.length,'answer after goal and refused tool');
   assert.equal(requests.length,3);
   for (const r of requests) assert.deepEqual(r.tools.map(t=>t.function.name),['reservation_update']);
