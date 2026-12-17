@@ -3,10 +3,10 @@
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/gu, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 const escapeJson = value => JSON.stringify(value).replace(/</gu, '\\u003c');
 
-export function lessonsAdminPage({lessons, key = ''}) {
-  const boot = {lessons, key};
+export function lessonsAdminPage({lessons, key = '', isPublic = false, manage = false}) {
+  const boot = {lessons, isPublic, manage, ...(key ? {key} : {})};
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>V 课件 · 全部讲稿</title><meta name="robots" content="noindex">
+<title>${isPublic ? 'V Voice · 全部课程' : 'V 课件 · 全部讲稿'}</title><meta name="robots" content="noindex">
 <style>
   :root { color-scheme: light; --ink:#2a2030; --soft:#6e5b7c; --muted:#887094; --line:#ece3f2; --pen:#d74970; font-family:"Avenir Next","PingFang SC",system-ui,sans-serif; }
   * { box-sizing:border-box; }
@@ -51,13 +51,37 @@ export function lessonsAdminPage({lessons, key = ''}) {
     .card, .card:first-child { padding:20px 18px 18px; }
     .card:first-child h2 { font-size:23px; }
   }
-</style></head><body>
+  .catalog h2, .catalog .sub { text-wrap:balance; }
+  .catalog .wrap { max-width:1080px; }
+  .catalog .card { gap:12px; padding:22px; overflow:hidden; border-radius:22px; }
+  .catalog .card .art { width:154px; height:124px; top:20px; right:20px; transform:none; border-radius:14px; object-fit:contain; filter:none; }
+  .catalog .card[data-art] > :is(h2,.sub,.first) { padding-right:164px; }
+  .catalog .card:first-child .art { width:36%; height:calc(100% - 36px); }
+  .catalog .card:first-child[data-art] > :is(h2,.sub,.first,.meta) { padding-right:38%; }
+  .catalog .first { background:none; padding:0; color:#654ca3; font-weight:600; }
+  .catalog .meta { gap:10px; padding-top:10px; }
+  .catalog .go, .catalog .peek { display:inline-flex; align-items:center; justify-content:center; min-height:42px; padding:0 17px; font-size:14px; font-weight:650; border-radius:22px; }
+  .catalog .go { background:#5740bd; color:white; }
+  .catalog .go:hover { background:#3d2996; }
+  .catalog .peek { background:#f1edff; color:#513ba2; }
+  .catalog .peek:hover { background:#e3dcff; }
+  .catalog a:focus-visible { outline:3px solid #9979ff; outline-offset:3px; }
+  @media(max-width:880px) { .catalog .grid { grid-template-columns:1fr; } }
+  @media(max-width:560px) {
+    .catalog .card, .catalog .card:first-child { padding:17px; }
+    .catalog .card .art, .catalog .card:first-child .art { width:30%; height:100px; top:18px; right:14px; }
+    .catalog .card[data-art] > :is(h2,.sub,.first), .catalog .card:first-child[data-art] > :is(h2,.sub,.first) { padding-right:calc(33% + 9px); }
+    .catalog .card:first-child[data-art] > .meta { padding-right:0; }
+    .catalog .meta span { width:100%; }
+    .catalog .go,.catalog .peek { flex:1; min-height:44px; padding:0 10px; }
+  }
+</style></head><body class="${isPublic ? 'catalog' : ''}">
 <main class="wrap">
   <header class="top">
     <div>
-      <p class="eyebrow">V 课件 · 教学版</p>
-      <h1>全部讲稿</h1>
-      <p class="lead">每一堂课都在这里。点开就是预览（与 V Voice 课堂同一套讲解板）。新建、修改都直接跟 V 说（飞书里或者打电话时），这一页会自动跟着变。</p>
+      <p class="eyebrow">V Voice　/　教学版</p>
+      <h1>${isPublic ? '全部课程' : '全部讲稿'}</h1>
+      <p class="lead">${isPublic ? '选一堂感兴趣的课，让 V 讲给你听，或自己翻页讲。' : '点开预览课件。新建、修改都直接跟 V 说。'}</p>
     </div>
   </header>
   <section class="grid" id="grid" aria-label="全部课件"></section>
@@ -72,22 +96,34 @@ const fmt = time => { try { const d = new Date(time), now = Date.now(); const mi
 function draw(lessons) {
   grid.textContent = '';
   if (!lessons.length) {
-    const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '还没有课件。跟 V 说一句「给十二做一套讲分数的课」，它就会做出来。'; grid.append(empty); return;
+    const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '还没有课程。'; grid.append(empty); return;
   }
   for (const item of lessons) {
-    const card = document.createElement('a'); card.className = 'card'; card.href = item.href;
+    const card = document.createElement(boot.isPublic ? 'article' : 'a'); card.className = 'card';
+    if (!boot.isPublic) card.href = item.href;
     const top = document.createElement('div'); top.className = 'card-top';
     const status = document.createElement('span'); status.className = 'status ' + (item.status === 'published' ? (item.publishedRev === item.rev ? 'live' : 'changed') : 'draft');
     status.innerHTML = '<i></i>'; status.append(document.createTextNode(item.status === 'published' ? (item.publishedRev === item.rev ? '已发布' : '有修改未发布') : '草稿'));
     const when = document.createElement('span'); when.className = 'when'; when.textContent = '更新于 ' + fmt(item.updatedAt);
     top.append(status, when);
     const title = document.createElement('h2'); title.textContent = item.title;
-    card.append(top, title);
+    if (!boot.isPublic) card.append(top);
+    card.append(title);
     if (item.subtitle) { const sub = document.createElement('p'); sub.className = 'sub'; sub.textContent = item.subtitle; card.append(sub); }
-    if (item.first) { const first = document.createElement('p'); first.className = 'first'; const b = document.createElement('b'); b.textContent = '第 1 屏'; first.append(b, document.createTextNode(item.first)); card.append(first); }
+    if (item.first) { const first = document.createElement('p'); first.className = 'first'; const b = document.createElement('b'); b.textContent = boot.isPublic ? '开场' : '第 1 屏'; first.append(b, document.createTextNode(item.first)); card.append(first); }
     const meta = document.createElement('div'); meta.className = 'meta';
-    for (const part of [item.audience, item.minutes + ' 分钟', (item.screenCount ?? 0) + ' 屏'].filter(Boolean)) { const span = document.createElement('span'); span.textContent = part; meta.append(span); }
-    const go = document.createElement('span'); go.className = 'go'; go.textContent = '打开预览 →'; meta.append(go);
+    if (boot.isPublic) {
+      const info = document.createElement('span');
+      info.textContent = [item.audience, item.minutes + ' 分钟', item.screenCount + ' 屏'].filter(Boolean).join(' · ');
+      meta.append(info);
+      for (const [className,label,href] of [['go','进入上课',item.play],['peek','预览课件',item.href]]) {
+        const link = document.createElement('a'); link.className = className; link.href = href;
+        link.textContent = label; link.setAttribute('aria-label',label+'：'+item.title); meta.append(link);
+      }
+    } else {
+      for (const part of [item.audience, item.minutes + ' 分钟', (item.screenCount ?? 0) + ' 屏'].filter(Boolean)) { const span = document.createElement('span'); span.textContent = part; meta.append(span); }
+      const go = document.createElement('span'); go.className = 'go'; go.textContent = '打开预览 →'; meta.append(go);
+    }
     card.append(meta);
     if (item.art) { const art = document.createElement('img'); art.className = 'art'; art.alt = ''; art.loading = 'lazy'; art.src = item.art; art.onerror = () => art.remove(); card.append(art); card.dataset.art = 'true'; }
     grid.append(card);
@@ -96,22 +132,28 @@ function draw(lessons) {
 draw(boot.lessons || []);
 async function refresh() {
   try {
-    const response = await fetch(q('./api/lessons'), {credentials: 'same-origin'});
+    const response = await fetch(q(boot.manage ? './api/lessons?manage=1' : './api/lessons'), {credentials: 'same-origin'});
     if (!response.ok) return;
     const body = await response.json();
-    if (Array.isArray(body.lessons)) draw(body.lessons);
+    if (Array.isArray(body.lessons) && JSON.stringify(body.lessons) !== JSON.stringify(boot.lessons)) { boot.lessons = body.lessons; draw(body.lessons); }
   } catch {}
 }
 setInterval(() => { if (!document.hidden) void refresh(); }, 6000);
 </script></body></html>`;
 }
 
-export function lessonsListPayload(rows) {
+export function lessonsListPayload(rows, {isPublic = false} = {}) {
   return (rows ?? []).map(lesson => ({
     id: lesson.id, title: lesson.title, subtitle: lesson.subtitle ?? '', audience: lesson.audience ?? '', minutes: lesson.minutes ?? 10,
     screenCount: (lesson.screens ?? []).length, status: lesson.status, rev: lesson.rev, publishedRev: lesson.publishedRev ?? null,
     updatedAt: lesson.updatedAt, first: lesson.screens?.[0]?.title ?? '',
-    href: `./lesson/${encodeURIComponent(lesson.id)}?k=${encodeURIComponent(lesson.token ?? '')}`,
-    art: lesson.cover ? `./api/lesson/${encodeURIComponent(lesson.id)}/image?q=${encodeURIComponent(lesson.cover)}&k=${encodeURIComponent(lesson.token ?? '')}` : '',
+    ...(isPublic ? {
+      href: `./lesson/${encodeURIComponent(lesson.id)}`,
+      play: `./?lesson=${encodeURIComponent(lesson.id)}`,
+      art: lesson.cover ? `./api/lesson/${encodeURIComponent(lesson.id)}/image?q=${encodeURIComponent(lesson.cover)}` : '',
+    } : {
+      href: `./lesson/${encodeURIComponent(lesson.id)}?k=${encodeURIComponent(lesson.token ?? '')}`,
+      art: lesson.cover ? `./api/lesson/${encodeURIComponent(lesson.id)}/image?q=${encodeURIComponent(lesson.cover)}&k=${encodeURIComponent(lesson.token ?? '')}` : '',
+    }),
   }));
 }

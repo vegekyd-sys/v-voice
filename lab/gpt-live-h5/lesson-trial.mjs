@@ -1,4 +1,4 @@
-// Opt-in, published revision only. The browser keeps a random HttpOnly cookie.
+// The teaching catalog opts in once per store; individual trials still work for private catalogs. The browser keeps a random HttpOnly cookie.
 // Operators only see request metadata. Anonymous reading and teaching require an explicit public release.
 import {randomBytes,createHash} from 'node:crypto';
 import {readFile,writeFile,rename,mkdir,readdir} from 'node:fs/promises';
@@ -55,6 +55,9 @@ export function trial(store,id){
       return rows.map(({at,browser})=>({at,time:new Date(at),browser}));
     },
     async allowed(req,lesson){
+      // Callers supply only the live snapshot, never an edited draft or an archived edition.
+      if (lesson?.id===id && lesson.status==='published' && lesson.publishedAt &&
+          lesson.publishedRev===lesson.rev && (await store.config()).publicCatalog===true) return true;
       const w=await windowFor(lesson);
       if(w?.public===true)return true;
       const d=device(req);
@@ -63,6 +66,7 @@ export function trial(store,id){
       return !!(r?.allowed && r.epoch===w.epoch);
     },
     async handle(req,res,path,base,lesson){
+      if ((await store.config()).publicCatalog===true) return false;
       const w=await windowFor(lesson);
       if(!w || w.public===true)return false;
       res.setHeader('cache-control','no-store');

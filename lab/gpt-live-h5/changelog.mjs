@@ -229,6 +229,11 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-edu-catalog.20261217.1',date:'2026-12-17',
+    title:'教学版 · 公开选课（候选版）',status:'candidate-validation',
+    items:['教学版的「全部课程」可直接打开，选一堂已发布的课，预览课件或进入上课。草稿和管理操作不公开。'],
+  },
+  {
     version:'voice-ultra-direct.20261216.1',date:'2026-12-16',
     title:'Ultra 查资料、做图和做视频后，接着聊更自然',
     items:[

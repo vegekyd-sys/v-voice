@@ -68,32 +68,35 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
     async handle(req, res, {pathname, url}) {
       if (req.method === 'GET' && pathname === '/lesson-bundle.mjs') { send(res, 200, await bundle(), 'text/javascript; charset=utf-8'); return true; }
       if (req.method === 'GET' && pathname === '/lesson.css') { send(res, 200, await readFile(join(here, 'lesson.css')), 'text/css; charset=utf-8'); return true; }
-      // The lessons desk (agent first): every lesson listed, each opening its preview. Changes go through V.
-      if (req.method === 'GET' && pathname === '/lessons') {
-        const given = url.searchParams.get('k') ?? '';
-        const rows = await store.list();
-        const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
-        const own = hasLessonVisitor?.(req);
-        if (!anyKey && !own) { send(res, 403, '<!doctype html><meta charset="utf-8"><title>V 课件</title><p style="font:16px system-ui;padding:40px">请从任意一堂课的预览链接进入（链接里带着钥匙）。</p>', 'text/html; charset=utf-8'); return true; }
-        if (anyKey) grantLessonVisitor?.(req, res);
-        // (A lesson's key shows that lesson; only the entry's own browser sees every lesson and its key — PR #432 review.)
-        send(res, 200, lessonsAdminPage({lessons: lessonsListPayload(own ? rows : rows.filter(row => lessonKeyOk(row, given))), key: anyKey ? given : ''}), 'text/html; charset=utf-8');
-        return true;
+      if (req.method === 'GET' && pathname === '/lessons/') {
+        res.writeHead(308, {location:basePath+'/lessons','cache-control':'no-store'}); res.end(); return true;
       }
-      if (req.method === 'GET' && pathname === '/api/lessons') {
+      if (req.method === 'GET' && ['/lessons','/api/lessons'].includes(pathname)) {
         const given = url.searchParams.get('k') ?? '';
+        const catalog = (await store.config()).publicCatalog === true;
+        const manage = hasLessonVisitor?.(req) && (!catalog || url.searchParams.get('manage') === '1');
         const rows = await store.list();
-        const anyKey = Boolean(given) && rows.some(row => lessonKeyOk(row, given));
-        const own = hasLessonVisitor?.(req);
-        if (!anyKey && !own) { send(res, 403, {error: '没有权限'}); return true; }
-        send(res, 200, {lessons: lessonsListPayload(own ? rows : rows.filter(row => lessonKeyOk(row, given)))}); return true;
+        const keyed = given ? rows.filter(row => lessonKeyOk(row, given)) : [];
+        const isPublic = !manage && !keyed.length;
+        if (isPublic && !catalog) { send(res,403,{error:'课程列表尚未开放'}); return true; }
+        // Never project a draft or an administrative link into the public list.
+        const visible = isPublic
+          ? (await Promise.all(rows.map(row => store.published(row.id))))
+              .filter(row => row?.status==='published' && row.publishedAt && row.rev===row.publishedRev)
+              .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))
+          : manage ? rows : keyed;
+        const lessons = lessonsListPayload(visible, {isPublic});
+        if (pathname === '/api/lessons') send(res,200,{lessons});
+        else send(res,200,lessonsAdminPage({lessons,isPublic,manage,key:keyed.length ? given : ''}), 'text/html; charset=utf-8');
+        return true;
       }
       const view = async id => {
         const key = url.searchParams.get('k');
-        if (key || !grantLessonVisitor || req.method!=='GET') {
+        if (key || req.method!=='GET') {
           const draft = await opened(id,key);
           return draft && req.method === 'GET' && url.searchParams.get('edition') === 'live' ? store.published(id) : draft;
         }
+        if (!grantLessonVisitor && (await store.config()).publicCatalog !== true) return null;
         const published=await store.published(id);
         return published && await trial(store,id).allowed(req,published) ? published : null;
       };
@@ -102,7 +105,8 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         const lesson = await view(page[1]);
         if (!lesson) { send(res, 404, '<!doctype html><meta charset="utf-8"><title>没有这堂课</title><p style="font:16px system-ui;padding:40px">这堂课不存在，或者链接已经失效。</p>', 'text/html; charset=utf-8'); return true; }
         grantLessonVisitor?.(req, res);
-        const boot = {id: lesson.id, key: url.searchParams.get('k') || '', playUrl: playUrl(lesson)};
+        const key = url.searchParams.get('k') || '';
+        const boot = {id: lesson.id, key, playUrl: key ? playUrl(lesson) : basePath+'/?lesson='+encodeURIComponent(lesson.id)};
         send(res, 200, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <base href="${escapeHtml(basePath)}/"><title>${escapeHtml(lesson.title)} · 课件预览</title><meta name="robots" content="noindex">
 <link rel="icon" type="image/svg+xml" href="./assets/v-voice-icon.svg"><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./lesson.css">
@@ -116,7 +120,14 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
       if (!lesson) { send(res, 404, {error: '没有这堂课'}); return true; }
       const part = call[2] ?? '';
       if (isTrial && (!['','/image','/speak','/rev'].includes(part) || (part==='/image' && !Object.hasOwn(lesson.images??{},url.searchParams.get('q'))))) { send(res,403,{error:'仅限试课'}); return true; }
-      if (!part && req.method === 'GET') { send(res, 200, publicLesson(lesson)); return true; }
+      if (!part && req.method === 'GET') {
+        const data = publicLesson(lesson);
+        if (isTrial) {
+          delete data.notes; delete data.style;
+          data.images = Object.fromEntries(Object.keys(lesson.images ?? {}).map(name => [name, {}]));
+        }
+        send(res, 200, data); return true;
+      }
       if (part === '/events' && req.method === 'GET') {
         res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive'});
         let last = await store.revOf(lesson.id), beat = 0;

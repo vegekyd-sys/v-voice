@@ -436,3 +436,48 @@ test('lesson link: isolated call, chosen screen and teacher, concurrent ordinary
   const state=teach.state(reservation.voiceSessionId);
   assert.deepEqual([state.screenIndex,state.mode],[1,'silent']);
 });
+
+test('public class catalog: anonymous preview and classroom only, no draft, credentials or ordinary call', async t => {
+  const {mkdtemp} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {createLessonStore} = await import('./lesson-store.mjs');
+  const {createTeachService} = await import('./lesson-teach.mjs');
+  const store = createLessonStore({dir: await mkdtemp(tmpdir()+'/public-courses-')});
+  const raw = {title:'月相',screens:[{id:'one',title:'新月',say:['看月亮。'],blocks:[{id:'a',t:'sticky',text:'月亮'}]}]};
+  const draft = await store.create({...raw,title:'未公开'}, {id:'draft-only'});
+  const live = await store.create({...raw,notes:'制作备注'}, {id:'moon'});
+  await store.publish(live.id);
+  await store.replace(live.id,{...raw,title:'修改中的标题'});
+  const reservations = [];
+  const directVoice={attach:()=>true,models:()=>[{id:'ultra',available:true}],reserve:async options=>{
+    reservations.push(options);
+    return {voiceSessionId:'test-catalog',provider:'ultra',transport:'gateway-relay'};
+  },close:async()=>{},hasSession:()=>true,dispose:async()=>{}};
+  const {request} = await fixture(t,{lessons:{store},teach:createTeachService(),directVoice});
+  assert.equal((await request('/voice/lessons')).status,403);
+  await store.setConfig({publicCatalog:true});
+  for (const path of ['lessons','api/lessons?manage=1','api/lesson/moon','lesson/moon']) {
+    const response = await request('/voice/'+path);
+    assert.equal(response.status,200);
+    const body = await response.text();
+    assert.match(body,/月相/);
+    for (const privateText of [live.token,draft.token,'未公开','修改中的标题','制作备注','?k=','&k=']) assert.ok(!body.includes(privateText));
+  }
+  const list = await (await request('/voice/api/lessons')).json();
+  assert.equal(list.lessons.length,1);
+  assert.equal(list.lessons[0].play,'./?lesson=moon');
+  assert.equal(list.lessons[0].href,'./lesson/moon');
+  assert.equal((await request('/voice/lesson/draft-only')).status,404);
+  const page = await request('/voice/?lesson=moon');
+  assert.equal(page.status,200);
+  const cookie=page.headers.get('set-cookie').split(';')[0];
+  assert.equal((await request('/voice/api/lesson/moon/publish',cookie,{rev:2})).status,404);
+  assert.equal((await request('/voice/api/session',cookie,{model:'ultra'})).status,403);
+  assert.equal((await request('/voice/api/session',cookie,{model:'ultra',lesson:'moon'})).status,200);
+  assert.equal(reservations[0].teachLesson.title,live.title);
+  assert.equal(reservations[0].lessonGuest,true);
+  assert.equal(reservations[0].gateway.publicVoice,true);
+  await store.unpublish('moon');
+  assert.deepEqual((await (await request('/voice/api/lessons')).json()).lessons,[]);
+  assert.equal((await request('/voice/lesson/moon',cookie)).status,404);
+});

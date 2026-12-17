@@ -22,7 +22,7 @@ const HELP = `v-lesson — 管理 V Voice 课件
   v-lesson delete <id> --yes                   删除
   v-lesson validate --file lesson.json         只检查不写入
   v-lesson schema                              区块写法（和讲解板同一套）
-  v-lesson config [--origin https://…] [--play-url 'https://…?lesson={id}']
+  v-lesson config [--catalog public|private] [--origin https://…] [--play-url 'https://…?lesson={id}']
 
   全局：--dir <目录>（默认 $VOICE_LESSONS_DIR 或 ~/.openclaw/v-lessons）`;
 const PATCH_HELP = `patch.json 是一个步骤数组，按顺序执行，全部通过才写入：
@@ -56,6 +56,9 @@ const withKey = (link, token) => { const url = new URL(link); if (token && !url.
 async function links(lesson) {
   const config = await store.config();
   const origin = String(config.origin ?? '').replace(/\/+$/u, '');
+  if (config.publicCatalog === true && lesson.status === 'published' && lesson.publishedRev === lesson.rev) {
+    return {preview: origin ? `${origin}/lesson/${lesson.id}` : '', play: config.playUrl?.replace('{id}',encodeURIComponent(lesson.id)) ?? ''};
+  }
   return {
     preview: origin ? `${origin}/lesson/${lesson.id}?k=${lesson.token}` : '',
     // The classroom reads the lesson with its key too: a link without it opens on a browser that has never seen the
@@ -156,6 +159,10 @@ try {
     case 'delete': { await need(); if (flags.yes !== true) fail('删除要加 --yes'); await store.remove(id); out({ok: true, deleted: id}); break; }
     case 'config': {
       const change = {};
+      if (flags.catalog !== undefined) {
+        if (!['public','private'].includes(flags.catalog)) fail('课程列表只支持 public 或 private');
+        change.publicCatalog = flags.catalog === 'public';
+      }
       if (typeof flags.origin === 'string') change.origin = flags.origin.replace(/\/+$/u, '');
       if (typeof flags['play-url'] === 'string') change.playUrl = flags['play-url'];
       out(Object.keys(change).length ? await store.setConfig(change) : await store.config());
