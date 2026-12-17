@@ -441,6 +441,7 @@ export class UltraVoiceBridge {
     const recognizer = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
     this.createAsr = multilingual ? options => multilingualAsr({...options,
       onDiscard: () => this.discardPreview(),
+      onPreviewEnd: (text, end) => this.speculation?.extend?.(text, end),
       onPreviewUnavailable: () => request.onDiagnostic?.({stage: 'ultra-asr-preview-unavailable'}),
     }, recognizer) : recognizer;
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
@@ -547,6 +548,7 @@ export class UltraVoiceBridge {
       this.request.onEvent?.({type: 'input_audio_buffer.speech_started'});
       this.request.onInputSpeech?.(true);
     }
+    this.speculation?.extend?.(text, end);
     if (text === this.input.text) return;
     this.input.text = text;
     this.input.progress?.();
@@ -652,7 +654,8 @@ export class UltraVoiceBridge {
     if (this.input?.overSpeech || this.clientPlaying && !this.input?.bargedIn) return;
     const speculation = this.speculation = {text, controller: null, timer: null};
     const prepare = () => {
-      if (this.speculation !== speculation || this.closed || this.held) return;
+      if (this.speculation !== speculation || this.closed || this.held || speculation.controller) return;
+      speculation.stable = true;
       const at = this.evidence?.at();
       // The recognizer can trail the microphone. If another syllable was
       // already audible beyond the partial, wait for the updated words.
@@ -669,6 +672,14 @@ export class UltraVoiceBridge {
       speculation.startedAt = this.now();
       if (this.input) this.input.draftsStarted = (this.input.draftsStarted ?? 0) + 1;
       speculation.stream = this.buffered(this.chat({messages: this.messagesWith({role: 'user', content: text}), tools: this.tools, signal: speculation.controller.signal}));
+    };
+    // Live recognition often repeats the same words with a later end time.
+    // The earlier boundary may have failed the acoustic check mid-syllable.
+    // Recheck only those words, preserving the stability and silence gates.
+    if (this.multilingual) speculation.extend = (updated, later) => {
+      if (speculation.controller || !(later > end) || words(updated) !== words(text)) return;
+      end = later;
+      if (speculation.stable) prepare();
     };
     speculation.timer = setTimeout(prepare, this.speculateMs);
     speculation.timer.unref?.();

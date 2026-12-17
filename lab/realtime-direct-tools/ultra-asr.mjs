@@ -85,7 +85,7 @@ function microphoneClock(endWindowMs) {
  * multilingual service fails. Never hold up the call waiting for the helper.
  */
 export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
-  const {onResult, onDiscard, onPreviewUnavailable, ...common} = options;
+  const {onResult, onDiscard, onPreviewUnavailable, onPreviewEnd, ...common} = options;
   const endWindowMs = Math.max(300, common.endWindowMs ?? 400);
   const clock = microphoneClock(endWindowMs);
   function deliver(u) {
@@ -126,6 +126,9 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
           if (u.text?.trim()) {
             boundaries.set(end, {start: u.start_time ?? 0, text: u.text, lid: u.additions?.lid_lang});
             if (boundaries.size > 8) boundaries.delete(boundaries.keys().next().value);
+            // A native final can refine the time of an existing draft, never
+            // introduce a turn or finalize the words on its own.
+            if (provisionalEnd >= 0 && end > provisionalEnd) onPreviewEnd?.(u.text, clock.original(end));
           }
           continue;
         }

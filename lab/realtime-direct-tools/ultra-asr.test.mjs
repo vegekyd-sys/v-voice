@@ -5,6 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {VolcAsrStream, decodeAsrFrame, encodeAsrFrame} from '../volc-speaker/volc-asr.mjs';
 import {multilingualAsr, speechLanguage} from './ultra-asr.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
+import {pcm, vowel} from '../../scripts/candidate/noise-sounds.mjs';
 
 const event = (...utterances) => ({body: {result: {utterances}}});
 const line = (text, end_time, additions, definite = true) => ({text, end_time, additions, definite});
@@ -95,6 +96,67 @@ test('never answer or execute a speculative tool from an erroneous live recognit
   assert.deepEqual(calls, []);
   bridge.close();
   assert.ok(pair.every(s => s.closed));
+});
+
+for (const definite of [false,true]) test('a later boundary for unchanged words can warm one draft, live definite='+definite, async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams: pair, create} = streams();
+  const requests = [], audio = [], transcripts = [];
+  const bridge = new UltraVoiceBridge({tools:[], inputSampleRate:16000, wordless:'drop',
+    onTranscript:(role,text)=>transcripts.push([role,text]), onAudio:b=>audio.push(b)}, {
+    multilingual:true, createAsr:create, speculateMs:100,
+    chat(opts) {
+      requests.push(opts);
+      return (async function*(){ yield {type:'text',text:'好的。'}; })();
+    },
+    speak:async (_, o)=>o.onPcm(Buffer.alloc(960)),
+  });
+  t.after(()=>bridge.close());
+  await bridge.connect();
+  const [live, multi] = pair;
+  const say = (text,end,final=false)=>live.onResult(event(line(text,end,{},final)));
+  bridge.sendAudio(pcm(vowel(0.4, -24, 160)));
+  say('彩虹的颜色',180);
+  say('彩虹的颜色',200);
+  assert.equal(requests.length,0,'never bypass stability');
+  t.mock.timers.tick(100);
+  bridge.sendAudio(Buffer.alloc(320 * 20));
+  assert.equal(requests.length,0,'audio past the old boundary contains voice');
+  say('别的内容',390,true);
+  assert.equal(requests.length,0,'a different live final cannot extend this draft');
+  say('彩虹的颜色',400,definite);
+  say('彩虹的颜色？',420,definite);
+  assert.equal(requests.length,1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(audio,[]);
+  assert.deepEqual(transcripts,[]);
+  multi.onResult(event(line('彩虹的颜色？',420,{language:'zh-CN',lid_lang:'speech_mand'})));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(audio.length,1);
+  assert.equal(requests.length,1,'the confirmed sentence adopted the same draft');
+});
+
+test('repeated preview timestamps do not shorten the stability window or survive a discard', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {streams: pair,create}=streams();
+  const requests=[];
+  const bridge=new UltraVoiceBridge({tools:[]}, {multilingual:true,createAsr:create,speculateMs:100,
+    chat(opts) { requests.push(opts); return (async function*(){})(); },speak:async()=>{}});
+  t.after(()=>bridge.close());
+  await bridge.connect();
+  const preview = end => pair[0].onResult(event(line('原话',end,{},false)));
+  preview(280);
+  t.mock.timers.tick(80);
+  preview(360);
+  t.mock.timers.tick(19);
+  assert.equal(requests.length,0);
+  t.mock.timers.tick(1);
+  assert.equal(requests.length,1);
+  t.mock.timers.tick(2000);
+  assert.equal(requests[0].signal.aborted,true);
+  pair[0].onResult(event(line('原话',460)));
+  assert.equal(requests.length,1);
+  assert.equal(bridge.input,null);
 });
 
 test('a delayed helper cannot block media or move a partial onto the previous turn', async () => {
