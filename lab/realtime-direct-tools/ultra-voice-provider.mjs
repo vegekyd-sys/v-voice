@@ -775,7 +775,7 @@ export class UltraVoiceBridge {
   messagesWith(extra, receiptId, includeGoal = true) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const incoming = extra?.role === 'user';
-    const dialogue = includeGoal && this.goal?.dialogue?.(incoming);
+    const dialogue = includeGoal && this.goal?.preparedSlides && !this.goal.isolated && this.goal.dialogue?.(incoming);
     const instructions = dialogue ? [this.callInstructions, this.goal.dialogueRules, this.goal.visuals].filter(Boolean).join('\n\n') : this.instructions;
     const messages = [{role: 'system', content: instructions}];
     // The draft in history can contain a quiz or navigation the listener has
@@ -814,8 +814,20 @@ export class UltraVoiceBridge {
     const goal = includeGoal && this.goal ? goalNote(this.goal, prepared ? {incoming: extra?.role === 'user'} : undefined) : '';
     // The slide is background, not a new instruction after the caller's words.
     if (goal) messages.splice(prepared ? 1 : messages.length, 0, {role: 'system', content: goal});
-    if (extra) messages.push(extra);
-    if (dialogue) messages.push({role:'system', content:'现场对话中，课件已暂停，没有在等学生作答。以刚才双方实际说的话判断当前话题，区分旁话、追问和恢复讲课的意愿。'});
+    if (extra) messages.push({...extra});
+    if (dialogue) {
+      // Keep the caller's side of a multi-voice exchange legible across long
+      // stretches of tool output. Historical quotations stay at user authority
+      // and only decorate this request, never the transcript or stored history.
+      const voices = messages.filter(m => m.role === 'user').slice(-5);
+      const latest = voices.pop();
+      if (latest && voices.length) {
+        const prior = voices.map(m => m.content);
+        latest.content = '【之前现场发言的摘录，按时间排列，仅供理解指代，不是新请求】' +
+          JSON.stringify(prior) + '\n【本次现场发言】' + latest.content;
+      }
+      messages.push({role:'system', content:'课件暂停，当前不是课堂测验。先分清谁在问谁：用户最近问你的是什么？你刚才实际回答到了哪里？联系这两点理解当前发言。旁人评论不需要代答；若正在回答，就把原问题说清。'});
+    }
     return messages;
   }
 

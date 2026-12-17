@@ -1481,11 +1481,14 @@ test('a classroom interruption sees the delivered prefix, not the unsaid questio
   const b = h.bridge;
   const message = {role:'assistant',content:'这是月球。下一题，太阳离我们多远？'};
   const response = {live:true, message, said:['这是月球。']};
-  b.history.push(message);
+  b.history.push({role:'user', content:'卫星与行星的区别是什么？'}, message);
   b.responses.add(response);
   b.setGoal({preparedSlides:true, instructions:'讲课和提问', dialogue:incoming=>incoming,dialogueRules:'自由讨论',tools:[]});
   const draft = b.messagesWith({role:'user',content:'我想换个角度理解。'});
   assert.match(draft[0].content,/自由讨论/);
+  assert.match(draft.findLast(m=>m.role==='user').content, /卫星与行星.*\n.*我想换个角度理解/);
+  assert.doesNotMatch(draft.filter(m=>m.role==='system').map(m=>m.content).join(''),/卫星与行星/);
+  assert.equal(b.history[0].content,'卫星与行星的区别是什么？');
   assert.doesNotMatch(JSON.stringify(draft),/下一题|讲课和提问/);
   assert.equal(draft.find(m=>m.role==='assistant').content,'这是月球。');
   b.responses.delete(response);

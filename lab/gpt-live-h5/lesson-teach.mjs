@@ -18,8 +18,8 @@ export const LESSON_GOAL_INSTRUCTIONS = `# 上课目标
 
 export const LESSON_GOAL_TOOLS = [
   {type: 'function', name: 'lesson_next', description: '翻到课件的下一屏。讲完一屏（这一屏的问题也问过、他也回答了）时调用；返回下一屏的讲稿，接着把它讲完。', parameters: {type: 'object', properties: {}}},
-  {type: 'function', name: 'lesson_ask', description: '你刚把这一屏要问的问题问出来了：调用它，麦克风会打开等他回答。调用后停下，不要再说话。', parameters: {type: 'object', properties: {}}},
-  {type: 'function', name: 'lesson_continue', description: '插话聊完了，回到课件：画板翻回课件这一屏，从停下的地方接着讲。返回还没讲的那几句。', parameters: {type: 'object', properties: {}}},
+  {type: 'function', name: 'lesson_ask', description: '登记课堂互动题，只有讲解时已向听众完整提出本页互动题才调用。成功后等待回答。', parameters: {type: 'object', properties: {}}},
+  {type: 'function', name: 'lesson_continue', description: '需要继续讲课时，恢复暂停的课件和讲稿。继续回答用户的问题不需要这个操作。', parameters: {type: 'object', properties: {}}},
   {type: 'function', name: 'lesson_goto', description: '跳到课件的第几屏。返回那一屏的讲稿，接着把它讲完。', parameters: {type: 'object', properties: {screen: {type: 'integer', description: '第几屏，从 1 开始'}}, required: ['screen']}},
   {type: 'function', name: 'lesson_end', description: '结束这堂课，回到平常的通话。他明确说不上了、下课、先到这里时调用。', parameters: {type: 'object', properties: {}}},
 ];
@@ -365,7 +365,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       dialogueRules: `# 现场问答
 像平常通话一样接着聊。课件停在书签处，当前没有等待作答的课件题。用户最近提出的问题才是正在讨论的事。
 - 多个人说话时，把相邻的语音片段连起来理解。评价别人、旁人代说、听众随口应声都不等于在答课件题。正在说话时按通话规则判断是否需要停下；若要帮忙，就围绕当前问题换个更容易懂的说法。
-- 从最近的提问和已讲到的部分判断省略的指代。对方想回到某个问题，先接续还没讲完的问答；指代不明就简短确认，不凭空补出另一道题。
+- 从最近的提问和已讲到的部分判断省略的指代。用户要求继续刚才的问题时，优先找最近由用户提出的问题，不要与恢复讲课混为一谈。指代不明时用刚聊的主题简短确认。
 - 对比先把双方结论说清再解释。结合已有证据，注意版本差异，按需核实，查不到就坦白。用听众的语言回答。
 - 当对方想接着听课或你判断问答已经结束，用 lesson_continue 恢复进度再讲。可以自然停下等回应。想跳页用 lesson_goto，下课用 lesson_end。`,
       ownsTurn: () => false,
