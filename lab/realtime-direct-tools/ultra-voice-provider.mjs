@@ -21,6 +21,7 @@ import {randomUUID} from 'node:crypto';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
+import {GOAL_RULES, goalNote} from './call-goal.mjs';
 
 export const ULTRA_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 export const ULTRA_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
@@ -570,6 +571,7 @@ export class UltraVoiceBridge {
    * while a voice is still present. Silence is checked against audio already
    * analysed for noise, without changing ASR or waiting longer on a final. */
   speculate(text, end) {
+    if (this.lessonOwnsTurn()) return;
     if (this.speculation && words(this.speculation.text) === words(text)) return;
     if (this.speculation) { clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null; }
     if (!this.speculateMs || this.floor || this.calls.size || this.deferredResult || this.mergeNext || this.input?.draft) return;
@@ -640,6 +642,17 @@ export class UltraVoiceBridge {
       speculation?.controller?.abort();
       this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})});
       if (this.afterTools?.due) this.answerWaitingCaller(this.afterTools);
+      this.flushQueue();
+      return;
+    }
+    // A lesson call: the lesson part takes the learner's words (it rewrites the page and answers), never a turn of ours.
+    // (With a goal on the call, only while the goal says the words are its own: a lesson in silent mode.)
+    if (this.lessonOwnsTurn()) {
+      this.stopAll('lesson-question');
+      this.floor = null;
+      this.history.push({role: 'user', content: text});
+      this.trimHistory();
+      this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(voice ? {voice} : {})});
       this.flushQueue();
       return;
     }
@@ -778,8 +791,38 @@ export class UltraVoiceBridge {
         messages.push({...message, content: ''}, ...results);
       }
     }
+    // The call's goal (call-goal.mjs): where it stands, read on every request, after the conversation.
+    const goal = this.goal ? goalNote(this.goal) : '';
+    if (goal) messages.push({role: 'system', content: goal});
     if (extra) messages.push(extra);
     return messages;
+  }
+
+  /** Whether the caller's words go to the lesson part instead of being a turn of ours. */
+  lessonOwnsTurn() {
+    if (this.goal) { try { return this.goal.ownsTurn?.() === true; } catch { return false; } }
+    return false;
+  }
+
+  /**
+   * A goal on the call (call-goal.mjs), or null to end it: its rules and tools on top of the call's own (the tools it
+   * stands in for put away meanwhile), and its state at the end of every request. The conversation goes on as it was.
+   */
+  setGoal(goal) {
+    this.clearGoalNotes();
+    if (this.speculation) {clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null;}
+    const saved = this.goal?.saved ?? {tools: this.tools, instructions: this.instructions, boardNotes: this.boardNotes};
+    if (!goal) {
+      if (this.goal) Object.assign(this, saved);
+      this.goal = null;
+      return;
+    }
+    const drops = new Set(goal.drops ?? []);
+    this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
+    // The call stays as it is (its rules, its picture hints, its board): the goal only adds its own.
+    this.boardNotes = saved.boardNotes;
+    this.instructions = [saved.instructions, GOAL_RULES, goal.instructions].filter(Boolean).join('\n\n');
+    this.goal = {...goal, saved};
   }
 
   /** Keeps the conversation under `historyChars`, cutting from the front at a caller's turn (never a tool result from its call). */
@@ -1183,6 +1226,15 @@ export class UltraVoiceBridge {
 
   queueTurn(note) { this.queue.push({note}); this.flushQueue(); }
 
+  clearGoalNotes() { this.queue = this.queue.filter(item => !item.goalNote); }
+
+  queueGoalNote(text) {
+    if (!this.goal || !clean(text) || this.closed) return false;
+    this.queue.push({note: clean(text), goalNote: true});
+    this.flushQueue();
+    return true;
+  }
+
   /** Words the host has V say as they are (progress, a result, a script), after the reply being said. */
   speakProgress(text, {source = 'V-backend-summary'} = {}) {
     if (!clean(text) || this.closed) return;
@@ -1225,8 +1277,9 @@ export class UltraVoiceBridge {
   }
 
   updateTerminalContext(text, previous) {
-    if (previous && this.instructions.includes(previous)) this.instructions = this.instructions.replace(previous, () => text);
-    else this.instructions += '\n' + text;
+    const update = base => previous && base.includes(previous) ? base.replace(previous, () => text) : base + '\n' + text;
+    if (this.goal) this.goal.saved.instructions = update(this.goal.saved.instructions);
+    this.instructions = update(this.instructions);
   }
 
   /**
