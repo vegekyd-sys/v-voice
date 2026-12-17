@@ -911,6 +911,7 @@ test('a device disconnected during reservation remains pending until its late se
 test('MCP text alone cannot fabricate seeing a photo; stale and duplicate uploads are refused', async t=>{
  let seen=0;const f=await fixture({record:{robot:true,camera:true},visionPath:'/device/vision',describeImage:async()=>{seen++;return '本次照片';}});t.after(f.close);
  const client=await openXiaozhi(f);t.after(()=>client.close());
+ await f.until(()=>mcpOut(client).some(p=>p.method==='initialize'),'camera MCP initialized');
  const {url,token}=mcpOut(client).find(p=>p.method==='initialize').params.capabilities.vision;
  const ask=id=>f.peers[0].emit('message',Buffer.from(JSON.stringify({type:'response.function_call_arguments.done',items:[{call_id:id,name:'look',arguments:JSON.stringify({question:'看一下'})}]})),false);
  const reply=(shot,text)=>client.send(JSON.stringify({type:'mcp',payload:{jsonrpc:'2.0',id:shot.id,result:{content:[{type:'text',text}],isError:false}}}));
@@ -931,6 +932,7 @@ test('hangup while vision is running discards the late description',async t=>{
  let release,started=false,signal;const waiting=new Promise(r=>release=r);
  const f=await fixture({record:{robot:true,camera:true},visionPath:'/device/vision',describeImage:async p=>{started=true;signal=p.signal;await waiting;return '迟到的画面';}});t.after(f.close);
  const client=await openXiaozhi(f);t.after(()=>client.close());
+ await f.until(()=>mcpOut(client).some(p=>p.method==='initialize'),'camera MCP initialized');
  const {url,token}=mcpOut(client).find(p=>p.method==='initialize').params.capabilities.vision;
  f.peers[0].emit('message',Buffer.from(JSON.stringify({type:'response.function_call_arguments.done',items:[{call_id:'late',name:'look',arguments:JSON.stringify({question:'看看'})}]})),false);
  await f.until(()=>mcpOut(client).some(p=>p.params?.name==='self.camera.take_photo'),'shot');
