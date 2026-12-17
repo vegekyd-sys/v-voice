@@ -125,13 +125,13 @@ function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = 
   const forReply = service.forVoice(speaker, async (text, params) => {
     old.push([text,params.language]); params.onPcm(Buffer.from([7,8]));
   }, e => reports.push(e));
-  function start() {
+  function start(canContinue) {
     const controller = new AbortController();
-    const session = forReply({signal:controller.signal});
+    const session = forReply({signal:controller.signal,canContinue});
     return {prepare:session.prepare,anticipate:session.anticipate,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
       close:session.close,abort:()=>controller.abort()};
   }
-  return {start, sockets,reports,pcm,old,warm:forReply.warm,release:forReply.release};
+  return {start, sockets,reports,pcm,old,warm:forReply.warm,release:forReply.release,discard:forReply.discard};
 }
 
 test('Seed 3 prefers recent fast edges only among current OS DNS answers',async()=>{
@@ -231,6 +231,78 @@ test('ws overlaps setup, waits for ready, flushes per clause and isolates respon
   assert.notEqual(t.sockets[2].sent[0].session_id,init.session_id);
   next.abort(); await assert.rejects(third);
   assert.deepEqual(t.old,[]);
+});
+
+async function completedCallTurn(t) {
+  const r=t.start(()=>true), ws=t.sockets.at(-1);
+  ws.open();
+  const spoken=r.send('你好。');
+  ws.message(ready);ws.message(audio(1,2));ws.message(final('FLUSHED'));
+  await spoken;
+  r.close();
+  return ws;
+}
+
+test('two eligible caller turns can share one flushed stream, never a pending one',async()=>{
+  const t=trial(), ws=await completedCallTurn(t);
+  t.warm();t.warm({speaking:true});
+  assert.equal(t.sockets.length,2);
+  t.sockets[1].open();
+  assert.deepEqual(t.sockets[1].sent,[]);
+  let eligible=true;
+  const next=t.start(()=>eligible);
+  next.anticipate('ja');
+  const spoken=next.send('又见面了。');
+  assert.deepEqual(ws.sent.map(e=>e.event),['init','text','flush','text','flush']);
+  assert.equal(t.sockets[1].readyState,3);
+  ws.message(audio(3,4));ws.message(final('FLUSHED'));await spoken;
+  eligible=false;
+  next.close();
+  assert.equal(ws.sent.at(-1).event,'close');
+  assert.deepEqual(Buffer.concat(t.pcm),Buffer.from([1,2,3,4]));
+});
+
+test('reuse cannot cross a pronunciation switch, scripted reply, or interrupted stream',async()=>{
+  for (const kind of ['language','script','interrupt','closed']) {
+    const t=trial(), ws=await completedCallTurn(t);
+    t.warm();const fresh=t.sockets[1];fresh.open();
+    const next=t.start(()=>kind!=='script');
+    if (kind==='interrupt') {
+      const pending=next.send('再见。');
+      ws.message(audio(3,4));next.abort();
+      await assert.rejects(pending);
+      next.close();
+      assert.equal(ws.sent.at(-1).event,'interrupt');
+      assert.equal(fresh.readyState,3);
+      continue;
+    }
+    if (kind==='closed') ws.close();
+    const spoken=kind==='language'?next.send('こんにちは。',{language:'ja'}):
+      next.send('再见。',{render:kind==='script'?undefined:'再见。'});
+    assert.equal(ws.readyState,3);
+    assert.notEqual(fresh.sent[0].session_id,ws.sent[0].session_id);
+    assert.equal(fresh.sent[0].enable_inline_tag,kind!=='script');
+    assert.equal(fresh.sent[0].language_code,kind==='language'?'ja':'auto');
+    fresh.message(ready);fresh.message(audio(3,4));fresh.message(final('FLUSHED'));
+    await spoken; next.close(); t.release();
+    assert.deepEqual(t.old,[]);
+  }
+});
+
+test('retained speech expires separately from an empty standby and ends on clear or hangup',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const kind of ['idle','release','discard']) {
+    const a=trial(), ws=await completedCallTurn(a);
+    assert.equal(ws.readyState,1);
+    a.warm();
+    const fresh=a.sockets[1];
+    if (kind==='idle') t.mock.timers.tick(8001);
+    else a[kind]();
+    assert.equal(ws.readyState,3);
+    assert.equal(fresh.readyState,kind==='release'?3:0);
+    a.release();
+    assert.equal(fresh.readyState,3);
+  }
 });
 
 test('a pronunciation change can warm the next transport but keeps text and init in order',async()=>{

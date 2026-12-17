@@ -131,7 +131,7 @@ export function seed3Routes(resolve = lookup, now = () => performance.now()) {
   };
 }
 
-// One ordered stream per response and language. Connect while Ultra is still
+// One ordered stream per pronunciation. Connect while Ultra is still
 // thinking. A flush completes only the current clause, not the reply.
 function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, routes}) {
   const started = performance.now();
@@ -219,6 +219,10 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, onDenied, rou
   return {
     get closed() { return state === 'closed'; },
     ready:ready.promise,
+    get reusable() {
+      return state === 'ready' && submitted && !pending && largestGap < STANDBY_CHECK_MS &&
+        performance.now() - started < 60000;
+    },
     get latency() { return latency(); },
     get stale() { return performance.now()-started > 2 * STANDBY_CHECK_MS && latency() > WARM_RTT_MS; },
     prepare(config) { init ??= config; pump(); },
@@ -267,7 +271,16 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
     forVoice(speaker, legacy, report = () => {}) {
       const voice = VOICES.get(speaker);
       // Keep a denied project off the critical path for the rest of this call.
-      let denied = false, spare, alternate, expiry, retry;
+      let denied = false, spare, alternate, expiry, retry, retained, idle;
+      // A completed stream can stay with the same caller for a short pause.
+      // It never joins the empty standby pool, even after a language change.
+      const withdraw = () => {
+        const previous = retained;
+        clearTimeout(idle);
+        retained = null;
+        return previous;
+      };
+      const discard = () => withdraw()?.stream.stop();
       const headers = () => ({'X-Api-Key':apiKey, 'X-Request-Id':randomUUID()});
       const connect = () => socketSpeech({voice, headers:headers(), createWebSocket, timeoutMs, routes,
         onDenied:()=>{ denied = true; }});
@@ -278,11 +291,12 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         spare = alternate = null;
         return pool.sort((a,b) => a.latency - b.latency);
       };
-      const release = () => { for (const socket of take()) socket.stop(); };
+      const release = () => { discard(); for (const socket of take()) socket.stop(); };
       // A warm socket has no transcript or voice context. Open the second
       // only if setup is slow or we need to prepare for a language change.
       const warm = ({speaking = false} = {}) => {
         if (!voice || denied || transport !== 'ws') return;
+        if (retained?.stream.closed) discard();
         if (spare?.closed) spare = null;
         if (alternate?.closed) alternate = null;
         if (!spare && alternate) { spare = alternate; alternate = null; }
@@ -290,11 +304,11 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           spare = connect();
           clearTimeout(retry);
           retry = setTimeout(() => {
-            if (!denied && !alternate && spare.latency > WARM_RTT_MS) alternate = connect();
+            if (!denied && !alternate && !retained && spare.latency > WARM_RTT_MS) alternate = connect();
           }, STANDBY_CHECK_MS);
           retry.unref?.();
         }
-        if (speaking) {
+        if (speaking && !retained) {
           // A caller can arrive much later than the initial warmup. Retain
           // the better connection and replace at most one stale standby.
           if (alternate && spare.stale && alternate.stale) {
@@ -308,17 +322,22 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
         expiry = setTimeout(release, timeoutMs);
         expiry.unref?.();
       };
-      function begin({signal}) {
-        let id = randomUUID();
+      function begin({signal, canContinue}) {
+        let previous = withdraw();
+        if (previous && (denied || !previous.stream.reusable || !canContinue?.())) {
+          previous.stream.stop();
+          previous = null;
+        }
+        let id = previous?.id ?? randomUUID();
         const settings = (language, inline) => ({model_id:'doubao-seed-tts-3.0', session_id:id, language_code:language,
           output_format:opus ? {format:'ogg_opus',sample_rate:48000,bit_rate:64000} : {format:'pcm',sample_rate:24000},
           enable_inline_tag:inline, ...dialectSettings(language)});
         let old = !voice || denied, started = false, activeLanguage, legacyPieces = 0;
         const pool = take();
-        let stream = !old && transport === 'ws' ? pool.shift() ?? connect() : null;
+        let stream = !old && transport === 'ws' ? previous?.stream ?? pool.shift() ?? connect() : null;
         let reserve = stream ? pool.shift() : null;
         for (const s of pool) s.stop();
-        let anticipated, competing, otherId;
+        let anticipated = previous?.language, competing, otherId;
         const stop = error => { competing?.stop(); reserve?.stop(); stream?.stop(error); };
         const interrupt = () => stop(Error('Seed3 interrupted'));
         function select(language,inline) {
@@ -438,11 +457,18 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           },
           close() {
             signal.removeEventListener('abort', interrupt);
+            if (started && !old && !denied && !signal.aborted && stream?.reusable && canContinue?.()) {
+              release();
+              retained = {stream, id, language:activeLanguage};
+              stream = null;
+              idle = setTimeout(discard, Math.min(timeoutMs, 8000));
+              idle.unref?.();
+            }
             stop();
           },
         };
       }
-      return Object.assign(begin,{warm,release});
+      return Object.assign(begin,{warm,discard,release});
     },
   };
 }

@@ -319,14 +319,14 @@ export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000}
  * audio goes out only after the piece before it, and after `after` (the reply it follows) has gone out.
  * `started(piece)` as a piece's first audio goes out, `emit(pcm, piece)` for its audio.
  */
-function createOrderedSpeech({speak, openSpeech, speaker, emit, started, failed, after = null, beforeFirst, ahead = 2}) {
+function createOrderedSpeech({speak, openSpeech, speaker, emit, started, failed, after = null, beforeFirst, canContinue, ahead = 2}) {
   const pieces = [], controller = new AbortController();
   let closed = false, running = 0, next = 0, waiting = Boolean(after), wake = null, finished, at = 0, last = Infinity;
   const done = new Promise(resolve => { finished = resolve; });
   const poke = () => { const notify = wake; wake = null; notify?.(); };
   const {signal} = controller;
-  const session = openSpeech?.({speaker, signal});
-  if (session?.serial) ahead = 1; // Context requests are serial, scoped to this reply.
+  const session = openSpeech?.({speaker, signal, canContinue});
+  if (session?.serial) ahead = 1; // A speech context only accepts one request at a time.
   const synthesize = session?.speak ?? speak;
   const startNext = () => {
     // Concurrency alone does not bound a draft: two fast synthesis workers
@@ -946,6 +946,10 @@ export class UltraVoiceBridge {
       this.pendingTurn = response;
     }
     response.speech = createOrderedSpeech({speak: this.speak, openSpeech: this.openSpeech, speaker: this.speaker, after,
+      // Reuse a completed speech stream only between consecutive, unqueued
+      // caller turns. Check both on acquisition and after the final flush.
+      canContinue: () => replace && !floor && !previous && this.responses.size === 1 &&
+        !this.closed && !this.held && response.live && !response.cancelled && !response.synthesisFailed,
       beforeFirst: () => response.inputWait,
       started: piece => {
         if (!response.live) return;
@@ -1029,6 +1033,7 @@ export class UltraVoiceBridge {
   }
 
   clearResponse(reason) {
+    this.openSpeech?.discard?.();
     if ([...this.responses].some(response => response.live)) return this.stopAll(reason);
     // Nothing being made, but the phone may still play the last reply.
     if (this.clientPlaying && this.audioResponseId && this.audioResponseId !== this.clearedResponseId) {
