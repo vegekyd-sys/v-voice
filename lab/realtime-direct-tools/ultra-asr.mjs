@@ -123,6 +123,17 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     clearTimeout(rescue?.timer);
     rescue = null;
   }
+  // Live ASR sometimes supplies only a final (notably on foreign audio).
+  // Keep it for split detection if a sentence later spans both intervals.
+  // It cannot veto a new, independent preview and final a full pause later.
+  function isolated(end, native) {
+    if (boundaries.get(end) !== native) return false;
+    const from = Math.min(provisionalStart, native.start);
+    for (const [other, line] of boundaries) {
+      if (other !== end && !(line.unpaired && from >= other + endWindowMs)) return false;
+    }
+    return true;
+  }
   // In auto-language mode the provider can acknowledge every audio packet
   // across a pause without returning the sentence at all. Its next sentence
   // starts at the skipped boundary. Never make normal turns wait for this.
@@ -132,9 +143,9 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     if (reason === 'passed' && acknowledged < end + RECOVERY_MARGIN_MS) return;
     clearRescue();
     if (end <= through + ALIGN_MS || native.start < through - ALIGN_MS ||
-        boundaries.size !== 1 || boundaries.get(end) !== native ||
+        !isolated(end, native) ||
         provisionalEnd < native.start || provisionalEnd > end + ALIGN_MS) return;
-    boundaries.delete(end);
+    boundaries.clear();
     through = end;
     clearTimeout(expiry);
     provisionalEnd = -1;
@@ -183,7 +194,10 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   function confirm(line) {
     if (line.end_time <= Math.max(through, recoveredThrough)) return;
     commit();
-    clearRescue();
+    // A delayed sentence for an earlier interval must not retire the
+    // caller's next preview, its expiry timer or its pending second pass.
+    const earlier = provisionalEnd >= 0 && provisionalStart >= line.end_time + endWindowMs;
+    if (!earlier) clearRescue();
     const previous = Math.max(through, line.start_time ?? 0);
     through = line.end_time;
     let match, split = false;
@@ -194,10 +208,13 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         if (end > previous + ALIGN_MS) split = true;
       } else match = live;
     }
-    clearTimeout(expiry);
-    const inProgress = provisionalEnd > previous && provisionalEnd <= through + ALIGN_MS;
-    provisionalEnd = -1;
+    const inProgress = !earlier && provisionalEnd > previous && provisionalEnd <= through + ALIGN_MS;
+    if (!earlier) {
+      clearTimeout(expiry);
+      provisionalEnd = -1;
+    }
     const empty = !line.text?.trim();
+    if (empty && earlier) return;
     if (empty && line.additions?.language && !canCorrect(line.additions)) return onDiscard?.('empty');
     const conflict = !empty && conflictingLanguage(line);
     pending = {line, previous, conflict, at:performance.now()};
@@ -210,7 +227,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     pending.timer = setTimeout(() => commit(), limit);
     pending.timer.unref?.();
   }
-  let queued = [], bytes = 0, through = -1, provisionalEnd = -1, expiry;
+  let queued = [], bytes = 0, through = -1, provisionalStart = -1, provisionalEnd = -1, expiry;
   function discardLater() {
     if (provisionalEnd < 0 || closed) return;
     clearTimeout(expiry);
@@ -255,14 +272,14 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         if (u.definite === true) {
           if (u.text?.trim()) {
             if (boundaries.has(end)) continue;
-            const native = {start:u.start_time ?? 0, text:u.text, lid:u.additions?.lid_lang};
+            const native = {start:u.start_time ?? 0, text:u.text, lid:u.additions?.lid_lang, unpaired:provisionalEnd < 0};
             boundaries.set(end, native);
             if (boundaries.size > 8) boundaries.delete(boundaries.keys().next().value);
             if (provisionalEnd >= 0 && end > provisionalEnd) onPreviewEnd?.(u.text, clock.original(end));
             clearRescue();
             if (Number.isFinite(native.start) && native.start >= 0 && native.start >= through - ALIGN_MS &&
                 end > native.start && provisionalEnd >= native.start && provisionalEnd <= end + ALIGN_MS &&
-                boundaries.size === 1) {
+                isolated(end, native)) {
               // A stalled transport may not provide audio_info. Give a late
               // foreign final priority without holding the caller indefinitely.
               rescue = {end, native, at:performance.now()};
@@ -276,6 +293,8 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
         if (rescue && end > rescue.end + ALIGN_MS) {
           clearRescue();
         }
+        const start = Number.isFinite(u.start_time) && u.start_time <= end ? u.start_time : 0;
+        provisionalStart = provisionalEnd < 0 ? start : Math.min(provisionalStart, start);
         provisionalEnd = end;
         discardLater();
         deliver({text:u.text, start_time:u.start_time, end_time:end});

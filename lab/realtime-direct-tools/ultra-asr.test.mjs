@@ -460,6 +460,57 @@ test('a skipped sentence is recovered once from the corrected native final, in e
   }
 });
 
+test('an unpaired final cannot suppress a later, separate caller even if the old language packet is late',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const mode of ['missing','expired','late','late-after-final','empty','foreign-next','timeout']){
+    const {streams:pair,create}=streams(),heard=[],discard=[];
+    const asr=multilingualAsr({onResult:e=>{
+      if(e.recognition)heard.push([e.body.result.utterances[0].text,e.recognition.recovered]);
+    },onDiscard:reason=>discard.push(reason)},create);
+    await asr.connect();
+    const [live,multi]=pair;
+    if(mode==='expired'){
+      live.onResult(event(line('旧片段',850,{},false)));
+      t.mock.timers.tick(2000);
+    }
+    live.onResult(event(line('无预览的误听',1002)));
+    t.mock.timers.tick(4000);
+    assert.deepEqual(heard,[]);
+    live.onResult(event({...line('侬好',4522,{},false),start_time:3802}));
+    const earlier=progress(1300,line(mode==='empty'?'':'안녕',1000,{language:'ko-KR'}));
+    if(['late','empty'].includes(mode))multi.onResult(earlier);
+    live.onResult(event({...line('侬好呀。',4802),start_time:3802}));
+    if(mode==='late-after-final')multi.onResult(earlier);
+    if(mode==='foreign-next')multi.onResult(progress(5300,line('Bonjour',4800,{language:'fr-FR'})));
+    if(mode!=='timeout')multi.onResult(progress(5300));
+    t.mock.timers.tick(3000);
+    multi.onResult(progress(5500,line('迟到的副本',4800,{language:'zh-CN'})));
+    const expected=mode.startsWith('late')?[['안녕',undefined]]:[];
+    expected.push(mode==='foreign-next'?['Bonjour',undefined]:['侬好呀。',mode==='timeout'?'timeout':'passed']);
+    assert.deepEqual(heard,expected,mode);
+    assert.deepEqual(discard,mode==='expired'?['missing']:[],mode);
+    asr.close();
+  }
+});
+
+test('keep the split guard when either live interval is close, unknown, or the language result spans both',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const [start,corrected,span] of [[1100,1750],[1750,1100],[undefined,1750],[1750,undefined],[1750,1750,true]]){
+    const {streams:pair,create}=streams(),heard=[];
+    const asr=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e.body.result.utterances[0].text);}},create);
+    await asr.connect();
+    const [live,multi]=pair;
+    live.onResult(event(line('上半句',1002)));
+    live.onResult(event({...line('预览',2300,{},false),start_time:start}));
+    live.onResult(event({...line('下半句',2602),start_time:corrected}));
+    if(span)multi.onResult(progress(3000,line('完整一句',2600,{language:'zh-CN'})));
+    else multi.onResult(progress(3000));
+    t.mock.timers.tick(3000);
+    assert.deepEqual(heard,span?['完整一句']:[]);
+    asr.close();
+  }
+});
+
 test('a regional label seen on Wu speech can be corrected without rewriting Cantonese, Minnan or foreign audio',async()=>{
   const {streams:pair,create}=streams(),heard=[];
   const a=multilingualAsr({onResult:e=>{if(e.recognition)heard.push(e.body.result.utterances[0].text);}},create);
@@ -596,8 +647,8 @@ test('an empty sentence waits for an aligned final only, never reinterprets an i
   }
 });
 
-test('five missed caller sentences then two after redial speak from finals without adopting a tool draft or duplicating a late sentence',async t=>{
-  for(const total of [5,2]){
+test('five missed sentences then two after redial and one after an unpaired final never adopt a tool draft or duplicate a late sentence',async t=>{
+  for(const total of [5,2,1]){
     let clock=0;
     const {streams:pair,create}=streams(),requests=[],heard=[],audio=[],diag=[],calls=[],boards=[];
     const bridge=new UltraVoiceBridge({tools:[{name:'mock_action'}],inputSampleRate:16000,wordless:'drop',
@@ -611,9 +662,17 @@ test('five missed caller sentences then two after redial speak from finals witho
       },speak:async (_,o)=>o.onPcm(Buffer.alloc(960))});
     await bridge.connect();
     t.after(()=>bridge.close());
+    const offset=total===1?1200:0;
+    if(offset){
+      bridge.sendAudio(pcm(vowel(0.5,-26,150)));
+      bridge.sendAudio(Buffer.alloc(32000*.7));
+      pair[0].onResult(event(line('无预览的误听',700)));
+      pair[1].onResult(progress(1200));
+      assert.deepEqual(requests,[]);
+    }
     for(let i=0;i<total;i++){
       clock+=4200;
-      const begin=i*1200, text='第'+i+'次问题？';
+      const begin=offset+i*1200, text='第'+i+'次问题？';
       bridge.sendAudio(pcm(vowel(0.5,-26,150)));
       bridge.sendAudio(Buffer.alloc(32000*.7));
       pair[0].onResult(event({...line(text,begin+500,{},false),start_time:begin}));
@@ -632,6 +691,7 @@ test('five missed caller sentences then two after redial speak from finals witho
     }
     assert.equal(diag.filter(e=>e.stage==='ultra-input'&&e.asrRecovered==='passed').length,total);
     assert.ok(requests.some(r=>r.tools.length && r.signal.aborted));
+    assert.doesNotMatch(JSON.stringify(requests.map(r=>r.messages)),/无预览的误听/);
     assert.deepEqual(calls,[]);
     assert.deepEqual(boards,[]);
     assert.equal(bridge.lastUserText(),null);
