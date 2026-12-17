@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 — Responsive classroom (voice-edu-layout.20261217.1)
+
+- Dock the phone presenter switch in the header, separate captions from call controls, and fit the tablet and desktop classroom to the available space.
+
 ## 2026-12-17 — Spoken handoff (voice-edu-opening.20261217.2)
 
 - Separate the conversational introduction from the first narrated screen on mid-call requests.

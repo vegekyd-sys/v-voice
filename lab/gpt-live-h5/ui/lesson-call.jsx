@@ -7,8 +7,8 @@ import React, {useEffect} from 'react';
 
 /** Who teaches: the same two choices on the cover and in class. */
 export const LESSON_MODES = [
-  {mode: 'explain', name: 'V 来讲', note: 'V 讲给孩子听，点开麦克风就能插话'},
-  {mode: 'silent', name: '我来讲', note: '像放 PPT，点一下走一步；开麦就能问 V'},
+  {mode: 'explain', name: 'V 来讲', note: '开麦就能插话'},
+  {mode: 'silent', name: '我来讲', note: '点画面继续，开麦问 V'},
 ];
 const MODE_ICONS = {
   explain: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 4.6 5 .7-3.6 3.5.9 5L12 14.4 7.5 16.8l.9-5L4.8 8.3l5-.7z" /></svg>,

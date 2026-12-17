@@ -551,7 +551,10 @@ function Timeline({block, view}) {
   const [ref, width] = useWidth();
   // A short history reads left to right when there is room; otherwise down a rail.
   // (A long one goes across in two rows: ten years down one rail is a strip nobody can read.)
-  const across = width >= 560 && block.items.length <= 5, wrap = width >= 560 && block.items.length > 5;
+  const shortSequence = view.lesson && block.items.length <= 3 &&
+    block.items.every(item => !item.d && (item.when ?? '').length <= 6 && (item.h ?? '').length <= 7);
+  const across = width >= 560 && block.items.length <= 5 || shortSequence && width >= block.items.length * 84;
+  const wrap = width >= 560 && block.items.length > 5;
   return (
     <>
       <Heading block={block} />
@@ -1273,7 +1276,7 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   const [chosen, setChosen] = useState({id: '', at: 0, serial: scene.serial});
   const choice = chosen.serial === scene.serial && Date.now() - chosen.at < HOLD_MS ? chosen.id : '';
   useEffect(() => { if (!choice) return; const timer = setTimeout(() => setChosen(old => ({...old})), HOLD_MS - (Date.now() - chosen.at) + 20); return () => clearTimeout(timer); }, [choice, chosen.at]);
-  const view = {focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
+  const view = {lesson: scene.lesson, focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
   // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.

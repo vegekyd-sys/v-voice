@@ -723,7 +723,10 @@ function CallPage({view, actions, options}) {
   const cameraLine = state.callerCaption ? {who:'user',text:state.callerCaption}
     : spokenLine?.text && (spokenLine.who === 'v' || lastRow?.role !== 'assistant') ? spokenLine
     : lastRow ? {who:lastRow.role === 'user' ? 'user' : 'v',text:lastRow.text} : null;
-  const nowLine = !wide && !history && (cameraVisible ? cameraLine : board?.cue ? spokenLine : null);
+  // Stored lessons do not always have cue metadata. Use the sentence under
+  // playback rather than letting the full transcript compete with the board.
+  const lessonLine = !wide && lessonState && board && !cameraVisible && !history;
+  const nowLine = !wide && !history && (cameraVisible ? cameraLine : lessonLine ? (state.callerCaption || !spokenLine?.text ? cameraLine : spokenLine) : board?.cue ? spokenLine : null);
   // The report's card is in the conversation; under a cue page on a phone the conversation is one line,
   // so it is opened first (11/15: the button did nothing).
   const openReport = () => {
@@ -736,7 +739,7 @@ function CallPage({view, actions, options}) {
   // With a picture up, the picture is the subject and V sits beside it.
   // (In class on a wide screen V is the page's second subject, beside the lesson: large, under it at the left.)
   const size = !inCall ? Math.min(width * .72, height * .4, 300)
-    : lessonState && wide && !cameraVisible ? Math.min(190, height * .23)
+    : lessonState && !cameraVisible ? (wide ? Math.min(164, viewport.width * .135, height * .21) : 44)
     : (cameraVisible || board) ? (wide ? Math.min(92, height * .13) : 48)
     : wide ? Math.min(viewport.width * .26, height * .48, 360)
     : history ? 52 : compact ? Math.min(width * .38, height * .2, 150) : Math.min(width * .62, height * .3, 250);
@@ -768,7 +771,7 @@ function CallPage({view, actions, options}) {
           {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}
           {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>{lessonState ? '看课件' : '看画面'}</button>}
         </header>
-        {lessonState && <LessonMode state={state} actions={actions} />}
+        {lessonState && wide && <LessonMode state={state} actions={actions} />}
         {lessonState && wide && <LessonCaptions rows={replyRows} spoken={spokenLine} callerCaption={state.callerCaption} />}
         <section className="stage" aria-label="V">
           <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
@@ -799,6 +802,7 @@ function CallPage({view, actions, options}) {
             </div>
           )}
           {inCall && !state.reading && <StatusLine status={status} onTask={openTasks} actions={actions} />}
+          {lessonState && !wide && <LessonMode state={state} actions={actions} />}
         </section>
         {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
         </div>}
@@ -810,7 +814,10 @@ function CallPage({view, actions, options}) {
           <aside className="chat-panel" aria-label="聊天内容">
             {nowLine
               // A phone with a cue page: the page is the subject; under it only what V is saying now. Tap for the whole conversation.
-              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</button>
+              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">
+                  {lessonLine ? <><b>{nowLine.who === 'user' ? '你' : 'V'}</b><span>{nowLine.text}</span></>
+                    : <>{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</>}
+                </button>
               : <Conversation photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
             {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight} />}
           </aside>
