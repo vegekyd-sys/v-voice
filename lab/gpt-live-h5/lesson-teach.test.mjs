@@ -276,12 +276,15 @@ test('an interruption keeps page context without assigning the quiz to every fol
   assert.equal(goal.preparedSlides, true);
   const send = event => teach.voiceEvent('aside', event);
   send({type:'ready'});
+  assert.doesNotMatch(goal.state({incoming:true}), /手影是怎么形成的|lesson_ask|lesson_next/u);
+  assert.match(goal.state(), /手影是怎么形成的/u, 'previewing a partial cannot change actual progress');
   send(say(lesson.screens[0].say.join('')));
   await goal.call('lesson_ask', {});
   send(user('月亮和太阳哪个离地球近？'));
   assert.match(goal.state(), /上轮互动题：手影/u);
   send(user('他还在想。'));
-  assert.match(goal.state(), /手电筒/u);
+  assert.match(goal.state(), /自由对话/u);
+  assert.doesNotMatch(goal.state(), /手电筒|挡住了光/u);
   assert.doesNotMatch(goal.state(), /互动题：|手影是怎么形成的|lesson_next|lesson_continue|lesson_ask|聊课件以外/u);
   teach.close('aside');
 });

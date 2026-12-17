@@ -796,8 +796,10 @@ export class UltraVoiceBridge {
       }
     }
     // The call's goal (call-goal.mjs): where it stands, read on every request, after the conversation.
-    const goal = includeGoal && this.goal ? goalNote(this.goal) : '';
-    if (goal) messages.push({role: 'system', content: goal});
+    const prepared = this.goal?.preparedSlides;
+    const goal = includeGoal && this.goal ? goalNote(this.goal, prepared ? {incoming: extra?.role === 'user'} : undefined) : '';
+    // The slide is background, not a new instruction after the caller's words.
+    if (goal) messages.splice(prepared ? 1 : messages.length, 0, {role: 'system', content: goal});
     if (extra) messages.push(extra);
     return messages;
   }

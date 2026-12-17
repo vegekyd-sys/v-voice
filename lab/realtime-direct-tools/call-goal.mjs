@@ -21,9 +21,9 @@ export const GOAL_RULES = `# 目标模式
 - 目标做完了，或者对方明确不想要了，就用目标的工具结束它，回到平常的通话。`;
 
 /** The state line the model reads at the end of a request. */
-export function goalNote(goal) {
+export function goalNote(goal, options) {
   let state = '';
-  try { state = String(goal?.state?.() ?? '').trim(); } catch {}
+  try { state = String(goal?.state?.(options) ?? '').trim(); } catch {}
   return state ? `【进行中的目标】${goal.title ? goal.title + '\n' : ''}${state}` : '';
 }
 

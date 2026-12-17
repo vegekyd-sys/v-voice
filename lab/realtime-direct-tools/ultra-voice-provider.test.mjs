@@ -1457,8 +1457,12 @@ test('prepared slides replace ordinary board obligations but keep optional diagr
   h.say('介绍月亮'); await settle();
   assert.equal(h.bridge.history.at(-1).boardReminder, true);
   const original = h.bridge.instructions;
-  h.bridge.setGoal({kind:'lesson', preparedSlides:true, instructions:'按讲稿上课', tools:[]});
+  h.bridge.setGoal({kind:'lesson', preparedSlides:true, instructions:'按讲稿上课', state:({incoming})=>incoming?'插话中':'课件书签', tools:[]});
+  const draft = h.bridge.messagesWith({role:'user',content:'临时问题'});
+  assert.match(draft[1].content, /插话中/);
+  assert.equal(draft.at(-1).role, 'user');
   h.say('开始讲'); await settle();
+  assert.equal(h.requests.at(-1).messages.at(-1).role, 'user');
   const prompt = h.requests.at(-1).messages.map(m=>m.content).join(' ');
   assert.match(prompt, /按讲稿上课/);
   assert.doesNotMatch(prompt, /没有讲稿|custom board brief|刚才这段回答没有写画面提示|目标模式/);
