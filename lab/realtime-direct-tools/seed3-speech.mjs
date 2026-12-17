@@ -440,7 +440,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
           previous = null;
         }
 
-        let old = !voice || denied, started = false, activeLanguage, legacyPieces = 0;
+        let old = !voice || denied, started = false, activeLanguage, switching = false, legacyPieces = 0;
         const pool = take().filter(socket => {
           if (!speechRate || !socket.config) return true;
           socket.stop();
@@ -494,8 +494,11 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             competing = reserve;
             otherId = randomUUID();
             competing.prepare({...config, session_id:otherId});
-          } else reserve?.stop();
-          reserve = null;
+            reserve = null;
+          } else if (reserve && (!canContinue?.() || !inline || reserve.latency > FIRST_CLAUSE_SETUP_MS)) {
+            reserve.stop();
+            reserve = null;
+          }
         }
         signal.addEventListener('abort', interrupt, {once:true});
         return {
@@ -536,6 +539,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
             if (stream && !denied && activeLanguage && language !== activeLanguage) {
               // Only open the transport for the next pronunciation. Do not
               // send init or text until the current language has flushed.
+              switching = true;
               if (backupId) { reserve.stop(); reserve = null; backupId = null; }
               if (!reserve || reserve.closed) reserve = connect();
             } else select(language,true);
@@ -590,6 +594,7 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
               const config = settings(id,language, render != null);
               if (stream) {
                 const changing = activeLanguage !== language;
+                if (changing) switching = false;
                 if (changing || stream.closed || stream.canHandOff(reserve)) {
                   // Never retire a working stream in favour of an unconfirmed
                   // backup. Switching pronunciation requires a fresh init.
@@ -617,12 +622,12 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
                 } : undefined;
                 if (continueText && stream.initialized) await nextIO(undefined,{signal});
                 await stream.speak(config, content, sink, !started, () => {
-                  if (reserve || denied || signal.aborted) return;
+                  if (denied || signal.aborted || backupId || switching) return;
                   // The provider can reject concurrent init on one context.
                   // Validate an independent session without submitting words.
                   // Only a later clause, after FLUSHED, can use this backup.
                   backupId = randomUUID();
-                  reserve = connect(stream);
+                  if (!reserve || reserve.closed) reserve = connect(stream);
                   reserve.prepare({...config, session_id:backupId});
                 }, continueText);
               } else {
@@ -646,6 +651,15 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
               release();
               retained = {stream, id, language:activeLanguage};
               stream = null;
+              // Reuse an unbound standby across a short caller pause. This
+              // avoids a new TCP/TLS handshake each turn. A prepared backup
+              // is tied to its pronunciation and can never enter this pool.
+              if (reserve && !reserve.closed && !reserve.config && reserve.latency <= FIRST_CLAUSE_SETUP_MS) {
+                spare = reserve;
+                reserve = null;
+                expiry = setTimeout(release,timeoutMs);
+                expiry.unref?.();
+              }
               idle = setTimeout(discard, Math.min(timeoutMs, 8000));
               idle.unref?.();
             }

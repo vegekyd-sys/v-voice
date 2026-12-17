@@ -1237,3 +1237,45 @@ test('a stale idle path with no pong yields to a measured healthy empty connecti
   assert.deepEqual(a.old,[]);
   next.close();a.release();
 });
+
+test('an idle unbound standby survives a same-call pause and accepts the next pronunciation once',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  for(const outcome of ['switch','close','stall']) {
+    const a=trial();
+    a.warm({speaking:true});
+    const [first,spare]=a.sockets;
+    first.open();spare.open();
+    const r=a.start(()=>true);
+    r.anticipate('fr');
+    first.message(ready);
+    const one=r.send('Bonjour !',{language:'fr'});
+    assert.deepEqual(spare.sent,[]);
+    if(outcome==='stall') {
+      r.prepare('ja');
+      now+=550;
+      first.message(audio(1,2));first.message(final('FLUSHED'));await one;
+      assert.deepEqual(spare.sent,[]);
+      const two=r.send('こんにちは。',{language:'ja'});
+      assert.equal(spare.sent[0].language_code,'ja');
+      spare.message(ready);spare.message(audio(3,4));spare.message(final('FLUSHED'));await two;
+    }else{
+      first.message(audio(1,2));first.message(final('FLUSHED'));await one;
+    }
+    r.close();
+    if(outcome==='switch') {
+      a.warm({speaking:true});
+      const reply=a.start(()=>true);
+      reply.anticipate('ja');
+      assert.deepEqual(spare.sent.map(f=>f.event),['init']);
+      assert.equal(spare.sent[0].language_code,'ja');
+      const two=reply.send('おはよう。',{language:'ja'});
+      spare.message(ready);spare.message(audio(3,4));spare.message(final('FLUSHED'));await two;
+      reply.close();
+    }
+    assert.equal(a.sockets.length,2);
+    a.release();
+    assert.ok(a.sockets.every(s=>s.readyState===3));
+    assert.deepEqual(a.old,[]);
+  }
+});
