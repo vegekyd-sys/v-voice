@@ -2741,3 +2741,9 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-lesson="true"] .lesson-mode { position: static; transform: none; grid-column: 3; grid-row: 2 / 4; align-self: end; justify-self: end; flex-direction: column; gap: 4px; padding: 5px; border-radius: 20px; }
   .call-page[data-lesson="true"] .lesson-mode button { padding: 9px 16px 9px 12px; }
 }
+/* Give lesson diagrams the space measured for them, rather than a fixed thumbnail. */
+@media (min-width: 701px) {
+  :is(.lp-board, .call-page[data-lesson="true"]) .board-page[data-lesson] .board-gallery .board-thumb {
+    width: 100%; height: auto; aspect-ratio: var(--shape, 1.33);
+  }
+}
