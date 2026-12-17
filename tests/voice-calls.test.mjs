@@ -98,3 +98,16 @@ test('a log file readable by others is not read',async()=>{
   await chmod(join(f.transcripts,dayFiles(T0,T0)[0]),0o644);
   assert.equal((await readCalls({directory:f.transcripts,reportsDirectory:f.reports,since:T0-1000,until:T0+300000})).length,0);
 });
+
+test('group minutes use the intersection of call and session, not either selector',async()=>{
+  const {transcripts:directory}=await fixture();
+  const scope={directory,since:T0,until:T0+300000,sessionKey:GROUP};
+  const other=await readMessages({...scope,voiceSessionId:CALL_B});
+  assert.equal(other.calls.length,0);
+  assert.equal(other.messages.length,0);
+  const event = row(T0+201000,CALL_C,'goal.closed',{sessionKey:GROUP,kind:'reservation',rehearsal:true,status:'unknown',fee:true,amount:120,waitlist:true});
+  await writeFile(join(directory,dayFiles(T0,T0)[0]),JSON.stringify(event)+'\n',{flag:'a'});
+  const own=await readMessages({...scope,voiceSessionId:CALL_C});
+  assert.equal(own.calls.length,1);
+  assert.match(own.calls[0].minutes,/非实际订单.*结果未确认.*120 元.*未代排队/);
+});

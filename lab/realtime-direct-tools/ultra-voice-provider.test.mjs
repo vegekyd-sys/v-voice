@@ -49,6 +49,16 @@ test('the chunker says the first clause early and later ones by sentence', () =>
   assert.deepEqual(createSpeechChunker().flush(), []);
 });
 
+test('ASR tail uses the input clock', async () => {
+  const h = harness();
+  await h.bridge.connect();
+  h.bridge.sendAudio(Buffer.alloc(16000 * 2 * 1.5));
+  h.say('还有其他选择吗');
+  await settle();
+  assert.equal(h.events.find(e=>e.diagnostic?.stage==='ultra-input').diagnostic.asrTailMs,500);
+  h.bridge.close();
+});
+
 test('tools reach Ultra as chat functions; the speech rules follow the call instructions', () => {
   assert.deepEqual(chatTools([{type: 'function', name: 'end_call', description: '挂断', parameters: {type: 'object'}}]), [{type: 'function', function: {name: 'end_call', description: '挂断', parameters: {type: 'object'}}}]);
   const h = harness();
@@ -1302,7 +1312,7 @@ test('Ultra separates wire arrival from a speculative reader and never exposes r
   }});
   const b=new UltraVoiceBridge({tools:[]},{chat,now:()=>now});
   const timing=b.requestTiming(30);
-  const buffered=b.buffered(chat({messages:[],onTiming:timing.mark}));
+  const buffered=b.buffered(chat({messages:[],onTiming:timing.mark}),{});
   await tick();
   now=502;
   const items=[];
@@ -1443,4 +1453,185 @@ test('an isolated goal can warm speech but releases audio and history once, on p
   assert.equal(h.audio.length, 1);
   assert.equal(h.bridge.history.length, 1);
   h.bridge.close();
+});
+
+for (const lesson of [false, true]) test('Ultra preserves a long lookup on the next caller turn: '+(lesson?'classroom':'ordinary'), async () => {
+  const ids = Array.from({length: 16}, (_,i)=>'query-'+i);
+  const h = harness({replies: [
+    [{type:'tools',calls:ids.map(id=>({id,name:'web_search',arguments:'{}'}))}],
+    [{type:'text',text:'查到了。'}, {type:'usage',usage:{prompt_tokens:50_000}}],
+    [{type:'text',text:'比较第二组。'}],
+  ]});
+  await h.bridge.connect();
+  if (lesson) h.bridge.setGoal({kind:'lesson',title:'光学',instructions:'解释观察结果',tools:[],state:()=> '折射'});
+  assert.equal(h.bridge.contextTokens,700_000);
+  h.say('比较两种玻璃');
+  await settle();
+  for (const id of ids) h.bridge.submitToolResult(id,{snippet:'光'.repeat(2100)});
+  await settle();
+  h.say('刚才第二组呢');
+  await settle();
+  const sent = h.requests.at(-1);
+  assert.ok(sent.messages.some(m=>m.content==='比较两种玻璃'));
+  assert.deepEqual(sent.messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),ids);
+  assert.ok(sent.tools.some(t=>t.function.name==='web_search'));
+  assert.equal(h.bridge.promptSample.tokens,50_000);
+  h.bridge.close();
+});
+
+test('Ultra uses reported prompt tokens rather than a 700k character cutoff and retires complete turns', async () => {
+  const h=harness({replies:[[{type:'text',text:'收到。'},{type:'usage',usage:{prompt_tokens:699_999}}]]});
+  await h.bridge.connect();
+  const history=h.bridge.history;
+  history.push({role:'user',content:'之前的问题'},{role:'assistant',content:'',tool_calls:[{id:'a'}]},
+    {role:'tool',tool_call_id:'a',content:'data'.repeat(200_000)});
+  h.say('下一题');
+  await settle();
+  assert.equal(h.requests[0].messages.filter(m=>m.role==='tool').length,1);
+  h.say('再看一眼');
+  await settle();
+  const sent=h.requests.at(-1).messages;
+  assert.equal(sent.filter(m=>m.role==='tool'||m.tool_calls).length,0);
+  assert.deepEqual(sent.filter(m=>m.role==='user').map(m=>m.content),['下一题','再看一眼']);
+  h.bridge.close();
+});
+
+test('Ultra over budget preserves the in-flight question and honors a supplied character budget', () => {
+  const {bridge}=harness({options:{historyChars:24}});
+  bridge.history.push({role:'user',content:'旧题'},{role:'assistant',content:'旧回答'},
+    {role:'user',content:'新题'},{role:'assistant',content:'',tool_calls:[{id:'b'}]},{role:'tool',tool_call_id:'b',content:'x'.repeat(120)});
+  bridge.trimHistory();
+  assert.equal(bridge.history[0].content,'新题');
+  assert.equal(bridge.history.length,3);
+  bridge.close();
+});
+
+test('prepared slides replace ordinary board obligations but keep optional diagrams and restore the call', async () => {
+  const notes = [];
+  const plain = [{type:'text', text:'月亮绕地球转。地球绕太阳转。它们都在动。'}];
+  const h = harness({tools:[SEARCH], options:{boardNotes:n=>notes.push(n),hintRules:'custom board brief'},
+    replies:[plain, plain, [{type:'text',text:'月亮在这里。〔photo：月球〕'}]]});
+  await h.bridge.connect();
+  h.say('介绍月亮'); await settle();
+  assert.equal(h.bridge.history.at(-1).boardReminder, true);
+  const original = h.bridge.instructions;
+  h.bridge.setGoal({kind:'lesson', preparedSlides:true, instructions:'按讲稿上课', state:({incoming})=>incoming?'插话中':'课件书签', tools:[]});
+  const draft = h.bridge.messagesWith({role:'user',content:'临时问题'});
+  assert.match(draft[1].content, /插话中/);
+  assert.equal(draft.at(-1).role, 'user');
+  h.say('开始讲'); await settle();
+  assert.equal(h.requests.at(-1).messages.at(-1).role, 'user');
+  const prompt = h.requests.at(-1).messages.map(m=>m.content).join(' ');
+  assert.match(prompt, /按讲稿上课/);
+  assert.doesNotMatch(prompt, /没有讲稿|custom board brief|刚才这段回答没有写画面提示|目标模式/);
+  assert.equal(h.bridge.history.filter(m=>m.boardReminder).length, 1);
+  h.say('月亮是什么样？'); await settle();
+  assert.ok(notes.length);
+  h.bridge.updateTerminalContext('新终端');
+  h.bridge.setGoal(null);
+  assert.equal(h.bridge.instructions, original+'\n新终端');
+  assert.ok(h.bridge.messagesWith().some(m=>m.content.includes('刚才这段回答没有写画面提示')));
+  h.bridge.close();
+});
+
+test('a classroom interruption sees the delivered prefix, not the unsaid question or the navigation brief', async () => {
+  const h = harness({tools:[SEARCH]});
+  const b = h.bridge;
+  const message = {role:'assistant',content:'这是月球。下一题，太阳离我们多远？'};
+  const response = {live:true, message, said:['这是月球。']};
+  b.history.push({role:'user', content:'卫星与行星的区别是什么？'}, message);
+  b.responses.add(response);
+  b.setGoal({preparedSlides:true, instructions:'讲课和提问', dialogue:incoming=>incoming,dialogueRules:'自由讨论',tools:[]});
+  const draft = b.messagesWith({role:'user',content:'我想换个角度理解。'});
+  assert.match(draft[0].content,/自由讨论/);
+  assert.deepEqual(draft.filter(m=>m.role==='user').map(m=>m.content), ['卫星与行星的区别是什么？','我想换个角度理解。']);
+  assert.doesNotMatch(draft.filter(m=>m.role==='system').map(m=>m.content).join(''),/卫星与行星/);
+  assert.equal(b.history[0].content,'卫星与行星的区别是什么？');
+  assert.doesNotMatch(JSON.stringify(draft),/下一题|讲课和提问/);
+  assert.equal(draft.find(m=>m.role==='assistant').content,'这是月球。');
+  b.responses.delete(response);
+  assert.equal(b.messagesWith().at(-1).content, message.content);
+  b.close();
+});
+
+test('class playback cut survives completed synthesis and preserves unrelated tool pairs', () => {
+  const {bridge:b} = harness();
+  const call = (id,name) => ({id,type:'function',function:{name,arguments:'{}'}});
+  b.setGoal({preparedSlides:true,dialogue:()=>true,tools:[{type:'function',name:'lesson_ask',parameters:{type:'object'}}]});
+  const draft = {role:'assistant',playoutId:'speech',content:'月亮。未播题目？',
+    tool_calls:[call('a','lesson_ask'),call('b','web_search')]};
+  b.history.push(draft,{role:'tool',tool_call_id:'a',content:'已取消的题目'},
+    {role:'tool',tool_call_id:'b',content:'搜索证据'},{role:'user',content:'火星有几颗卫星？'});
+  const before = b.messagesWith(null,null,true,{responseId:'speech',playedText:'月亮。'});
+  assert.doesNotMatch(JSON.stringify(before),/题目|playoutId/);
+  assert.match(draft.content,/未播/);
+  b.floorVerdict('cut',{clearedResponseId:'speech',playedText:'月亮。'});
+  const after = b.messagesWith();
+  assert.doesNotMatch(JSON.stringify(after),/题目|playoutId/);
+  assert.match(after.find(m=>m.role==='assistant').content,/月亮。.*打断/);
+  assert.deepEqual(after.find(m=>m.tool_calls).tool_calls.map(c=>c.id),['b']);
+  assert.deepEqual(after.filter(m=>m.role==='tool').map(m=>m.content),['搜索证据']);
+  assert.equal(draft.tool_calls.length,2);
+  b.close();
+});
+
+test('a classroom lookup exposes elapsed time to the agent, without a budget or transcript changes', async () => {
+  let now = 500;
+  const h = harness({options:{now:()=>now},tools:[SEARCH],replies:[
+    [{type:'tools',calls:[{id:'w',name:'web_search',arguments:'{}'}]}],
+    [{type:'tools',calls:[{id:'retry',name:'web_search',arguments:'{}'}]}],
+    [{type:'text',text:'有结果了。'}]]});
+  const b = h.bridge;
+  await b.connect();
+  b.setGoal({preparedSlides:true,dialogue:()=>true,tools:[]});
+  h.say('最近一次日食？'); await settle();
+  now+=13000;
+  b.submitToolResult('w',{error:'timeout'}); await settle();
+  assert.match(h.requests.at(-1).messages.at(-1).content,/1次失败.*13秒/);
+  assert.equal(h.calls.at(-1).callId,'retry');
+  now+=2000;
+  b.submitToolResult('retry',{result:'找到资料'}); await settle();
+  const messages = h.requests.at(-1).messages;
+  assert.match(messages.at(-1).content,/2次联网.*1次失败.*15秒/);
+  assert.doesNotMatch(JSON.stringify(messages),/lookupAt|lookupError/);
+  assert.equal(messages.filter(m=>m.role==='tool').length,2);
+  assert.doesNotMatch(JSON.stringify(b.history),/距首次查询/);
+  assert.doesNotMatch(JSON.stringify(b.messagesWith({role:'user',content:'下一个问题'})),/距首次查询/);
+  h.say('月球有多大？'); await settle();
+  assert.equal(b.lookupProgress(),'');
+  b.close();
+});
+
+test('prepared handoff reads the approved lines, without a second model introduction', async () => {
+  const h = harness({replies:[[{type:'text',text:'今天来认识影子。'}],[{type:'text',text:'No, wait. 重新开场。'}]]});
+  const b = h.bridge;
+  b.setGoal({preparedSlides:true, instructions:'teach', tools:[{...LESSON,name:'lesson_ask'}], state:()=> 'slide'});
+  b.queueGoalNote('begin', {note:'introduce', current:()=>true, prepared:()=>({text:'光被挡住了。你看见了什么？',after:'lesson_ask'})});
+  await settle();
+  assert.equal(h.requests.length,1);
+  assert.deepEqual(h.transcripts.filter(t=>t.final).map(t=>t.text),['今天来认识影子。','光被挡住了。你看见了什么？']);
+  assert.deepEqual(h.calls.map(c=>c.name),['lesson_ask']);
+  b.close();
+});
+
+test('typed classroom question cuts speech, reports the user turn and retains only the heard prefix', async () => {
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const h = harness({replies:[[{type:'text',text:'光被挡住了。后面没有听见。'}],[{type:'text',text:'因为不透光。'}]],
+    options:{speak:async(text,{onPcm})=>{onPcm(Buffer.alloc(4800,1));await gate;}}});
+  const b=h.bridge;
+  b.setGoal({preparedSlides:true, instructions:'teach', tools:[], state:()=> 'slide'});
+  b.queueGoalNote('begin');
+  await settle();
+  assert.ok(h.audio.length);
+  const responseId=b.response.id;
+  b.sendUserMessage('为什么？',{typed:true,position:{responseId,playedText:'光被挡住了。'}});
+  release();
+  await settle();
+  assert.equal(h.transcripts.filter(t=>t.role==='user'&&t.typed).length,1);
+  assert.equal(h.requests.length,2);
+  assert.equal(h.clears.length,1);
+  assert.doesNotMatch(JSON.stringify(h.requests[1].messages),/没有听见/);
+  assert.match(JSON.stringify(h.requests[1].messages),/光被挡住了/);
+  b.close();
 });

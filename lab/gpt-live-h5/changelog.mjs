@@ -229,24 +229,23 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
-    version:'voice-edu-layout.20261217.1',date:'2026-12-17',
-    title:'教学版 · 手机、平板和电脑的课堂布局（候选版）',status:'candidate-validation',
-    items:['手机顶部切换谁来讲，点字幕查看对话。平板和电脑按屏幕宽度给课件、字幕和翻页按钮留出空间。'],
+    version:'voice-classroom.20261218.1',date:'2026-12-18',
+    title:'和 V 聊着聊着，就能开始上课',status:'released',
+    items:[
+      '在 Ultra 通话中说“给我上那堂宝可梦的课”，V 会先介绍课程，再打开课件。也可以从「全部课程」预览或直接上课。',
+      '讲课时语速稍慢。开麦插话后可以连续追问，说“接着讲”就能回到刚才的进度。随时切换「我来讲」和「V 来讲」。',
+      '电视默认用 Ultra 接听，点课时自动展开课件。手机、平板和电脑也会按屏幕大小调整课件、字幕和翻页按钮。',
+    ],
   },
   {
-    version:'voice-edu-opening.20261217.2',date:'2026-12-17',
-    title:'教学版 · 从聊天自然接到上课（候选版）',status:'candidate-validation',
-    items:['聊天中点课，V 先回应点课的人、介绍这堂课，再开始讲第一页。讲课时稍慢一些，插话答疑和日常聊天仍用平时的语速。'],
+    version:'voice-ultra-context.20261218.1',date:'2026-12-18',
+    title:'Ultra 长聊时能记住更多前文',status:'released',
+    items:['普通聊天和课堂答疑都能保留更长的对话，查过资料再追问，不必从头解释。'],
   },
   {
-    version:'voice-edu-phone.20261217.1',date:'2026-12-17',
-    title:'教学版 · 聊天时点课（候选版）',status:'candidate-validation',
-    items:['从 Public 电话先聊几句，再说“开始上那个恐龙的课”。有匹配的已发布课件时，Ultra 直接在电话里打开课堂。'],
-  },
-  {
-    version:'voice-edu-catalog.20261217.1',date:'2026-12-17',
-    title:'教学版 · 公开选课（候选版）',status:'candidate-validation',
-    items:['教学版的「全部课程」可直接打开，选一堂已发布的课，预览课件或进入上课。草稿和管理操作不公开。'],
+    version:'voice-outbound.20261218.1',date:'2026-12-18',
+    title:'电话外呼 · 带着目标打电话',status:'released',
+    items:['授权用户可委托 V 拨打电话。每通电话单独说明目的和可决定的范围，接通后 V 主动问候，结束后纪要回到发起会话。','电话与网页、电视共用 Ultra 的断句、附和与打断判断。'],
   },
   {
     version:'voice-board-resize.20261217.1',date:'2026-12-17',

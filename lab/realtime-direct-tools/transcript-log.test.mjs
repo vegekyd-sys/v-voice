@@ -451,7 +451,7 @@ test('discussion mode is kept as flags and numbers, never words',async t=>{
 
 test('input costs include abandoned drafts, never the words or audio', async t => {
  const f=await fixture(t); f.created('v1','ultra');
- const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,asrTailMs:463,
    pausedDraft:true,toolPending:'SECRET',recognized:false,text:'SECRET',raw:'SECRET',pcm:'SECRET'};
  assert(f.log.audit(row));
  for(const n of [-1,1001,2.5,'4',null])assert.equal(f.log.audit({...row,draftsStarted:n}),false);
@@ -460,6 +460,7 @@ test('input costs include abandoned drafts, never the words or audio', async t =
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert.equal(rows.length,2);
  assert.equal(rows[1].draftsStarted,4);
+ assert.equal(rows[1].asrTailMs,463);
  assert.equal(rows[1].pausedDraft,true);
  assert.equal(rows[1].recognized,false);
  assert.equal(rows[1].toolPending,undefined);
@@ -485,7 +486,7 @@ test('only known ASR recovery and discard reasons reach Ultra diagnostics', asyn
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
  const f=await fixture(t);f.created('v1','ultra');
  const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,
-   firstTextMs:490,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
+   firstTextMs:490,finalToSynthesisMs:560,synthesisToPcmMs:345,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
    usage:{secret:'SECRET'},tool:'SECRET',responseId:'SECRET',text:'SECRET',speculatedBeforeEndMs:-1};
  assert(f.log.audit(status));
  assert(f.log.audit({...status,stage:'ultra-held-withdrawn',piecesPrepared:3,speechEndToFirstAudioMs:'SECRET',tailWaitMs:900000}));
@@ -494,6 +495,8 @@ test('only scalar turn and playback measurements survive, including withdrawn Ul
  const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert.equal(rows[1].finalToFirstPcmMs,905);
+ assert.equal(rows[1].finalToSynthesisMs,560);
+ assert.equal(rows[1].synthesisToPcmMs,345);
  assert.equal(rows[1].tailWaitMs,400);
  assert.equal(rows[1].piecesPrepared,1);
  assert.equal(rows[1].speculatedBeforeEndMs,undefined);
@@ -530,4 +533,19 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
   assert.equal(voice.joined,true);
   assert.deepEqual([voice.setupMs,voice.textToAudioMs,fallback.fallbackMs,fallback.setupMs],[55,294,752,undefined]);
   assert.equal(failed.firstPcmMs,undefined);
+});
+
+test('reservation rehearsal minutes are scoped to the server call owner, not tool fields', async t=>{
+  const f=await fixture(t); f.created();
+  const event={type:'goal.closed',voiceSessionId:'v1',kind:'reservation',status:'not-booked',time:'19:00',fee:true,amount:150,sessionKey:'foreign',privateNote:'do-not-log'};
+  assert.equal(f.log.audit({...event,voiceSessionId:'missing'}),false);
+  assert(f.log.audit(event));
+  assert(f.log.audit({type:'call.closed',voiceSessionId:'v1'}));
+  assert.equal(f.log.audit(event),false);
+  await f.log.close();
+  const rows=await f.rows(), saved=rows.find(e=>e.type==='goal.closed');
+  assert.equal(saved.sessionKey,rows[0].sessionKey);
+  assert.equal(saved.rehearsal,true);assert.equal(saved.amount,150);
+  assert.equal(saved.time,undefined);
+  assert(!JSON.stringify(saved).includes('do-not-log'));
 });

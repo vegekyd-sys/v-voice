@@ -4888,19 +4888,19 @@ for(const app of [false,true])test(`camera handover on ${app?'App':'Web'} clears
 
 test('Public Ultra can open a published goal without inheriting history or running two opening turns',async t=>{
   const {createTeachService}=await import('../gpt-live-h5/lesson-teach.mjs');
-  const teach=createTeachService(),requests=[],pages=[];
-  const lesson={id:'sun',rev:7,title:'太阳',screens:[{id:'one',title:'阳光',say:['太阳给我们光。'],blocks:[]}]};
+  const teach=createTeachService(),requests=[],pages=[],spoken=[];
+  const lesson={id:'sun',rev:7,title:'太阳',screens:[{id:'one',title:'阳光',say:['太阳给我们光。'],ask:'阳光是什么颜色？',blocks:[]}]};
   const f=await fixture(undefined,'ultra',{
     unidentified:true,publicGateway:{publicVoice:true,request:async()=>({groups:[]})},
     loadContext:async()=>assert.fail('must not read any account history'),
     playLesson:async name=>name==='太阳'?lesson:null,
-    openClass(id,item){teach.open(id,item);teach.attach(id,{narrate:({note})=>f.service.teachingNarrate(id,note),page:ops=>pages.push(ops)});},
+    openClass(id,item){teach.open(id,item);teach.attach(id,{narrate:({note,leadIn})=>f.service.teachingNarrate(id,note,leadIn),page:ops=>pages.push(ops)});},
     lessonGoal:id=>teach.goalOf(id),onSessionEvent:(id,event)=>teach.voiceEvent(id,event),onLessonEnd:id=>teach.close(id),
     ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
       async *chat(req){requests.push(req);
         if(requests.length===1)yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:'太阳'})}]};
-        else yield {type:'text',text:'太阳给我们光。'};
-      },async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+        else yield {type:'text',text:'今天我们来认识太阳。'};
+      },async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}}
   });
   t.after(()=>f.service.dispose());
   f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'我们开始上太阳这一课'})),false);
@@ -4908,7 +4908,9 @@ test('Public Ultra can open a published goal without inheriting history or runni
   assert.ok(requests[0]?.tools.some(x=>x.function.name==='play_lesson'));
   assert.equal(pages.length,1);
   assert.equal(requests.length,2);
-  assert.ok(requests[1].tools.some(x=>x.function.name==='lesson_next'));
+  assert.deepEqual(requests[1].tools, [], 'the introductory turn cannot navigate');
+  assert.doesNotMatch(JSON.stringify(requests[1].messages),/太阳给我们光/);
+  assert.equal(spoken.join('').replace(/\s/g,''),'今天我们来认识太阳。太阳给我们光。阳光是什么颜色？');
   assert.equal(requests[1].messages.filter(m=>m.role==='user').length,1);
 });
 

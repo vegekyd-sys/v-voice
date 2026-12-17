@@ -198,7 +198,7 @@ function primeTvDial(id){
   if(desktopRequest)return desktopRequest.id===id;
   const state=view.get();
   if(!liveReady||call||starting||state.confirmation||state.confirmOnDial||standbySocket?.readyState!==1||
-      !desktopDeviceActions||state.model!=='seeduplex'||webDialVersion!==2)return false;
+      !desktopDeviceActions||!['ultra','seeduplex'].includes(state.model)||webDialVersion!==2)return false;
   // The permission-checked Home click owns this dial. Only the socket starts
   // here. Recording and playback still belong to the foreground service.
   const params = callParameters(state.model, desktopDeviceActions);
@@ -973,6 +973,8 @@ function applyLessonState(active, state) {
     return;
   }
   if (state.seq <= (active.lessonSeq ?? -1)) return;
+  // Expand once per lesson, not on every progress event after a manual collapse.
+  if (tvHost && view.get().lessonState?.lessonId !== state.lessonId) tvHost.setLayout('full', tvHost.snapshot);
   active.lessonSeq = state.seq;
   setLessonEdition(active, state.lessonId + ':' + state.rev);
   active.startBoard?.();
@@ -1040,7 +1042,7 @@ async function startCall(options = {}) {
   }
   if(options.homeRequest&&options.homeRequest===expiredDesktopId){setStatus('拨号已超时，请重新拨号。',{tone:'error'});return;}
   if (view.get().confirmOnDial) { await confirmation.start(); return; }
-  if(tvHost&&hasTvArrayCapture()&&!tvArraySupportsModel(options.lessonFrom || lessonRequest ? 'ultra' : view.get().model)){setStatus("当前电视阵列输入支持豆包和 Grok，请选择豆包。",{tone:"error"});return;}
+  if(tvHost&&hasTvArrayCapture()&&!tvArraySupportsModel(options.lessonFrom || lessonRequest ? 'ultra' : view.get().model)){setStatus("当前电视阵列输入支持 Ultra、豆包和 Grok，请选择豆包。",{tone:"error"});return;}
   if (!liveReady) { setStatus(entryError ?? "当前页面仅作预览，真实通话还未连接 VLab 候选服务。"); return; }
   for (const name of ["voice.dial.requested", "voice.microphone.ready", "voice.reservation.ready", "voice.connection.ready", "voice.output.received", "voice.output.rendered"])
     performance.clearMarks?.(name);
@@ -1548,7 +1550,7 @@ function applyEntryStatus(status) {
     const phoneOptions = phoneModelOptions(status, view.get().model);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));
     const model = lessonRequest ? 'ultra' : tvHost ? tvDefaultModel(models).model : phoneOptions.model;
-    if(tvHost&&!lessonRequest&&!tvDefaultModel(models).available){liveReady=false;entryError='豆包暂不可用，请稍后重试。';}
+    if(tvHost&&!lessonRequest&&!tvDefaultModel(models).available){liveReady=false;entryError='电视语音暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
     const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];

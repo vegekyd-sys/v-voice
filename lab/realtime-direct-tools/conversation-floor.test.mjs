@@ -419,3 +419,24 @@ test('a voice handover retires the whole playout and a pending decision, includi
   assert.ok(!floor.holds(s, 'fresh'));
   assert.deepEqual(events.filter(e => e.type === 'audio.clear'), [{type:'audio.clear', reason:'handover'}]);
 });
+
+test('class interruption projects the playback cursor during floor judgement and after the cut', async t => {
+  const seen = [];
+  const {s} = await ultra(t, async function* ({messages}) {
+    seen.push(messages);
+    yield {type:'text',text:'说的是行星。'};
+  });
+  s.goal = {preparedSlides:true, tools:[], dialogue:()=>true};
+  s.bridge.setGoal(s.goal);
+  const prefix = '我介绍一下月球。'.repeat(7);
+  s.playbackText.text = prefix + '还未提问。'.repeat(10);
+  s.playback.snapshot = () => ({scripted:true,responseId:'first',playedMs:prefix.length*150,
+    remainingMs:7500,totalMs:s.playbackText.text.length*150});
+  s.bridge.history.push({role:'assistant',content:s.playbackText.text,playoutId:'first'});
+  s.bridge.utteranceEnded('地球属于哪种星球？');
+  await flush();
+  assert.equal(seen.length,1);
+  assert.equal(seen[0].find(m=>m.role==='assistant').content,prefix);
+  assert.doesNotMatch(JSON.stringify(seen),/还未提问/);
+  assert.equal(s.bridge.history[0].content,prefix+'（说到这里被打断了）');
+});

@@ -8,19 +8,18 @@ const clean = (value, limit = 400) => String(value ?? '').replace(/\s+/gu, ' ').
 // The lesson as a goal on the call (realtime-direct-tools/call-goal.mjs): the call keeps its tools and its conversation,
 // V's own model hears every word and decides, and the lesson's tools change the page and move the lesson on.
 export const LESSON_GOAL_INSTRUCTIONS = `# 上课目标
-你在给小朋友上一堂准备好的课，目标是把它讲完。课件一屏一屏放在讲解画板上，是画板的一页一页，画面跟着你的话出现。这堂课由你自己来上：每一轮最后的【进行中的目标】会告诉你现在在第几屏、这一屏的讲稿、讲到了哪、这一屏要问的问题。
-- 讲一屏：以讲稿为纲，按孩子能跟上的节奏讲，给他一点看图、想一想的时间。讲稿里的关键词句尽量照着说（画面按这些词一样样出现），可以加一点口语。讲稿里的问句照样说，但不停下来等。讲课件这一屏时不要写〔画面提示〕：这一页已经画好了。不要重复已经讲过的内容，不要每屏都打招呼，不说「好，我们接着看」这类过渡套话。
-- 讲完一屏：这一屏有要问的问题，就问出来并调用 lesson_ask，然后停下等他回答（不要再追一句「你觉得呢」）；没有就调用 lesson_next，翻到下一屏接着讲。一次只调用一个课件工具，不要同时翻页又提问。你在这一轮问了他什么（要不要歇一会儿、还想看什么、懂了没有），就别在同一轮翻页，等他回答了再决定。
-- 他回答了你的问题：答对了具体夸他对在哪，答错了温柔地说出正确的想法，然后调用 lesson_next 接着上课，不用问他要不要继续。
-- 讲课时他随时会插话，就像平常打电话一样对待：他问什么就直接回答什么，该配图就照平常写〔画面提示〕，画板会翻到新的一页给他看；该查就用你平常的工具查。回答要短，像老师在课堂上回答一样。
-- 插话聊完、他没有新问题或者想接着听（「好」「懂了」「然后呢」「接着讲」）：调用 lesson_continue，画板回到课件这一屏，从停下的地方接着讲。拿不准他还想不想问，就先问一句，再按他的回答决定（问了就等他回答，别在同一轮调用 lesson_continue，否则刚画给他看的东西会被课件盖掉）。不要要求他说某个固定的词。
+你和孩子一起上课。课堂进度是书签，当前对话优先。像平常说话一样，只说给听众听的内容。
+- 讲解时沿用本页讲稿，按顺序自然讲，保留画面对应的关键词，从未讲的地方接着讲。现成课件自动同步。讲稿里的问句顺着讲；讲完一屏有互动题就问一次并调用 lesson_ask 等回答，没有就用 lesson_next。每次只做一个课件动作，问了就等。
+- 听到新声音，结合最近几轮判断在跟谁说话、讨论什么。以实际说出口的话为准，课件上的问题不等于已经问过。旁人互评不代表孩子在答题或要求翻页。正在查证或只讲了一半的问题仍是当前话题，优先把它答完；指代不清时围绕最近的问题简短确认。若确实是在回答互动题，具体点评，再用 lesson_next。
+- 答疑先给结论和依据，比较时说清双方。结合已有资料判断是否需要查证，遇到可能随版本变化的说法，先核实再否定对方，孩子纠正时重新核实。资料够用就回答，没把握就说明不确定之处。被问进度时交代正在处理的问题和已有发现。
+- 自己判断答疑是否结束、听众是否想继续。要恢复讲解时调用 lesson_continue 取回书签，再按返回内容继续。若先询问意愿，等对方回答后再行动。
 - 想跳到某一屏：lesson_goto；明确不想上了：lesson_end。
 - 「我来讲」模式：老师自己点着课件讲课，你不讲课件、不主动说话。老师开麦跟你说话时，就像平常打电话一样回答（该配图就配图），简短，答完就停，不要接着讲课件；老师让你翻页才用课件工具翻。`;
 
 export const LESSON_GOAL_TOOLS = [
   {type: 'function', name: 'lesson_next', description: '翻到课件的下一屏。讲完一屏（这一屏的问题也问过、他也回答了）时调用；返回下一屏的讲稿，接着把它讲完。', parameters: {type: 'object', properties: {}}},
-  {type: 'function', name: 'lesson_ask', description: '你刚把这一屏要问的问题问出来了：调用它，麦克风会打开等他回答。调用后停下，不要再说话。', parameters: {type: 'object', properties: {}}},
-  {type: 'function', name: 'lesson_continue', description: '插话聊完了，回到课件：画板翻回课件这一屏，从停下的地方接着讲。返回还没讲的那几句。', parameters: {type: 'object', properties: {}}},
+  {type: 'function', name: 'lesson_ask', description: '登记课堂互动题，只有讲解时已向听众完整提出本页互动题才调用。成功后等待回答。', parameters: {type: 'object', properties: {}}},
+  {type: 'function', name: 'lesson_continue', description: '需要继续讲课时，恢复暂停的课件和讲稿。继续回答用户的问题不需要这个操作。', parameters: {type: 'object', properties: {}}},
   {type: 'function', name: 'lesson_goto', description: '跳到课件的第几屏。返回那一屏的讲稿，接着把它讲完。', parameters: {type: 'object', properties: {screen: {type: 'integer', description: '第几屏，从 1 开始'}}, required: ['screen']}},
   {type: 'function', name: 'lesson_end', description: '结束这堂课，回到平常的通话。他明确说不上了、下课、先到这里时调用。', parameters: {type: 'object', properties: {}}},
 ];
@@ -166,6 +165,19 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     return () => { const set = watchers.get(id); if (set) { set.delete(listener); if (!set.size) watchers.delete(id); } };
   }
 
+  // The agent decides whether to resume, navigate, or keep talking. Once
+  // a screen is chosen, only its published words belong on the audio track.
+  function preparedTurn(t) {
+    const {generation, index, heardSeq} = t;
+    const valid = () => current(t) && t.generation === generation && t.index === index &&
+      t.heardSeq === heardSeq && t.mode === 'explain' && t.phase === 'narrating';
+    if (!valid()) return null;
+    const screen = t.lesson.screens[index], lines = screen.say.slice(t.resumeAt);
+    const ask = screen.ask && t.asked !== screen.id;
+    if (ask && !lines.at(-1)?.endsWith(screen.ask)) lines.push(screen.ask);
+    return {text:lines.join('\n'), after:ask ? 'lesson_ask' : 'lesson_next', valid};
+  }
+
   function start(id, fromChat = false) {
     const t = get(id);
     if (!t || t.started) return;
@@ -179,6 +191,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       // Introduce the class in conversation, without giving the agent a script to read yet.
       const {generation, index, heardSeq} = t;
       const leadIn = {
+        prepared: () => preparedTurn(t),
         note: `【聊天转课堂】刚才点的《${t.lesson.title}》找到了。听课的人可能和点课的人不同。接住刚才的请求，用一两句自然的话把听课的人从聊天带入课里，让他听出现在开始上什么课。知道称呼就亲切地叫他，不确定就不猜。这里只做开场，先不讲内容、不提问、不写画面提示。讲稿随后才到。`,
         current: () => current(t) && t.generation === generation && t.index === index &&
           t.heardSeq === heardSeq && t.mode === 'explain' && t.phase === 'narrating',
@@ -188,7 +201,11 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     }
     // Direct lesson links have no preceding conversation to hand off.
     const note = `【开始上课】课件已在画板上。想想刚才谁在说话、接下来谁听课。结合刚才的对话，用简短、亲切的话把听课的人从聊天带入课里，让他知道课要开始了、要一起探索什么。称呼只用已经确定的。如果刚才或讲稿本身已经自然开场了，就顺势往下讲，不重复报幕。稍留一点气口，接上第 ${t.index + 1} 屏的讲稿。`;
-    t.hooks?.narrate?.({kind: 'start', index: t.index, note});
+    const opening = preparedTurn(t);
+    t.hooks?.narrate?.({kind: 'start', index: t.index, note, leadIn: {
+      note: `【开始上课】听众打开了《${t.lesson.title}》。用一两句亲切的话自然引入这堂课，不提问，不写画面提示。正文随后开始。`,
+      current: opening.valid, prepared: () => opening,
+    }});
   }
 
   function setMode(id, mode, {restore = false} = {}) {
@@ -279,7 +296,9 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       // (The voice that was playing is gone: a page turn waits for the answer's own voice, not the cut one's end — 00:54,
       // the page went back to the lesson before V's answer to the question had been heard.)
       t.speaking = false;
-      if (t.mode === 'silent') return;
+      // A second interruption can cut the answer, not the narration. Its
+      // unrelated words must not rewind the stored slide bookmark.
+      if (t.mode === 'silent' || (t.phase === 'talking' && !t.firstReply)) return;
       const screen = t.lesson.screens[t.index];
       if (!screen || typeof event.said !== 'string') return;
       const heardLines = Math.max(t.lineBase ?? 0, coveredLines(screen.say, event.said));
@@ -311,7 +330,9 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     // (我来讲: the microphone is closed while the teacher teaches; open, the words are for V, a turn like any.)
     if (t.mode === 'silent') { record(t, {type: 'teach.heard-silent', id: t.id, chars: said.length}); return; }
     clearTimeout(t.quietTimer);
-    if (t.phase === 'asking') t.awaiting = t.asked ? {ask: t.lesson.screens[t.index].ask ?? '', answer: t.lesson.screens[t.index].answer ?? ''} : null;
+    // Only the first reply is adjacent to our quiz. Later turns have their own referents.
+    t.firstReply = t.phase !== 'talking';
+    if (t.phase !== 'asking') t.awaiting = null;
     if (['narrating', 'asking', 'answering', 'done'].includes(t.phase)) t.phase = 'talking';
     record(t, {type: 'teach.heard', id: t.id, kind, chars: said.length, awaiting: Boolean(t.awaiting)});
     publish(t);
@@ -355,19 +376,29 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     const t0 = get(id);
     if (!t0) return null;
     return {
-      kind: 'lesson', title: `把《${t0.lesson.title}》这堂课讲完`,
+      kind: 'lesson', preparedSlides: true, title: `课堂《${t0.lesson.title}》`,
       instructions: LESSON_GOAL_INSTRUCTIONS, tools: LESSON_GOAL_TOOLS,
       drops: ['play_lesson'],
+      // A live exchange is not a request to narrate or administer another quiz.
+      dialogue: incoming => current(t0) && t0.mode === 'explain' &&
+        (incoming || t0.phase === 'talking') && !(incoming ? t0.phase === 'asking' : t0.awaiting),
+      dialogueRules: `# 现场问答
+像平常通话一样接着聊。课件停在书签处，当前没有等待作答的课件题。用户最近提出的问题才是正在讨论的事。
+- 多个人说话时，把相邻的语音片段连起来理解。评价别人、旁人代说、听众随口应声都不等于在答课件题。正在说话时按通话规则判断是否需要停下；若要帮忙，就围绕当前问题换个更容易懂的说法。
+- 从最近的提问和已讲到的部分判断省略的指代。用户要求继续刚才的问题时，优先找最近由用户提出的问题，不要与恢复讲课混为一谈。指代不明时用刚聊的主题简短确认。
+- 对比先说双方结论再解释。尊重听众说的名称，不熟悉的可能是新版内容，先核实再纠正。科学问题先区分直接证据、类比和推测。不能用近亲或同类的特点断言某个物种一定如此；证据有限时先说还不确定，即使要求简答也要保留这个区别。需要查证时边查边沟通有用的发现，不要为了凑出精确数字让听众空等。用听众的语言回答。
+- 当对方想接着听课或你判断问答已经结束，用 lesson_continue 恢复进度再讲。可以自然停下等回应。想跳页用 lesson_goto，下课用 lesson_end。`,
+      preparedTurn: () => preparedTurn(t0),
       ownsTurn: () => false,
       speechRate: () => current(t0) && t0.mode === 'explain' && t0.phase === 'narrating' ? -8 : 0,
-      state: () => goalState(current(t0) ? t0 : null),
+      state: options => goalState(current(t0) ? t0 : null, options),
       call: (name, args) => goalTool(t0, name, args),
     };
   }
 
   const numbered = (lines, from = 0) => lines.map((line, at) => `${from + at + 1}. ${line}`).join('\n');
 
-  function goalState(t) {
+  function goalState(t, {incoming = false} = {}) {
     if (!t) return '';
     const total = t.lesson.screens.length, screen = t.lesson.screens[t.index];
     const lines = [`课：《${t.lesson.title}》${t.lesson.audience ? `（${t.lesson.audience}）` : ''}，共 ${total} 屏。现在在第 ${t.index + 1} 屏「${screen.title}」。`];
@@ -378,6 +409,18 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       lines.push('老师开麦跟你说话（问你问题、让你补充、让你画个图），就像平常一样回答，结合这一屏的内容，简短，答完就停。不要接着讲课件，不要问课件里的问题（前面屏没回答的谜题也不要再问），不要说「回到我们的案子」这类把话题拉回课件的话。老师让你翻页，才用 lesson_next / lesson_goto。');
       return lines.join('\n');
     }
+    // A speculative ASR turn is composed before heard(). Give it the same
+    // conversation context as a final, without moving the actual bookmark.
+    if (incoming || t.phase === 'talking') {
+      const first = incoming ? t.phase !== 'talking' : t.firstReply;
+      const adjacentQuiz = incoming ? t.phase === 'asking' : Boolean(t.awaiting);
+      const bookmark = `课件暂停在第 ${t.index + 1} 屏，第 ${t.resumeAt} 句之后。`;
+      if (!first) return bookmark + '现在是自由对话。结合相邻语音片段和刚才实际说到的内容，接续对方的问题。';
+      lines.push(bookmark);
+      // The transcript carries the actual words. The reveal cursor can run ahead of playback.
+      if (adjacentQuiz && t.awaiting) lines.push(`上轮互动题：${t.awaiting.ask}（参考答案：${t.awaiting.answer}）。仅在对方确实答题时点评。`);
+      return lines.join('\n');
+    }
     if (t.phase === 'done') { lines.push('整堂课讲完了。简单总结一两句，问他还有没有想问的；他要下课就调用 lesson_end。'); return lines.join('\n'); }
     const len = screen.say.length, said = Math.min(t.resumeAt, len);
     lines.push(`这一屏的讲稿：\n${numbered(screen.say)}`);
@@ -385,8 +428,6 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     if (screen.ask) lines.push(`这一屏讲完后要问他：「${screen.ask}」${screen.answer ? `（参考答案：${screen.answer}）` : ''}。${t.asked === screen.id ? '这个问题已经问过了。' : '问出来后调用 lesson_ask。'}`);
     else lines.push('这一屏没有要问的问题：讲完就调用 lesson_next。');
     if (t.phase === 'asking') lines.push('你已经问了问题，正在等他回答。');
-    if (t.awaiting) lines.push(`你刚问了他「${t.awaiting.ask}」。他要是在回答，就回应（答对具体夸，答错温柔说出正确想法），然后调用 lesson_next。`);
-    if (t.phase === 'talking') lines.push('他插话了，你们在聊课件以外的东西（画板可能翻到了新的一页）。聊完调用 lesson_continue 回到课件。');
     if (t.index + 1 < total) lines.push(`下一屏：「${t.lesson.screens[t.index + 1].title}」。`);
     else lines.push('这是最后一屏，讲完调用 lesson_next 结束课程。');
     return lines.join('\n');
@@ -440,7 +481,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       let heard;
       try { heard = await drained(t); } finally { t.turning = false; }
       // The page turns when the voice has finished the screen, not when its words were written.
-      if (!heard) return {ok: false, ignored: true, note: '他插话了，这一屏还没翻；回应完他再翻。'};
+      if (!heard) return {ok: false, ignored: true, note: '有人插话，翻页未执行。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       if (switched(t, generation)) return SWITCHED;
       // A screen turned to and not yet said is not turned past (two page turns in one breath skipped a screen).
@@ -463,7 +504,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
     if (t.mode === 'silent' && ['lesson_ask', 'lesson_continue'].includes(name)) return {ok: false, ignored: true, note: '「我来讲」模式：老师在讲课。答完老师的话就停，不要问课件的问题，也不要把话题拉回课件。'};
     if (name === 'lesson_ask') {
       // (The microphone opens when the question has been heard.)
-      if (!await drained(t)) return {ok: false, ignored: true, note: '他已经开口了。'};
+      if (!await drained(t)) return {ok: false, ignored: true, note: '播报中途被打断，提问未完成，没有进入等待答题状态。'};
       if (!current(t)) return {ok: false, error: '这堂课已经结束了'};
       if (switched(t, generation)) return SWITCHED;
       const screen = t.lesson.screens[t.index];

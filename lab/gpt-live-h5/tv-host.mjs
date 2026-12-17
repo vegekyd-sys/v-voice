@@ -1,7 +1,9 @@
 import {resolveStatus} from './call-view.mjs';
 
 export function tvDefaultModel(models = []) {
-  return {model:'seeduplex', available:models.some(model=>model.id==='seeduplex'&&model.available===true)};
+  const ready = id => models.some(model => model.id === id && model.available === true);
+  if (ready('ultra')) return {model:'ultra', available:true};
+  return {model:'seeduplex', available:ready('seeduplex')};
 }
 
 // A projection of the shared page, never a second call engine or an identity bridge.
