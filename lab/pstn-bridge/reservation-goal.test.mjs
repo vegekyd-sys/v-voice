@@ -90,3 +90,15 @@ test('a goal device without Ultra fails closed rather than starting the personal
   assert.equal(closed.reason,'voice-start');
   assert(!v.audit.some(e=>e.type==='call.created'));
 });
+
+test('a newly released table can reopen only an authorized slot and still needs confirmation',()=>{
+  const g=reservationGoal(brief);
+  g.heard(); update(g,'full'); update(g,'fee_known',{yuan:200});
+  g.heard();
+  for(const change of [{time:'20:00'},{party:6},{yuan:200}])
+    assert(!update(g,'reopened',{...details,...change}).ok);
+  assert(update(g,'reopened',details).ok);
+  assert(!update(g,'confirmed',details).ok);
+  g.heard(); assert(update(g,'confirmed',details).ok);
+  assert.equal(g.result().time,'19:00');
+});
