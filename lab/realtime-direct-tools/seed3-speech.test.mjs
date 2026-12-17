@@ -1279,3 +1279,28 @@ test('an idle unbound standby survives a same-call pause and accepts the next pr
     assert.deepEqual(a.old,[]);
   }
 });
+
+test('a confirmed language sees just the preceding model pronunciation, never emotion or untrusted input',async()=>{
+  const captions=[],written=[],replies=['[lang:shanghai][happy]欢喜呀！','[lang:fr]Bonjour !','[lang:ja]こんにちは。[lang:zh]你好！','好的。'];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async()=>reply()});
+  const b=new UltraVoiceBridge({tools:[],onTranscript:(_role,text)=>captions.push(text)},{
+    multilingual:true,speech3,chat:async function*({messages}) {written.push(messages);yield {type:'text',text:replies.shift()};},
+    speak:async()=>{throw Error('unexpected fallback');},
+  });
+  const turn=async(language,content)=>{
+    b.history.push({role:'user',content,language});
+    await b.runTurn({speechEnd:10});
+  };
+  await turn('吴语（含上海话）','吃小笼馒头吗？');
+  assert.equal(b.messagesWith({role:'user',content:'草稿'}).at(-2).content,'欢喜呀！');
+  await turn('fr-FR','Bonjour ?');
+  assert.equal(written[1].at(-3).content,'[lang:shanghai] 欢喜呀！');
+  assert.match(written[1].at(-2).content,/fr-FR/u);
+  await turn('ja-JP','こんにちは');
+  assert.equal(written[2].at(-3).content,'[lang:fr] Bonjour !');
+  assert.equal(written[2].find(m=>m.role==='assistant').content,'欢喜呀！');
+  await turn('粤语','早晨。');
+  assert.equal(written[3].at(-3).content,'こんにちは。你好！');
+  assert.doesNotMatch(JSON.stringify([captions,b.history]),/\[lang:|happy/u);
+  b.close();
+});

@@ -474,6 +474,9 @@ export class UltraVoiceBridge {
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.openSpeech = speech3?.forVoice(speaker, speak, event => request.onDiagnostic?.(event));
     this.multilingual = multilingual;
+    // Only the private writer needs its preceding voice choice. Keep
+    // captions, persisted history, tools and other calls free of controls.
+    this.pronunciations = new WeakMap();
     const recognizer = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
     this.createAsr = multilingual ? options => multilingualAsr({...options,
       onDiscard: () => this.discardPreview(),
@@ -904,11 +907,16 @@ export class UltraVoiceBridge {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const messages = [{role: 'system', content: this.instructions}];
     const current = this.multilingual && extra?.role !== 'user' ? this.history.findLast(m=>m.role==='user') : null;
+    // One adjacent, completed reply only. A new acoustic hint always
+    // names the present caller language independently of the last reply.
+    const previous = current?.language && !extra && !receiptId && this.history.at(-1) === current
+      ? this.history.at(-2) : null;
     for (const message of this.history) {
       const {role, content, tool_calls, language} = message;
       if (role === 'tool') continue;
       if (language && message === current) messages.push({role: 'system', content: languageHint(language, Boolean(this.openSpeech))});
-      messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
+      const code = message === previous ? this.pronunciations.get(message) : null;
+      messages.push({role, content: code ? '[lang:' + code + '] ' + content : content ?? '', ...(tool_calls ? {tool_calls} : {})});
       for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
     }
     // A result may finish after a different question has been answered. Sending
@@ -1044,6 +1052,8 @@ export class UltraVoiceBridge {
         if (!response.live) return;
         response.firstAudioAt ??= this.now();
         const caption = (piece.space ? ' ' : '') + piece.text;
+        if (!response.said.length) response.pronunciation = piece.language;
+        else if (response.pronunciation !== piece.language) response.pronunciation = null;
         response.said.push(caption);
         // A result may have landed between the end of writing and the
         // first audible piece. Now we know which sentence is being said.
@@ -1085,6 +1095,12 @@ export class UltraVoiceBridge {
     if (response.synthesisFailed && !response.cancelled) {
       status = 'failed';
       if (response.message) response.message.content = said;
+    }
+    if (said && status === 'completed' && this.multilingual && response.callerTurn && !response.toolsCalled &&
+        response.message && response.pronunciation && response.pronunciation !== 'auto') {
+      // The parser already reduced the model control to a known voice
+      // code. Mixed replies have no single code to restore.
+      this.pronunciations.set(response.message, response.pronunciation.replace(/^zh-CN-x-/u,''));
     }
     if (said) this.request.onTranscript?.('assistant', said, true, response.source, {responseId: response.id});
     // The caller can answer with a single syllable. Start the next empty
