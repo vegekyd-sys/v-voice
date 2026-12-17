@@ -58,7 +58,9 @@ for(const kind of ['tianyi','group','dm'])test(kind+' uses web minutes for only 
    assert.equal(tasks[0].callId,report.id);
    assert.equal(tasks[0].sessionKey,'private');
    assert.equal(tasks[0].publicQuestion,'登记这次回访待办');
-   assert.doesNotMatch(tasks[0].question,/七点有位/);
+   assert.match(tasks[0].question,/外呼已结束/);
+   assert.ok(tasks[0].question.includes(report.id));
+   assert.doesNotMatch(tasks[0].question,/七点有位|用户正在电话那头等/);
  }
  assert.equal(report.durationMs,5000);assert.equal(report.turns.length,2);assert.equal(report.summaryDelivery.state,'styled');
  assert.equal(sends.length,1);assert.equal(sends[0].to,kind==='tianyi'?route.binding.sessionKey.split(':').at(-1):to);

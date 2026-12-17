@@ -260,6 +260,8 @@ test('backend research uses a dedicated scoped client and only a pre-approved qu
   const queries=[];
   const researchGateway={request:async(method,args)=>{
     if(method==='voice.product.task.start'){
+      assert.match(args.question,/仅按已授权范围只读查询/);
+      assert.doesNotMatch(args.question,/用户正在电话那头等/);
       queries.push(args.publicQuestion);
       return {taskId:'research',runId:'test'};
     }

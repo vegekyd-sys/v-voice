@@ -31,7 +31,7 @@ export function ownerTools(plan, {ownerGateway,ownerSessionKey,researchGateway,r
       // Never fall back to a personal agent at the request of the voice model.
       if(!researchGateway||researchGateway===ownerGateway||!ownerSessionKey||!ref||!valid(query))
         throw Error('Missing scoped research transport');
-      const backend=createBackendDelegation({gateway:researchGateway,sessionKey:ownerSessionKey,ownerId:ref});
+      const backend=createBackendDelegation({gateway:researchGateway,sessionKey:ownerSessionKey,ownerId:ref,outboundPhase:'research'});
       let task;
       lookup=signal=>task??=backend.run({question:query,callId:randomUUID(),signal}).then(r=>r.result);
     } else if(tool==='read'&&typeof read==='function') {
