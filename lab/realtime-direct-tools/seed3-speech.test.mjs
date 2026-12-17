@@ -265,7 +265,7 @@ test('two eligible caller turns can share one flushed stream, never a pending on
   assert.deepEqual(Buffer.concat(t.pcm),Buffer.from([1,2,3,4]));
 });
 
-test('a slow standalone reserve gets a second path on a possible language change without binding either',async t=>{
+test('a slow standalone reserve starts the expected init and leaves a second path open for a change',async t=>{
   let now=0;
   t.mock.method(performance,'now',()=>now);
   const a=trial(), completed=await completedCallTurn(a);
@@ -277,7 +277,9 @@ test('a slow standalone reserve gets a second path on a possible language change
   const second=a.sockets[2];
   now=80;second.open();
   now=400;first.open();
-  assert.deepEqual([first.sent,second.sent],[[],[]]);
+  assert.deepEqual(first.sent.map(e=>e.event),['init']);
+  assert.equal(first.sent[0].language_code,'ja');
+  assert.deepEqual(second.sent,[]);
   const spoken=next.send('Bonjour !',{language:'fr'});
   assert.equal(second.sent[0].language_code,'fr');
   assert.notEqual(second.sent[0].session_id,completed.sent[0].session_id);

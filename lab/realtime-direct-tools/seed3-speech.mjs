@@ -469,7 +469,8 @@ export function createSeed3Speech({apiKey, transport, opus = true, timeoutMs = 1
               }
               changePronunciation();
               if (!reserve) reserve = connect(stream.address);
-              if (!Number.isFinite(stream.latency) && !Number.isFinite(reserve.latency)) return;
+              // Even if both transports are connecting, let one send init
+              // right on open instead of paying the RTT after the first word.
             }
             // Never tie up the only live socket with an estimate. A model
             // can deliberately switch languages or let the vendor detect it.
