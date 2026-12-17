@@ -677,10 +677,175 @@ test('a lesson: V says its short line, nothing more until the script, which is s
   assert.equal(h.bridge.history.at(-1).content, '阳光照进小水滴。光在里面拐了个弯，就分成了七种颜色。');
 });
 
+const DELEGATE = {type: 'function', name: 'delegate_to_v', parameters: {type: 'object', properties: {question: {type: 'string'}}}};
+const meeting = '## 评审记录\n周四下午三点，松林厅，十七人。';
+const taskReply = {result: meeting, spokenSummary: '周四下午三点在松林厅开会，共十七人。'};
+const taskRequest = {id: 'task1', name: 'delegate_to_v', arguments: '{"question":"核对评审记录"}'};
+const accepted = [{type: 'text', text: '好，我去查。'}, {type: 'tools', calls: [taskRequest]}];
+
+test('a completed delegation replaces the working receipt, even across another exchange, and is spoken once', async t => {
+  const h = harness({tools: [DELEGATE], replies: [
+    accepted, [{type: 'text', text: '十二。'}],
+    [{type: 'text', text: taskReply.spokenSummary}], [{type: 'text', text: '松林厅。'}],
+  ]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('帮我核对一下评审记录');
+  await settle();
+  h.bridge.beginBackgroundTool('task1', '核对评审记录', {facts: '需要等一会儿。'});
+  await settle();
+  h.say('七加五等于几');
+  await settle();
+  const pending = h.requests[1].messages.find(m => m.tool_call_id === 'task1');
+  assert.equal(JSON.parse(pending.content).status, 'working');
+  const before = h.audio.length;
+  for (let i = 0; i < 2; ++i) h.bridge.completeBackgroundTool('task1', taskReply, {whole: true, shown: false});
+  await settle();
+  assert.deepEqual(wordsOf(h), ['好，我去查。', '十二。', taskReply.spokenSummary]);
+  assert.ok(h.audio.length > before);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.requests.length, 3);
+  const {messages, tools} = h.requests[2];
+  assert.deepEqual(tools ?? [], []);
+  assert.deepEqual(messages.map(m => m.role), ['system', 'user', 'assistant', 'tool']);
+  assert.equal(messages[1].content, '帮我核对一下评审记录');
+  assert.ok(!JSON.stringify(messages).includes('七加五'));
+  assert.equal(messages.at(-2).tool_calls[0].id, 'task1');
+  assert.equal(messages.at(-1).tool_call_id, 'task1');
+  assert.deepEqual(JSON.parse(messages.at(-1).content), {status: 'completed', shown: false, result: meeting});
+  assert.equal(JSON.parse(pending.content).status, 'working', 'in-flight requests are immutable');
+  h.say('在哪里');
+  await settle();
+  const next = h.requests[3];
+  assert.equal(next.tools.length, 1);
+  assert.deepEqual(next.messages.filter(m => m.role === 'user').map(m => m.content), ['帮我核对一下评审记录', '七加五等于几', '在哪里']);
+  assert.deepEqual(next.messages.filter(m => m.role === 'assistant' && m.content).map(m => m.content),
+    ['好，我去查。', '十二。', taskReply.spokenSummary]);
+  assert.equal(next.messages[0].content, h.requests[0].messages[0].content);
+  assert.equal(next.messages.filter(m => m.tool_call_id === 'task1').length, 1);
+  assert.equal(JSON.parse(next.messages.find(m => m.tool_call_id === 'task1').content).result, meeting);
+  assert.ok(!JSON.stringify(next.messages).includes('需要等一会儿'));
+});
+
+test('a report arriving with the admission acknowledgement cannot restart the waiting turn', async t => {
+  const h = harness({tools: [DELEGATE], replies: [accepted, [{type: 'text', text: taskReply.spokenSummary}]]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('请核对评审记录');
+  await settle();
+  h.bridge.beginBackgroundTool('task1', '核对评审记录');
+  h.bridge.completeBackgroundTool('task1', taskReply, {whole: true});
+  await settle();
+  assert.equal(h.requests.length, 2);
+  assert.equal(JSON.parse(h.requests[1].messages.at(-1).content).status, 'completed');
+  assert.deepEqual(wordsOf(h), ['好，我去查。', taskReply.spokenSummary]);
+});
+
+test('report narration keeps another tool in the same batch paired with its own result', async t => {
+  const lookup = {id: 'lookup', name: 'web_search', arguments: '{"query":"天气"}'};
+  const h = harness({tools: [SEARCH, DELEGATE], replies: [
+    [{type: 'tools', calls: [taskRequest, lookup]}],
+    [{type: 'text', text: '今天多云。'}], [{type: 'text', text: taskReply.spokenSummary}],
+  ]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('请核对评审记录，再看一下天气');
+  await settle();
+  h.bridge.beginBackgroundTool('task1', '核对评审记录');
+  h.bridge.submitToolResult('lookup', {result: '多云'});
+  await settle();
+  h.bridge.completeBackgroundTool('task1', taskReply, {whole: true});
+  await settle();
+  assert.deepEqual(h.requests.at(-1).messages.filter(m => m.role === 'tool').map(m => m.tool_call_id), ['task1']);
+  const messages = h.bridge.messagesWith();
+  assert.deepEqual(messages.flatMap(m => m.tool_calls?.map(c => c.id) ?? []), ['task1', 'lookup']);
+  assert.deepEqual(messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content).result), [meeting, '多云']);
+  assert.deepEqual(wordsOf(h), ['今天多云。', taskReply.spokenSummary]);
+});
+
+test('a report interrupted by the caller does not replay or speak its fallback over the new answer', async t => {
+  const h = harness({tools: [DELEGATE], replies: [accepted, [{wait: 100}, {type: 'text', text: taskReply.spokenSummary}], [{type: 'text', text: '十二。'}]]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.say('请核对评审记录');
+  await settle();
+  h.bridge.beginBackgroundTool('task1', '核对评审记录');
+  await settle();
+  h.bridge.completeBackgroundTool('task1', taskReply, {whole: true});
+  await tick(10);
+  h.say('等一下先回答七加五是多少');
+  await tick(160);
+  assert.deepEqual(wordsOf(h), ['好，我去查。', '十二。']);
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.requests.at(-1).tools.length, 1);
+});
+
+test('a handed-over report has a paired receipt even without the original history', async t => {
+  const h = harness({tools: [DELEGATE], replies: [[{type: 'text', text: taskReply.spokenSummary}]]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.bridge.adoptBackgroundTool('handover', '核对评审记录');
+  h.bridge.completeBackgroundTool('handover', taskReply, {whole: true, shown: false});
+  await settle();
+  const {messages} = h.requests[0];
+  assert.equal(messages.at(-2).tool_calls[0].id, 'handover');
+  assert.equal(JSON.parse(messages.at(-2).tool_calls[0].function.arguments).question, '核对评审记录');
+  assert.equal(JSON.parse(messages.at(-1).content).result, meeting);
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(wordsOf(h), [taskReply.spokenSummary]);
+});
+
+test('a silent or invalid report turn uses the supplied conclusion without dispatching another task', async t => {
+  for (const reply of [[{type: 'text', text: '…'}], [{type: 'tools', calls: [{...taskRequest, id: 'again'}]}]]) {
+    const h = harness({tools: [DELEGATE], replies: [accepted, reply]});
+    t.after(() => h.bridge.close());
+    await h.bridge.connect();
+    h.say('请核对一下评审记录');
+    await settle();
+    h.bridge.beginBackgroundTool('task1', '核对评审记录');
+    await settle();
+    h.bridge.completeBackgroundTool('task1', taskReply, {whole: true});
+    await settle();
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(wordsOf(h), ['好，我去查。', taskReply.spokenSummary]);
+    assert.equal(h.bridge.history.at(-1).content, taskReply.spokenSummary);
+    assert.ok(!h.bridge.mergeNext);
+  }
+});
+
+test('a failed report retelling uses source facts and never reads code, links or a silence marker', async t => {
+  for (const [text, expected] of [
+    [meeting + '\nhttps://example.org', '周四下午三点，松林厅，十七人。'],
+    ['```js\nconsole.log(0)\n```', '结果收到了，这部分我没能念出来。'],
+  ]) {
+    const h = harness({options: {chat: async function* () { throw Error('unavailable'); }}});
+    t.after(() => h.bridge.close());
+    await h.bridge.connect();
+    h.bridge.adoptBackgroundTool('offline', '核对评审记录');
+    h.bridge.completeBackgroundTool('offline', {result: text}, {whole: true, shown: false});
+    await settle();
+    assert.deepEqual(wordsOf(h), [expected]);
+    assert.ok(!h.bridge.mergeNext);
+  }
+});
+
+test('retired, cancelled or already delivered task IDs cannot trigger report speech', async t => {
+  const h = harness({tools: [DELEGATE]});
+  t.after(() => h.bridge.close());
+  await h.bridge.connect();
+  h.bridge.adoptBackgroundTool('cancelled');
+  h.bridge.completeBackgroundTool('cancelled', {cancelled: true}, {whole: true});
+  for (const id of ['cancelled', 'foreign']) h.bridge.completeBackgroundTool(id, taskReply, {whole: true});
+  await settle();
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.audio.length, 0);
+  assert.equal(h.bridge.history.length, 0);
+});
+
 test('a report to tell whole: Ultra tells it in its own words with hints, and the board takes it as a result', async () => {
   const notes = [];
-  const h = harness({tools: [SEARCH], options: {boardNotes: n => notes.push(n)}, replies: [
-    [{type: 'text', text: '好，我去查。'}, {type: 'tools', calls: [{id: 'T1', name: 'web_search', arguments: '{"query":"虚构小镇两日游"}'}]}],
+  const h = harness({tools: [DELEGATE], options: {boardNotes: n => notes.push(n)}, replies: [
+    [{type: 'text', text: '好，我去查。'}, {type: 'tools', calls: [{id: 'T1', name: 'delegate_to_v', arguments: '{"question":"虚构小镇两日游"}'}]}],
     [{type: 'text', text: '两天就够了。〔timeline：第一天 / 第二天〕第一天看老街。〔photo：虚构小镇 老街〕'}]]});
   await h.bridge.connect();
   h.say('帮我排个两天的行程');
@@ -692,13 +857,20 @@ test('a report to tell whole: Ultra tells it in its own words with hints, and th
   assert.equal(h.requests.length, 2);
   const last = h.requests.at(-1);
   assert.equal(last.maxTokens, undefined);
-  assert.match(last.messages.at(-1).content, /08:30 老街/u);
-  assert.ok(last.messages.some(m => m.role === 'system' && m.content.includes('## 第一天\n- 08:30 老街')), 'the report, as it was written');
+  assert.deepEqual(last.tools ?? [], []);
+  const report = last.messages.at(-1);
+  assert.equal(report.role, 'tool');
+  assert.equal(report.tool_call_id, 'T1');
+  assert.deepEqual(JSON.parse(report.content), {status: 'completed', shown: true, result: '## 第一天\n- 08:30 老街'});
+  assert.equal(last.messages.at(-2).tool_calls[0].id, 'T1');
+  assert.equal(last.messages.filter(m => m.tool_call_id === 'T1').length, 1);
+  assert.ok(!last.messages.some(m => m.role === 'system' && m.content.includes('老街')));
   const said = h.transcripts.filter(t => t.role === 'assistant' && t.final).at(-1);
   assert.equal(said.text, '两天就够了。第一天看老街。');
   assert.equal(said.source, undefined, 'said as V\'s own answer, not read out');
   assert.deepEqual(notes.at(-1).lines.map(line => line.show), ['timeline：第一天 / 第二天', 'photo：虚构小镇 老街']);
   assert.equal(notes.at(-1).result, true);
+  assert.equal(notes.at(-1).ask, '两日游');
   assert.ok(notes.every(n => n.result === true));
 });
 
