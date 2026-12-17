@@ -103,7 +103,8 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
     return [{text, render, language, space}];
   }
   function flush() { return piece(buffer.splice(0)); }
-  const strong = /[。！？!?；;…\n]/u, weak = /[，,、：:]/u;
+  const strong = expressive ? /[。！？!?；;…؟؛۔।॥\n]/u : /[。！？!?；;…\n]/u;
+  const weak = expressive ? /[，,、：:،]/u : /[，,、：:]/u;
   const take = () => {
     const out = [];
     for (;;) {
@@ -115,7 +116,14 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
         if (strong.test(chars[index]) && seen >= (first ? 1 : min)) cut = index;
         else if (expressive && chars[index] === '.' && /\s/u.test(chars[index + 1] ?? '') && seen >= (first ? firstMin : min)) cut = index;
         else if (weak.test(chars[index]) && seen >= (first ? firstMin : long)) cut = index;
-        else if (seen >= max) cut = index;
+        // Thai spaces can separate phrases, but also surround the repetition
+        // sign ๆ. Look ahead across deltas so it stays with the word it repeats.
+        // Leave the space on the next piece for caption assembly.
+        else if (expressive && language === 'th' && seen >= (first ? min : long) &&
+            /\s/u.test(chars[index]) && chars[index-1] !== 'ๆ' && chars[index+1] && !/[\sๆ]/u.test(chars[index+1])) cut = index-1;
+        // A hard cut must not strand a vowel sign in the next piece. Wait
+        // for one character of lookahead, including across streaming deltas.
+        else if (seen >= max && (!expressive || (index + 1 < chars.length && !/\p{M}/u.test(chars[index+1])))) cut = index;
       }
       if (cut < 0) return out;
       // Closing quotes and the like stay with the piece they close.

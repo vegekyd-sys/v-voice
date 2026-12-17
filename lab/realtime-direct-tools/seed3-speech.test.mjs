@@ -7,7 +7,7 @@ import {SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
 import {createSeed3Speech, seed3Routes} from './seed3-speech.mjs';
 import {seed3OpusSink} from './seed3-ogg.mjs';
 import {languageHint, pronunciation} from './seed3-expression.mjs';
-import {createUltraSpeech, UltraVoiceBridge} from './ultra-voice-provider.mjs';
+import {createSpeechChunker, createUltraSpeech, UltraVoiceBridge} from './ultra-voice-provider.mjs';
 
 const audio = (...bytes) => ({event:'audio',audio:Buffer.from(bytes).toString('base64')});
 const final = reason => ({event:'final',is_final:true,reason:'TTS_STREAM_FINAL_REASON_' + reason});
@@ -646,6 +646,41 @@ async function call(chunks,{fetchImpl, floor, tools=[]}={}) {
   bridge.close();
   return result;
 }
+
+test('Thai phrases and native punctuation start speech early without losing word boundaries',()=>{
+  for(const [language,first,rest] of [
+    ['th','ถ้าต้องเลือกจริง',' ก็มะม่วงนะ'], ['ar','المانجو،',' بلا منافس.'],
+    ['ar','هل تسمعني؟',' نعم.'], ['bn','ভালো আছি।',' তুমি কেমন আছ?'],
+  ]) {
+    const x=createSpeechChunker({expressive:true});
+    x.control({language});
+    const opening=Array.from(first+rest.slice(0,2)).flatMap(c=>x.push(c));
+    assert.equal(opening.length,1);
+    assert.equal(opening[0].text,first);
+    assert.equal(opening[0].language,language);
+    const pieces=[...opening,...x.push(rest.slice(2)),...x.flush()];
+    assert.equal(pieces.map(p=>(p.space?' ':'')+p.text).join(''),first+rest);
+  }
+});
+
+test('Thai repetition stays with its word when a space is the end of a delta',()=>{
+  const x=createSpeechChunker({expressive:true});
+  x.control({language:'th'});
+  for(const part of ['ฉันไม่มีลิ้นจริง',' ','ๆ',' ','นะ',' ']) assert.deepEqual(x.push(part),[]);
+  assert.equal(x.push('แต่')[0].render,'ฉันไม่มีลิ้นจริง ๆ นะ');
+  const tail=x.flush()[0];
+  assert.equal(tail.text,'แต่');
+  assert.equal(tail.space,true);
+});
+
+test('a hard limit does not split a vowel sign from the letter in the preceding delta',()=>{
+  const x=createSpeechChunker({expressive:true,max:2});
+  assert.deepEqual(x.push('কম'),[]);
+  assert.deepEqual(x.push('ি'),[]);
+  assert.equal(x.push('ন')[0].text,'কমি');
+  assert.equal(x.flush()[0].text,'ন');
+  assert.deepEqual(createSpeechChunker({max:2}).push('ab'),['ab']);
+});
 
 test('split emotion and language controls never reach captions, memory, board, or tools', async()=>{
   const text='[lang:shanghai][chuckles]侬好呀！〔photo：街道〕[lang:ja][happy]こんにちは。〔photo：花〕[lang:zh]说回普通话。';
