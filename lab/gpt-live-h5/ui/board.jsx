@@ -7,7 +7,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
-import {createZoomHold, fitZoom} from '../board-fit.mjs';
+import {createZoomHold, fitZoom, galleryBudget} from '../board-fit.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
 import {callLink, distanceLabel, routeLink, sketchMap} from '../place-links.mjs';
@@ -249,60 +249,46 @@ function List({block, view, ordered}) {
 // changes keeps its place in the list and is not loaded again.
 const GALLERY_GAP = 14;
 const shapeOf = ratio => Math.min(2.4, Math.max(.5, ratio || 4 / 3));
-// The room a gallery has: its width, and the height of the panel less the
-// page's margins, its heading and the other pieces on the page.
-// `searches`: the gallery's pictures; the names' height is measured afresh when they change.
-function useGalleryRoom(searches) {
+// Read every gallery together while useFit has the page at zoom 1. Reading
+// the fitted width instead made three pictures change from one row to two
+// when enlarged, which shrank the page and put them back on one row.
+function measureGalleries(page, room, galleries) {
+  if (!galleries.size) return;
+  const style = getComputedStyle(page), gap = parseFloat(style.rowGap) || 0;
+  // Count neighbours on the same grid row just once. A gallery spans the
+  // page unless explicitly grouped with other blocks in a .board-row.
+  const rows = new Set();
+  for (const list of galleries.keys()) rows.add(list.closest('.board-row') ?? list.closest('.board-block'));
+  const pieces = Array.from(page.children).filter(child => !rows.has(child) && !child.classList.contains('board-pointer') && child.offsetHeight);
+  const budget = galleryBudget({
+    room: room - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+    gap, rows: rows.size,
+    pieces: pieces.map(child => [child.offsetTop, child.offsetTop + child.offsetHeight]),
+  });
+  for (const [list, read] of galleries) read(list.clientWidth, budget - list.offsetTop);
+}
+
+function useGalleryRoom(galleries, searches) {
   const ref = useRef(null);
   const [room, setRoom] = useState({width: 0, budget: Infinity, label: 0});
-  // The names' height only grows for one set of pictures. Measured from the page as drawn, it
-  // fed back: names on one line → larger pictures → a narrow picture's name on two lines →
-  // smaller pictures → one line again, every render, until React gave up and the whole call
-  // page went blank (production 11/21; 1440x944: label 87 ↔ 56).
-  const tallest = useRef({searches, label: 0});
-  // At most a few changes a frame: any other measure that feeds back stops there, not in React.
-  const burst = useRef({frame: -1, count: 0});
-  const read = () => {
-    const list = ref.current, block = list?.closest('.board-block'), page = block?.parentElement, scroller = list?.closest('.board-scroll');
-    if (!list) return;
-    let budget = Infinity, label = 0;
-    if (scroller && page && typeof getComputedStyle === 'function') {
-      const style = getComputedStyle(page), gap = parseFloat(style.rowGap) || 0;
-      // The other pieces' height on the page: pieces side by side count once.
-      let others = 0, reach = -Infinity;
-      for (const [top, bottom] of [...page.children].filter(child => child !== block && child.offsetHeight)
-        .map(child => [child.offsetTop, child.offsetTop + child.offsetHeight]).sort((a, b) => a[0] - b[0])) {
-        if (top >= reach) { others += bottom - top + gap; reach = bottom; }
-        else if (bottom > reach) { others += bottom - reach; reach = bottom; }
-      }
-      budget = Math.round(scroller.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0) - list.offsetTop - others);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    galleries.set(list, (width, budget) => {
+      // Keep the tallest label for these pictures at this width: line wrapping
+      // must not feed back into the row height (11/21).
+      let label = 0;
       for (const item of list.querySelectorAll(':scope > li:not(.board-gallery-break)')) {
         label = Math.max(label, item.offsetHeight - (item.querySelector('.board-thumb')?.offsetHeight ?? 0) + (parseFloat(getComputedStyle(item).marginBottom) || 0));
       }
-    }
-    if (tallest.current.searches !== searches) tallest.current = {searches, label: 0};
-    tallest.current.label = Math.max(tallest.current.label, Math.round(label));
-    const next = {width: Math.round(list.clientWidth), budget, label: tallest.current.label};
-    // A pixel or two of width is ignored: drawing the page smaller (useFit) moves the width by
-    // that much, and a gallery set again for it can tip the fit back, over and over (11/20).
-    setRoom(old => {
-      if (Math.abs(old.width - next.width) <= 3 && old.budget === next.budget && old.label === next.label) return old;
-      const frame = typeof performance === 'object' ? Math.floor(performance.now() / 16) : 0;
-      if (burst.current.frame !== frame) burst.current = {frame, count: 0};
-      if (++burst.current.count > 4) return old;
-      return next;
+      const measured = Math.round(label);
+      setRoom(old => {
+        const label = old.searches === searches && old.width === width ? Math.max(old.label, measured) : measured;
+        return old.searches === searches && old.width === width && old.budget === budget && old.label === label
+          ? old : {searches, width, budget, label};
+      });
     });
-  };
-  // Read after every drawing of the page (pieces come and go), and when the panel changes size.
-  useLayoutEffect(read);
-  useLayoutEffect(() => {
-    const list = ref.current, scroller = list?.closest('.board-scroll');
-    if (!list || typeof ResizeObserver !== 'function') return;
-    const observer = new ResizeObserver(() => read());
-    observer.observe(list);
-    if (scroller) observer.observe(scroller);
-    return () => observer.disconnect();
-  }, []);
+    return () => galleries.delete(list);
+  }, [galleries, searches]);
   return [ref, room];
 }
 function Gallery({block, view}) {
@@ -318,7 +304,7 @@ function Gallery({block, view}) {
   const gone = item => failed.has(item.img) || Boolean(view.loadPhoto?.missing?.(item.img));
   // Each picture's shape once it has loaded; until then it is held as 4:3.
   const [shapes, setShapes] = useState({});
-  const [ref, room] = useGalleryRoom(block.items.map(item => item.img ?? '').join('\n'));
+  const [ref, room] = useGalleryRoom(view.galleries, searches);
   const shown = block.items.filter(item => item.img && !gone(item));
   const roomy = room.width >= 560;
   const {rows, height} = galleryLayout(shown.map(item => shapeOf(shapes[item.id])), room.width,
@@ -1190,14 +1176,14 @@ const PAPER = {note: 'butter', sticky: 'butter'};
 // set in two columns (on a wide panel) and then drawn smaller, down to a
 // limit; below that the page scrolls as before. Pieces V has not reached yet
 // keep their place, so the layout does not move while V speaks.
-function useFit(scroller, page, key) {
+function useFit(scroller, page, key, galleries) {
   const [dense, setDense] = useState({key: null, on: false});
   useLayoutEffect(() => {
     const outer = scroller.current, inner = page.current;
     if (!outer || !inner) return;
     // Measuring at zoom 1 and fitting again forces layout. Remember the fitted
     // geometry so the observer notification from our own resize does not refit it.
-    let fitted;
+    let fitted, galleryPanel, provisional;
     const hold = createZoomHold();
     const geometry = () => [outer.clientWidth, outer.clientHeight,
       ...Array.from(inner.children, child => child.offsetWidth + 'x' + child.offsetHeight)].join('/');
@@ -1214,6 +1200,13 @@ function useFit(scroller, page, key) {
       // smaller taller than the panel, so its content sat low and the bottom was cut off.)
       inner.style.setProperty('--room', room + 'px');
       inner.style.setProperty('--zoom', '1'); inner.style.zoom = '1';
+      // The first fit at a new size still sees the previous rows. Once
+      // React has drawn the newly measured rows, let the page grow back.
+      if (provisional) hold.reset();
+      const panel = outer.clientWidth + 'x' + room;
+      provisional = galleries.size > 0 && galleryPanel !== panel;
+      galleryPanel = panel;
+      measureGalleries(inner, room, galleries);
       // Three main blocks in one column leave half a wide panel empty: they go two abreast from the start.
       if (wide && !(dense.key === key && dense.on) && inner.querySelectorAll(':scope > .board-block[data-size="wide"]').length >= 3) { setDense({key, on: true}); return; }
       // Two columns before small print.
@@ -1250,7 +1243,7 @@ function useFit(scroller, page, key) {
       pieces.observe(inner, {childList:true});
     }
     return () => { pieces?.disconnect(); observer.disconnect(); if (frame) cancelAnimationFrame(frame); };
-  }, [scroller, page, key, dense.key, dense.on]);
+  }, [scroller, page, key, galleries, dense.key, dense.on]);
   return dense.key === key && dense.on;
 }
 
@@ -1258,7 +1251,8 @@ function useFit(scroller, page, key) {
 function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) {
   const box = useRef(null), sheet = useRef(null);
   const [missing, setMissing] = useState(() => new Set());
-  const dense = useFit(box, sheet, scene.serial);
+  const galleries = useRef(new Map()).current;
+  const dense = useFit(box, sheet, scene.serial, galleries);
   // While V speaks the mark follows the voice; otherwise it stays where the director put it.
   // (`works`: the call's shelf of made things: what each id is, the one the caller has picked, and how to pick, report and act.)
   // (`pin`: the place on a picture V is on, when it is on one; the mark is then on what the picture belongs to.)
@@ -1266,7 +1260,7 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   const [chosen, setChosen] = useState({id: '', at: 0, serial: scene.serial});
   const choice = chosen.serial === scene.serial && Date.now() - chosen.at < HOLD_MS ? chosen.id : '';
   useEffect(() => { if (!choice) return; const timer = setTimeout(() => setChosen(old => ({...old})), HOLD_MS - (Date.now() - chosen.at) + 20); return () => clearTimeout(timer); }, [choice, chosen.at]);
-  const view = {focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
+  const view = {galleries, focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
   // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.

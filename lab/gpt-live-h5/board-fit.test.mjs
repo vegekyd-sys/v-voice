@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createZoomHold, fitZoom} from './board-fit.mjs';
-import {flowArrangement} from './board-scene.mjs';
+import {createZoomHold, fitZoom, galleryBudget} from './board-fit.mjs';
+import {flowArrangement, galleryLayout} from './board-scene.mjs';
 
 // A page as ui/board.jsx useFit sees it: blocks of fixed height and a three-node flow whose shape
 // follows its own width (flowArrangement). The flow is laid out again only after a fit has drawn the
@@ -64,6 +64,25 @@ test('a new panel size or new pieces fit afresh; the same panel only ever goes s
   assert.equal(hold.settle('900x1099', .95), .95);
   hold.reset();
   assert.equal(hold.settle('900x1099', 1), 1, 'a piece went on or came off the page');
+});
+
+test('using the fitted width instead of the unscaled panel would add a row to the three-picture gallery', () => {
+  // 1548 x 1043 board with a note below it. At 170% the same gallery
+  // measures just 821 CSS px across. Feeding this width back adds a row.
+  const budget = galleryBudget({room: 1043 - 68, gap: 34, rows: 1, pieces: [[800, 894]]});
+  assert.equal(budget, 847);
+  const layout = width => galleryLayout([4 / 3, 4 / 3, 4 / 3], width, {height: 380, floor: 150, gap: 14, budget, label: 56});
+  assert.deepEqual(layout(821).rows, [[0], [1, 2]]);
+  assert.deepEqual(layout(1458).rows, [[0, 1, 2]]);
+  assert.deepEqual(layout(576).rows, [[0], [1, 2]]);
+});
+
+test('gallery rows split the available height after notes, shared grid rows and gaps', () => {
+  assert.equal(galleryBudget({room: 1028, gap: 34, rows: 2, pieces: []}), 497);
+  // Two notes on one row span 124px, another note spans 90px.
+  const pieces = [[590, 680], [432, 526], [432, 556]];
+  assert.equal(galleryBudget({room: 1028, gap: 34, rows: 2, pieces}), 356);
+  assert.equal(galleryBudget({room: 1028, gap: 34, rows: 1, pieces}), 746);
 });
 
 test('fitZoom: full size when it fits, never below the floor', () => {
