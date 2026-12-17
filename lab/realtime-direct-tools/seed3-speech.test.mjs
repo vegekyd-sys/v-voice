@@ -208,6 +208,8 @@ test('HTTP parses fragmented JSONL, shares context within this reply and checks 
   r.close();
   assert.equal(requests[0].session_id,requests[1].session_id);
   assert.equal(requests[0].voice_settings.fidelity_boost,false);
+  assert.equal(requests[0].voice_settings.dialect_boost,true);
+  assert.match(requests[0].voice_settings.instructions[0],/粤语/u);
   assert.equal(requests[0].language_code,'yue');
   assert.equal(Buffer.concat(t.pcm).length,8);
   for(const f of [body(ready,audio(1,2)),body(ready,audio(1,2,3),final('CLOSED')),body(ready,audio(1,2),{event:'error'})]){
@@ -282,6 +284,8 @@ test('split emotion and language controls never reach captions, memory, board, o
   for (const chunks of [[text],Array.from(text)]) {
     const r = await call(chunks);
     assert.deepEqual(r.requests.map(q=>q.language_code),['zh-CN-x-shanghai','ja','zh']);
+    assert.match(r.requests[0].voice_settings.instructions[0],/上海话/u);
+    assert.ok(!r.requests[1].voice_settings.dialect_boost && !r.requests[2].voice_settings.dialect_boost);
     assert.deepEqual(r.requests.map(q=>q.text),['[chuckles]侬好呀！','[happy]こんにちは。','说回普通话。']);
     assert.equal(r.history.at(-1).content,'侬好呀！こんにちは。说回普通话。');
     assert.equal(r.transcript.at(-1).text,r.history.at(-1).content);

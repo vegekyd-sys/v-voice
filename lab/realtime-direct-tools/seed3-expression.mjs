@@ -8,12 +8,25 @@ export const EXPRESSION = `# 声音
 // excluded so a voice sounds the same over either transport.
 const TAGS = new Set(('happy excited sad angry nervous fearful panicked surprised disgusted desperate frustrated sarcastic stammering whispering shouting muttering tired crying trembling laughs chuckles giggles sobs scoffs gasps sighs pants wheezing coughs groans sniffs sneezes yawns').split(' '));
 for (const tag of ['inhales deeply', 'exhales sharply', 'clears throat']) TAGS.add(tag);
-const DIALECTS = 'beijing changsha dongbei henan hubei kejia minnan nanchang nanjing shaanxi shandong shanghai sichuan taiwan tangshan tianjin'.split(' ');
+const DIALECTS = {
+  beijing:'北京话', changsha:'长沙话', dongbei:'东北话', henan:'河南话',
+  hubei:'湖北话', kejia:'客家话', minnan:'闽南语', nanchang:'南昌话',
+  nanjing:'南京话', shaanxi:'陕西话', shandong:'山东话', shanghai:'上海话',
+  sichuan:'四川话', taiwan:'台湾口音', tangshan:'唐山话', tianjin:'天津话',
+};
 const CODES = new Map();
 for (const code of 'auto af mn am mr ar ms as mt ast my az ne be nl bg no bn nso bs ny ca oc ceb ory ckb pa cs pl cy ps da pt de pt-BR el ro en ru en-GB sd es sk es-MX sl et sn fa sq fi sr fil sv fr sw fuv ta gl te gu tg ha th he tr hi uk hr umb hu ur hy uz id vi ig wo is xh it yo ja yue jv zh ka kam kea kk km kn ko ky lb lg ln lo lt luo lv mi mk zu ml'.split(' ')) CODES.set(code.toLowerCase(), code);
-for (const dialect of DIALECTS) {
+for (const dialect of Object.keys(DIALECTS)) {
   CODES.set(dialect, 'zh-CN-x-' + dialect);
   CODES.set('zh-cn-x-' + dialect, 'zh-CN-x-' + dialect);
+}
+
+// Seed 3 reads the accent from instructions[0]. Only an explicit language
+// control can select it, and no user-supplied instruction goes on the wire.
+export function dialectSettings(language) {
+  const key = language.startsWith('zh-CN-x-') ? language.slice(8) : '';
+  const accent = language === 'yue' ? '粤语' : Object.hasOwn(DIALECTS,key) ? DIALECTS[key] : '';
+  return accent ? {voice_settings:{dialect_boost:true, instructions:['用' + accent + '自然地说话']}} : {};
 }
 
 const PRONUNCIATIONS = new Map([

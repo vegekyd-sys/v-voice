@@ -3,6 +3,7 @@ import {createInterface} from 'node:readline';
 import {Readable} from 'node:stream';
 import {WebSocket} from 'ws';
 import {SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
+import {dialectSettings} from './seed3-expression.mjs';
 
 // The vendor's v3 catalogue does not reuse v2 speaker IDs. Never substitute
 // a different character for a selected voice which has no v3 counterpart.
@@ -55,7 +56,7 @@ function pcmSink(onPcm) {
 async function httpSpeech({voice, headers, config, content, sink, fetchImpl, signal}) {
   const response = await fetchImpl('https://' + HOST + voice + '/streaming', {
     method:'POST', signal, headers: {...headers, 'Content-Type':'application/json'},
-    body: JSON.stringify({...config, text:content, voice_settings:{fidelity_boost:false}}),
+    body: JSON.stringify({...config, text:content, voice_settings:{...config.voice_settings, fidelity_boost:false}}),
   });
   if (!response.ok || !response.body) {
     await response.body?.cancel();
@@ -178,7 +179,7 @@ export function createSeed3Speech({apiKey, transport, timeoutMs = 10000, fetchIm
       function begin({signal}) {
         const id = randomUUID();
         const settings = (language, inline) => ({model_id:'doubao-seed-tts-3.0', session_id:id, language_code:language,
-          output_format:{format:'pcm',sample_rate:24000}, enable_inline_tag:inline});
+          output_format:{format:'pcm',sample_rate:24000}, enable_inline_tag:inline, ...dialectSettings(language)});
         let old = !voice || denied, started = false, activeLanguage, legacyPieces = 0;
         let stream = !old && transport === 'ws' ? (spare && !spare.closed ? spare : connect()) : null;
         if (stream === spare) spare = null;
