@@ -1,0 +1,48 @@
+{
+  "version": "voice-ultra-report.20261218.1",
+  "verifiedAt": "2026-12-18T03:39:34+08:00",
+  "sourceCommit": "3709c3ca0816fb23a1ec6120580edfaffd9575c1",
+  "mergePRs": [
+    438
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "2c986c6da53129c46fd58b379977907239196acd",
+  "filesSha256": "8d5f973ae7ca7b64b41d1a90fe3184f773056fc95c78b0e21a229b37048f8760",
+  "iosShellRevision": "6c5fa50d113e4bc0bee8510ddc9af8a95a77159c62c12374b38cb55a6e3dc9c1",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-18T03:33:50+08:00"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-18T03:33:56+08:00"
+    }
+  },
+  "publishedAt": "2026-12-18T03:34:05+08:00",
+  "configuration": [
+    "沿用两个节点原有的启动身份、私有配置和入口。两端均只切换 Voice 版本，Gateway 进程保持不变。未切换到 TanStack，也未启用 3D 讲解。"
+  ],
+  "changes": [
+    "Ultra 收到后台任务的最终报告时，以完整结果为依据播报。屏幕保留全文，中途交谈仍可供追问。"
+  ],
+  "acceptance": [
+    "PR 和合入主线后的检查均通过。本地通过 Node 2379 项、音响 95 项、发布器 15 项和 iOS H5 页面一致性检查。",
+    "切换前两节点均空闲。复查运行提交、362 个文件的清单摘要、iOS 页面版本及接入状态。正式 HTTPS 入口 8 个资源和 114 个 iOS 页面包文件与发布包一致。内置浏览器核对电脑及手机宽度下的拨号页、模型菜单和更新日志。",
+    "正式 Public 入口两次独立访客通话，以 24 kHz 合成中文语音经过真实识别、Ultra、后台 V 和语音合成。每通只发起一次任务、收到一份结果，展示接口的 262 字和 675 字全文均与对应回执逐字一致。两通均已独立关闭。",
+    "从收到最终回执到客户端首段可听音频分别约 1.02 秒和 1.57 秒。第一通播报了正确的时间、地点和合计人数，随后追问答对。第二通打断长报告后旧音频队列清空，回答了新问题，没有重播旧报告。"
+  ],
+  "knownIssues": [
+    "第二次样本从插话开始到清空旧音频为 5.39 秒，其中合成语音输入约为 3.82 秒。打断生效，停播仍有延迟。首个样本中活动专名出现同音误识别。"
+  ],
+  "notVerified": [
+    "使用模拟麦克风和 WebSocket 客户端记录生产返回的 PCM，校验了展示接口和确认回执。未用真人麦克风、实体 iPhone、电视或音响复测，未拨实体电话，未更新原生应用或固件。"
+  ],
+  "evidence": {
+    "mainWorkflow": "https://github.com/vegekyd-sys/v-voice/actions/runs/50138439600",
+    "previousFilesSha256": "66a97b0d3819a3d8598e815ba4aec4dc0bb3d184447b2692da0af3d514017516"
+  }
+}
