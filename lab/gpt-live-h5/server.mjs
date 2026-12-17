@@ -30,6 +30,7 @@ import { createVoiceAccess, REMEMBERED_TTL_MS } from "./access.mjs";
 import {createConversationCalls,callIdValid,callSummarizerFromEnv} from '../../lib/conversation-calls.mjs';
 import {createBoardHistory} from './board-history.mjs';
 import {createLessonRoutes} from './lesson-routes.mjs';
+import {trial} from './lesson-trial.mjs';
 import {createLessonStore, lessonIdValid, lessonKeyOk} from './lesson-store.mjs';
 import {createTeachService} from './lesson-teach.mjs';
 import {readRelayUsage} from '../../lib/relay-usage.mjs';
@@ -473,7 +474,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if (!teach || !lessons || unidentified) return reply(403,{error:'这个入口不能上课件'});
       const id = String(params.lesson ?? '');
       const found = lessonIdValid(id) ? await lessons.store.published(id).catch(() => null) : null;
-      if (!found || found.status !== 'published' || !lessonKeyOk(found, String(params.lessonKey ?? ''))) return reply(404,{error:'这堂课还没有发布，或者链接已经失效。'});
+      if (!found || found.status !== 'published' || !(lessonKeyOk(found, String(params.lessonKey ?? '')) || (lessonGuest && await trial(lessons.store,id).allowed(req,found)))) return reply(404,{error:'这堂课还没有发布，或者链接已经失效。'});
       if (!directVoice?.models().some(m=>m.id==='ultra'&&m.available)) return reply(503,{error:'Ultra 语音还没准备好，稍后再试。'});
       teachLesson = found;
       params = {...params, model: 'ultra', inputPolicy: 'native'};
@@ -669,6 +670,19 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if (basePath && !url.pathname.startsWith(`${basePath}/`)) return json(res, 404, { error: "没有这个入口" });
       let pathname = basePath ? url.pathname.slice(basePath.length) : url.pathname;
       // Lessons (the teaching edition): their preview pages and what those pages read, opened by each lesson's own key.
+      // Trial access is opt-in for a single published revision. Never grant account or edit access.
+      if (hosted && lessonAccess && lessons && !url.searchParams.get('k')) {
+        const post=pathname.match(/^\/trial\/([a-z0-9-]+)$/);
+        const page=pathname.match(/^\/lesson\/([a-z0-9-]+)\/?$/);
+        const id=post?.[1] ?? page?.[1] ?? (pathname==='/' ? url.searchParams.get('lesson') : null);
+        if (id && lessonIdValid(id) && req.method===(post?'POST':'GET')) {
+          const gate=trial(lessons.store,id);
+          const version=await lessons.store.published(id);
+          if (post || !await gate.allowed(req,version)) {
+            if (await gate.handle(req,res,pathname,basePath,version)) return;
+          } else if (!readVisitor(req,lessonHome())) grantLessonVisitor(req,res);
+        }
+      }
       if (lessonRoutes && await lessonRoutes.handle(req, res, {pathname, url})) return;
       // The player authenticates its own single-show ticket at Makaron. No phone cookie or API key crosses this relay.
       const directorAsset = req.method==='GET' && ['/director/player.html','/director/player.js','/director/transport.mjs','/director/playout.mjs'].includes(pathname);

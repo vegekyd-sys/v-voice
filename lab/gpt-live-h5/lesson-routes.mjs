@@ -2,6 +2,7 @@
 // and publishing. A lesson's page is opened by its own key (the preview link V sends); nothing here uses or grants
 // the caller's phone access. Lessons are made and changed only by talking to V (in the chat, or on a call): the
 // pages show them and publish them, and have nowhere to write to V.
+import {trial} from './lesson-trial.mjs';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -87,12 +88,18 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
         if (!anyKey && !own) { send(res, 403, {error: '没有权限'}); return true; }
         send(res, 200, {lessons: lessonsListPayload(own ? rows : rows.filter(row => lessonKeyOk(row, given)))}); return true;
       }
+      const view = async id => {
+        const key = url.searchParams.get('k');
+        if (key || !grantLessonVisitor || req.method!=='GET') return opened(id,key);
+        const published=await store.published(id);
+        return published && await trial(store,id).allowed(req,published) ? published : null;
+      };
       const page = LESSON_PAGE.exec(pathname);
       if (page && req.method === 'GET') {
-        const lesson = await opened(page[1], url.searchParams.get('k'));
+        const lesson = await view(page[1]);
         if (!lesson) { send(res, 404, '<!doctype html><meta charset="utf-8"><title>没有这堂课</title><p style="font:16px system-ui;padding:40px">这堂课不存在，或者链接已经失效。</p>', 'text/html; charset=utf-8'); return true; }
         grantLessonVisitor?.(req, res);
-        const boot = {id: lesson.id, key: url.searchParams.get('k'), playUrl: playUrl(lesson)};
+        const boot = {id: lesson.id, key: url.searchParams.get('k') || '', playUrl: playUrl(lesson)};
         send(res, 200, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <base href="${escapeHtml(basePath)}/"><title>${escapeHtml(lesson.title)} · 课件预览</title><meta name="robots" content="noindex">
 <link rel="icon" type="image/svg+xml" href="./assets/v-voice-icon.svg"><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./lesson.css">
@@ -101,9 +108,11 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
       }
       const call = LESSON_API.exec(pathname);
       if (!call) return false;
-      const lesson = await opened(call[1], url.searchParams.get('k'));
+      const isTrial=!url.searchParams.get('k');
+      const lesson = await view(call[1]);
       if (!lesson) { send(res, 404, {error: '没有这堂课'}); return true; }
       const part = call[2] ?? '';
+      if (isTrial && (!['','/image','/speak','/rev'].includes(part) || (part==='/image' && !Object.hasOwn(lesson.images??{},url.searchParams.get('q'))))) { send(res,403,{error:'仅限试课'}); return true; }
       if (!part && req.method === 'GET') { send(res, 200, publicLesson(lesson)); return true; }
       if (part === '/events' && req.method === 'GET') {
         res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive'});

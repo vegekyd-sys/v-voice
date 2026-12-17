@@ -86,3 +86,32 @@ test('the preview says a line of a screen in V\'s voice, once, and nothing that 
   assert.equal((await ask(first.id, 99)).status, 404);
   assert.equal((await ask('nope', 0)).status, 404);
 });
+
+test('trial approval is browser, lesson and published revision specific; it never grants publish', async()=>{
+  const {trial}=await import('./lesson-trial.mjs');
+  const db=await store(), {id}=await db.create(LESSON);
+  const v=await db.publish(id), gate=trial(db,id);
+  await gate.enable();
+  let cookie;
+  await gate.handle({method:'POST',headers:{}},{setHeader(k,v){if(k==='Set-Cookie')cookie=v.split(';')[0]},writeHead(){},end(){}},'', '/voice', v);
+  const req={headers:{cookie},method:'GET'};
+  assert.ok(!await gate.allowed(req,v));
+  const [row]=await gate.pending();
+  await gate.pending(row.at);
+  assert.ok(await gate.allowed(req,v));
+  assert.ok(!await gate.allowed({headers:{}},v));
+  assert.ok(!await trial(db,'other').allowed(req,v));
+  const routes=createLessonRoutes({store:db,grantLessonVisitor(){}});
+  const status=async(method,suffix)=>{
+    const pathname='/api/lesson/'+id+suffix;
+    let code;
+    await routes.handle({...req,method},{writeHead(s){code=s},end(){}},{pathname:pathname.split('?')[0],url:new URL('https://test.invalid'+pathname)});
+    return code;
+  };
+  assert.equal(await status('GET',''),200);
+  assert.equal(await status('POST','/publish'),404);
+  assert.equal(await status('GET','/image?q=other'),403);
+  assert.equal(await gate.allowed(req,{...v,publishedAt:'changed'}),false);
+  await db.unpublish(id);
+  assert.equal(await status('GET',''),404);
+});

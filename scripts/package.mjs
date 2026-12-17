@@ -71,7 +71,7 @@ names.push('lab/realtime-direct-tools/places.mjs','lab/realtime-direct-tools/pla
 // A call's board kept with its report, and looked back at beside the conversation.
 names.push('lab/gpt-live-h5/board-history.mjs','lab/gpt-live-h5/board-replay.mjs');
 // Lessons (the teaching edition): the store, its HTTP, the preview page and the CLI.
-names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs','lab/gpt-live-h5/lesson-teach.mjs','lab/gpt-live-h5/lesson-admin.mjs','lab/gpt-live-h5/lesson-routes.mjs','lab/gpt-live-h5/lesson-bundle.mjs','lab/gpt-live-h5/lesson.css','bin/v-lesson.mjs');
+names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs','lab/gpt-live-h5/lesson-teach.mjs','lab/gpt-live-h5/lesson-admin.mjs','lab/gpt-live-h5/lesson-routes.mjs','lab/gpt-live-h5/lesson-trial.mjs','lab/gpt-live-h5/lesson-bundle.mjs','lab/gpt-live-h5/lesson.css','bin/v-lesson.mjs');
 // Every relative import of a packaged module must itself be packaged, so a
 // new file can never ship as a release that fails to start.
 // Browser URL aliases served by server.mjs: /voice/speaker-routing.mjs is

@@ -2,11 +2,13 @@
 // v-lesson: manage V Voice lessons (the teaching edition). V and the lesson skill make, edit, publish and link
 // lessons with it; the V Voice service reads the same directory (VOICE_LESSONS_DIR) to preview and teach them.
 // Output is JSON unless --text. Every edit is checked by the board's own rules before it is written.
+import {trial} from '../lab/gpt-live-h5/lesson-trial.mjs';
 import {readFile} from 'node:fs/promises';
 import {createLessonStore, defaultLessonDir, lessonSummary, blockReference} from '../lab/gpt-live-h5/lesson-store.mjs';
 
 const HELP = `v-lesson — 管理 V Voice 课件
 
+  v-lesson trial <id> [--enable | --approve <申请时间戳>]  开启一日试课、查看或核准浏览器申请
   v-lesson list                                列出全部课件
   v-lesson get <id> [--screen s2]              读一堂课（或其中一屏）
   v-lesson create --file lesson.json [--to oc_x|ou_x --session-key K]
@@ -91,6 +93,13 @@ function card(lesson, {preview, play}, {imageKey = ''} = {}) {
 
 try {
   switch (command) {
+    case 'trial': {
+      await need();
+      const gate=trial(store,id);
+      if(flags.enable)out(await gate.enable());
+      else out(await gate.pending(flags.approve));
+      break;
+    }
     case 'help': out(rest[1] === 'patch' ? PATCH_HELP : HELP); break;
     case 'schema': process.stdout.write(blockReference() + '\n'); break;
     case 'list': {
