@@ -135,7 +135,9 @@ try {
     if (!last || pcm.length%2) throw Error('Empty or malformed fixture');
     row={id,clears:0,overlap:playing}; chunks=[]; done=false; events.length=0; controls.clear();
     const t=clock(); endAt=t+last/32;
-    for (let at=0; at<last/32+45000; at+=20) {
+    // Never attribute the tail of a long answer to the next question.
+    // Only an explicit ! can begin the next turn while audio is playing.
+    for (let at=0; at<last/32+120000; at+=20) {
       await pause(Math.max(0,t+at+20-clock()));
       if (failed || socket.readyState!==1) throw Error(failed || 'Call closed');
       socket.send(at*32<last ? pcm.subarray(at*32,at*32+640) : Buffer.alloc(640));
@@ -151,7 +153,7 @@ try {
     }
     if (row.inputs?.length > 1) throw Error('More than one caller turn for a single fixture');
     if (row.overlap && !row.clears) throw Error('Interruption was not acknowledged');
-    if (!row.input || row.firstVoiceMs==null || (!id.endsWith('!') && !done)) throw Error('Incomplete test call');
+    if (!row.input || row.firstVoiceMs==null || (!id.endsWith('!') && (!done || playing))) throw Error('Incomplete test call');
     if (/\[lang:|\[(?:chuckles|happy|laughs|sighs|whispering|excited)\]/iu.test(row.reply ?? '')) throw Error('Speech control in transcript');
   }
 } finally {

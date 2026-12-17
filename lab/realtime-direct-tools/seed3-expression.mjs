@@ -34,6 +34,12 @@ const PRONUNCIATIONS = new Map([
   ['西南官话（含四川话）','sichuan'],
 ]);
 
+export function pronunciation(language) {
+  if (!language) return;
+  const code = PRONUNCIATIONS.get(language) ?? language.toLowerCase();
+  return CODES.get(code) ?? CODES.get(code.split('-')[0]);
+}
+
 // A hint to the writer, never an implicit instruction to the synthesizer:
 // someone speaking Japanese can still ask for a reply in another language.
 export function languageHint(language, expressive) {
@@ -41,7 +47,7 @@ export function languageHint(language, expressive) {
   if (!expressive) return hint;
   // The same acoustic label occurs in both Henan and Shaanxi.
   if (language === '中原官话') return hint + '。可能是河南话 [lang:henan]、陕西话 [lang:shaanxi] 等。';
-  const code = PRONUNCIATIONS.get(language) ?? CODES.get(language.toLowerCase()) ?? CODES.get(language.split('-')[0]);
+  const code = PRONUNCIATIONS.get(language) ?? pronunciation(language);
   return code ? hint + '。如用该发音，口语开头标 [lang:' + code + ']。' : hint;
 }
 

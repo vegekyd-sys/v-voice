@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {test} from 'node:test';
 import {setImmediate as tick} from 'node:timers/promises';
+import OpusScript from 'opusscript';
 import {SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
-import {createSeed3Speech} from './seed3-speech.mjs';
+import {createSeed3Speech, seed3Routes} from './seed3-speech.mjs';
+import {seed3OpusSink} from './seed3-ogg.mjs';
+import {languageHint, pronunciation} from './seed3-expression.mjs';
 import {createUltraSpeech, UltraVoiceBridge} from './ultra-voice-provider.mjs';
 
 const audio = (...bytes) => ({event:'audio',audio:Buffer.from(bytes).toString('base64')});
@@ -12,6 +15,93 @@ const body = (...frames) => new Response(frames.map(f=>JSON.stringify(f)).join('
 const json = options => JSON.parse(options.body);
 const ready = {event:'ready'};
 const reply = () => body(ready,audio(1,2),final('CLOSED'));
+
+function opusFixture() {
+  const header = Buffer.from('4f707573486561640101380180bb0000000000','hex');
+  const page = (seq,flags,granule,...packets) => {
+    const sizes=[];
+    for (const packet of packets) {
+      let n=packet.length;
+      while (n>=255) { sizes.push(255); n-=255; }
+      sizes.push(n);
+    }
+    const head=Buffer.alloc(27);
+    head.write('OggS');head[5]=flags;
+    head.writeBigUInt64LE(BigInt(granule),6);
+    head.writeUInt32LE(7,14);head.writeUInt32LE(seq,18);
+    head[26]=sizes.length;
+    return Buffer.concat([head,Buffer.from(sizes),...packets]);
+  };
+  const enc=new OpusScript(24000,1,OpusScript.Application.AUDIO);
+  enc.setBitrate(128000);
+  const wave=Buffer.alloc(960);
+  for (let i=0;i<480;i++) wave.writeInt16LE(Math.round(Math.sin(i*0.12)*16000),i*2);
+  const packets=[1,2,3].map(()=>enc.encode(wave,480));
+  enc.delete();
+  assert.ok(packets[0].length>=255);
+  return [page(0,2,0,header),page(1,0,0,Buffer.from('OpusTags')),page(2,0,960,packets[0]),page(3,4,2640,...packets.slice(1))];
+}
+
+test('Seed 3 Ogg pages cross events, preserve one decoder per clause and trim both edges at 24 kHz',()=>{
+  const pages=opusFixture(), b=Buffer.concat(pages);
+  const outputs=[];
+  for(const step of [1,7,b.length]) {
+    const parts=[],sink=seed3OpusSink(pcm=>parts.push(pcm));
+    try {
+      for(let at=0;at<b.length;at+=step) sink.write(b.subarray(at,at+step).toString('base64'));
+      sink.finish();
+      outputs.push(Buffer.concat(parts));
+    } finally {sink.close();}
+  }
+  for(const out of outputs) {
+    assert.equal(out.length,2640-312);
+    assert.ok(out.some(byte=>byte));
+    assert.deepEqual(out,outputs[0]);
+  }
+});
+
+test('truncated, reordered, stereo and cross-stream Ogg pages never silently complete',()=>{
+  const [head,tags,first,end]=opusFixture();
+  const stereo=Buffer.from(head);stereo[37]=2;
+  const other=Buffer.from(end);other.writeUInt32LE(8,14);
+  for(const pages of [[head,tags,first],[head,tags,end],[head,tags,first,end.subarray(0,-1)],
+    [stereo,tags,first,end],[head,tags,first,other],[head,tags,first,first,end],[head,tags,first,end,head]]) {
+    const sink=seed3OpusSink(()=>{});
+    try {
+      assert.throws(()=>{sink.write(Buffer.concat(pages).toString('base64'));sink.finish();},/Seed3/);
+    } finally {sink.close();}
+  }
+});
+
+test('WS Opus resets on each flush and only counts real decoded samples as Seed 3 output',async()=>{
+  const a=trial({opus:true}), r=a.start(), ws=a.sockets[0];
+  ws.open();
+  r.prepare('ja');ws.message(ready);
+  assert.deepEqual(ws.sent[0].output_format,{format:'ogg_opus',sample_rate:48000,bit_rate:64000});
+  const [head,tags,first,end]=opusFixture();
+  for(const text of ['おはよう。','今日は晴れです。']){
+    const p=r.send(text,{language:'ja'});
+    ws.message(audio(...head));ws.message(audio(...tags));
+    ws.message(audio(...first));ws.message(audio(...end));ws.message(final('FLUSHED'));
+    await p;
+  }
+  r.close();
+  assert.deepEqual(a.pcm.map(b=>b.length),[648,1680,648,1680]);
+  assert.deepEqual(a.reports.map(x=>x.stage),['ultra-tts-seed3','ultra-tts-seed3']);
+  assert.equal(a.old.length,0);
+});
+
+test('HTTP and WS use the same Opus format and the phone still receives 24 kHz PCM', async()=>{
+  const [head,tags,first,end]=opusFixture();
+  const t=trial({transport:'http',opus:true,fetchImpl:async(_,opts)=>{
+    assert.deepEqual(json(opts).output_format,{format:'ogg_opus',sample_rate:48000,bit_rate:64000});
+    return body(ready,audio(...head,...tags,...first),audio(...end),final('CLOSED'));
+  }});
+  const r=t.start();
+  await r.send('早安。');r.close();
+  assert.deepEqual(t.pcm.map(b=>b.length),[648,1680]);
+  assert.deepEqual(t.old,[]);
+});
 
 function socketHarness() {
   const sockets = [];
@@ -31,18 +121,67 @@ function socketHarness() {
 function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = {}) {
   const {sockets,createWebSocket} = socketHarness();
   const reports = [], pcm = [], old = [];
-  const service = createSeed3Speech({apiKey:'example',transport,createWebSocket,...opts});
+  const service = createSeed3Speech({apiKey:'example',transport,createWebSocket,opus:false,...opts});
   const forReply = service.forVoice(speaker, async (text, params) => {
     old.push([text,params.language]); params.onPcm(Buffer.from([7,8]));
   }, e => reports.push(e));
   function start() {
     const controller = new AbortController();
     const session = forReply({signal:controller.signal});
-    return {prepare:session.prepare,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
+    return {prepare:session.prepare,anticipate:session.anticipate,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
       close:session.close,abort:()=>controller.abort()};
   }
   return {start, sockets,reports,pcm,old,warm:forReply.warm,release:forReply.release};
 }
+
+test('Seed 3 prefers recent fast edges only among current OS DNS answers',async()=>{
+  const host='voice.example.test';
+  const a={address:'192.0.2.1',family:4},b={address:'192.0.2.2',family:4},c={address:'192.0.2.3',family:4};
+  const v6={address:'2001:db8::1',family:6};
+  let addresses=[a,b,c], now=0, calls=0, failure;
+  const routes=seed3Routes((name,options,cb)=>{
+    assert.equal(name,host);
+    assert.deepEqual(options,{all:true,hints:32});
+    calls++;
+    cb(failure,addresses);
+  },()=>now);
+  const read=(all=true)=>new Promise((resolve,reject)=>routes.lookup(host,{all,hints:32},(error,result,family)=>{
+    if(error) return reject(error);
+    resolve(all?result:{address:result,family});
+  }));
+  assert.deepEqual(await read(),[a,b,c]);
+  routes.record(a.address,1500);
+  routes.record(c.address,240);
+  assert.deepEqual(await read(),[c,b,a]);
+  assert.deepEqual(addresses,[a,b,c]);
+  assert.deepEqual(await read(false),c);
+  addresses=[a,b];
+  assert.deepEqual(await read(),[b,a]);
+  addresses=[v6,a,b,c];
+  assert.deepEqual(await read(),addresses);
+  now+=60001;
+  addresses=[a,b,c];
+  assert.deepEqual(await read(),addresses);
+  addresses=[];
+  await assert.rejects(read(),/no addresses/);
+  failure=Error('DNS unavailable');
+  await assert.rejects(read(),/DNS unavailable/);
+  assert.equal(calls,8);
+});
+
+test('WS uses the configured resolver without changing TLS or leaking the connected address into diagnostics',async()=>{
+  const a=trial();
+  const r=a.start(), ws=a.sockets[0];
+  assert.equal(new URL(ws.url).hostname,'voice.cn-beijing.volces.com');
+  assert.equal(typeof ws.options.lookup,'function');
+  assert.equal(ws.options.rejectUnauthorized,undefined);
+  ws.emit('upgrade',{socket:{remoteAddress:'192.0.2.1'}});
+  ws.open();r.prepare('auto');ws.message(ready);
+  const spoken=r.send('下午好。');
+  ws.message(audio(2,3));ws.message(final('FLUSHED'));
+  await spoken;r.close();
+  assert.ok(!JSON.stringify(a.reports).includes('192.0.2.1'));
+});
 
 test('Seed 3 is opt-in and the voice map never passes arbitrary IDs to the vendor',async()=>{
   assert.equal(createSeed3Speech({apiKey:'example'}),null);
@@ -92,6 +231,26 @@ test('ws overlaps setup, waits for ready, flushes per clause and isolates respon
   assert.notEqual(t.sockets[2].sent[0].session_id,init.session_id);
   next.abort(); await assert.rejects(third);
   assert.deepEqual(t.old,[]);
+});
+
+test('a pronunciation change can warm the next transport but keeps text and init in order',async()=>{
+  const t=trial(), r=t.start(), [ja]=t.sockets;
+  ja.open();
+  const one=r.send('こんにちは。',{language:'ja'});
+  ja.message(ready);
+  r.prepare('fr');r.prepare('fr');
+  assert.equal(t.sockets.length,2);
+  const fr=t.sockets[1];fr.open();
+  assert.deepEqual(fr.sent,[]);
+  ja.message(audio(1,2));ja.message(final('FLUSHED'));await one;
+  const two=r.send('Bienvenue.',{language:'fr'});
+  assert.equal(fr.sent[0].language_code,'fr');
+  assert.equal(fr.sent[0].session_id,ja.sent[0].session_id);
+  fr.message(ready);fr.message(audio(3,4));fr.message(final('FLUSHED'));
+  await two;
+  r.close();
+  assert.deepEqual(Buffer.concat(t.pcm),Buffer.from([1,2,3,4]));
+  assert.ok(t.sockets.every(ws=>ws.readyState===3));
 });
 
 test('an interrupt drops unsent/late samples, does not retry or synthesize on another voice', async()=>{
@@ -176,6 +335,190 @@ test('a provider denied during init falls back once, an empty fallback cannot be
   const test=silent.forVoice(SEEDUPLEX_VOICES.xiaohe,async()=>{})({signal:new AbortController().signal});
   await assert.rejects(test.speak('试一下。',{}),/no audio/);
   test.close();
+});
+
+test('pronunciation warmup always uses a vendor code while Ultra can write a short language tag',()=>{
+  for (const [hint,tag,code] of [
+    ['吴语（含上海话）','shanghai','zh-CN-x-shanghai'],['西南官话（含四川话）','sichuan','zh-CN-x-sichuan'],
+    ['粤语','yue','yue'],['闽南语','minnan','zh-CN-x-minnan'],['ko-KR','ko','ko'],['es-MX','es-MX','es-MX'],
+  ]) {
+    assert.equal(pronunciation(hint),code);
+    assert.ok(languageHint(hint,true).includes('[lang:'+tag+']'));
+  }
+  assert.equal(pronunciation('中原官话'),undefined);
+});
+
+test('a slow reserve does not force a language switch onto a worse connection',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial();
+  a.warm({speaking:true});
+  const [first,second]=a.sockets;
+  for (const socket of a.sockets) socket.ping=()=>{};
+  now=250;first.open();
+  now=320;second.open();
+  now=430;second.emit('pong');
+  now=610;first.emit('pong');
+  const r=a.start();r.anticipate('auto');
+  assert.deepEqual(first.sent,[]);
+  assert.deepEqual(second.sent,[]);
+  r.prepare('yue');
+  assert.equal(second.sent[0].language_code,'yue');
+  assert.equal(first.readyState,3);
+  second.message(ready);
+  const p=r.send('早晨。',{language:'yue'});
+  second.message(audio(1,2));second.message(final('FLUSHED'));
+  await p;r.close();
+  assert.equal(a.old.length,0);
+  assert.equal(a.reports[0].language,'yue');
+});
+
+test('a pronunciation forecast submits no words and cannot override the model or a scripted answer',async()=>{
+  for (const [language,script] of [['ja',false],['fr',false],['ja',true]]) {
+    const a=trial();
+    a.warm();
+    const first=a.sockets[0];
+    first.open();
+    a.warm({speaking:true});
+    const spare=a.sockets[1];
+    const r=a.start();
+    spare.open();
+    r.anticipate('ja');
+    first.message(ready);
+    assert.deepEqual(first.sent.map(e=>e.event),['init']);
+    if(!script) r.prepare(language);
+    const p=r.send('Bonjour !',{language,...(script ? {render:undefined} : {})});
+    const selected=language==='ja'&&!script ? first : spare;
+    const unused=selected===spare ? first : spare;
+    if(selected===spare) {
+      assert.notEqual(first.sent[0].session_id,spare.sent[0].session_id);
+      spare.message(ready);
+    }
+    assert.equal(selected.sent[0].language_code,language);
+    assert.equal(selected.sent[0].enable_inline_tag,!script);
+    assert.equal(unused.readyState,3);
+    assert.ok(!unused.sent.some(e=>e.event==='text'||e.event==='flush'));
+    assert.deepEqual(selected.sent.map(e=>e.event),['init','text','flush']);
+    selected.message(audio(1,2));selected.message(final('FLUSHED'));
+    await p;r.close();
+    assert.equal(a.reports.length,1);
+    assert.equal(a.reports[0].stage,'ultra-tts-seed3');
+  }
+});
+
+test('slow standby is bounded to two handshakes, cancellation closes both before any text',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial();a.warm();
+  t.mock.timers.tick(510);
+  a.warm({speaking:true});
+  assert.equal(a.sockets.length,2);
+  a.sockets[1].open();
+  const r=a.start();
+  r.anticipate('fr');
+  assert.ok(a.sockets.every(ws=>!ws.sent.length));
+  r.prepare('auto');
+  assert.deepEqual(a.sockets.map(ws=>ws.sent.map(e=>e.event)),[[],['init']]);
+  assert.equal(a.sockets[1].sent[0].language_code,'auto');
+  r.abort();
+  assert.ok(a.sockets.every(ws=>ws.readyState===3));
+  a.warm({speaking:true});
+  t.mock.timers.tick(12000);
+  assert.equal(a.sockets.length,4);
+  assert.ok(a.sockets.every(ws=>ws.readyState===3));
+});
+
+test('two cold paths compete only for ready and keep the winning context on a language change',async()=>{
+  for (const winner of [0,1]) {
+    const a=trial();a.warm({speaking:true});
+    const r=a.start();r.prepare('ja');
+    const p=r.send('おはよう。',{language:'ja'});
+    const selected=a.sockets[winner],unused=a.sockets[1-winner];
+    selected.open();unused.open();
+    assert.notEqual(selected.sent[0].session_id,unused.sent[0].session_id);
+    selected.message(ready);await tick();unused.message(ready);
+    assert.deepEqual(unused.sent.map(f=>f.event),['init']);
+    assert.equal(unused.readyState,3);
+    assert.deepEqual(selected.sent.map(f=>f.event),['init','text','flush']);
+    selected.message(audio(4,5));selected.message(final('FLUSHED'));await p;
+    const next=r.send('Bonjour !',{language:'fr'});
+    const fr=a.sockets[2];fr.open();
+    assert.equal(fr.sent[0].session_id,selected.sent[0].session_id);
+    fr.message(ready);fr.message(audio(6,7));fr.message(final('FLUSHED'));await next;
+    r.close();
+    assert.equal(a.old.length,0);
+  }
+});
+
+test('abort and timeout during parallel init close both sockets without duplicate speech',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const abort of [true,false]) {
+    const a=trial();a.warm({speaking:true});
+    const r=a.start(),p=r.send('还在吗？');
+    for (const ws of a.sockets) ws.open();
+    if(abort) { r.abort();await assert.rejects(p); }
+    else { t.mock.timers.tick(800);await p; }
+    for (const ws of a.sockets) {
+      ws.message(ready);
+      assert.deepEqual(ws.sent.map(f=>f.event),['init']);
+      assert.equal(ws.readyState,3);
+    }
+    assert.equal(a.old.length,abort?0:1);
+    r.close();
+  }
+});
+
+test('only the worse of two stale warm connections is replaced when speech begins',t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial();a.warm({speaking:true});
+  now=500;a.sockets[1].open();
+  now=1300;a.warm({speaking:true});
+  assert.equal(a.sockets.length,3);
+  assert.equal(a.sockets[0].readyState,3);
+  assert.equal(a.sockets[1].readyState,1);
+  a.release();
+  assert.ok(a.sockets.every(ws=>ws.readyState===3));
+});
+
+test('each non-empty audio packet renews the stall deadline and a stalled reply never replays',async t=>{
+  const schedule=globalThis.setTimeout;
+  let refreshes=0, expire;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
+    const timer=schedule(fn,ms,...args);
+    if (ms===10000) {
+      expire=fn;
+      t.mock.method(timer,'refresh',()=>{ refreshes++;return timer; });
+    }
+    return timer;
+  });
+  const a=trial(),r=a.start(),ws=a.sockets[0];
+  ws.open();r.prepare('auto');ws.message(ready);
+  const p=r.send('继续说。');
+  ws.message(audio(1,2));ws.message(audio());ws.message(audio(3,4));
+  assert.equal(refreshes,2);
+  expire();
+  await assert.rejects(p,/incomplete/);
+  assert.deepEqual(a.old,[]);
+  assert.equal(ws.readyState,3);
+  r.close();
+});
+
+test('a connected websocket gets time for ready but never sends text after expiry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const a=trial(),r=a.start(),ws=a.sockets[0];
+  ws.open();
+  const p=r.send('Oui.');
+  t.mock.timers.tick(480);
+  ws.message(ready);
+  ws.message(audio(4,5));ws.message(final('FLUSHED'));
+  await p;r.close();
+  assert.equal(a.old.length,0);
+  const b=a.start(),late=a.sockets[1];late.open();
+  const q=b.send('Non.');
+  t.mock.timers.tick(800);
+  late.message(ready);await q;b.close();
+  assert.deepEqual(late.sent.map(e=>e.event),['init']);
+  assert.deepEqual(a.old,[['Non.','auto']]);
 });
 
 test('bound connection delay after text is available, never race an accepted clause or replay it',async t=>{
@@ -288,7 +631,7 @@ test('legacy padding removal preserves attacks, all-quiet packets, pauses and ex
 
 async function call(chunks,{fetchImpl, floor, tools=[]}={}) {
   const requests=[], transcript=[], board=[], audio=[], events=[], history=[], toolCalls=[];
-  const speech3=createSeed3Speech({apiKey:'example',transport:'http',fetchImpl:async (url,options)=>{
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async (url,options)=>{
     requests.push(json(options)); return fetchImpl?.(url,options) ?? reply();
   }});
   const bridge = new UltraVoiceBridge({tools, onAudio: pcm=>audio.push(pcm),

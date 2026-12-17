@@ -18,7 +18,7 @@ import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
 import {randomUUID} from 'node:crypto';
-import {EXPRESSION, createExpressionReader, languageHint} from './seed3-expression.mjs';
+import {EXPRESSION, createExpressionReader, languageHint, pronunciation} from './seed3-expression.mjs';
 import {multilingualAsr, speechLanguage} from './ultra-asr.mjs';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
@@ -373,6 +373,7 @@ function createOrderedSpeech({speak, openSpeech, speaker, emit, started, failed,
     finished(!signal.aborted);
   })();
   return {
+    anticipate:session?.anticipate,
     prepare:session?.prepare,
     add(text) { if (closed || controller.signal.aborted) return; pieces.push({...(typeof text === 'string' ? {text} : text), audio: [], done: false}); startNext(); poke(); },
     /** No more pieces: resolves once all of them have gone out (true) or the reply was stopped (false). */
@@ -534,7 +535,7 @@ export class UltraVoiceBridge {
     // (Whether it is V's is told when it ends: an echo ends with V's voice.)
     if (overV && this.request.isPlaybackEcho?.(text, {after: true}) === true) { if (!this.input) this.echoOverV = true; return; }
     if (!this.input) {
-      this.openSpeech?.warm?.();
+      this.openSpeech?.warm?.({speaking:true});
       if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
       // The caller going on a moment after their own words ended: telling something with pauses, not done. Words waited
       // on (a pause in what they tell) are answered together with these.
@@ -978,6 +979,9 @@ export class UltraVoiceBridge {
       if (response.message) response.message.content = said;
     }
     if (said) this.request.onTranscript?.('assistant', said, true, response.source, {responseId: response.id});
+    // The caller can answer with a single syllable. Start the next empty
+    // handshake while the phone is still playing this reply.
+    if (said && !this.held && !this.responses.size && status === 'completed') this.openSpeech?.warm?.();
     if (this.response === response) this.response = null;
     if (response.announced) this.request.onResponseDone?.({responseId: response.id, status});
     // afterReply in the shared session otherwise waits out a 10 s watchdog.
@@ -1041,6 +1045,7 @@ export class UltraVoiceBridge {
     response.duringTool = this.toolsOut();
     if (response.duringTool && speechEnd !== null) this.calls.followedUp();
     response.callerTurn = speechEnd !== null;
+    if (response.callerTurn) response.speech.anticipate?.(pronunciation(this.history.at(-1)?.language) ?? 'auto');
     response.listening = listening; response.pass = pass;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now(), ask = this.lastUserText();
@@ -1364,7 +1369,10 @@ export class UltraVoiceBridge {
 
   replyOpen() { return this.responses.size > 0; }
   playbackState(speaking) {
-    if (this.clientPlaying && speaking !== true) this.stoppedAt = this.now();
+    if (this.clientPlaying && speaking !== true) {
+      this.stoppedAt = this.now();
+      if (!this.closed && !this.held) this.openSpeech?.warm?.();
+    }
     this.clientPlaying = speaking === true;
     if (!this.clientPlaying) for (const done of [...this.playbackWaiters]) done();
   }
@@ -1425,6 +1433,7 @@ export class UltraVoiceBridge {
   hold(on) {
     this.held = on === true;
     if (!this.held) return;
+    this.openSpeech?.release?.();
     // A fast camera close can resume Ultra before a previous playback
     // waiter runs. It belongs to the old turn even after we resume.
     this.turnSeq = (this.turnSeq ?? 0) + 1;
