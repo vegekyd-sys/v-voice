@@ -1,0 +1,53 @@
+{
+  "version": "voice-classroom.20261218.1",
+  "verifiedAt": "2026-12-18T00:56:28+08:00",
+  "sourceCommit": "2c986c6da53129c46fd58b379977907239196acd",
+  "mergePRs": [
+    436
+  ],
+  "previousRunningCommit": "e3149627123c73561826b68c6d9839d7aa6fb48f",
+  "filesSha256": "66a97b0d3819a3d8598e815ba4aec4dc0bb3d184447b2692da0af3d514017516",
+  "iosShellRevision": "c97b90ca2664cae75f88f71d30f5a59d99dfb5f5c31818836e62c06a5568a1dc",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "commit": "2c986c6da53129c46fd58b379977907239196acd",
+      "filesSha256": "66a97b0d3819a3d8598e815ba4aec4dc0bb3d184447b2692da0af3d514017516"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "commit": "2c986c6da53129c46fd58b379977907239196acd",
+      "filesSha256": "66a97b0d3819a3d8598e815ba4aec4dc0bb3d184447b2692da0af3d514017516"
+    }
+  },
+  "publishedAt": "2026-12-18T00:54:26+08:00",
+  "configuration": [
+    "Separate production snapshot of five published lessons; no drafts or trial grants. Public Ultra remains guest-scoped."
+  ],
+  "changes": [
+    "Classroom Q&A, follow-up, playout bookmark and presenter handoff; long context for Ultra.",
+    "Prefer Ultra on Android TV; expand the overlay on entering a class. Updated home release notes."
+  ],
+  "acceptance": [
+    "Merged main: 2368 JS tests passed, two FFmpeg-only checks skipped on CI and both passed locally. Speaker native 95/95, release fleet 15/15, Android TV tests/lint/release build green.",
+    "All 361 runtime files match the tested candidate. Device bundle matches except for the source commit.",
+    "Both servers report ready with admission open and matching release and iOS H5 identifiers. The gateway identity remained unchanged.",
+    "Production HTTPS: web, TV, classroom and shared UI scripts plus stylesheet match the release bytes; homepage release notes and guest Ultra, preview, classroom and TV entry pages verified.",
+    "Five published lessons, 55 screens, 117 image mappings match the candidate; anonymous course administration streams denied.",
+    "Production TV browser simulation, live Ultra and synthetic Mandarin input: home call, normal conversation, voice lesson request, full board, separate introduction, spoken interruption, answer and return to the interrupted passage, presenter switch and typed end back to chat. The bookmark is an estimate from the start of speech and may replay the overlapping phrase.",
+    "Production tablet browser simulation with the live classroom: direct chapter two, manual advance, return to V with audio, hangup. Candidate additionally exercised consecutive questions by text."
+  ],
+  "knownIssues": [
+    "Free-form answers may still be inaccurate; lookup latency varies."
+  ],
+  "notVerified": [
+    "Physical TV remote, microphone and speaker acoustic path, physical iOS and device hardware, carrier outbound calls."
+  ],
+  "evidence": {
+    "mainWorkflow": "https://github.com/vegekyd-sys/v-voice/actions/runs/50105622455",
+    "previousFilesSha256": "f903975b44c0f10eb92f22ae1649c2f5ec2b8021a4b7ce50186d90c38d1d67b7"
+  }
+}
