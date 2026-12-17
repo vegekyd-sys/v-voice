@@ -1486,12 +1486,33 @@ test('a classroom interruption sees the delivered prefix, not the unsaid questio
   b.setGoal({preparedSlides:true, instructions:'讲课和提问', dialogue:incoming=>incoming,dialogueRules:'自由讨论',tools:[]});
   const draft = b.messagesWith({role:'user',content:'我想换个角度理解。'});
   assert.match(draft[0].content,/自由讨论/);
-  assert.match(draft.findLast(m=>m.role==='user').content, /卫星与行星.*\n.*我想换个角度理解/);
+  assert.deepEqual(draft.filter(m=>m.role==='user').map(m=>m.content), ['卫星与行星的区别是什么？','我想换个角度理解。']);
   assert.doesNotMatch(draft.filter(m=>m.role==='system').map(m=>m.content).join(''),/卫星与行星/);
   assert.equal(b.history[0].content,'卫星与行星的区别是什么？');
   assert.doesNotMatch(JSON.stringify(draft),/下一题|讲课和提问/);
   assert.equal(draft.find(m=>m.role==='assistant').content,'这是月球。');
   b.responses.delete(response);
   assert.equal(b.messagesWith().at(-1).content, message.content);
+  b.close();
+});
+
+test('class playback cut survives completed synthesis and preserves unrelated tool pairs', () => {
+  const {bridge:b} = harness();
+  const call = (id,name) => ({id,type:'function',function:{name,arguments:'{}'}});
+  b.setGoal({preparedSlides:true,dialogue:()=>true,tools:[{type:'function',name:'lesson_ask',parameters:{type:'object'}}]});
+  const draft = {role:'assistant',playoutId:'speech',content:'月亮。未播题目？',
+    tool_calls:[call('a','lesson_ask'),call('b','web_search')]};
+  b.history.push(draft,{role:'tool',tool_call_id:'a',content:'已取消的题目'},
+    {role:'tool',tool_call_id:'b',content:'搜索证据'},{role:'user',content:'火星有几颗卫星？'});
+  const before = b.messagesWith(null,null,true,{responseId:'speech',playedText:'月亮。'});
+  assert.doesNotMatch(JSON.stringify(before),/题目|playoutId/);
+  assert.match(draft.content,/未播/);
+  b.floorVerdict('cut',{clearedResponseId:'speech',playedText:'月亮。'});
+  const after = b.messagesWith();
+  assert.doesNotMatch(JSON.stringify(after),/题目|playoutId/);
+  assert.match(after.find(m=>m.role==='assistant').content,/月亮。.*打断/);
+  assert.deepEqual(after.find(m=>m.tool_calls).tool_calls.map(c=>c.id),['b']);
+  assert.deepEqual(after.filter(m=>m.role==='tool').map(m=>m.content),['搜索证据']);
+  assert.equal(draft.tool_calls.length,2);
   b.close();
 });

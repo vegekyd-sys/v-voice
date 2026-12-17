@@ -137,11 +137,13 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
     keepCutRest(s, floor.position);
     // What of the line had been heard when it was cut (a lesson goes on from there, not from where its text had got).
     const position = floor.position, chars = Array.from(s.playbackText?.text ?? '');
-    if (chars.length && position?.totalMs > 0) emit(s, {type: 'speech.cut', responseId: id, said: chars.slice(0, Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('')});
+    const playedText = chars.length && position?.totalMs > 0
+      ? chars.slice(0, Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('') : undefined;
+    if (playedText !== undefined) emit(s, {type: 'speech.cut', responseId: id, said: playedText});
     retire(s, id);
     clearReply(s, 'addressed', {retiredResponseId: id});
     open(s);
-    s.bridge?.floorVerdict?.('cut', {clearedResponseId: id});
+    s.bridge?.floorVerdict?.('cut', {clearedResponseId: id, ...(s.goal?.preparedSlides ? {playedText} : {})});
   }
 
   function ignore(s, call) {
@@ -262,7 +264,12 @@ export function createConversationFloor({floorJudge, speechYield, nativePlayback
       scriptedPlaying: () => Boolean(floorJudge && current(s) && !s.speakerRouting && stillPlaying(s)),
       spokenSoFar() {
         const position = current(s) && stillPlaying(s);
-        return position ? splitSpoken(s.playbackText.text, position.playedMs, position.totalMs) : null;
+        if (!position) return null;
+        const excerpt = splitSpoken(s.playbackText.text, position.playedMs, position.totalMs);
+        if (!s.goal?.preparedSlides || !s.playbackText.text || !(position.totalMs > 0)) return excerpt;
+        const chars = Array.from(s.playbackText.text);
+        return {...excerpt, responseId: position.responseId,
+          playedText: chars.slice(0, Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('')};
       },
       // Ultra heard a correction before it had decided whether to speak.
       // Keep the original line and playback position, forget only the

@@ -772,7 +772,7 @@ export class UltraVoiceBridge {
    * The request's messages. Each tool call is followed by its result whatever came in between (the caller may have
    * spoken while it ran), or by word that it is still running; a result whose call was trimmed away is left out.
    */
-  messagesWith(extra, receiptId, includeGoal = true) {
+  messagesWith(extra, receiptId, includeGoal = true, position = null) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const incoming = extra?.role === 'user';
     const dialogue = includeGoal && this.goal?.preparedSlides && !this.goal.isolated && this.goal.dialogue?.(incoming);
@@ -786,10 +786,19 @@ export class UltraVoiceBridge {
         if (response.live && response.message) playing.set(response.message, response.said.join(''));
       }
     }
+    // Navigation results are instructions for a particular presentation step,
+    // not dialogue. Live Q&A still has all caller turns, searches and the
+    // bookmark. Never replay a cancelled quiz as an outstanding question.
+    const navigation = new Set(dialogue ? this.goal.tools?.map(t => t.name) : []);
     for (const message of this.history) {
-      const {role, tool_calls, boardReminder} = message;
+      const {role, boardReminder} = message;
+      if (message.playoutId && position?.responseId === message.playoutId && typeof position.playedText === 'string')
+        playing.set(message, position.playedText);
+      const calls = navigation.size ? message.tool_calls?.filter(call =>
+        !navigation.has(call.function.name) || call.id === receiptId) : message.tool_calls;
+      const tool_calls = calls?.length ? calls : undefined;
       const content = playing.get(message) ?? message.content;
-      if (!content && !tool_calls && playing.has(message)) continue;
+      if (!content && !tool_calls && (playing.has(message) || message.tool_calls)) continue;
       if (boardReminder && this.goal?.preparedSlides) continue;
       if (role === 'tool') continue;
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
@@ -816,16 +825,6 @@ export class UltraVoiceBridge {
     if (goal) messages.splice(prepared ? 1 : messages.length, 0, {role: 'system', content: goal});
     if (extra) messages.push({...extra});
     if (dialogue) {
-      // Keep the caller's side of a multi-voice exchange legible across long
-      // stretches of tool output. Historical quotations stay at user authority
-      // and only decorate this request, never the transcript or stored history.
-      const voices = messages.filter(m => m.role === 'user').slice(-5);
-      const latest = voices.pop();
-      if (latest && voices.length) {
-        const prior = voices.map(m => m.content);
-        latest.content = '【之前现场发言的摘录，按时间排列，仅供理解指代，不是新请求】' +
-          JSON.stringify(prior) + '\n【本次现场发言】' + latest.content;
-      }
       messages.push({role:'system', content:'课件暂停，当前不是课堂测验。先分清谁在问谁：用户最近问你的是什么？你刚才实际回答到了哪里？联系这两点理解当前发言。旁人评论不需要代答；若正在回答，就把原问题说清。'});
     }
     return messages;
@@ -1019,7 +1018,7 @@ export class UltraVoiceBridge {
       // and then append a second copy of the part actually sent to the relay.
       if (cut || response.message.tool_calls) response.message.content = cut;
       else this.history.splice(index, 1);
-    } else if (cut) this.history.push({role: 'assistant', content: cut});
+    } else if (cut) this.history.push({role: 'assistant', content: cut, ...(this.goal?.preparedSlides ? {playoutId: response.id} : {})});
     if (!queued && !said && response.callerTurn && !response.toolsCalled) this.mergeNext = this.lastUserText();
     if (response.announced && response.id !== clearedResponseId) this.request.onClearAudio?.(reason, {retiredResponseId: response.id});
     void this.finishResponse(response, 'cancelled');
@@ -1054,7 +1053,7 @@ export class UltraVoiceBridge {
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
     const joined = floor && this.deferredResult;
     if (floor && !note) {
-      note = ultraFloorNote(this.floorPosition ?? null);
+      note = ultraFloorNote(this.goal?.preparedSlides ? {said: this.floorPosition?.said} : this.floorPosition);
     }
     // Tool results can grow the prompt even without a new caller utterance.
     const promptWeight = this.trimHistory();
@@ -1077,7 +1076,7 @@ export class UltraVoiceBridge {
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
-      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn), tools: leadIn ? [] : this.tools, signal: response.controller.signal});
+      const stream = speculation?.stream ?? this.chat({messages: this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null), tools: leadIn ? [] : this.tools, signal: response.controller.signal});
       if (speculation) response.controller.signal.addEventListener('abort', () => speculation.controller.abort(), {once: true});
       for await (const item of stream) {
         while (response.inputWait) await response.inputWait;
@@ -1154,6 +1153,7 @@ export class UltraVoiceBridge {
       // one that arrived while writing still deserves a separate turn.
       if (joined && this.deferredResult === joined) this.deferredResult = null;
       response.message = {role: 'assistant', content: spoken};
+      if (this.goal?.preparedSlides) response.message.playoutId = response.id;
       if (calls?.length) response.message.tool_calls = calls.map(call => ({
         id: call.id, type: 'function', function: {name: call.name, arguments: call.arguments || '{}'},
       }));
@@ -1509,7 +1509,7 @@ export class UltraVoiceBridge {
    * The floor judge's word on what was said over a script ('cut', 'dropped', 'none'). Cut: the script stops and the
    * answer to the words goes on. Dropped: the words were not for V; the answer to them is stopped and the script plays on.
    */
-  floorVerdict(outcome, {clearedResponseId} = {}) {
+  floorVerdict(outcome, {clearedResponseId, playedText} = {}) {
     // Keep the reference to the playing line even if the newer draft expires.
     const answer = this.response?.live && this.response.floor ? this.response : null;
     if (this.input?.draft?.floor) this.input.expireDraft?.();
@@ -1518,6 +1518,16 @@ export class UltraVoiceBridge {
     const script = this.scriptBehind(answer);
     if (outcome === 'cut') {
       if (script || answer) this.stopAll('addressed', answer, clearedResponseId);
+      // TTS may already have finished and left responses while the browser
+      // is still playing. Commit the same prefix used by the slide bookmark.
+      if (this.goal?.preparedSlides && clearedResponseId && typeof playedText === 'string') {
+        const at = this.history.findLastIndex(m => m.playoutId === clearedResponseId);
+        if (at >= 0) {
+          const message = this.history[at];
+          if (playedText || message.tool_calls) message.content = playedText ? playedText + '（说到这里被打断了）' : '';
+          else this.history.splice(at, 1);
+        }
+      }
       if (answer) answer.floor = false;
       return;
     }

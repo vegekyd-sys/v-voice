@@ -396,7 +396,7 @@ export function createTeachService({now = () => Date.now(), log = () => {}, list
       const bookmark = `课件暂停在第 ${t.index + 1} 屏，第 ${t.resumeAt} 句之后。`;
       if (!first) return bookmark + '现在是自由对话。结合相邻语音片段和刚才实际说到的内容，接续对方的问题。';
       lines.push(bookmark);
-      if (t.resumeAt) lines.push('已经讲过：' + screen.say.slice(0, t.resumeAt).join(' '));
+      // The transcript carries the actual words. The reveal cursor can run ahead of playback.
       if (adjacentQuiz && t.awaiting) lines.push(`上轮互动题：${t.awaiting.ask}（参考答案：${t.awaiting.answer}）。仅在对方确实答题时点评。`);
       return lines.join('\n');
     }
