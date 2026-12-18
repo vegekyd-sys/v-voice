@@ -65,7 +65,7 @@ export async function serveWorkspace(socket, root) {
 if (process.argv[2] === '--voice-isolated-worker') {
   if (process.getuid() === 0 || process.cwd() !== '/workspace' || process.env.HOME !== '/workspace')
     throw Error('Missing private workspace');
-  const socket = '/run/voice/work.sock';
+  const socket = process.env.RUNTIME_DIRECTORY + '/work.sock';
   await unlink(socket).catch(e => { if (e.code !== 'ENOENT') throw e; });
   await serveWorkspace(socket, '/workspace');
 }

@@ -34,7 +34,7 @@ os.umask(0o022)
 root.chmod(0o755)
 for directory in ['usr/bin','usr/lib','usr/lib64','usr/share/git-core','opt','run','dev','tmp','workspace','etc','app/lab/realtime-direct-tools']:
     (root / directory).mkdir(parents=True, exist_ok=True)
-for link, target in [('bin','usr/bin'),('lib','usr/lib'),('lib64','usr/lib64'),('run/voice',name)]:
+for link, target in [('bin','usr/bin'),('lib','usr/lib'),('lib64','usr/lib64')]:
     if not (root/link).is_symlink():
         (root/link).symlink_to(target)
 for path in ['lab/realtime-direct-tools/workspace-worker.mjs','lab/voice-ai.mjs']:
@@ -70,7 +70,7 @@ properties = [
 ]
 subprocess.run(['systemd-run','--quiet','--collect','--unit='+name,
     *('--property='+prop for prop in properties),
-    '--setenv=HOME=/workspace','--setenv=PATH=/usr/bin:/bin','--setenv=LANG=C.UTF-8',
+    '--setenv=HOME=/workspace','--setenv=PATH=/opt:/usr/bin:/bin','--setenv=LANG=C.UTF-8',
     '/opt/node','/app/lab/realtime-direct-tools/workspace-worker.mjs','--voice-isolated-worker'],check=True)
 socket = pathlib.Path('/run') / name / 'work.sock'
 for attempt in range(100):
