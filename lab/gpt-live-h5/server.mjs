@@ -1035,7 +1035,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         ["/speaker-routing.mjs", [join(here, "../speaker-native/client.mjs"), "text/javascript; charset=utf-8"]],
         // Model traits are one file for the service and the page (model-traits.mjs re-exports it for Node).
         ["/model-traits.mjs", [join(here, "../realtime-direct-tools/capabilities.mjs"), "text/javascript; charset=utf-8"]],
-        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
+        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-model.mjs", "board-three.js", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
         ["/styles.css", [join(here, "styles.css"), "text/css; charset=utf-8"]],
         ["/changelog.mjs", [join(here, "changelog.mjs"), "text/javascript; charset=utf-8"]],
         ["/assets/v-voice-icon.svg", [join(here, "assets/v-voice-icon.svg"), "image/svg+xml"]],
@@ -1052,7 +1052,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if (req.method === "GET" && staticFiles.has(pathname)) {
         if (pathname === "/" && !hosted) res.setHeader("set-cookie", `v_live_experiment=${cookie}; HttpOnly; SameSite=Strict; Path=/`);
         const [file, type] = staticFiles.get(pathname);
-        const bundled = ['/app-bundle.mjs','/tv-entry.bundle.mjs','/tv-startup.bundle.mjs'].includes(pathname) ? await browserBundle(pathname.slice(1)) : null;
+        const bundled = ['/app-bundle.mjs','/tv-entry.bundle.mjs','/tv-startup.bundle.mjs','/board-three.js'].includes(pathname) ? await browserBundle(pathname.slice(1)) : null;
         let contents = bundled?.bytes ?? await readFile(file);
         if (pathname === "/assets/opus-0.1.1/decoder.mjs") contents = Buffer.concat([contents, Buffer.from("\nexport default Module;\n")]);
         if (pathname === "/") {
@@ -1910,7 +1910,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const route=ultraChatFromEnv(process.env);
       const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
       const asrKey=process.env.VOLCENGINE_ASR_API_KEY;
-      if(!route||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
+      if(!route||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs OPENROUTER_API_KEY, VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
       const number=(name,fallback)=>Number.isFinite(Number(process.env[name]))&&process.env[name]!==''?Number(process.env[name]):fallback;
       console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast');
       return {chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};

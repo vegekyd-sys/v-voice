@@ -1,3 +1,5 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+import {createUltraChat} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,generateKeyPairSync} from 'node:crypto';
@@ -97,13 +99,13 @@ test('owner -> memory prep -> remote Ultra -> scoped web / project -> original m
     ['consult_v',{label:'查项目进度'}]
   ];
   const ultra={speculateMs:0,createAsr:mic.createAsr,
-    async *chat(r){
+    chat:scriptedUltra(createUltraChat, async function* (r){
       const i=requests.length;requests.push(structuredClone(r.messages));
       if(i<attempts.length){
         const [name,args]=attempts[i];
         yield {type:'tools',calls:[{id:'call'+i,name,arguments:JSON.stringify(args)}]};
       }else yield {type:'text',text:'知道了，谢谢。'};
-    },
+    }),
     async speak(_,o){o.onPcm(Buffer.alloc(1920,3));}};
   const v=await voiceFixture({model:'ultra'},{ultra,log,phoneOrder:ref=>readPhoneOrder(join(directory,'phone-orders'),ref)});
   t.after(v.close);

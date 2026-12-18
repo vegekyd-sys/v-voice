@@ -11,3 +11,9 @@ test('committed ui-bundle.mjs is exactly the build of the current UI source', as
 test('lesson preview matches its committed bundle',async()=>{
   assert.ok(Buffer.from(await buildLessonUi()).equals(await readFile(LESSON_BUNDLE)));
 });
+
+test('committed board-three.js is exactly the build of the 3D renderer source', async () => {
+  const {buildThree, THREE_BUNDLE} = await import('../scripts/build-ui.mjs');
+  const [built, committed] = await Promise.all([buildThree(), readFile(THREE_BUNDLE)]);
+  assert.ok(Buffer.from(built).equals(committed), 'Run `npm run build:ui` and commit lab/gpt-live-h5/board-three.js');
+});

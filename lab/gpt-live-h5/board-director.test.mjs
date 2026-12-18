@@ -131,7 +131,7 @@ test('page requests are validated and bounded', () => {
 test('the model stream is read as server-sent deltas with thinking off', async () => {
   const requests = [];
   const sse = ['data: {"choices":[{"delta":{"content":"{\\"op\\":"}}]}\n\ndata: {"choices":[{"delta":{"con', 'tent":"\\"none\\"}"}}]}\n\n: ping\n\ndata: [DONE]\n\ndata: {"choices":[{"delta":{"content":"late"}}]}\n\n'];
-  const fetchImpl = async (url, init) => { requests.push({url, init}); return {ok: true, status: 200, body: (async function* () { for (const part of sse) yield Buffer.from(part); })()}; };
+  const fetchImpl = async (url, init) => { requests.push({url, init}); return new Response(ReadableStream.from(sse.map(part => Buffer.from(part)))); };
   const complete = createChatCompletionStream({apiKey: 'test-key', model: 'm', endpoint: 'https://model.invalid/chat', extra: {thinking: {type: 'disabled'}}, fetchImpl});
   let text = '';
   for await (const chunk of complete({messages: [{role: 'user', content: 'x'}]})) text += chunk;

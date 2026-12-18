@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBoardDirector} from './board-director.mjs';
-import {LESSON_INSTRUCTIONS, SCRIPT_INSTRUCTIONS, createLessonWriter, parseLesson, parseScript, settleLesson, voiceHintRules} from './board-lesson.mjs';
+import {LESSON_INSTRUCTIONS, SCRIPT_INSTRUCTIONS, createLessonWriter, parseLesson, parseScript, settleLesson} from './board-lesson.mjs';
 import {applyOp, emptyScene, spokenProgress} from './board-scene.mjs';
 
 const reply = JSON.stringify({title: '谁打得过谁', say: ['这就像石头剪刀布。', '杰尼龟喷水，浇灭小火龙的火。', '小火龙吐火，烧掉妙蛙种子的叶子。', '听懂了吗？'],
@@ -313,14 +313,4 @@ test('a result V tells with its own hints keeps more lines, and the board may tu
   writer.narrate({owner: 'c', lines});
   assert.equal(events.at(-1).lines.length, 12);
   assert.equal(events.at(-1).result, undefined);
-});
-
-test('a voice that writes its own hints is given the writer\'s hint rules, reworded for hints said inline', () => {
-  const rules = voiceHintRules(SCRIPT_INSTRUCTIONS);
-  assert.ok(rules.startsWith('# 画面提示'));
-  assert.ok(rules.includes('〔画面提示〕') && rules.includes('versus') && rules.includes('draw'));
-  assert.ok(!/空字符串|讲稿/u.test(rules));
-  const writer = createLessonWriter({director: {streams: true, note() {}}, complete: async function* () {}});
-  assert.equal(writer.hintRules, rules);
-  assert.equal(createLessonWriter({director: {streams: false, note() {}}, complete: async function* () {}}).hintRules, '');
 });

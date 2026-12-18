@@ -1,3 +1,5 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+import {createUltraChat} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHmac } from "node:crypto";
@@ -503,11 +505,11 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
     playLesson:name=>resolvePublishedLesson(store,name),
     lessonGoal:id=>teach.goalOf(id),onSessionEvent:(id,event)=>teach.voiceEvent(id,event),onLessonEnd:id=>teach.close(id),
     ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-      async *chat(req){
+      chat:scriptedUltra(createUltraChat, async function* (req){
         turns.push(req);
         if(turns.length===2) yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:ask})}]};
         else yield {type:'text',text:turns.length===1?'你好，今天过得怎么样？':turns.length===3?'十二，咱们来上宝可梦课啦！':'侦探任务来啦！'};
-      },async speak(text,{onPcm,speechRate}){spoken.push(text);rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
+      }),async speak(text,{onPcm,speechRate}){spoken.push(text);rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
   });
   const f=await fixture(t,{lessons:{store,publicPhone:true},iosPublicEntry:true,teach,directVoice,
     board:{available:true,page:(id,ops)=>pages.push({id,ops})}});

@@ -1,3 +1,5 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+import {createUltraChat} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as ws from 'ws';
@@ -52,12 +54,12 @@ test('device rehearsal: real Ultra goal tool round trip, no personal session eve
   const ultra = {
     speculateMs:0,
     createAsr:mic.createAsr,
-    async *chat(r){
+    chat:scriptedUltra(createUltraChat, async function* (r){
       requests.push(r);
       if (requests.length===1) yield {type:'tools',calls:[{id:'full',name:'reservation_update',arguments:'{"event":"full"}'}]};
       else if (requests.length===2) yield {type:'tools',calls:[{id:'fake',name:'web_search',arguments:'{}'}]};
       else yield {type:'text',text:'谢谢，先不用留位了。'};
-    },
+    }),
     async speak(_, {onPcm}){onPcm(Buffer.alloc(4800,2));},
   };
   const v=await voiceFixture(record,{ultra});t.after(v.close);
