@@ -45,7 +45,7 @@ export async function serveWorkspace(socket, root) {
           jobs.set(job, stop);
           try {
             output = await hostBackend.exec(data, {cwd, ...options, timeoutMs: Math.min(timeoutMs || 120000, 600000)});
-            if (stop.signal.aborted) output = {exitCode:130, stdout:'', stderr:'Command stopped. Do not retry old instructions.'};
+            if (stop.signal.aborted) output = {stopped:true, exitCode:130, stdout:'', stderr:'Command stopped. Do not retry old instructions.'};
           } finally { jobs.delete(job); }
           break;
         default: throw Error('Unknown workspace operation');

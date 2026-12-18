@@ -116,6 +116,11 @@ test('explicit stop and hangup stop working commands. A later call cannot stop a
       await wait(()=>!h.workspace.context().includes('编号'));
     } else h.b.close();
     await delay(900);
+    if (mode==='stop') {
+      assert.deepEqual(h.spoken,['已停。']);
+      assert.equal(h.requests.length,3);
+      assert.match(h.b.history.find(m=>m.tool_call_id==='slow').content,/cancelled/);
+    }
     await assert.rejects(stat(box.folder+'/'+mode),{code:'ENOENT'});
   }
 });

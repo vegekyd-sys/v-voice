@@ -206,10 +206,7 @@ export function createThoughtFilter() {
 class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
   mapOptionsToRequest({model, modelOptions, messages, tools}) {
     return {model, messages, ...modelOptions, ...(tools?.length ? {tools: tools.map(({name, description, inputSchema}) =>
-      ({type: 'function', function: name === 'bash' ? {
-        name, description:'在持久工作区执行 shell 命令。运行期间仍可说话，结束自动返回退出码和输出。',
-        parameters:{type:'object',properties:{command:{type:'string'}, timeoutMs:{type:'integer'}},required:['command'],additionalProperties:false},
-      } : {name, description, parameters: inputSchema}})), tool_choice: 'auto'} : {})};
+      ({type: 'function', function: {name, description, parameters: inputSchema}})), tool_choice: 'auto'} : {})};
   }
   extractReasoning(chunk) {
     const delta = chunk.choices?.[0]?.delta;
@@ -281,7 +278,8 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
     };
     const voice = {
       name: 'phone',
-      onConfig: ctx => ({providerMessages: messages, ...(ctx.iteration >= steps - 1 ? {tools: []} : {})}),
+      onConfig: (ctx, config) => ({providerMessages: messages,
+        ...(ctx.iteration >= steps - 1 ? {tools: []} : workspace ? {tools:config.tools.map(workspace.adapt)} : {})}),
       onChunk(_, event) {
         if (event.type === 'TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed = true;
         if (event.type === 'TEXT_MESSAGE_CONTENT') output.enqueue({type:'text', text:event.delta});
