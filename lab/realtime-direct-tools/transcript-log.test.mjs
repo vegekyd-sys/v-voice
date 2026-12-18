@@ -516,7 +516,7 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
   const f=await fixture(t);f.created('v1','ultra');f.created('v2','gpt-live');
   const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',responseId:'SECRET',
     headersMs:680,firstEventMs:682,receivedReasoningMs:695,receivedTextMs:825,firstReasoningMs:770,firstTextMs:855,
-    emptyReplyMs:721,emptyRetryMs:725,suppressedToolReply:true,finalToTextMs:220,ttsSubmitMs:888,ttsFirstPcmMs:360,maxPcmGapMs:62,reasoning:'SECRET',
+    emptyReplyMs:721,emptyRetryMs:725,denialReplyMs:700,suppressedToolReply:true,finalToTextMs:220,ttsSubmitMs:888,ttsFirstPcmMs:360,maxPcmGapMs:62,reasoning:'SECRET',
     usage:{prompt:8400,completion:104,cached:'SECRET',reasoning:45,details:'SECRET'}};
   assert(f.log.audit(row));
   assert(f.log.audit({...row,stage:'ultra-input',draftsStarted:1,asrCorrected:true,asrWaitMs:29}));
@@ -533,6 +533,7 @@ test('Ultra stage attribution is numeric, scoped to the provider, and records no
   assert(!JSON.stringify(rows).includes('SECRET'));
   const [turn,input,voice,fallback,failed,lost]=rows;
   assert.equal(turn.suppressedToolReply,true);
+  assert.equal(turn.denialReplyMs,700);
   assert.ok(rows.slice(1).every(x=>!('suppressedToolReply' in x)));
   assert.equal(failed.reason,undefined);
   assert.equal(lost.reason,'link-timeout');

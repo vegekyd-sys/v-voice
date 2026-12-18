@@ -253,7 +253,7 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
       onTiming?.('headersMs');
       if (!response.ok || !response.body) throw Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
       const decoder = new TextDecoder(), calls = new Map();
-      let buffer = '', reasoning = false, usage = false, stopped = false, content = false, unsafe = false;
+      let buffer = '', reasoning = false, usage = false, stopped = false, content = false, unsafe = false, toolEnd = false;
       for await (const bytes of response.body) {
         buffer += decoder.decode(bytes, {stream: true});
         let at;
@@ -270,9 +270,10 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
           }
           const choice = event.choices?.[0], delta = choice?.delta ?? {};
           if (choice?.finish_reason === 'stop') stopped = true;
+          else if (speechOnly && choice?.finish_reason === 'tool_calls') toolEnd = true;
           else if (choice?.finish_reason) unsafe = true;
           if (event.error || choice?.error || delta.refusal || delta.function_call ||
-              choice?.message || (choice?.native_finish_reason && choice.native_finish_reason !== 'stop')) unsafe = true;
+              choice?.message || (choice?.native_finish_reason && choice.native_finish_reason !== (toolEnd ? 'tool_calls' : 'stop'))) unsafe = true;
           if (delta.reasoning || delta.reasoning_content) {
             reasoning = true;
             onTiming?.('receivedReasoningMs');
@@ -295,12 +296,28 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
       // A completed reasoning-only stream has no model turn decision.
       // Even a dash or ellipsis is content. A refusal, partial call, limit
       // or interrupted stream must never be classified as a blank stop.
-      if (stopped && reasoning && usage && !unsafe && !content && !calls.size && !controller.signal.aborted) {
+      if (stopped && !toolEnd && reasoning && usage && !unsafe && !content && !calls.size && !controller.signal.aborted) {
         onTiming?.('emptyReplyMs');
       }
-      if (calls.size) yield {type: 'tools', calls: [...calls.values()].filter(call => call.name).map(call => ({...call, id: call.id || `call_${randomUUID()}`}))};
+      if (calls.size) {
+        const items = [...calls.values()];
+        const denied = toolEnd && !stopped && usage && !unsafe && !content && !controller.signal.aborted &&
+          new Set(items.map(c=>c.id)).size === items.length && items.every(completeRequest);
+        yield {type:'tools', ...(denied ? {denied:true} : {}),
+          calls:items.filter(call => call.name).map(call => ({...call, id: call.id || `call_${randomUUID()}`}))};
+      }
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
   };
+}
+
+// Only a complete tool-only response can receive a local denial. A partial
+// delta, invalid JSON or a synthesized ID is not a completed provider turn.
+function completeRequest(call) {
+  if (!call.id || !call.name) return false;
+  try {
+    const args = JSON.parse(call.arguments);
+    return args !== null && typeof args === 'object' && !Array.isArray(args);
+  } catch { return false; }
 }
 
 // The v2 fallback accepts a smaller language/dialect set via additions.
@@ -1126,21 +1143,39 @@ export class UltraVoiceBridge {
     return weight;
   }
 
-  // Only a committed caller turn can request one replacement for a blank
-  // provider completion. Discarded drafts never retry. No speech or tool
-  // call has been produced, and the original cancellation gate stays live.
+  // Only a committed, unspoken caller turn can receive one follow-up.
+  // A reasoning-only stop and a denied tool-only turn share this limit.
   async *callerReply(stream, request, response, timing) {
     const caller = this.history.at(-1), tools = this.tools;
-    yield* stream;
-    if (timing.values.emptyReplyMs == null || !response.live || response.inputWait || response.unconfirmed ||
+    let denied;
+    for await (const item of stream) {
+      if (response.speechOnly && item.type === 'tools' && item.denied) denied = item.calls;
+      yield item;
+    }
+    if ((!denied && timing.values.emptyReplyMs == null) || !response.live || response.inputWait || response.unconfirmed ||
         response.controller.signal.aborted || this.input || this.closed || this.held || this.calls.size ||
         this.goal || this.history.at(-1) !== caller || tools !== this.tools) return;
-    timing.mark('emptyRetryMs');
+    const params = request();
+    let messages = params.messages;
+    if (denied) {
+      // A model may copy a call from an earlier exchange despite tool_choice.
+      // Complete its protocol locally, without dispatching it, storing the
+      // arguments, or dropping a previous authorized result from the context.
+      const tool_calls = denied.map(({id,name,arguments:args}) => ({id,type:'function',function:{name,arguments:args}}));
+      const content = JSON.stringify({executed:false,error:'本轮仅可语音对话，工具不可用。'});
+      messages = [...messages, {role:'assistant',content:'',tool_calls},
+        ...tool_calls.map(c=>({role:'tool',tool_call_id:c.id,content}))];
+    }
+    timing.mark(denied ? 'denialReplyMs' : 'emptyRetryMs');
     let blank = false;
-    yield* this.chat({...request(), onTiming:key=>{
+    const followUp = this.chat({...params, messages, onTiming:key=>{
       if (key === 'emptyReplyMs') blank = true;
       else timing.mark(key);
     }});
+    for await (const item of followUp) {
+      if (response.speechOnly && item.type === 'tools' && item.denied) blank = true;
+      yield item;
+    }
     if (blank && response.live && !response.controller.signal.aborted) throw Error('Ultra returned no reply twice');
   }
 
@@ -1414,7 +1449,7 @@ export class UltraVoiceBridge {
           usage = item.usage;
           if (!result && Number.isSafeInteger(usage?.prompt_tokens) && usage.prompt_tokens > 0)
             this.promptSample = {tokens: usage.prompt_tokens, weight: promptWeight};
-          if (timing.values.emptyRetryMs != null && previous) {
+          if ((timing.values.emptyRetryMs != null || timing.values.denialReplyMs != null) && previous) {
             // Report both charges. Prompt-window calibration above uses only
             // the individual request, never the sum of the two prompts.
             const sum = (a,b) => Number.isSafeInteger(a) && Number.isSafeInteger(b) ? a+b : undefined;

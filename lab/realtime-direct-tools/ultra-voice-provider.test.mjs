@@ -1885,17 +1885,68 @@ test('a recovered turn explicitly excludes tool generation even after a prior to
   assert.equal(h.calls.length,0);
 });
 
-test('a provider ignoring the speech-only setting cannot call a tool or expose arguments',async t=>{
-  const h=blankCompletionHarness({replies:[{finish:'tool_calls',delta:{tool_calls:[
-    {index:0,id:'bad',function:{name:'web_search',arguments:'{"query":"MUST_NOT_LEAK"}'}}]}}]});
+const blockedReply={finish:'tool_calls',delta:{tool_calls:[
+  {index:0,id:'bad',function:{name:'web_search',arguments:'{"query":"MUST_NOT_LEAK"}'}}]}};
+
+test('a blocked speech-only request receives one private denial and can answer without any execution',async t=>{
+  const h=blankCompletionHarness({replies:[blockedReply,{text:'没有查到。'}]});
+  t.after(()=>h.bridge.close());
+  h.bridge.history.at(-1).speechOnly=true;
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,2);
+  assert.ok(h.requests.every(r=>!r.tools&&r.tool_choice==='none'));
+  const second=h.requests[1].messages;
+  assert.deepEqual(second.slice(0,-2),h.requests[0].messages);
+  assert.equal(second.at(-2).tool_calls[0].id,'bad');
+  assert.equal(second.at(-1).role,'tool');
+  assert.equal(second.at(-1).tool_call_id,'bad');
+  assert.equal(JSON.parse(second.at(-1).content).executed,false);
+  assert.equal(h.calls.length,0);
+  assert.deepEqual(wordsOf(h),['没有查到。']);
+  const report=h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic;
+  assert.equal(report.suppressedToolReply,true);
+  assert.ok(report.denialReplyMs>=0);
+  assert.equal(report.emptyRetryMs,undefined);
+  assert.deepEqual(report.usage,{prompt:240,completion:558,cached:80,reasoning:553});
+  assert.doesNotMatch(JSON.stringify([h.events,h.transcripts,h.bridge.history]),/MUST_NOT_LEAK/);
+});
+
+test('no denial follow-up on partial, spoken, interrupted, filtered or unconfirmed tool requests',async t=>{
+  for (const reply of [
+    {...blockedReply,finish:'length'},{...blockedReply,finish:'stop'},
+    {...blockedReply,finish:'content_filter'},{...blockedReply,noUsage:true},
+    {...blockedReply,delta:{...blockedReply.delta,refusal:'no'}},
+    {...blockedReply,delta:{...blockedReply.delta,content:'暂时查不了。'}},
+    {...blockedReply,delta:{tool_calls:[{index:0,function:{name:'web_search',arguments:'{}'}}]}},
+    {...blockedReply,delta:{tool_calls:[{index:0,id:'broken',function:{name:'web_search',arguments:'{'}}]}},
+  ]){
+    const h=blankCompletionHarness({replies:[reply]});t.after(()=>h.bridge.close());
+    h.bridge.history.at(-1).speechOnly=true;
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,1);
+    assert.equal(h.calls.length,0);
+  }
+  const h=blankCompletionHarness({replies:[blockedReply],fetchHook:()=>{h.bridge.input={id:'new-turn'};}});
   t.after(()=>h.bridge.close());
   h.bridge.history.at(-1).speechOnly=true;
   await h.bridge.runTurn({speechEnd:performance.now()});
   assert.equal(h.requests.length,1);
-  assert.equal(h.calls.length,0);
   assert.equal(h.audio.length,0);
-  assert.equal(h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic.suppressedToolReply,true);
-  assert.doesNotMatch(JSON.stringify([h.events,h.transcripts,h.bridge.history]),/MUST_NOT_LEAK/);
+  assert.equal(h.calls.length,0);
+});
+
+test('a second tool-only reply or blank stop cannot loop or acquire a tool',async t=>{
+  for(const replies of [[blockedReply,blockedReply],[blockedReply,{}],[{},blockedReply]]){
+    const h=blankCompletionHarness({replies});t.after(()=>h.bridge.close());
+    h.bridge.history.at(-1).speechOnly=true;
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,2);
+    assert.equal(h.calls.length,0);
+    assert.equal(h.done.length,1);
+    assert.equal(h.events.filter(e=>e.diagnostic?.stage==='ultra-failed').length,1);
+    assert.ok(h.audio.length>0);
+    assert.doesNotMatch(JSON.stringify([h.events,h.transcripts,h.bridge.history]),/MUST_NOT_LEAK/);
+  }
 });
 
 test('a second empty stream ends in existing error recovery and never promotes a speech-only turn',async t=>{
