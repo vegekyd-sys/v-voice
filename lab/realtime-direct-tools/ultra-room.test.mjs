@@ -571,6 +571,15 @@ test('two separate local segments can resolve a conflicting ASR number only with
   }
 });
 
+// Production speculation timers do not keep Node alive. Keep the test
+// deadline referenced until preparation completes, including on Node 22.
+async function waitForPreparation(primed) {
+  let timer;
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('not primed')),500);});
+  try { await Promise.race([primed.promise,deadline]); }
+  finally { clearTimeout(timer); }
+}
+
 test('prepared speech is silent until the ASR final matches, plays once, and is discarded on edits',async t=>{
   for(const revised of [false,true]){
     const primed=Promise.withResolvers(), spoken=[];
@@ -580,7 +589,7 @@ test('prepared speech is silent until the ASR final matches, plays once, and is 
     });
     b.speculateMs=1;
     send(asr('这是什么颜色',0,null,false));
-    await Promise.race([primed.promise,new Promise((_,reject)=>{setTimeout(()=>reject(Error('not primed')),500).unref();})]);
+    await waitForPreparation(primed);
     assert.equal(audio.length,0);
     assert.equal(b.history.length,0);
     send(asr(revised?'另一件是什么颜色？':'这是什么颜色？',0,1));await settle();
@@ -609,7 +618,7 @@ test('failed preparation retries only if the accepted opening has emitted no sou
     });
     b.speculateMs=1;
     send(asr('能听见吗',0,null,false));
-    await Promise.race([primed.promise,new Promise((_,reject)=>{setTimeout(()=>reject(Error('not primed')),500).unref();})]);
+    await waitForPreparation(primed);
     send(asr('能听见吗？',0,1));
     await settle();
     late.resolve();await settle();
