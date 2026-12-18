@@ -178,9 +178,9 @@ export const TOOL_BRIEFS=Object.freeze([
   {tools:['end_call'],line:'挂断：结束这通电话'},
 ].map(Object.freeze));
 // Offered to calls but not described to a delegation model, each for a reason: follow-ups the router
-// makes itself (process, openclaw_agent_control), tools only function-tool callers use (read,
-// openclaw_tool), and device tools of calls that are not on GPT Live today.
-export const UNBRIEFED=Object.freeze(['openclaw_agent_control','read','process','openclaw_tool','get_current_location','set_speaker_volume','look']);
+// makes itself (process, openclaw_agent_control), the file reader (read),
+// and device tools of calls that are not on GPT Live today.
+export const UNBRIEFED=Object.freeze(['openclaw_agent_control','read','process','get_current_location','set_speaker_volume','look']);
 /** The lines for the tools a call has, in order; a screen-only tool only where there is a screen. */
 export function toolBriefs(names,{display=true}={}){
   return TOOL_BRIEFS.filter(brief=>brief.tools.some(name=>names.has(name))&&(display||!brief.display)).map(brief=>brief.line);

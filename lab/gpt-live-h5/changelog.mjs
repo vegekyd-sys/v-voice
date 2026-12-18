@@ -243,6 +243,11 @@ export const VOICE_UPDATES = [
     showLessonCatalog:true,
   },
   {
+    version:'voice-direct-context.20261218.1',date:'2026-12-18',
+    title:'通话时少带一份工具清单',status:'released',
+    items:['精简了每通电话加载的工具说明，给对话留出更多空间。仍可直接查记忆、日程和已授权的飞书消息。','修复 Ultra 在查询结果晚到时可能把内部分析读出来或显示在字幕里的问题。'],
+  },
+  {
     version:'voice-classroom.20261218.2',date:'2026-12-18',
     title:'聊故事和上课分得更清楚了',status:'released',
     items:['聊到课里出现的角色，V 不会仅凭话题就认定你想上课。想上课时，直接说“我们来上那堂课”。','宝可梦进化课和皮卡丘电学课恢复了角色配图。','Ultra 读较长的英文时，会尽量在单词之间停顿，减少把一个词分成两段读的情况。'],

@@ -169,32 +169,58 @@ export function createHintSplitter() {
   };
 }
 
-/**
- * Keeps Ultra's thinking out of what is said. Its reasoning comes in a field of its own, but a reply can still carry
- * it as text, closed by a "</think" tag (12-12 candidate call: the thinking, tag and all, was read out). Text that
- * opens with a tag is held until the tag closes, and only what follows it is said; one that never closes is dropped.
- * A tag that turns up later throws away what was not said yet (`reset`).
- */
+// Some providers put marked analysis in content. Parse before hints, captions
+// and synthesis. Keep only a possible tag prefix across deltas, never the body.
 export function createThoughtFilter() {
-  const CLOSE = /<\/think>?/giu, OPENING = /^\s*</u, PREFIX = '</think>';
-  let raw = '', given = 0, held = false, leaked = false;
-  const tailHeld = text => { const at = text.lastIndexOf('<'); return at >= 0 && PREFIX.startsWith(text.slice(at).toLowerCase()) ? text.length - at : 0; };
+  const tags = ['<think', '<analysis', '<|analysis|', '</analysis', '</think'];
+  let pending = '', hidden = '', started = false, leaked = false, skipBracket = false;
   return {
     get leaked() { return leaked; },
     push(text) {
-      raw += text;
-      if (given === 0 && !held && OPENING.test(raw)) held = true;
-      let reset = false, close = null;
-      for (const match of raw.matchAll(CLOSE)) if (match.index + match[0].length > given || held) close = match;
-      if (close) { leaked = true; held = false; reset = given > 0; raw = raw.slice(close.index + close[0].length); given = 0; }
-      if (held) return {text: '', reset};
-      const upTo = raw.length - tailHeld(raw);
-      const out = raw.slice(given, Math.max(given, upTo)); given = Math.max(given, upTo);
+      pending += text;
+      let out = '', reset = false;
+      while (pending) {
+        if (skipBracket) { pending = pending.replace(/^>/u, ''); skipBracket = false; }
+        if (!started) pending = pending.trimStart();
+        if (!pending) break;
+        // Preserve the existing fail-closed treatment of an unknown leading
+        // control tag. A whitespace-only first delta must not defeat it.
+        if (!started && pending.startsWith('<')) hidden = 'unknown';
+        started = true;
+        const at = pending.indexOf('<');
+        if (at !== 0) {
+          const end = at < 0 ? pending.length : at;
+          if (!hidden) out += pending.slice(0, end);
+          pending = pending.slice(end);
+          continue;
+        }
+        const head = pending.slice(0, 12).toLowerCase();
+        const tag = tags.find(t => head.startsWith(t));
+        if (!tag) {
+          if (tags.some(t => t.startsWith(head))) break;
+          if (!hidden) out += '<';
+          pending = pending.slice(1);
+          continue;
+        }
+        pending = pending.slice(tag.length);
+        skipBracket = true;
+        leaked = true;
+        const kind = tag.includes('analysis') ? 'analysis' : 'think';
+        if (!tag.startsWith('</')) {
+          if (!hidden || hidden === 'unknown') hidden = kind;
+        } else if (!hidden) {
+          // A stray closing tag invalidates any still-buffered speech.
+          reset = true;
+          out = '';
+        } else if (hidden === kind || hidden === 'unknown') hidden = '';
+      }
       return {text: out, reset};
     },
     flush() {
-      if (held) { leaked = leaked || raw.trim().length > 0; raw = ''; return ''; }
-      const out = raw.slice(given); given = raw.length; return out;
+      if (hidden) leaked = true;
+      const out = hidden ? '' : pending;
+      pending = '';
+      return out;
     },
   };
 }
@@ -847,7 +873,9 @@ export class UltraVoiceBridge {
     // that answer last asks the provider to continue the assistant's own text.
     // Put the completed call/result pair last for this request only. Keep the
     // words in their original order, without inventing another caller message.
-    if (receiptId && !extra && messages.at(-1)?.role === 'assistant') {
+    // An illustration reminder can follow that answer. It is never a new
+    // caller request and must not displace the receipt at the end.
+    if (receiptId && !extra && (messages.at(-1)?.role === 'assistant' || this.history.findLast(m => m.role !== 'tool')?.boardReminder)) {
       const index = messages.findIndex(m => m.tool_calls?.some(call => call.id === receiptId));
       if (index !== -1) {
         const message = messages[index];
@@ -1200,6 +1228,9 @@ export class UltraVoiceBridge {
       if (!spoken && !calls) response.speech.add('抱歉，我这边刚才卡了一下，你能再说一遍吗？');
     } else if (!calls && /^[-－—–]+$/u.test(spoken)) {
       // "-" alone: the words were not said to V (side talk in the room). Nothing is said, and nothing is merged.
+      spoken = '';
+    } else if (!calls && thought.leaked && !SPEAKABLE.test(spoken)) {
+      // A suppressed response is not an incomplete caller utterance.
       spoken = '';
     } else if (!calls && !SPEAKABLE.test(spoken)) {
       // Only a new utterance ends the wait. Join it to the unfinished thought.

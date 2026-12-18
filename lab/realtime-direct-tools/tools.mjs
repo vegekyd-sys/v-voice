@@ -20,7 +20,6 @@ export const TOOLS=[
  {type:'function',name:'delegate_to_v',description:'真正调用个人 V 的后端语言模型。没有合适直接工具时，即使只是发一条飞书消息、改一个日程或写文档，也必须交给它；完整创作编排、多步调研、跨资料整合、规划和长时间任务交给它；素材都在手上的图片和短视频优先 exec 直调 Makaron CLI 并跟进同一任务；缺素材的创作交给它。语音模型没有这个能力不是拒绝理由。用户要求交给后端模型或后台处理时必须用本工具；即使用户给出了命令也不能只口头委派然后自己 exec/process。简单明确查询直接用原生工具。V 会自主继续全部步骤，返回公开进展和最终结果；等待时仍可聊天，不重复派发同一任务。用户已明确要求的具体写操作不因交后台再次询问授权。context 保留用户原要求、指定服务、对象、时间及最新修正，不能只传附和，也不能扩大授权。',parameters:object({question:str,context:str},['question'])},
  {type:'function',name:'send_task_updates',description:'只转发这通电话里 delegate_to_v 后台任务的进展和结果，且只发到本电话所在的飞书群：用户要求电话任务的进展和结果发到这个群时调用，订阅本电话绑定群的真实进展与完成结果，不重做任务、不接受自填收件人。它发不了这通电话里做好的图片、视频或讲过的内容，也发不到别的群或别的人；这些都用 delegate_to_v 交后台去发。必须有真实用户的发送要求；普通挂断不取消后台任务。accepted 只表示接续已接受，不表示结果已发送。',parameters:object({})},
  {type:'function',name:'cancel_task',description:'仅当用户明确取消的对象与仍在执行的当前后台任务相同时调用。已完成的旧视频或图片不能用取消另一个无关任务代替；目标不清楚先澄清。普通插话、闲聊或补充条件不表示取消。只取消本次电话发起的任务。',parameters:object({})},
- {type:'function',name:'openclaw_tool',description:'直接执行 OpenClaw 工具，不调用另一个语言模型。可用工具和用法以本次会话提供的目录为准。飞书日历用 feishu_calendar，其他飞书只读查询用本地 lark_read；不要经 Gateway exec 执行 lark-cli。写操作交 delegate_to_v 且外部写入遵守用户授权，禁止自行确认。arguments 是原工具参数的 JSON 字符串。',parameters:object({tool:str,arguments:str},['tool','arguments'])},
  {type:'function',name:'end_call',description:'只结束当前电话，不取消已启动的后台任务。需要取消任务时必须另外调用 cancel_task。用户向你告别，例如“好了，那我们就聊到这里”“拜拜啦”“今天先这样，下次再聊”，立即调用本工具，不只口头告别，也不等用户再次要求挂断。先理解上下文：讨论挂断功能、引用别人的告别、转话题继续提问或取消一个任务都不要挂断。调用成功后简短告别，系统等待真实告别音频播完才关闭。',parameters:object({})}
 ];
 // The teaching edition: "讲某某那堂课" hands the call over to a stored lesson and its classroom.
@@ -93,7 +92,7 @@ export function validateTool(name,args){
  if(name==='openclaw_agent_control'){validateVoiceTaskControl(args);if(args.use_current_location&&!['steer','followup'].includes(args.mode))throw Error('位置只用于补充当前任务');}
  return args;
 }
-export function createToolExecutor({invoke,allowedTools,calendar,larkRead,delegate,showContent,speakerVolume,look}){return async(name,args,callId,signal)=>{
+export function createToolExecutor({invoke,calendar,larkRead,delegate,showContent,speakerVolume,look}){return async(name,args,callId,signal)=>{
  args=validateTool(name,args);
  if(name==='look'){if(!look)throw Error('这台终端没有摄像头');return look(args,callId,signal);}
  if(name==='set_speaker_volume'){if(!speakerVolume)throw Error('这台终端不能调音量');return speakerVolume(args,callId,signal);}
@@ -110,12 +109,6 @@ export function createToolExecutor({invoke,allowedTools,calendar,larkRead,delega
  if(name==='lark_read') {
   if(!larkRead)throw Error('语音本地飞书只读工具未配置；不要改用 Gateway exec。');
   return larkRead(args,callId,signal);
- }
- if(name==='openclaw_tool') {
-  if(!allowedTools?.has(args.tool))throw Error('本会话没有这个 OpenClaw 工具');
-  const nativeArgs=JSON.parse(args.arguments);
-  if(!nativeArgs||typeof nativeArgs!=='object'||Array.isArray(nativeArgs))throw Error('原工具参数必须是对象');
-  return invoke(args.tool,nativeArgs,callId,signal);
  }
  return invoke(name,args,callId,signal);
 };}
