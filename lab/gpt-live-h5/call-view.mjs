@@ -154,6 +154,7 @@ export const INITIAL_VIEW = Object.freeze({
   reading: false,
   // The call board (board-scene.mjs); null until the director draws something.
   board: null,
+  boardApp: null, // Live relay only. Never part of the recorded board.
   // Where V's voice is on the board (board-scene.mjs spokenProgress); null when V is not speaking.
   // Every page of the call's canvas ({zones, active}); null where there is only the one page.
   boardCanvas: null,

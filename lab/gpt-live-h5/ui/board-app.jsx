@@ -38,14 +38,17 @@ function frameDocument(html) {
 }
 
 export function BoardApp({app,visible}) {
-  const frame=useRef(null), ready=useRef(false), handled=useRef(null);
+  const frame=useRef(null), ready=useRef(false), handled=useRef(null), sent=useRef(null);
   const [failed,setFailed]=useState(false);
   const src=React.useMemo(()=>frameDocument(app.html),[app.html]);
   useLayoutEffect(()=>{
     const ask=()=>{
-      if(!ready.current || !visible || handled.current===app.id)return;
+      if(!ready.current || !visible || sent.current===app.id)return;
+      if (app.button && performance.now() > app.until) return;
       const child=frame.current.contentWindow?.[0];
-      child?.postMessage({type:'voice-control',id:app.id,button:app.button},'*');
+      if (!child) return;
+      sent.current=app.id;
+      child.postMessage({type:'voice-control',id:app.id,button:app.button},'*');
     };
     const receive=e=>{
       const el=frame.current;
@@ -67,6 +70,6 @@ export function BoardApp({app,visible}) {
   return <>
     {failed && <span role="status">页面运行出错，可以请 V 修改。</span>}
     <iframe ref={frame} title={app.title} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'; clipboard-read 'none'"
-      style={{border:0,flex:'1 1 auto',minHeight:0,width:'100%',marginBottom:22}} srcDoc={src}/>
+      style={{border:0,borderRadius:16,flex:'1 1 auto',minHeight:0,width:'100%',marginBottom:22}} srcDoc={src}/>
   </>;
 }

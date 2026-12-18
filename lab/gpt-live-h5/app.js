@@ -1281,7 +1281,7 @@ async function startCall(options = {}) {
             } else if (value.action==='open' && typeof value.html==='string') {
               view.set({boardApp:{id:value.id,serial:value.id,title:value.title,html:value.html,receipt}});
             } else if (previous && (value.action==='click'||value.action==='inspect')) {
-              view.set({boardApp:{...previous,id:value.id,button:value.button,receipt}});
+              view.set({boardApp:{...previous,id:value.id,button:value.button,until:performance.now()+3500,receipt}});
             } else receipt({shown:false,error:'not-open'});
             return;
           }

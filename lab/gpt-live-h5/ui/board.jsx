@@ -1542,22 +1542,24 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
   }, [liveId, liveFocus]);
   // V drawing anything on its page brings the view there, from a recording too.
   // During a broadcast the live page keeps the view; V's page waits one swipe away.
+  // A live app stays on its own page as the current scene fills in.
+  // A new scene or an explicit app request can still turn the page.
+  const selection = useRef({});
   useLayoutEffect(() => {
     const key = `${scene.serial}:${scene.rev}`, changed = lastScene.current !== key;
     lastScene.current = key;
-    if (app && inView === pages.length - 1 && !changed) return;
-    if (liveId) { if (track.current && inView >= pages.length - 1) go(pages.length - 1); }
-    else if (changed || inView >= pages.length) go(active);
-  }, [active, pages.length, scene.serial, scene.rev]);
-  // Keep the running frame mounted across page turns and compact mode.
-  const onApp = useRef(false);
-  useLayoutEffect(() => {
-    if (app && !hidden && (onApp.current || app.id !== onApp.id)) go(pages.length - 1);
-    onApp.id = app?.id;
-  }, [app?.id, pages.length, hidden]);
+    const last = selection.current;
+    if (app && !hidden && (last.id !== app.id || last.selected && last.serial === scene.serial)) {
+      if (last.id !== app.id || last.hidden || last.count !== pages.length) go(pages.length - 1);
+    } else if (liveId) {
+      if (track.current && inView >= pages.length - 1) go(pages.length - 1);
+    } else if (changed || inView >= pages.length) go(active);
+  }, [active, pages.length, scene.serial, scene.rev, app?.id, hidden]);
   const onScroll = () => { const strip = track.current; if (strip?.clientWidth) setInView(Math.max(0, Math.min(pages.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)))); };
   const page = pages[Math.min(inView, pages.length - 1)];
-  useLayoutEffect(()=>{ onApp.current = Boolean(app && page === appPage); });
+  useLayoutEffect(() => {
+    selection.current = {id:app?.id, selected:page === appPage, count:pages.length, serial:scene.serial, hidden};
+  });
   useEffect(() => {
     const current=track.current?.querySelector('.board-page[data-current]');
     if(!current || page.clip || page.serial===liveId || !works?.visible)return;
