@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-direct-20261216",
-  "version": "voice-ultra-direct.20261216.1",
-  "entryCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
-  "deviceEntryCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
-  "filesSha256": "fb1da205322600ac10969e412a4d8ff8d5d6357485a345a88ce3f2e5cd10891e",
-  "registration": "voice-ultra-direct-20261216/release.json",
-  "previousEntryCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "release": "voice-classroom-art-20261218",
+  "version": "voice-classroom.20261218.2",
+  "entryCommit": "2168016fb1701442ca32b52941f5a7ae3441b62a",
+  "deviceEntryCommit": "2168016fb1701442ca32b52941f5a7ae3441b62a",
+  "filesSha256": "5057d875203a25289b19ac0399ef8e8f0e74aa80f0e2116cb67df0d972333094",
+  "registration": "voice-classroom-art-20261218/release.json",
+  "previousEntryCommit": "3709c3ca0816fb23a1ec6120580edfaffd9575c1",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-16T10:57:45+08:00",
-  "runtimeDifference": "Ultra 切换到 OpenRouter 的 Flash 1214 Low，自主决定工具和回话。其他模型保留原干预，实时画板、讲稿与 Ultra 对话放开默认输出上限。"
+  "validatedAt": "2026-12-18T11:38:57+08:00",
+  "runtimeDifference": "区分点课和一般话题；Ultra 英文分句优先保留完整单词；恢复两门课的角色配图。"
 }

@@ -1,0 +1,51 @@
+{
+  "version": "voice-classroom.20261218.2",
+  "verifiedAt": "2026-12-18T11:38:57+08:00",
+  "sourceCommit": "2168016fb1701442ca32b52941f5a7ae3441b62a",
+  "mergePRs": [
+    443
+  ],
+  "previousRunningCommit": "3709c3ca0816fb23a1ec6120580edfaffd9575c1",
+  "filesSha256": "5057d875203a25289b19ac0399ef8e8f0e74aa80f0e2116cb67df0d972333094",
+  "iosShellRevision": "a3044908f560906f6ada7f65fcdb064a6309f923547b8abbfd103a1a786e8b67",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "commit": "2168016fb1701442ca32b52941f5a7ae3441b62a",
+      "filesSha256": "5057d875203a25289b19ac0399ef8e8f0e74aa80f0e2116cb67df0d972333094"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "commit": "2168016fb1701442ca32b52941f5a7ae3441b62a",
+      "filesSha256": "5057d875203a25289b19ac0399ef8e8f0e74aa80f0e2116cb67df0d972333094"
+    }
+  },
+  "publishedAt": "2026-12-18T11:37:49+08:00",
+  "configuration": [
+    "Versioned lesson assets: pokemon-evolution r10, pikachu-electricity r5. Prior editions retained."
+  ],
+  "changes": [
+    "Require explicit intent for a prepared class; preserve ordinary explanations and memory policy.",
+    "Prefer word boundaries for English speech; update home notes and corresponding web, TV and iOS bundles."
+  ],
+  "acceptance": [
+    "Candidate: 481 targeted tests, two browser calls with synthetic speech and real Ultra; normal story, explanation, English synthesis boundaries and requested classroom entry.",
+    "Release: iOS H5 shell check, 95 speaker tests and 15 release tests; all 361 runtime files identical to the candidate except the separate per-commit device manifest.",
+    "Public catalog: all 54 image mappings on the two lessons matched expected hashes, including 15 restored entries for evolution and 5 for electricity. All 26 screens opened and all 20 restored entries rendered.",
+    "Production: public entry and course preview, release notes, TV default Ultra, published-only lesson access checks, both release receipts and unchanged Gateway identity.",
+    "First public browser pass timed out on TV navigation. Retry from fresh browser reached TV Ultra. No physical TV test in this release."
+  ],
+  "knownIssues": [
+    "Free-form answers may still be inaccurate; lookup latency varies."
+  ],
+  "notVerified": [
+    "Physical TV remote, microphone and speaker acoustic path, physical iOS and device hardware, carrier outbound calls."
+  ],
+  "evidence": {
+    "mainWorkflow": "https://github.com/vegekyd-sys/v-voice/actions/runs/50217821070",
+    "previousFilesSha256": "8d5f973ae7ca7b64b41d1a90fe3184f773056fc95c78b0e21a229b37048f8760"
+  }
+}
