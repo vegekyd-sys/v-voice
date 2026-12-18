@@ -16,14 +16,14 @@ const metrics = tools => ({
   toolsJsonBytes: Buffer.byteLength(JSON.stringify(tools)),
 });
 const scenarios = [
-  {id:'personal-web', expected:16},
-  {id:'verified-actor-web', sessionBound:true, actorScoped:true, toolIdentity:{fixture:true}, expected:16},
-  {id:'verified-actor-no-reader', sessionBound:true, actorScoped:true, reader:false, expected:14},
-  {id:'verified-actor-no-exec', sessionBound:true, actorScoped:true, toolIdentity:{fixture:true}, catalog:catalog.filter(x=>x!=='exec'), expected:13},
+  {id:'personal-web', expected:15},
+  {id:'verified-actor-web', sessionBound:true, actorScoped:true, toolIdentity:{fixture:true}, expected:15},
+  {id:'verified-actor-no-reader', sessionBound:true, actorScoped:true, reader:false, expected:13},
+  {id:'verified-actor-no-exec', sessionBound:true, actorScoped:true, toolIdentity:{fixture:true}, catalog:catalog.filter(x=>x!=='exec'), expected:12},
   {id:'public-web', unidentified:true, publicVoice:true, expected:9},
   {id:'unidentified-no-public', unidentified:true, expected:2},
-  {id:'personal-ios-location', nativeRuntimeVersion:1,nativeLocationVersion:1,expected:17},
-  {id:'personal-robot-volume-camera', surface:'speaker',speaker:{setVolume:async()=>{},look:async()=>{}},expected:17},
+  {id:'personal-ios-location', nativeRuntimeVersion:1,nativeLocationVersion:1,expected:16},
+  {id:'personal-robot-volume-camera', surface:'speaker',speaker:{setVolume:async()=>{},look:async()=>{}},expected:16},
 ];
 const results=[];
 for (const scenario of scenarios) {
@@ -54,6 +54,8 @@ for (const scenario of scenarios) {
     const session=frames.find(f=>f.type==='session.create')?.session;
     assert(session,'Expected actual provider handshake');
     const summary=metrics(session.tools); assert.equal(summary.count,scenario.expected,scenario.id);
+    assert(!summary.names.includes('openclaw_tool'));
+    assert.doesNotMatch(session.instructions,/openclaw_tool|Synthetic catalog entry|原生工具目录/);
     if(scenario.unidentified) assert(session.tools.every(t=>(scenario.publicVoice?PUBLIC_CALL_TOOLS:new Set(['show_content','end_call'])).has(t.name)));
     if(scenario.publicVoice) assert(session.tools.filter(t=>PUBLIC_SEARCH_TOOLS.has(t.name)).length===3);
     results.push({id:scenario.id,...summary,instructionsCharacters:[...session.instructions].length,instructionsBytes:Buffer.byteLength(session.instructions)});

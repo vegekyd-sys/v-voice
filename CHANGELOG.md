@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-18 — Leaner call context (voice-direct-context.20261218.1)
+
+- Remove the generic OpenClaw tool and catalog from model input. Keep the dedicated tools, server-side permission checks and V handoff.
+- Keep marked analysis out of Ultra speech and captions and preserve the tool receipt at the end of late turns.
+
+## 2026-12-18 — Classroom intent and English speech (voice-classroom.20261218.2)
+
+- Distinguish explicit requests for prepared lessons from casual conversation. Prefer English word boundaries for long Ultra synthesis requests. Restore character images in the two Pokémon lessons via versioned catalog updates.
+
 ## 2026-12-18 — Ultra report delivery (voice-ultra-report.20261218.1)
 
 - Speak the completed task's findings when the full report arrives. Keep intervening conversation available for follow-up without answering it again during narration.

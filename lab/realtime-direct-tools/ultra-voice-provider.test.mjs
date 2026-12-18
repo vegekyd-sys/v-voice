@@ -49,6 +49,16 @@ test('the chunker says the first clause early and later ones by sentence', () =>
   assert.deepEqual(createSpeechChunker().flush(), []);
 });
 
+test('speech hard limit does not split a streamed English word across TTS requests', () => {
+  for (const chunks of [['The fox was ca','ptured.'],['The fox was captured.']]) {
+    const c = createSpeechChunker({max:11});
+    assert.deepEqual([...chunks.flatMap(x=>c.push(x)),...c.flush()],['The fox was',' captured.']);
+  }
+  const c = createSpeechChunker({max:4});
+  assert.deepEqual(c.push('这是中文没有空格'),['这是中文','没有空格']);
+  assert.deepEqual(c.push('abcdefgh'),['abcd','efgh']);
+});
+
 test('ASR tail uses the input clock', async () => {
   const h = harness();
   await h.bridge.connect();
@@ -1766,4 +1776,62 @@ test('typed classroom question cuts speech, reports the user turn and retains on
   assert.doesNotMatch(JSON.stringify(h.requests[1].messages),/没有听见/);
   assert.match(JSON.stringify(h.requests[1].messages),/光被挡住了/);
   b.close();
+});
+
+test('a late result after an unillustrated answer ends with its tool receipt, not the board reminder', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h = harness({tools:[SEARCH], options:{now:Date.now, boardNotes:()=>{}}, replies:[searchRound,
+    [{type:'text', text:'先带伞。早上冷。多穿点。'}], [{type:'text', text:'周五有雨。'}]]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查天气');
+  await advance(t);
+  await advance(t, 5000);
+  h.say('带什么好？');
+  await advance(t);
+  for (let i=0;i<4;i++) await advance(t,1);
+  assert.equal(h.bridge.history.at(-1).boardReminder, true);
+  h.bridge.submitToolResult('pending',{result:'周五有雨'});
+  await advance(t);
+  const messages = h.requests.at(-1).messages;
+  assert.equal(messages.at(-1).tool_call_id, 'pending');
+  assert.equal(messages.at(-2).tool_calls[0].id, 'pending');
+  assert.equal(messages.filter(m=>m.tool_call_id==='pending').length, 1);
+  assert.equal(messages.filter(m=>m.role==='system' && m.content.includes('刚才这段回答没有写画面提示')).length, 1);
+  await advance(t,1);
+  assert.deepEqual(wordsOf(h), ['先带伞。早上冷。多穿点。','周五有雨。']);
+});
+
+test('split analysis markers stay out of speech, captions, board notes and the next user turn', async t => {
+  const notes = [], speech = [];
+  const h = harness({tools:[SEARCH], options:{boardNotes:note=>notes.push(note), speak:async text=>speech.push(text)},
+    replies:[[' \n','<','|ana','lysis|>','PRIVATE。〔图片：PRIVATE〕','PRIVATE。'].map(text=>({type:'text',text}))]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  h.say('查天气');
+  await settle();
+  assert.deepEqual(speech, []);
+  assert.deepEqual(notes, []);
+  assert.equal(h.transcripts.some(t=>t.role==='assistant'), false);
+  assert.equal(h.bridge.history.some(m=>m.content?.includes('PRIVATE')), false);
+  assert.ok(h.events.some(e=>e.diagnostic?.stage==='ultra-thought-dropped'));
+  h.say('讲故事');
+  await settle();
+  assert.equal(h.requests.at(-1).messages.at(-1).content,'讲故事');
+});
+
+test('marked internal spans are filtered regardless of stream boundaries', () => {
+  for (const [raw,expected] of [
+    ['\n<analysis>PRIVATE</analysis>答案。','答案。'],
+    ['好。<analysis>PRIVATE</analysis>答案。','好。答案。'],
+    ['好。<|analysis|>PRIVATE','好。'],
+    ['好。<think>PRIVATE</think>答案。','好。答案。'],
+    ['一<二，五>四。','一<二，五>四。'],
+    ['Here is my analysis of the trip.','Here is my analysis of the trip.'],
+  ]) {
+    for (let i=0;i<=raw.length;i++) {
+      const f=createThoughtFilter();
+      assert.equal(f.push(raw.slice(0,i)).text+f.push(raw.slice(i)).text+f.flush(),expected);
+    }
+  }
 });

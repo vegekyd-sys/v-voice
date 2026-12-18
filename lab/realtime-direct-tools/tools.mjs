@@ -20,12 +20,11 @@ export const TOOLS=[
  {type:'function',name:'delegate_to_v',description:'真正调用个人 V 的后端语言模型。没有合适直接工具时，即使只是发一条飞书消息、改一个日程或写文档，也必须交给它；完整创作编排、多步调研、跨资料整合、规划和长时间任务交给它；素材都在手上的图片和短视频优先 exec 直调 Makaron CLI 并跟进同一任务；缺素材的创作交给它。语音模型没有这个能力不是拒绝理由。用户要求交给后端模型或后台处理时必须用本工具；即使用户给出了命令也不能只口头委派然后自己 exec/process。简单明确查询直接用原生工具。V 会自主继续全部步骤，返回公开进展和最终结果；等待时仍可聊天，不重复派发同一任务。用户已明确要求的具体写操作不因交后台再次询问授权。context 保留用户原要求、指定服务、对象、时间及最新修正，不能只传附和，也不能扩大授权。',parameters:object({question:str,context:str},['question'])},
  {type:'function',name:'send_task_updates',description:'只转发这通电话里 delegate_to_v 后台任务的进展和结果，且只发到本电话所在的飞书群：用户要求电话任务的进展和结果发到这个群时调用，订阅本电话绑定群的真实进展与完成结果，不重做任务、不接受自填收件人。它发不了这通电话里做好的图片、视频或讲过的内容，也发不到别的群或别的人；这些都用 delegate_to_v 交后台去发。必须有真实用户的发送要求；普通挂断不取消后台任务。accepted 只表示接续已接受，不表示结果已发送。',parameters:object({})},
  {type:'function',name:'cancel_task',description:'仅当用户明确取消的对象与仍在执行的当前后台任务相同时调用。已完成的旧视频或图片不能用取消另一个无关任务代替；目标不清楚先澄清。普通插话、闲聊或补充条件不表示取消。只取消本次电话发起的任务。',parameters:object({})},
- {type:'function',name:'openclaw_tool',description:'直接执行 OpenClaw 工具，不调用另一个语言模型。可用工具和用法以本次会话提供的目录为准。飞书日历用 feishu_calendar，其他飞书只读查询用本地 lark_read；不要经 Gateway exec 执行 lark-cli。写操作交 delegate_to_v 且外部写入遵守用户授权，禁止自行确认。arguments 是原工具参数的 JSON 字符串。',parameters:object({tool:str,arguments:str},['tool','arguments'])},
  {type:'function',name:'end_call',description:'只结束当前电话，不取消已启动的后台任务。需要取消任务时必须另外调用 cancel_task。用户向你告别，例如“好了，那我们就聊到这里”“拜拜啦”“今天先这样，下次再聊”，立即调用本工具，不只口头告别，也不等用户再次要求挂断。先理解上下文：讨论挂断功能、引用别人的告别、转话题继续提问或取消一个任务都不要挂断。调用成功后简短告别，系统等待真实告别音频播完才关闭。',parameters:object({})}
 ];
 // The teaching edition: "讲某某那堂课" hands the call over to a stored lesson and its classroom.
-export const PLAY_LESSON_ROUTING='用户点名要讲一堂已经做好的课（“讲某某那堂课”“上那节课”“打开那个课件”）时，调用 play_lesson，把用户说的课件名字填进 name，去掉人名、称呼和“那个”“的课”等口语成分（例如“现在开始给小明上那个恐龙的课”填“恐龙”）。不要用 explain_on_board 现写一套，也不要自己从头讲。';
-export const PLAY_LESSON_TOOL={type:'function',name:'play_lesson',description:'播讲一堂已经做好的课件。用户点名要讲某堂准备好的课（“讲宝可梦进化论那堂课”“上那节课”“打开那个课件”）时调用：会按名字找到课件，屏幕进入课件讲解模式，由你照着课件一屏一屏地讲。name 写用户说的课件名字（去掉“那堂课”“那个课件”）。普通要你讲解一个话题、没有点名已有课件时不要用它。',parameters:object({name:str},['name'])};
+export const PLAY_LESSON_ROUTING='只有对方明确要上某堂已备好的课、打开课件，或确认刚才的上课邀请时，才调用 play_lesson。根据对话判断是否要上课，不能只凭话题相似。提到作品、角色、某一集或想听讲解本身不代表点课，不要因此找课或提课件。点课时 name 只填课名，去掉听众称呼和“那堂课”等口语成分。';
+export const PLAY_LESSON_TOOL={type:'function',name:'play_lesson',description:'进入课堂，打开已发布的课件并逐屏播讲。仅用于明确点课，如“给孩子上那堂课”“打开这份课件”。不是通用讲解或搜索工具。name 填课名。',parameters:object({name:str},['name'])};
 // Declared only where the call board's lesson mode is on (experiment).
 export const LESSON_TOOL={type:'function',name:'explain_on_board',description:'讲解画面。用户要你讲解、解释、讲讲、介绍、科普一个东西时调用：原理、流程、来历、是什么、为什么、谁克谁、有什么区别；用户说没听懂、搞不懂、让你换个简单的说法、换个例子、用某样东西来讲、再讲一遍，或者说“摆给我看”“画给我看”“演示一下”时也调用；用户要你找图、给他看图片、多来几张图、换一类图时也调用：屏幕上会放一组真实照片，不会生成图；问两样东西的关系、区别时也调用。讲稿和屏幕上的画面（带图片）会一起准备好，由你的声音逐句讲出来，画面跟着出现，所以讲解时不要另外去生成图片。调用后只说“好，我讲讲。”这一句（讲稿要等这句说完才开始念，多说一个字用户就多等一会儿），不要自己先讲一遍，也不要在讲完后重复。topic 写清要讲什么，保留用户的具体要求（比如“用传说宝可梦举例”“讲得更简单”）；audience 写讲给谁听（比如“5岁小朋友十二”“成年人”）。一两句话就能答完的问题、要讲的是今天的新闻、最新的产品、或者用户自己的项目和记录时也直接调用它：它会先去查，再讲，你不用自己先搜。一两句话就能答完的问题、闲聊、单纯查个事实（天气、日程、几点了）、让你做事或生成文件不要用。',parameters:object({topic:str,audience:str},['topic'])};
 // The lesson tool as V's one tool for depth (VOICE_LESSON_THINK=1, lab/gpt-live-h5/lite-backend.mjs): the same tool, also
@@ -93,7 +92,7 @@ export function validateTool(name,args){
  if(name==='openclaw_agent_control'){validateVoiceTaskControl(args);if(args.use_current_location&&!['steer','followup'].includes(args.mode))throw Error('位置只用于补充当前任务');}
  return args;
 }
-export function createToolExecutor({invoke,allowedTools,calendar,larkRead,delegate,showContent,speakerVolume,look}){return async(name,args,callId,signal)=>{
+export function createToolExecutor({invoke,calendar,larkRead,delegate,showContent,speakerVolume,look}){return async(name,args,callId,signal)=>{
  args=validateTool(name,args);
  if(name==='look'){if(!look)throw Error('这台终端没有摄像头');return look(args,callId,signal);}
  if(name==='set_speaker_volume'){if(!speakerVolume)throw Error('这台终端不能调音量');return speakerVolume(args,callId,signal);}
@@ -110,12 +109,6 @@ export function createToolExecutor({invoke,allowedTools,calendar,larkRead,delega
  if(name==='lark_read') {
   if(!larkRead)throw Error('语音本地飞书只读工具未配置；不要改用 Gateway exec。');
   return larkRead(args,callId,signal);
- }
- if(name==='openclaw_tool') {
-  if(!allowedTools?.has(args.tool))throw Error('本会话没有这个 OpenClaw 工具');
-  const nativeArgs=JSON.parse(args.arguments);
-  if(!nativeArgs||typeof nativeArgs!=='object'||Array.isArray(nativeArgs))throw Error('原工具参数必须是对象');
-  return invoke(args.tool,nativeArgs,callId,signal);
  }
  return invoke(name,args,callId,signal);
 };}

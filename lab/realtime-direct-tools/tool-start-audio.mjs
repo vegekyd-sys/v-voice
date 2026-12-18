@@ -19,8 +19,7 @@ export function loadToolStartClips() {
 }
 export function toolStartClip(call,loaded=loadToolStartClips()) {
   if(['end_call','cancel_task','delegate_to_v','process','show_content','set_speaker_volume','look'].includes(call.name))return null;
-  const name=call.name==='openclaw_tool'?call.args?.tool:call.name;
-  if(['end_call','cancel_task','delegate_to_v','process','show_content'].includes(name))return null;
+  const {name}=call;
   return loaded[name==='memory_search'?'memory':['web_search','web_fetch'].includes(name)?'web':'other'];
 }
 

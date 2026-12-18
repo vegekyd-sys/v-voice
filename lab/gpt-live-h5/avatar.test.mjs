@@ -9,8 +9,8 @@ test('task identities come from executing tools, never from conversational text'
   assert.equal(taskActivity('feishu_calendar'), 'calendar');
   assert.equal(taskActivity('openclaw_agent_consult', {query:'查日历'}), 'background');
   assert.equal(taskActivity('read', {path:'calendar.txt'}), 'background');
-  assert.equal(taskActivity('openclaw_tool',{tool:'web_search',arguments:'{"query":"private"}'}), 'web');
-  assert.equal(taskActivity('openclaw_tool',{tool:'exec',arguments:JSON.stringify({command:"'lark-cli' 'calendar' '+agenda' '--as' 'user'"})}), 'calendar');
+  assert.equal(taskActivity('web_search',{query:'private'}), 'web');
+  assert.equal(taskActivity('exec',{command:"'lark-cli' 'calendar' '+agenda' '--as' 'user'"}), 'calendar');
   assert.equal(taskActivity('exec',{command:'echo lark-cli calendar +agenda'}), 'background');
   assert.equal(taskActivity('exec',{command:'lark-cli calendar +agenda; echo other'}), 'background');
 });
