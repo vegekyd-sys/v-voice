@@ -354,7 +354,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
               ...(ignored === 'wordless' && metadata.voice ? {voice:metadata.voice} : {})});
             return;
           }
-          if (final && text.trim()) s.callerTurns = (s.callerTurns ?? 0) + 1;
+          if (final && text.trim() && !metadata.asrRecovered) s.callerTurns = (s.callerTurns ?? 0) + 1;
         }
         s.activityAt = now();
         let observed = false;

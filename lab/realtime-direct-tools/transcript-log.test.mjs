@@ -466,6 +466,29 @@ test('input costs include abandoned drafts, never the words or audio', async t =
  assert.equal(rows[1].toolPending,undefined);
 });
 
+test('only known ASR recovery and discard reasons reach Ultra diagnostics', async t=>{
+ const f=await fixture(t);f.created('v1','ultra');f.created('v2','grok');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:0,
+  text:'SECRET',pcm:'SECRET',raw:'SECRET',asrRecovered:'SECRET'};
+ for(const asrRecovered of ['passed','timeout','empty','conflict','SECRET'])assert(f.log.audit({...row,asrRecovered}));
+ const skip={...row,stage:'ultra-asr-discard',reason:'missing'};
+ assert(f.log.audit(skip));
+ assert(f.log.audit({...skip,reason:'empty'}));
+ assert.equal(f.log.audit({...skip,reason:'SECRET'}),false);
+ assert.equal(f.log.audit({...skip,voiceSessionId:'v2'}),false);
+ const late={...row,stage:'ultra-asr-late',kind:'foreign',lateMs:126};
+ assert(f.log.audit(late));
+ assert.equal(f.log.audit({...late,kind:'SECRET'}),false);
+ assert.equal(f.log.audit({...late,lateMs:-1}),false);
+ assert.equal(f.log.audit({...late,voiceSessionId:'v2'}),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-input').map(r=>r.asrRecovered),['passed','timeout','empty','conflict',undefined]);
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-asr-discard').map(r=>r.reason),['missing','empty']);
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-asr-late').map(r=>[r.kind,r.lateMs]),[['foreign',126]]);
+});
+
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
  const f=await fixture(t);f.created('v1','ultra');
  const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,
@@ -487,6 +510,41 @@ test('only scalar turn and playback measurements survive, including withdrawn Ul
  assert.equal(rows[2].finalToFirstPcmMs,undefined);
  assert.equal(rows[2].tailWaitMs,undefined);
  assert.deepEqual(rows[3].stats,{burstStarts:2,burstUnderflows:1});
+});
+
+test('Ultra stage attribution is numeric, scoped to the provider, and records no prompt or inference content',async t=>{
+  const f=await fixture(t);f.created('v1','ultra');f.created('v2','gpt-live');
+  const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',responseId:'SECRET',
+    headersMs:680,firstEventMs:682,receivedReasoningMs:695,receivedTextMs:825,firstReasoningMs:770,firstTextMs:855,
+    emptyReplyMs:721,emptyRetryMs:725,denialReplyMs:700,suppressedToolReply:true,finalToTextMs:220,ttsSubmitMs:888,ttsFirstPcmMs:360,maxPcmGapMs:62,reasoning:'SECRET',
+    usage:{prompt:8400,completion:104,cached:'SECRET',reasoning:45,details:'SECRET'}};
+  assert(f.log.audit(row));
+  assert(f.log.audit({...row,stage:'ultra-input',draftsStarted:1,asrCorrected:true,asrWaitMs:29}));
+  assert(f.log.audit({...row,stage:'ultra-tts-seed3',firstPcmMs:360,setupMs:55,textToAudioMs:294,transport:'ws',joined:true,language:'SECRET'}));
+  assert(f.log.audit({...row,stage:'ultra-tts-fallback',reason:'setup-timeout',fallbackMs:752,setupMs:'SECRET'}));
+  assert(f.log.audit({...row,stage:'ultra-tts-failed',message:'SECRET',reason:'SECRET',firstPcmMs:-1}));
+  assert(f.log.audit({...row,stage:'ultra-tts-failed',message:'SECRET',reason:'link-timeout'}));
+  for(const stage of ['ultra-turn','ultra-tts-seed3','ultra-tts-failed','ultra-asr-preview-unavailable']){
+    assert.equal(f.log.audit({...row,stage,voiceSessionId:'v2'}),false);
+  }
+  await f.log.close();
+  const rows=(await f.rows()).filter(r=>r.type==='call.provider-status');
+  assert.equal(rows.length,6);
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  const [turn,input,voice,fallback,failed,lost]=rows;
+  assert.equal(turn.suppressedToolReply,true);
+  assert.equal(turn.denialReplyMs,700);
+  assert.ok(rows.slice(1).every(x=>!('suppressedToolReply' in x)));
+  assert.equal(failed.reason,undefined);
+  assert.equal(lost.reason,'link-timeout');
+  for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs','firstTextMs',
+    'emptyReplyMs','emptyRetryMs','finalToTextMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs'])assert.equal(turn[key],row[key]);
+  assert.deepEqual([turn.promptTokens,turn.completionTokens,turn.reasoningTokens,turn.cachedTokens],[8400,104,45,undefined]);
+  assert.deepEqual([input.asrCorrected,input.asrWaitMs],[true,29]);
+  assert.deepEqual([voice.transport,voice.firstPcmMs,fallback.reason],['ws',360,'setup-timeout']);
+  assert.equal(voice.joined,true);
+  assert.deepEqual([voice.setupMs,voice.textToAudioMs,fallback.fallbackMs,fallback.setupMs],[55,294,752,undefined]);
+  assert.equal(failed.firstPcmMs,undefined);
 });
 
 test('reservation rehearsal minutes are scoped to the server call owner, not tool fields', async t=>{

@@ -101,7 +101,26 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
         const safe={stage:event.stage,draftsStarted:event.draftsStarted};
         if(ms(event.asrTailMs))safe.asrTailMs=event.asrTailMs;
-        for(const key of ['pausedDraft','toolPending','recognized'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        if(ms(event.asrWaitMs))safe.asrWaitMs=event.asrWaitMs;
+        if(['passed','timeout','empty','conflict'].includes(event.asrRecovered))safe.asrRecovered=event.asrRecovered;
+        for(const key of ['pausedDraft','toolPending','recognized','asrCorrected'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-asr-late'){
+        if(owner.provider!=='ultra'||!ms(event.lateMs)||!['foreign','bilingual','unknown','empty'].includes(event.kind))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind,lateMs:event.lateMs});
+      }
+      if(event.stage==='ultra-asr-discard'){
+        if(owner.provider!=='ultra'||!['missing','empty'].includes(event.reason))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,reason:event.reason});
+      }
+      if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy','ultra-tts-failed','ultra-asr-preview-unavailable'].includes(event.stage)){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
+        if(event.stage==='ultra-tts-seed3' && event.joined===true)safe.joined=true;
+        if(['denied','voice','setup-timeout','link-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
+        if(['http','ws'].includes(event.transport))safe.transport=event.transport;
         return enqueue({...owner,type:event.type,...safe});
       }
       // Only timings/counts for Ultra's ASR final -> bridge audio path. A
@@ -109,8 +128,15 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.stage==='ultra-turn'||event.stage==='ultra-held-withdrawn'){
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
-        for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
-        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs','finalToSynthesisMs','synthesisToPcmMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['tailOverlap','speculated','suppressedToolReply'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs',
+          'firstTextMs','emptyReplyMs','emptyRetryMs','denialReplyMs','finalToTextMs','speculatedBeforeEndMs','tailWaitMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','finalToSynthesisMs','synthesisToPcmMs']){
+          if(ms(event[key]))safe[key]=event[key];
+        }
+        for(const key of ['prompt','cached','completion','reasoning']){
+          const n=event.usage?.[key];
+          if(Number.isSafeInteger(n)&&n>=0&&n<=2_000_000)safe[key+'Tokens']=n;
+        }
         if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
         if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
         return enqueue({...owner,type:event.type,...safe});

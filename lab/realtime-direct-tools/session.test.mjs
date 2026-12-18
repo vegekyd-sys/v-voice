@@ -4792,6 +4792,46 @@ test('Ultra owns its tools and goodbye even when the host would insist on anothe
  assert.equal(f.audit.some(e=>e.type==='media.unfulfilled-promise-recovery'||e.type==='call.ending'),false);
 });
 
+test('Ultra speaks a rescued sentence once without giving it or its answer to tools, then restores normal service',async t=>{
+ const streams=[],requests=[];
+ const f=await fixture(undefined,'ultra',{ultra:{asrKey:'fixture',speculateMs:0,multilingual:true,
+  createAsr(opts){streams.push(opts);return {connect:async()=>{},append(){},close(){}};},
+  async *chat({messages,tools}){
+   requests.push({messages,tools});
+   if(requests.length===1){
+    yield {type:'tools',calls:[{id:'bad',name:'memory_search',arguments:'{}'}]};
+    yield {type:'text',text:'第一次回答。'};
+   }else yield {type:'text',text:'第二次回答。'};
+  },
+  async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));},
+ }});
+ t.after(()=>f.service.dispose());
+ const [live,multi]=streams;
+ const speak=async n=>{
+  for(let i=0;i<200&&clientEffects(f,'audio').length<n;i++)await delay(5);
+  assert.equal(clientEffects(f,'audio').length,n);
+ };
+ const frame=Buffer.alloc(960);
+ for(let i=0;i<480;i++)frame.writeInt16LE(Math.round(Math.sin(i*Math.PI/60)*4000),i*2);
+ for(let i=0;i<60;i++)f.client.emit('message',i<24?frame:Buffer.alloc(960),true);
+ const emit=(asr,text,definite,end_time)=>asr.onResult({body:{result:{utterances:[{text,definite,start_time:0,end_time}]}}});
+ emit(live,'片段',false,430);
+ emit(live,'仅一路的终稿',true,701);
+ multi.onResult({body:{audio_info:{duration:1100},result:{}}});
+ emit(multi,'迟到的文本',true,700);
+ await speak(1);
+ assert.equal(requests[0].tools.length,0);
+ assert.equal(requests[0].messages.at(-1).content,'仅一路的终稿');
+ assert.equal(f.audit.filter(e=>e.stage==='ultra-input'&&e.asrRecovered==='passed'&&e.recognized).length,1);
+ assert.deepEqual(clientEffects(f,'transcript').filter(e=>e.role==='user').map(e=>e.text),['仅一路的终稿']);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'下一句。'})),false);
+ await speak(2);
+ assert.equal(requests.length,2);
+ assert.ok(requests[1].tools.length>0);
+ assert.doesNotMatch(JSON.stringify(requests[1].messages),/仅一路的终稿|第一次回答|迟到的文本/);
+ assert.deepEqual(f.invocations,[]);
+});
+
 test('Ultra describes a picture once and can repeat it on the next caller turn',async t=>{
  const requests=[];
  const f=await fixture(undefined,'ultra',{

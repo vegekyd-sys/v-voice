@@ -1908,12 +1908,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
       const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=ultraChatFromEnv(process.env);
-      const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
+      const {createSeed3Speech}=await import('../realtime-direct-tools/seed3-speech.mjs');
+      const speechKey=process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY;
+      const speak=createUltraSpeech({apiKey:speechKey});
+      const speech3=createSeed3Speech({apiKey:process.env.VOLCENGINE_TTS_API_KEY||speechKey,transport:process.env.VOICE_ULTRA_SEED3});
       const asrKey=process.env.VOLCENGINE_ASR_API_KEY;
       if(!route||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
       const number=(name,fallback)=>Number.isFinite(Number(process.env[name]))&&process.env[name]!==''?Number(process.env[name]):fallback;
       console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast');
-      return {chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
+      return {chat:route.chat,model:route.model,speak,speech3,asrKey,multilingual:process.env.VOICE_ULTRA_ASR==='multilingual',endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.

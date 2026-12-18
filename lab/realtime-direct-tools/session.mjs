@@ -1678,9 +1678,19 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         deliverAudio(audio,metadata);
       },
       onTranscript:(role,text,final,source,metadata={})=>{
-        if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
-        if(final)s.dialogue?.add(role,text,{source,responseId:metadata.responseId});
-        if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);if(s.ownAnswer)s.ownAnswer.chars+=Array.from(String(text).trim()).length;s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
+        // Ultra can answer a corrected second-pass transcript even when
+        // language detection skipped it. Show it on the call, without
+        // establishing an instruction for tasks, teaching or handoff.
+        const speechOnly=metadata.asrRecovered===true;
+        if(speechOnly&&role==='user'&&final){
+          s.activityAt=s.lastUserAt=Date.now();s.userSpeaking=false;
+          emit(s,{type:'transcript',role,text,final,turnId:metadata.turnId});
+          audit({type:'transcript',voiceSessionId:s.id,role,text,final,turnId:metadata.turnId,voice:metadata.voice});
+          return;
+        }
+        if(role==='assistant'&&!speechOnly)s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
+        if(final&&!speechOnly)s.dialogue?.add(role,text,{source,responseId:metadata.responseId});
+        if(role==='assistant'&&final&&!speechOnly){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);if(s.ownAnswer)s.ownAnswer.chars+=Array.from(String(text).trim()).length;s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
         if(role==='assistant'&&!source&&String(text??'').trim())s.spokeThisTurn=true;
         if(role==='user'&&final)s.spokeThisTurn=false;
         if(role==='user'){if(final){s.lookup?.answered();s.mediaRecovery?.user(text);s.taskRecovery?.user(text);s.discussion?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text,{automatic:!voiceTraits(s).ownsToolTurns}))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}

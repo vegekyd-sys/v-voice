@@ -1471,6 +1471,54 @@ test('Ultra only authenticates with the OpenRouter credential, independently of 
   assert.equal(body.max_tokens, undefined);
 });
 
+test('Ultra separates wire arrival from a speculative reader and never exposes reasoning text',async()=>{
+  let now=0;
+  const data=body=>new TextEncoder().encode('data: '+JSON.stringify(body)+'\n\n');
+  const chat=createUltraChat({apiKey:'test-key',fetchImpl:async()=>{
+    now=75;
+    return {ok:true,body:(async function*(){
+      now=93;yield data({choices:[{delta:{reasoning:'private'}}]});
+      now=168;yield data({choices:[{delta:{content:'好'}}]});
+      now=202;yield data({choices:[{delta:{content:'呀'}}]});
+    })()};
+  }});
+  const b=new UltraVoiceBridge({tools:[]},{chat,now:()=>now});
+  const timing=b.requestTiming(30);
+  const buffered=b.buffered(chat({messages:[],onTiming:timing.mark}),{});
+  await tick();
+  now=502;
+  const items=[];
+  for await(const item of buffered)items.push(item);
+  assert.deepEqual(timing.values,{headersMs:45,firstEventMs:63,receivedReasoningMs:63,receivedTextMs:138});
+  assert.deepEqual(items,[{type:'reasoning'},{type:'text',text:'好'},{type:'text',text:'呀'}]);
+});
+
+test('only the first submitted clause contributes synthesis startup and server playout gaps are measured separately',async()=>{
+  let now=1000, report;
+  const b=new UltraVoiceBridge({tools:[],onDiagnostic:e=>{if(e.stage==='ultra-turn')report=e;}},{
+    now:()=>now,chat:async function*({onTiming}){
+      now+=100;onTiming('headersMs');
+      now+=45;onTiming('receivedTextMs');
+      yield {type:'text',text:'很高兴见到你。'};
+      yield {type:'usage',usage:{completion_tokens_details:{reasoning_tokens:18}}};
+    },speak:async(_,opts)=>{
+      now+=221;opts.onPcm(Buffer.alloc(4800));
+      await tick();
+      now+=152;opts.onPcm(Buffer.alloc(960));
+    }
+  });
+  b.history.push({role:'user',content:'你好'});
+  await b.runTurn({speechEnd:990});
+  assert.equal(report.headersMs,100);
+  assert.equal(report.receivedTextMs,145);
+  assert.equal(report.finalToTextMs,155);
+  assert.equal(report.ttsSubmitMs,145);
+  assert.equal(report.ttsFirstPcmMs,221);
+  assert.equal(report.speechEndToFirstAudioMs,376);
+  assert.equal(report.maxPcmGapMs,52);
+  assert.equal(report.usage.reasoning,18);
+});
+
 test('a goal on the call: its rules and tools join the call\'s own, its state ends every request, and the words are ours unless it owns them', async () => {
   const h = harness({replies: [[{type: 'text', text: '好的，我们看看。'}], [{type: 'text', text: '嗯。'}]]});
   await h.bridge.connect?.();
@@ -1758,4 +1806,173 @@ test('typed classroom question cuts speech, reports the user turn and retains on
   assert.doesNotMatch(JSON.stringify(h.requests[1].messages),/没有听见/);
   assert.match(JSON.stringify(h.requests[1].messages),/光被挡住了/);
   b.close();
+});
+
+function blankCompletionHarness({multilingual=true, replies, fetchHook}={}) {
+  const requests=[];
+  const chat=createUltraChat({apiKey:'test-key',fetchImpl:async(_,init)=>{
+    requests.push(JSON.parse(init.body));
+    const reply=replies[requests.length-1];
+    if(!reply)throw Error('unexpected request');
+    await fetchHook?.(requests.length,init.signal);
+    const usage={prompt_tokens:120,completion_tokens:reply.text?7:551,
+      completion_tokens_details:{reasoning_tokens:reply.text?2:551},prompt_tokens_details:{cached_tokens:40}};
+    const lines=[
+      {choices:[{delta:{reasoning:'NEVER_EXPOSE'}}]},
+      {choices:[{delta:reply.delta??{content:reply.text??''},finish_reason:reply.finish??'stop'}]},
+      ...(reply.noUsage?[]:[{choices:[],usage}]),
+    ].map(row=>'data: '+JSON.stringify(row)+'\n\n').join('');
+    return new Response(lines+'data: [DONE]\n\n');
+  }});
+  const h=harness({options:{multilingual,chat}});
+  h.bridge.history.push({role:'user',content:'测试问路',language:'吴语（含上海话）'});
+  return {...h,requests};
+}
+
+test('a reasoning-only stop gets one new stream, one answer and combined usage on a committed multilingual call',async t=>{
+  const h=blankCompletionHarness({replies:[{},{text:'从北门进去。'}]});
+  t.after(()=>h.bridge.close());
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,2);
+  assert.deepEqual(h.requests[0],h.requests[1]);
+  assert.equal(h.calls.length,0);
+  assert.deepEqual(wordsOf(h),['从北门进去。']);
+  assert.equal(h.done.length,1);
+  const report=h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic;
+  assert.ok(report.emptyRetryMs>=report.emptyReplyMs);
+  assert.ok(report.receivedTextMs>=report.emptyRetryMs);
+  assert.deepEqual(report.usage,{prompt:240,completion:558,cached:80,reasoning:553});
+  assert.equal(h.bridge.promptSample.tokens,120);
+  assert.doesNotMatch(JSON.stringify([h.requests,h.events,h.transcripts]),/NEVER_EXPOSE/);
+});
+
+test('silence decisions, filtered or incomplete streams and calls are never regenerated',async t=>{
+  for(const reply of [{text:'-'},{text:'…'},{text:'有答案。'},{finish:'content_filter'},{finish:'length'},
+    {noUsage:true},{delta:{refusal:'refused'}},{delta:{tool_calls:[{index:0,id:'one',function:{name:'web_search',arguments:'{}'}}]}}]){
+    const h=blankCompletionHarness({replies:[reply]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,1,JSON.stringify(reply));
+    assert.equal(h.calls.length,reply.delta?.tool_calls?1:0);
+    if(['-','…'].includes(reply.text))assert.equal(h.audio.length,0);
+  }
+  for(const opts of [{multilingual:false},{floor:true},{listening:true},{note:'只听不说'},{noCaller:true}]){
+    const h=blankCompletionHarness({multilingual:opts.multilingual,replies:[{}]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.runTurn({speechEnd:opts.noCaller?null:performance.now(),...opts});
+    assert.equal(h.requests.length,1);
+  }
+});
+
+test('a recovered turn explicitly excludes tool generation even after a prior tool result',async t=>{
+  const h=blankCompletionHarness({replies:[{text:'我还需要确认一下。'},{text:'明白了。'}]});
+  t.after(()=>h.bridge.close());
+  const caller=h.bridge.history.pop();
+  h.bridge.history.push(
+    {role:'assistant',content:'',tool_calls:[{id:'earlier',type:'function',function:{name:'web_search',arguments:'{}'}}]},
+    {role:'tool',tool_call_id:'earlier',content:'测试结果。'},
+    {...caller,speechOnly:true});
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests[0].tool_choice,'none');
+  assert.ok(!h.requests[0].tools);
+  assert.ok(h.requests[0].messages.some(m=>m.tool_call_id==='earlier'));
+  assert.deepEqual(wordsOf(h),['我还需要确认一下。']);
+  h.bridge.history.push({role:'user',content:'新问题。'});
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests[1].tool_choice,'auto');
+  assert.ok(h.requests[1].tools.length);
+  assert.ok(!h.requests[1].messages.some(m=>m.content===caller.content));
+  assert.equal(h.calls.length,0);
+});
+
+const blockedReply={finish:'tool_calls',delta:{tool_calls:[
+  {index:0,id:'bad',function:{name:'web_search',arguments:'{"query":"MUST_NOT_LEAK"}'}}]}};
+
+test('a blocked speech-only request receives one private denial and can answer without any execution',async t=>{
+  const h=blankCompletionHarness({replies:[blockedReply,{text:'没有查到。'}]});
+  t.after(()=>h.bridge.close());
+  h.bridge.history.at(-1).speechOnly=true;
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,2);
+  assert.ok(h.requests.every(r=>!r.tools&&r.tool_choice==='none'));
+  const second=h.requests[1].messages;
+  assert.deepEqual(second.slice(0,-2),h.requests[0].messages);
+  assert.equal(second.at(-2).tool_calls[0].id,'bad');
+  assert.equal(second.at(-1).role,'tool');
+  assert.equal(second.at(-1).tool_call_id,'bad');
+  assert.equal(JSON.parse(second.at(-1).content).executed,false);
+  assert.equal(h.calls.length,0);
+  assert.deepEqual(wordsOf(h),['没有查到。']);
+  const report=h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic;
+  assert.equal(report.suppressedToolReply,true);
+  assert.ok(report.denialReplyMs>=0);
+  assert.equal(report.emptyRetryMs,undefined);
+  assert.deepEqual(report.usage,{prompt:240,completion:558,cached:80,reasoning:553});
+  assert.doesNotMatch(JSON.stringify([h.events,h.transcripts,h.bridge.history]),/MUST_NOT_LEAK/);
+});
+
+test('no denial follow-up on partial, spoken, interrupted, filtered or unconfirmed tool requests',async t=>{
+  for (const reply of [
+    {...blockedReply,finish:'length'},{...blockedReply,finish:'stop'},
+    {...blockedReply,finish:'content_filter'},{...blockedReply,noUsage:true},
+    {...blockedReply,delta:{...blockedReply.delta,refusal:'no'}},
+    {...blockedReply,delta:{...blockedReply.delta,content:'暂时查不了。'}},
+    {...blockedReply,delta:{tool_calls:[{index:0,function:{name:'web_search',arguments:'{}'}}]}},
+    {...blockedReply,delta:{tool_calls:[{index:0,id:'broken',function:{name:'web_search',arguments:'{'}}]}},
+  ]){
+    const h=blankCompletionHarness({replies:[reply]});t.after(()=>h.bridge.close());
+    h.bridge.history.at(-1).speechOnly=true;
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,1);
+    assert.equal(h.calls.length,0);
+  }
+  const h=blankCompletionHarness({replies:[blockedReply],fetchHook:()=>{h.bridge.input={id:'new-turn'};}});
+  t.after(()=>h.bridge.close());
+  h.bridge.history.at(-1).speechOnly=true;
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,1);
+  assert.equal(h.audio.length,0);
+  assert.equal(h.calls.length,0);
+});
+
+test('a second tool-only reply or blank stop cannot loop or acquire a tool',async t=>{
+  for(const replies of [[blockedReply,blockedReply],[blockedReply,{}],[{},blockedReply]]){
+    const h=blankCompletionHarness({replies});t.after(()=>h.bridge.close());
+    h.bridge.history.at(-1).speechOnly=true;
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,2);
+    assert.equal(h.calls.length,0);
+    assert.equal(h.done.length,1);
+    assert.equal(h.events.filter(e=>e.diagnostic?.stage==='ultra-failed').length,1);
+    assert.ok(h.audio.length>0);
+    assert.doesNotMatch(JSON.stringify([h.events,h.transcripts,h.bridge.history]),/MUST_NOT_LEAK/);
+  }
+});
+
+test('a second empty stream ends in existing error recovery and never promotes a speech-only turn',async t=>{
+  const h=blankCompletionHarness({replies:[{},{}]});
+  t.after(()=>h.bridge.close());
+  h.bridge.history.at(-1).speechOnly=true;
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,2);
+  assert.ok(h.requests.every(r=>!r.tools && r.tool_choice==='none'));
+  assert.equal(h.calls.length,0);
+  assert.equal(h.done.length,1);
+  assert.ok(h.audio.length>0);
+  assert.ok(!h.bridge.mergeNext);
+  assert.equal(h.events.filter(e=>e.diagnostic?.stage==='ultra-failed').length,1);
+});
+
+test('a cancelled or superseded multilingual stream cannot start a replacement',async t=>{
+  for(const cancel of [true,false]){
+    const h=blankCompletionHarness({replies:[{}],fetchHook:()=>{
+      if(cancel)h.bridge.stopAll('hang-up');
+      else h.bridge.input={id:'later'};
+    }});
+    t.after(()=>h.bridge.close());
+    await h.bridge.runTurn({speechEnd:performance.now()});
+    assert.equal(h.requests.length,1);
+    assert.equal(h.calls.length,0);
+    assert.equal(h.audio.length,0);
+  }
 });
