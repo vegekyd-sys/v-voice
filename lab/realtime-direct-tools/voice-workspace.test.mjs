@@ -98,7 +98,15 @@ test('a command does not block a voice answer and its late output is paired exac
   await wait(()=>h.spoken.length===2);
   const msgs=h.requests.at(-1).messages;
   assert.equal(msgs.at(-1).tool_call_id,'slow');
-  assert.match(msgs.at(-1).content,/FINISHED/);
+  const pending=JSON.parse(h.requests[1].messages.find(m=>m.tool_call_id==='slow').content);
+  assert.equal(pending.status,'running');
+  assert.equal(pending.result,null);
+  const done=JSON.parse(msgs.at(-1).content);
+  assert.equal(done.event,'command_finished');
+  assert.equal(done.request,'算一下。');
+  assert.match(done.output,/FINISHED/);
+  assert.ok(msgs.some(m=>m.content==='顺便说下七加五。'));
+  assert.ok(!h.b.history.find(m=>m.tool_call_id==='slow').content.includes('command_finished'));
   assert.equal(msgs.filter(m=>m.tool_call_id==='slow').length,1);
 });
 

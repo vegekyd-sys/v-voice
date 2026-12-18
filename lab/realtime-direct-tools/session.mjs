@@ -1745,7 +1745,13 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     const createWebSocket=async(url,options)=>{const warm=s.preconnect?.take();s.preconnect=null;return warm??new wsModule.WebSocket(url,options);};
     // Ultra's bridge. Ultra cannot see: while the camera is shared, SeedRealtime has the call, and Ultra again once it is off (camera-handover.mjs).
     const ultraBridge=owned=>{
-      const voiceOptions={...ultra,workspace:s.workspaceSocket ? voiceWorkspace(s.workspaceSocket) : null,speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
+      const voiceOptions={...ultra,speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
+      if (s.workspaceSocket) {
+        voiceOptions.workspace=voiceWorkspace(s.workspaceSocket);
+        // Start only the revocable draft earlier. Final ASR, floor ownership,
+        // the silence window and permission to run a tool stay unchanged.
+        voiceOptions.speculateMs=Math.min(ultra.speculateMs ?? 100, 50);
+      }
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;
       const primary=new UltraVoiceBridge({...owned,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);

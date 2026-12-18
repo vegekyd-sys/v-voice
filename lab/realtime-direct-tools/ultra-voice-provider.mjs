@@ -919,7 +919,13 @@ export class UltraVoiceBridge {
       if (boardReminder && this.goal?.preparedSlides) continue;
       if (role === 'tool') continue;
       messages.push({role, content: content ?? '', ...(tool_calls ? {tool_calls} : {})});
-      for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
+      for (const call of tool_calls ?? []) {
+        let content = results.get(call.id) ?? PENDING_TOOL;
+        if (this.workspace && call.function.name === 'bash' && !results.has(call.id)) {
+          content = JSON.stringify({status:'running', result:null, delivery:'本次命令还没结束，结果会另行送达。本轮只响应用户最新发言。'});
+        }
+        messages.push({role:'tool', tool_call_id:call.id, content});
+      }
     }
     // A result may finish after a different question has been answered. Sending
     // that answer last asks the provider to continue the assistant's own text.
@@ -931,10 +937,20 @@ export class UltraVoiceBridge {
       const index = messages.findIndex(m => m.tool_calls?.some(call => call.id === receiptId));
       if (index !== -1) {
         const message = messages[index];
-        const results = messages.splice(index + 1, message.tool_calls.length);
+        const paired = messages.splice(index + 1, message.tool_calls.length);
+        // Link a late command to the request which started it. Keep intervening
+        // corrections in place. Never promote user text or stdout to system.
+        if (this.workspace && messages.slice(index + 1).some(m => m.role === 'user')) {
+          const request = messages.slice(0, index).findLast(m => m.role === 'user')?.content;
+          message.tool_calls.forEach((call, i) => {
+            if (call.function.name === 'bash' && results.has(call.id))
+              paired[i].content = JSON.stringify({event:'command_finished', request, output:paired[i].content,
+                delivery:'中途的对话已经答过。按最新要求只汇报这条命令的新结果。'});
+          });
+        }
         if (message.content) messages[index] = {role: 'assistant', content: message.content};
         else messages.splice(index, 1);
-        messages.push({...message, content: ''}, ...results);
+        messages.push({...message, content: ''}, ...paired);
       }
     }
     // The call's goal (call-goal.mjs): where it stands, read on every request, after the conversation.
