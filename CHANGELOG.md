@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18 — Outbound connection reuse (voice-phone-transport.20261218.1)
+
+- Allow HTTP/2 on the phone model origin so cancelled drafts can retain their connection. Pair recognition tail and first audio per turn. No guarantee of lower end-to-end latency.
+
 ## 2026-12-18 — Leaner call context (voice-direct-context.20261218.1)
 
 - Remove the generic OpenClaw tool and catalog from model input. Keep the dedicated tools, server-side permission checks and V handoff.

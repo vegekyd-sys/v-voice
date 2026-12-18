@@ -66,6 +66,14 @@ test('ASR tail uses the input clock', async () => {
   h.say('还有其他选择吗');
   await settle();
   assert.equal(h.events.find(e=>e.diagnostic?.stage==='ultra-input').diagnostic.asrTailMs,500);
+  const turn=h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic;
+  assert.equal(turn.asrTailMs,500);
+  assert.equal(turn.inputEndToFirstAudioMs,500+turn.speechEndToFirstAudioMs);
+  h.say('再讲个例子。');
+  await settle();
+  const next=h.events.filter(e=>e.diagnostic?.stage==='ultra-turn').at(-1).diagnostic;
+  assert.notEqual(next,turn);
+  assert.equal(next.inputEndToFirstAudioMs,undefined,'no estimate when ASR is ahead of the input clock');
   h.bridge.close();
 });
 

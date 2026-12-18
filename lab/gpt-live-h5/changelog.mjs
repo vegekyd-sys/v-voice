@@ -243,6 +243,11 @@ export const VOICE_UPDATES = [
     showLessonCatalog:true,
   },
   {
+    version:'voice-phone-transport.20261218.1',date:'2026-12-18',
+    title:'外呼时改口，尽量复用连接',status:'released',
+    items:['你补充或改口时，电话会取消原来的回复。在支持 HTTP/2 的线路上，下一次请求可以沿用原连接。','接话耗时会分别统计语音识别收尾和生成首段声音的时间，不包含手机播放延迟。'],
+  },
+  {
     version:'voice-direct-context.20261218.1',date:'2026-12-18',
     title:'通话时少带一份工具清单',status:'released',
     items:['精简了每通电话加载的工具说明，给对话留出更多空间。仍可直接查记忆、日程和已授权的飞书消息。','修复 Ultra 在查询结果晚到时可能把内部分析读出来或显示在字幕里的问题。'],
