@@ -243,6 +243,11 @@ export const VOICE_UPDATES = [
     showLessonCatalog:true,
   },
   {
+    version:'voice-classroom.20261218.2',date:'2026-12-18',
+    title:'聊故事和上课分得更清楚了',status:'released',
+    items:['聊到课里出现的角色，V 不会仅凭话题就认定你想上课。想上课时，直接说“我们来上那堂课”。','宝可梦进化课和皮卡丘电学课恢复了角色配图。','Ultra 读较长的英文时，会尽量在单词之间停顿，减少把一个词分成两段读的情况。'],
+  },
+  {
     version:'voice-ultra-report.20261218.1',date:'2026-12-18',
     title:'Ultra 查完后会直接告诉你结果',status:'released',
     items:['修复了完整报告已显示，V 却仍说正在查询的问题。等待时可以聊别的，报告回来后，V 会接着讲原来的事。'],

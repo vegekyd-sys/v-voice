@@ -49,6 +49,16 @@ test('the chunker says the first clause early and later ones by sentence', () =>
   assert.deepEqual(createSpeechChunker().flush(), []);
 });
 
+test('speech hard limit does not split a streamed English word across TTS requests', () => {
+  for (const chunks of [['The fox was ca','ptured.'],['The fox was captured.']]) {
+    const c = createSpeechChunker({max:11});
+    assert.deepEqual([...chunks.flatMap(x=>c.push(x)),...c.flush()],['The fox was',' captured.']);
+  }
+  const c = createSpeechChunker({max:4});
+  assert.deepEqual(c.push('这是中文没有空格'),['这是中文','没有空格']);
+  assert.deepEqual(c.push('abcdefgh'),['abcd','efgh']);
+});
+
 test('ASR tail uses the input clock', async () => {
   const h = harness();
   await h.bridge.connect();
