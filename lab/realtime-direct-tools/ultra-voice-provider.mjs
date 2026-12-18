@@ -938,15 +938,15 @@ export class UltraVoiceBridge {
       if (index !== -1) {
         const message = messages[index];
         const paired = messages.splice(index + 1, message.tool_calls.length);
-        // Link a late command to the request which started it. Keep intervening
-        // corrections in place. Never promote user text or stdout to system.
-        if (this.workspace && messages.slice(index + 1).some(m => m.role === 'user')) {
-          const request = messages.slice(0, index).findLast(m => m.role === 'user')?.content;
-          message.tool_calls.forEach((call, i) => {
-            if (call.function.name === 'bash' && results.has(call.id))
-              paired[i].content = JSON.stringify({event:'command_finished', request, output:paired[i].content,
-                delivery:'中途的对话已经答过。按最新要求只汇报这条命令的新结果。'});
-          });
+        // A finished side conversation is context, not another open question.
+        // Preserve corrections and quoted words as data on this one receipt.
+        // Never fold unfinished requests, other tool pairs or control messages.
+        const side = messages.slice(index + 1);
+        if (this.workspace && message.tool_calls.length === 1 && message.tool_calls[0].function.name === 'bash'
+          && results.has(receiptId) && side.length && side.length % 2 === 0
+          && side.every((m, i) => m.role === (i % 2 ? 'assistant' : 'user') && !m.tool_calls && m.content)) {
+          messages.splice(index + 1);
+          paired[0].content = JSON.stringify({answeredWhileRunning:side, event:'command_finished', output:paired[0].content});
         }
         if (message.content) messages[index] = {role: 'assistant', content: message.content};
         else messages.splice(index, 1);

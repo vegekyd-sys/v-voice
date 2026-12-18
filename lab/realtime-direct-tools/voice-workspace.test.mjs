@@ -103,9 +103,10 @@ test('a command does not block a voice answer and its late output is paired exac
   assert.equal(pending.result,null);
   const done=JSON.parse(msgs.at(-1).content);
   assert.equal(done.event,'command_finished');
-  assert.equal(done.request,'算一下。');
+  assert.equal(msgs.at(-3).content,'算一下。');
   assert.match(done.output,/FINISHED/);
-  assert.ok(msgs.some(m=>m.content==='顺便说下七加五。'));
+  assert.deepEqual(done.answeredWhileRunning,[{role:'user',content:'顺便说下七加五。'},{role:'assistant',content:'十二。'}]);
+  assert.equal(h.b.messagesWith().filter(m=>m.role==='user').length,2);
   assert.ok(!h.b.history.find(m=>m.tool_call_id==='slow').content.includes('command_finished'));
   assert.equal(msgs.filter(m=>m.tool_call_id==='slow').length,1);
 });
