@@ -767,7 +767,7 @@ function CallPage({view, actions, options}) {
       </button>
       <main ref={main} className="call-page" data-call={state.call} data-confirmation={Boolean(state.confirmation)} data-voice={voice} data-work={String(working)}
         data-alert={status && ['error', 'warn'].includes(status.key) ? status.key : undefined} data-history={String(!wide && history)} data-compact={String(compact)}
-        data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined} data-lesson={lessonState ? 'true' : undefined}
+        data-camera={cameraVisible || undefined} data-app-page={app && board && !cameraVisible ? "true" : undefined} data-board={cameraVisible || board ? 'true' : undefined} data-lesson={lessonState ? 'true' : undefined}
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
         <header className="topbar" aria-live="off">
           {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}

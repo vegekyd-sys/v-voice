@@ -2209,6 +2209,10 @@ button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offse
   .call-page[data-board="true"] .conversation .turn, .call-page[data-board="true"] .conversation .turn-text { font-size: 16px; line-height: 1.6; }
   .call-page[data-board="true"] .conversation .turns { padding-top: 14px; }
   .call-page[data-board="true"] .board { flex: 1 1 0; min-height: 0; }
+  /* An app can arrive before the first caption. Even an empty transcript
+     must reserve the floating controls, clear of the app and page buttons. */
+  .call-page[data-app-page="true"] .conversation { min-height: var(--controls-height, 76px); }
+  .call-page[data-app-page="true"] .board-dots { bottom: 6px; }
   .board-close { width: 44px; height: 44px; color: var(--ink-soft); background: #fffdfecc; box-shadow: 0 1px 4px #4d356026; }
   .board-close svg { width: 20px; height: 20px; }
   .board .board-close svg path { stroke-width: 2; }
