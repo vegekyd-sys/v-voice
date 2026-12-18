@@ -561,3 +561,39 @@ test('a public catalog alone does not enable the standalone Public phone',async 
   const f=await fixture(t,{iosPublicEntry:true});
   assert.equal((await f.request('/voice/?phone=public')).status,401);
 });
+
+test('the personal H5 dial keeps Ultra workspace tools when the browser supports live video', async t => {
+  const wsModule=await import('ws');
+  const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+  const requests=[];
+  const directVoice=createDirectVoiceService({wsModule,apiKeys:{seedrealtime:'fixture'},gateway:{request:async()=>({groups:[]})},
+    loadContext:async()=>'',ultra:{workspaceSocket:'/tmp/voice-no-server-for-tool-list.sock',asrKey:'fixture',speculateMs:0,
+      createAsr(){return {connect:async()=>{},append(){},close(){}};},
+      chat:scriptedUltra(createUltraChat,async function* (req){requests.push(req);yield {type:'text',text:'好。'};}),
+      async speak(_, {onPcm}){onPcm(Buffer.alloc(4800,1));}}});
+  const f=await fixture(t,{directVoice,director:async()=>assert.fail('video must not start'),defaultModel:'ultra'});
+  const cookie=await f.visitor();
+  const status=await (await f.request('/voice/api/status',cookie)).json();
+  assert.equal(status.improvLive,true);
+  assert.equal(status.defaultModel,'ultra');
+  assert.equal(status.webDialVersion,2);
+  const query=new URLSearchParams({model:status.defaultModel,dialVersion:status.webDialVersion,improvLive:'1'});
+  const socket=new wsModule.WebSocket('ws://127.0.0.1:'+f.bridge.server.address().port+'/voice/api/dial?'+query,
+    {origin,headers:{host:new URL(origin).host,cookie}});
+  t.after(()=>socket.terminate());
+  await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('no authenticated Ultra answer')),5000);
+    t.after(()=>clearTimeout(timeout));
+    socket.on('error',reject);
+    socket.on('message',(raw,binary)=>{
+      if(binary)return;
+      const e=JSON.parse(raw);
+      if(e.type==='ready')socket.send(JSON.stringify({type:'text',text:'给我做一个能运行的网页。'}));
+      if(e.type==='dial.error'||e.type==='error')reject(Error(JSON.stringify(e)));
+      if(requests.length)resolve();
+    });
+  });
+  const names=requests[0].tools.map(t=>t.function.name);
+  for(const name of ['improv_live','show_app','write_file','bash'])assert.ok(names.includes(name),name+' missing');
+  for(const name of ['exec','process','openclaw_tool'])assert.ok(!names.includes(name),name+' must be absent');
+});

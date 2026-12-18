@@ -56,7 +56,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(!['phone','speaker'].includes(event.surface)||!['standard','courtesy','provider','assisted'].includes(event.playbackPolicy)||
         typeof event.nativeDuplex!=='boolean'||![16000,24000].includes(event.inputSampleRate))return false;
       return enqueue({...owner,type:event.type,surface:event.surface,nativeDuplex:event.nativeDuplex,
-        playbackPolicy:event.playbackPolicy,inputSampleRate:event.inputSampleRate});
+        playbackPolicy:event.playbackPolicy,inputSampleRate:event.inputSampleRate,
+        ...(typeof event.workspace==='boolean'&&typeof event.improvAvailable==='boolean'?{workspace:event.workspace,improvAvailable:event.improvAvailable}:{})});
     }
     if(event.type==='audio.delivery'){
       if(!['first','gap','summary'].includes(event.phase))return false;

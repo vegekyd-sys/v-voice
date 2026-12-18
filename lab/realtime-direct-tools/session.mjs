@@ -717,7 +717,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
       if(!publicVoice)callGateway={async request(){throw Error('当前通话没有账号工具权限');}};
     }
-    const workspaceSocket=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!improv&&!nativeRuntimeVersion&&!sessionBound&&!teachLesson&&!lessonGuest?ultra?.workspaceSocket:undefined;
+    const workspaceSocket=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!nativeRuntimeVersion&&!sessionBound&&!teachLesson&&!lessonGuest?ultra?.workspaceSocket:undefined;
     const s={workspaceSocket,improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
     // Worker-owned IDs live in a different native registry. Their exact Worker
@@ -753,6 +753,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     s.speakerRouting=Boolean(route);
     s.nativeDuplex=traitsFor(model).nativeDuplex&&!route;
     audit({type:'call.media',voiceSessionId:s.id,surface:s.surface,nativeDuplex:s.nativeDuplex,
+      ...(ultra?.workspaceSocket&&modelTraits(model).workspace?{workspace:Boolean(workspaceSocket),improvAvailable:Boolean(s.improv)}:{}),
       playbackPolicy:s.nativeDuplex?nativePlaybackPolicy:'standard',inputSampleRate});
     // App media (docs/terminal-media.md): the service picks the codec per model. Opus and shedding a late
     // uplink for `appMediaModels` (every relay model unless VOICE_APP_MEDIA_MODELS narrows it); a model left
