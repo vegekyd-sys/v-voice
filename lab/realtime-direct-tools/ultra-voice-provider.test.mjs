@@ -1864,13 +1864,47 @@ test('silence decisions, filtered or incomplete streams and calls are never rege
   }
 });
 
+test('a recovered turn explicitly excludes tool generation even after a prior tool result',async t=>{
+  const h=blankCompletionHarness({replies:[{text:'我还需要确认一下。'},{text:'明白了。'}]});
+  t.after(()=>h.bridge.close());
+  const caller=h.bridge.history.pop();
+  h.bridge.history.push(
+    {role:'assistant',content:'',tool_calls:[{id:'earlier',type:'function',function:{name:'web_search',arguments:'{}'}}]},
+    {role:'tool',tool_call_id:'earlier',content:'测试结果。'},
+    {...caller,speechOnly:true});
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests[0].tool_choice,'none');
+  assert.ok(!h.requests[0].tools);
+  assert.ok(h.requests[0].messages.some(m=>m.tool_call_id==='earlier'));
+  assert.deepEqual(wordsOf(h),['我还需要确认一下。']);
+  h.bridge.history.push({role:'user',content:'新问题。'});
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests[1].tool_choice,'auto');
+  assert.ok(h.requests[1].tools.length);
+  assert.ok(!h.requests[1].messages.some(m=>m.content===caller.content));
+  assert.equal(h.calls.length,0);
+});
+
+test('a provider ignoring the speech-only setting cannot call a tool or expose arguments',async t=>{
+  const h=blankCompletionHarness({replies:[{finish:'tool_calls',delta:{tool_calls:[
+    {index:0,id:'bad',function:{name:'web_search',arguments:'{"query":"MUST_NOT_LEAK"}'}}]}}]});
+  t.after(()=>h.bridge.close());
+  h.bridge.history.at(-1).speechOnly=true;
+  await h.bridge.runTurn({speechEnd:performance.now()});
+  assert.equal(h.requests.length,1);
+  assert.equal(h.calls.length,0);
+  assert.equal(h.audio.length,0);
+  assert.equal(h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic.suppressedToolReply,true);
+  assert.doesNotMatch(JSON.stringify([h.events,h.transcripts,h.bridge.history]),/MUST_NOT_LEAK/);
+});
+
 test('a second empty stream ends in existing error recovery and never promotes a speech-only turn',async t=>{
   const h=blankCompletionHarness({replies:[{},{}]});
   t.after(()=>h.bridge.close());
   h.bridge.history.at(-1).speechOnly=true;
   await h.bridge.runTurn({speechEnd:performance.now()});
   assert.equal(h.requests.length,2);
-  assert.ok(h.requests.every(r=>!r.tools));
+  assert.ok(h.requests.every(r=>!r.tools && r.tool_choice==='none'));
   assert.equal(h.calls.length,0);
   assert.equal(h.done.length,1);
   assert.ok(h.audio.length>0);

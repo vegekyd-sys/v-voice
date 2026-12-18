@@ -124,7 +124,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.stage==='ultra-turn'||event.stage==='ultra-held-withdrawn'){
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
-        for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        for(const key of ['tailOverlap','speculated','suppressedToolReply'])if(typeof event[key]==='boolean')safe[key]=event[key];
         for(const key of ['headersMs','firstEventMs','receivedReasoningMs','receivedTextMs','firstReasoningMs',
           'firstTextMs','emptyReplyMs','emptyRetryMs','finalToTextMs','speculatedBeforeEndMs','tailWaitMs','ttsSubmitMs','ttsFirstPcmMs','maxPcmGapMs','finalToSynthesisMs','synthesisToPcmMs']){
           if(ms(event[key]))safe[key]=event[key];

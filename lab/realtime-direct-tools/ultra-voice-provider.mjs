@@ -237,7 +237,7 @@ export function ultraChatFromEnv(env, fetchImpl) {
  */
 export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens} = {}) {
   if (!apiKey) return null;
-  return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher, onTiming}) {
+  return async function* chat({messages, tools = [], speechOnly = false, signal, maxTokens: budget = maxTokens, dispatcher, onTiming}) {
     const controller = new AbortController(), abort = () => controller.abort();
     if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
     const timer = setTimeout(abort, timeoutMs);
@@ -246,7 +246,10 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
         headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
         body: JSON.stringify({model, messages, stream: true, temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}), stream_options: {include_usage: true},
           provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false},
-          ...(effort ? {reasoning: {effort}} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
+          ...(effort ? {reasoning: {effort}} : {}),
+          // Omitting the catalog alone can still produce a tool-only reply
+          // when the conversation contains a previous tool exchange.
+          ...(speechOnly ? {tool_choice: 'none'} : tools.length ? {tools, tool_choice: 'auto'} : {})})});
       onTiming?.('headersMs');
       if (!response.ok || !response.body) throw Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
       const decoder = new TextDecoder(), calls = new Map();
@@ -1390,7 +1393,8 @@ export class UltraVoiceBridge {
       // and transcript path as generated speech. Only the text source differs.
       let params;
       const request = () => params ??= {messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null),
-        tools: leadIn || result || speechOnly ? [] : this.tools, signal: response.controller.signal, onTiming:timing.mark};
+        tools: leadIn || result || speechOnly ? [] : this.tools, ...(speechOnly ? {speechOnly:true} : {}),
+        signal: response.controller.signal, onTiming:timing.mark};
       let stream = prepared ? [
         {type:'text', text:prepared.text},
         {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
@@ -1420,7 +1424,12 @@ export class UltraVoiceBridge {
           }
         }
         else if (item.type === 'tools' && result) break;
-        else if (item.type === 'tools' && !speechOnly) calls = this.calls.fresh(item.calls);
+        else if (item.type === 'tools') {
+          // The execution boundary stays local even if the vendor ignores
+          // tool_choice. Record only the fact that this happened.
+          if (speechOnly) timing.values.suppressedToolReply = true;
+          else calls = this.calls.fresh(item.calls);
+        }
         else if (item.type === 'text') {
           firstText ??= speculation?.firstTextAt ?? this.now();
           const kept = thought.push(item.text);
