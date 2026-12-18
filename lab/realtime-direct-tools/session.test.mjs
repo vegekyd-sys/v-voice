@@ -377,10 +377,10 @@ test('end requires native semantic tool, actual farewell audio and matching drai
 });
 test('cancel kills and polls only process IDs actually created by this call',async()=>{
  const f=await fixture(async args=>args.name==='exec'?{ok:true,output:{details:{status:'running',sessionId:'owned-1'}}}:{ok:true,output:{details:{status:'completed'}}});
- f.call('openclaw_tool',{tool:'exec',arguments:JSON.stringify({command:'sleep 30'})});await delay(5);
+ f.call('exec',{command:'sleep 30'});await delay(5);
  await f.service.steer(f.reservation.voiceSessionId,{mode:'cancel',text:'取消'});
  assert.deepEqual(f.invocations.filter(x=>x.name==='process').map(x=>x.args),[{action:'kill',sessionId:'owned-1'},{action:'poll',sessionId:'owned-1',timeout:2000}]);
- f.call('openclaw_tool',{tool:'process',arguments:JSON.stringify({action:'kill',sessionId:'foreign'})},'foreign');await delay(5);
+ f.call('process',{action:'poll',sessionId:'foreign'},'foreign');await delay(5);
  assert.equal(f.invocations.some(x=>x.args.sessionId==='foreign'),false);await f.service.dispose();
 });
 test('hybrid tool keeps one backend run alive during chat; progress and final wait for actual playback idle',async()=>{
@@ -416,7 +416,7 @@ test('hybrid explicit cancellation aborts only its own backend run and never fee
 
 test('unconfirmed process termination retains call ownership and prevents redial until cleanup retry',async()=>{
  let terminal=false;const f=await fixture(async args=>args.name==='exec'?{ok:true,output:{details:{status:'running',sessionId:'owned-retry'}}}:{ok:true,output:{details:{status:terminal?'killed':'running'}}});
- f.call('openclaw_tool',{tool:'exec',arguments:JSON.stringify({command:'sleep 60'})});await delay(5);
+ f.call('exec',{command:'sleep 60'});await delay(5);
  const cancelled=await f.service.steer(f.reservation.voiceSessionId,{mode:'cancel',text:'取消'});assert.equal(cancelled.ok,false);
  await assert.rejects(f.service.close(f.reservation.voiceSessionId),/退出尚未确认/);
  await assert.rejects(f.service.reserve({model:'grok',sessionKey:'personal'}),/正在确认退出/);
@@ -444,13 +444,13 @@ test('backend registry miss retains cancellation responsibility and explicit V r
  f.upstream.emit('open');await delay(2);
  const session=f.upstream.sent.find(x=>x.type==='session.update').session;
  assert.match(session.instructions,/后台处理.*必须调用 delegate_to_v/);
- assert(session.instructions.indexOf('任务分工：')<session.instructions.indexOf('可直接执行的原生工具目录：'));
+ assert.doesNotMatch(session.instructions,/可直接执行的原生工具目录|openclaw_tool/);
  assert(session.instructions.indexOf('任务分工：')<session.instructions.indexOf('最近个人对话上下文'));
  assert.equal(session.instructions.split('任务分工：').length,2);
  assert.match(session.instructions,/exec\/process 只是执行工具/);
  assert.match(session.tools.find(t=>t.name==='delegate_to_v').description,/后端语言模型/);
  assert.match(session.tools.find(t=>t.name==='exec').description,/不调用后端语言模型/);
- f.call('openclaw_tool',{tool:'exec',arguments:JSON.stringify({command:'sleep 60'})});await delay(5);
+ f.call('exec',{command:'sleep 60'});await delay(5);
  f.call('process',{action:'poll',sessionId:'worker-owned'},'lookup');await delay(5);
  const result=await f.service.steer(f.reservation.voiceSessionId,{mode:'cancel',text:'取消'});assert.equal(result.cancelled,false);
  await assert.rejects(f.service.close(f.reservation.voiceSessionId),/退出尚未确认/);
@@ -459,7 +459,7 @@ test('backend registry miss retains cancellation responsibility and explicit V r
 });
 test('native call exposes only coarse task activity to the avatar, not tool arguments',async()=>{
  const f=await fixture();
- f.call('openclaw_tool',{tool:'web_search',arguments:JSON.stringify({query:'private-query-for-avatar-test'})},'visual-web');await delay(5);
+ f.call('web_search',{query:'private-query-for-avatar-test'},'visual-web');await delay(5);
  const visible=f.client.sent.find(e=>e.type==='tool.call'&&e.callId==='visual-web');
  assert.equal(visible.activity,'web');
  assert.equal(JSON.stringify(f.client.sent).includes('private-query-for-avatar-test'),false);
@@ -987,8 +987,8 @@ test('a status question while a finished result waits is answered "done", and a 
 test('a turn the model answered with a tool other than a quick lookup is never judged',async t=>{
  const judged=[];
  const f=await fixture(async()=>({ok:true,output:{answer:'好了'}}),'seeduplex',{taskPromise:async input=>{judged.push(input);return {handOn:true};},taskPromiseTiming:{silentMs:50,settleMs:50}});t.after(()=>f.service.dispose());
- f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把客厅灯打开'});
- f.event({type:'response.function_call_arguments.done',items:[{call_id:'w',name:'openclaw_tool',arguments:JSON.stringify({tool:'light',arguments:'{}'})}]});
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把结果放到屏幕上'});
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'w',name:'show_content',arguments:JSON.stringify({markdown:'结果'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='w')));await delay(300);
  assert.deepEqual(judged,[]);assert.equal(f.audit.some(e=>e.type==='backend.started'),false);
 });
@@ -1246,7 +1246,7 @@ test('candidate model acknowledgment uses native instructions without host PCM o
  assert.match(create.session.tools.find(t=>t.name==='memory_search').description,/只在答案需要当前通话之外的记录时调用/);assert.match(JSON.stringify(create),/语音查询接话规则/);assert.match(JSON.stringify(create),/不等待接话音频播放结束/);
  assert.doesNotMatch(JSON.stringify(create),/查询状态由界面展示/);
  assert.match(create.session.tools.find(t=>t.name==='memory_search').description,/由当前声音与本通话上下文回答，不调用本工具/);
- const instructions=create.session.instructions;assert.equal(instructions.split('语音查询接话规则').length,2);for(const tool of create.session.tools.filter(t=>['web_search','memory_search'].includes(t.name)))assert(instructions.includes(tool.description));assert(instructions.lastIndexOf('真正插话：')>instructions.lastIndexOf('语音查询接话规则'));assert.match(instructions,/旁聊、电视、未说完的话、姓名介绍和普通聊天不触发本规则/);
+ const instructions=create.session.instructions;assert.equal(instructions.split('语音查询接话规则').length,2);for(const tool of create.session.tools.filter(t=>['web_search','memory_search'].includes(t.name)))assert(!instructions.includes(tool.description),'search guidance belongs on its tool, without a second copy in the prompt');assert(instructions.lastIndexOf('真正插话：')>instructions.lastIndexOf('语音查询接话规则'));assert.match(instructions,/旁聊、电视、未说完的话、姓名介绍和普通聊天不触发本规则/);
  f.event({type:'response.function_call_arguments.done',items:[{call_id:'look',name:'memory_search',arguments:JSON.stringify({query:'fixture'})}]});
  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered')));
  assert.equal(f.client.sent.some(e=>e.type==='audio'&&e.source==='cached-native-tool-start'),false);
@@ -1324,7 +1324,7 @@ test('actor calls advertise exactly the available native shortcuts and keep dele
  const f=await fixture(undefined,'grok',{sessionBound:true,actorScoped:true,catalog:['exec','process','web_fetch']});t.after(()=>f.service.dispose());
  const config=f.upstream.sent.find(x=>x.type==='session.update').session;
  const names=config.tools.map(t=>t.name);
- assert(names.includes('exec'));assert(names.includes('delegate_to_v'));assert(names.includes('openclaw_tool'));
+ assert(names.includes('exec'));assert(names.includes('delegate_to_v'));assert(!names.includes('openclaw_tool'));
  assert(!names.includes('read'));assert(!names.includes('memory_search'));assert(!names.includes('web_search'));
  assert.match(config.instructions,/电话与文字聊天使用同一个 V 的能力/);
  assert.match(config.instructions,/没有专用飞书工具不代表不能办理/);
@@ -1673,24 +1673,22 @@ test('instructions and the task acknowledgement speak as one V',async t=>{
  assert.match(ack,/好，我去看看/);assert.doesNotMatch(JSON.parse(ack).message,/后台/);
 });
 for (const [receiver,options] of [['web',{}],['ios',{nativeRuntimeVersion:1}],['speaker',{surface:'speaker'}],['robot',{surface:'speaker',inputPolicy:'native'}]]) {
- test(`authorized TV control uses the shared direct path on ${receiver}`,async t=>{
+ test(`TV control stays with the backend even with a catalog grant on ${receiver}`,async t=>{
   const f=await fixture(async()=>({ok:true,output:{accepted:true,simulation:true,physical_playback_verified:false}}),'grok',{
    ...options,sessionBound:true,actorScoped:true,catalog:['xiaomi-tv_tv_volume']});
   t.after(()=>f.service.dispose());
   const config=f.upstream.sent.find(e=>e.type==='session.update').session;
-  assert.match(config.instructions,/一两步明确控制可直接用 openclaw_tool/);
-  assert.match(config.instructions,/accepted=true 仅表示命令已接受/);
-  assert.match(config.tools.find(t=>t.name==='openclaw_tool').description,/其他写操作交 delegate_to_v/);
+  assert.match(config.instructions,/电视控制：.*交 delegate_to_v/);
+  assert.doesNotMatch(config.instructions,/openclaw_tool|xiaomi-tv_tv_volume|原生工具目录/);
+  assert.ok(config.tools.some(t=>t.name==='delegate_to_v'));
+  assert.ok(!config.tools.some(t=>t.name==='openclaw_tool'));
   f.call('openclaw_tool',{tool:'xiaomi-tv_tv_volume',arguments:'{"percent":15}'},'tv-volume');
-  for(let i=0;i<100&&!f.audit.some(e=>e.type==='tool.native-result');i++)await delay(2);
-  assert.equal(f.invocations.length,1);assert.equal(f.invocations[0].name,'xiaomi-tv_tv_volume');
-  assert.deepEqual(f.invocations[0].args,{percent:15});
-  assert.equal(f.audit.find(e=>e.type==='tool.native-result').result.output.physical_playback_verified,false);
-  // A name mentioned by another tool is not a catalog grant.
-  f.call('openclaw_tool',{tool:'xiaomi-tv_tv_command',arguments:'{"text":"暂停音乐"}'},'missing-tv');
-  for(let i=0;i<100&&!f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='missing-tv');i++)await delay(2);
-  assert.equal(f.invocations.length,1);
-  assert.match(f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='missing-tv').result.error,/没有这个 OpenClaw 工具/);
+  f.call('xiaomi-tv_tv_volume',{percent:15},'raw-tv');
+  for(const id of ['tv-volume','raw-tv']){
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===id)));
+   assert.match(f.audit.find(e=>e.type==='tool.delivered'&&e.callId===id).result.error,/不支持这个工具/);
+  }
+  assert.deepEqual(f.invocations,[]);
  });
 }
 
@@ -4768,13 +4766,15 @@ test('Ultra speaks the completed task after showing the full report, with one ba
 });
 
 test('Ultra owns its tools and goodbye even when the host would insist on another turn',async t=>{
- const asked=[],requests=[];
+ const asked=[],requests=[],schemas=[];
  const judge=async input=>{asked.push(input);return {promised:true,handOn:true,farewell:true};};
  const f=await fixture(async()=>({ok:true,output:{result:'北站'}}),'ultra',{
+  catalog:['sessions_history','read','web_search','exec','process','memory_search'],
   mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
   taskPromise:judge,mediaPromise:judge,taskPromiseTiming:{settleMs:5,silentMs:10},
   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-   async *chat({messages}){
+   async *chat({messages,tools}){
+    schemas.push(tools.map(t=>t.function.name));
     requests.push(messages);
     if(requests.length===1)yield {type:'tools',calls:[{id:'m',name:'memory_search',arguments:'{"query":"车站"}'}]};
     else yield {type:'text',text:'好，我来画一张图。'};
@@ -4785,6 +4785,12 @@ test('Ultra owns its tools and goodbye even when the host would insist on anothe
  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'找一下我们说的车站。'})),false);
  await delay(2100);
  assert.equal(requests.length,2);
+ for(const [i,request] of requests.entries()){
+  assert.doesNotMatch(request[0].content,/sessions_history|openclaw_tool|原生工具目录/);
+  assert(!schemas[i].includes('openclaw_tool'));
+  for(const name of ['memory_search','web_search','exec','process','delegate_to_v'])assert(schemas[i].includes(name));
+ }
+ assert.equal(f.invocations[0].name,'memory_search');
  assert.equal(requests[1].at(-1).role,'tool');
  assert.match(requests[1].at(-1).content,/北站/);
  assert.doesNotMatch(requests[1].at(-1).content,/original_request|continuation/);

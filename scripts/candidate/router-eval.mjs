@@ -17,7 +17,7 @@ const [casesFile,baseRoot,candRoot,repeats='3']=process.argv.slice(2);
 if(!casesFile||!baseRoot||!candRoot)throw Error('Usage: router-eval.mjs cases.json <baseline root> <candidate root> [repeats]');
 const cases=JSON.parse(await readFile(casesFile,'utf8'));
 // The tools a phone call on GPT Live is given (session.mjs), without media creation, as the bridge offers them.
-const CALL_TOOLS=['openclaw_agent_control','read','process','memory_search','web_search','web_fetch','feishu_calendar','lark_read','current_time','show_content','delegate_to_v','send_task_updates','cancel_task','openclaw_tool','end_call'];
+const CALL_TOOLS=['openclaw_agent_control','read','process','memory_search','web_search','web_fetch','feishu_calendar','lark_read','current_time','show_content','delegate_to_v','send_task_updates','cancel_task','end_call'];
 const WHILE_WORKING=new Set(['openclaw_agent_control','cancel_task','process']);
 
 async function load(root){

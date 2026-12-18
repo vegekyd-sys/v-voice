@@ -15,15 +15,11 @@ export const AVATAR_SEQUENCES = Object.freeze(Object.fromEntries(Object.keys(AVA
 export const HOME_AVATAR_FILE = 'v-operator-home-1024.webp';
 export const AVATAR_FILES = [HOME_AVATAR_FILE, ...Object.values(AVATAR_SEQUENCES).flatMap(files => files.flatMap(file => [file,file.replace('-512.webp','-256.webp')]))];
 export const ACTIVITY_LABELS = Object.freeze({memory:'正在查记忆', web:'正在查资料', calendar:'正在查日程', background:'后台处理中'});
-export function taskActivity(name, args = {}, depth = 0) {
+export function taskActivity(name, args = {}) {
   if (['end_call','openclaw_end_call','openclaw_live_call_control','cancel_task','current_time','set_speaker_volume'].includes(name)) return 'control';
   if (['memory_search','memory_get'].includes(name)) return 'memory';
   if (['web_search','web_fetch'].includes(name)) return 'web';
   if (name === 'feishu_calendar') return 'calendar';
-  // Wrapped native tools have the same visual identity, without forwarding args.
-  if (name === 'openclaw_tool' && depth === 0) {
-    try { return taskActivity(args.tool, JSON.parse(args.arguments), 1); } catch { return 'background'; }
-  }
   // An actual read-only calendar CLI invocation, not a guess from the user prompt.
   if (name === 'exec' && typeof args?.command === 'string' && !/[;&|`\n$]/u.test(args.command) && /^\s*['"]?lark-cli['"]?\s+['"]?calendar['"]?\s+['"]?\+agenda(?:['"]?\s|['"]?$)/u.test(args.command)) return 'calendar';
   return 'background';
