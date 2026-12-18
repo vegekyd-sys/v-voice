@@ -93,6 +93,11 @@ const count = text => Array.from(words(text)).length;
 export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 120} = {}) {
   let buffer = '', first = true;
   const strong = /[。！？!?；;…\n]/u, weak = /[，,、：:]/u;
+  // The transcript joins requests verbatim, including spaces between English words.
+  const phrase = raw => {
+    const text = clean(unmark(raw));
+    return !first && /^\s/u.test(raw) && /^\p{Script=Latin}/u.test(text) ? ' ' + text : text;
+  };
   const take = () => {
     const out = [];
     for (;;) {
@@ -102,19 +107,28 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
         if (SPEAKABLE.test(chars[index])) seen++;
         if (strong.test(chars[index]) && seen >= (first ? 1 : min)) cut = index;
         else if (weak.test(chars[index]) && seen >= (first ? firstMin : long)) cut = index;
-        else if (seen >= max) cut = index;
+        else if (seen >= max) {
+          cut = index;
+          // At the hard limit the next token may not have arrived yet. Keep the
+          // trailing English word for the next synthesis request, not half a word.
+          if (/\p{Script=Latin}/u.test(chars[index])) {
+            for (let i = index - 1; i > 0 && i >= index - 32; i--) {
+              if (/\s/u.test(chars[i]) && SPEAKABLE.test(chars[i - 1])) { cut = i - 1; break; }
+            }
+          }
+        }
       }
       if (cut < 0) return out;
       // Closing quotes and the like stay with the piece they close.
       while (cut + 1 < chars.length && /[”’」』）)\]"']/u.test(chars[cut + 1])) cut++;
-      const said = clean(unmark(chars.slice(0, cut + 1).join('')));
+      const said = phrase(chars.slice(0, cut + 1).join(''));
       buffer = chars.slice(cut + 1).join('');
       if (SPEAKABLE.test(said)) { out.push(said); first = false; }
     }
   };
   return {
     push(text) { buffer += text; return take(); },
-    flush() { const rest = clean(unmark(buffer)); buffer = ''; if (!SPEAKABLE.test(rest)) return []; first = false; return [rest]; },
+    flush() { const rest = phrase(buffer); buffer = ''; if (!SPEAKABLE.test(rest)) return []; first = false; return [rest]; },
   };
 }
 
