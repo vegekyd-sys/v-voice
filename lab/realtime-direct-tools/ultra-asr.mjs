@@ -153,7 +153,7 @@ function microphoneClock(endWindowMs) {
  * A partial can warm a draft, never supply words for a completed turn.
  */
 export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
-  const {onResult, onDiscard, onPreviewUnavailable, onPreviewEnd, ...common} = options;
+  const {onResult, onDiscard, onLateSentence, onPreviewUnavailable, onPreviewEnd, ...common} = options;
   const endWindowMs = Math.max(300, common.endWindowMs ?? 400);
   const clock = microphoneClock(endWindowMs);
   function deliver(u, recognition) {
@@ -163,6 +163,25 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   }
   let closed = false, previewReady = false, previewLost = false;
   const boundaries = new Map();
+  // The service can acknowledge more audio before sending a delayed final.
+  // Observe duplicate endpoints without holding words, timers or audio, or
+  // letting a late sentence start another response.
+  const recoveryTimes = new Map();
+  function measureLate(event) {
+    if (!recoveryTimes.size) return;
+    for (const u of event.body?.result?.utterances ?? []) {
+      if (u.definite !== true || !Number.isFinite(u.end_time)) continue;
+      for (const [end,at] of recoveryTimes) {
+        if (Math.abs(u.end_time-end)>ALIGN_MS) continue;
+        recoveryTimes.delete(end);
+        const language=u.additions?.language;
+        const kind=!u.text?.trim() ? 'empty' : LANGUAGES.has(language) ? 'foreign' :
+          ['zh-CN','yue-CN','en-US'].includes(language) ? 'bilingual' : 'unknown';
+        onLateSentence({kind,lateMs:Math.round(performance.now()-at)});
+        break;
+      }
+    }
+  }
   let pending, rescue, acknowledged = -1, recoveredThrough = -1;
   function clearRescue() {
     clearTimeout(rescue?.timer);
@@ -194,6 +213,10 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
     through = end;
     clearTimeout(expiry);
     provisionalEnd = -1;
+    if (onLateSentence) {
+      recoveryTimes.set(end,performance.now());
+      if (recoveryTimes.size>8) recoveryTimes.delete(recoveryTimes.keys().next().value);
+    }
     recovered(end, native, at, reason);
   }
   function recovered(end, native, at, reason) {
@@ -363,6 +386,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
   const final = create({...common, endWindowMs, multilingual: true,
     onResult(event) {
       if (closed) return;
+      measureLate(event);
       for (const u of sentences(event, through)) confirm(u);
       // Always process all words in this packet before advancing its clock.
       const duration = event.body?.audio_info?.duration;
@@ -399,6 +423,7 @@ export function multilingualAsr(options, create = o => new VolcAsrStream(o)) {
       if (closed) return;
       closed = true;
       clock.close();
+      recoveryTimes.clear();
       queued = [];
       clearTimeout(expiry);
       clearRescue();

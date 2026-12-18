@@ -106,6 +106,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         for(const key of ['pausedDraft','toolPending','recognized','asrCorrected'])if(typeof event[key]==='boolean')safe[key]=event[key];
         return enqueue({...owner,type:event.type,...safe});
       }
+      if(event.stage==='ultra-asr-late'){
+        if(owner.provider!=='ultra'||!ms(event.lateMs)||!['foreign','bilingual','unknown','empty'].includes(event.kind))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind,lateMs:event.lateMs});
+      }
       if(event.stage==='ultra-asr-discard'){
         if(owner.provider!=='ultra'||!['missing','empty'].includes(event.reason))return false;
         return enqueue({...owner,type:event.type,stage:event.stage,reason:event.reason});

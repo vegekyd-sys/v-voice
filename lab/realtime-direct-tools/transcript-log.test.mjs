@@ -476,11 +476,17 @@ test('only known ASR recovery and discard reasons reach Ultra diagnostics', asyn
  assert(f.log.audit({...skip,reason:'empty'}));
  assert.equal(f.log.audit({...skip,reason:'SECRET'}),false);
  assert.equal(f.log.audit({...skip,voiceSessionId:'v2'}),false);
+ const late={...row,stage:'ultra-asr-late',kind:'foreign',lateMs:126};
+ assert(f.log.audit(late));
+ assert.equal(f.log.audit({...late,kind:'SECRET'}),false);
+ assert.equal(f.log.audit({...late,lateMs:-1}),false);
+ assert.equal(f.log.audit({...late,voiceSessionId:'v2'}),false);
  await f.log.close();
  const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert.deepEqual(rows.filter(r=>r.stage==='ultra-input').map(r=>r.asrRecovered),['passed','timeout','empty','conflict',undefined]);
  assert.deepEqual(rows.filter(r=>r.stage==='ultra-asr-discard').map(r=>r.reason),['missing','empty']);
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-asr-late').map(r=>[r.kind,r.lateMs]),[['foreign',126]]);
 });
 
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{

@@ -495,6 +495,30 @@ function progress(duration, ...lines) {
   return {...event(),body:{audio_info:{duration},result:{utterances:lines}}};
 }
 
+test('a late multilingual final is measured once without changing a recovered answer or logging words',async()=>{
+  const {streams:pair,create}=streams(),heard=[],late=[];
+  const asr=multilingualAsr({
+    onResult:e=>{if(e.recognition)heard.push(e.body.result.utterances[0].text);},
+    onLateSentence:r=>late.push(r),
+  },create);
+  await asr.connect();
+  const [live,multi]=pair;
+  live.onResult(event(line('先',850,{},false)));
+  live.onResult(event(line('第一句',1000)));
+  multi.onResult(progress(1250));
+  const copy=line('PRIVATE',993,{language:'ja-JP'});
+  multi.onResult(event({...copy,definite:false}));
+  multi.onResult(event(line('unrelated',905)));
+  assert.deepEqual(late,[]);
+  multi.onResult(event(copy,line('次の質問',2400,{language:'ja-JP'})));
+  multi.onResult(event(copy));
+  assert.deepEqual(heard,['第一句','次の質問']);
+  assert.equal(late.length,1);
+  assert.ok(Number.isSafeInteger(late[0].lateMs)&&late[0].lateMs>=0);
+  assert.deepEqual(late[0],{lateMs:late[0].lateMs,kind:'foreign'});
+  asr.close();
+});
+
 test('a skipped sentence is recovered once from the corrected native final, in either arrival order', async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   for(const first of ['native','progress']) {

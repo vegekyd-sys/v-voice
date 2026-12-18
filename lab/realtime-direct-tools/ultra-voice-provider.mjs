@@ -514,6 +514,7 @@ export class UltraVoiceBridge {
         this.discardPreview();
       },
       onPreviewEnd: (text, end) => this.speculation?.extend?.(text, end),
+      onLateSentence: ({kind,lateMs}) => request.onDiagnostic?.({stage:'ultra-asr-late',kind,lateMs}),
       onPreviewUnavailable: () => request.onDiagnostic?.({stage: 'ultra-asr-preview-unavailable'}),
     }, recognizer) : recognizer;
     this.resampler = request.inputSampleRate === 16000 ? null : new Pcm24To16Resampler();
