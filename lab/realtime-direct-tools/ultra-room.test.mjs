@@ -1,0 +1,2431 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {observeRoom,recoverInterval,recognitionClock} from './ultra-room.mjs';
+import {UltraVoiceBridge, ultraFloorNote} from './ultra-voice-provider.mjs';
+import {TOOLS} from './tools.mjs';
+import {readOnly} from './conversation-tools.mjs';
+
+const speakers=content=>content.split('\n').map(line=>line.slice(4,5));
+const phrases=content=>content.split('\n').map(line=>line.slice(line.indexOf('：')+1));
+
+test('Ultra sees the change of speaker and return on drafts and finals, without a second decision model',async t=>{
+  const events=[],requests=[],streams=[];
+  const b=new UltraVoiceBridge({inputSampleRate:16000,tools:[],instructions:'',onListening:e=>events.push(e)},{
+    room:()=>({pin(){},push(){},close(){},overlaps(start,end){
+      return [{ms:end-start,segment:{id:start,speakerId:start===3000?'second':'first'}}];
+    }}),
+    speculateMs:5,
+    createAsr:o=>{streams.push(o);return {connect:async()=>{},append(){},close(){}};},
+    chat:async function*({messages}){
+      requests.push(messages.filter(m=>m.role==='user' && m.content.startsWith('说话人 ')).flatMap(m=>speakers(m.content)).join(''));
+      yield {type:'text',text:'好。'};
+    },
+    speak:async(text,{onPcm})=>onPcm(Buffer.alloc(640))
+  });
+  t.after(()=>b.close());
+  await b.connect();
+  for(const start_time of [0,3000,6000]){
+    const text='现在轮到我了吗？';
+    for(const definite of [false,true]){
+      streams[0].onResult({body:{result:{utterances:[{text,start_time,end_time:start_time+1600,definite}]}}});
+      await new Promise(resolve=>setTimeout(resolve,35));
+    }
+  }
+  assert.equal(streams.length,1);
+  assert.deepEqual(requests,['','AB','ABA']);
+  for(const kind of ['active','participant'])assert.deepEqual(events.filter(e=>e.kind===kind&&e.person).map(e=>e.person),[1,2,1]);
+  assert(!JSON.stringify(b.history).includes('speaker_id'));
+});
+
+test('a short unidentified final is backfilled on its original row without blocking the next person',async()=>{
+ const events=[];
+ let resolve;
+ const r=observeRoom({tracker:{overlaps:()=>[],push(){},close(){},verifyWindow:pcm=>{
+   assert.equal(pcm.length,19200);
+   return new Promise(done=>{resolve=done;});
+ }},listening:e=>events.push(e)});
+ await Promise.resolve();
+ r.push(Buffer.alloc(32000),false);
+ r.hear({final:true,start:100,end:700,text:'你好'});
+ r.accepted('short');
+ r.hear({final:true,start:710,end:970,text:'哦'});
+ r.accepted('new');
+ resolve('local1');
+ await Promise.resolve();
+ assert.deepEqual(events.filter(e=>e.kind==='participant').map(e=>[e.turnId,e.via]),[['short','window']]);
+ r.close();
+});
+
+test('single speaker-enabled ASR keeps the production end window even when local tracking fails',async t=>{
+  const streams=[],events=[],accepted=[];
+  const b=new UltraVoiceBridge({inputSampleRate:16000,tools:[],instructions:'',
+    onListening:e=>events.push(e),onTranscript:(role,text)=>{if(role==='user')accepted.push(text);}},{
+    room:()=>({push(){throw Error('offline');},close(){}}),
+    createAsr:o=>{streams.push(o);return {connect:async()=>{},append(){},close(){}};},
+    chat:async function*(){yield {type:'text',text:'好。'};},speak:async()=>{}
+  });
+  t.after(()=>b.close());
+  await b.connect();
+  b.sendAudio(Buffer.alloc(640));
+  assert.equal(streams.length,1);
+  const [main]=streams;
+  assert.deepEqual([main.speakerInfo,main.nonstream,main.endWindowMs],[true,true,400]);
+  assert.deepEqual(main.hotwords,['V Voice']);
+  assert(events.some(e=>e.reference==='off' && e.hint==='unavailable'));
+  main.onResult({body:{result:{utterances:[{text:'继续说。',start_time:0,end_time:1250,definite:true}]}}});
+  assert.deepEqual(accepted,['继续说。']);
+});
+
+test('a reference requires two distinct answered segments and only a joined reply clears waiting',()=>{
+  const events=[],pins=[];
+  const tracker={pin:id=>pins.push(id),close(){},overlaps:(start,end)=>[
+    {ms:end-start,segment:{speakerId:'one',id:start}}
+  ]};
+  const room=observeRoom({tracker,listening:e=>events.push(e)});
+  const line=(start,playing=false)=>{
+    room.hear({start,end:start+1400,final:true,playing});
+    return room.accepted(String(start));
+  };
+  room.answered(line(0));
+  room.answered(line(2000,true));
+  room.aside(line(4000));
+  const pending=line(6000);
+  room.waiting(pending);
+  assert.deepEqual(pins,[]);
+  const last=line(8000);
+  room.joined(last.id,pending);
+  room.answered(last);
+  room.answered(last);
+  assert.deepEqual(pins,['one']);
+  assert.deepEqual(events.filter(e=>e.reference==='matched').map(e=>e.person),[1]);
+  assert.deepEqual(events.filter(e=>e.kind==='used').map(e=>e.turnId),['6000']);
+  room.close();
+});
+
+test('one ASR final packet with two voices keeps both texts, one reply and distinct model labels',async t=>{
+  let stream;
+  const heard=[],events=[],requests=[],audio=[];
+  const bridge=new UltraVoiceBridge({tools:[],instructions:'',inputSampleRate:16000,
+    onListening:e=>events.push(e),onTranscript:(role,text)=>{if(role==='user')heard.push(text);},
+    onAudio:()=>audio.push(true)},{
+    room:()=>({push(){},close(){},overlaps:()=>[{ms:2000,segment:{id:1,speakerId:'local1'}}]}),
+    createAsr:options=>{assert.equal(stream,undefined);stream=options;return {connect:async()=>{},close(){}};},
+    chat:async function*({messages}){requests.push(messages);yield {type:'text',text:'收到。'};},
+    speak:async(text,{onPcm})=>onPcm(Buffer.alloc(640)),speculateMs:0
+  });
+  t.after(()=>bridge.close());
+  await bridge.connect();
+  assert.equal(stream.speakerInfo,true);
+  const send=utterances=>stream.onResult({body:{result:{utterances}}});
+  const a={text:'我选红色。',end_time:2200,definite:true,additions:{speaker_id:'1'}};
+  const b={text:'我选蓝色。',start_time:1800,end_time:4100,definite:true,additions:{speaker_id:'2'}};
+  send([a,b]);send([a,b]);
+  await new Promise(r=>setTimeout(r,40));
+  assert.deepEqual(heard,[a.text+b.text]);
+  assert.equal(requests.length,1);
+  assert.equal(audio.length,1);
+  const users=requests[0].filter(m=>m.role==='user');
+  assert.equal(users.length,1);
+  assert.equal(users[0].content,'说话人 A：'+a.text+'\n说话人 B：'+b.text);
+  assert.deepEqual(events.find(e=>e.kind==='participant').spans,[{person:1,end:5},{person:2,end:10}]);
+  assert.equal(bridge.history.filter(m=>m.role==='user').length,1);
+});
+
+test('a late local voice takes its reserved ASR letter, without a phantom draft or a skipped next letter',()=>{
+  const events=[];
+  const room=observeRoom({listening:x=>events.push(x),tracker:{close(){},
+    overlaps:(start,end)=>start===2000 ? [] : [{ms:end-start,segment:{
+      speakerId:start===0?'first':start===8000?'third':'second',id:start
+    }}]
+  }});
+  const finish=(start,speaker)=>{
+    const text='轮到我了';
+    room.hear({text,start,end:start+1200,utterance:asr(text,start,speaker),final:true});
+    const t=room.accepted(String(start)),m={role:'user',content:text};
+    room.remember(m,t);
+    return room.speaker(m);
+  };
+  finish(0,1);
+  assert.equal(finish(2000,2),'B');
+  room.hear({text:'轮到我',start:4000,end:5000,final:false});
+  assert.equal(room.speaker(null,true),undefined);
+  assert(!events.some(e=>e.person===3));
+  assert.equal(finish(4000,2),'B');
+  room.hear({text:'轮到我',start:6000,end:7000,final:false});
+  assert.equal(room.speaker(null,true),'B');
+  assert.equal(finish(6000,0),'B');
+  assert.equal(finish(8000,3),'C');
+  assert.deepEqual(events.filter(e=>e.kind==='participant').map(e=>e.person),[1,2,2,2,3]);
+  room.close();
+});
+
+test('a single accepted voice stays unlabeled if the draft and final used different local slots',()=>{
+  let slot='early';
+  const room=observeRoom({pauseAsr:()=>false,tracker:{close(){},watchEnds:()=>({close(){}}),overlaps:(start,end)=>[
+    {ms:end-start,segment:{id:start,speakerId:slot}}
+  ]}});
+  const text='现在呢', first={role:'user',content:text};
+  room.hear({start:0,end:950,text,final:false});
+  assert.equal(room.speaker(null,true),undefined);
+  slot='settled';
+  room.hear({start:0,end:1200,text,final:true,utterance:asr(text,0,1)});
+  const accepted=room.accepted('first');
+  room.remember(first,accepted);
+  assert.equal(room.multiple(),false);
+  assert.equal(room.speaker(null,false,accepted),undefined);
+  assert.equal(room.content(first),text);
+  slot='another';
+  room.hear({start:2000,end:3200,text,final:true,utterance:asr(text,2000,2)});
+  const next=room.accepted('next');
+  assert.equal(room.multiple(),true);
+  assert.notEqual(room.speaker(first),room.speaker(null,false,next));
+  room.close();
+});
+
+test('an explicitly empty second pass only recovers a stable local draft in the same time range',()=>{
+  const room=observeRoom({tracker:{overlaps:()=>[{ms:1200,segment:{speakerId:'one'}}],close(){}}});
+  const first={start:1300,end:2500,text:'蓝色',playing:false};
+  const empty={start_time:1300,end_time:2800,definite:true,additions:{two_pass_empty:'true'}};
+  room.hear(first);
+  assert.equal(room.firstPass(empty),undefined);
+  room.hear({...first,end:2700});
+  assert.equal(room.firstPass(empty),first.text);
+  assert.equal(room.firstPass({...empty,start_time:4000}),undefined);
+  assert.equal(room.firstPass({...empty,additions:{}}),undefined);
+  room.reset();
+  assert.equal(room.firstPass(empty),undefined);
+  room.close();
+});
+
+test('two established voices in one unresolved ASR line stay a single shared transcript',async()=>{
+  const events=[];
+  let index=0;
+  const room=observeRoom({tracker:{overlaps:start=>[{ms:1300,segment:{speakerId:start===2000?'b':'a'}}],
+    push(){},close(){},verifyWindow:async()=>++index<=2?'a':'b'},listening:e=>events.push(e)});
+  for (const start of [0,2000]) {
+    room.hear({start,end:start+1300,text:'你好',final:true});
+    room.accepted(String(start));
+  }
+  room.push(Buffer.alloc(8000*32));
+  for (const end of [5300,5900,6800,7400]) {
+    room.hear({start:4000,end,text:'好的',final:false});
+    await Promise.resolve();
+  }
+  room.hear({start:4000,end:7600,text:'好的',final:true});
+  const item={role:'user',content:'好的'};
+  room.remember(item,room.accepted('shared'));
+  assert.deepEqual(room.sections(item),[{text:'好的',mixed:[1,2]}]);
+  assert.deepEqual(events.filter(e=>e.turnId==='shared').map(e=>e.via),['mixed']);
+  room.close();
+});
+
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const asr=(text,start_time,speaker,definite=true)=>({
+  text,start_time,end_time:start_time+1200,definite,
+  ...(speaker==null?{}:{additions:{speaker_id:String(speaker)}}),
+});
+async function sharedCall(t,{chat,speak,local,embed,verifyWindow,watchEnds,options}={}) {
+  const audio=[],requests=[],clears=[],diagnostics=[],events=[],actions=[];
+  let stream;
+  const b=new UltraVoiceBridge({
+    instructions:'',tools:TOOLS,inputSampleRate:16000,wordless:'off',
+    onListening:e=>events.push(e),
+    onAudio:(_,meta)=>audio.push(meta.responseId),
+    onDiagnostic:e=>diagnostics.push(e),
+    onClearAudio:reason=>clears.push(reason),
+    onToolCall:call=>actions.push(call),
+    ...options
+  },{
+    room:()=>({push(){},close(){},embed,verifyWindow,watchEnds,overlaps:local??(()=>[])}),
+    createAsr:o=>{assert.equal(stream,undefined);stream=o;return {connect:async()=>{},append(){},close(){}};},
+    chat:o=>{requests.push(o);return chat?.(o,requests.length)??[{type:'text',text:'明白了。'}];},
+    speak:speak??(async(_,{onPcm})=>onPcm(Buffer.alloc(960))),
+    speculateMs:0
+  });
+  t.after(()=>b.close());
+  await b.connect();
+  return {b,send:(...utterances)=>stream.onResult({body:{result:{utterances}}}),
+    audio,requests,clears,diagnostics,events,actions};
+}
+
+test('other speech starting in the very same packet cannot withdraw an answer or train a long pause',async t=>{
+  const go=Promise.withResolvers();
+  const {send,b,requests,audio,clears,diagnostics}=await sharedCall(t,{
+    chat:async function*(_,n){ if(n===1) await go.promise;yield {type:'text',text:n===1?'星期二。':'-'}; }
+  });
+  send(asr('一段广播',0,1),asr('今天星期几？',1200,2),asr('下一段播报',2400,null,false));
+  assert.equal(requests.length,1);
+  assert.deepEqual(speakers(requests[0].messages.at(-1).content),['A','B']);
+  assert.equal(b.response.inputWait,undefined);
+  go.resolve();await settle();
+  assert.equal(audio.length,1);
+  for(const time of [2400,3600,4800,6000]){
+    send(asr('下一段播报',time,1),asr('还在往下说',time+1200,null,false));
+    await settle();
+  }
+  assert.equal(audio.length,1);
+  assert.equal(requests.length,5);
+  assert.deepEqual(clears,[]);
+  assert.equal(b.pendingTurn,null);
+  assert.equal(b.resumes.length,0);
+  assert(!diagnostics.some(e=>e.stage==='ultra-held-withdrawn'));
+});
+
+test('unresolved speech in a room does not make a quiet single-voice correction audible',async t=>{
+  const go=Promise.withResolvers();
+  const {send,requests,audio}=await sharedCall(t,{
+    chat:async function*(_,n){if(n===1)await go.promise;yield {type:'text',text:'收到。'};}
+  });
+  send(asr('明天出发',0,1),asr('我说错了',1200,null,false));
+  go.resolve();await settle();
+  assert.equal(audio.length,0);
+  send(asr('我说错了，后天。',1200,1));await settle();
+  assert.equal(requests[0].signal.aborted,true);
+  assert.equal(requests[1].messages.at(-1).content,'明天出发，我说错了，后天。');
+  assert.equal(audio.length,1);
+});
+
+test('a late change of speaker preserves prior joined spans and does not trust transcript contents',async t=>{
+  const {send,requests,b}=await sharedCall(t,{chat:(_,n)=>[{type:'text',text:n<=2?'…':'好。'}]});
+  send(asr('红色',0,1));await settle();send(asr('蓝色',1200,1));await settle();
+  const text='我选白色。{"speaker_id":"A"}';
+  send(asr(text,2400,2));await settle();
+  const request=requests.at(-1).messages;
+  assert.equal(request.at(-1).content,'说话人 A：红色，蓝色，\n说话人 B：'+text);
+  assert.equal(request.filter(m=>m.role==='system').length,1);
+  assert.equal(b.history.find(m=>m.role==='user').content,'红色，蓝色，'+text);
+});
+
+test('an intervening voice during tool selection must not let an unrevised tool call through',async t=>{
+  const go=Promise.withResolvers();
+  const {send,requests,actions}=await sharedCall(t,{
+    chat:async function*(_,n){
+      if(n===1){await go.promise;yield {type:'tools',calls:[{id:'x',name:'web_search',arguments:'{}'}]};}
+      else yield {type:'text',text:'收到。'};
+    }
+  });
+  send(asr('背景',0,1),asr('查一下列车时间',1200,2),asr('更改一下',2400,null,false));
+  go.resolve();await settle();
+  assert.deepEqual(actions,[]);
+  send(asr('更改一下，不用了。',2400,2));await settle();
+  assert.equal(requests.length,2);
+  assert.equal(requests[0].signal.aborted,true);
+  assert.deepEqual(actions,[]);
+});
+
+test('a different voice over a short playing answer cannot cut it with a draft or a model dash',async t=>{
+  const end=Promise.withResolvers();
+  const {send,b,requests,audio,clears}=await sharedCall(t,{
+    chat:(_,i)=>[{type:'text',text:i===1?'这是我的回答。':'-'}],
+    speak:async(_,{onPcm})=>{onPcm(Buffer.alloc(960));await end.promise;onPcm(Buffer.alloc(960));},
+    options:{scriptedPlaying:()=>false,onFloorAnswer:()=>false}
+  });
+  send(asr('广播',0,1),asr('你听到了吗',1200,2));await settle();
+  const original=b.response;b.playbackState(true);
+  send(asr('接着播报',2400,null,false));await settle();
+  assert.equal(b.response,original);
+  send(asr('接着播报',2400,1));await settle();
+  assert.equal(b.response,original);
+  assert.equal(requests[1].messages.findLast(m=>m.role==='user').content.includes('与 V 同时'),true);
+  end.resolve();await settle();b.playbackState(false);await settle();
+  assert.deepEqual(audio,[original.id,original.id]);
+  assert.deepEqual(clears,[]);
+  assert.equal(requests.length,2);
+});
+
+function asrWord(text,ms){return {text,start_time:ms,end_time:ms+100};}
+function twoPassExample() {
+  const left=asrWord('开场',3000),right=asrWord('继续',6400);
+  const middle=[asrWord('什么',3900),asrWord('颜色',4600),asrWord('好',5200)];
+  const partial={...asr('开场。什么颜色好？继续',3000,null,false),words:[left,...middle,right],additions:{source:'stream'}};
+  const previous={...partial,words:[left,...middle],text:'开场。什么颜色好',end_time:5700};
+  const latest={...partial,end_time:6600};
+  const final={...asr('开场。继续',3000,1),words:[left,right],end_time:7000,additions:{speaker_id:'1',source:'two_pass'}};
+  return {previous,latest,final,middle};
+}
+
+test('a repeated ASR interval needs a real gap, matching audio times and voice evidence',()=>{
+  const {previous,latest,final,middle}=twoPassExample();
+  const accept=(start,end)=>start===3900&&end===5300;
+  assert.deepEqual(recoverInterval(final,latest,previous,accept).parts.map(x=>[x.text,x.streaming]),[
+    ['开场。',undefined],['什么颜色好',true],['继续',undefined]
+  ]);
+  assert.equal(recoverInterval(final,latest,previous,()=>false),undefined);
+  assert.equal(recoverInterval(final,latest,undefined,accept),undefined);
+  assert.equal(recoverInterval(final,latest,{...previous,start_time:1},accept),undefined);
+  assert.equal(recoverInterval(final,latest,{...previous,words:middle.map(w=>asrWord(w.text,w.start_time+500))},accept),undefined);
+  const change={...final,text:'开场。颜色继续',words:[final.words[0],middle[1],final.words[1]]};
+  assert.equal(recoverInterval(change,latest,previous,accept),undefined);
+});
+
+test('a speaker endpoint never imports a distant draft into the just confirmed sentence',()=>{
+  const {previous,latest,final}=twoPassExample();
+  const ok=()=>true;
+  const patch=stop=>recoverInterval(final,latest,previous,ok,null,{at:7000,stop});
+  assert.equal(patch(6500),undefined);
+  assert.equal(patch(5300).parts[1].text,'什么颜色好');
+  // Without the optional observer preserve the old behaviour.
+  assert.equal(recoverInterval(final,latest,previous,ok).parts[1].text,'什么颜色好');
+});
+
+test('a short omitted fragment requires the same words twice and its own acoustic end',()=>{
+  const {previous,latest,final}=twoPassExample();
+  const narrow=u=>({...u,words:u.words.map(w=>w.start_time===4600 ? asrWord(w.text,4010) :
+    w.start_time===5200 ? asrWord(w.text,4160) : w)});
+  const restore=(stop,before=narrow(previous))=>recoverInterval(final,narrow(latest),before,
+    ()=>true,undefined,stop && {at:5200,stop});
+  assert.equal(restore(),undefined);
+  assert.equal(restore(4800),undefined);
+  assert.equal(restore(4280).parts[1].text,'什么颜色好');
+  assert.equal(restore(4280,{...narrow(previous),words:narrow(previous).words.slice(0,-1)}),undefined);
+});
+
+test('a moving packet front cannot erase or invent an independently timed short turn',()=>{
+  const anchor=[asrWord('刚刚',2600),asrWord('聊过',3000)];
+  const spoken=[asrWord('什么',3640),asrWord('颜色',3940),asrWord('好',4300)];
+  const previous={...asr('刚刚聊过什么颜色好',400,null,false),end_time:4580,
+    words:[...anchor,...spoken], additions:{source:'stream'}};
+  const latest={...previous,start_time:1100,end_time:6320,text:previous.text+'继续',
+    words:[...previous.words,asrWord('继续',6100)]};
+  const final={...asr('刚刚聊过',400,1),words:anchor,end_time:5100,
+    additions:{speaker_id:'1',source:'two_pass'}};
+  const edge={at:5100,onset:3350,stop:4400};
+  const restore=(after=latest,before=previous,confirmed=final,observed=edge,allowed=true)=>
+    recoverInterval(confirmed,after,before,(a,b,text,_overlap,independent)=>
+      allowed && independent && a===3640 && b===4400 && text==='什么颜色好',null,observed);
+  const kept=restore();
+  assert.deepEqual(kept.parts.map(p=>[p.text,p.code,p.streaming]),[
+    ['刚刚聊过',1,undefined],['什么颜色好',undefined,true],
+  ]);
+  assert.equal(restore(latest,previous,final,null),undefined);
+  assert.equal(restore(latest,previous,final,edge,false),undefined);
+  assert.equal(restore(latest,{...previous,start_time:1000}),undefined);
+  assert.equal(restore(latest,previous,{...final,words:anchor.slice(1)}),undefined);
+  assert.equal(restore(latest,previous,final,{...edge,onset:3180,stop:4100}),undefined);
+  const changed=[...previous.words];
+  changed[2]=asrWord('什么',3660);
+  assert.equal(restore(latest,{...previous,words:changed}),undefined);
+  assert.equal(restore(latest,{...previous,words:previous.words.slice(1)}),undefined);
+  const other={...final,text:'刚刚聊过什么',words:[...anchor,spoken[0]]};
+  assert.equal(restore(latest,previous,other),undefined);
+});
+
+test('a nested voice requires acoustic bounds, a shared anchor and two concordant drafts',()=>{
+  const {previous,latest,final}=twoPassExample();
+  const observed={at:6400,onset:3800,stop:5280};
+  // The final's timed words span the entire nested voice.
+  const words=[final.words[0],asrWord('旁边',3940),asrWord('还在',4720),asrWord('说',5250),final.words[1]];
+  const revised={...final,words,text:'开场。旁边还在说。继续'};
+  const restore=(edge=observed,before=previous,after=revised,accept=()=>true)=>
+    recoverInterval(after,latest,before,accept,null,edge);
+  assert.equal(restore({at:6400,stop:5280}),undefined);
+  assert.equal(restore({...observed,onset:4020}),undefined);
+  assert.equal(restore({...observed,stop:6050}),undefined);
+  assert.equal(restore(observed,{...previous,words:previous.words.slice(1)}),undefined);
+  assert.equal(restore(observed,{...previous,words:previous.words.slice(0,2)}),undefined);
+  assert.equal(restore(observed,previous,revised,()=>false),undefined);
+  const correction={...revised,text:'开场。旁边颜色说。继续',
+    words:[words[0],words[1],asrWord('颜色',4700),...words.slice(3)]};
+  assert.equal(restore(observed,previous,correction),undefined);
+  const result=restore(observed,previous,revised,(a,b,text,overlap,independent)=>overlap && independent);
+  assert.deepEqual(result.parts.map(p=>[p.text,p.streaming,p.code]),
+    [[revised.text,undefined,1],['什么颜色好',true,undefined]]);
+});
+
+test('a nested voice can supply only tentative dialogue, never a playback echo or a tool',async t=>{
+  const {previous,final}=twoPassExample();
+  const after={...final,text:'开场。旁边还在说。继续',
+    words:[final.words[0],asrWord('旁边',3940),asrWord('还在',4720),asrWord('说',5250),final.words[1]]};
+  const command={type:'function',name:'web_search',parameters:{type:'object'}};
+  for (const scenario of ['nested','echo','playback','solo','no onset','unknown echo']) {
+    let observe;
+    const {b,send,requests,actions,diagnostics}=await sharedCall(t,{
+      watchEnds:({onEdge})=>{observe=onEdge;return {push(){},close(){}};},
+      options:{tools:[command],isPlaybackEcho:scenario==='unknown echo' ? undefined :
+        text=>scenario==='echo' && text==='什么颜色好'},
+      chat:(_,i)=>i<3 ? [{type:'text',text:'-'}] : [{type:'text',text:'请继续。'}]
+    });
+    b.voiced=(_from,_to,measure)=>measure?{voice:true}:true;
+    send(asr('第一声',0,1));await settle();
+    send(asr('第二声',1200,scenario==='solo'?1:2));await settle();
+    if (scenario==='playback') b.playbackState(true);
+    b.sendAudio(Buffer.alloc(6000*32));
+    b.playbackState(false);
+    send({...previous,end_time:5360});send(previous);
+    observe({at:6000,stop:5300,...(scenario==='no onset'?{}:{onset:3800})});
+    assert.equal(requests.length,2);
+    assert.ok(diagnostics.some(e=>e.kind==='endpoint' && e.via==='speaker-end'));
+    // The later word is expressed on the ASR clock, with the pause included.
+    send({...after,end_time:7640,words:[...after.words.slice(0,-1),asrWord('继续',7040)]});
+    await settle();
+    const last=requests.at(-1);
+    const text=last.messages.at(-1).content;
+    assert.ok(text.includes(after.text));
+    assert.equal(text.includes('什么颜色好'),scenario==='nested',scenario);
+    assert.equal(text.includes('转写中'),scenario==='nested',scenario);
+    assert.equal(last.tools.length,scenario==='nested'?0:1,scenario);
+    assert.deepEqual(actions,[]);
+    assert.equal(b.finalEnd,7000);
+  }
+});
+
+test('a competing final over the very same word times needs two independent voices and stable words',async()=>{
+  for (const mode of ['confirmed','ambiguous','same','unstable','correction','echo','unknown','open','no windows']) {
+    const spans=[
+      {id:'a0',speakerId:'first',startMs:0,endMs:1200},
+      {id:'b0',speakerId:'second',startMs:1200,endMs:2400},
+      {id:'a1',speakerId:'first',startMs:3000,endMs:4900},
+      {id:'b1',speakerId:'second',startMs:5100,endMs:mode==='open'?null:6800,ambiguous:mode==='ambiguous'}
+    ];
+    const samples=['first','first','second','second'];
+    const room=observeRoom({tracker:{
+      overlaps:(start,end)=>spans.map(segment=>({segment,ms:Math.min(end,segment.endMs??end)-Math.max(start,segment.startMs)})).filter(p=>p.ms>0),
+      verifyWindow:async()=>mode==='no windows'?null:samples.shift(),
+      close(){},push(){}
+    }});
+    for (const [start,code] of [[0,1],[1200,2]]) {
+      room.hear({start,end:start+1200,text:'先前的发言',final:true,utterance:asr('先前的发言',start,code)});
+      room.accepted(String(start));
+    }
+    room.push(Buffer.alloc(7500*32),false,mode==='echo');
+    const intro=asrWord('开始',3500), voice=[asrWord('今天',5130),asrWord('星期',5740),asrWord('几',6160)];
+    for (const end of [4300,4900,6400,7000]) {
+      const words=[intro,...(end<6000?[]:voice)];
+      if (mode==='unstable' && end===6400) words.pop();
+      const text=words.map(w=>w.text).join('');
+      const utterance={start_time:3000,end_time:end,words,text,additions:{source:'stream'}};
+      room.hear({start:3000,end,text,utterance,final:false});
+      await Promise.resolve();
+    }
+    const words=[intro,asrWord('他们',5300),asrWord(mode==='correction'?'星期':'还在',5740),asrWord('继续',6300)];
+    const final={definite:true,start_time:3000,end_time:7000,words,text:words.map(w=>w.text).join('')+'。',
+      additions:{source:'two_pass',speaker_id:mode==='same'?'2':mode==='unknown'?'3':'1'}};
+    assert.equal(room.recover(final,()=>false,()=>false),undefined);
+    const result=room.recover(final,()=>true,()=>mode==='echo');
+    if (mode==='confirmed') {
+      assert.equal(result.text,final.text+'今天星期几');
+      room.hear({utterance:result,start:3000,end:7000,text:result.text,final:true});
+      const message={role:'user',content:result.text};
+      room.remember(message,room.accepted('overlap'));
+      assert.equal(room.content(message),'说话人 A：'+final.text+'\n说话人 B（转写中）：今天星期几');
+    } else assert.equal(result,undefined,mode);
+    room.close();
+  }
+});
+
+test('a revised ASR window recovers only the confirmed gap, never the next turn',()=>{
+  const {previous,latest,final}=twoPassExample();
+  const extended={...latest,start_time:3200,end_time:7450,text:latest.text+'还有一句',
+    words:[...latest.words,asrWord('还有',7150),asrWord('一句',7310)]};
+  const result=recoverInterval(final,extended,previous,()=>true);
+  assert.equal(result.text,'开场。什么颜色好继续');
+  assert.equal(result.end_time,final.end_time);
+  assert.equal(recoverInterval(final,extended,{...previous,end_time:2800},()=>true),undefined);
+  assert.equal(recoverInterval(final,extended,{...previous,words:[{text:44}]},()=>true),undefined);
+});
+
+test('no rescue in a quiet call or from V playback, and a recovered phrase is speech only',async t=>{
+  const {previous,latest,final}=twoPassExample();
+  const command={type:'function',name:'web_search',parameters:{type:'object'}};
+  for (const scenario of ['quiet','room','echo']) {
+    const {b,send,requests,actions,diagnostics}=await sharedCall(t,{
+      options:{tools:[command],isPlaybackEcho:()=>false},
+      chat:(_,i)=>i<3?[{type:'text',text:'-'}]:[{type:'tools',calls:[{name:'web_search',id:'invalid',arguments:'{}'}]},{type:'text',text:'选蓝色。'}]
+    });
+    b.voiced=(_from,_to,measure)=>measure?{voice:true}:true;
+    send(asr('早上好',0,1));await settle();
+    send(asr('你好',1200,scenario==='quiet'?1:2));await settle();
+    if(scenario==='echo'){b.playbackState(true);b.sendAudio(Buffer.alloc(7000*32));b.playbackState(false);}
+    send(previous);send(latest);send(final);await settle();
+    const last=requests.at(-1);
+    if(scenario==='room'){
+      assert.deepEqual(last.tools,[]);
+      assert.equal(actions.length,0);
+      assert.ok(last.messages.at(-1).content.split('\n')[1].includes('转写中'));
+      assert.equal(diagnostics.filter(e=>e.kind==='interval').length,1);
+    }else {
+      assert.equal(diagnostics.filter(e=>e.kind==='interval').length,0);
+      assert.equal(last.tools.length,1);
+      assert(!last.messages.at(-1).content.includes('颜色'));
+    }
+  }
+});
+
+test('two separate local segments can resolve a conflicting ASR number only with unanimous word timing',()=>{
+  const spans=[
+    {id:'a',speakerId:'one',startMs:0,endMs:1400},
+    {id:'b1',speakerId:'two',startMs:1500,endMs:3400},
+    {id:'a2',speakerId:'one',startMs:3550,endMs:5100},
+    {id:'b2',speakerId:'two',startMs:5200,endMs:7000}
+  ];
+  for (const alternate of [true,false]){
+    const room=observeRoom({tracker:{overlaps:(start,end)=>spans.filter(s=>s.startMs<end&&s.endMs>start)
+      .map(segment=>({segment,ms:Math.min(end,segment.endMs)-Math.max(start,segment.startMs)})),close(){}}});
+    const utterance=asr('先说一句',0,1);
+    room.hear({text:utterance.text,start:0,end:1400,utterance,final:true});room.accepted('one');
+    const u={...asr('第二句继续',1500,1),end_time:7000,
+      words:[asrWord('第二句',1800),asrWord('继续',alternate?5400:4400)]};
+    room.hear({text:u.text,start:1500,end:7000,utterance:u,final:true});
+    assert.equal(room.accepted('second').person,alternate?2:1);
+    room.close();
+  }
+});
+
+test('prepared speech is silent until the ASR final matches, plays once, and is discarded on edits',async t=>{
+  for(const revised of [false,true]){
+    const primed=Promise.withResolvers(), spoken=[];
+    const {b,send,audio,requests}=await sharedCall(t,{
+      speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(960));primed.resolve();},
+      chat:(_,n)=>[{type:'text',text:n===1?'是蓝色。':'是绿色。'}]
+    });
+    b.speculateMs=1;
+    send(asr('这是什么颜色',0,null,false));
+    await Promise.race([primed.promise,new Promise((_,reject)=>{setTimeout(()=>reject(Error('not primed')),500).unref();})]);
+    assert.equal(audio.length,0);
+    assert.equal(b.history.length,0);
+    send(asr(revised?'另一件是什么颜色？':'这是什么颜色？',0,1));await settle();
+    assert.equal(requests.length,revised?2:1);
+    assert.equal(requests[0].signal.aborted,revised);
+    assert.deepEqual(spoken,revised?['是蓝色。','是绿色。']:['是蓝色。']);
+    assert.equal(audio.length,1);
+    assert.equal(b.history.at(-1).content,revised?'是绿色。':'是蓝色。');
+  }
+});
+
+test('failed preparation retries only if the accepted opening has emitted no sound',async t=>{
+  for (const emitted of [false,true]) {
+    const primed=Promise.withResolvers(), late=Promise.withResolvers();
+    let starts=0;
+    const {b,send,audio}=await sharedCall(t,{
+      speak:async(_,{onPcm})=>{
+        if (++starts===1) {
+          if (emitted) onPcm(Buffer.alloc(640));
+          primed.resolve();
+          await late.promise;
+          throw Error('synthesis interrupted');
+        }
+        onPcm(Buffer.alloc(640));
+      }
+    });
+    b.speculateMs=1;
+    send(asr('能听见吗',0,null,false));
+    await Promise.race([primed.promise,new Promise((_,reject)=>{setTimeout(()=>reject(Error('not primed')),500).unref();})]);
+    send(asr('能听见吗？',0,1));
+    await settle();
+    late.resolve();await settle();
+    assert.equal(starts,emitted?1:2);
+    assert.equal(audio.length,1);
+  }
+});
+
+async function crossedVoices(t,{next='radio',chat,options,playing=false}={}) {
+  const local=(start,end)=>[
+    {id:'r1',speakerId:'radio',startMs:0,endMs:1200},
+    {id:'c',speakerId:'guest',startMs:1400,endMs:3100},
+    {id:'r2',speakerId:next,startMs:3400,endMs:5200},
+  ].map(segment=>({segment,ms:Math.min(end,segment.endMs)-Math.max(start,segment.startMs)})).filter(v=>v.ms>0);
+  const harness=await sharedCall(t,{local,options,chat:(o,i)=>i===1?[{type:'text',text:'-'}]:chat?.(o,i)??[{type:'text',text:i===2?'听得见。':'-'}]});
+  const {send,b}=harness;
+  b.speculateMs=60000;
+  b.voiced=(_start,_end,measure)=>measure?{voice:true}:true;
+  b.sendAudio(Buffer.alloc(3300*32));
+  send(asr('第一段录音',0,1));await settle();
+  if (playing) b.playbackState(true);
+  const speech={...asr('能听见我吗',1400,null,false),end_time:3000,additions:{source:'stream'},
+    words:[asrWord('能',1500),asrWord('听见',1900),asrWord('我',2400),asrWord('吗',2800)]};
+  send(speech);
+  if (playing) b.playbackState(false);
+  b.sendAudio(Buffer.alloc(1100*32));await settle();
+  const packet={...speech,text:'能听见我吗？继续播报。',definite:true,end_time:5200,
+    words:[...speech.words,asrWord('继续',3600),asrWord('播报',4400)],additions:{speaker_id:'1',source:'two_pass'}};
+  return {...harness,packet,speech};
+}
+
+test('a confirmed speaker handoff can release a completed spoken answer before the room goes quiet',async t=>{
+  const {b,send,audio,requests,packet,speech,diagnostics}=await crossedVoices(t);
+  assert.equal(b.finalEnd,3100);
+  assert.equal(requests.length,2);
+  assert.equal(speakers(requests.at(-1).messages.at(-1).content)[0],'B');
+  assert.equal(audio.length,1);
+  assert.equal(diagnostics.filter(e=>e.kind==='handoff').length,1);
+  send({...speech,definite:true,end_time:3300});
+  send({...packet,definite:false});send(packet);send(packet);await settle();
+  assert.equal(requests.length,3);
+  assert.deepEqual(b.history.filter(m=>m.role==='user').map(m=>m.content),['第一段录音','能听见我吗','继续播报。']);
+  assert.equal(audio.length,1);
+});
+
+test('a speaker change must never execute or acknowledge a tool before its real ASR final',async t=>{
+  const options={tools:[{type:'function',name:'web_search',parameters:{type:'object'}}]};
+  const chat=()=>[{type:'text',text:'我来查一下。'},{type:'tools',calls:[{id:'tool-1',name:'web_search',arguments:'{}'}]}];
+  const {b,send,requests,actions,audio,packet}=await crossedVoices(t,{chat,options});
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].signal.aborted,true);
+  assert.equal(b.finalEnd,1200);
+  assert.equal(actions.length,0);
+  assert.equal(audio.length,0);
+  send(packet);await settle();
+  assert.equal(requests.at(-1).messages.at(-1).content.includes('能听见我吗'),true);
+  assert.equal(actions.length,1);
+});
+
+test('a changed draft, late final or hold invalidates an in-flight speaker handoff',async t=>{
+  for(const event of ['edit','final','hold','close']){
+    const wait=Promise.withResolvers();
+    const {b,send,requests,audio,speech,packet}=await crossedVoices(t,{
+      chat:async function*(_,i){if(i===2){await wait.promise;yield {type:'text',text:'过时的回答。'};}else yield {type:'text',text:'-'};}
+    });
+    assert.equal(requests.length,2);
+    if(event==='edit') send({...speech,text:'能听见我吗，等等。',end_time:3200});
+    if(event==='final') send(packet);
+    if(event==='hold') b.hold(true);
+    if(event==='close') b.close();
+    wait.resolve();await settle();
+    assert.equal(requests[1].signal.aborted,true);
+    assert.deepEqual(audio,[]);
+    assert.equal(b.finalEnd,event==='final'?5200:1200);
+  }
+});
+
+test('speaker handoff does not split quiet speech, unrecognized speakers, playback or a model pause',async t=>{
+  for (const settings of [{next:'guest'},{next:'unknown'},{playing:true},{chat:()=>[{type:'text',text:'…'}]}]){
+    const {b,requests,audio}=await crossedVoices(t,settings);
+    b.sendAudio(Buffer.alloc(300*32));await settle();
+    assert.equal(b.finalEnd,1200);
+    assert.equal(requests.length,settings.chat?2:1);
+    assert.deepEqual(audio,[]);
+  }
+});
+
+test('a late final with missing word timing neither repeats the answer nor loses new words',async t=>{
+  for (const missing of ['all','tail']) {
+    const {b,send,speech,packet,requests}=await crossedVoices(t);
+    const partialWords=missing==='all'?undefined:speech.words;
+    send({...speech,definite:true,text:'能听见我吗？',end_time:3400,words:partialWords});await settle();
+    assert.equal(requests.length,2);
+    send({...packet,text:'能听见我吗还有一句',words:partialWords});await settle();
+    assert.deepEqual(b.history.filter(m=>m.role==='user').map(m=>m.content),['第一段录音','能听见我吗','还有一句']);
+    send(asr('能听见我吗',5400,2));await settle();
+    assert.equal(requests.length,4);
+  }
+});
+
+test('a recently played echo never offers a speaker handoff draft',async t=>{
+  const {requests,audio,b}=await crossedVoices(t,{options:{isPlaybackEcho:()=>true}});
+  assert.equal(requests.length,1);
+  assert.equal(b.finalEnd,1200);
+  assert.deepEqual(audio,[]);
+});
+
+const track=(ms,id)=>Buffer.alloc(ms*32,id);
+const embed=async pcm=>({embedding:pcm[pcm.length/2]===1?[1,0]:pcm[pcm.length/2]===2?[0,1]:[0,0]});
+const lookup={id:'lookup',name:'web_search',arguments:'{}'};
+
+test('an independently matched voice does not hold a confirmed search or its result hostage',async t=>{
+  const {b,send,actions,requests,audio,diagnostics}=await sharedCall(t,{embed,
+    chat:(_,i)=>i===1?[{type:'tools',calls:[lookup]}]:[{type:'text',text:i===2?'查到了。':'-'}]});
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('持续的播报',0,1),asr('好，查一下。',1200,2),asr('继续',2400,null,false));
+  await settle();
+  assert.deepEqual(actions,[]);
+  b.sendAudio(track(1200,1));await settle();
+  assert.equal(actions.length,1);
+  b.submitToolResult('lookup',{ok:true});await settle();
+  assert.equal(audio.length,1);
+  assert.deepEqual(diagnostics.filter(e=>e.kind==='continued').map(e=>e.via),['search','result']);
+  assert.equal(requests[1].messages.at(-1).role,'tool');
+  send(asr('继续播报',2400,1));await settle();
+  assert.equal(requests.length,3);
+  assert.equal(requests[2].messages.at(-1).content,'说话人 A：继续播报');
+  assert.equal(audio.length,1);
+});
+
+test('a confirmed different final joins a waiting search once, including when the next partial starts immediately',async t=>{
+  const {b,send,requests,actions,audio,diagnostics}=await sharedCall(t,{embed,
+    chat:(_,i)=>i===1?[{type:'tools',calls:[lookup]}]:[{type:'text',text:'可以。'}]});
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('体育频道',0,1),asr('查一下明天的比赛',1200,2),asr('赛况',2400,null,false));await settle();
+  send(asr('赛况',2400,1),asr('播报',3600,null,false));await settle();
+  assert.equal(requests.length,1);
+  assert.equal(actions.length,1);
+  assert.equal(requests[0].signal.aborted,false);
+  b.submitToolResult('lookup',{ok:true});await settle();
+  assert.equal(audio.length,0);
+  b.sendAudio(track(2400,1));await settle();
+  assert.equal(requests.length,2);
+  assert.equal(audio.length,1);
+  assert.equal(requests[1].messages.filter(m=>m.role==='user' && m.content.includes('赛况')).length,1);
+  assert.equal(diagnostics.filter(d=>d.kind==='wait' && d.via==='receipt' && d.ms>=0).length,1);
+});
+
+test('uncertain audio, the original speaker, mixed operations and side effects retain the correction barrier',async t=>{
+  const otherTools=['exec','read','web_fetch','lark_read'].map(name=>[1,[{...lookup,name}]]);
+  for(const [id,calls] of [[2,[lookup]],[0,[lookup]],...otherTools,[1,[lookup,{id:'other',name:'delegate_to_v',arguments:'{}'}]]]){
+    const {b,send,requests,actions}=await sharedCall(t,{embed,
+      chat:(_,i)=>i===1?[{type:'tools',calls}]:[{type:'text',text:'好。'}]});
+    b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+    send(asr('背景',0,1),asr('看下球赛',1200,2),asr('等',2400,null,false));
+    await settle();b.sendAudio(track(1200,id));await settle();
+    assert.deepEqual(actions,[]);
+    send(asr('先不用查。',2400,2));await settle();
+    assert.equal(requests[0].signal.aborted,true);
+    assert.equal(requests.length,2);
+    assert.deepEqual(actions,[]);
+  }
+});
+
+async function gapTest(t,{next=1,middle=2,change=false,options,chat}={}) {
+  const h=await sharedCall(t,{embed,options,chat:(o,i)=>i===1?[{type:'text',text:'-'}]:
+    chat?.(o,i)??[{type:'text',text:i===2?'前面说到这儿。':'-'}]});
+  const {send,b}=h;
+  b.voiced=(_start,_end,measure)=>measure?{voice:true}:true;
+  b.speculateMs=60000;
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('第一段',0,1),asr('第二段',1200,2));await settle();
+  b.sendAudio(track(2500,1));b.sendAudio(track(1200,middle));b.sendAudio(track(1600,next));
+  const lead=['球场','正在','直播'].map((w,i)=>asrWord(w,2600+700*i));
+  const part=['请','往','下','讲'].map((w,i)=>asrWord(w,5100+i*160));
+  const trail=['双方','进入','加时'].map((w,i)=>asrWord(w,6300+i*550));
+  const packet=(num,alter=false)=>({start_time:2500,end_time:6200+num*500,definite:false,
+    additions:{source:'stream'},text:'球场正在直播。请往下'+(alter?'看':'讲')+'。'+trail.slice(0,num).map(w=>w.text).join(''),
+    words:[...lead,...part.slice(0,-1),alter?asrWord('看',5580):part.at(-1),...trail.slice(0,num)]});
+  send(packet(1,change));send(packet(2));await settle();
+  b.sendAudio(track(100,next));await settle();
+  return {...h,packet};
+}
+
+test('a fully enclosed short speaker turn is heard before the long ASR tail, exactly once',async t=>{
+  const {send,b,requests,audio,packet,diagnostics}=await gapTest(t);
+  assert.equal(audio.length,1);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].messages.at(-1).content,'说话人 A（转写中）：球场正在直播。\n说话人 B（转写中）：请往下讲');
+  assert.equal(diagnostics.filter(e=>e.kind==='handoff' && e.via==='words').length,1);
+  const final={...packet(3),definite:true,additions:{speaker_id:'1',source:'two_pass'}};
+  send(final);send(final);await settle();
+  assert.deepEqual(b.history.filter(m=>m.role==='user').map(m=>m.content),['第一段第二段','球场正在直播。请往下讲','双方进入加时']);
+  assert.equal(audio.length,1);
+});
+
+test('word-time gaps alone, a correction, unrecognized audio, and an unconfirmed tool never trigger the shortcut',async t=>{
+  for (const config of [{middle:1},{next:2},{next:0},{change:true}, {chat:()=>[{type:'tools',calls:[lookup]}]}]) {
+    const {b,requests,audio,actions}=await gapTest(t,config);
+    assert.equal(b.finalEnd,2400);
+    assert.equal(audio.length,0);
+    assert.equal(actions.length,0);
+    assert.equal(requests.length,config.chat?2:1);
+  }
+});
+
+test('a changing suffix can grow during a spoken preview but an edit to the proposed words cancels it',async t=>{
+  for(const edit of [true,false]){
+    const done=Promise.withResolvers();
+    const {send,packet,requests,audio}=await gapTest(t,{chat:async function*(){await done.promise;yield {type:'text',text:'接着讲。'};}});
+    send(packet(3,edit));
+    done.resolve();await settle();
+    assert.equal(requests.length,2);
+    assert.equal(audio.length,edit?0:1);
+  }
+});
+
+test('a second speaker arriving before the first sound keeps both turns and can take the floor',async t=>{
+  for(const addressed of [false,true]){
+    const go=Promise.withResolvers(),play=Promise.withResolvers();
+    const judged=[];
+    const {send,b,requests,audio,clears}=await sharedCall(t,{
+      options:{onFloorAnswer:value=>{judged.push(value);return false;}},
+      chat:async function*(_,i){
+        if(i===1)await go.promise;
+        yield {type:'text',text:i===1?'有三个站。':addressed?'末班车十点。':'-'};
+      },
+      speak:async (text,{onPcm})=>{onPcm(Buffer.alloc(640));if(text==='有三个站。')await play.promise;}
+    });
+    send(asr('背景一',0,1),asr('还有几站？',1200,2));
+    send(asr(addressed?'那末班车呢？':'背景二',2400,1));
+    assert.equal(requests.length,1);
+    assert.equal(requests[0].signal.aborted,false);
+    go.resolve();await settle();
+    assert.equal(requests.length,2);
+    assert.equal(requests[1].messages.findLast(m=>m.role==='assistant').content,'有三个站。');
+    assert.equal(speakers(requests[1].messages.findLast(m=>m.role==='user').content)[0],'A');
+    assert.equal(audio.length,addressed?2:1);
+    assert.deepEqual(judged,[addressed]);
+    assert.deepEqual(clears,addressed?['addressed']:[]);
+    play.resolve();await settle();
+    assert.equal(b.response,null);
+  }
+});
+
+test('a deferred speaker must be included before dispatching a newly chosen operation',async t=>{
+  const go=Promise.withResolvers();
+  const {send,actions,requests}=await sharedCall(t,{
+    chat:async function*(_,i){
+      if (i===1) {await go.promise;yield {type:'tools',calls:[{...lookup,name:'exec'}]};}
+      else yield {type:'text',text:'先不做。'};
+    }
+  });
+  send(asr('在这里',0,1),asr('帮忙整理',1200,2));
+  send(asr('我改主意了',2400,1));
+  go.resolve();await settle();
+  assert.equal(requests.length,2);
+  assert.equal(requests[0].signal.aborted,true);
+  assert.equal(requests[1].messages.at(-1).content.includes('我改主意了'),true);
+  assert.deepEqual(actions,[]);
+});
+
+test('a previously heard aside cannot endlessly restart a joint floor decision',async t=>{
+  const go=Promise.withResolvers();
+  let weighing=true,revisions=0;
+  const {b,send,requests,audio,actions}=await sharedCall(t,{
+    options:{awaitingFloorAnswer:()=>weighing,scriptedPlaying:()=>true,
+      onFloorRevision:()=>{revisions++;return true;},onFloorAnswer:()=>{weighing=false;return false;}},
+    chat:async function*(_,i){
+      if(i===2)await go.promise;
+      yield {type:'text',text:i===2?'晚安。':'-'};
+    }
+  });
+  send(asr('节目开头',0,1));await settle();
+  b.playbackState(true);
+  send(asr('节目里',1200,1),asr('明天见',2400,2),asr('广告一',3600,1));
+  b.playbackState(false);
+  send(asr('广告二',4800,1),asr('广告三',6000,null,false));
+  assert.equal(requests.length,2);
+  assert.equal(revisions,0);
+  go.resolve();await settle();
+  assert.equal(audio.length,1);
+  assert.equal(requests.length,3);
+  assert.equal(requests[2].messages.some(m=>m.content?.includes('广告二')),true);
+  assert.equal(actions.length,0);
+});
+
+test('a confirmed other voice cannot release a pending write or a mixed batch',async t=>{
+  for (const calls of [[{...lookup,name:'exec'}],[lookup,{id:'write',name:'exec',arguments:'{}'}]]){
+    const {send,requests,actions}=await sharedCall(t,{
+      chat:(_,i)=>i===1?[{type:'tools',calls}]:[{type:'text',text:'好。'}]});
+    send(asr('广播',0,1),asr('帮我整理',1200,2),asr('插话',2400,null,false));await settle();
+    send(asr('请等一下',2400,1));await settle();
+    assert.equal(requests[0].signal.aborted,true);
+    assert.equal(requests.length,2);
+    assert.deepEqual(actions,[]);
+  }
+});
+
+for (const name of ['exec','web_search']) test('an early result cannot start another '+name+' over a partial',async t=>{
+  const {b,send,requests,actions}=await sharedCall(t,{embed,chat:(_,i)=>i===1?
+    [{type:'tools',calls:[lookup]}]:i===2?[{type:'tools',calls:[{id:'write',name,arguments:'{}'}]}]:
+    [{type:'text',text:'收到。'}]});
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('一',0,1),asr('查找列车',1200,2),asr('仍在说话',2400,null,false));
+  await settle();b.sendAudio(track(1200,1));await settle();
+  b.submitToolResult('lookup',{ok:true});await settle();
+  b.sendAudio(track(1200,1));await settle();
+  assert.equal(requests.length,2);
+  assert.equal(actions.length,1);
+  send(asr('等等',2400,1));await settle();
+  assert.equal(requests[1].signal.aborted,true);
+  assert.equal(requests.length,3);
+  assert.deepEqual(actions.map(c=>c.name),['web_search']);
+});
+
+test('a search chosen after the next independent final sees both voices in the result with no duplicate search',async t=>{
+  const go=Promise.withResolvers();
+  const {b,send,requests,actions,audio}=await sharedCall(t,{chat:async function*(_,i){
+    if (i===1){await go.promise;yield {type:'tools',calls:[lookup]};}
+    else yield {type:'text',text:'明天有一场。'};
+  }});
+  send(asr('电视',0,1),asr('查比赛',1200,2));
+  send(asr('球场',2400,1));go.resolve();await settle();
+  assert.equal(requests.length,1);
+  assert.equal(actions.length,1);
+  b.submitToolResult('lookup',{ok:true});await settle();
+  assert.equal(audio.length,1);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].messages.at(-1).role,'tool');
+  assert.deepEqual(requests[1].messages.filter(m=>m.role==='user').flatMap(m=>phrases(m.content)),['电视','查比赛','球场']);
+});
+
+test('a dash belongs only to the earlier speaker, including with an actual pending floor verdict',async t=>{
+  const go=Promise.withResolvers();
+  const judged=[];
+  const {b,send,requests,audio}=await sharedCall(t,{
+    options:{awaitingFloorAnswer:()=>true,scriptedPlaying:()=>true,
+      onFloorAnswer:value=>{judged.push(value);b.floorVerdict(value?'cut':'dropped');return true;}},
+    chat:async function*(_,i){
+      if (i===1)await go.promise;
+      yield {type:'text',text:i===1?'-':'有两种。'};
+    }
+  });
+  b.playbackState(true);
+  send(asr('有声音',0,1),asr('有人过来',1200,2));
+  send(asr('具体有几种？',2400,1));
+  go.resolve();await settle();
+  assert.equal(requests.length,2);
+  assert.equal(requests.at(-1).messages.some(m=>m.content?.includes('具体有几种')),true);
+  assert.deepEqual(judged,[true]);
+  assert.equal(audio.length,1);
+});
+
+test('the original speaker survives either ordering of a search result and the next ASR final',async t=>{
+  for (const first of [true,false]) {
+    const go=Promise.withResolvers();
+    const {b,send,requests,actions,audio}=await sharedCall(t,{chat:async function*(_,i){
+      if (i===1) yield {type:'tools',calls:[lookup]};
+      else if (i===2) {await go.promise;yield {type:'text',text:'比赛在明天。'};}
+      else yield {type:'text',text:'-'};
+    }});
+    send(asr('播报一',0,1),asr('查一查',1200,2));await settle();
+    send(asr('新闻',2400,null,false));
+    if (first) b.submitToolResult('lookup',{ok:true});
+    send(asr('新闻一',2400,1));
+    if (!first) b.submitToolResult('lookup',{ok:true});
+    await settle();
+    const sent=requests[1].messages;
+    assert.equal(sent.at(-1).role,'tool');
+    assert.equal(sent.at(-1).tool_call_id,'lookup');
+    assert.ok(sent.some(m=>m.role==='user' && m.content.includes('新闻一')));
+    send(asr('新闻二',3600,1));
+    assert.equal(requests.length,2);
+    assert.equal(requests[1].signal.aborted,false);
+    go.resolve();await settle();
+    assert.equal(requests.length,3);
+    assert.equal(actions.length,1);
+    assert.equal(audio.length,1);
+    const words=requests[2].messages.filter(m=>m.role==='user').flatMap(m=>phrases(m.content));
+    assert.deepEqual(words,['播报一','查一查','新闻一','新闻二']);
+  }
+});
+
+test('an overdue search sees the entire multi-speaker ASR packet before opening a waiting reply',async t=>{
+  const {b,send,requests,actions,audio}=await sharedCall(t,{embed,
+    chat:(_,i)=>i===1?[{type:'tools',calls:[lookup]}]:[{type:'text',text:'找到了。'}]});
+  b.toolWaitMs=0;
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('球场',0,1),asr('查询比赛',1200,2));await settle();
+  send(asr('场上',2400,1),asr('比赛',3600,null,false));await settle();
+  assert.equal(requests.length,1);
+  assert.equal(actions.length,1);
+  b.submitToolResult('lookup',{ok:true});b.sendAudio(track(2400,1));await settle();
+  assert.equal(requests.length,2);
+  assert.equal(audio.length,1);
+  assert.equal(requests[1].messages.find(m=>m.role==='tool').content,'{"ok":true}');
+});
+
+test('a fresh speaker asking a question while the search is overdue still gets a turn',async t=>{
+  const {b,send,requests,audio}=await sharedCall(t,{
+    chat:(_,i)=>i===1?[{type:'tools',calls:[lookup]}]:[{type:'text',text:'周六。'}]});
+  b.toolWaitMs=0;
+  send(asr('问一下',0,1),asr('查找比赛结果',1200,2));await settle();
+  send(asr('今天周几？',2400,1));await settle();
+  assert.equal(requests.length,2);
+  assert.equal(audio.length,1);
+});
+
+// No further ASR events during the 1.2s return to the previous voice.
+// The microphone keeps going. The other text may arrive much later.
+async function openTail(t,{middle=2,tail=1,edit=false,chat,voice=true,afterCamera=false,playing=false,onlyOne=false,includeStart=true,search,stopAt,echo,options,late=0,script,gap=false,speak}={}){
+  const h=await sharedCall(t,{embed,speak,options:{isPlaybackEcho:echo,...options},chat:(o,i)=>i===1?(search?[{type:'tools',calls:[lookup]}]:[{type:'text',text:'-'}]):
+    chat?.(o,i)??[{type:'text',text:i===2?'听得见。':'-'}]});
+  const {send,b}=h;
+  b.voiced=(start,end,measure)=>measure?{voice:voice || start<5100}:true;
+  b.speculateMs=60000;
+  // In the search case the voice that returns originally requested the
+  // lookup, so its own continuing audio keeps the result pending.
+  const first=search?2:1, second=search?1:2;
+  b.sendAudio(track(1200,first));b.sendAudio(track(1200,second));
+  if(onlyOne)send(asr('开场。',0,first));
+  else send(asr('开场。',0,first),asr(search?'查查列车。':'开始。',1200,second));
+  await settle();
+  if(afterCamera){b.yieldCall();b.sendAudio(track(400,1));b.hold(false);}
+  if(script){b.speakProgress(script);await settle();}
+  if(playing || stopAt)b.playbackState(true);
+  if(stopAt){
+    b.sendAudio(track(stopAt-2400,1));
+    send({text:'前面',start_time:3000,end_time:stopAt,definite:false});
+    b.playbackState(false);
+    if(stopAt<4900)b.sendAudio(track(4900-stopAt,1));
+  }else b.sendAudio(track(afterCamera?2100:2500,1));
+  b.sendAudio(track(6100-Math.max(stopAt??0,4900),middle));
+  const lead=['前面','的','声音'].map((w,i)=>asrWord(w,3050+775*i));
+  const phrase=['这','句','能','听','见'].map((w,i)=>asrWord(w,5100+i*150));
+  const packet=(n,prior=false)=>({start_time:3000,end_time:5100+n*150,definite:false,additions:{source:'stream'},
+    text:'前面的声音。'+(prior && edit?'刚才说':'这句能听见'.slice(0,n)),
+    words:[...lead,...phrase.slice(0,n).map((p,i)=>prior&&edit?{...p,text:'刚才说'[i]}:p)]});
+  if(late)b.sendAudio(track(late,tail));
+  if(includeStart)send(packet(3,true));
+  if(gap){b.playbackState(false);b.playbackState(true);}
+  send(packet(5));
+  if(search==='done')b.submitToolResult('lookup',{value:123});
+  b.sendAudio(track(late?20:1200,tail));await settle();
+  b.sendAudio(track(120,tail));await settle();
+  return {...h,packet};
+}
+
+test('the returning voice can confirm a stable embedded question with no more ASR packets, even after the camera',async t=>{
+  for(const afterCamera of [false,true]){
+    const {send,b,requests,diagnostics,audio,actions}=await openTail(t,{afterCamera});
+    assert.equal(requests.length,2);
+    assert.equal(audio.length,1);
+    assert.equal(actions.length,0);
+    assert.deepEqual(requests[1].messages.filter(m=>m.role==='user').map(m=>speakers(m.content)),[['A','B'],['A','B']]);
+    assert.equal(diagnostics.filter(e=>e.kind==='handoff'&&e.via==='audio').length,1);
+    const first={...asr('前面的声音。',3000,1),end_time:4700};
+    const second={...asr('这句能听见？',4950,2),end_time:5890,words:[asrWord('这句能听见',5100)]};
+    const last=asr('接着说。',5980,1);
+    send(first,second,last);send(first,second,last);await settle();
+    assert.deepEqual(b.history.filter(x=>x.role==='user').map(x=>x.content),['开场。开始。','前面的声音。这句能听见','接着说。']);
+    assert.equal(audio.length,1);
+  }
+});
+
+test('only the intro overlaps V: a verified new voice after playback can still speak, an echo cannot',async t=>{
+  for(const [stopAt,echo,heard] of [[4750,false,true],[4750,true,false],[5200,false,false]]){
+    const {requests,audio}=await openTail(t,{stopAt,echo:text=>echo && text==='这句能听见'});
+    assert.equal(audio.length,heard?1:0,stopAt+' '+echo);
+    if(heard)assert.equal(requests[1].messages.at(-1).content.includes('与 V 同时'),true);
+  }
+});
+
+test('a fully overlapping question still needs the ordinary Ultra floor decision, a known voice and no echo',async t=>{
+  for(const mode of ['answer','listen','echo','tool','unknown','single']){
+    const position={said:'刚刚讲完的部分',ahead:'接下来的部分'},decisions=[];
+    const {requests,b,audio,actions}=await openTail(t,{
+      playing:true,onlyOne:mode==='single',middle:mode==='unknown'?3:2,
+      options:{scriptedPlaying:()=>true,spokenSoFar:()=>position,
+        isPlaybackEcho:text=>mode==='echo'&&text==='这句能听见',
+        onFloorAnswer:toV=>{decisions.push(toV);return false;}},
+      chat:()=>mode==='tool'?[{type:'tools',calls:[lookup]}]:
+        [{type:'text',text:mode==='listen'?'-':'可以。'}]
+    });
+    assert.equal(actions.length,0);
+    assert.deepEqual(decisions,mode==='answer'?[true]:[],mode);
+    assert.equal(audio.length,decisions.length);
+    if(['echo','single','unknown'].includes(mode))assert.equal(requests.length,1,mode);
+    else{
+      assert.equal(requests.length,2);
+      assert.deepEqual(requests[1].messages.at(-1),{role:'system',content:ultraFloorNote(position)});
+      assert.equal(requests[1].messages.at(-2).content.includes('与 V 同时'),true);
+    }
+    if(mode!=='answer')assert.equal(b.finalEnd,mode==='single'?1200:2400);
+  }
+});
+
+test('a stalled transcript alone cannot force a handoff or authorize a tool',async t=>{
+  for(const c of [{onlyOne:true},{middle:1},{tail:2},{tail:0},{middle:0},{edit:true},{voice:false},
+    {playing:true},{includeStart:false},{chat:()=>[{type:'tools',calls:[lookup]}]},{chat:()=>[{type:'text',text:'-'}]}]){
+    const {actions,audio,diagnostics,requests}=await openTail(t,c);
+    assert.equal(actions.length,0);
+    assert.equal(audio.length,0,JSON.stringify(c));
+    assert(!diagnostics.some(e=>e.kind==='handoff'));
+    assert.equal(requests.length,c.chat?2:1);
+  }
+});
+
+test('a new word, playback, a real final or the camera can supersede a pending audio boundary',async t=>{
+  for(const change of ['edit','extend','playback','final','hold']){
+    const go=Promise.withResolvers();
+    const {send,b,packet,requests,audio,diagnostics}=await openTail(t,{chat:async function*(_,i){
+      if(i===2)await go.promise;
+      yield {type:'text',text:i===2?'可以。':'-'};
+    }});
+    assert.equal(requests.length,2);
+    if(change==='edit')send({...packet(5),text:'前面的声音。新的一句话'});
+    if(change==='extend')send({...packet(5),text:packet(5).text+'吗',end_time:6150,words:[...packet(5).words,asrWord('吗',5900)]});
+    if(change==='playback')b.playbackState(true);
+    if(change==='final')send({...packet(5),definite:true,additions:{speaker_id:'1'}});
+    if(change==='hold')b.yieldCall();
+    go.resolve();await settle();
+    assert(!diagnostics.some(e=>e.kind==='handoff'),change);
+    assert.equal(audio.length,0,change);
+  }
+});
+
+test('a confirmed calendar read and web search can proceed as one batch over a different voice',async t=>{
+  const calendar={name:'feishu_calendar',id:'cal',arguments:'{}'};
+  for(const mode of ['audio','final','same','write']) {
+    const {b,send,actions,requests,audio,diagnostics}=await sharedCall(t,{embed,chat:(_,i)=>i===1?
+      [{type:'tools',calls:[calendar,lookup,...(mode==='write'?[{name:'delegate_to_v',id:'send',arguments:'{}'}]:[])]}]:
+      [{type:'text',text:i===2?'已返回。':'-'}]});
+    b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+    send(asr('背景声音。',0,1),asr('明天的会议和天气呢？',1200,2),asr('继续',2400,null,false));
+    await settle();assert.deepEqual(actions,[]);
+    if(mode==='final')send(asr('另一段旁话。',2400,1));
+    else b.sendAudio(track(1200,mode==='same'?2:1));
+    await settle();
+    assert.deepEqual(diagnostics.find(e=>e.kind==='final').spanLagsMs,[1200,0]);
+    if(mode==='same'||mode==='write'){
+      assert.deepEqual(actions,[]);
+      send(asr('先等等。',2400,2));await settle();
+      assert.equal(requests[0].signal.aborted,true);
+      assert.deepEqual(actions,[]);
+    }else{
+      assert.deepEqual(actions.map(a=>a.name),['feishu_calendar','web_search']);
+      b.submitToolResult('lookup',{ok:true});await settle();
+      assert.equal(requests.length,1);
+      b.submitToolResult('cal',{error:'fixture'});await settle();
+      assert.equal(audio.length,1);
+      assert.deepEqual(requests[1].messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),['cal','lookup']);
+    }
+  }
+});
+
+test('a completed lookup joins the spoken handoff once, with no second tool or pending operation consumed',async t=>{
+  for(const mode of ['done','pending','ask-again','silence']){
+    const {b,actions,requests,audio,diagnostics,send}=await openTail(t,{
+      search:mode==='pending'?'pending':'done',
+      chat:(_,i)=>i===2 && mode==='ask-again'?[{type:'tools',calls:[{...lookup,id:'next'}]}]:
+        i===2 && mode==='silence'?[{type:'text',text:'-'}]:[{type:'text',text:'听到了。'}]
+    });
+    assert.equal(actions.length,1,mode);
+    assert.equal(requests.length,mode==='pending'?1:2,mode);
+    assert.equal(audio.length,mode==='done'?1:0,mode);
+    assert.equal(diagnostics.filter(e=>e.kind==='handoff').length,mode==='done'?1:0,mode);
+    if(mode==='pending'){
+      assert(b.calls.get('lookup'));
+      continue;
+    }
+    const messages=requests[1].messages;
+    assert.equal(messages.filter(m=>m.role==='tool'&&m.content==='{"value":123}').length,1);
+    assert.equal(phrases(messages.at(-1).content).at(-1),'这句能听见');
+    if(mode==='done'){
+      b.sendAudio(track(1000,1));await settle();
+      assert.equal(b.deferredResult,null);
+      assert.equal(b.history.filter(m=>m.role==='assistant'&&m.content).length,1);
+      assert.equal(requests.length,2);
+    }else{
+      assert.equal(b.deferredResult.receiptId,'lookup');
+      send(asr('继续说。',6300,1));await settle();
+      assert.equal(requests.length,3);
+      assert.equal(actions.length,1);
+      assert.equal(audio.length,1);
+    }
+  }
+});
+
+for (const first of ['silence','echo','unvoiced audio']) test(first+' cannot monopolize the rest of a long ASR packet',async t=>{
+  const reviewed=first==='silence'?2:1;
+  const {b,send,packet,requests,audio,diagnostics}=await openTail(t,{
+    echo:text=>first==='echo' && text==='这句能听见',voice:first!=='unvoiced audio',
+    chat:(_,i)=>[{type:'text',text:i===reviewed?'-':'可以继续。'}]
+  });
+  b.voiced=(_a,_b,measure)=>measure?{voice:true}:true;
+  assert.equal(requests.length,reviewed);
+  assert.equal(audio.length,0);
+  b.sendAudio(track(1180,1));b.sendAudio(track(1200,2));
+  const earlier=packet(5);
+  const words=[asrWord('节目',6550),asrWord('继续',7960)];
+  const next=['能','接','着','讲','吗'].map((w,i)=>asrWord(w,8800+150*i));
+  for(const n of [3,5])send({...earlier,end_time:8800+n*150,
+    text:earlier.text+'。节目继续。'+'能接着讲吗'.slice(0,n),
+    words:[...earlier.words,...words,...next.slice(0,n)]});
+  b.sendAudio(track(1200,1));await settle();
+  b.sendAudio(track(120,1));await settle();
+  assert.equal(audio.length,1);
+  assert.equal(requests.length,reviewed+1);
+  const content=requests.at(-1).messages.at(-1).content;
+  assert.deepEqual(speakers(content),['A','B','A','B']);
+  assert.equal(phrases(content).join(''),earlier.text+'。节目继续。能接着讲吗');
+  assert.equal(diagnostics.filter(e=>e.kind==='handoff').length,1);
+});
+
+test('only an explicit quiet decision separates consecutive speakers for Ultra, without rewriting history',async t=>{
+  const {send,requests,b,audio}=await sharedCall(t,{chat:(_,i)=>[{type:'text',text:i===1?'好的。':i<4?'-':'听到了。'}]});
+  send(asr('前一位。',0,1),asr('能开讲吗？',1200,2));await settle();
+  send(asr('旁边说话。',2400,1));await settle();
+  assert.equal(b.messagesWith().at(-1).role,'user','never prefill a model response');
+  assert.equal(b.messagesWith({role:'system',content:'metadata'}).some(m=>m.content==='-'),false);
+  send(asr('他还在说话。',3600,1));await settle();
+  const extra=b.messagesWith({role:'user',content:'再说一遍？'});
+  assert.deepEqual(extra.slice(-5).map(m=>m.role),['user','assistant','user','assistant','user']);
+  assert.equal(extra.filter(m=>m.content==='-').length,2);
+  send(asr('请也给我讲一下。',4800,1));await settle();
+  assert.deepEqual(requests.at(-1).messages.slice(-5).map(m=>m.role),['user','assistant','user','assistant','user']);
+  assert.equal(speakers(requests.at(-1).messages.at(-1).content)[0],'A');
+  assert.equal(b.history.some(m=>m.content==='-'),false);
+  assert.equal(audio.length,2);
+});
+
+test('a single voice and an unfinished sentence do not add silent decisions to the conversation',async t=>{
+  for(const same of [false,true]) {
+    const {send,requests}=await sharedCall(t,{chat:(_,i)=>[{type:'text',text:i===1?(same?'-':'…'):'可以。'}]});
+    if(same)send(asr('嗯。',0,1));
+    else send(asr('另一位。',0,1),asr('我想说的',1200,2));
+    await settle();send(asr('还有这个。',2400,same?1:2));await settle();
+    assert.equal(requests.length,2);
+    assert(!requests[1].messages.some(m=>m.role==='assistant'));
+  }
+});
+
+test('the audio clock already contains the returning voice when stable ASR packets arrive late',async t=>{
+  for (const [late,spoken] of [[4200,1],[6100,0],[340,0]]) {
+    const {audio,requests,actions}=await openTail(t,{late});
+    assert.equal(audio.length,spoken,String(late));
+    assert.equal(requests.length,1+spoken);
+    assert.equal(actions.length,0);
+  }
+  for (const invalid of [{middle:1},{tail:2},{edit:true},{includeStart:false},{voice:false}]){
+    const {audio,requests}=await openTail(t,{late:4200,...invalid});
+    assert.equal(requests.length,1,JSON.stringify(invalid));
+    assert.equal(audio.length,0);
+  }
+});
+
+test('a playback buffer gap in the same reply does not reset the verified interruption',async t=>{
+  for (const mode of ['gap','draining','both','unknown','echo']) {
+    const pending=Promise.withResolvers(), decisions=[];
+    const script=mode==='unknown'?undefined:'下一站是博物馆。';
+    const {requests,audio,actions}=await openTail(t,{
+      script,playing:true,gap:mode!=='draining',
+      speak:async (text,{onPcm})=>{
+        onPcm(Buffer.alloc(960));
+        if(text===script && ['draining','both'].includes(mode))await pending.promise;
+      },
+      options:{scriptedPlaying:()=>true,isPlaybackEcho:s=>mode==='echo'&&s==='这句能听见',
+        onFloorAnswer:value=>{decisions.push(value);return false;}}
+    });
+    pending.resolve();await settle();
+    const accepted=!['unknown','echo'].includes(mode);
+    assert.deepEqual(decisions,accepted?[true]:[],mode);
+    assert.equal(requests.length,accepted?2:1,mode);
+    assert.equal(audio.length,Number(Boolean(script))+Number(accepted),mode);
+    assert.equal(actions.length,0,mode);
+  }
+});
+
+const memoryRead={id:'memory',name:'memory_search',arguments:'{}'};
+
+for (const shape of ['caller last','returning voice','playing']) test('a confirmed memory lookup survives '+shape+' with continuous speech',async t=>{
+  const verdicts=[];
+  const {b,send,requests,actions,audio,diagnostics}=await sharedCall(t,{embed,
+    options:{scriptedPlaying:()=>true,awaitingFloorAnswer:()=>true,
+      onFloorAnswer:yes=>{verdicts.push(yes);return false;}},
+    chat:(_,i)=>i===1?[{type:'text',text:'-'}]:i===2?[{type:'tools',calls:[memoryRead]}]:[{type:'text',text:'已经验过了。'}]});
+  b.sendAudio(track(1200,1));
+  send(asr('前一段播音',0,1));await settle();
+  if(shape==='playing')b.playbackState(true);
+  const ids=shape==='caller last'?[2,1,2]:shape==='playing'?[1,2,1]:[2,1];
+  const spans=ids.map((id,i)=>{
+    b.sendAudio(track(1200,id));
+    return asr(id===1?'直播还在继续':'上次的进展呢？',1200*(i+1),id);
+  });
+  const end=1200*(1+ids.length);
+  send(...spans,asr('接着说',end,null,false));await settle();
+  if(shape==='playing')b.playbackState(false);
+  assert.deepEqual(actions,[]);
+  b.sendAudio(track(1200,1));await settle();
+  assert.deepEqual(actions.map(a=>a.name),['memory_search']);
+  b.submitToolResult('memory',{results:[]});await settle();
+  assert.equal(audio.length,1);
+  assert.equal(requests.filter(o=>o.messages.at(-1).role==='tool').length,1);
+  assert.deepEqual(verdicts,shape==='playing'?[true]:[]);
+  assert.deepEqual(diagnostics.filter(e=>e.kind==='continued').map(e=>e.via),['search','result']);
+});
+
+test('a new read after an early receipt needs a fresh final and keeps the first question through another aside',async t=>{
+  const next={...memoryRead,id:'follow-up'};
+  const {b,send,requests,actions,audio}=await sharedCall(t,{embed,chat:(_,i)=>
+    i===1?[{type:'tools',calls:[lookup]}]:i<4?[{type:'tools',calls:[next]}]:[{type:'text',text:'两项都已查到。'}]});
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('播音',0,1),asr('查一下比赛',1200,2),asr('播报',2400,null,false));await settle();
+  b.sendAudio(track(1200,1));await settle();
+  b.submitToolResult('lookup',{results:[]});await settle();
+  b.sendAudio(track(1200,1));await settle();
+  assert.deepEqual(actions.map(a=>a.name),['web_search']);
+  send(asr('播报',2400,1),asr('新播报',3600,null,false));await settle();
+  assert.equal(requests[1].signal.aborted,true);
+  assert.equal(requests[2].messages.some(m=>m.content?.includes('播报')),true);
+  b.sendAudio(track(1200,1));await settle();
+  assert.deepEqual(actions.map(a=>a.name),['web_search','memory_search']);
+  b.submitToolResult('follow-up',{results:[]});await settle();
+  assert.equal(audio.length,1);
+  assert.deepEqual(requests.at(-1).messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),['lookup','follow-up']);
+});
+
+test('a mixed speaker packet ending with a possible correction does not dispatch a stale read',async t=>{
+  for (const prior of ['answered','missing','unrelated']) {
+    const {b,send,actions}=await sharedCall(t,{embed,chat:(_,i)=>i===1&&prior!=='missing'?
+      [{type:'text',text:prior==='answered'?'是的。':'-'}]:[{type:'tools',calls:[memoryRead]}]});
+    b.sendAudio(track(1200,1));
+    if(prior!=='missing'){send(asr('开头',0,prior==='unrelated'?2:1));await settle();}
+    b.sendAudio(track(1200,2));b.sendAudio(track(1200,1));
+    send(asr('前半句',1200,2),asr('接着说',2400,1),asr('等',3600,null,false));await settle();
+    b.sendAudio(track(1200,1));await settle();
+    assert.deepEqual(actions,[]);
+  }
+});
+
+test('per-speaker lag uses the last timed word even when the ASR segment trails into background audio',async t=>{
+  const {b,send,diagnostics}=await sharedCall(t);
+  b.sendAudio(track(12800,1));
+  send({...asr('正在播报',0,1),words:[{end_time:1400}]},
+    {...asr('进展怎样',1200,2),end_time:12000,words:[{end_time:3600}]});
+  const final=diagnostics.find(e=>e.kind==='final');
+  assert.deepEqual(final.spanLagsMs,[11600,9200]);
+  assert.equal(final.recognitionLagMs,9200);
+});
+
+test('recognizer pauses never advance the mic clock, even for cumulative, overlapping or late packets',()=>{
+  const clock=recognitionClock();
+  const early=[asr('第一段',0,1)];
+  assert.equal(clock.restore(early,-1),early);
+  const pad=clock.pause(2000,700);
+  assert.equal(pad.length,700*32);
+  assert.equal(pad.some(Boolean),false);
+  clock.pause(4000,700);
+  const late={...asr('第二段',1700,2),end_time:5600,words:[
+    {start_time:1990,end_time:2020},{start_time:2450,end_time:3000},
+    {start_time:4400,end_time:4800},{start_time:5400,end_time:5600}
+  ]};
+  const [mapped]=clock.restore([...early,late],1200);
+  assert.equal(mapped.start_time,1700);
+  assert.equal(mapped.end_time,4200);
+  assert.deepEqual(mapped.words.map(w=>[w.start_time,w.end_time]),[[1990,2000],[2000,2300],[3700,4000],[4000,4200]]);
+  assert.equal(late.words.at(-1).end_time,5600);
+});
+
+async function endpointFixture(t,{previous=2,tail=1,firstOnly=false,stale=false,reset=false,hold=false,identical=false,arriving=false}={}){
+  const pauses=[];
+  const work=Promise.withResolvers();
+  let delayed=false;
+  const r=observeRoom({tracker:{push(){},overlaps:()=>[],close(){},
+    embed:async pcm=>{if(delayed)await work.promise;return embed(pcm);}},
+    pauseAsr:(at,end)=>{pauses.push({at,end});return true;}});
+  t.after(()=>r.close());
+  const push=(ms,id)=>r.push(track(ms,id),false,false);
+  function final(id,start){
+    push(1200,id);
+    const u=asr('对话',start,id);
+    r.hear({utterance:u,text:u.text,start,end:start+1200,final:true});
+    r.accepted('id'+start);
+  }
+  final(arriving||firstOnly?1:2,0);final(arriving?2:1,1200);await settle();
+  function update(last,end){
+    const words=Array.from(last).map((text,i)=>({text,start_time:2400+i*600,end_time:3000+i*600}));
+    const u={...asr(last,2400,null,false),end_time:end,words,additions:{source:'stream'}};
+    r.hear({utterance:u,text:last,start:2400,end,final:false});
+  }
+  push(1800,previous);update(identical?'另外一':'一二三',4200);
+  push(600,previous);update('一二三四',4800);
+  push(1200,tail);await settle();assert.deepEqual(pauses,[]);
+  delayed=true;
+  push(600,tail);
+  if(stale)update('一二三四五',6600);
+  if(reset)r.reset();
+  if(hold)r.close();
+  work.resolve();await settle();push(300,tail);await settle();
+  return pauses;
+}
+
+test('a stalled multi-speaker stream can request a real ASR final once, without making a turn',async t=>{
+  assert.deepEqual(await endpointFixture(t),[{at:6600,end:4800}]);
+  for(const options of [{firstOnly:true},{arriving:true},{tail:2},{tail:0},{previous:0},{stale:true},{reset:true},{hold:true},{identical:true}])
+    assert.deepEqual(await endpointFixture(t,options),[],JSON.stringify(options));
+});
+
+test('separate the first speakable clause, remaining synthesis and queue time in room measurements',async t=>{
+  let at=0;
+  const diagnostics=[];
+  const b=new UltraVoiceBridge({instructions:'',tools:[],inputSampleRate:16000,onDiagnostic:e=>diagnostics.push(e)},
+    {now:()=>at,room:()=>({push(){},overlaps(){return [];},close(){}}),
+     createAsr:()=>({connect:async()=>{},append(){},close(){}}),
+     chat:async function*(){at+=110;yield {type:'text',text:'可以'};at+=30;yield {type:'text',text:'呀。'};},
+     speak:async(_,{onPcm})=>{at+=250;onPcm(Buffer.alloc(640));at+=40;}});
+  t.after(()=>b.close());await b.connect();
+  b.utteranceEnded('你好');await settle();
+  const d=diagnostics.find(e=>e.stage==='ultra-turn');
+  assert.equal(d.firstTextMs,110);
+  assert.deepEqual([d.firstPieceMs,d.synthesisWaitMs,d.audioQueueMs],[140,250,40]);
+});
+
+test('a caller in the middle of a joint packet can still correct a memory question',async t=>{
+  for(const withLead of [false,true]){
+    const {b,send,actions,requests}=await sharedCall(t,{embed,chat:(_,i)=>i===2?
+      [{type:'tools',calls:[memoryRead]}]:[{type:'text',text:'-'}]});
+    b.sendAudio(track(1200,1));
+    send(asr('播音开始',0,1));await settle();
+    const ids=withLead?[1,2,1]:[2,1], end=(1+ids.length)*1200;
+    const parts=ids.map((id,i)=>{
+      b.sendAudio(track(1200,id));
+      return asr(id===2?'查一下之前的课程':'播报',1200*(1+i),id);
+    });
+    send(...parts,asr('等',end,null,false));await settle();
+    b.sendAudio(track(1200,2));await settle();
+    assert.deepEqual(actions,[]);
+    send(asr('先不用了',end,2));await settle();
+    assert.equal(requests[1].signal.aborted,true);
+    assert.deepEqual(actions,[]);
+    assert.ok(requests.at(-1).messages.at(-1).content.includes('先不用了'));
+  }
+});
+
+test('a held second search can request a real endpoint at a mic pause, never execute from the hint',async t=>{
+  for(const mode of ['lookup','write','unknown','continued','hold']){
+    const next={...memoryRead,id:'second',name:mode==='write'?'exec':'memory_search'};
+    const {b,send,actions,requests,diagnostics}=await sharedCall(t,{embed,chat:(_,i)=>i===1?
+      [{type:'tools',calls:[lookup]}]:i===2?[{type:'tools',calls:[next]}]:[{type:'text',text:'明白了。'}]});
+    const sent=[];
+    b.asr.append=p=>sent.push(p);
+    let gap=false;
+    b.voiced=(start,end,measure)=>measure?
+      {voice:true,voicedMs:gap && end-start<=240?0:240}:true;
+    b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+    send(asr('旁白',0,1),asr('查列车',1200,2),asr('接着',2400,null,false));
+    await settle();b.sendAudio(track(1200,1));await settle();
+    b.submitToolResult('lookup',{ok:true});await settle();
+    assert.equal(actions.length,1);
+    b.sendAudio(track(1200,mode==='unknown'?0:1));await settle();
+    if(mode==='hold')b.yieldCall();
+    gap=mode!=='continued';
+    b.sendAudio(track(240,0));await settle();
+    b.sendAudio(track(240,0));await settle();
+    const pauses=sent.filter(p=>p.length===700*32);
+    assert.equal(pauses.length,Number(mode==='lookup'),mode);
+    assert.equal(diagnostics.filter(e=>e.kind==='endpoint').length,pauses.length);
+    assert.equal(actions.length,1);
+    if(mode==='lookup'){
+      // The ASR response arrives on its longer clock. Only this real
+      // final can replace the incomplete second request.
+      send({...asr('不用查别的了',2400,2),end_time:5900});await settle();
+      assert.equal(b.finalEnd,5200);
+      assert.equal(requests[1].signal.aborted,true);
+      assert.equal(actions.length,1);
+      assert.ok(requests.at(-1).messages.at(-1).content.includes('不用查别的了'));
+    }
+  }
+});
+
+test('the first interjection can request ASR segmentation without guessing a second identity',async t=>{
+  for(const mode of ['return','quiet','one-window','third','noise','gap','playing','hold']){
+    const hints=[],events=[];
+    const r=observeRoom({tracker:{push(){},close(){},overlaps:()=>[],embed},
+      listening:e=>events.push(e),pauseAsr:(at,last)=>{hints.push([at,last]);return true;}});
+    t.after(()=>r.close());
+    const push=(ms,id)=>r.push(track(ms,id),false,false);
+    for(const start of [0,2400]){
+      push(2400,1);
+      const u={...asr('前一段',start,1),end_time:start+2400};
+      r.hear({start,end:u.end_time,text:u.text,utterance:u,final:true});
+      r.accepted('turn-'+start);
+    }
+    if(mode==='gap')push(2400,0);
+    const start=mode==='gap'?7200:4800;
+    function update(text){
+      const words=Array.from(text).map((text,i)=>({text,start_time:start+i*600,end_time:start+(i+1)*600}));
+      const end=words.at(-1).end_time;
+      const u={start_time:start,end_time:end,text,words,definite:false,additions:{source:'stream'}};
+      r.hear({start,end,text,utterance:u,final:false,playing:mode==='playing'});
+    }
+    push(1800,mode==='quiet'||mode==='one-window'?1:mode==='noise'?0:2);
+    const middle=mode==='quiet'?1:mode==='noise'?0:2;
+    push(1200,middle);
+    update('请帮忙查一');
+    push(600,middle);
+    update('请帮忙查一下');
+    push(1800,mode==='third'?2:1);
+    if(mode==='hold')r.reset();
+    await settle();
+    assert.deepEqual(hints,mode==='return'?[[10200,8400]]:[],mode);
+    assert.equal(r.multiple(),false);
+    assert.deepEqual(events.filter(e=>e.kind==='participant').map(e=>e.person),[1,1]);
+  }
+});
+
+test('ongoing words from the other speaker cannot barge into synthesis of a verified answer',async t=>{
+  const start=Promise.withResolvers(),release=Promise.withResolvers(),go=Promise.withResolvers();
+  const {send,b,audio,clears,actions}=await sharedCall(t,{
+    local:(s,e)=>[{ms:e-s,segment:{speakerId:s===1200?'request':'broadcast',id:s}}],
+    chat:async function*(_,i){
+      if(i===1)await go.promise;
+      yield {type:'text',text:i===1?'还有三站。':'-'};
+    },
+    speak:async(_,{onPcm})=>{start.resolve();await release.promise;onPcm(Buffer.alloc(960));}
+  });
+  send(asr('站内广播',0,1),asr('还有几站',1200,2));
+  send(asr('旅客请注意',2400,1));
+  go.resolve();await start.promise;await settle();
+  send(asr('请勿靠近',3600,null,false));
+  assert.equal(b.input.competing,true);
+  release.resolve();await settle();
+  assert.equal(audio.length,1);
+  assert.deepEqual(clears,[]);
+  assert.deepEqual(actions,[]);
+});
+
+test('the acoustic return needs agreement from the actual speaker spans to protect a question',async t=>{
+  for(const mode of ['aligned','different','changed','correction']){
+    const pulses=[];
+    const r=observeRoom({tracker:{push(){},close(){},overlaps:()=>[],embed},
+      pauseAsr:(at,end)=>{pulses.push([at,end]);return true;},listeningForChange:()=>true});
+    t.after(()=>r.close());
+    const push=(ms,id)=>r.push(track(ms,id),false,false);
+    for(const start of [0,2400]){
+      push(2400,1);
+      const u={...asr('播报',start,1),end_time:start+2400};
+      r.hear({start,end:u.end_time,text:u.text,utterance:u,final:true});
+      r.accepted('earlier'+start);
+    }
+    for(const text of ['最近进展如','最近进展如何']){
+      push(text.length===5?3000:600,2);
+      const words=Array.from(text).map((text,i)=>({text,start_time:4800+i*600,end_time:5400+i*600}));
+      const u={start_time:4800,end_time:words.at(-1).end_time,text,words,definite:false,additions:{source:'stream'}};
+      r.hear({start:4800,end:u.end_time,text,utterance:u,final:false});
+    }
+    push(1800,1);await settle();
+    assert.equal(pulses.length,1);
+    const split=mode==='changed'?7500:8400;
+    const side=mode==='different'?3:1;
+    const parts=[{start:4800,end:split,wordEnd:split,code:2,text:'最近进展如何'},
+      {start:split,end:10200,wordEnd:10200,code:side,text:'播报结束'}];
+    r.hear({start:4800,end:10200,text:'最近进展如何播报结束',utterance:{parts},final:true});
+    const origin=r.accepted('question');
+    const next=mode==='correction'?2:side;
+    const u=asr('补充',10200,next);
+    r.hear({start:10200,end:11400,text:u.text,utterance:u,final:true});
+    assert.equal(r.changed(origin,true),mode==='aligned',mode);
+  }
+});
+
+async function overlappingRead(t,second,{fresh=false}={}) {
+  const h=await sharedCall(t,{embed,chat:(o,i)=>{
+    if (i===1) return [{type:'tools',calls:[memoryRead]}];
+    if (i===2) return second(o);
+    if (fresh && i===3) return [{type:'tools',calls:[{...lookup,id:'fresh'}]}];
+    return [{type:'text',text:'两条记录都在。'}];
+  }});
+  const {b,send,actions}=h;
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('现场播报',0,1),asr('查一下进度',1200,2),asr('现场',2400,null,false));await settle();
+  b.sendAudio(track(1200,1));await settle();
+  assert.deepEqual(actions.map(a=>a.callId),['memory']);
+  b.calls.get('memory').started=-10000;
+  send(asr('现场的声音',2400,1));await settle();
+  return h;
+}
+
+for(const ordering of ['result first','proposal first','new search'])test('a search crossing the same ASR input reviews its receipt before another read: '+ordering,async t=>{
+  const ready=Promise.withResolvers(),fresh=ordering==='new search';
+  if (ordering!=='result first') ready.resolve();
+  const {b,actions,requests,audio,clears}=await overlappingRead(t,async function*(){
+    await ready.promise;
+    yield {type:'tools',calls:[{...memoryRead,id:'stale'}]};
+  },{fresh});
+  assert.equal(requests.length,2);
+  assert.deepEqual(actions.map(a=>a.callId),['memory']);
+  b.submitToolResult('memory',{found:true});
+  ready.resolve();await settle();await settle();
+  assert.equal(requests.length,3);
+  const reviewed=requests[2].messages;
+  assert.ok(reviewed.some(m=>m.role==='user' && m.content.includes('现场的声音')));
+  assert.equal(reviewed.at(-1).tool_call_id,'memory');
+  assert.deepEqual(actions.map(a=>a.callId),fresh?['memory','fresh']:['memory']);
+  if(fresh) {b.submitToolResult('fresh',{found:true});await settle();}
+  assert.equal(audio.length,1);
+  assert.deepEqual(clears,[]);
+  assert.equal(b.calls.size,0);
+});
+
+test('a fresh spoken answer still starts while the previous search is in flight',async t=>{
+  const {audio,actions}=await overlappingRead(t,()=>[{type:'text',text:'听得见。'}]);
+  assert.equal(audio.length,1);
+  assert.equal(actions.length,1);
+});
+
+test('a slow first lookup cannot block a new search indefinitely',async t=>{
+  const ready=Promise.withResolvers();
+  const {b,actions}=await overlappingRead(t,async function*(){
+    await ready.promise;yield {type:'tools',calls:[lookup]};
+  });
+  b.toolWaitMs=10;
+  ready.resolve();await settle();
+  assert.equal(actions.length,1);
+  await new Promise(resolve=>setTimeout(resolve,35));
+  assert.deepEqual(actions.map(a=>a.callId),['memory','lookup']);
+});
+
+test('hanging up during an overlapping search cannot dispatch its proposed follow-up',async t=>{
+  const {b,actions,requests,audio}=await overlappingRead(t,()=>[{type:'tools',calls:[lookup]}]);
+  assert.equal(actions.length,1);
+  b.close();
+  b.submitToolResult('memory',{found:true});
+  await settle();
+  assert.equal(actions.length,1);
+  assert.equal(requests.length,2);
+  assert.equal(audio.length,0);
+});
+
+test('a newer correction while the result is racing a proposed read stays in the reviewed turn',async t=>{
+  const {b,send,actions,requests,audio}=await overlappingRead(t,()=>[{type:'tools',calls:[lookup]}]);
+  send(asr('我改一下',3600,null,false));
+  b.submitToolResult('memory',{found:true});await settle();
+  assert.equal(actions.length,1);
+  assert.equal(audio.length,0);
+  send(asr('我改一下，问下一项',3600,2));await settle();
+  assert.equal(actions.length,1);
+  assert.equal(audio.length,1);
+  assert.ok(requests.at(-1).messages.some(m=>m.content?.includes('问下一项')));
+  assert.ok(requests.at(-1).messages.some(m=>m.tool_call_id==='memory'));
+});
+
+const operation=(id,name='unseen_fixture',args='{}')=>({id,name,arguments:args});
+const propose=(...calls)=>[{type:'tools',calls}];
+const wordsOf=text=>[{type:'text',text}];
+const line=(b,id,text='结果准备好了。')=>b.completeBackgroundTool(id,{result:text},{script:true,spokenText:text});
+const again=async()=>{await settle();await settle();};
+
+// Scheduling is derived only from local definitions, never arguments,
+// missing schemas or a name that happens to be familiar to the bridge.
+for(const policy of ['declared read','unknown','borrowed name','mixed'])test('unseen capability behind a partial: '+policy,async t=>{
+  const name=policy==='borrowed name'?'web_search':'unseen_fixture';
+  const batch=[operation('inv',name,'{"readOnly":true}')];
+  if(policy==='mixed')batch.push(operation('other','write_fixture'));
+  const tools=[{name,...(policy==='declared read'||policy==='mixed'?{[readOnly]:true}:{})},{name:'write_fixture'}];
+  const {b,send,actions,audio,requests}=await sharedCall(t,{embed,options:{tools},
+    chat:(_,i)=>i===1?propose(...batch):wordsOf('明白了。')});
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('路过的同事。',0,1),asr('帮我核对一下。',1200,2),asr('那边',2400,null,false));
+  await again();
+  assert.deepEqual(actions,[]);
+  b.sendAudio(track(1200,1));await again();
+  assert(!JSON.stringify(requests[0].tools).includes('readOnly'));
+  if(policy==='declared read'){
+    assert.equal(actions.length,1);
+    b.submitToolResult('inv',{value:94});await again();
+    assert.equal(requests.at(-1).messages.at(-1).tool_call_id,'inv');
+    assert.equal(audio.length,1);
+  }else{
+    assert.deepEqual(actions,[]);
+    send(asr('先停下，我说错了。',2400,2));await again();
+    assert.deepEqual(actions,[]);
+    assert(requests[0].signal.aborted);
+  }
+});
+
+test('a silent dispatch can acknowledge once but cannot run its tool again with a new id',async t=>{
+  const {b,actions,send,requests,audio}=await sharedCall(t,{chat:(_,n)=>n===1?propose(operation('once')):
+    [...wordsOf('好，我看看。'),...propose(operation('retry'))]});
+  send(asr('找找看。',0,1));await again();
+  b.beginBackgroundTool('once');b.beginBackgroundTool('once');await again();
+  assert.deepEqual(requests[1].tools,[]);
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).status,'working');
+  assert.deepEqual(actions.map(a=>a.callId),['once']);
+  assert.equal(requests.length,2);
+  line(b,'once');line(b,'once');await again();
+  assert.equal(audio.length,2);
+  assert.equal(b.calls.running,0);
+  assert.equal(b.history.filter(m=>m.tool_call_id==='once').length,1);
+  assert.equal(JSON.parse(b.history.find(m=>m.tool_call_id==='once').content).status,'completed');
+});
+
+test('a completed report is an actual tool result with the original question, never an ASR continuation',async t=>{
+  const id='task01',question='核对那批货。',result='周二发出了，预计周四到。';
+  const {b,requests,send,audio}=await sharedCall(t,{chat:(_,n)=>n===1?[...wordsOf('这就核对。'),...propose(operation(id))]:wordsOf(n===2?'-':n===3?'还在等。':result)});
+  send(asr(question,0,1));await again();b.beginBackgroundTool(id);
+  send(asr('第三局开始。',1400,2));await again();
+  send(asr('找到了吗？',2800,1));await again();
+  assert.equal(JSON.parse(requests.at(-1).messages.find(m=>m.tool_call_id===id).content).status,'working');
+  const count=new Set(audio).size;
+  b.completeBackgroundTool(id,{result},{whole:true,shown:true});await again();
+  const {messages}=requests.at(-1);
+  assert.equal(messages.at(-1).role,'tool');
+  assert.equal(messages.at(-1).tool_call_id,id);
+  assert.equal(messages.at(-2).tool_calls[0].id,id);
+  assert.equal(JSON.parse(messages.at(-1).content).result,result);
+  assert.equal(messages.filter(m=>m.tool_call_id===id).length,1);
+  assert.equal(messages.filter(m=>m.role==='user'&&m.content.includes(question)).length,1);
+  assert.equal(messages.filter(m=>m.role==='system'&&m.content.includes(result)).length,0);
+  assert(!messages.some(m=>m.content?.includes('{"asr"')||m.content?.includes('speaker_id')));
+  assert(!messages.some(m=>m.content?.includes('"working"')));
+  assert.equal(requests.length,4);
+  assert.equal(new Set(audio).size,count+1);
+});
+
+for(const order of ['arrival first','voice first','still talking','same voice'])test('an unknown long-running tool returns while the room is talking: '+order,async t=>{
+  const id='delayed',spoken=[];
+  const {b,send,requests,actions}=await sharedCall(t,{embed,chat:(_,i)=>i===1?[...wordsOf('我看一下。'),...propose(operation(id))]:wordsOf('好的，听你的。'),
+    speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(640));}});
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('直播节目',0,1),asr('请查一下',1200,2));await again();b.beginBackgroundTool(id);
+  if(order==='still talking')b.playbackState(true);
+  send(asr('在场',2400,null,false));
+  if(order==='arrival first')line(b,id);
+  b.sendAudio(track(1200,order==='same voice'?2:1));await again();
+  if(order!=='arrival first')line(b,id);
+  await again();
+  if(order==='still talking'){
+    assert.deepEqual(spoken,['我看一下。']);
+    b.playbackState(false);
+    b.sendAudio(track(260,1));await again();
+  }
+  if(order==='same voice'){
+    assert.deepEqual(spoken,['我看一下。']);
+    send(asr('改成另一份。',2400,2));await again();
+    assert.equal(JSON.parse(requests.at(-1).messages.find(m=>m.tool_call_id===id).content).status,'completed');
+    assert.equal(requests.at(-1).messages.at(-1).role,'user');
+    assert.deepEqual(spoken,['我看一下。','好的，听你的。']);
+  }else{
+    assert.deepEqual(spoken,['我看一下。','结果准备好了。']);
+    assert.equal(requests.length,1);
+  }
+  assert.equal(actions.length,1);
+});
+
+test('parallel long-running results wait for playback, then each plays once in arrival order',async t=>{
+  const spoken=[];
+  const {b,send}=await sharedCall(t,{chat:()=>[...wordsOf('让我找找。'),...propose(operation('one'),operation('two'),operation('three'))],
+    speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(640));}});
+  send(asr('帮忙查三件事。',0,2));await again();
+  for(const id of ['one','two','three'])b.beginBackgroundTool(id);
+  b.playbackState(true);
+  line(b,'two','第二份。');b.completeBackgroundTool('three',{cancelled:true});line(b,'one','第一份。');
+  line(b,'one','重复');line(b,'three','撤回');await again();
+  assert.deepEqual(spoken,['让我找找。']);
+  b.playbackState(false);await again();
+  assert.deepEqual(spoken,['让我找找。','第二份。','第一份。']);
+  assert.equal(b.receipts.length,0);
+  assert.equal(b.calls.running,0);
+});
+
+// Only a real ASR final can turn competing draft speech into a turn.
+// A clock checkpoint is one per active draft regardless of tool type.
+for(const mode of ['competing','ordinary result','same speaker','quiet','no result'])test('continuous partial while a receipt is ready: '+mode,async t=>{
+  const id='fresh',appended=[],spoken=[];
+  const {b,send,diagnostics,actions,requests}=await sharedCall(t,{embed,
+    chat:(_,i)=>i===1?[...wordsOf('我查一下。'),...propose(operation(id))]:wordsOf('这次查到三份。'),
+    speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(640));}});
+  b.asr.append=data=>appended.push(data);
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  if(mode==='quiet')send(asr('请帮我找。',1200,2));
+  else send(asr('一场转播。',0,1),asr('请帮我找。',1200,2));
+  await again();
+  if(mode!=='ordinary result')b.beginBackgroundTool(id);
+  const part=(text,end)=>({...asr(text,2400,null,false),end_time:end,additions:{source:'stream'},words:[asrWord(text,end-150)]});
+  send(part('还',2500));
+  if(mode==='ordinary result')b.submitToolResult(id,{count:3});
+  else if(mode!=='no result')line(b,id,'结果准备好了。');
+  for(let n=1;n<=18;n++){
+    b.sendAudio(track(240,mode==='same speaker'?2:3));
+    await again();
+    if(n%3===0)send(part('还在继续'+n,2400+n*240));
+  }
+  assert.deepEqual(spoken,['我查一下。']);
+  assert.equal(actions.length,1);
+  assert.equal(requests.length,1);
+  const cut=mode==='competing'||mode==='ordinary result';
+  assert.equal(appended.filter(p=>p.length===700*32).length,cut?1:0);
+  assert.equal(diagnostics.filter(e=>e.kind==='endpoint'&&e.via==='receipt').length,cut?1:0);
+  if(!cut)return;
+  // Provider confirms an independent utterance. Mic times survive the
+  // boundary. It is still a user turn; the terminal result appears once.
+  send({...asr('转播还在继续。',2400,1),end_time:7300});await again();
+  assert.equal(b.finalEnd,6600);
+  assert.equal(actions.length,1);
+  assert.deepEqual(spoken,['我查一下。','这次查到三份。']);
+  assert.equal(requests.length,2);
+  const messages=requests[1].messages;
+  assert.equal(messages.filter(m=>m.tool_call_id===id).length,1);
+  assert.equal(messages.filter(m=>m.role==='user' && m.content.includes('转播还在继续。')).length,1);
+  assert.equal(b.receipts.length,0);
+});
+
+test('a long-running job retains only its own actual invocation across history trimming',async t=>{
+  const {b,send,actions,requests}=await sharedCall(t,{chat:(_,i)=>i===1?[...wordsOf('我去查。'),...propose(operation('earlier'),operation('sibling'))]:wordsOf('我知道了。')});
+  send(asr('查两个记录。',0,1));await again();b.beginBackgroundTool('earlier');b.beginBackgroundTool('sibling');
+  b.historyChars=32;
+  send(asr('这是很久以后的另一个问题。',1500,1));await again();
+  assert(!b.history.some(m=>m.tool_calls));
+  b.completeBackgroundTool('earlier',{result:'这次核实为二十七份。'},{whole:true});await again();
+  const {messages}=requests.at(-1);
+  assert.equal(actions.length,2);
+  assert.deepEqual(messages.at(-2).tool_calls.map(c=>c.id),['earlier']);
+  assert.equal(messages.at(-1).tool_call_id,'earlier');
+  assert.equal(JSON.parse(messages.at(-1).content).result,'这次核实为二十七份。');
+  assert(!messages.some(m=>m.content?.includes('我去查。')));
+  assert.equal(b.calls.running,1);
+});
+
+for(const mode of ['still running','partially delivered','queued report','late report'])test('history trimming preserves unanswered tools: '+mode,async t=>{
+  const items=mode==='partially delivered'?[operation('one'),operation('two')]:[operation('one')];
+  const {b,send,requests,actions}=await sharedCall(t,{chat:(_,i)=>i===1?
+    [...wordsOf('我去核对。'),...propose(...items)]:wordsOf('核对过了。')});
+  send(asr('查这份记录。',0,1));await again();
+  const report=mode.endsWith('report');
+  if(report)b.beginBackgroundTool('one');
+  if(mode==='queued report'){
+    b.playbackState(true);
+    b.completeBackgroundTool('one',{result:'核实完成。'},{whole:true});
+  }
+  if(mode==='partially delivered')b.submitToolResult('two',{count:2});
+  await again();
+  assert.equal(requests.length,1);
+  b.historyChars=24;
+  const trim=()=>b.recall([{role:'user',text:'后续一段较长的讨论。'.repeat(5)}]);
+  trim();trim();
+  if(mode==='late report')b.completeBackgroundTool('one',{result:'核实完成。'},{whole:true});
+  else if(mode==='queued report')b.playbackState(false);
+  else b.submitToolResult('one',{count:1});
+  await again();
+  assert.equal(requests.length,2);
+  const {messages}=requests.at(-1);
+  assert.deepEqual(messages.flatMap(m=>m.tool_calls??[]).map(c=>c.id),items.map(c=>c.id));
+  const facts=messages.filter(m=>m.role==='tool');
+  assert.deepEqual(facts.map(m=>m.tool_call_id),items.map(c=>c.id));
+  assert.deepEqual(facts.map(m=>JSON.parse(m.content).count??JSON.parse(m.content).result),
+    report?['核实完成。']:items.map((_,i)=>i+1));
+  if(report){
+    const turns=messages.filter(m=>m.role==='user');
+    assert.equal(turns.length,1);
+    assert(turns[0].content.includes('查这份记录'));
+  }
+  assert.equal(actions.length,items.length);
+  trim();
+  assert(!b.history.some(m=>m.tool_calls||m.role==='tool'));
+});
+
+test('each report is selected with its own tool call even when another question is last',async t=>{
+  const {b,send,requests,diagnostics,actions}=await sharedCall(t,{chat:(_,i)=>i===1?
+    [...wordsOf('我核对这两项。'),...propose(operation('first'),operation('second'))]:
+    wordsOf(i===2?'…':'已经确认了。')});
+  send(asr('帮我核对两项。',0,1));await again();
+  b.beginBackgroundTool('first');b.beginBackgroundTool('second');
+  send(asr('还有那个',1400,1));await again();
+  b.playbackState(true);
+  for(const id of ['second','first'])b.completeBackgroundTool(id,{result:'记录 '+id},{whole:true});
+  assert.equal(requests.length,2);
+  b.playbackState(false);await again();await again();
+  assert.equal(requests.length,4);
+  for(const [i,id] of ['second','first'].entries()){
+    const messages=requests[i+2].messages;
+    assert.equal(messages.at(-1).tool_call_id,id);
+    assert.equal(JSON.parse(messages.at(-1).content).result,'记录 '+id);
+    assert.deepEqual(messages.at(-2).tool_calls.map(c=>c.id),[id]);
+    // Narration follows the deployed single-receipt contract. The later
+    // question and both results must remain available to the next turn.
+    assert(!messages.some(m=>m.role==='user'&&m.content.includes('还有那个')));
+    assert.equal(messages.filter(m=>m.role==='tool').length,1);
+    assert.deepEqual(requests[i+2].tools,[]);
+  }
+  const history=b.messagesWith();
+  assert(history.some(m=>m.role==='user'&&m.content.includes('还有那个')));
+  assert.deepEqual(history.filter(m=>m.role==='tool').map(m=>[m.tool_call_id,JSON.parse(m.content).result]),
+    [['first','记录 first'],['second','记录 second']]);
+  assert.equal(actions.length,2);
+  assert.deepEqual(diagnostics.filter(d=>d.stage==='ultra-result').map(d=>[d.kind,d.callId]),
+    [['ready','second'],['ready','first'],['selected','second'],['selected','first']]);
+});
+
+test('an ordinary batch shares one delivery trace and does not synthesize an acknowledgement as a result',async t=>{
+  const {b,send,requests,diagnostics,audio}=await sharedCall(t,{chat:(_,i)=>i===1?
+    propose(operation('a'),operation('b')):wordsOf('两项都核对好了。')});
+  send(asr('查两项。',0,1));await again();
+  b.submitToolResult('b',{count:3});await again();
+  assert.equal(requests.length,1);
+  b.submitToolResult('a',{count:2});await again();
+  const picked=diagnostics.filter(e=>e.stage==='ultra-result' && e.kind==='selected');
+  assert.equal(requests.length,2);
+  assert.deepEqual(picked.map(e=>e.callId),['b','a']);
+  assert(audio.length>0&&picked.every(e=>e.responseId===audio[0]));
+});
+
+for(const mode of ['return','stall','second still speaking','unknown','playback ended','on hold','quiet mic'])
+test('a playback interjection needs the surrounding voice to return: '+mode, async t=>{
+  const {b,send,requests,diagnostics,clears,actions}=await sharedCall(t,{embed,
+    chat:()=>wordsOf('正在说第一段。'),options:{scriptedPlaying:()=>true}});
+  b.voiced=(_start,_end,measure)=>measure?{voice:mode!=='quiet mic',voicedMs:120}:true;
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('之前的话。',0,1),asr('介绍一下。',1200,2));await again();
+  const pads=[];b.asr.append=p=>{if(p.length===700*32)pads.push(p);};
+  b.playbackState(true);
+  send(asr('中间',2400,null,false));
+  const frame=async id=>{b.sendAudio(track(1200,id));await again();};
+  await frame(1);await frame(mode==='stall'?1:2);
+  assert.equal(pads.length,0);
+  if(mode==='playback ended')b.playbackState(false);
+  if(mode==='on hold')b.yieldCall();
+  const tail=mode==='second still speaking'?2:mode==='unknown'?3:1;
+  await frame(tail);await frame(tail);
+  assert.equal(pads.length,mode==='return'?1:0);
+  assert.equal(diagnostics.filter(e=>e.kind==='endpoint'&&e.via==='overlap').length,pads.length);
+  assert.equal(requests.length,1);
+  assert.equal(actions.length,0);
+  if(mode!=='on hold')assert.equal(clears.length,0);
+});
+
+test('first playback contrast cannot contaminate a simultaneous local speaker check',async t=>{
+  const hints=[];
+  const room=observeRoom({tracker:{
+    overlaps:(start,end)=>[{ms:end-start,segment:{speakerId:start===1800?'b':'a'}}],
+    push(){},close(){},embed,verifyWindow:async()=>'a'},
+    duringPlayback:()=>true,pauseAsr:(at,last,kind)=>{hints.push(kind);return true;}});
+  t.after(()=>room.close());
+  for (const start of [0,1800]){
+    room.push(track(1800,start?2:1));
+    room.hear({start,end:start+1800,text:'一句话',final:true});
+    room.accepted(String(start));
+  }
+  assert.equal(room.multiple(),true);
+  room.playbackStarted('line');
+  for(let i=1;i<=30;i++){
+    room.push(track(240,i>10&&i<=22?2:1),false,true);
+    if(i%5===0){
+      const end=3600+i*240, text='一段话';
+      room.hear({start:3600,end,text,playing:true,final:false,
+        utterance:{text,start_time:3600,end_time:end,words:[asrWord(text,end-200)],additions:{source:'stream'}}});
+    }
+    await again();
+  }
+  room.hear({start:3600,end:10800,text:'一段话',playing:true,final:true});
+  const turn=room.accepted('last');
+  assert.equal(turn.mixed,undefined);
+  assert.equal(room.speaker(null,false,turn),'A');
+  assert.deepEqual(hints,['overlap']);
+  assert.ok(turn.windows.length>1 && turn.windows.every(w=>w.person===1));
+});
+
+// A single combined opening can leave ASR with only one reference.
+for(const mode of ['return','solo','no return','short change','unvoiced','ended','unavailable','replaced'])
+test('a first overlapping interjection can ask for a final without labelling voices: '+mode,async t=>{
+  const {b,send,actions,diagnostics,requests,clears}=await sharedCall(t,{
+    embed:mode==='unavailable'?async()=>null:embed,options:{scriptedPlaying:()=>true}});
+  b.voiced=(start,end,measure)=>measure?{voice:mode!=='unvoiced',voicedMs:150}:true;
+  b.sendAudio(track(1200,1));
+  send(asr('两个人的声音先被记成一句。',0,1));await again();
+  b.playbackState(true);
+  const pads=[];b.asr.append=p=>{if(p.length===700*32)pads.push(p);};
+  for(let i=1;i<=33;i++){
+    const other=i>10 && (mode==='no return'||i<=(mode==='short change'?14:22));
+    b.sendAudio(track(240,other&&mode!=='solo'?2:1));
+    if(i===5||i===10){
+      const text=i===5?'第一段':'第一段话';
+      send({...asr(text,1200,null,false),end_time:1200+i*240,additions:{source:'stream'},
+        words:[asrWord(text,1200+i*240-200)]});
+    }
+    if(i===21 && (mode==='ended'||mode==='replaced')){
+      b.playbackState(false);
+      if(mode==='replaced'){b.playbackState(true);b.room.playbackStarted('fresh');}
+    }
+    await again();
+  }
+  assert.equal(pads.length,mode==='return'?1:0);
+  assert.equal(diagnostics.filter(e=>e.kind==='endpoint' && e.via==='overlap').length,pads.length);
+  assert.equal(b.room.multiple(),false);
+  assert.equal(actions.length,0);assert.equal(requests.length,1);assert.equal(clears.length,0);
+});
+
+for (const mode of ['same words','correction','new speaker','new context'])test('an unfinished thought is warmed privately: '+mode,async t=>{
+  const {b,send,requests,actions,audio}=await sharedCall(t,{chat:(_,i)=>i===1?wordsOf('…'):
+    i===2?propose(operation('preview')):wordsOf('我听清了。')});
+  send(asr('我是说',0,1));await again();
+  assert.equal(b.mergeNext,'我是说');
+  b.speculateMs=1;
+  t.mock.timers.enable({apis:['setTimeout']});
+  send(asr('第三份',1400,null,false));t.mock.timers.tick(2);await again();
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].messages.at(-1).content,'我是说，第三份');
+  assert.equal(b.history.at(-1).content,'我是说');
+  assert.equal(actions.length,0);assert.equal(audio.length,0);
+  if(mode==='new context')b.updateTerminalContext('已换到下一页。');
+  send(asr(mode==='correction'?'第四份。':'第三份。',1400,mode==='new speaker'?2:1));await again();
+  assert.equal(requests.length,mode==='same words'?2:3);
+  assert.equal(actions.length,mode==='same words'?1:0);
+  assert.equal(requests[1].signal.aborted,mode!=='same words');
+});
+
+for (const value of [false,0,{count:3,items:['一','二','三']}])test('a structured result of type '+typeof value+' is answered by Ultra once',async t=>{
+  const {b,send,requests,actions,audio}=await sharedCall(t,{chat:(_,i)=>i===1?
+    [...wordsOf('我查查。'),...propose(operation('structured'))]:wordsOf('查到了。')});
+  send(asr('查记录。',0,1));await again();b.beginBackgroundTool('structured');
+  b.completeBackgroundTool('structured',{result:value});await again();
+  assert.equal(requests.length,2);
+  assert.equal(actions.length,1);
+  assert.equal(new Set(audio).size,2);
+  const last=requests.at(-1).messages.at(-1);
+  assert.equal(last.role,'tool');
+  assert.deepEqual(JSON.parse(last.content),{result:value});
+});
+
+test('a cancelled operation retires a silent in-flight acknowledgement',async t=>{
+  const release=Promise.withResolvers();
+  const {b,send,requests,actions,audio}=await sharedCall(t,{chat:async function*(_,i){
+    if(i===1){yield* propose(operation('retired'));return;}
+    await release.promise;
+    yield* wordsOf('不再需要的回应。');
+  }});
+  send(asr('查记录。',0,1));await again();b.beginBackgroundTool('retired');await again();
+  assert.equal(requests.length,2);
+  b.completeBackgroundTool('retired',{cancelled:true});release.resolve();await again();
+  assert(requests.at(-1).signal.aborted);
+  assert.equal(actions.length,1);
+  assert.deepEqual(audio,[]);
+  assert(!b.deferredResult);
+  assert.equal(b.calls.running,0);
+});
+
+test('a prepared opening does not jump ahead of fresh voice already beyond a final',async t=>{
+  const {b,send,requests,audio}=await sharedCall(t,{chat:(_,i)=>wordsOf(i===1?'预读。':'重新等完整一句。')});
+  b.speculateMs=1;
+  b.evidence={at:()=>1800,between:(start,end)=>({voice:start===1200&&end===1800,voicedMs:0,runMs:0})};
+  t.mock.timers.enable({apis:['setTimeout']});
+  send(asr('原先那句',0,null,false));t.mock.timers.tick(2);await again();
+  assert.equal(audio.length,0);
+  send(asr('原先那句。',0,1));await again();
+  assert(requests[0].signal.aborted);
+  assert.equal(requests.length,2);
+  assert.equal(new Set(audio).size,1);
+});
+
+for(const mode of ['repeated','growing','adjusted onset','revised','unvoiced','single','overlap','stale','unmarked','changed time','one action'])
+test('empty second pass on a continuation: '+mode, async t=>{
+  const {b,send,requests,actions,audio,diagnostics}=await sharedCall(t,{chat:(_,i)=>i===1?wordsOf('…'):
+    mode==='one action'?propose(operation('unsafe')):wordsOf('一共十一个。')});
+  send(asr('上午五个。',0,1));await again();
+  if(mode==='overlap')b.playbackState(true);
+  b.voiced=(_from,_to,measure)=>measure?{voice:mode!=='unvoiced',voicedMs:300}:true;
+  const earlier=mode==='repeated'?'下午六个，一共几个':'下午六个';
+  const previous={...asr(earlier,1300,null,false),end_time:2150,words:[asrWord('下午',1350),asrWord('六个',1720)],
+    additions:{source:'stream'}};
+  if(mode!=='single')send(previous);
+  send({...previous,text:mode==='revised'?'下午七个，一共几个':'下午六个，一共几个',end_time:2860,
+    words:[asrWord('下午',1350),asrWord('六个',mode==='changed time'?1900:mode==='adjusted onset'?1580:1720),asrWord('几个',2610)]});
+  const empty={definite:true,start_time:1300,end_time:mode==='stale'?3900:3120,
+    additions:mode==='unmarked'?{}:{two_pass_empty:'true'}};
+  send(empty);send(empty);await again();
+  assert.equal(actions.length,0);
+  const keep=['repeated','growing','adjusted onset','one action'].includes(mode);
+  assert.equal(diagnostics.filter(e=>e.kind==='first-pass').length,Number(keep));
+  assert.equal(requests.length,keep?2:1);
+  if(!keep)return;
+  assert.deepEqual(requests[1].tools,[]);
+  assert.equal(requests[1].messages.at(-1).content,'上午五个。下午六个，一共几个');
+  assert.equal(new Set(audio).size,Number(mode!=='one action'));
+});
+
+function emptyPass(send, start=0) {
+  const draft={...asr('待核对的片段',start,null,false),
+    words:[asrWord('待核对',start+300),asrWord('的片段',start+770)],additions:{source:'stream'}};
+  send(draft);send({...draft,end_time:start+1400});
+  const result={definite:true,start_time:start,end_time:start+1610,additions:{two_pass_empty:'true'}};
+  send(result);send(result);
+}
+
+for(const scenario of ['empty','earlier final','overlap','two drafts'])
+test('only confirmed speech can carry into a new ASR interval: '+scenario,async t=>{
+  const {b,send,requests,actions,diagnostics,events}=await sharedCall(t,{
+    options:{tools:[{name:'unseen_fixture'}]},
+    chat:o=>o.tools.length && o.messages.at(-1).content.includes('下一班车')?propose(operation('actual')):wordsOf('…')
+  });
+  b.voiced=(_a,_b,measure)=>measure?{voice:true,voicedMs:300}:true;
+  if(scenario==='earlier final'){send(asr('从南站出发',0,1));await again();}
+  emptyPass(send,1300);await again();
+  assert.deepEqual(requests.at(-1).tools,[]);
+  assert.ok(requests.at(-1).messages.at(-1).content.includes('待核对的片段'));
+  if(scenario==='overlap')send(asr('从南站出发',2700,1));
+  if(scenario==='two drafts')emptyPass(send,3100);
+  await again();
+  assert.deepEqual(requests.at(-1).tools,[]);
+  assert.equal(actions.length,0);
+  assert(!diagnostics.some(e=>e.via==='confirmed-only'));
+  const before=requests.length;
+  b.speculateMs=1;
+  send(asr('下一班车是几点',5200,null,false));
+  assert(!b.speculation);
+  assert.equal(requests.length,before);
+  send(asr('下一班车是几点？',5200,1));await again();
+  const fresh=requests.at(-1);
+  assert.equal(fresh.tools.length,1);
+  assert(!fresh.messages.some(m=>m.content?.includes('待核对的片段')));
+  const station=scenario==='earlier final' || scenario==='overlap';
+  assert.equal(fresh.messages.at(-1).content,(station?'从南站出发，':'')+'下一班车是几点？');
+  assert.equal(actions.length,1);
+  assert.equal(diagnostics.filter(e=>e.via==='confirmed-only').length,1);
+  assert.equal(events.filter(e=>e.kind==='used').length,Number(station));
+});
+
+test('a mixed final keeps each confirmed voice and cannot promote a reconstructed interval',async t=>{
+  const {previous,latest,final}=twoPassExample();
+  const {b,send,requests,actions,diagnostics}=await sharedCall(t,{
+    options:{tools:[{name:'unseen_fixture'}],isPlaybackEcho:()=>false},
+    chat:(_,i)=>i<3 ? wordsOf('-') : i===3 ? wordsOf('…') : propose(operation('fresh'))
+  });
+  b.voiced=(_a,_b,measure)=>measure?{voice:true,voicedMs:300}:true;
+  send(asr('早上好',0,1));await again();
+  send(asr('你好',1200,2));await again();
+  send(previous);send(latest);send(final);await again();
+  assert.equal(diagnostics.filter(e=>e.kind==='interval').length,1);
+  assert.deepEqual(requests.at(-1).tools,[]);
+  assert.equal(actions.length,0);
+  send(asr('查询日历。',7400,2));await again();
+  const last=requests.at(-1);
+  assert(!last.messages.some(m=>m.content?.includes('什么颜色好')));
+  assert.equal(last.messages.at(-1).content,'说话人 A：开场。\n说话人 A：继续，\n说话人 B：查询日历。');
+  assert.equal(actions.length,1);
+  assert.equal(last.tools.length,1);
+});
+
+// The recognizer can stop updating after one complete voice. The next
+// person's audio is already here but there are no words for them yet.
+async function soloDraft(t,{tail=2,voice=true,change,chat,delayed=false,playing=false,missing=false,echo=false,burst=0}={}){
+  const gate=Promise.withResolvers();
+  let blocking=false;
+  const h=await sharedCall(t,{embed:async pcm=>{
+    if(blocking)await gate.promise;
+    return embed(pcm);
+  },options:{isPlaybackEcho:()=>echo},chat:(o,i)=>i===1?[{type:'text',text:'-'}]:
+    chat?.(o,i)??[{type:'text',text:i===2?'听到啦。':'-'}]});
+  const {send,b}=h;
+  b.voiced=(from,to,measure)=>measure?{voice:from<4800 || voice}:true;
+  b.speculateMs=60000;
+  const pads=[];
+  b.asr.append=pcm=>{if(pcm.length===700*32)pads.push(pcm.length);};
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('大家好。',0,1),asr('球赛继续。',1200,2));await settle();
+  if(playing)b.playbackState(true);
+  const draft=(text,ms)=>({...asr(text,2400,null,false),end_time:ms,
+    additions:{source:'stream'},words:Array.from(text).map((token,i)=>asrWord(token,2500+i*440))});
+  b.sendAudio(track(2000,1));
+  if(!missing)send(draft('听得见我说',4400));
+  b.sendAudio(track(400,1));send(draft('听得见我说吗',4800));
+  blocking=delayed;
+  b.sendAudio(track(1500,tail));await settle();
+  if(change==='edit')send(draft('听得见我说别的',6210));
+  if(change==='camera')b.yieldCall();
+  if(change==='play')b.playbackState(true);
+  if(change==='close')b.close();
+  if(burst)b.sendAudio(track(burst,tail));
+  gate.resolve();await settle();
+  b.sendAudio(track(140,tail));await settle();
+  return {...h,pads,draft};
+}
+
+test('one stable voice can be answered during another voice even when ASR sends no new words',async t=>{
+  const {send,b,requests,actions,diagnostics,audio,pads}=await soloDraft(t);
+  assert.equal(audio.length,1);
+  assert.equal(actions.length,0);
+  assert.equal(diagnostics.filter(e=>e.kind==='handoff').length,1);
+  assert.equal(diagnostics.find(e=>e.kind==='handoff').via,'change');
+  assert.equal(diagnostics.find(e=>e.kind==='final' && !e.spanLagsMs)?.recognitionLagMs,1500);
+  assert.deepEqual(pads,[]);
+  assert.equal(requests.length,2);
+  assert.deepEqual(speakers(requests[1].messages.at(-1).content),['A']);
+  const late={...asr('听得见我说吗？',2400,1),end_time:4900,
+    words:[asrWord('听得见',2500),asrWord('我说吗',4600)]};
+  const follow=asr('比分持平。',5100,2);
+  send(late,follow);send(late,follow);await settle();
+  assert.equal(audio.length,1);
+  assert.deepEqual(b.history.filter(x=>x.role==='user').map(x=>x.content),['大家好。球赛继续。','听得见我说吗','比分持平。']);
+});
+
+test('it is enough to distinguish the questioner from two other voices without guessing which one returned',async t=>{
+  for(const [tail,expect] of [[4,1],[5,0],[6,0],[0,0]]){
+    const vectors=[[0,0,0,0],[1,0,0,0],[0,1,0,0],[0,0,1,0],
+      [0,Math.SQRT1_2,Math.SQRT1_2,0],[Math.SQRT1_2,Math.SQRT1_2,0,0],[0,0,0,1]];
+    const {b,send,requests,diagnostics,audio}=await sharedCall(t,{
+      embed:async pcm=>({embedding:vectors[pcm[pcm.length/2]]}),
+      chat:(_,i)=>[{type:'text',text:i===2?'听得见。':'-'}]});
+    b.voiced=(_,__,measure)=>measure?{voice:true}:true;
+    b.speculateMs=60000;
+    for(const id of [1,2,3])b.sendAudio(track(1200,id));
+    send(asr('开场',0,1),asr('解说',1200,2),asr('另一段解说',2400,3));await settle();
+    const draft=(text,ms)=>({...asr(text,4000,null,false),end_time:ms,
+      additions:{source:'stream'},words:Array.from(text).map((token,i)=>asrWord(token,4100+i*440))});
+    b.sendAudio(track(400,0));b.sendAudio(track(2000,1));send(draft('听得见我说',6000));
+    b.sendAudio(track(400,1));send(draft('听得见我说吗',6400));
+    b.sendAudio(track(1500,tail));await settle();
+    assert.equal(audio.length,expect);
+    assert.equal(diagnostics.filter(e=>e.kind==='handoff').length,expect);
+    if(expect)assert.deepEqual(speakers(requests[1].messages.at(-1).content),['A']);
+  }
+});
+
+test('a stalled single voice is never sufficient without a live, verified change',async t=>{
+  for(const options of [{tail:1},{tail:0},{voice:false},{missing:true},{playing:true},{echo:true},
+    {delayed:true,burst:2600},...['close','camera','play','edit'].map(change=>({delayed:true,change}))]){
+    const {audio,actions,diagnostics}=await soloDraft(t,options);
+    assert.equal(audio.length,0,JSON.stringify(options));
+    assert.deepEqual(actions,[]);
+    assert(!diagnostics.some(e=>e.kind==='handoff'));
+  }
+});
+test('an early silent verdict is distinguishable from waiting for ASR',async t=>{
+  const {audio,actions,diagnostics}=await soloDraft(t,{chat:()=>[{type:'text',text:'-'}]});
+  assert.deepEqual(diagnostics.filter(e=>e.kind==='preview').map(e=>e.via),['started','silent']);
+  assert(!diagnostics.some(e=>e.kind==='handoff'));
+  assert.deepEqual([audio.length,actions.length],[0,0]);
+});
+test('when the direct draft wants a tool, await the actual revised words, without acknowledging or dispatching it',async t=>{
+  const {audio,actions,send,diagnostics,pads}=await soloDraft(t,{chat:(_,i)=>i===2?[{type:'tools',calls:[lookup]}]:[{type:'text',text:'明白。'}]});
+  assert.equal(audio.length,0);
+  assert.deepEqual(actions,[]);
+  assert(!diagnostics.some(e=>e.kind==='handoff'));
+  assert.equal(pads.length,1);
+  assert.deepEqual(diagnostics.filter(e=>e.kind==='preview').map(e=>e.via),['started','tool']);
+  send({...asr('先不用查了。',2400,1),end_time:4700});await settle();
+  assert.equal(audio.length,1);
+  assert.deepEqual(actions,[]);
+});
+
+test('a backlog of mic frames is not a slow embedding computation',async t=>{
+  const {audio,pads,diagnostics}=await soloDraft(t,{delayed:true,burst:1640});
+  assert.equal(audio.length,1);
+  assert.equal(pads.length,0);
+  assert.equal(diagnostics.filter(e=>e.kind==='handoff').length,1);
+});
+
+test('a corrected word over the same audio takes back the draft without losing the voice boundary',async t=>{
+  const gate=Promise.withResolvers();
+  const {send,draft,b,requests,audio,pads}=await soloDraft(t,{chat:async function*(_,i){
+    if(i===2)await gate.promise;
+    yield {type:'text',text:i===2?'旧答案。':'新答案。'};
+  }});
+  assert.equal(requests.length,2);
+  assert.equal(audio.length,0);
+  send(draft('听得清我说吗',6410));
+  b.sendAudio(track(420,2));gate.resolve();await settle();
+  assert.equal(requests[1].signal.aborted,true);
+  assert.equal(requests.length,3);
+  assert.equal(requests[2].messages.at(-1).content.endsWith('听得清我说吗'),true);
+  assert.deepEqual(b.history.slice(-2).map(x=>x.content),['听得清我说吗','新答案。']);
+  assert.equal(audio.length,1);
+  assert.equal(pads.length,0);
+});
+
+test('a burst of edits to the same spoken interval makes only one replacement using the latest words',async t=>{
+  const gate=Promise.withResolvers();
+  const {send,draft,b,requests,audio,pads}=await soloDraft(t,{chat:async function*(_,i){
+    if(i===2)await gate.promise;
+    yield {type:'text',text:i===2?'旧答案。':'新答案。'};
+  }});
+  send(draft('听得清我说吗',6410));
+  b.sendAudio(track(360,2));await settle();
+  assert.equal(requests.length,2);
+  send(draft('听得清他说吗',6770));
+  b.sendAudio(track(80,2));gate.resolve();await settle();
+  assert.equal(requests.length,3);
+  assert.equal(requests[1].signal.aborted,true);
+  assert.equal(requests[2].messages.at(-1).content.endsWith('听得清他说吗'),true);
+  assert.deepEqual(b.history.slice(-2).map(x=>x.content),['听得清他说吗','新答案。']);
+  assert.equal(audio.length,1);
+  assert.equal(pads.length,0);
+});
+
+async function runningCommentary(t,{chat,echo,missing=false,continuing=false,play,noRefs=false}={}){
+  const h=await sharedCall(t,{embed:noRefs?undefined:embed,
+    local:(start,end)=>start>=2400?[]:[{ms:end-start,segment:{speakerId:start?'two':'one',id:start}}],
+    verifyWindow:async pcm=>pcm[pcm.length/2]===1?missing?null:'one':'two',
+    options:{isPlaybackEcho:echo},
+    chat:(_,i)=>i===1?[{type:'text',text:'-'}]:chat?.(i)??[{type:'text',text:i===2?'五。':'-'}]});
+  const {b,send}=h, pads=[];
+  b.voiced=(_,__,measure)=>measure?{voice:true}:true;
+  b.speculateMs=60000;
+  b.asr.append=pcm=>{if(pcm.length===700*32)pads.push(pcm.length);};
+  b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+  send(asr('开场',0,1),asr('解说',1200,2));await settle();
+  const all='场上球员再传请问二加三呢比赛继续进行中';
+  function packet(start,i){
+    const text=all.slice(0,i);
+    return {...asr(text,start,null,false),end_time:start+i*400,additions:{source:'stream'},
+      words:Array.from(text).map((token,j)=>asrWord(token,start+300+j*400))};
+  }
+  async function pair(start,n=all.length){
+    for(let i=1;i<=n;i++){
+      if(i===1 && play)b.playbackState(true);
+      if(i===3 && play==='intro')b.playbackState(false);
+      b.sendAudio(track(400,i<=6 || i>12 && !continuing?2:1));
+      send(packet(start,i));
+      await settle();
+    }
+  }
+  return {...h,pair,packet,pads};
+}
+
+test('the current voice sequence is sufficient even if the previous packet also contained two voices',async t=>{
+  const {send,b,requests,audio,diagnostics,pair}=await runningCommentary(t,
+    {chat:i=>[{type:'text',text:i===3?'五。':'-'}]});
+  await pair(2400,12);
+  send({...asr('前一段内容。',2400,2),end_time:7200});await settle();
+  assert.deepEqual(b.roomTurn.mixed,[2,1]);
+  await pair(7200,12);
+  b.sendAudio(track(1500,2));await settle();
+  assert.equal(audio.length,1);
+  const line=requests[2].messages.at(-1).content;
+  assert.deepEqual(speakers(line),['B','A']);
+  assert.equal(phrases(line).join(''),'场上球员再传请问二加三呢');
+  assert.equal(diagnostics.filter(e=>e.kind==='handoff' && e.via==='change').length,1);
+});
+
+test('a local voice can return across a mixed final with a new ASR cluster, but cannot override a conflicting label',async t=>{
+  for (const code of [3,2]){
+    const {send,b,audio,diagnostics,pair}=await runningCommentary(t,
+      {chat:i=>[{type:'text',text:i===3?'好的。':'-'}]});
+    await pair(2400,12);
+    send({...asr('两人对话。',2400,code),end_time:7200});await settle();
+    assert.deepEqual(b.roomTurn.mixed,[2,1]);
+    await pair(7200,12);
+    assert.equal(audio.length,Number(code===3));
+    assert.equal(diagnostics.filter(e=>e.kind==='handoff' && e.via==='windows').length,Number(code===3));
+  }
+});
+
+test('questions inside an ever-growing ASR packet are answered once without waiting for its final',async t=>{
+  for(const options of [{},{play:'intro'},{noRefs:true}]){
+    const {send,b,requests,audio,diagnostics,pair,packet,pads}=await runningCommentary(t,options);
+    await pair(2400);
+    assert.equal(audio.length,1);
+    assert.equal(pads.length,0);
+    assert.deepEqual(phrases(requests[1].messages.at(-1).content),['场上球员再传','请问二加三呢']);
+    assert.equal(diagnostics.filter(e=>e.kind==='handoff' && e.via==='windows').length,1);
+    const final={...packet(2400,19),definite:true,additions:{speaker_id:'2'}};
+    send(final);send(final);await settle();
+    assert.equal(audio.length,1);
+    assert.deepEqual(b.history.filter(e=>e.role==='user').map(e=>e.content),
+      ['开场解说','场上球员再传请问二加三呢','比赛继续进行中']);
+  }
+});
+
+test('a revised prefix of continuous speech needs two matching packets, gets one retry and never reads the revoked answer',async t=>{
+  for(const mode of ['confirmed','one packet','playing','edited twice']){
+    const gate=Promise.withResolvers();
+    const {b,pair,send,packet,audio,requests,pads}=await runningCommentary(t,{chat:async function*(i){
+      if(i===2 || mode==='edited twice')await gate.promise;
+      yield {type:'text',text:i===2?'五。':'六。'};
+    }});
+    await pair(2400,16);
+    assert.equal(requests.length,2);
+    const edit=(i,token)=>{
+      const u=packet(2400,i);
+      u.text=u.text.replace('三',token);
+      u.words[10].text=token;
+      b.sendAudio(track(400,2));send(u);
+    };
+    edit(17,'四');await settle();
+    assert.equal(requests[1].signal.aborted,true);
+    assert.equal(requests.length,2);
+    if(mode==='playing')b.playbackState(true);
+    if(mode!=='one packet'){edit(18,'四');await settle();}
+    if(mode==='edited twice'){edit(19,'七');await settle();edit(20,'七');await settle();}
+    gate.resolve();await settle();
+    assert.equal(audio.length,Number(mode==='confirmed'),mode);
+    assert.equal(pads.length,0);
+    assert.equal(requests.length,['confirmed','edited twice'].includes(mode)?3:2,mode);
+    if(mode==='confirmed')assert.deepEqual(b.history.slice(-2).map(m=>m.content),['场上球员再传请问二加四呢','六。']);
+  }
+});
+
+test('active playback, echo, an uncertain window or one speaker continuing do not give the floor away',async t=>{
+  for(const options of [{play:'active'},{echo:s=>s==='请问二加三呢'},{missing:true},{continuing:true}]){
+    const {audio,actions,diagnostics,pair}=await runningCommentary(t,options);
+    await pair(2400);
+    assert.equal(audio.length,0);
+    assert.equal(actions.length,0);
+    assert(!diagnostics.some(e=>e.kind==='handoff'));
+  }
+});
+
+test('a tool preview inside continuous speech can only request one final, which may cancel the action',async t=>{
+  const {send,actions,audio,pads,pair}=await runningCommentary(t,{chat:i=>i===2?
+    [{type:'tools',calls:[lookup]}]:[{type:'text',text:'好的。'}]});
+  await pair(2400);
+  assert.equal(pads.length,1);
+  assert.equal(actions.length,0);
+  assert.equal(audio.length,0);
+  send({...asr('不用查了。',2400,1),end_time:10000});await settle();
+  assert.equal(actions.length,0);
+  assert.equal(audio.length,1);
+});

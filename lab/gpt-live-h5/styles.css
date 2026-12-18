@@ -414,6 +414,8 @@ p, h1, h2, h3 { margin: 0; }
 }
 .earlier .turn { font-size: 13px; line-height: 1.55; }
 .earlier .turn-who { display: none; }
+.earlier .turn.user[data-tone] { flex-direction: row; justify-content: flex-end; align-items: center; }
+.earlier .turn.user[data-tone] .turn-who { display: block; margin-bottom: 0; font-size: 11px; white-space: nowrap; }
 .earlier .turn-text {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -472,6 +474,9 @@ p, h1, h2, h3 { margin: 0; }
 .turn.assistant .turn-text { max-width: 100%; overflow-wrap: anywhere; color: var(--ink); }
 .turns.now .turn.assistant .turn-text { font-size: 17.5px; line-height: 1.72; }
 .turn[data-listen-only="true"] .turn-text { opacity: .6; }
+.room-aside { display: inline-flex; align-items: center; gap: 10px; padding: 5px 5px 5px 12px; min-height: 36px; color: var(--ink-soft); font-size: 12px; }
+.room-aside span:last-child { color: var(--tone-accent); font-weight: 600; }
+.room-aside::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--tone-accent); }
 .turn[data-listen-only="true"] .turn-who { color: #9a93a3; font-weight: 500; }
 /* A line V only listened to steps back smoothly when it is marked. */
 .turn.user .turn-text, .turn.user .turn-who { transition: opacity .5s ease, color .5s ease; }
@@ -2826,4 +2831,56 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-lesson="true"] .board-top { padding-top: 4px; }
   .call-page[data-lesson="true"][data-board="true"]:not([data-camera]) .board-now { min-height: 0; padding-block: 5px; }
   .call-page[data-lesson="true"] .board-now span:not(.camera-who) { -webkit-line-clamp: 2; }
+}
+
+.topbar {position:relative;min-width:0}
+.topbar[data-footer]:empty {height:12px}
+@media(min-width:701px) {
+  .call-page[data-board=true]:has(.topbar[data-footer]:empty) {grid-template-rows:0 auto minmax(0,1fr)}
+}
+/* One quiet line directly below the controls. It shares the dock's measured
+   height so captions and board content always clear both rows. */
+.chat-panel > .controls:has(.ear) {gap:0;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}
+.controls:has(.ear) .composer[data-open=true] {margin-bottom:8px}
+.ear {display:flex;justify-content:center;max-width:100%;font-variant-numeric:tabular-nums}
+.ear-toggle {
+  display:flex;align-items:center;gap:9px;min-height:44px;padding:0 8px;
+  font-size:13px;font-weight:500;color:var(--ink-soft);white-space:nowrap;border-radius:8px;
+}
+.ear-toggle .call-clock {font-size:16px;font-weight:600;line-height:1.1;letter-spacing:.01em;color:var(--ink)}
+.ear-toggle[data-tone=teal] {color:#266e61}
+.ear-toggle[data-tone=quiet] {color:var(--ink-soft)}
+.ear-state,.ear-live {display:inline-flex;gap:4px;align-items:center}
+.ear-state {line-height:16px}
+.ear-live,.ear-recording,.record-armed,.ear-record .ear-action,.record-start {color:#ac3258}
+.ear-live {font-size:12px}
+.ear-toggle svg {width:19px;height:19px;stroke-width:2}
+.ear-toggle .ear-chevron {width:11px;height:11px;stroke-width:1.5;margin-left:-4px}
+.ear-toggle[aria-expanded=false] .ear-chevron {transform:rotate(180deg)}
+.ear-panel {position:absolute;bottom:calc(100% + 2px);left:50%;z-index:2;transform:translateX(-50%);width:min(290px,calc(100% - 28px));max-height:max(88px,calc(var(--voice-height) - var(--controls-height,120px) - 60px - env(safe-area-inset-top,0px)));overflow:auto;overscroll-behavior:contain;padding:5px 16px 10px;background:#fffafd;color:var(--ink);font-size:13px;text-align:left;border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 32px #39234d18}
+.ear-action time {margin-left:auto;font-variant-numeric:tabular-nums}
+.ear-panel header,.ear-line,.record-next {display:flex;align-items:center;justify-content:space-between}
+.ear-panel h2 {font-size:15px;margin:0;font-weight:600}
+.ear-panel header button {width:42px;height:42px;margin-right:-12px;font-size:21px;color:var(--ink-soft)}
+.ear-line {min-height:31px;color:var(--ink-soft)}
+.ear-line strong {font-weight:500;color:var(--ink)}
+.ear-row {display:grid;grid-template-columns:42px 1fr auto;gap:5px;align-items:center;text-align:left;width:100%;min-height:40px;padding:7px 0;font-size:12px}
+.ear-row small,.ear-row time,.ear-record span,.ear-panel p {font-size:12px;color:var(--ink-soft)}
+.ear-panel p {line-height:1.6;margin:6px 0}
+.ear-quote {grid-column:1/-1;padding:9px 11px;border-radius:10px;color:#513d60;background:var(--lav);overflow-wrap:anywhere;line-height:1.55}
+.ear-record {border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
+.ear-record span {display:block;padding:8px 0}
+.ear-record button,.record-armed {min-height:40px;padding:0}
+.ear-action {width:100%;display:flex;align-items:center;gap:8px}
+.record-dot,.record-stop {display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.record-stop {border-radius:2px}
+.record-next {min-height:42px;font-size:15px;font-weight:600;cursor:pointer}
+.record-next input {accent-color:var(--accent);width:19px;height:19px}
+.record-armed {font-size:12px}
+.ear-recording {position:fixed;top:calc(52px + env(safe-area-inset-top,0px));right:12px;z-index:100;padding:9px 12px;border-radius:18px;background:#fff0f4;font-size:12px}
+@media(min-width:701px) {
+  .ear-panel {max-height:min(46dvh,360px)}
+}
+@media(max-height:500px) {
+  .ear-toggle {min-height:36px}
 }

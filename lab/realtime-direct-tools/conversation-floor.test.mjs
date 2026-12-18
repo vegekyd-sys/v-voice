@@ -31,7 +31,7 @@ function fixture(t, {model, gpt = false, judge = async () => ({toV: true})} = {}
   }};
 }
 
-async function ultra(t, chat = async function* () { yield {type: 'text', text: '你说，我听着。'}; }) {
+async function ultra(t, chat = async function* () { yield {type: 'text', text: '你说，我听着。'}; }, room) {
   const f = fixture(t, {model:'ultra', judge:()=>assert.fail('unexpected external judge')});
   const {s, floor, request} = f;
   const heard = [], turns = [];
@@ -46,7 +46,7 @@ async function ultra(t, chat = async function* () { yield {type: 'text', text: '
     onAudio(_, meta) { floor.gate(s, 'audio', meta.responseId, () => heard.push('audio')); },
     onToolCall(call) { floor.gate(s, 'tool', null, () => heard.push('tool'), call); },
     onResponseDone(e) { floor.gate(s, 'done', e.responseId, () => turns.push(e.status)); },
-  }, {speculateMs: 0, chat,
+  }, {speculateMs: 0, chat, room,
     createAsr: () => ({connect: async () => {}, append() {}, close() {}}),
     speak: async (_, {onPcm}) => onPcm(Buffer.alloc(960))});
   t.after(() => s.bridge.close());
@@ -439,4 +439,54 @@ test('class interruption projects the playback cursor during floor judgement and
   assert.equal(seen[0].find(m=>m.role==='assistant').content,prefix);
   assert.doesNotMatch(JSON.stringify(seen),/还未提问/);
   assert.equal(s.bridge.history[0].content,prefix+'（说到这里被打断了）');
+});
+
+test('Ultra hears both voices over playback, preserves the old line for a dash and cuts once for a real question',async t=>{
+  const prompts=[];
+  const {s,events,heard}=await ultra(t,async function*({messages}){
+    prompts.push(messages);
+    yield {type:'text',text:prompts.length===1?'-':'法国的首都是巴黎。'};
+  },()=>({push(){},close(){},overlaps:()=>[]}));
+  const send=(text,start_time,end_time,speaker,definite=true)=>({text,start_time,end_time,definite,additions:{speaker_id:String(speaker)}});
+  const pass=(...utterances)=>s.bridge.heard({body:{result:{utterances}}});
+  pass(send('这边的广播。',0,1500,1),send('那边的音乐。',1500,3000,2));
+  await flush();
+  assert(!heard.includes('audio'));
+  assert.equal(events.filter(e=>e.type==='input.speech.ignored').length,1);
+  pass(send('法国的首都',3000,3800,2,false));
+  assert(!events.some(e=>e.type==='audio.clear'));
+  pass(send('法国的首都在哪里？',3000,4700,2),send('下一节节目',4700,5100,1,false));
+  await flush();
+  assert.deepEqual(prompts.map(list=>list.findLast(m=>m.role==='user').content),[
+    '说话人 A（与 V 同时）：这边的广播。\n说话人 B（与 V 同时）：那边的音乐。',
+    '说话人 B（与 V 同时）：法国的首都在哪里？'
+  ]);
+  assert.equal(events.filter(e=>e.type==='audio.clear').length,1);
+  assert.equal(heard.filter(x=>x==='audio').length,1);
+});
+
+for(const decision of ['answer','aside','new playback','echo'])test('late room ASR after wordless release: '+decision,async t=>{
+  const {s,request,events,floor}=fixture(t,{model:'ultra',judge:()=>assert.fail('unexpected external judge')});
+  const verdicts=[];
+  s.bridge={answersFloor:true,floorVerdict:v=>verdicts.push(v)};
+  request.onInputSpeech(true);
+  assert.equal(s.floor?.state,'heard');
+  // Simulate the session releasing its empty queue during a long ASR pause.
+  floor.open(s);
+  assert.equal(s.floor,null);
+  if(decision==='new playback')s.playback.snapshot=()=>({scripted:true,responseId:'later',remainingMs:5000});
+  request.onInputSpeech(false,{recognized:decision!=='echo',roomOverlap:true});
+  if(decision==='echo'||decision==='new playback'){
+    assert.equal(s.floor,null);
+    assert.deepEqual(verdicts,[]);
+    return;
+  }
+  floor.judge(s,'完整的一句','late');
+  request.onInputSpeech(true);
+  const out=[];
+  floor.gate(s,'audio','answer',()=>out.push('pcm'));
+  assert.equal(request.onFloorAnswer(decision==='answer'),true);
+  assert.deepEqual(verdicts,[decision==='answer'?'cut':'dropped']);
+  assert.deepEqual(out,decision==='answer'?['pcm']:[]);
+  assert.equal(events.filter(e=>e.type==='audio.clear').length,decision==='answer'?1:0);
 });

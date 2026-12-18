@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nextLiveFrameDelay, LIVE_FRAME_EDGE} from './camera-photo.mjs';
+import {autoSharedPhoto, nextLiveFrameDelay, LIVE_FRAME_EDGE} from './camera-photo.mjs';
+import {modelTraits} from './model-traits.mjs';
+
+test('a board illustration never hands an ongoing answer to the camera voice', () => {
+  const photo = {t:'photo',query:'ocean waves'};
+  const scene = {blocks:[photo]};
+  assert.equal(autoSharedPhoto(scene,modelTraits('ultra')),null);
+  for (const model of ['seedrealtime','gemini-4-live']) {
+    const traits = modelTraits(model);
+    assert.equal(autoSharedPhoto(scene,traits),photo.query);
+    assert.equal(autoSharedPhoto({blocks:[photo,photo]},traits),null);
+    assert.equal(autoSharedPhoto({blocks:[{t:'list'}]},traits),null);
+    assert.equal(autoSharedPhoto(null,traits),null);
+  }
+});
 
 test('live camera frames: at most one a second, slower when the uplink is busy, 3 s after a refused frame', () => {
   assert.equal(LIVE_FRAME_EDGE, 640);

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Ultra private web candidate (voice-ultra-room-ends.20261218.1)
+
+- Track speakers on one ASR stream and optionally request an earlier final when a speaker stops amid ongoing speech. Keep speaker labels separate from permissions.
+- Preserve tool receipts across overlapping turns and show call time, speaker labels and optional recording controls on the web. Add isolated microphone replay for comparison with production.
+
 ## 2026-12-18 — Outbound connection reuse (voice-phone-transport.20261218.1)
 
 - Allow HTTP/2 on the phone model origin so cancelled drafts can retain their connection. Pair recognition tail and first audio per turn. No guarantee of lower end-to-end latency.

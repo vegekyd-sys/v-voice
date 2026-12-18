@@ -4924,3 +4924,68 @@ for (const model of ['grok','seeduplex']) test(model + ' passes a named lesson t
  await until(()=>f.client.sent.some(e=>e.type==='lesson.transfer'));
  assert.equal(f.client.sent.filter(e=>e.type==='lesson.transfer'&&e.from===f.reservation.voiceSessionId).length,1);
 });
+
+test('Ultra web labels only the private call and starts its recording only on explicit request',async t=>{
+ for(const ownerMedia of [false,true]){
+  const actions=[];
+  const f=await fixture(undefined,'ultra',{ownerMedia,ultra:{
+   asrKey:'fixture',createAsr:()=>({connect:async()=>{},append(){},close(){}}),
+   chat:async function*(){},speak:async()=>{},
+   room:()=>{actions.push('observer');return {close(){},push(){}};},
+   recorder:{start(status){actions.push('start');return {write(){},stop(){actions.push('stop');status('saved');}};}}
+  }});
+  t.after(()=>f.service.dispose());
+  assert.deepEqual(actions,ownerMedia?['observer']:[]);
+  for(const start of [true,true,false,true])f.client.emit('message',Buffer.from(JSON.stringify({type:'listening.record',start})),false);
+  assert.deepEqual(actions,ownerMedia?['observer','start','stop']:[]);
+  assert.deepEqual(f.audit.filter(e=>e.stage==='ultra-recording').map(e=>e.kind),ownerMedia?['recording','saved']:[]);
+ }
+});
+
+for (const shape of ['aside','not yet decided','quiet','playing']) test('Ultra finished task after an independently attributed turn: '+shape,async t=>{
+  let asr,round=0;
+  const verdict=Promise.withResolvers(),spoken=[];
+  const f=await fixture(undefined,'ultra',{ownerMedia:true,narration:{firstMs:60000},
+    ultra:{asrKey:'fixture',speculateMs:0,
+      createAsr:o=>{asr=o;return {connect:async()=>{},append(){},close(){}};},
+      room:()=>({push(){},overlaps:()=>[],close(){}}),
+      async *chat(){
+        round++;
+        if(round===1)yield {type:'tools',calls:[{id:'check',name:'delegate_to_v',arguments:'{"question":"核对这次练习的进度"}'}]};
+        else if(round===2)yield {type:'text',text:'我去核对。'};
+        else {await verdict.promise;yield {type:'text',text:'-'};}
+      },
+      async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(960));}
+    }});
+  t.after(()=>{verdict.resolve();return f.service.dispose();});
+  const tone=Buffer.alloc(960);
+  for(let i=0;i<480;i++)tone.writeInt16LE(Math.round(6000*Math.sin(2*Math.PI*i/120)),i*2);
+  const line=(text,start_time,id)=>{
+    for(let i=0;i<60;i++)f.client.emit('message',tone,true);
+    asr.onResult({body:{result:{utterances:[{
+      text,definite:true,start_time,end_time:start_time+1200,additions:{speaker_id:String(id)}
+    }]}}});
+  };
+  const playing=speaking=>f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking})),false);
+  const delivered=()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='check');
+  line('查一下练习进度。',0,1);
+  assert(await until(()=>f.audit.some(e=>e.type==='backend.started')&&spoken.length>0,900),'background started');
+  if(shape==='playing')playing(true);
+  line('第二节开始。',1200,shape==='quiet'?1:2);
+  assert(await until(()=>round===3,500),'decision started');
+  f.completeBackend('已经完成三次练习。');
+  assert(await until(()=>f.audit.some(e=>e.type==='backend.completed'),600),'task completed');
+  if(shape==='quiet')assert.equal(delivered(),false);
+  else assert(await until(delivered,500),'a receipt is available independently of speech');
+  if(shape==='not yet decided')await delay(230);
+  assert(!spoken.includes('已经完成三次练习。'),'the earlier turn is still undecided');
+  verdict.resolve();
+  if(shape==='quiet'||shape==='playing'){
+    await delay(300);assert(!spoken.includes('已经完成三次练习。'));
+    if(shape==='quiet'){assert.equal(delivered(),false);return;}
+    playing(false);
+  }
+  assert(await until(delivered,500),'no need for an additional room-wide pause after a completed aside');
+  assert(await until(()=>spoken.includes('已经完成三次练习。'),500));
+  assert.equal(spoken.filter(v=>v==='已经完成三次练习。').length,1);
+});

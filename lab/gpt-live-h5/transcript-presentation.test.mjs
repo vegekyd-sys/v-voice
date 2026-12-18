@@ -252,3 +252,66 @@ test('speaker-routed rows keep their own listen-only state and are not matched b
   p.consume({type: 'input.speech.ignored', reason: 'not-addressed', text: '我们先吃饭'});
   assert.equal(p.snapshot().history[0].notForV, undefined);
 });
+
+test('Ultra annotates the original turn even after another identical sentence was heard',()=>{
+  const p=createTranscriptPresentation();
+  for(const id of ['a','b'])p.consume({type:'turn.done',turn:{id,role:'user',sourceTurnId:id,transcript:'好的'}});
+  p.consume({type:'listening.state',kind:'participant',turnId:'a',person:2});
+  p.consume({type:'listening.state',kind:'room',reference:'matched',person:2});
+  p.consume({type:'listening.state',kind:'participant',turnId:'b',person:1});
+  p.consume({type:'listening.state',kind:'turn',turnId:'b',reason:'context'});
+  const rows=p.snapshot().history;
+  assert.deepEqual(rows.map(r=>[r.speaker,r.listenOnly]),[['你',false],['说话人 A',true]]);
+  p.reset();
+  assert.equal(p.snapshot().history.length,0);
+});
+
+test('only the consumed turn returns to normal, including a late speaker tag or floor decision',()=>{
+ const p=createTranscriptPresentation();
+ for(const id of ['a','b'])p.consume({type:'turn.done',turn:{id,role:'user',sourceTurnId:id,transcript:'接着说'}});
+ const state=(kind,turnId,extra={})=>p.consume({type:'listening.state',kind,turnId,...extra});
+ state('waiting','a');
+ state('turn','b',{reason:'context'});
+ assert.deepEqual(p.snapshot().history.map(r=>r.listenOnly),[true,true]);
+ const ignored={type:'input.speech.ignored',reason:'not-addressed',turnId:'a'};
+ p.consume(ignored);
+ state('used','a');
+ state('participant','a',{person:1});
+ p.consume(ignored);
+ const [a,b]=p.snapshot().history;
+ assert.equal(a.listenOnly,false);
+ assert(!a.notForV);
+ assert.equal(b.listenOnly,true);
+ assert.equal(a.speaker,'说话人 A');
+});
+
+test('Ultra never claims an unassigned voice is the caller, and a late tag updates the right line',()=>{
+ const p=createTranscriptPresentation();
+ p.consume({type:'listening.state',kind:'room',reference:'waiting'});
+ p.consume({type:'turn.done',turn:{id:'r',role:'user',transcript:'是我',sourceTurnId:'t'}});
+ assert.equal(p.snapshot().history[0].speaker,'未区分');
+ p.consume({type:'listening.state',kind:'participant',person:2,turnId:'t'});
+ assert.equal(p.snapshot().history[0].speaker,'说话人 B');
+ p.reset();
+ p.consume(done('user','r','是我'));
+ assert.equal(p.snapshot().history[0].speaker,'你');
+});
+
+test('multiple ASR speakers on one turn render once in order and recover together',()=>{
+ const v=createTranscriptPresentation();
+ const signal=x=>v.consume({type:'listening.state',turnId:'both',...x});
+ signal({kind:'room',reference:'matched',person:1});
+ v.consume({type:'turn.done',turn:{id:'input',role:'user',sourceTurnId:'both',transcript:'一。二。'}});
+ signal({kind:'participant',person:1,spans:[{person:1,end:2},{person:2,end:4}]});
+ const rows=signal({kind:'waiting'}).history;
+ assert.deepEqual(rows.map(r=>[r.speaker,r.text,r.listenOnly]),[['你','一。',true],['说话人 B','二。',true]]);
+ assert.notEqual(rows[0].key,rows[1].key);
+ assert.deepEqual(signal({kind:'used'}).history.map(r=>r.listenOnly),[false,false]);
+});
+
+test('a late shared speaker tag does not duplicate or allocate the words to either person',()=>{
+ const p=createTranscriptPresentation();
+ p.consume({type:'turn.done',turn:{role:'user',id:'r',sourceTurnId:'s',transcript:'一起说的内容'}});
+ const {history}=p.consume({type:'listening.state',kind:'participant',via:'mixed',turnId:'s',person:1,mixed:[1,2]});
+ assert.deepEqual(history.map(r=>[r.speaker,r.text,r.speakerId]),[['多人 · 未分句','一起说的内容',undefined]]);
+});

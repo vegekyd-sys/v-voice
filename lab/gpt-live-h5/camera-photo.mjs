@@ -1,3 +1,10 @@
+// A board illustration may be shared in place. If seeing it would hand the call
+// to another voice, only the caller opening the picture should do that.
+export function autoSharedPhoto(scene, {seeingVoice}) {
+  const block = scene?.blocks.length === 1 && scene.blocks[0];
+  return !seeingVoice && block?.t === 'photo' ? block.query : null;
+}
+
 // A single still image. Redrawing it also drops camera metadata before upload.
 export async function photoJpeg(file) {
   const url = URL.createObjectURL(file);
