@@ -38,7 +38,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
+ const reservation=await service.reserve({model,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,workspaceOwner:options.workspaceOwner,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -4925,4 +4925,31 @@ for (const model of ['grok','seeduplex']) test(model + ' passes a named lesson t
  } else f.call('play_lesson',{name:'太阳'});
  await until(()=>f.client.sent.some(e=>e.type==='lesson.transfer'));
  assert.equal(f.client.sent.filter(e=>e.type==='lesson.transfer'&&e.from===f.reservation.voiceSessionId).length,1);
+});
+
+for (const [profile,options,allowed] of [
+ ['fixed',{ownerMedia:true, workspaceOwner:true}, true],
+ ['media only',{ownerMedia:true}, false],
+ ['other entry',{ownerMedia:true, workspaceOwner:true,sessionBound:true}, false],
+ ['actor',{ownerMedia:true,workspaceOwner:true,sessionBound:true,actorScoped:true}, false],
+ ['unidentified',{ownerMedia:true,workspaceOwner:true,unidentified:true}, false],
+]) test('only an authenticated owner gets a workspace: '+profile, async t=>{
+ const requests=[];
+ const f=await fixture(undefined,'ultra',{...options,ultra:{
+   workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat, async function* (r){requests.push(r);yield {type:'text',text:'你好。'};}),
+   async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));},
+ }});
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'你好。'})),false);
+ await until(()=>requests.length>0);
+ const names=requests[0].tools.map(tool=>tool.function.name);
+ assert.equal(names.includes('bash'),allowed);
+ assert.equal(names.includes('write_file'),allowed);
+ assert.equal(requests[0].messages[0].content.includes('/workspace'),allowed);
+ if(allowed) {
+   for (const t of ['read','exec','process','openclaw_tool']) assert(!names.includes(t));
+   for (const t of ['web_search','memory_search','delegate_to_v','end_call']) assert(names.includes(t));
+ }
 });

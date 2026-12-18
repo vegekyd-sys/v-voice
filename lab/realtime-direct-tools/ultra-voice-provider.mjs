@@ -206,7 +206,10 @@ export function createThoughtFilter() {
 class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
   mapOptionsToRequest({model, modelOptions, messages, tools}) {
     return {model, messages, ...modelOptions, ...(tools?.length ? {tools: tools.map(({name, description, inputSchema}) =>
-      ({type: 'function', function: {name, description, parameters: inputSchema}})), tool_choice: 'auto'} : {})};
+      ({type: 'function', function: name === 'bash' ? {
+        name, description:'在持久工作区执行 shell 命令。运行期间仍可说话，结束自动返回退出码和输出。',
+        parameters:{type:'object',properties:{command:{type:'string'}, timeoutMs:{type:'integer'}},required:['command'],additionalProperties:false},
+      } : {name, description, parameters: inputSchema}})), tool_choice: 'auto'} : {})};
   }
   extractReasoning(chunk) {
     const delta = chunk.choices?.[0]?.delta;
@@ -256,9 +259,10 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
   if (!apiKey) return null;
   const makeAdapter = dispatcher => new UltraAdapter(model, 'ultra', createOpenAIClient({apiKey, baseURL: endpoint.replace(/\/chat\/completions$/u, ''), maxRetries: 0, logLevel: 'off',
     fetch: (url, init) => fetchImpl(url, {...init, ...(dispatcher && {dispatcher}), headers: Object.fromEntries(init.headers)})}));
-  const steps = 8; // Leave the last model step for an answer, without any further tool calls.
+  const defaultSteps = 8; // Leave the last model step for an answer, without any further tool calls.
   const shared = makeAdapter();
-  return function chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher}) {
+  return function chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher, workspace}) {
+    const steps = workspace ? 16 : defaultSteps;
     const adapter = dispatcher ? makeAdapter(dispatcher) : shared;
     let operation, output, stop, gate, afterTools, malformed, results;
     const cancel = () => {
@@ -318,16 +322,27 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
     };
     async function run() {
       // Deliver text via onChunk, before log batching. Never log raw arguments.
-      const host = createHarnessHost({persistence: memoryPersistence(),
+      // Reuse a session for consecutive voice turns. An overlapping draft or
+      // a caller speaking while a command runs must never queue behind it.
+      const slot = workspace && !workspace.busy && !dispatcher ? workspace : {};
+      const keep = slot === workspace;
+      slot.busy = true;
+      slot.voice = voice;
+      const host = slot.host ??= createHarnessHost({persistence: memoryPersistence(),
         logger: {debug() {}, info() {}, warn() {}, error() {}}});
-      const harness = defineHarness({name: 'voice', adapter, tools, agentLoopStrategy: maxIterations(steps), middleware: [voice],
-        modelOptions: {temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}),
-          provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false}, ...(effort ? {reasoning: {effort}} : {})}});
-      let session;
       try {
-        session = await host.open(harness, {threadId: 'voice'});
+        if (!slot.session) {
+          const hooks = {name: 'phone'};
+          for (const key of ['onConfig','onChunk','onInterruptBoundary','onToolPhaseComplete','onShouldContinue'])
+            hooks[key] = (...args) => slot.voice[key](...args);
+          const harness = defineHarness({name: 'voice', adapter, tools, agentLoopStrategy: maxIterations(steps), middleware: [hooks],
+            ...(workspace ? {plugins: () => [workspace.plugin()]} : {})});
+          slot.session = await host.open(harness, {threadId: 'voice'});
+        }
         stop.throwIfAborted();
-        operation = session.send(messages.at(-1)?.content || ' ');
+        operation = slot.session.send(messages.at(-1)?.content || ' ', {overrides: {modelOptions: {
+          temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}),
+          provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false}, ...(effort ? {reasoning: {effort}} : {})}}});
         await operation;
         stop.throwIfAborted();
         output?.close();
@@ -336,8 +351,9 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
         output?.error(stop.aborted ? stop.reason : Error(status ? 'Ultra HTTP ' + status : 'Ultra stream failed'));
       } finally {
         stop.removeEventListener('abort', cancel);
-        await session?.close();
-        await host.close();
+        slot.busy = false;
+        slot.voice = null;
+        if (!keep) await host.close();
       }
     }
     const first = listen({messages, signal});
@@ -466,7 +482,7 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, workspace, speak, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
@@ -478,6 +494,12 @@ export class UltraVoiceBridge {
     this.wordless = ['drop', 'log', 'off'].includes(request.wordless) ? request.wordless : 'log';
     this.evidence = this.wordless === 'off' ? null : createSpeechEvidence({sampleRate: 16000});
     this.tools = chatTools(request.tools, call => this.invoke(call));
+    if (workspace) {
+      this.workspace = workspace;
+      const primary = this.tools;
+      primary.push(workspace.cancel);
+      this.chat = input => chat(!this.goal && input.tools === primary ? {...input, workspace} : input);
+    }
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
@@ -873,7 +895,8 @@ export class UltraVoiceBridge {
     const incoming = extra?.role === 'user';
     const dialogue = includeGoal && this.goal?.preparedSlides && !this.goal.isolated && this.goal.dialogue?.(incoming);
     const instructions = dialogue ? [this.callInstructions, this.goal.dialogueRules, this.goal.visuals].filter(Boolean).join('\n\n') : this.instructions;
-    const messages = [{role: 'system', content: instructions}];
+    const context = !this.goal && this.workspace?.context();
+    const messages = [{role: 'system', content: context ? instructions + '\n' + context : instructions}];
     // The draft in history can contain a quiz or navigation the listener has
     // not heard. Project live playout for this request, preserving tool pairs.
     const playing = new Map();
@@ -1743,6 +1766,8 @@ export class UltraVoiceBridge {
   close() {
     if (this.closed) return;
     this.closed = true; this.ready = false;
+    this.workspace?.close();
+    void this.workspace?.host?.close().catch(() => {});
     this.deferredResult?.resolve(false);
     this.deferredResult = null;
     for (const call of this.calls.values()) call.resolve?.({cancelled: true});

@@ -7,3 +7,4 @@ export {createOpenAIClient, OpenAIBaseChatCompletionsTextAdapter} from '@tanstac
 export {skillDirectory} from '@tanstack/ai-skills/node';
 export {stripFrontmatter} from '@tanstack/ai-skills';
 export {parseSSE} from '@tanstack/ai-utils/http';
+export {workspaceTools, hostBackend} from '@tanstack/ai-harness/plugins/coding';

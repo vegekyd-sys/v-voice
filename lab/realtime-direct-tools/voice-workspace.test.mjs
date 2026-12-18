@@ -1,0 +1,134 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, readFile, rm, stat, symlink, realpath} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
+import {voiceWorkspace} from './voice-workspace.mjs';
+import {serveWorkspace} from './workspace-worker.mjs';
+import {UltraVoiceBridge, createUltraChat} from './ultra-voice-provider.mjs';
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+
+const wait = async predicate => {
+  for (let n=0; n<500; n++) {
+    if (await predicate()) return;
+    await delay(10);
+  }
+  assert.fail('condition timed out');
+};
+async function sandbox(t) {
+  const dir = await mkdtemp('/tmp/voice-c-test-');
+  const folder = await realpath(dir);
+  const socket = dir + '/voice.sock';
+  const server = await serveWorkspace(socket, folder);
+  t.after(async () => { server.close(); await rm(dir,{recursive:true,force:true}); });
+  return {folder,socket};
+}
+const tool = (id, name, args) => ({type:'tools',calls:[{name,id,args}]});
+const reply = text => ({type:'text',text});
+
+async function phone(t, box, steps, withWorkspace = true) {
+  const requests=[], spoken=[], diagnostics=[];
+  let asr;
+  const workspace = withWorkspace ? voiceWorkspace(box.socket,box.folder) : undefined;
+  const chat = scriptedUltra(createUltraChat, async function* (req) {
+    requests.push(req);
+    yield steps.shift() ?? reply('完成。');
+  });
+  const b = new UltraVoiceBridge({
+    instructions:'单元测试', tools:[{name:'current_time'}],inputSampleRate:16000,
+    onEvent(){},onAudio(){},onTranscript(){},onClearAudio(){},onResponseDone(){},
+    onDiagnostic:e=>diagnostics.push(e),isPlaybackEcho:()=>false,scriptedPlaying:()=>false,
+    onToolCall(){assert.fail('workspace must never dispatch via Gateway');},
+  },{workspace, chat, speculateMs:0,toolWaitMs:10,createAsr:o=>{asr=o;return {connect:async()=>{},close(){},append(){}};},
+    speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(2400,1));}});
+  t.after(()=>b.close());
+  await b.connect();
+  await workspace?.ready;
+  let end=0;
+  const say = text=>asr.onResult({body:{result:{utterances:[{text,definite:true,end_time:end+=1000}]}}});
+  return {b,say,requests,spoken,workspace,diagnostics};
+}
+
+test('the real SDK writes, edits, tests and discovers a new skill on redial without carrying the transcript',async t=>{
+  const box = await sandbox(t);
+  const name = 'unit-cost', script='skills/'+name+'/run.py';
+  const first = await phone(t,box,[
+    tool('write','write_file',{path:script,content:'print(7 * 4)'}),
+    tool('edit','edit_file',{path:script,old:'4',new:'6'}),
+    tool('test','bash',{command:'python3 '+script}),
+    tool('save','write_file',{path:'skills/unit-cost/SKILL.md',content:'---\nname: unit-cost\ndescription: Calculate unit cost.\n---\nRun python3 skills/unit-cost/run.py.'}),
+    reply('四十二。'),reply('还在。'),
+  ]);
+  first.say('写个计算程序，改完验证再保存。');
+  await wait(()=>first.spoken.length && !first.workspace.busy);
+  const session=first.workspace.session;
+  assert.ok(session);
+  const tools=first.requests[0].tools.map(x=>x.function.name);
+  for (const name of ['bash','write_file','edit_file','read_file','grep','list_files']) assert.ok(tools.includes(name));
+  assert.ok(!tools.includes('webfetch'));
+  assert.match(first.requests[3].messages.at(-1).content,/exit code: 0\s+42/);
+  assert.equal(await readFile(box.folder+'/'+script,'utf8'),'print(7 * 6)');
+  first.say('还在吗？');
+  await wait(()=>first.spoken.length===2 && !first.workspace.busy);
+  assert.equal(first.workspace.session,session);
+  first.b.close();
+  const second=await phone(t,box,[tool('again','bash',{command:'python3 '+script}),reply('成功。')]);
+  second.say('再算一次。');
+  await wait(()=>second.spoken.length);
+  assert.match(second.requests[0].messages[0].content,/unit-cost/);
+  assert.doesNotMatch(JSON.stringify(second.requests[0].messages),/改完验证/);
+  assert.match(second.requests[1].messages.at(-1).content,/42/);
+  assert.notEqual(second.workspace.session,session);
+  const guest=await phone(t,box,[reply('你好。')],false);
+  guest.say('你好');
+  await wait(()=>guest.spoken.length);
+  assert.doesNotMatch(JSON.stringify(guest.requests[0]),/unit-cost|stop_command|write_file|bash/);
+});
+
+test('a command does not block a voice answer and its late output is paired exactly once',async t=>{
+  const box=await sandbox(t);
+  const h=await phone(t,box,[
+    tool('slow','bash',{command:'sleep 1; echo FINISHED'}),
+    reply('十二。'),reply('计算完成。'),
+  ]);
+  h.say('算一下。');
+  await wait(()=>h.workspace.context().includes('编号'));
+  h.say('顺便说下七加五。');
+  await wait(()=>h.spoken.includes('十二。'));
+  assert.match(h.workspace.context(),/编号/);
+  await wait(()=>h.spoken.length===2);
+  const msgs=h.requests.at(-1).messages;
+  assert.equal(msgs.at(-1).tool_call_id,'slow');
+  assert.match(msgs.at(-1).content,/FINISHED/);
+  assert.equal(msgs.filter(m=>m.tool_call_id==='slow').length,1);
+});
+
+test('explicit stop and hangup stop working commands. A later call cannot stop a different call',async t=>{
+  const box=await sandbox(t);
+  for(const mode of ['stop','hangup']) {
+    const h=await phone(t,box,[tool('slow','bash',{command:'sleep 0.8; touch '+mode}),tool('stop','stop_command',{}),reply('已停。')]);
+    h.say('运行刚才的脚本。');
+    await wait(()=>h.workspace.context().includes('编号'));
+    const other=voiceWorkspace(box.socket,box.folder);
+    assert.deepEqual(await other.cancel.execute({id:'1'}),{running:[]});
+    other.close();
+    if(mode==='stop') {
+      h.say('取消刚才正在跑的脚本。');
+      await wait(()=>!h.workspace.context().includes('编号'));
+    } else h.b.close();
+    await delay(900);
+    await assert.rejects(stat(box.folder+'/'+mode),{code:'ENOENT'});
+  }
+});
+
+test('realpath protects files outside the root and absence of a sandbox fails closed', async t=>{
+  const box=await sandbox(t);
+  await symlink('/etc',box.folder+'/escape');
+  const h=await phone(t,box,[tool('bad','read_file',{path:'escape/hosts'}),reply('无法读取。')]);
+  h.say('查看。');
+  await wait(()=>h.spoken.length);
+  assert.doesNotMatch(h.requests.at(-1).messages.at(-1).content,/localhost|127\.0\.0\.1/);
+  const gone=await phone(t,{...box,socket:box.socket+'-missing'},[tool('lost','bash',{command:'touch '+box.folder+'/outside'}),reply('无法执行。')]);
+  gone.say('再试。');
+  await wait(()=>gone.spoken.length);
+  await assert.rejects(stat(box.folder+'/outside'),{code:'ENOENT'});
+});

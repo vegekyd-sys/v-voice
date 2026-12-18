@@ -84,7 +84,7 @@ names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs'
 // speaker-native/client.mjs, so its ./relay-audio.mjs is the gpt-live-h5 one.
 const urlAliases={'lab/gpt-live-h5/speaker-routing.mjs':'lab/speaker-native/client.mjs','lab/speaker-native/relay-audio.mjs':'lab/gpt-live-h5/relay-audio.mjs'};
 const sdk='lab/voice-ai.mjs';
-names.push(sdk);
+names.push(sdk, 'lab/realtime-direct-tools/voice-workspace.mjs','lab/realtime-direct-tools/workspace-worker.mjs');
 const packaged=new Set(names),missing=[];
 for(const name of packaged){
  if(!/\.m?js$/u.test(name))continue;

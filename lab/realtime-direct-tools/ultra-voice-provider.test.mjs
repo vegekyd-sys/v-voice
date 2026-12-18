@@ -258,7 +258,7 @@ test('with a board that takes hints, Ultra writes them; they reach the board and
   assert.ok(!harness({options: {boardNotes: () => {}}}).bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
 });
 
-test('the short hint does not inherit the whole writer policy or add reminders to history', async () => {
+test('an unillustrated long answer gets the main reminder without inheriting the writer policy', async () => {
   const h = harness({tools: [SEARCH], options: {boardNotes: () => {}, hintRules: '虚构的冗长画面说明'},
     replies: [[{type: 'text', text: '火车先是马拉的。后来装上了蒸汽机。再后来用上了电。'}]]});
   assert.ok(h.bridge.instructions.includes('〔model：') && !h.bridge.instructions.includes('虚构的冗长'));
@@ -268,7 +268,8 @@ test('the short hint does not inherit the whole writer policy or add reminders t
   await h.bridge.connect();
   h.say('火车怎么来的');
   await settle();
-  assert.deepEqual(h.bridge.history.map(m => m.role), ['user', 'assistant']);
+  assert.deepEqual(h.bridge.history.map(m => m.role), ['user', 'assistant', 'system']);
+  assert.equal(h.bridge.history.at(-1).boardReminder, true);
 });
 
 test('a short answer with no hints sends the board nothing', async () => {
@@ -1652,7 +1653,8 @@ test('prepared slides replace ordinary board obligations but keep optional diagr
     replies:[plain, plain, [{type:'text',text:'月亮在这里。〔photo：月球〕'}]]});
   await h.bridge.connect();
   h.say('介绍月亮'); await settle();
-  assert.equal(h.bridge.history.at(-1).content, plain[0].text);
+  assert.equal(h.bridge.history.at(-2).content, plain[0].text);
+  assert.equal(h.bridge.history.at(-1).boardReminder, true);
   const original = h.bridge.instructions;
   h.bridge.setGoal({kind:'lesson', preparedSlides:true, instructions:'按讲稿上课', state:({incoming})=>incoming?'插话中':'课件书签', tools:[]});
   const draft = h.bridge.messagesWith({role:'user',content:'临时问题'});
@@ -1663,7 +1665,7 @@ test('prepared slides replace ordinary board obligations but keep optional diagr
   const prompt = h.requests.at(-1).messages.map(m=>m.content).join(' ');
   assert.match(prompt, /按讲稿上课/);
   assert.doesNotMatch(prompt, /没有讲稿|custom board brief|刚才这段回答没有写画面提示|目标模式/);
-  assert.ok(!h.bridge.history.some(m=>m.boardReminder));
+  assert.equal(h.bridge.history.filter(m=>m.boardReminder).length, 1);
   h.say('月亮是什么样？'); await settle();
   assert.ok(notes.length);
   h.bridge.updateTerminalContext('新终端');
