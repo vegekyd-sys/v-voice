@@ -650,7 +650,9 @@ function CallPage({view, actions, options}) {
   // any page is; the page adds only the explain / silent switch.
   const lessonState = inCall ? state.lessonState : null;
   const scene = inCall && (!state.tvHost || state.tvLayout === 'full') && (state.board?.blocks.length || state.board?.title) ? state.board : null;
-  const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
+  const app = inCall ? state.boardApp : null;
+  useEffect(()=>{ if (app) { setBoardHidden(null); setHistory(false); } },[app?.id]);
+  const currentScene = scene || (inCall && (app || state.improv || state.recordings?.length) ? liveOnlyScene : null);
   const board = !boardHidden && !(history && !wide) ? currentScene : null;
   const [cameraOpen,setCameraOpen] = useState(false);
   const cameraHost = useRef(null), historyBeforeCamera = useRef(false);
@@ -806,7 +808,7 @@ function CallPage({view, actions, options}) {
         </section>
         {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
         </div>}
-        {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
+        {(app || board && !cameraVisible) && <Board app={app} hidden={!board || cameraVisible || state.reading} tv={state.tvHost} scene={currentScene} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
           works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
             : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}

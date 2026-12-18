@@ -4947,6 +4947,7 @@ for (const [profile,options,allowed] of [
  const names=requests[0].tools.map(tool=>tool.function.name);
  assert.equal(names.includes('bash'),allowed);
  assert.equal(names.includes('write_file'),allowed);
+ assert.equal(names.includes('show_app'),allowed);
  assert.equal(requests[0].messages[0].content.includes('/workspace'),allowed);
  if(allowed) {
    for (const t of ['read','exec','process','openclaw_tool']) assert(!names.includes(t));

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, readFile, rm, stat, symlink, realpath} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
-import {voiceWorkspace} from './voice-workspace.mjs';
+import {voiceWorkspace,workspaceDisplay} from './voice-workspace.mjs';
 import {serveWorkspace} from './workspace-worker.mjs';
 import {UltraVoiceBridge, createUltraChat} from './ultra-voice-provider.mjs';
 import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
@@ -25,10 +25,10 @@ async function sandbox(t) {
 const tool = (id, name, args) => ({type:'tools',calls:[{name,id,args}]});
 const reply = text => ({type:'text',text});
 
-async function phone(t, box, steps, withWorkspace = true) {
+async function phone(t, box, steps, withWorkspace = true, display) {
   const requests=[], spoken=[], diagnostics=[];
   let asr;
-  const workspace = withWorkspace ? voiceWorkspace(box.socket,box.folder) : undefined;
+  const workspace = withWorkspace ? voiceWorkspace(box.socket,box.folder,display) : undefined;
   const chat = scriptedUltra(createUltraChat, async function* (req) {
     requests.push(req);
     yield steps.shift() ?? reply('完成。');
@@ -145,4 +145,42 @@ test('realpath protects files outside the root and absence of a sandbox fails cl
   gone.say('再试。');
   await wait(()=>gone.spoken.length);
   await assert.rejects(stat(box.folder+'/outside'),{code:'ENOENT'});
+});
+
+test('a workspace HTML file reaches only the current relay and needs a per-request receipt',async t=>{
+  const box=await sandbox(t), sent=[];
+  const screen=workspaceDisplay(frame=>sent.push(frame));
+  const file='panel.html', html='<button>切换</button><script>let value=0</script>';
+  const h=await phone(t,box,[
+    tool('save','write_file',{path:file,content:html}),
+    tool('open','show_app',{action:'open',path:file,title:'演示'}),
+    reply('已打开。'), tool('tap','show_app',{action:'click',button:'切换'}), reply('好了。'),
+  ],true,screen);
+  h.say('做一个交互页面，放到屏幕上。');
+  await wait(()=>sent.length===1);
+  assert.equal(sent[0].type,'board.app');
+  assert.equal(sent[0].html,html);
+  const wrong=workspaceDisplay(()=>{});
+  wrong.receive({id:sent[0].id,shown:true});
+  assert.deepEqual(h.spoken,[]);
+  screen.receive({id:sent[0].id,shown:true,text:'现在',buttons:['切换']});
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert.equal(JSON.parse(h.requests.at(-1).messages.at(-1).content).shown,true);
+  h.say('帮我点一下。');
+  await wait(()=>sent.length===2);
+  assert.equal(sent[1].button,'切换');
+  assert.ok(!sent[1].html);
+  screen.receive({id:sent[1].id,error:'button-missing',shown:false});
+  await wait(()=>h.spoken.length===2);
+  assert.equal(JSON.parse(h.requests.at(-1).messages.at(-1).content).shown,false);
+  await symlink('/etc/passwd',box.folder+'/bad.html');
+  for(const path of ['bad.html','/etc/passwd','../test.html','missing.html']){
+    assert.equal((await h.workspace.app.execute({action:'open',path})).shown,false);
+  }
+  assert.equal(sent.length,2);
+  const timeout=workspaceDisplay(()=>{},15);
+  assert.equal((await timeout.request({action:'inspect'})).shown,false);
+  const pending=screen.request({action:'inspect'});
+  h.b.close();
+  assert.equal((await pending).error,'closed');
 });

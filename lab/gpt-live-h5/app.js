@@ -864,7 +864,7 @@ async function stopCall({failure}={}) {
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
-    active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
+    active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ boardApp:null, board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
     active.lessonFeed?.close(); view.set({lessonState: null, voiceSessionId: null});
     for (const pending of active.boardPhotos?.values() ?? []) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
     active.relay?.dispose();
@@ -1270,6 +1270,21 @@ async function startCall(options = {}) {
         onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{
           if(call!==active)return;
+          if (value.type === 'board.app') {
+            const receipt=result=>{
+              if (call===active) active.relay.sendDeviceResult({...result,type:'board.app.receipt',id:value.id});
+            };
+            const previous=view.get().boardApp;
+            if (value.action==='close') {
+              view.set({boardApp:null});
+              receipt({shown:false,text:'closed'});
+            } else if (value.action==='open' && typeof value.html==='string') {
+              view.set({boardApp:{id:value.id,serial:value.id,title:value.title,html:value.html,receipt}});
+            } else if (previous && (value.action==='click'||value.action==='inspect')) {
+              view.set({boardApp:{...previous,id:value.id,button:value.button,receipt}});
+            } else receipt({shown:false,error:'not-open'});
+            return;
+          }
           if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
             const muted = view.get().muted;
             void stopCall().then(() => startCall({lessonFrom:value.from, muted}));

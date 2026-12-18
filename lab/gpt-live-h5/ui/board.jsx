@@ -4,6 +4,7 @@
 // stay in pencil. Renders a scene from board-scene.mjs. Every string is plain
 // text; nothing written by the director model is interpreted as markup.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {BoardApp} from './board-app.jsx';
 import {modelStep} from '../board-model.mjs';
 import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
@@ -1479,12 +1480,17 @@ function Recorded({clip, save, tv}) {
     {clip.caption && <p className="improv-cue">{clip.caption}</p>}
   </figure></div></div>;
 }
-function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canvas, spoken, caption = '', loadPhoto, onClose, onReport = null, works = null}) {
+function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liveFocus, canvas, spoken, caption = '', loadPhoto, onClose, onReport = null, works = null}) {
   const pages = canvas?.zones?.length ? canvas.zones.map(zone => zone.serial === scene.serial ? scene : zone) : [scene];
   if (liveId || recordings.length) {
     if (pages.length === 1 && !scene.title && !scene.blocks.length) pages.pop();
     for(const clip of recordings)if(clip.id!==liveId)pages.push({serial:clip.id,title:"直播录像",blocks:[],clip});
     if(liveId)pages.push({serial: liveId, title: "直播中", blocks: []});
+  }
+  const appPage = app && {serial:'app-'+app.serial, title:app.title, blocks:[]};
+  if (appPage) {
+    if (pages.length === 1 && !scene.title && !scene.blocks.length) pages.pop();
+    pages.push(appPage);
   }
   const active = Math.max(0, pages.findIndex(page => page.serial === scene.serial));
   const track = useRef(null);
@@ -1539,11 +1545,19 @@ function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canva
   useLayoutEffect(() => {
     const key = `${scene.serial}:${scene.rev}`, changed = lastScene.current !== key;
     lastScene.current = key;
+    if (app && inView === pages.length - 1 && !changed) return;
     if (liveId) { if (track.current && inView >= pages.length - 1) go(pages.length - 1); }
     else if (changed || inView >= pages.length) go(active);
   }, [active, pages.length, scene.serial, scene.rev]);
+  // Keep the running frame mounted across page turns and compact mode.
+  const onApp = useRef(false);
+  useLayoutEffect(() => {
+    if (app && !hidden && (onApp.current || app.id !== onApp.id)) go(pages.length - 1);
+    onApp.id = app?.id;
+  }, [app?.id, pages.length, hidden]);
   const onScroll = () => { const strip = track.current; if (strip?.clientWidth) setInView(Math.max(0, Math.min(pages.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)))); };
   const page = pages[Math.min(inView, pages.length - 1)];
+  useLayoutEffect(()=>{ onApp.current = Boolean(app && page === appPage); });
   useEffect(() => {
     const current=track.current?.querySelector('.board-page[data-current]');
     if(!current || page.clip || page.serial===liveId || !works?.visible)return;
@@ -1566,11 +1580,11 @@ function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canva
   // A page that goes further into something on an earlier page is titled with where it came from.
   const parent = page.from ? pages.find(item => `z${item.serial}` === page.from) : null;
   return (
-    <section className="board" data-tv-board={tv || undefined} data-pages={pages.length} aria-label={page.title ? `画面：${page.title}` : '画面'}>
+    <section className="board" style={hidden ? {display:"none"} : undefined} data-tv-board={tv || undefined} data-pages={pages.length} aria-label={page.title ? `画面：${page.title}` : '画面'}>
       <header className="board-top">
         {page.title ? <h2 key={page.serial} className="board-title">{parent?.title && <small>{parent.title} ›</small>}<span>{page.title}</span><Stroke className="board-title-line" d={underline(page.title)} /></h2> : <span />}
         {/* (A made thing's own card in the conversation is not a report to open: the thing is here on the page.) */}
-        {onReport && !page.clip && page.serial !== liveId && !page.blocks.some(block => block.t === 'work') && <button type="button" className="board-report" onClick={onReport}>完整报告</button>}
+        {onReport && page !== appPage && !page.clip && page.serial !== liveId && !page.blocks.some(block => block.t === 'work') && <button type="button" className="board-report" onClick={onReport}>完整报告</button>}
         <button type="button" className="board-close" aria-label="收起画面" onClick={onClose}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
@@ -1580,7 +1594,7 @@ function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canva
         {pages.map((item, index) => (
           <div key={item.serial} className="board-page" data-lesson={item.lesson || undefined} data-current={index === inView || undefined} aria-hidden={index !== inView || undefined}>
             <BoardGuard retry={`${item.serial}:${item.rev}`}>
-              {item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} />}
+              {item === appPage ? <BoardApp app={app} visible={index === inView && !hidden}/> : item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} />}
             </BoardGuard>
           </div>
         ))}

@@ -496,6 +496,7 @@ export class UltraVoiceBridge {
       this.workspace = workspace;
       const primary = this.tools;
       primary.push(workspace.cancel);
+      if (workspace.app) primary.push(workspace.app);
       this.chat = input => chat(!this.goal && input.tools === primary ? {...input, workspace} : input);
     }
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
