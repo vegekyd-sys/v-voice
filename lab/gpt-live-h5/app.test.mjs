@@ -1534,6 +1534,28 @@ test("classroom mic: manual interruption survives a progress update, manual mute
   assert.equal(mic.enabled, false);
 });
 
+test('when 1.2 replaces 1.1 it inherits an available voice without changing the saved 1.1 preference',async t=>{
+ const models=[{id:'gpt-live-12',available:true,voice:'sol',voices:['sol','maple'].map(id=>({id,label:id})),nativeTransport:'gateway-relay'}];
+ const f=await fixture(t,{localStorage:{getItem:k=>k==='v.gptLive11.voice'?'maple':null},
+   api:(route,payload,result)=>route==='status'?{ready:true,defaultModel:'gpt-live-12',models}:result});
+ assert.equal(f.view.get().live12.voice,'maple');
+});
+test('GPT Live 1.2 dials with its own voice preference, leaving 1.1 alone',async t=>{
+ const saved=new Map([['v.gptLive11.voice','maple']]);let ui;
+ const voices=['sol','maple','cove'].map(id=>({id,label:id}));
+ const models=['gpt-live-11','gpt-live-12'].map(id=>({id,available:true,voice:'sol',voices,nativeTransport:'gateway-relay'}));
+ const f=await fixture(t,{contentView:{reset(){},render(){}},mountCallUi:(_document,_view,value)=>{ui=value;},
+   localStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value)},
+   api:(route,payload,result)=>route==='status'?{ready:true,defaultModel:'gpt-live-12',models}:route==='session'?{...result,transport:'gateway-relay',provider:'gpt-live-12'}:result,
+   relayFactory:()=>({start:async()=>{},dispose(){}})});
+ assert.equal(f.view.get().live11.voice,'maple');assert.equal(f.view.get().live12.voice,'sol');
+ ui.actions.chooseVoice('gpt-live-12','cove');
+ assert.equal(saved.get('v.gptLive12.voice'),'cove');assert.equal(saved.get('v.gptLive11.voice'),'maple');
+ await f.context.startCall();
+ const dial=f.requests.find(r=>r.route==='session').payload;
+ assert.deepEqual([dial.model,dial.voice],['gpt-live-12','cove']);
+});
+
 async function lossFixture(t, extra={}) {
   const relays=[], dials=[], outputs=[], mic=track();
   const f=await fixture(t,{

@@ -276,15 +276,18 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   // GPT Live's voice arrives at the speed it plays (20 ms at a time, over the relay): with 120 ms in
   // hand the queue ran dry about every three seconds on a real call (61 times in 167 s of speech, packets
   // up to 0.6 s apart). It starts with more and widens when the network asks for it.
-  const realtimeVoice=reservation.provider==='gpt-live-11';
+  const realtimeVoice=modelTraits(reservation.provider).transport==='gpt-live';
   const startBufferMs=reservation.provider==='grok'?400:realtimeVoice?320:120,bufferGrowMs=realtimeVoice?120:0,bufferMaxMs=realtimeVoice?680:startBufferMs;
   // Grok's short greeting can arrive as two sentences with a multi-second
   // network gap. Hold only that first response to its native completion;
   // later answers keep streaming with their normal lead, and the mic stays on.
   const backendOnset=new BackendSpeechOnset();let backendPlayback=false, backendResponseId=null;const retiredResponses=new Set();
-  const nativeDuplex=reservation.nativeDuplex===true,assisted=reservation.nativePlaybackPolicy==='assisted',nativeCourtesy=nativeDuplex&&reservation.nativePlaybackPolicy!=='provider',nativePause=new NativeSpeechPause(assisted?{minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true}:{});let nativePaused=false,currentResponseId=null;
+  // A local probe can soften playback while the server confirms a real
+  // interruption. It must never retire a reply or hold the next answer.
+  const localDuck=reservation.localSpeechYield==='duck'&&!reservation.nativeDuplex&&!inputGated;
+  const nativeDuplex=reservation.nativeDuplex===true,assisted=reservation.nativePlaybackPolicy==='assisted',nativeCourtesy=nativeDuplex&&reservation.nativePlaybackPolicy!=='provider',nativePause=new NativeSpeechPause(assisted?{minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true}:localDuck?{minRms:.025,consecutiveOnset:true}:{});let nativePaused=false,currentResponseId=null;
   // The service says whether V's speech is softened rather than stopped while someone speaks.
-  const yieldCommand=nativeDuplex&&reservation.nativeSpeechYield==='duck'?'duck':'pause';
+  const yieldCommand=localDuck||nativeDuplex&&reservation.nativeSpeechYield==='duck'?'duck':'pause';
   let greetingHeld=reservation.provider==='grok';
   const endpoint=new URL('./api/relay',globalThis.document?.baseURI??location.href);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
   endpoint.search=new URLSearchParams({voiceSessionId:reservation.voiceSessionId,ticket:reservation.relayTicket});
@@ -388,6 +391,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       retiredResponses.add(currentResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);
       flush(true);
     }
+    if(localDuck&&e.responseId&&currentResponseId!==e.responseId){nativePause.reset();pause(false);}
     if(e.responseId)currentResponseId=e.responseId;
     if(e.source==='injected-speech'){backendPlayback=true;backendResponseId=e.responseId??null;}
     outputComplete=false;written+=bytes.length/2;stats.queuedOutputBytes+=bytes.length;stats.peakQueuedOutputBytes=Math.max(stats.peakQueuedOutputBytes,stats.queuedOutputBytes);stats.outputBytes+=bytes.length;stats.playbackDrained=false;
@@ -509,6 +513,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(pcmLevel>=.02)stats.inputActiveFrames++;
       if(ready&&socket.readyState===WebSocket.OPEN){
         if(nativeCourtesy)pause(nativePause.observe(frame,stats.queuedOutputBytes>0,at,outputComplete));
+        if(localDuck)pause(nativePause.observe(frame,!backendPlayback&&stats.queuedOutputBytes>0,at)&&nativePause.quietMs<320);
         if(!nativeDuplex&&!inputGated&&backendOnset.observe(frame,backendPlayback&&stats.queuedOutputBytes>0)){
           if(backendResponseId){retiredResponses.add(backendResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);}
           flush();send({type:'barge-in'});}

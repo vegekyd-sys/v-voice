@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createMediaAccounts,mediaAccountFailure,mediaAccountScope} from './media-accounts.mjs';
-import {createVoiceMediaCli,mediaArgv,validateMediaArgv} from './media-cli.mjs';
+import {createVoiceMediaCli,mediaArgv,validateMediaArgv,cameraEdit} from './media-cli.mjs';
 
 test('CLI arguments preserve quoted user content but cannot run shell or other commands',()=>{
   assert.deepEqual(mediaArgv(`makaron edit --image-model gpt-image-2.6-flare 'a cat; $(touch /tmp/bad) "hello"'`),['edit','--image-model','gpt-image-2.6-flare','a cat; $(touch /tmp/bad) "hello"']);
@@ -320,4 +320,14 @@ test('a picture described as --prompt, as models write it, is the description',(
  assert.deepEqual(parsed.positionals,['把 V 做成小玩偶放在桌上']);
  assert.equal(argv.at(-1),'把 V 做成小玩偶放在桌上');assert(!argv.includes('--prompt'));
  assert.throws(()=>validateMediaArgv(mediaArgv("makaron edit --image-model gpt-image-2.6-flare --prompt 'a' 'b'")),/创作参数不完整/u);
+});
+
+test('direct camera edit uses the structured reference checks without accepting shells, credential overrides or arbitrary models',()=>{
+  const base='makaron edit --image-model gpt-image-2.6-flare';
+  assert.deepEqual(cameraEdit({command:base+" --image v '和镜头里的小家伙合影'"}),{kind:'image',images:['v'],prompt:'和镜头里的小家伙合影'});
+  assert.deepEqual(cameraEdit({command:base+" --ref v --aspect 3:2 --image camera '合影'"}).images,['camera','v']);
+  for(const command of ["makaron edit --image-model unknown '合影'",base+" --image 'https://example.org/a' '合影'",base+" 'x' && exit",base+" --other x 'y'",base+" 'a' 'b'"]){
+    assert.equal(cameraEdit({command}),null);
+  }
+  assert.equal(cameraEdit({command:base+" 'a'",env:{}}),null);
 });

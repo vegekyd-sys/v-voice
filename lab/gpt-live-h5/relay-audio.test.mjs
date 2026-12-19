@@ -104,8 +104,8 @@ async function fixture(t,provider,deferReady=false,options={}){
 test('actual serialized worklet receives only the selected Grok buffer; Xiaohe stays at 120ms',async t=>{
  const f=await fixture(t,'grok');assert.equal(f.relay.stats.startBufferMs,400);assert.equal(f.speaker.processor.queue.prefill,19200);
 });
-test('a voice that arrives at the speed it plays starts with a wider window, which grows when the queue runs dry mid-reply',async t=>{
- const f=await fixture(t,'gpt-live-11');assert.equal(f.relay.stats.startBufferMs,320);
+for(const provider of ['gpt-live-11','gpt-live-12'])test(provider+' starts with a wider window, which grows when the queue runs dry mid-reply',async t=>{
+ const f=await fixture(t,provider);assert.equal(f.relay.stats.startBufferMs,320);
  const q=f.speaker.processor.queue;assert.equal(q.prefill,15360);assert.equal(q.maxPrefill,32640);
  // Run dry in the middle of a reply: the next start waits for more.
  const dry=new PcmPlaybackQueue(48000,320,undefined,{growMs:120,maxMs:680});
@@ -671,6 +671,27 @@ test('a gap after an early start is counted through clears and disables early st
   f.event({type:'audio.done'});
   f.pump(48*1250);
   assert.deepEqual([f.relay.stats.burstStarts,f.relay.stats.burstUnderflows],[1,1]);
+});
+
+test('local speech softens a relayed answer before confirmation without losing samples or muting its successor',async t=>{
+ const f=await fixture(t,'gpt-live-12',false,{reservation:{localSpeechYield:'duck'}});
+ const mic=f.nodes.find(n=>n.name==='v-direct-mic');
+ const frame=value=>Buffer.from(pcm(48000,value).buffer).toString('base64');
+ f.event({type:'audio',responseId:'long',sequence:1,sampleRate:24000,audio:frame(8192)});
+ assert(f.pump(19200).some(x=>x===.25));
+ for(let i=0;i<6;i++)mic.port.onmessage({data:voiceFrame()});
+ assert.equal(f.relay.stats.nativePauses,0);
+ mic.port.onmessage({data:voiceFrame()});
+ assert.equal(f.relay.stats.nativePauses,1);
+ assert(Math.abs(f.pump(19200).at(-1)-.25*DUCK_GAIN)<1e-3);
+ for(let i=0;i<16;i++)mic.port.onmessage({data:new Int16Array(480).buffer});
+ assert(Math.abs(f.pump(19200).at(-1)-.25)<1e-3);
+ assert.equal(f.relay.stats.clears,0);
+ assert(!f.sent.some(x=>typeof x==='string'&&JSON.parse(x).type==='barge-in'));
+ for(let i=0;i<7;i++)mic.port.onmessage({data:voiceFrame()});
+ f.event({type:'audio.clear',reason:'barge-in',retiredResponseId:'long'});
+ f.event({type:'audio',responseId:'next',sequence:2,sampleRate:24000,audio:frame(-8192)});
+ assert.equal(f.pump(19200).at(-1),-.25);
 });
 
 for(const [provider,armed] of [['ultra',true],['ultra',false],['grok',true]])test('one-call recording before greeting '+provider+' '+armed,async t=>{
