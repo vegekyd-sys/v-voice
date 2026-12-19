@@ -1,0 +1,34 @@
+{
+  "version": "voice-ultra-room-ends.20261219.2",
+  "verifiedAt": "2026-12-19T11:45:45+08:00",
+  "sourceCommit": "2f1de9f581ec89ce5babca8f429200f4c5811f2d",
+  "mergePRs": [
+    447
+  ],
+  "previousRunningCommit": "6c2f919c770260a633e2ba81b1e51d11457bb863",
+  "filesSha256": "8576178e2714ba6c39a915fb05213856692f835ae8b589bd46cfb89e8f76eb37",
+  "iosShellRevision": "45c984f3901cc0b8dc2aa5920408030d4bc8152014bdba3c08bc534f5d3d29dc",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 11:44:55 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 11:45:07 CST"
+    }
+  },
+  "validation": [
+    "PR 与 main CI 通过，含 Android TV 构建、静态检查和单测。通过主测试 2660 项、音响 96 项、发布器 15 项、停声及音频对齐 26 项。",
+    "隔离环境中，网页、电视 H5 和模拟飞书会话使用一条真实 ASR 流，问题正确回复并在浏览器播放。模拟 iOS 原生协议收到 Ultra、SeedRealtime、GPT Live 1.1 的正确回答音频。未调用真实业务工具。",
+    "两节点产物校验一致，已恢复接入。正式入口与电视页面引用的资源、iOS 页面包和更新日志已核对。"
+  ],
+  "limits": [
+    "运行中的多人识别仅适用于已识别的 Ultra 网页、手机、电视和飞书会话。录音只在机主私人网页主动打开后启用。上海节点同步服务，保留原有设备模型和输入策略。",
+    "持续重叠可能导致漏听或延迟，回答被打断时有误判播放进度的情况。电视硬件、手机真机、飞书客户端和现场多人听感未验。",
+    "未变更原生安装包、固件、Gateway 或飞书权限。"
+  ]
+}
