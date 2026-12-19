@@ -122,7 +122,7 @@ export function phoneVoice({brief, ultra, audit, now, outbound, backend, convers
         },
         onError:fail,
       }, {playbackEchoGuard, logIgnored:false});
-      s.bridge = bridge = new UltraVoiceBridge(request, {...ultra,
+      s.bridge = bridge = new UltraVoiceBridge(request, {...ultra,room:null,
         chat: options => ultra.chat({...options, dispatcher:transport}),
         speak: (text,options) => ultra.speak(text,{...options, dispatcher:transport})});
       bridge.setGoal(goal);

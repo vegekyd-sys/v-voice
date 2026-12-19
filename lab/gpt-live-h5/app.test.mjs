@@ -1531,3 +1531,63 @@ test("classroom mic: manual interruption survives a progress update, manual mute
   f.context.applyLessonState(active, null);
   assert.equal(mic.enabled, false);
 });
+
+async function lossFixture(t, extra={}) {
+  const relays=[], dials=[], outputs=[], mic=track();
+  const f=await fixture(t,{
+    api:(route,payload,result)=>{
+      if (route==='status') return {ready:true,defaultModel:'ultra',models:[{id:'ultra',available:true,nativeTransport:'gateway-relay'}]};
+      if (route!=='session') return result;
+      dials.push(payload);
+      return {...result,transport:'gateway-relay',provider:'ultra',
+        ...(payload.resumed && extra.continued ? {continued:true,replay:extra.replay} : {})};
+    },
+    getUserMedia:async()=>stream([mic]),
+    relayFactory:values=>{
+      relays.push(values);
+      const n=relays.length;
+      return {async start(){ await extra.start?.(n,values); },setOutputMuted:v=>outputs.push([n,v]),dispose(){}};
+    },
+  });
+  const settle=async()=>{for(let i=0;i<10;i++)await tick();};
+  await f.context.startCall();await settle();f.setNow(66978);
+  return {...f,relays,dials,outputs,mic,settle};
+}
+
+test('Ultra listening events stay in one web call and outside of captions',async t=>{
+  const f=await lossFixture(t);
+  const send=(event,id='voice-1')=>f.relays[0].onEvent({type:'listening.state',voiceSessionId:id,...event});
+  send({kind:'observing'},'wrong-call');
+  assert.equal(f.view.get().listening,null);
+  send({kind:'observing'});
+  send({kind:'turn',reference:'sample',left:90000,via:'model'});
+  assert.equal(f.view.get().listening.reference,'sample');
+  send({kind:'ready'});send({kind:'filtered'});
+  assert.ok(f.view.get().listening.filtered);
+  for(let id=1;id<6;id++)send({kind:'turn',id,reason:'context',reference:'matched',via:'model'});
+  send({kind:'failed'});
+  const panel=f.view.get().listening;
+  assert.equal(panel.reference,'matched');
+  assert.equal(panel.count,5);
+  assert.equal(panel.missed.length,3);
+  assert.equal(panel.filtered,null);
+  assert.equal(panel.lane,'failed');
+  send({type:'listening.excerpt',id:5,text:'旁人的话'});
+  assert(!JSON.stringify(f.view.get()).includes('旁人的话'));
+  await f.context.stopCall();
+  send({kind:'ready'});
+  assert.equal(f.view.get().listening,null);
+});
+
+test('recording consent is consumed once and cannot carry across redial',async t=>{
+  const f=await lossFixture(t);
+  await f.context.stopCall();
+  f.view.set({ultraRecording:true,recordNext:true});
+  await f.context.startCall({manual:true});
+  assert.equal(f.relays.at(-1).recordOnConnect,true);
+  assert.equal(f.view.get().recordNext,false);
+  await f.context.stopCall();
+  await f.context.startCall({manual:true});
+  assert.equal(f.relays.at(-1).recordOnConnect,false);
+  await f.context.stopCall();
+});

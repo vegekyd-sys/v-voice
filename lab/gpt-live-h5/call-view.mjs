@@ -95,7 +95,15 @@ export function resolveStatus(state, now = Date.now()) {
 
 const PLACE_LABELS = {group: '飞书群里', direct: '飞书私聊里'};
 
+export function roomSpeaker(data,n=data?.active) {
+  if (!data?.room || !Number.isInteger(n) || n<1 || n>10) return null;
+  return {label:n===data.primary?'你':'说话人 '+String.fromCharCode(64+n),tone:(n-1)%5};
+}
+
 function voiceStatus(state, now) {
+  const who=!state.muted && state.callerCaption && roomSpeaker(state.listening);
+  if (who && state.call==='connected' && state.voice!=='speaking')
+    return {key:'voice',tone:'voice',text:'在听',who,full:'V 在听 '+who.label};
   if (state.call === 'dialing') return {key: 'voice', tone: 'voice', text: '正在连接', spinner: true, full: '正在连接 V'};
   if (state.voice === 'speaking') return {key: 'voice', tone: 'voice', text: '在说', full: 'V 在说话'};
   if (state.thinkingAt != null && now - state.thinkingAt < THINKING_MS) return {key: 'voice', tone: 'voice', text: '在想…', thinking: true, full: 'V 在想'};
@@ -143,7 +151,7 @@ export const INITIAL_VIEW = Object.freeze({
   speaker: {multi: false, people: [], lastSpeakerId: null, listenOnly: false, status: null},
   tasks: [], cancelEnabled: false,
   transcript: {history: [], current: []},
-  callerCaption: '',
+  callerCaption: '', listening:null,
   composer: {enabled: false, open: false}, muted: false, outputMuted: false,
   models: [], model: 'seeduplex', modelDisabled: false,
   grok: {voices: [], voice: null, hint: '', listenHref: './compare', listenAvailable: false},
@@ -175,6 +183,37 @@ export function createCallView(initial = {}) {
     get: () => state,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     set,
+    listening(event, at = Date.now()) {
+      const current = state.listening ?? {lane:'starting', missed:[], count:0};
+      const {kind, reference, reason, id, via, voice, hint, left} = event;
+      if (kind==='room') {
+        set({listening:{...current,room:true,reference,hint,primary:event.person,
+          ...(reference==='off'||reference==='waiting'?{active:null}:{})}});
+      } else if (kind==='active') {
+        set({listening:{...current,active:event.person??null}});
+      } else if (kind==='participant') {
+        let people=current.people??0;
+        for(const n of [event.person,...(event.mixed??[]),...(event.spans??[]).map(s=>s.person)])
+          if(Number.isInteger(n)&&n>0&&n<=10)people=Math.max(people,n);
+        if(people) set({listening:{...current,people}});
+      } else if (kind === 'lab') {
+        set({listening:{...current,record:event.record,recordAt:event.record==='requested' ? at :
+          event.record==='recording' ? (current.record==='recording' ? current.recordAt : at) : null}});
+      } else if (kind==='used' && event.turnId) {
+        const missed=current.missed.filter(x=>x.turnId!==event.turnId);
+        if (missed.length!==current.missed.length) set({listening:{...current,missed,
+          count:Math.max(0,current.count-1),ignored:missed[0]?.at ?? null}});
+      } else if (kind === 'turn') {
+        const missed = current.missed.filter(x => at-x.at < 30000);
+        if (reason && Number.isSafeInteger(id)) missed.unshift({at, id, reason, ...(event.turnId?{turnId:event.turnId}:{}), ...(event.person?{person:event.person}:{}), time:clock(at-(state.callStartedAt ?? at))});
+        set({listening:{...current, reference, until:at+(left || 0), hint, via, voice,
+          ...(event.person?{people:Math.max(current.people??0,event.person)}:{}), count:current.count + (reason ? 1 : 0), missed:missed.slice(0,3), ignored:reason ? at : null}});
+      } else if (kind === 'filtered') {
+        if (['ready','observing'].includes(current.lane)) set({listening:{...current, filtered:at}});
+      } else if (['raw','starting','absent','observing','ready','reset','failed'].includes(kind)) {
+        set({listening:{...current, lane:kind, ...(reference ? {reference} : {}), filtered:null}});
+      }
+    },
     message(text, tone = 'info', now = Date.now()) {
       const display = messageDisplay(text, tone);
       set({statusText: text, statusTone: tone, message: display && {...display, at: now}, homeNote: state.call === 'idle' && display ? display.full : null, homeNoteTone: display?.kind === 'error' ? 'error' : 'info'});

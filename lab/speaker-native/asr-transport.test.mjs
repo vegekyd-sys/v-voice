@@ -26,3 +26,27 @@ test('cloud ASR receives exact 100ms PCM batches independently of 20ms caller pa
 test('reconnect cannot leak a discarded ASR tail or accumulate audio on a closed socket',()=>{
  const asr=new VolcAsrStream({apiKey:'test'});asr.socket={readyState:1,send(){},close(){this.readyState=3;}};asr.append(Buffer.alloc(640));asr.close();asr.append(Buffer.alloc(20000));assert.equal(asr.pendingAudio.length,0);
 });
+
+test('ASR vocabulary is opt-in, scoped to one stream and sent only at setup',async()=>{
+ for(const hotwords of [undefined,['Example Voice'],[]]){
+  const frames=[],socket=new EventEmitter();
+  socket.send=frame=>frames.push(frame);
+  socket.close=()=>socket.emit('close');
+  const asr=new VolcAsrStream({apiKey:'test',hotwords,createWebSocket:()=>socket,endWindowMs:400});
+  const pending=asr.connect();
+  socket.emit('open');
+  socket.emit('message',encodeAsrFrame(9,{result:{}},{json:true}));
+  await pending;
+  const {request}=JSON.parse(payload(frames[0]));
+  assert.equal(request.end_window_size,400);
+  assert.equal(request.enable_speaker_info,true);
+  if(hotwords?.length)assert.deepEqual(JSON.parse(request.corpus.context),{hotwords:[{word:'Example Voice'}]});
+  else assert.equal('corpus' in request,false);
+  socket.readyState=1;
+  const pcm=Buffer.alloc(3200,3);
+  asr.append(pcm);
+  assert.equal(frames.length,2);
+  assert.deepEqual(payload(frames[1]),pcm);
+  asr.close();
+ }
+});

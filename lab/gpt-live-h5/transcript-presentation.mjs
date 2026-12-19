@@ -21,24 +21,37 @@ export function formatTranscriptTime(at) {
  * This state lives in the page; it performs no persistence or network actions.
  */
 export function createTranscriptPresentation() {
-  let sequence = 0;
+  let sequence = 0, room = false;
   const rows = [], nativeTurns = new Map(), openByRole = new Map(), fragments = new Map(), seenEvents = new Set(), speakers = new Map();
   // Judgements that arrived before their line (keyed by the service's turn ID only:
   // a text-only match could later catch an unrelated identical "好的").
   const pendingNotForV = [];
   const sameWords = (a, b) => typeof a === 'string' && typeof b === 'string' && a.replace(/\s+/gu, '') === b.replace(/\s+/gu, '') && a.trim() !== '';
   const view = row => ({
-    key: row.key, role: row.role, speaker: row.sourceSpeakerId ? speakerLabel(row.sourceSpeakerId) : row.document ? 'V · 完整方案' : row.role === 'user' ? '你' : 'V',
-    ...(row.sourceSpeakerId?{speakerId:row.sourceSpeakerId,speakerTone:[...speakers.keys()].indexOf(row.sourceSpeakerId)%5,listenOnly:row.listenOnly===true}:{}),
+    key: row.key, role: row.role, speaker: row.sourceSpeakerId ? speakerLabel(row.sourceSpeakerId) : row.document ? 'V · 完整方案' : row.role === 'user' ? (row.unassigned ? '未区分' : '你') : 'V',
+    ...(row.sourceSpeakerId?{speakerId:row.sourceSpeakerId,speakerTone:row.sourceSpeakerId.startsWith('room:') ? (Number(row.sourceSpeakerId.slice(5))-1)%5 : [...speakers.keys()].indexOf(row.sourceSpeakerId)%5,listenOnly:row.listenOnly===true}:{}),
     text: row.text, document: row.document === true, ...(row.document?{callId:row.callId}:{}), at: row.at, time: formatTranscriptTime(row.at), complete: row.complete,
+    ...(row.listenOnly && !row.sourceSpeakerId ? {listenOnly:true} : {}),
     ...(row.notForV?{notForV:true}:{}),...(row.spoken?{spoken:true}:{}),
   });
   const speakerLabel = id => {
     const person=speakers.get(id);if(!person)return '说话人';
     return person.name ? `${person.certainty==='suggested'?'可能是 ':''}${person.name} · ${person.label}` : person.label;
   };
+  // A single response can address several ASR spans. The underlying
+  // turn stays intact so late decisions update all and only its bubbles.
+  function bubbles(row) {
+    if (row.mixed) return [{...view({...row,sourceSpeakerId:null}),speaker:'多人 · 未分句'}];
+    if (!row.spans || row.spans.at(-1)?.end!==row.text.length) return [view(row)];
+    let from=0;
+    return row.spans.map(({end,person},i)=>{
+      const text=row.text.slice(from,end);
+      from=end;
+      return view({...row,key:row.key+'-'+i,text,sourceSpeakerId:person?'room:'+person:null});
+    });
+  }
   const snapshot = () => ({
-    history: rows.filter(row => row.complete && row.text.trim()).map(view),
+    history: rows.filter(row => row.complete && row.text.trim()).flatMap(bubbles),
     current: rows.filter(row => !row.complete && row.text.trim()).map(view),
   });
   const turnKey = (role, id) => `${role}:${id}`;
@@ -67,6 +80,40 @@ export function createTranscriptPresentation() {
     consume(event, at = Date.now()) {
       if (!Number.isFinite(at) || at < 0) throw new RangeError('Transcript time must be a nonnegative finite timestamp');
       if (!event || typeof event !== 'object') return snapshot();
+      // Local speaker identification can finish after V starts answering.
+      // Its ID labels exactly one primary row, never another copy of the text.
+      if (event.type==='listening.state') {
+        const {kind,person,turnId}=event;
+        if (kind==='room') room=event.reference!=='off';
+        if (person>0 && person<=10 && Number.isInteger(person)) {
+          const id='room:'+person;
+          if (!speakers.has(id)) speakers.set(id,{id,label:'说话人 '+String.fromCharCode(64+person)});
+          if (kind==='room' && event.reference==='matched') speakers.get(id).label='你';
+          if (kind==='participant' && turnId) {
+            const row=rows.findLast(r=>r.role==='user'&&r.sourceTurnId===turnId);
+            if (row) {
+              row.sourceSpeakerId=id;
+              row.mixed=event.via==='mixed';
+              const spans=event.spans;
+              if (Array.isArray(spans) && spans.length>1 && spans.at(-1)?.end===row.text.length &&
+                  spans.every((s,i)=>Number.isInteger(s.end) && s.end>(spans[i-1]?.end??0) &&
+                    (s.person==null || Number.isInteger(s.person) && s.person>=1 && s.person<=10))) {
+                for (const s of spans) if(s.person && !speakers.has('room:'+s.person))
+                  speakers.set('room:'+s.person,{label:'说话人 '+String.fromCharCode(64+s.person)});
+                row.spans=spans;
+              }
+            }
+          }
+        }
+        if (turnId && (kind==='used' || kind==='waiting' || kind==='turn' && event.reason==='context')) {
+          const row=rows.findLast(r=>r.role==='user'&&r.sourceTurnId===turnId);
+          if (row && kind==='used') {
+            row.used=true;
+            row.listenOnly=row.notForV=false;
+          } else if (row && !row.used) row.listenOnly=true;
+        }
+        return snapshot();
+      }
       if (['speaker.utterance','speaker.decision'].includes(event.type)) {
         const turn=event.turn;
         if(!turn||typeof turn.text!=='string'||!turn.text.trim()||turn.speakerId===undefined||!Number.isFinite(turn.startMs)||!Number.isFinite(turn.endMs))return snapshot();
@@ -88,10 +135,10 @@ export function createTranscriptPresentation() {
       if (event.type === 'input.speech.ignored') {
         if (event.reason !== 'not-addressed') return snapshot();
         const turnId = typeof event.turnId === 'string' && event.turnId ? event.turnId : null;
-        const user = rows.filter(row => row.role === 'user' && row.complete && !row.sourceSpeakerId);
+        const user = rows.filter(row => row.role === 'user' && row.complete && (!row.sourceSpeakerId || row.sourceSpeakerId.startsWith('room:')));
         const row = (turnId && user.findLast(row => row.sourceTurnId === turnId)) ??
           user.slice(-4).findLast(row => (!turnId || !row.sourceTurnId) && sameWords(row.text, event.text));
-        if (row) row.notForV = true;
+        if (row) { if (!row.used) row.notForV = true; }
         else if (turnId && !pendingNotForV.includes(turnId)) { pendingNotForV.push(turnId); if (pendingNotForV.length > 8) pendingNotForV.shift(); }
         return snapshot();
       }
@@ -126,6 +173,7 @@ export function createTranscriptPresentation() {
         if (turn.role === 'assistant' && turn.spoken === true) row.spoken = true;
         if (turn.role === 'user' && typeof turn.sourceTurnId === 'string' && turn.sourceTurnId) {
           row.sourceTurnId = turn.sourceTurnId;
+          row.unassigned=room;
           const waiting = pendingNotForV.indexOf(turn.sourceTurnId);
           if (waiting >= 0) { pendingNotForV.splice(waiting, 1); row.notForV = true; }
         }
@@ -157,7 +205,7 @@ export function createTranscriptPresentation() {
       return snapshot();
     },
     reset() {
-      sequence = 0; rows.length = 0;
+      sequence = 0; room=false; rows.length = 0;
       nativeTurns.clear(); openByRole.clear(); fragments.clear(); seenEvents.clear(); speakers.clear(); pendingNotForV.length = 0;
       return snapshot();
     },

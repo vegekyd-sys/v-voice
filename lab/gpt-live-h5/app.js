@@ -122,7 +122,16 @@ if (document.querySelector) mountCallUi(document, view, {
     copyBinding: () => void copyIosBinding(),
     revokeBinding: id => void revokeIosBinding(id),
     closeSessionSheet: () => { view.set({ sessionSheet:null }); const url=new URL(window.location.href);url.searchParams.delete('call');window.history.replaceState(null,'',url); },
-    dial: () => { redials = 0; lessonStartAt = 0; void startCall(); }, hangup: () => void stopCall(),
+    armRecording(value) { if (!call && view.get().ultraRecording) view.set({recordNext:value===true}); },
+    recordListening(start) { call?.relay?.recordListening?.(start); },
+    inspectListening(id, show) {
+      const owner=call;
+      if(!owner || !owner.relay?.inspectListening)return;
+      owner.preview={id,show};
+      owner.relay.inspectListening(id);
+      return ()=>{ if(owner.preview?.show===show)owner.preview=null; };
+    },
+    dial: () => { redials = 0; lessonStartAt = 0; void startCall({manual:true}); }, hangup: () => void stopCall(),
     dialLesson: index => { redials = 0; lessonStartAt = Math.max(0, Number(index) | 0); void startCall(); },
     redial: () => void stopCall().then(() => startCall()),
     resume: () => void recoverPlaybackGesture(),
@@ -139,7 +148,7 @@ if (document.querySelector) mountCallUi(document, view, {
     speaker: () => setOutputMuted(!view.get().outputMuted),
     compose: open => view.set(state => ({ composer: { ...state.composer, open } })),
     composerOpen: () => view.get().composer.open,
-    chooseModel: id => { if (view.get().models.some(model => model.id === id && model.available)) view.set({ model: id }); },
+    chooseModel: id => { if (view.get().models.some(model => model.id === id && model.available)) view.set(state=>({model:id,recordNext:id===state.model && state.recordNext===true})); },
     chooseGrokVoice: id => view.set(state => ({ grok: { ...state.grok, voice: id } })),
     // The caller's voice for a model (Settings): kept in this browser, sent with the next dial.
     chooseVoice: (model, id) => { const slot = VOICE_SLOTS[model]; if (!slot || !view.get()[slot.state].voices.some(voice => voice.id === id)) return; try { localStorage.setItem(slot.storage, id); } catch {} view.set(state => ({ [slot.state]: { ...state[slot.state], voice: id } })); },
@@ -860,7 +869,8 @@ async function stopCall({failure}={}) {
   if (starting === active) starting = null;
   if (active) {
     active.improv?.finish('call');
-    view.set({improv:null,recordings:[]});
+    active.preview=null;
+    view.set({improv:null,recordings:[],listening:null});
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
@@ -1051,6 +1061,8 @@ async function startCall(options = {}) {
   setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
   resetTranscript();view.set({failureCode:null});
   const chosenModel = options.lessonFrom || lessonRequest ? 'ultra' : view.get().model;
+  const recordOnConnect = options.manual===true && chosenModel==='ultra' && view.get().ultraRecording===true && view.get().recordNext===true;
+  view.set({recordNext:false});
   const active = { redial:options.redial ?? null, resumed:options.resumed ?? null, directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
   if(desktopRequest&&desktopRequest.id===options.homeRequest){
@@ -1254,7 +1266,7 @@ async function startCall(options = {}) {
     if (reservation.transport === 'gateway-relay') {
       await active.contextResume;
       if(call!==active)return;
-      active.relay=createRelayAudio({context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
+      active.relay=createRelayAudio({recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
         prepareCapture:active.capturePreparation?()=>active.capturePreparation:undefined,
         renderReference:active.capture?.renderReference,
         startCapture:active.capture?.startCapture,
@@ -1273,6 +1285,23 @@ async function startCall(options = {}) {
           if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
             const muted = view.get().muted;
             void stopCall().then(() => startCall({lessonFrom:value.from, muted}));
+            return;
+          }
+          if(value.type==='listening.state'||value.type==='listening.excerpt'){
+            if(active.provider!=='ultra'||value.voiceSessionId!==active.voiceSessionId)return;
+            if(value.type==='listening.state'){
+              view.listening(value);
+              if(['participant','waiting','used'].includes(value.kind)||value.kind==='room'||value.reason==='context'&&value.turnId){
+                // Annotation is local to the screen. Don't retrigger avatar or board work.
+                const snapshot=presentation.consume(value);
+                view.set({transcript:snapshot,
+                  ...(value.reason==='context'?{thinkingAt:null}:{})});
+              }
+            }
+            else if(active.preview && active.preview.id===value.id && typeof value.text==='string'){
+              active.preview.show(value.text);
+              active.preview=null;
+            }
             return;
           }
           if (value.type === 'input.caption') {
@@ -1565,7 +1594,7 @@ function applyEntryStatus(status) {
     let realtimeVoice = null;
     try { realtimeVoice = localStorage.getItem(VOICE_SLOTS.seedrealtime.storage); } catch {}
     let doubaoVoice = null; try { doubaoVoice = localStorage.getItem(VOICE_SLOTS.seeduplex.storage); } catch {}
-    view.set({ models, model, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
+    view.set({ models, model, ultraRecording:status.ultraRecording===true && !tvHost, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
       voices: grokVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: grokVoices.some(voice => voice.id === "iris") ? "iris" : grokVoices[0]?.id ?? null,
       hint: [grok?.speed && grok.speed !== 1 ? `${grok.speed}× 语速` : "", grok?.expressiveTags ? "自主表达试用" : ""].filter(Boolean).join(" · "),

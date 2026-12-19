@@ -229,6 +229,16 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-room-ends.20261219.2',date:'2026-12-19',
+    title:'Ultra 更会在多人说话时接话',status:'released',
+    items:[
+      '看球、聊天时，旁边的人还在说，V 也能尝试在你说完后接话。两个人的声音完全重叠时，仍可能漏听。',
+      '网页、手机、电视和飞书通话共用这套识别。一个人说话时，沿用原来的接话节奏。',
+      '查询结果回来时，V 会把它和原来的问题对应起来，减少打断新问题的情况。',
+      '在私人网页通话里，可以主动开启本次录音，方便排查漏听和打断。默认关闭，录音保留 24 小时。',
+    ],
+  },
+  {
     version:'voice-classroom.20261218.1',date:'2026-12-18',
     title:'V Voice 教育版正式上线',
     status:'released',

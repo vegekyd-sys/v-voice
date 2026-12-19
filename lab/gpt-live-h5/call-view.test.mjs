@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCallView, messageDisplay, resolveStatus, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
+import {createCallView, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
 import {createAvatarTasks} from './avatar-state.mjs';
 
 const connected = (patch = {}) => {
@@ -168,4 +168,39 @@ test('a backend task whose result goes to the call\'s Feishu chat says it takes 
  const tasks=createAvatarTasks();
  tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true,resultsIn:'elsewhere'},1000);
  assert.equal(resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000).hint,'挂断也会继续');
+});
+
+test('a reconsidered phrase leaves the missed list and count just once',()=>{
+ const v=connected();
+ v.listening({kind:'turn',reason:'voice',person:2,id:1,turnId:'b'},100);
+ v.listening({kind:'turn',reason:'context',id:2,turnId:'c'},200);
+ for(let i=0;i<2;i++)v.listening({kind:'used',turnId:'c'},250);
+ assert.equal(v.get().listening.count,1);
+ assert.deepEqual(v.get().listening.missed.map(r=>r.id),[1]);
+});
+
+test('Ultra reuses the who status while the active speaker is being transcribed, including while recording',()=>{
+ const v=connected({callerCaption:'你好'});
+ v.listening({kind:'room',reference:'matched',person:1});
+ v.listening({kind:'lab',record:'recording'});
+ v.listening({kind:'active',person:2});
+ assert.deepEqual(resolveStatus(v.get()).who,{tone:1,label:'说话人 B'});
+ v.listening({kind:'active'});
+ assert.equal(resolveStatus(v.get()).who,undefined);
+ v.listening({kind:'active',person:1});
+ assert.equal(resolveStatus(v.get()).who.label,'你');
+ assert.equal(v.get().listening.record,'recording');
+});
+
+test('listening details use the same caller label as live captions even while another person speaks',()=>{
+  const v=connected();
+  v.listening({kind:'room',reference:'waiting'});
+  v.listening({kind:'participant',person:1});
+  v.listening({kind:'room',reference:'matched',person:1});
+  v.listening({kind:'active',person:2});
+  const data=v.get().listening;
+  assert.equal(roomSpeaker(data).label,'说话人 B');
+  assert.equal(roomSpeaker(data,1).label,'你');
+  assert.equal(roomSpeaker(data,null),null);
+  assert.equal(roomSpeaker(data,11),null);
 });

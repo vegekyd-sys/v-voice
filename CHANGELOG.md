@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-19 — Ultra speaker turns (voice-ultra-room-ends.20261219.2)
+
+- Keep standard draft timing outside a recent speaker exchange. Preserve caller questions while a separate background report is pending.
+- Track speakers within authenticated web, mobile, TV and Feishu Ultra calls on one ASR stream and optionally request an earlier final when a speaker stops amid ongoing speech. Keep speaker labels separate from permissions.
+- Preserve tool receipts across overlapping turns and show call time, speaker labels and opt-in recording controls on the private owner web entry. Add isolated microphone replay for comparison with production.
+
 ## 2026-12-18 — Outbound connection reuse (voice-phone-transport.20261218.1)
 
 - Allow HTTP/2 on the phone model origin so cancelled drafts can retain their connection. Pair recognition tail and first audio per turn. No guarantee of lower end-to-end latency.
