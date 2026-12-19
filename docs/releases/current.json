@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-tv-board-20261219",
-  "version": "voice-tv-board.20261219.1",
-  "entryCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
-  "deviceEntryCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
-  "filesSha256": "81341055be373bf383e8157d18ba774595690badf99719be280034d1199ad891",
-  "registration": "voice-tv-board-20261219/release.json",
-  "previousEntryCommit": "c586b9f2b62bf7405a78cbbce22e3fcc896055e2",
+  "release": "voice-google-places-20261220",
+  "version": "voice-google-places.20261219.1",
+  "entryCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
+  "deviceEntryCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
+  "filesSha256": "c896d3ae3cfcebb20e385759ac8ac8915e7829c6a03c9e933f86b0998ea34a30",
+  "registration": "voice-google-places-20261220/release.json",
+  "previousEntryCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-19T23:07:12+08:00",
-  "runtimeDifference": "电视和宽屏的普通讲解、课堂共用画板放大图文，优化并排对比和课堂字幕。"
+  "validatedAt": "2026-12-20T00:48:28+08:00",
+  "runtimeDifference": "中国大陆以外的地点用 Google Maps。可点编号查看分店详情，继续问路线。中国大陆仍用高德。"
 }
