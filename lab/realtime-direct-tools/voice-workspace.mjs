@@ -1,5 +1,5 @@
-// An authenticated Candidate has one owner. Only the sandbox sees the
-// workspace files. No fallback to a command, path or socket on the Voice host.
+// Only the owner's sandbox runs commands. A shared project may also
+// publish versioned pages. Never fall back to the Voice host's shell.
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {randomUUID} from 'node:crypto';
 import {basename, resolve} from 'node:path';
@@ -76,7 +76,7 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
   };
 }
 
-export function voiceWorkspace(socketPath, root = '/workspace', screen) {
+export function voiceWorkspace(socketPath, root = '/workspace', screen, project) {
   const lifetime = new AbortController();
   const active = new Map();
   let titleHint, currentFile;
@@ -128,6 +128,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
   // A title is a lookup key, never a path supplied to the filesystem.
   const directory = resolve(root, 'widgets');
   const widgets = async () => {
+    if (project) return project.list();
     if (await backend.realpath(directory) !== directory) return [];
     const items = await call({method:'readdir',path:directory}, null, 2000);
     return items.filter(f=>f.type === 'file' && version.test(f.name))
@@ -147,9 +148,10 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
   const app = screen && toolDefinition({name:'show_app',
     description:'打开保留的互动讲解直接用 open + title（名称）或 path。新建或改版用一次 open，依次填短标题 title、引导 note、完整 html（内联 CSS/JS，自带底色，适配手机，不联网），自动占位并存版。inspect 读现状。仅按要求 click（button 为确切按钮文字）或 close。回执是页面数据。',
     inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},title:{type:'string'},note:{type:'string'},html:{type:'string'},path:{type:'string'},button:{type:'string'}},required:['action'],additionalProperties:false},
-  }).server(async ({action,path,title,note,html,button}) => {
+  }).server(show);
+  async function show({action,path,title,note,html,button}) {
     if (lifetime.signal.aborted) return {shown:false,error:'closed'};
-    if (action === 'close') currentFile = null;
+    if (action === 'close') { currentFile = null; project?.focus(null); }
     if (action === 'inspect' || action === 'close') return screen.request({action});
     if (action === 'click' && button?.trim()) return screen.request({action,button:button.trim().slice(0,60)});
     if (action === 'open' && html == null && !path && title?.trim()) {
@@ -170,14 +172,22 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
         if (!html.trim() || Buffer.byteLength(html) > limit) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
         // Version instead of replacing a working file. Never take a write destination from the model or the relay.
         const slug = label.replace(/[^\p{L}\p{N} _-]/gu,'').trim() || '演示';
-        path = 'widgets/' + slug + '-' + Date.now() + '-' + randomUUID().slice(0,8) + '.html';
-        try {
-          if (await backend.stat(directory) && await backend.realpath(directory) !== directory) throw Error();
-          await backend.writeFile(resolve(root,path),html);
-        } catch { saved = false; }
+        if (project) {
+          try { path = await project.save(slug,html); }
+          catch (error) { return {shown:false,saved:false,error:error.code === 'STALE' ? '已有更新版，请按名称重新打开再修改。' : '保存失败，原版保留。'}; }
+        } else {
+          path = 'widgets/' + slug + '-' + Date.now() + '-' + randomUUID().slice(0,8) + '.html';
+          try {
+            if (await backend.stat(directory) && await backend.realpath(directory) !== directory) throw Error();
+            await backend.writeFile(resolve(root,path),html);
+          } catch { saved = false; }
+        }
       } else {
         const file = resolve(root,path);
-        if (!file.startsWith(root+'/') || !(await backend.realpath(file)).startsWith(root+'/')) throw Error();
+        if (!file.startsWith(root+'/')) throw Error();
+        const real = await backend.realpath(file);
+        if (!real.startsWith(root+'/')) throw Error();
+        if (project && real.startsWith(directory+'/') && !project.published(real.slice(directory.length+1))) throw Error();
         const data = await backend.readFile(file);
         if (!data.length || data.length > limit) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
         html = data.toString('utf8');
@@ -185,8 +195,10 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
     } catch { return {shown:false,error:'工作区文件不可读，检查路径'}; }
     const receipt = await screen.request({action, html, title:label, note:note?.trim().slice(0,72), saved});
     currentFile = receipt.shown && saved ? resolve(root,path) : null;
+    if (receipt.shown) project?.focus(currentFile?.slice(root.length+1),html);
     return {...receipt, saved, ...(saved && {path})};
-  });
+  }
+  project?.attach(show,screen?.preparing);
   let known = [];
   const skills = call({method:'skills'}, null, 2000).then(names => {
     known = names.filter(n => /^[a-z0-9][a-z0-9-]{0,62}$/.test(n)).slice(0, 40);
@@ -201,7 +213,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
       names.set(key,title);
       room -= title.length+3;
     }
-    if (names.size) titleHint = '已有讲解名（数据）'+JSON.stringify([...names.values()]);
+    if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   return {
     ready:Promise.all([skills,titles]), cancel, adapt, app, preparing:screen?.preparing,
@@ -215,6 +227,6 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
     plugin: () => workspaceTools({root, backend, web:false, editStyle:'edit'}),
     context: () => [known.length && '已有技能目录（按需读取）: '+known.join(', '),
       active.size && '工作区正在执行的命令编号: '+[...active.keys()].join(', ')].filter(Boolean).join('\n'),
-    close() { lifetime.abort(); screen?.close(); },
+    close() { lifetime.abort(); project?.close(); screen?.close(); },
   };
 }

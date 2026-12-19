@@ -137,7 +137,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   const origin = hosted ? new URL(publicOrigin) : null;
   if (hosted && (origin.protocol !== "https:" || origin.origin !== publicOrigin || !basePath)) throw new Error("Hosted voice requires an HTTPS origin and base path");
   if (!Number.isInteger(maxActiveSessions) || maxActiveSessions < 1 || maxActiveSessions > 50 || !Number.isInteger(maxActiveSessionsPerIp) || maxActiveSessionsPerIp < 1 || maxActiveSessionsPerIp > maxActiveSessions) throw new Error("Invalid voice call limits");
-  const entries = createConversationEntries(conversationEntries, accessToken, personalReply);
+  if (gateway?.labSession && (!candidateRelease || !hosted)) throw Error('A lab session requires an authenticated Candidate');
+  const entries = createConversationEntries(conversationEntries, accessToken, personalReply, gateway?.labSession);
   // Photographs found for a call's board, lent out for half an hour under private addresses so that
   // one can be the reference of something V makes (board-assets.mjs `lend`): a generator fetches the
   // picture from here. Only where the service has a public HTTPS origin; the address is the whole permission.
@@ -1775,7 +1776,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   } };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) await startVoicePhone();
+
+// Isolated integrations may supply their own restricted transport. The normal
+// entry point never selects an alternate Gateway from a link or request.
+export async function startVoicePhone({connectCandidate} = {}) {
   const preview = process.env.GPT_LIVE_H5_PREVIEW === "1";
   // Lessons: on when the service is given a lesson directory (VOICE_LESSONS_DIR). A call teaches a published lesson;
   // VOICE_LESSONS_PLAY_URL is the entry a lesson's preview links to for that ({id} is the lesson).
@@ -1790,7 +1795,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const config = JSON.parse(await readFile(configPath, "utf8"));
     const token = String(config.gateway.auth.token).replace(/\$\{([^}]+)\}/gu, (_, key) => process.env[key] ?? "");
     const { connectGatewayClient } = await import("../../lib/gateway-client.mjs");
-    gateway = await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
+    if (process.env.VOICE_LAB_SESSION && !connectCandidate) throw Error('Missing VLab transport');
+    if (connectCandidate && (!process.env.VOICE_CANDIDATE_RELEASE_FILE || !process.env.VOICE_WORKSPACE_SOCKET))
+      throw Error('An isolated Candidate and workspace are required');
+    gateway = connectCandidate ? await connectCandidate({port:config.gateway.port, token}) : await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
       getToken:async()=>{
         const latest=JSON.parse(await readFile(configPath,"utf8"));
         return String(latest.gateway.auth.token).replace(/\$\{([^}]+)\}/gu,(_,key)=>process.env[key]??"");

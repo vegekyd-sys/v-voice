@@ -12,8 +12,9 @@ p = argparse.ArgumentParser()
 p.add_argument('--name', required=True)
 p.add_argument('--artifact', required=True)
 p.add_argument('--commit', required=True)
+p.add_argument('--vlab-owner', help='Use only this Candidate’s own mounted project under the VLab agent workspace')
 args = p.parse_args()
-assert re.fullmatch(r'voice-c-[a-z0-9-]{2,18}', args.name)
+assert re.fullmatch(r'voice-' + ('d' if args.vlab_owner else 'c') + r'-[a-z0-9-]{2,18}', args.name)
 assert re.fullmatch('[0-9a-f]{40}', args.commit)
 name = args.name
 source = pathlib.Path(args.artifact)
@@ -44,7 +45,14 @@ for path in ['lab/realtime-direct-tools/workspace-worker.mjs','lab/voice-ai.mjs'
 # The disk is private, finite and retained when the caller hangs up. Never
 # format, follow or replace an existing workspace.
 image = private / 'files.ext4'
-if not image.exists():
+if args.vlab_owner:
+    lab = pathlib.Path('/srv/vlab-production-mirror/labs')
+    assert os.uname().nodename == 'VM-0-4-ubuntu'
+    assert json.loads((lab/'control/integration.json').read_text())['owner'] == args.vlab_owner
+    project = lab/'instances/db91-parity/workspace/w1/projects'/name
+    assert project.resolve() == project and project.is_mount()
+    assert (project/'widgets').is_dir() and not (project/'widgets').is_symlink()
+elif not image.exists():
     new = private / 'empty.ext4'
     with new.open('xb') as f:
         f.truncate(256 * 1024 * 1024)
@@ -52,12 +60,14 @@ if not image.exists():
     run('debugfs','-w','-R','set_inode_field / mode 040777',str(new))
     os.link(new, image)
     new.unlink()
-assert image.is_file() and not image.is_symlink()
+if not args.vlab_owner:
+    assert image.is_file() and not image.is_symlink()
 properties = [
-    'RootDirectory='+str(root), 'WorkingDirectory=/workspace', 'DynamicUser=yes', 'Group=openclaw',
+    'RootDirectory='+str(root), 'WorkingDirectory=/workspace', 'DynamicUser=yes', 'Group=' + ('lab-db91-parity' if args.vlab_owner else 'openclaw'),
     'RuntimeDirectory='+name, 'RuntimeDirectoryMode=0750', 'UMask=0007',
     'BindReadOnlyPaths=/usr/bin /usr/lib /usr/lib64 /usr/share/git-core /opt/node-v22.23.1/bin/node:/opt/node',
-    'MountImages='+str(image)+':/workspace:rw,nosuid,nodev',
+    *(['BindPaths='+str(project)+':/workspace', 'BindReadOnlyPaths='+str(project/'widgets')+':/workspace/widgets'] if args.vlab_owner
+      else ['MountImages='+str(image)+':/workspace:rw,nosuid,nodev']),
     'ProtectSystem=strict', 'ReadWritePaths=/workspace', 'TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=32M,mode=1777',
     'NoNewPrivileges=yes', 'PrivateDevices=yes', 'PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX',
     'ProtectHome=yes', 'ProtectProc=invisible', 'ProcSubset=pid', 'InaccessiblePaths=-/sys -/proc',

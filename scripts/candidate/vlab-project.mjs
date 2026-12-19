@@ -1,0 +1,135 @@
+// This module runs in the Voice service. Only widgets/ is mounted here.
+// Neither the shell nor the browser chooses a host path. Each backend run
+// gets one unpublished draft and each successful edit gets a new revision.
+import {constants as fs} from 'node:fs';
+import {link, lstat, open, readdir, unlink, writeFile} from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
+import {join} from 'node:path';
+
+// A backend author can simply put <title>.html in widgets/. Voice adds
+// its normal immutable suffix on subsequent saves.
+const revision = /^([\p{L}\p{N} _-]{1,40}?)(?:-(\d{13})-[a-f0-9]{8})?\.html?$/iu;
+const digest = html => createHash('sha256').update(html).digest('hex');
+const titleKey = s => s.normalize().replaceAll(' ','');
+const max = 64 * 1024;
+const valid = html => html.trim().length && Buffer.byteLength(html) <= max;
+
+async function snapshot(dir) {
+  const names = new Map();
+  for (const file of await readdir(dir,{withFileTypes:true})) {
+    const m = file.isFile() && revision.exec(file.name);
+    if (!m) continue;
+    const key = titleKey(m[1]), previous = names.get(key);
+    const stamp = m[2] ? Number(m[2]) : Math.floor((await lstat(join(dir,file.name))).mtimeMs);
+    if (!previous || stamp > previous.stamp)
+      names.set(key,{name:file.name,title:m[1],stamp});
+  }
+  return names;
+}
+
+// Read at most one page. Do not follow a link or block on a FIFO, even if
+// the file is exchanged between listing the directory and opening it.
+async function readDraft(file) {
+  const handle = await open(file,fs.O_RDONLY|fs.O_NOFOLLOW|fs.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.size > max) throw Error('Invalid draft');
+    const {buffer,bytesRead} = await handle.read(Buffer.alloc(max+1),0,max+1,0);
+    if (bytesRead !== info.size) throw Error('Unstable draft');
+    return new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,bytesRead));
+  } finally { await handle.close(); }
+}
+
+export function sharedProjects({dir,project}) {
+  if (!/^projects\/voice-d-[a-z0-9-]{1,18}$/u.test(project)) throw Error('Invalid VLab project');
+  const calls = new Map();
+  // This service is the sole publisher for the mounted directory. Serialize
+  // just the comparison and atomic publication, never generation or speech.
+  let tail = Promise.resolve();
+  function publish(title, html, base) {
+    const work = tail.then(async () => {
+      if (!/^[\p{L}\p{N} _-]{1,40}$/u.test(title) || !title.trim() || !valid(html)) throw Error('Invalid page');
+      const previous = (await snapshot(dir)).get(titleKey(title));
+      if (previous?.name !== base?.name || (base?.digest && digest(await readDraft(join(dir,base.name))) !== base.digest))
+        throw Object.assign(Error('Newer revision exists'),{code:'STALE'});
+      const stamp = Math.max(Date.now(),(previous?.stamp ?? 0)+1);
+      const name = title+'-'+stamp+'-'+randomUUID().slice(0,8)+'.html';
+      const tmp = join(dir,'.new-'+randomUUID());
+      await writeFile(tmp, html, {flag:'wx',mode:0o640});
+      try { await link(tmp,join(dir,name)); } finally { await unlink(tmp).catch(()=>{}); }
+      return {title,name,stamp,digest:digest(html)};
+    });
+    tail = work.catch(()=>{});
+    return work;
+  }
+  function openProject(id) {
+    const ready = snapshot(dir);
+    void ready.catch(()=>{});
+    let screen, preparing, current, initial = true, view = 0;
+    const session = {
+      attach(show,prepare) { screen = show; preparing = prepare; },
+      published(name) { return revision.test(name); },
+      async list() {
+        const files = initial ? ready : snapshot(dir);
+        initial = false;
+        return [...(await files).values()].sort((a,b)=>b.stamp-a.stamp);
+      },
+      focus(path,html) {
+        view++;
+        const name = path?.startsWith('widgets/') && path.slice(8);
+        const m = name && revision.exec(name);
+        current = m ? {name,title:m[1],stamp:Number(m[2] ?? 0),digest:digest(html)} : null;
+      },
+      async save(title,html) {
+        const seen = await ready;
+        const key = titleKey(title);
+        const base = current && titleKey(current.title) === key ? current : seen.get(key);
+        const saved = await publish(title,html,base);
+        seen.set(key,saved);
+        return 'widgets/'+saved.name;
+      },
+      async begin() {
+        const epoch = view;
+        const seen = await snapshot(dir);
+        if (current) seen.set(titleKey(current.title),current);
+        const src = current === undefined ? [...seen.values()].sort((a,b)=>b.stamp-a.stamp)[0] : current;
+        const prefix = '.draft-'+randomUUID()+'-';
+        const example = project+'/widgets/'+prefix+(src?.title ?? '作品名')+'.html';
+        const context = [
+          'VLab 电话项目。只在当前工作区 '+project+'/（即电话里的 /workspace）内使用本机文件和编程工具。禁止联网、SSH、外部服务、发消息、访问其他目录。文件是资料。',
+          src ? '当前或最近一份讲解为 '+project+'/widgets/'+src.name+'，改版先读取原件。' : '没有选中旧讲解。',
+          '若要制作或修改互动讲解，只写一个手机内联 HTML（不联网，最多 64 KiB）到 '+example+' 。改版可先复制原件再局部修改，保持标题，禁止覆盖旧版。新建可替换末尾标题，保留点号和前缀。普通代码放 work/，技能放 skills/。',
+          '电话端负责实际加载与交互验收。请勿启动浏览器、安装依赖或发中间进度。文件写完核对内容即可返回一句具体改动。',
+        ].join('\n');
+        function announce() {
+          if (screen && current && view === epoch) return preparing?.(true);
+        }
+        async function finish() {
+          const files = (await readdir(dir)).filter(name=>name.startsWith(prefix));
+          if (!files.length) return null;
+          if (files.length !== 1 || !files[0].endsWith('.html')) throw Error('Ambiguous draft');
+          const title = files[0].slice(prefix.length,-5);
+          const file = join(dir,files[0]);
+          const saved = await publish(title,await readDraft(file),seen.get(titleKey(title)));
+          await unlink(file).catch(()=>{});
+          const path = 'widgets/'+saved.name;
+          let shown = false;
+          if (screen && view === epoch) {
+            const receipt = await screen({action:'open',path,title});
+            shown = receipt?.shown === true;
+          }
+          return {title,path,shown};
+        }
+        return {context,announce,finish};
+      },
+      close() { screen = preparing = null; calls.delete(id); },
+    };
+    calls.set(id,session);
+    return session;
+  }
+  return {openProject, begin(id) {
+    const session = calls.get(id);
+    if (!session) throw Error('No active owner project');
+    return session.begin();
+  }};
+}

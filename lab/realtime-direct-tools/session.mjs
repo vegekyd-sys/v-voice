@@ -500,7 +500,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // controls only when the attached hardware provides them.
   // Local Feishu reads are declared only when this service has them configured.
   if(!['courtesy','provider','assisted'].includes(nativePlaybackPolicy))throw Error('Unsupported native playback policy');
-  const localTools=TOOLS.filter(t=>(calendar||larkForActor||t.name!=='feishu_calendar')&&(larkRead||larkForActor||t.name!=='lark_read'));
+  const localTools=TOOLS.filter(t=>!gateway?.labTools||gateway.labTools.has(t.name)).filter(t=>(calendar||larkForActor||t.name!=='feishu_calendar')&&(larkRead||larkForActor||t.name!=='lark_read'));
   // Everyone with a screen, where the board is open to everyone (`lesson.audience`); otherwise the owner's own calls.
   // Resolves when V is not speaking (nothing being generated or played), or after `maxMs`.
   // V is still heard: a reply being made, or audio the phone has not finished. The phone's own "speaking"
@@ -1635,7 +1635,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         const display=tools.findIndex(t=>t.name==='show_content');
         if(display>=0) tools[display]={...tools[display],description:'仅展示静态 Markdown 报告，不能执行程序。互动页面用 show_app。'};
       }
-      if(handOff>=0&&s.workspaceSocket)tools[handOff]={...tools[handOff],description:'把需要外部系统、真实账号写入、跨服务长任务或用户指定的委托交后台 V。工作区编程、测试和创建技能用本地工具自行完成。'};
+      if(handOff>=0&&s.workspaceSocket&&s.gateway.openProject)tools[handOff]={...tools[handOff],description:'用户要求后台继续或需要较长时间时，交给同一个 V。共享本项目的文件和当前互动讲解，挂断后也能完成。只在实验项目内工作。'};
+      else if(handOff>=0&&s.workspaceSocket)tools[handOff]={...tools[handOff],description:'把需要外部系统、真实账号写入、跨服务长任务或用户指定的委托交后台 V。工作区编程、测试和创建技能用本地工具自行完成。'};
       else if(handOff>=0)tools[handOff]={...tools[handOff],description:'不要用本工具来讲解、解释、介绍、比较或回答知识性问题（包括讲给小朋友听）：那些你自己直接讲，屏幕会自动配图。本工具只用于真正要办的事。'+tools[handOff].description};
     }
     const searchAck=traitsOf(s).hostToolSpeech&&searchAcknowledgment==='model';
@@ -1758,7 +1759,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           // out of emit()'s transcript/session event observers.
           s.client.send(JSON.stringify({...event,voiceSessionId:s.id}));
         });
-        voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay);
+        voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id));
         // Start only the revocable draft earlier. Final ASR, floor ownership,
         // the silence window and permission to run a tool stay unchanged.
         voiceOptions.speculateMs=Math.min(ultra.speculateMs ?? 100, 50);
