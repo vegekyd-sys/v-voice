@@ -13,9 +13,9 @@ export async function buildEntryBootstrap(){
     write:false,logLevel:'silent',absWorkingDir:root});
   return result.outputFiles[0].contents;
 }
-export async function buildBrowser(){
+export async function buildBrowser({plugins=[]}={}){
   const result=await build({entryPoints:[resolve(root,'lab/gpt-live-h5/app.js')],bundle:true,
-    plugins:[{name:'server-static-alias',setup(context){
+    plugins:[...plugins,{name:'server-static-alias',setup(context){
       context.onResolve({filter:/^\.\/speaker-routing\.mjs$/},()=>({path:'speaker-routing.mjs',namespace:'voice-static'}));
       context.onLoad({filter:/.*/,namespace:'voice-static'},async()=>({
         contents:await readFile(resolve(root,'lab/speaker-native/client.mjs'),'utf8'),
