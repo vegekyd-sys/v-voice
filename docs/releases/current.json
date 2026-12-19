@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-google-places-20261220",
-  "version": "voice-google-places.20261219.1",
-  "entryCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
-  "deviceEntryCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
-  "filesSha256": "c896d3ae3cfcebb20e385759ac8ac8915e7829c6a03c9e933f86b0998ea34a30",
-  "registration": "voice-google-places-20261220/release.json",
-  "previousEntryCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
+  "release": "voice-google-routes-20261220",
+  "version": "voice-google-routes.20261220.1",
+  "entryCommit": "8f36a632d7d1b862eb838f9c0b4d0d4f51d779e7",
+  "deviceEntryCommit": "8f36a632d7d1b862eb838f9c0b4d0d4f51d779e7",
+  "filesSha256": "0c0b7efd4ff85f947eaba288ac6f0f8f0987a66508b9d245ec4f9b9f26fd20fe",
+  "registration": "voice-google-routes-20261220/release.json",
+  "previousEntryCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-20T00:48:28+08:00",
-  "runtimeDifference": "中国大陆以外的地点用 Google Maps。可点编号查看分店详情，继续问路线。中国大陆仍用高德。"
+  "validatedAt": "2026-12-20T01:56:02+08:00",
+  "runtimeDifference": "在 Google 地图上选店或滑卡时显示对应路线和用时。追问同一行程的公交时，缺少换乘数据则保留已有路线并标明出行方式。"
 }

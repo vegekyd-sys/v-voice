@@ -1,0 +1,33 @@
+{
+  "version": "voice-google-routes.20261220.1",
+  "verifiedAt": "2026-12-20T01:56:02+08:00",
+  "sourceCommit": "8f36a632d7d1b862eb838f9c0b4d0d4f51d779e7",
+  "mergePRs": [
+    462
+  ],
+  "previousRunningCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
+  "filesSha256": "0c0b7efd4ff85f947eaba288ac6f0f8f0987a66508b9d245ec4f9b9f26fd20fe",
+  "iosShellRevision": "6630c03abe1dd109eba2236a81c23a4560480faa4ba085c28d81f1b483be0e62",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 01:54:56 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 01:55:05 CST"
+    }
+  },
+  "validation": [
+    "候选版 8a182fd4 经用户试用确认。主线检查、2704 项常规测试、96 项音响测试、15 项发布控制测试和 iOS 页面一致性检查通过。",
+    "两个节点运行同一份 371 个文件的产物，已恢复接听。切换前后 Gateway 进程、启动实例和配置校验值一致。",
+    "正式网页、电视入口和更新记录与发布包一致，核验 iOS 网页包内 114 个文件。",
+    "用生产地图工具和已发布的 Voice 模块查询东京站附近的三家拉面店，验证步行路径、目的地及导航入口。东京站到东京塔先查驾车再查公交，保留真实的路线与出行方式。上海新天地查询仍用高德。"
+  ],
+  "limits": [
+    "生产验收使用受控的选店顺序，未代拨生产电话，未在日本实地或真机上复测。未分发原生 App 或固件。"
+  ]
+}
