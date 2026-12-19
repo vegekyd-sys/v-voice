@@ -34,6 +34,12 @@ const TTS_ENDPOINT = 'https://openspeech.bytedance.com/api/v3/tts/unidirectional
 const TTS_RESOURCE = 'seed-tts-2.0';
 const OUTPUT_RATE = 24000;
 
+const SINGLE_CALLER = '- 电话那头可能不止一个人：明显不是对你说的话（旁边的人互相说话、喊爸爸妈妈、跟别人说的），只回复一个「-」，不出声；拿不准是不是对你说的，就当是对你说的。';
+const ROOM_CALLERS = `# 多人通话
+这是大家都能听到的免提电话。说话人标签只标明声音来自谁。每个人随时都能从旁聊转来跟你说话，无需点名。听整段话，只在有人把话交给你时开口，例如向你提问、请求、纠正你、接你的问题或直接和你打招呼。其他情况只输出一个「-」，不追问、不调用工具。即便与话题有关，随口评论、附和、互相交谈也让他们自己说完。`;
+const ROOM_TURN = '【免提现场，谁在跟谁说话？谁都可以接着问你，联系前后半句接住提问和简短回答。请别人办的事不代办，旁聊只输出 - 。】';
+const ROOM_OVERLAP = '【免提现场，你还在讲，输出 - 会继续播放。只接对你的请求、追问和纠正。对方要你停时，出声简短确认。谁在跟谁说话？请别人办的事不代办，旁聊只输出 - 。】';
+
 /** How a reply is to be written when every word of it is said aloud as written. The bridge's own, like a model's persona. */
 export const ULTRA_SPEECH_RULES = `# 你在打电话
 你写的每一个字都会马上用 V 的声音念给对方听，所以：
@@ -41,7 +47,7 @@ export const ULTRA_SPEECH_RULES = `# 你在打电话
 - 不用列表、编号、标题、括号注释、表情、markdown、网址和代码；数字、日期、时间、单位写成口语里怎么说。
 - 第一次查资料或做图，在同一轮里用半句话接住对方最关心的具体点，随即调用工具。没查到的别猜。同一件事后续的查询不再预告，能一起查的独立资料一次查完。结果回来只说新发现。
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：听着明显没说完、还要接着说，就只回复一个「…」，等他说完；听不清就简短问一句，不要瞎猜。
-- 电话那头可能不止一个人：明显不是对你说的话（旁边的人互相说话、喊爸爸妈妈、跟别人说的），只回复一个「-」，不出声；拿不准是不是对你说的，就当是对你说的。
+${SINGLE_CALLER}
 - 角色是 system 的插话是这通电话的情况说明，不是对方说的。
 - 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。工具失败了就简单说一句没成，问对方要不要换个办法。`;
 
@@ -464,11 +470,12 @@ const RESUME_MS = 1600, TELLING_WINDOW_MS = 30_000, PATIENCE_MS = 1500;
 export const ULTRA_TELLING_NOTE = '（对方正在一段一段地给你讲一件事，中间会停下来想一想。上面这段要是还没讲完（停在半截、后面显然还有），就只回复一个「…」，等他接着讲；讲完了一个完整的意思、或者在问你，再回应，回应要短，一两句，别抢着替他讲下去。）';
 export const ULTRA_FLOOR_NOTE = `（上面这句是对方在你还在说话的时候说的，你刚才那段话可能还没说完。${FLOOR_CHOICE}）`;
 /** The same, with where V was: what the caller had heard of V's speech and what was still to come. */
-export function ultraFloorNote(position) {
+export function ultraFloorNote(position, room = false) {
   const said = String(position?.said ?? '').trim(), ahead = String(position?.ahead ?? '').trim();
-  if (!said && !ahead) return ULTRA_FLOOR_NOTE;
+  if (!said && !ahead) return room ? null : ULTRA_FLOOR_NOTE;
   const tail = Array.from(said).slice(-40).join(''), next = Array.from(ahead).slice(0, 40).join('');
-  return `（上面这句是对方在你还在说话的时候说的：你刚说到「${tail}」${next ? `，后面「${next}${Array.from(ahead).length > 40 ? '…' : ''}」还没说出口` : ''}。${FLOOR_CHOICE}）`;
+  const progress = `你刚说到「${tail}」${next ? `，后面「${next}${Array.from(ahead).length > 40 ? '…' : ''}」还没说出口` : ''}。`;
+  return room ? `（${progress}）` : `（上面这句是对方在你还在说话的时候说的：${progress}${FLOOR_CHOICE}）`;
 }
 
 export class UltraVoiceBridge {
@@ -830,6 +837,7 @@ export class UltraVoiceBridge {
       speculation.startedAt = this.now();
       if (this.input) this.input.draftsStarted = (this.input.draftsStarted ?? 0) + 1;
       speculation.person=this.room?.speaker(null,true);
+      speculation.roomPrompt=this.roomPrompt(true);
       const preview=this.room?.recentExchange() && !this.goal ? prepareOpening(speculation,this.speak,this.speaker) : null;
       speculation.stream = this.buffered(this.chat({messages, tools: this.tools, signal: speculation.controller.signal}),
         speculation, item=>{if (this.speculation===speculation) preview?.(item);});
@@ -867,7 +875,10 @@ export class UltraVoiceBridge {
     // final interruption. The existing floor still owns the actual cut.
     const context=()=>{
       const messages=this.messagesWith(message);
-      if (input.overSpeech) messages.push({role:'system',content:ultraFloorNote(input.position)});
+      if (input.overSpeech) {
+        const note=ultraFloorNote(input.position,Boolean(this.roomPrompt(true)));
+        if (note) messages.push({role:'system',content:note});
+      }
       return messages;
     };
     const messages=context();
@@ -876,7 +887,7 @@ export class UltraVoiceBridge {
     // final. Only the speaker-labelled preview can own this boundary.
     clearTimeout(this.speculation?.timer);
     this.speculation?.controller?.abort();
-    const draft=this.speculation={text,handoff:true,current:offer.current,startedAt:this.now(),controller:new AbortController(),
+    const draft=this.speculation={text,handoff:true,roomPrompt:this.roomPrompt(true),current:offer.current,startedAt:this.now(),controller:new AbortController(),
       person:this.room.speaker(null,true)};
     const {signal}=draft.controller;
     const opening=prepareOpening(draft,this.speak,this.speaker), items=[];
@@ -1056,7 +1067,7 @@ export class UltraVoiceBridge {
     // the microphone but not yet in the next recognizer packet.
     const resumed=speculation?.stream && this.room && this.evidence && !handoff && !input.competing &&
       this.voiced(end,this.evidence.at(),true)?.voice;
-    const adopt = speculation?.stream && !resumed && !observation?.streaming && (aligned || !observation?.parts && !observation?.mixed &&
+    const adopt = speculation?.stream && speculation.roomPrompt===this.roomPrompt() && !resumed && !observation?.streaming && (aligned || !observation?.parts && !observation?.mixed &&
       (!this.room || speculation.person===this.room.speaker(null,false,observation))) &&
       words(speculation.text) === words(text) && !this.calls.size &&
       (!this.floor || aligned && input.overSpeech) &&
@@ -1174,6 +1185,13 @@ export class UltraVoiceBridge {
     return `课件仍暂停。现场通话时间：这次发言后发起了${ids.size}次联网查询或读网页，其中${failed}次失败，距首次查询已过${seconds}秒。听众看不到资料。先说目前能确定的发现，说明还不确定的部分。考虑再查能否改变结论，自己决定是否继续。无需念出统计。`;
   }
 
+  // A draft can see a second speaker before their first final. Recheck at adoption.
+  // Lessons and delegated calls have their own rules for taking turns.
+  roomPrompt(draft = false) {
+    if (this.goal || !this.room?.multiple(draft)) return;
+    return this.room.microphoneTurn(this.history.at(-1),draft);
+  }
+
   /**
    * The request's messages. Each tool call is followed by its result whatever came in between (the caller may have
    * spoken while it ran), or by word that it is still running; a result whose call was trimmed away is left out.
@@ -1183,7 +1201,10 @@ export class UltraVoiceBridge {
     const incoming = extra?.role === 'user';
     const dialogue = includeGoal && this.goal?.preparedSlides && !this.goal.isolated && this.goal.dialogue?.(incoming);
     const instructions = dialogue ? [this.callInstructions, this.goal.dialogueRules, this.goal.visuals].filter(Boolean).join('\n\n') : this.instructions;
-    const messages = [{role: 'system', content: instructions}];
+    const roomPrompt = this.roomPrompt(incoming);
+    const messages = [{role: 'system', content: roomPrompt
+      ? instructions.replace(SINGLE_CALLER, '') + '\n\n' + ROOM_CALLERS
+      : instructions}];
     // A deliberate "-" is a completed turn. Without it, consecutive
     // voices look like one unanswered request. Keep that decision only
     // between user messages, never as assistant prefill or spoken history.
@@ -1254,7 +1275,14 @@ export class UltraVoiceBridge {
     const goal = includeGoal && this.goal ? goalNote(this.goal, prepared ? {incoming: extra?.role === 'user'} : undefined) : '';
     // The slide is background, not a new instruction after the caller's words.
     if (goal) messages.splice(prepared ? 1 : messages.length, 0, {role: 'system', content: goal});
-    if (extra) append(extra.role==='user' && this.room ? {...extra,content:this.room.content(extra,true)} : extra);
+    if (incoming) append(this.room ? {...extra,content:this.room.content(extra,true)} : extra);
+    // Annotate the current microphone turn only on the outgoing copy. Historical
+    // utterances, playback positions, tool receipts and the transcript stay intact.
+    const current = messages.at(-1);
+    if (roomPrompt && current?.role==='user' && !receiptId) {
+      messages[messages.length-1] = {...current, content: (roomPrompt==='overlap' ? ROOM_OVERLAP : ROOM_TURN)+'\n'+current.content};
+    }
+    if (extra && !incoming) append(extra);
     if (dialogue) {
       const timing = !incoming && this.lookupProgress();
       messages.push({role:'system', content: timing ||
@@ -1531,7 +1559,7 @@ export class UltraVoiceBridge {
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
     const joined = floor && !this.deferredResult?.report && this.deferredResult;
     if (floor && !note) {
-      note = ultraFloorNote(this.goal?.preparedSlides ? {said: this.floorPosition?.said} : this.floorPosition);
+      note = ultraFloorNote(this.goal?.preparedSlides ? {said: this.floorPosition?.said} : this.floorPosition,Boolean(this.roomPrompt()));
     }
     // Tool results can grow the prompt even without a new caller utterance.
     const promptWeight = this.trimHistory(receipt);
