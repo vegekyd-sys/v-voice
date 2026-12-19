@@ -1,0 +1,41 @@
+{
+  "version": "voice-direct-context.20261218.1",
+  "verifiedAt": "2026-12-18T12:25:57+08:00",
+  "sourceCommit": "95aa8a2b5f10585daef09f3afa7ceca507ca6d68",
+  "mergePRs": [
+    445
+  ],
+  "previousRunningCommit": "2168016fb1701442ca32b52941f5a7ae3441b62a",
+  "filesSha256": "fb836cc727f4092b225c7f3d04a5b2a77b5349095e5f602dbf039e0036b2f9d0",
+  "iosShellRevision": "724ded98e8e957734acce0f5936afc276ec44e744126f37a57e5d25fd81aece7",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-18T12:25:10+08:00"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "2026-12-18T12:25:20+08:00"
+    }
+  },
+  "changes": [
+    "移除电话模型的 openclaw_tool 通用入口和工具目录，保留专用工具、权限校验及后台委派。",
+    "修正 Ultra 迟到回执与画面提示顺序，过滤流式输出中带有分析标记的内容。"
+  ],
+  "acceptance": [
+    "主线服务和 Android TV 检查均通过。本地通用测试 2383 项、音响 95 项、发布器 15 项和 iOS 页面一致性检查通过。",
+    "两个服务节点的产物和页面版本一致，保留服务身份、私有配置和 Gateway 进程。正式域名 6 项资源与发布包匹配，校验了 iOS 页面包内全部文件。",
+    "从正式发布目录加载代码，对相同模拟输入及当时的工具目录核对，Ultra 指令从 25290 字符减至 15882 字符，保留其余 19 个工具。飞书只读查询使用随机检索词验证通过。"
+  ],
+  "notVerified": [
+    "正式版未自动拨号，未复测手机和硬件听感。没有改动原生 App 和固件。",
+    "发布复查时三台已配置的上海设备均未连接。"
+  ],
+  "evidence": {
+    "mainWorkflow": "https://github.com/vegekyd-sys/v-voice/actions/runs/50223716521",
+    "previousFilesSha256": "5057d875203a25289b19ac0399ef8e8f0e74aa80f0e2116cb67df0d972333094"
+  }
+}
