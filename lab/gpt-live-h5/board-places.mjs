@@ -4,9 +4,10 @@
 // (name, distance, rating, price, hours, phone) are copied from the lookup by number: the writer cannot change
 // them, and is told to say none that the lookup does not have.
 import {randomUUID} from 'node:crypto';
-import {distanceWords} from '../realtime-direct-tools/places.mjs';
+import {distanceM, distanceWords} from '../realtime-direct-tools/places.mjs';
 import {spokenScript} from './board-lesson.mjs';
 import {normalizeOp} from './board-scene.mjs';
+import {googleRouteLink} from './place-links.mjs';
 
 export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地方（吃饭、住宿、咖啡、去玩），系统已经在地图上查到了一批真实的地方。你要从里面挑几家推荐，并写出你要说的话。你写的话会由你的声音一字不差地念出来；屏幕上有一张地图和一排地点卡，念到哪家的名字，哪家的卡片就滑到眼前。
 
@@ -47,7 +48,7 @@ export const PLACES_INSTRUCTIONS = `你是 V。用户在电话里请你推荐地
 - q：从 say 里一字不差地抄 4 到 8 个连续的字，取第一次叫到这家名字的地方，名字本身最好包含在里面。`;
 
 const numbered = (cards, from, anchor = '') => cards.map((card, index) => ({n: index + 1, name: card.name,
-  ...(from !== 'none' && card.metres !== undefined ? {distance: `${from === 'named' && anchor ? `离${anchor} ` : ''}${distanceWords(card.metres)}`} : {}),
+  ...(from !== 'none' && card.metres !== undefined ? {distance: `${from === 'named' && anchor ? `离${anchor} ` : ''}${distanceWords(card.metres, card)}`} : {}),
   ...(card.rating ? {rating: `${card.rating.value}/${card.rating.of ?? 5}${card.rating.count ? `（${card.rating.count} 条）` : ''}`} : {}),
   ...(card.price ? {price: card.price} : {}), ...(card.hours ? {today: card.hours.span, ...(card.hours.open !== undefined ? {openNow: card.hours.open} : {})} : {}),
   ...(card.kinds ? {kinds: card.kinds} : {}), ...(card.address ? {address: card.address} : {})}));
@@ -129,8 +130,9 @@ export function createPlaceShelf({map = null, pin = () => false} = {}) {
   };
   return {
     /** A lookup's places (places.mjs / place-lookup.mjs): the ids they are known by from now on, in order. */
-    remember(owner, found) {
+    remember(owner, found, previewRoute) {
       const call = callOf(owner);
+      if (previewRoute) call.previewRoute = previewRoute;
       if (found?.center) Object.assign(call, {center: found.center, from: found.from, datum: found.datum ?? ''});
       return (found?.places ?? []).map(place => {
         const key = place.key ?? `${place.name}@${place.lat},${place.lng}`;
@@ -141,6 +143,33 @@ export function createPlaceShelf({map = null, pin = () => false} = {}) {
         while (call.byId.size > SHELF_PLACES) { const [oldest] = call.byId.keys(); call.byKey.delete([...call.byKey].find(([, value]) => value.id === oldest)?.[0]); call.byId.delete(oldest); }
         return entry.id;
       });
+    },
+    // Debounced selections, retries and returning to a card share one pending result per call.
+    async preview(owner, block, index) {
+      const call = calls.get(owner), spot = block.spots[index], here = block.here;
+      const place = call?.byId.get(spot?.id)?.place;
+      if (!call?.previewRoute || !here || block.route || block.datum !== 'wgs84' || !spot?.googlePlaceId ||
+          place?.googlePlaceId !== spot.googlePlaceId || !/^[0-9a-f]{12}$/u.test(place.key)) return null;
+      const cache = call.previews ??= new Map();
+      const key = block.mapRef + ':' + index;
+      if (!cache.has(key)) {
+        const mode = distanceM(here, spot) > 3000 ? 'driving' : 'walking';
+        const pending = call.previewRoute({here, to: place.key, mode}).then(route => {
+          if (route?.source !== 'google' || route.to.googlePlaceId !== spot.googlePlaceId || route.mode !== mode ||
+              route.linkOnly || route.line.length < 2) return null;
+          // A public landmark is the start of a planned trip. Never pass the device fix in a link.
+          const open = new URL(googleRouteLink(spot, mode));
+          if (here.from === 'named') open.searchParams.set('origin', `${here.lat},${here.lng}`);
+          return {spot: spot.id, mode, line: route.line, metres: route.metres, seconds: route.seconds, open: open.href};
+        }).catch(() => {
+          // A transient gateway failure may be retried on the next selection.
+          if (cache.get(key) === pending) cache.delete(key);
+          return null;
+        });
+        cache.set(key, pending);
+        while (cache.size > SHELF_PLACES) cache.delete(cache.keys().next().value);
+      }
+      return cache.get(key);
     },
     /** For the illustrator's request: the newest places first, twelve at most. */
     digest(owner) {
@@ -209,15 +238,15 @@ export function routeBlock(route, {map = null, fromCaller = false} = {}) {
  */
 export function createPlaceRecommender({complete, director, pin = () => false, now = Date.now, record = () => {}, totalMs = 12000, map = null} = {}) {
   // What each call was last shown and told, so "the second one" and "something else" have something to refer to.
-  const last = new Map(), shelf = createPlaceShelf({map, pin});
+  const last = new Map(), ways = new Map(), shelf = createPlaceShelf({map, pin});
   return {
     available: Boolean(complete && director),
     /** Every place looked up in each call, for the illustrator to put on its own pages (createPlaceShelf). */
     shelf,
     /** The board's record (a route's lookup is written there too, places-call.mjs showRoute). */
     record,
-    async recommend({owner, want = '', ask = '', query = '', found, reference = '', quiet = false, signal} = {}) {
-      const started = now(), cards = found.places, before = last.get(owner), ids = shelf.remember(owner, found);
+    async recommend({owner, want = '', ask = '', query = '', found, reference = '', quiet = false, signal, previewRoute} = {}) {
+      const started = now(), cards = found.places, before = last.get(owner), ids = shelf.remember(owner, found, previewRoute);
       director.hold?.(owner, totalMs + 2000);
       const messages = [{role: 'system', content: PLACES_INSTRUCTIONS}, {role: 'user', content: JSON.stringify({want: Array.from(String(want)).slice(0, 300).join(''),
         ...(ask ? {ask: Array.from(String(ask)).slice(-300).join('')} : {}), ...(query ? {query: Array.from(String(query)).slice(0, 40).join('')} : {}), from: found.from, ...(found.anchor ? {anchor: found.anchor} : {}), ...(found.missing ? {missing: found.missing} : {}), found: numbered(cards, found.from, found.anchor),
@@ -243,14 +272,29 @@ export function createPlaceRecommender({complete, director, pin = () => false, n
       return {say, cards: picked};
     },
     /** A route on a page of its own; `title` is the page's. Held a while so the director does not draw over it at once. */
-    showRoute({owner, route, fromCaller = false, title = ''}) {
+    showRoute({owner, route, fromCaller = false, title = '', other = null}) {
+      // A transit link can arrive immediately after a complete route to the same place.
+      // Keep that line and its real mode together, never transfer an ETA to transit.
+      if (route.source === 'google' && route.mode === 'transit' && route.linkOnly) {
+        const lastWay = ways.get(owner);
+        const way = [other, lastWay && now() - lastWay.at < 300000 && lastWay.route].find(w =>
+          w?.source === 'google' && w.mode !== 'transit' && w.line.length >= 2 &&
+          w.to.googlePlaceId === route.to.googlePlaceId && w.from.googlePlaceId === route.from.googlePlaceId &&
+          distanceM(w.from, route.from) <= 10);
+        if (way) route = {...way, asked: 'transit', alternateOpen: route.open};
+      } else if (route.source === 'google' && route.line.length >= 2) {
+        ways.delete(owner);
+        ways.set(owner, {route, at: now()});
+        while (ways.size > 200) ways.delete(ways.keys().next().value);
+      }
       const heading = route.source === 'google' ? {walking: '步行路线', transit: '公交地铁', bicycling: '骑行路线', driving: '驾车路线'}[route.mode] : '';
       director.page(owner, [normalizeOp({op: 'scene', title: Array.from(String(title || heading || route.to.name)).slice(0, 24).join('')}), normalizeOp({op: 'put', block: routeBlock(route, {map, fromCaller})})].filter(Boolean), 8000);
+      return route;
     },
     /** The places are being looked up for this call: the director draws nothing from the request meanwhile. */
     hold(owner) { director.hold?.(owner, totalMs + 8000); },
     /** Nothing to show after all (the lookup came back empty): the director may draw again. */
     release(owner) { director.release?.(owner); },
-    forget(owner) { last.delete(owner); shelf.forget(owner); },
+    forget(owner) { last.delete(owner); ways.delete(owner); shelf.forget(owner); },
   };
 }

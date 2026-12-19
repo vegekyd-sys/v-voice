@@ -35,8 +35,9 @@ export function distanceM(a, b) {
 export const walkMinutes = metres => Math.max(1, Math.round(metres * 1.3 / 75));
 /** How far a place is, as said to the caller: metres or kilometres, with the walk only when it is a walk (half an hour
  * at most, as on the cards). Beyond that nobody walks, and "走九十五分钟" (12-08, a place 5 km off) misled. */
-export const distanceWords = metres => {
+export const distanceWords = (metres, {googlePlaceId} = {}) => {
   const far = metres >= 1000 ? `${(metres / 1000).toFixed(metres >= 10000 ? 0 : 1)} 公里` : `${Math.max(10, Math.round(metres / 10) * 10)} 米`, walk = walkMinutes(metres);
+  if (googlePlaceId) return `直线距离 ${far}`;
   return walk <= 30 ? `${far}（步行约 ${walk} 分钟）` : far;
 };
 
@@ -140,7 +141,7 @@ export function createPlaceSearch({braveKey = '', fetchImpl = fetch, now = Date.
 /** What the voice model is told about the cards on the screen, numbered as the caller sees them. */
 export function placesDigest(cards, {anchor = ''} = {}) {
   // Measured from a place the caller named, the distance says so: "走 12 分钟" from 浦东's middle was heard as from home (12-08).
-  return cards.map((card, index) => [`${index + 1}. ${card.name}`, card.metres !== undefined ? `${anchor ? `离${anchor} ` : ''}${distanceWords(card.metres)}` : '',
+  return cards.map((card, index) => [`${index + 1}. ${card.name}`, card.metres !== undefined ? `${anchor ? `离${anchor} ` : ''}${distanceWords(card.metres, card)}` : '',
     card.rating ? `评分 ${card.rating.value}${card.rating.count ? `（${card.rating.count} 条）` : ''}` : '', card.price ? `价位 ${card.price}` : '',
     card.hours ? `今天 ${card.hours.span}${card.hours.open === false ? '，现在没开' : card.hours.open ? '，现在开着' : ''}` : '', card.phone ? `电话 ${card.phone}` : '',
     card.address ? `地址 ${card.address}` : ''].filter(Boolean).join('；')).join('\n');

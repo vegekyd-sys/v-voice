@@ -40,9 +40,10 @@ export function callLink(place) {
 }
 
 /** "450 m" or "1.2 km", and about how many minutes on foot when that is a sensible way to go. */
-export function distanceLabel(metres) {
+export function distanceLabel(metres, {googlePlaceId} = {}) {
   if (!Number.isFinite(metres)) return '';
   const far = metres >= 1000 ? `${(metres / 1000).toFixed(metres >= 10000 ? 0 : 1)} km` : `${Math.max(10, Math.round(metres / 10) * 10)} m`;
+  if (googlePlaceId) return `直线距离 ${far}`;
   const walk = Math.max(1, Math.round(metres * 1.3 / 75));
   return walk <= 30 ? `${far} · 走 ${walk} 分钟` : far;
 }

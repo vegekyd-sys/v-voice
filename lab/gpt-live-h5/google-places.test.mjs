@@ -8,13 +8,13 @@ import {recommendPlaces, showRoute, routeFacts} from '../realtime-direct-tools/p
 import {placeFromBrave} from '../realtime-direct-tools/places.mjs';
 import {createPlaceRecommender, createPlaceShelf, placeBlocks, routeBlock} from './board-places.mjs';
 import {normalizeOp, sceneDigest} from './board-scene.mjs';
-import {googleDetailLink, routeLink, callLink} from './place-links.mjs';
+import {distanceLabel, googleDetailLink, routeLink, callLink} from './place-links.mjs';
 import {googleViewport, spreadPins} from './google-viewport.mjs';
 import {boardGoogleMap, boardMapRequest} from './board-google-map.mjs';
 
 const here = {lat: 35.681236, lng: 139.767125};
 const store = n => ({id: '01bcde23456' + n, name: '駅前 # ' + n, googlePlaceId: 'ChIJ_fixture_' + n,
-  lat: 35.68 + n * .001, lng: 139.77, utcOffsetMinutes: 540, rating: {value: 4.6, count: 7}, price: '1000–2000 日元',
+  lat: 35.68 + n * .001, lng: 139.77, metres: 160, utcOffsetMinutes: 540, rating: {value: 4.6, count: 7}, price: '1000–2000 日元',
   phone: '+81 3-1234-0000', address: 'Tokyo, 日本', hours: {span: '11:00–22:00', open: false},
   attributions: ['Local fixture'], detail: 'https://invalid.example/detail', navigate: 'https://invalid.example/route'});
 const raw = {source: 'google', datum: 'wgs84', ok: true, from: 'here', city: '東京', center: here, places: [store(1), store(2)]};
@@ -29,6 +29,7 @@ test('call → v_map → writer → board → second branch by ID → exact Goog
     complete: async function* ({messages}) {
       const data = JSON.parse(messages[1].content);
       assert.match(data.now, /2026-04-02 00:30（目的地当地时间）/u);
+      assert.equal(data.found[0].distance, '直线距离 160 米');
       assert.equal(data.found[0].price, '1000–2000 日元');
       assert.doesNotMatch(JSON.stringify(data), /35\.68|139\.76|googlePlaceId|invalid\.example/u);
       yield '{"title":"附近的拉面店","say":["先看駅前 # 2。","还有駅前 # 1。"],"picks":[{"n":2},{"n":1}]}';
@@ -55,6 +56,9 @@ test('call → v_map → writer → board → second branch by ID → exact Goog
   assert.deepEqual(map.spots.map(p => p.googlePlaceId), [store(2).googlePlaceId, store(1).googlePlaceId]);
   assert.equal(cards.items[1].rating.source, 'Google Maps'); assert.equal(cards.items[1].rating.count, 7);
   assert.deepEqual(cards.items[0].attributions, ['Local fixture']);
+  assert.equal(distanceLabel(cards.items[0].metres, cards.items[0]), '直线距离 160 m');
+  assert.match(notes[0], /直线距离 160 米/u);
+  assert.doesNotMatch(notes[0], /步行约 3 分钟/u);
   assert.equal(callLink(cards.items[0]), 'tel:+81312340000');
   const detail = new URL(googleDetailLink(cards.items[1]));
   assert.equal(detail.hostname, 'www.google.com'); assert.equal(detail.searchParams.get('query_place_id'), store(1).googlePlaceId);
@@ -62,6 +66,24 @@ test('call → v_map → writer → board → second branch by ID → exact Goog
   const way = await showRoute({...common, call: {args: {to: cards.items[1].h, mode: 'walking'}}});
   assert.equal(requests[1].to, store(1).id);
   assert.equal(requests[1].region, '東京');
+  const preview = () => recommender.shelf.preview('japan', map, 1);
+  assert.equal(await recommender.shelf.preview('another', map, 1), null);
+  assert.equal(await recommender.shelf.preview('japan', map, 2), null);
+  const [first, repeat] = await Promise.all([preview(), preview()]);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].to, store(1).id);
+  assert.equal(requests[2].mode, 'walking');
+  assert.deepEqual(requests[2].at, here);
+  assert.equal(first, repeat);
+  assert.equal(first.spot, 'L1');
+  assert.equal(first.line.length, 2);
+  assert.equal(new URL(first.open).searchParams.has('origin'), false);
+  const base = googleViewport(map), painted = googleViewport(map, -1, first.line);
+  assert.deepEqual({...painted, line: []}, base);
+  assert.equal(painted.line.length, 2);
+  assert.equal(await recommender.shelf.preview('japan', map, 0), null); // mismatched Google ID
+  recommender.forget('japan');
+  assert.equal(await preview(), null);
   const path = pages[1][0], link = new URL(path.route.open);
   assert.match(way.route, /Google Maps.*步行 540 米，约 7 分钟/u); assert.equal(path.route.line.length, 2);
   assert.equal(link.searchParams.get('destination_place_id'), store(1).googlePlaceId);
@@ -69,6 +91,53 @@ test('call → v_map → writer → board → second branch by ID → exact Goog
   assert.equal(link.searchParams.has('origin'), false);
   assert.doesNotMatch(JSON.stringify([notes, events, way, path.route.open]), /35\.681236|139\.767125|ChIJ_leak|invalid\.example|amap\.com/u);
   assert.doesNotMatch(JSON.stringify(pages), /invalid\.example|aaaaaaaaaaaa/u);
+});
+
+test('a transit-only follow-up preserves a recent real route for exactly this trip and call', async () => {
+  const screens = [];
+  let clock = 100;
+  const recommender = createPlaceRecommender({now: () => clock, director: {page: (_, ops) => screens.push(ops[1].block)}});
+  const trip = async (mode, {owner = 'jp', from = store(1), to = store(2)} = {}) => showRoute({
+    owner, call: {args: {mode, from: from.name, to: to.name}}, places: {recommender, search: createMapToolSearch()},
+    invoke: async () => answer({...raw, from: 'named', route: {mode, from, to, ...(mode === 'transit' ? {linkOnly: true}
+      : {metres: 4300, seconds: 720, line: '_p~iF~ps|U_ulLnnqC'})}}),
+  });
+  await trip('driving');
+  const answerText = await trip('transit');
+  assert.match(answerText.route, /时间只适用于开车/u);
+  const {route} = screens.at(-1);
+  assert.equal(route.mode, 'driving');
+  assert.deepEqual(route.line, screens[0].route.line);
+  assert.equal(new URL(route.alternateOpen).searchParams.get('travelmode'), 'transit');
+  assert.equal(new URL(route.open).searchParams.get('travelmode'), 'driving');
+  for (const options of [{owner: 'different'}, {from: store(3)}, {to: store(3)}, {from: {...store(1), lat: 35.5}}]) {
+    await trip('transit', options);
+    assert.equal(screens.at(-1).route.linkOnly, true);
+  }
+  clock += 300001;
+  await trip('transit');
+  assert.equal(screens.at(-1).route.linkOnly, true);
+  await trip('walking');
+  recommender.forget('jp');
+  await trip('transit');
+  assert.equal(screens.at(-1).route.linkOnly, true);
+});
+
+test('preview uses the named origin, chooses driving beyond 3 km, and retries a failed lookup', async () => {
+  const shelf = createPlaceShelf(), search = createMapToolSearch();
+  const found = await search.search({query: 'x', near: '東京', invoke: async () => answer({...raw, from: 'named', center: {lat: 35.72, lng: 139.77}})});
+  let count = 0;
+  const ids = shelf.remember('one', found, async ({to, mode}) => {
+    if (++count === 1) throw Error('temporarily unavailable');
+    assert.equal(to, store(1).id);
+    return {source: 'google', to: store(1), mode, line: [[139.77, 35.72], [139.77, 35.681]], metres: 5000, seconds: 900};
+  });
+  const block = normalizeOp(shelf.expand('one', {op: 'put', block: {id: 'm', t: 'map', of: ids}})).block;
+  assert.equal(await shelf.preview('one', block, 0), null);
+  const way = await shelf.preview('one', block, 0);
+  assert.equal(way.mode, 'driving');
+  assert.equal(new URL(way.open).searchParams.get('origin'), '35.72,139.77');
+  assert.equal(count, 2);
 });
 
 test('named Japan transit can be link only, stays transit and never claims an ETA', () => {

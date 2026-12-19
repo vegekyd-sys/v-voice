@@ -501,6 +501,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(s.backend?.snapshot())detached.add(s);
       // Retire local tools/audio only; the admitted Agent retains its controller.
       s.hungUp=true;
+      places?.recommender?.forget?.(id);
       const result=await cancel(s,{includeBackend:false,hangup:true});
       if([...s.localCleanups].some(work=>work.afterCall))detached.add(s);
       for(const id of s.pending.keys())if(id!==s.backgroundCallId)s.pending.delete(id);

@@ -2525,9 +2525,10 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-google-base { position: relative; display: grid; place-items: center; aspect-ratio: 5 / 3; margin: auto; width: min(100%, 58vh); background: #eef3f8; font-size: 13px; color: var(--ink-soft); }
 .board-google-base > img, .board-google-route { position: absolute; inset: 0; width: 100%; height: 100%; }
 .board-google-route { pointer-events: none; filter: drop-shadow(0 0 1px white); }
+.board-google-route polyline.board-google-outline { stroke: white; stroke-width: 8; }
 .board-google-route line { stroke: var(--pen); stroke-width: 2; }
 .board-google-route circle { fill: var(--pen); stroke: white; stroke-width: 1; }
-.board-google-route polyline { stroke: #356bc1; stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; fill: none; }
+.board-google-route polyline { stroke: #125ce2; stroke-width: 5; stroke-linejoin: round; stroke-linecap: round; fill: none; }
 .board-google-base .board-google-pin, .board-google-base .board-google-origin { position: absolute; translate: -50% -50%; }
 .board-google-base .board-google-pin { padding: 0; cursor: pointer; min-width: 0; min-height: 0; }
 .board-google-base .board-google-pin[data-at] { z-index: 2; }

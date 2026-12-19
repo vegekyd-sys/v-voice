@@ -1444,6 +1444,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (query.startsWith('gmap:')) {
           const wanted = boardMapRequest(query, pages);
           if (!wanted) return refused(404, 'not-on-board');
+          if (params.preview === true) {
+            if (wanted.focus < 0 || !wanted.block.here || !board.previewRoute) return refused(404, 'not-on-board');
+            const route = await board.previewRoute(params.voiceSessionId, wanted.block, wanted.focus);
+            return json(res, 200, {route});
+          }
           const map = await renderBoardMap(wanted);
           return map ? image(map) : refused(503, 'unavailable');
         }

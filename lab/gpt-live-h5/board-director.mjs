@@ -318,6 +318,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
     set shelf(value) { shelf = value ?? null; },
     /** The places looked up in each call: the illustrator may put a map of them, or their cards, on a page. */
     set places(value) { placeShelf = value ?? null; },
+    previewRoute(id, block, index) { return placeShelf?.preview?.(id, block, index) ?? null; },
     /**
      * Hang a made thing (board-assets.mjs) on the call's canvas, whoever asked for it and whatever
      * the illustrator is doing. A new version of a thing already up (a picture changed, or made to
