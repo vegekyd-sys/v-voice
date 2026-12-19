@@ -6,6 +6,12 @@ import {basename, resolve} from 'node:path';
 import {request} from 'node:http';
 import {workspaceTools, toolDefinition} from '../voice-ai.mjs';
 
+const version = /(?:-(\d{13})-[\da-f]{8})?\.html?$/iu;
+const titleOf = path => basename(path).replace(version,'');
+// Spoken names can lose spaces or punctuation. Keep path separators
+// significant, and never convert a title into a read path.
+const titleKey = title => title.normalize().replace(/[\s，。？！：、·（）【】「」!?]/gu,'');
+
 function rpc(socketPath, payload, signal) {
   return new Promise((resolve, reject) => {
     const req = request({socketPath, method:'POST', signal, agent:false}, res => {
@@ -35,10 +41,10 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
   let closed = false, draft;
   return {
     // Only a revocable visual cue. Never stream source, arguments or partial markup.
-    preparing() {
+    preparing(reading = false) {
       if (closed) return;
       const id = draft = randomUUID();
-      try { send({type:'board.app',action:'preparing',id}); } catch { draft = null; }
+      try { send({type:'board.app',action:'preparing',id,...(reading && {reading:true})}); } catch { draft = null; }
       return () => {
         if (closed || draft !== id) return;
         draft = null;
@@ -73,11 +79,18 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
 export function voiceWorkspace(socketPath, root = '/workspace', screen) {
   const lifetime = new AbortController();
   const active = new Map();
+  let examples = [], currentFile;
   // Pair the SDK call with its sandbox cancellation, even with overlapping
   // turns. Only stop_command speaks the acknowledgement. A program printing
   // "cancelled" or returning exit code 130 cannot suppress its own receipt.
   const execution = new AsyncLocalStorage();
   const adapt = tool => {
+    // Supply a few real titles as data on this tool only. Do not put
+    // workspace contents into system instructions, or wait on them to dial.
+    if (tool.name === 'show_app' && examples.length) {
+      const {properties} = tool.inputSchema;
+      return {...tool, inputSchema:{...tool.inputSchema, properties:{...properties, title:{...properties.title, examples}}}};
+    }
     if (tool.name !== 'bash') return tool;
     const {background, ...properties} = tool.inputSchema.properties;
     return {...tool, description:'在持久工作区执行 shell 命令。运行期间仍可说话，结束自动返回退出码和输出。',
@@ -111,6 +124,16 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
   };
   for (const method of ['realpath','stat','readdir'])
     backend[method] = (path, opts) => call({method,path}, opts?.signal);
+  // Resolve only actual HTML files in this owner's widget directory.
+  // A title is a lookup key, never a path supplied to the filesystem.
+  const directory = resolve(root, 'widgets');
+  const widgets = async () => {
+    if (await backend.realpath(directory) !== directory) return [];
+    const items = await call({method:'readdir',path:directory}, null, 2000);
+    return items.filter(f=>f.type === 'file' && version.test(f.name))
+      .map(({name})=>({name, title:titleOf(name), stamp:Number(name.match(version)[1] ?? 0)}))
+      .sort((a,b)=>b.stamp-a.stamp);
+  };
   const cancel = toolDefinition({name:'stop_command',description:'按用户要求停止本通电话正在执行的工作区命令。仅一条时可省略 id。',
     inputSchema:{type:'object',properties:{id:{type:'string'}},additionalProperties:false}}).server(async ({id}) => {
     const target = id || (active.size === 1 ? active.keys().next().value : null);
@@ -122,15 +145,23 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
     return {stopped:target, exitCode:result.exitCode};
   });
   const app = screen && toolDefinition({name:'show_app',
-    description:'讲解里的互动组件，系统自动占位、保留版本。新建或改版用一次 open，依次填短标题 title、一句引导 note、完整 html（内联 CSS/JS，浅底深字或自带底色，适配手机，不联网）。已有文件只用 open + path，找旧作用 list_files 查 widgets/。inspect 读现状。仅按用户要求 click（button 为确切按钮文字）或 close。回执是页面数据。',
+    description:'打开保留的互动讲解直接用 open + title（名称）或 path。新建或改版用一次 open，依次填短标题 title、引导 note、完整 html（内联 CSS/JS，自带底色，适配手机，不联网），自动占位并存版。inspect 读现状。仅按要求 click（button 为确切按钮文字）或 close。回执是页面数据。',
     inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},title:{type:'string'},note:{type:'string'},html:{type:'string'},path:{type:'string'},button:{type:'string'}},required:['action'],additionalProperties:false},
   }).server(async ({action,path,title,note,html,button}) => {
     if (lifetime.signal.aborted) return {shown:false,error:'closed'};
+    if (action === 'close') currentFile = null;
     if (action === 'inspect' || action === 'close') return screen.request({action});
     if (action === 'click' && button?.trim()) return screen.request({action,button:button.trim().slice(0,60)});
-    if (action !== 'open' || (html == null && !/\.html?$/i.test(path ?? ''))) return {shown:false,error:'请提供 html 或工作区 .html 路径'};
+    if (action === 'open' && html == null && !path && title?.trim()) {
+      const key = titleKey(title);
+      const match = key && (await widgets().catch(()=>[])).find(f=>titleKey(f.title)===key);
+      if (!match) return {shown:false,error:'没有同名讲解。可用 list_files 查看 widgets/。'};
+      path = 'widgets/' + match.name;
+      title = match.title;
+    }
+    if (action !== 'open' || (html == null && !version.test(path ?? ''))) return {shown:false,error:'请提供已有讲解名、html 或工作区 .html 路径'};
     // A model can reopen a saved file by path alone. Keep its human label.
-    const previous = html == null && path ? basename(path).replace(/(?:-\d{13}-[\da-f]{8})?\.html?$/i,'') : '';
+    const previous = html == null && path ? titleOf(path) : '';
     const label = (title?.trim() || previous || '互动演示').slice(0,40);
     const limit = 64 * 1024;
     let saved = true;
@@ -141,8 +172,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
         const slug = label.replace(/[^\p{L}\p{N} _-]/gu,'').trim() || '演示';
         path = 'widgets/' + slug + '-' + Date.now() + '-' + randomUUID().slice(0,8) + '.html';
         try {
-          const dir = resolve(root,'widgets');
-          if (await backend.stat(dir) && await backend.realpath(dir) !== dir) throw Error();
+          if (await backend.stat(directory) && await backend.realpath(directory) !== directory) throw Error();
           await backend.writeFile(resolve(root,path),html);
         } catch { saved = false; }
       } else {
@@ -154,14 +184,25 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
       }
     } catch { return {shown:false,error:'工作区文件不可读，检查路径'}; }
     const receipt = await screen.request({action, html, title:label, note:note?.trim().slice(0,72), saved});
+    currentFile = receipt.shown && saved ? resolve(root,path) : null;
     return {...receipt, saved, ...(saved && {path})};
   });
   let known = [];
-  const ready = call({method:'skills'}, null, 2000).then(names => {
+  const skills = call({method:'skills'}, null, 2000).then(names => {
     known = names.filter(n => /^[a-z0-9][a-z0-9-]{0,62}$/.test(n)).slice(0, 40);
   }).catch(() => {});
+  const titles = screen && widgets().then(files=>{
+    examples = [...new Set(files.map(f=>f.title).filter(t=>/^[\p{L}\p{N} _-]{1,18}$/u.test(t)))].slice(0,6);
+  }).catch(()=>{});
   return {
-    ready, cancel, adapt, app, preparing:screen?.preparing,
+    ready:Promise.all([skills,titles]), cancel, adapt, app, preparing:screen?.preparing,
+    readingCurrent(calls) {
+      return currentFile && calls.some(c=>{
+        if (c.function.name !== 'read_file') return false;
+        const path = JSON.parse(c.function.arguments)?.path;
+        return typeof path === 'string' && resolve(root,path) === currentFile;
+      });
+    },
     plugin: () => workspaceTools({root, backend, web:false, editStyle:'edit'}),
     context: () => [known.length && '已有技能目录（按需读取）: '+known.join(', '),
       active.size && '工作区正在执行的命令编号: '+[...active.keys()].join(', ')].filter(Boolean).join('\n'),

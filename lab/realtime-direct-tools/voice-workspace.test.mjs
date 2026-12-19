@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, rm, stat, symlink, realpath} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, rm, stat, symlink, realpath, writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {voiceWorkspace,workspaceDisplay} from './voice-workspace.mjs';
 import {serveWorkspace} from './workspace-worker.mjs';
@@ -227,6 +227,42 @@ test('a single show_app draws a placeholder, saves distinct versions, then reope
   assert.match(second.requests[1].messages.at(-1).content,/月球跳高/);
   again.receive({id:frames[0].id,shown:true});
   await wait(()=>second.spoken.length);
+});
+
+test('a new call can open the latest exact title in one tool use and keep the page live during a shell revision',async t=>{
+  const box=await sandbox(t), sent=[], dir=box.folder+'/widgets';
+  const file='widgets/月球 跳高-1234567890124-abcdabcd.html';
+  await mkdir(dir);
+  await writeFile(dir+'/月球 跳高-1234567890123-abcdef12.html','previous');
+  await writeFile(box.folder+'/'+file,'<button>跳</button>');
+  await writeFile(dir+'/notes.txt','ignored');
+  await symlink('/etc/passwd',dir+'/not-a-widget.html');
+  const screen=workspaceDisplay(frame=>sent.push(frame));
+  const h=await phone(t,box,[
+    tool('open','show_app',{action:'open',title:'月球跳高'}),reply('找到了。'),
+    tool('read','read_file',{path:file}),tool('revise','bash',{command:'cp "'+file+'" widgets/new.html'}),
+    tool('updated','show_app',{action:'open',path:'widgets/new.html'}),reply('保留了原版。'),
+  ],true,screen);
+  h.say('打开那份讲解。');
+  await wait(()=>sent.length || h.spoken.length);
+  assert.equal(sent[0]?.html,'<button>跳</button>');
+  assert.deepEqual(h.requests[0].tools.find(t=>t.function.name==='show_app').function.parameters.properties.title.examples,['月球 跳高']);
+  assert.doesNotMatch(h.requests[0].messages[0].content,/月球|widgets\/|<button>/);
+  screen.receive({id:sent[0].id,shown:true});
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  assert.equal(h.requests.length,2);
+  assert.equal(JSON.parse(h.requests[1].messages.at(-1).content).path,file);
+  h.say('再做一个版本。');
+  await wait(()=>sent.length>=3 || h.spoken.length>1);
+  assert.deepEqual(sent.map(f=>f.action),['open','preparing','open']);
+  assert.equal(sent[1].reading,true);
+  assert.equal(sent[1].html,undefined);
+  screen.receive({id:sent[2].id,shown:true});
+  await wait(()=>h.spoken.length>1 && !h.workspace.busy);
+  for(const title of ['月球','../new','not-a-widget']) {
+    assert.equal((await h.workspace.app.execute({action:'open',title})).shown,false);
+  }
+  assert.equal(sent.length,3);
 });
 
 test('an SDK file edit keeps one continuous cue through open(path), without sending source early',async t=>{

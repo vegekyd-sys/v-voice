@@ -112,7 +112,8 @@ export function BoardApp({app,visible,titled}) {
   const box=useRef(null);
   const ready=state && state.serial===app.serial;
   const failed=ready && state.failed;
-  const busy=Boolean(app.draft || !ready);
+  const reading=app.draft && app.reading && ready && !failed;
+  const busy=Boolean(!ready || (app.draft && !reading));
   useLayoutEffect(()=>{
     if (!visible) return;
     const host=box.current?.closest('.board-scroll');
@@ -125,7 +126,7 @@ export function BoardApp({app,visible,titled}) {
   },[visible, app.serial, ready]);
   return <figure ref={box} className="board-widget" aria-busy={busy} data-state={busy?'drawing':failed?'failed':'ready'}>
     {titled && <h3 className="board-h">{app.title}</h3>}
-    <div className="board-widget-paper">
+    <div className="board-widget-paper" data-reading={reading || undefined}>
       {app.html && <Program key={app.serial} app={app} visible={visible} interactive={visible && !busy && !failed} onState={setState}/>}
       {busy ? <div className="board-widget-draft" role="status">
         <svg viewBox="0 0 90 54" aria-hidden="true">
@@ -136,10 +137,10 @@ export function BoardApp({app,visible,titled}) {
       </div> : failed ? <div className="board-widget-draft" role="status">没能运行，试试让 V 改一下</div> : null}
     </div>
     <figcaption>
-      <span>{help === app.serial && app.saved ? '下次可以说「再打开'+app.title+'」' : app.note}</span>
+      <span>{help === app.serial && app.saved ? '下次说「在讲解里打开我保存的'+app.title+'」' : reading ? 'V 正在看这份讲解…' : app.note}</span>
       {ready && !failed && app.saved === true && <button type="button" aria-expanded={help===app.serial}
         title="下次如何打开" onClick={()=>setHelp(help===app.serial ? null : app.serial)}>
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3q5-1 12 0v14l-6-4-6 4Z"/></svg>已保留
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3q5-1 12 0v14l-6-4-6 4Z"/></svg>{busy ? '原版已保留' : '已保留'}
       </button>}
       {ready && app.saved === false && <small>未能保留</small>}
     </figcaption>

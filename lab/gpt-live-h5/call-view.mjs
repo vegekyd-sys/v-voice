@@ -187,9 +187,9 @@ export function createCallView(initial = {}) {
       const {action, id} = value;
       if (action === 'preparing') {
         const base = old ?? {id, title:'一起试试', page:board, fromBlank:!board};
-        set({boardApp:{...base, draft:id}});
+        set({boardApp:{...base, draft:id, reading:value.reading}});
       } else if (action === 'discard') {
-        if (old?.draft === id) set({boardApp:old.html ? {...old, draft:null} : null});
+        if (old?.draft === id) set({boardApp:old.html ? {...old, draft:null, reading:false} : null});
       } else if (action === 'close') {
         set({boardApp:null});
         receipt({shown:false, text:'closed'});

@@ -302,6 +302,9 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
         if (ctx.phase !== 'beforeTools') return;
         if (!tools.length || malformed || ctx.iteration >= steps - 1 || stop.aborted) return ctx.abort();
         const calls = adapter.convertMessage(ctx.messages.at(-1)).tool_calls;
+        // Inspecting the mounted file is observable work, even if the
+        // following changes are made in a shell instead of the editor.
+        if (workspace?.readingCurrent?.(calls)) adapter.preparing?.(true);
         gate = Promise.withResolvers();
         // Once committed, cutting the spoken acknowledgement must not
         // cancel work that the caller already authorized.
@@ -342,8 +345,8 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
       // Keep the cue through write_file → open(path). Opening consumes it.
       // If the operation ends or is cancelled first, revoke only its own cue.
       let discardDraft;
-      if (workspace?.app) adapter.preparing = () => output?.enqueue({type:'app-draft', show() {
-        if (slot.voice === voice && !stop.aborted) discardDraft = workspace.preparing?.();
+      if (workspace?.app) adapter.preparing = reading => output?.enqueue({type:'app-draft', show() {
+        if (slot.voice === voice && !stop.aborted && !(reading && discardDraft)) discardDraft = workspace.preparing?.(reading);
       }});
       const host = slot.host ??= createHarnessHost({persistence: memoryPersistence(),
         logger: {debug() {}, info() {}, warn() {}, error() {}}});
