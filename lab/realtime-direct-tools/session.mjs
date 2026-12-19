@@ -1773,7 +1773,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       const listening=s.surface==='phone' && !s.unidentified && !s.speakerRouting;
       const room=listening ? ultra.room : null;
       // Recording and inspection of skipped excerpts are separate private controls.
-      const personal=listening && s.webListening && s.mediaScope?.owner && !s.sessionBound && !s.actorScoped;
+      // The standalone owner DM is validated at admission. This flag is
+      // server-only, independent of the user's device and never a group grant.
+      const personal=listening && s.webListening && s.mediaScope?.owner &&
+        ((!s.sessionBound && !s.actorScoped) || (s.actorScoped && s.toolIdentity?.ownerDm===true));
       const recorder=personal ? ultra.recorder : null;
       if (room || recorder) {
         let serial=0;

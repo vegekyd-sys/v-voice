@@ -141,7 +141,8 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
   }
   let entryBootstrapWork;
   const entryBootstrap=()=>entryBootstrapWork??=readFile(join(here,'entry-bootstrap.js'),'utf8');
-  const backendReady = () => !preview && gateway?.ready !== false;
+  const transportReady = () => !preview && gateway?.ready !== false;
+  const backendReady = () => transportReady() && (!web || web.admitsCalls());
   const origin = hosted ? new URL(publicOrigin) : null;
   if (hosted && ((origin.protocol !== "https:" && !web?.local) || origin.origin !== publicOrigin || !basePath)) throw new Error("Hosted voice requires an HTTPS origin and base path");
   if (!Number.isInteger(maxActiveSessions) || maxActiveSessions < 1 || maxActiveSessions > 50 || !Number.isInteger(maxActiveSessionsPerIp) || maxActiveSessionsPerIp < 1 || maxActiveSessionsPerIp > maxActiveSessions) throw new Error("Invalid voice call limits");
@@ -336,10 +337,10 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
     if (!m.directVision || visionAllowed(binding)) return [m];
     return lessons && m.id==='ultra' ? [{...m,directVision:false}] : [];
   });
-  const ownerFeatures = binding => web ? web.isOwner(binding) : binding.permissionProfile === 'personal-tianyi';
+  const ownerFeatures = binding => web ? web.isOwner(binding) : binding?.permissionProfile === 'personal-tianyi';
   const referenceAllowed = binding => ownerFeatures(binding) && director?.uploadReference && boardAssets && boardAllowed(binding);
   const improvAllowed = binding => Boolean(director) && ownerFeatures(binding);
-  const recordingInfo=binding=>binding.permissionProfile==='personal-tianyi' && directVoice?.ultraRecording ? {ultraRecording:true} : {};
+  const recordingInfo=binding=>ownerFeatures(binding) && directVoice?.ultraRecording ? {ultraRecording:true} : {};
   const entrySnapshot=(binding,req)=>({ready:backendReady(),preview,defaultModel,
     ...(directVoice?.attach?{...(!web?{nativeDialVersion:1,nativeMediaVersion:1,nativeFeatures:NATIVE_FEATURES,tvDialStandby:hosted}:{}),webDialVersion:2,dialGreeting:true}:{}),conversation:conversationPresentation(binding),iosBindingAvailable:hosted&&!web,
     ...(speakerRouting?{speakerRouting:true,phoneInputPolicy}:{}),...(listening?{comparisonAvailable:true}:{}),
@@ -932,7 +933,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
       }
       const currentPhone=url.searchParams.get('phone');
       const inFeishu=/Lark|Feishu/iu.test(req.headers['user-agent']??'');
-      const sdkEntry=phoneLogin&&guestAccess&&req.method==='GET'&&parseFeishuConversationPhone(currentPhone)
+      const sdkEntry=feishuLogin?.domain!=='lark'&&phoneLogin&&guestAccess&&req.method==='GET'&&parseFeishuConversationPhone(currentPhone)
         &&!handoffBinding&&url.searchParams.get('guest')!=='1'&&url.searchParams.get('oauth')!=='1'&&url.searchParams.get('retry')!=='1'&&url.searchParams.get('connect')!=='1';
       if(sdkEntry&&inFeishu&&['/','/feishu'].includes(pathname)){
         // requestAccess validates the document URL. Use the already registered
@@ -1437,7 +1438,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
         const gone = new AbortController();
         res.on('close',()=>{ if (!res.writableEnded) gone.abort(); });
         const send = value => { if (collected) { if (collected.length < 200) collected.push(value); return; } if (!res.writableEnded && !gone.signal.aborted) res.write(`data: ${JSON.stringify(value)}\n\n`); };
-        const result = await board.run({owner:params.voiceSessionId,...request,signal:gone.signal,quiet:binding?.permissionProfile!=='personal-tianyi',
+        const result = await board.run({owner:params.voiceSessionId,...request,signal:gone.signal,quiet:!ownerFeatures(binding),
           // (A call whose model is never handed a lesson's script: nothing prepared ahead will take the page.)
           unscripted:directVoice?.unscripted?.(params.voiceSessionId)===true,
           onOp:op=>{ if (context.active === active) send(op); }});
@@ -1789,10 +1790,13 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
       await close(context);
     }
   }
-  return { server, emit, sessionBusy, serviceReady: backendReady, releaseReadiness, releaseGate,
+  return { server, emit, sessionBusy, serviceReady: transportReady, releaseReadiness, releaseGate,
     ...(web ? {gatewayFeatures:()=>({
+      admitting:web.admitsCalls(),
       tasks:gateway?.supportsMethod?.('voice.product.task.start')===true,
-      feishu:gateway?.supportsMethod?.('voice.feishu.resolve')===true,
+      // voice.feishu.resolve is middleware and never appears in hello.methods.
+      // Admission is checked per verified actor, independently of this socket.
+      feishu:phoneLogin?'per-conversation':'unconfigured',
       gpt:gateway?.supportsMethod?.('voice.product.gpt-live-auth')===true,
     })} : {}),
     setAgentControl:control=>{if(agentControl||entries.publicEntries().some(e=>e.id.startsWith('cli_')))throw Error('CLI controller or reserved entry prefix already in use');agentControl=control;},

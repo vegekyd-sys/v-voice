@@ -55,9 +55,10 @@ test('only a private fresh unambiguous locator for the same app and user can sug
 async function fixture(t,options={}) {
   const {file,dir}=await directory(t);
   const web=customerWeb({...env,VOICE_PRIVATE_CONVERSATIONS_FILE:file,...options});
-  const calls=[],rpc=[],cookies=new Map();
+  const calls=[],rpc=[],origins=[],cookies=new Map();
   let actor=owner,kind='dm',deny=false;
   if (web.login) Object.assign(web.login,{admissionReuseMs:0,fetchImpl:async url=>{
+    origins.push(new URL(url).origin);
     if(url.endsWith('/oauth/token'))return Response.json({code:0,access_token:'server-only',token_type:'Bearer'});
     if(url.endsWith('/user_info'))return Response.json({code:0,data:{open_id:actor,tenant_key:'tenant',name:'林'}});
     if(url.includes('/app_access_token/'))return Response.json({code:0,app_access_token:'app',tenant_access_token:'tenant'});
@@ -69,7 +70,7 @@ async function fixture(t,options={}) {
     assert.equal(method,'voice.feishu.resolve');
     return {accountId:'default',agentId:'makaron',kind,sessionKey:'agent:makaron:feishu:'+(kind==='group'?'group:'+chat:'direct:'+actor)};
   }};
-  const directVoice={models:()=>[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
+  const directVoice={ultraRecording:true,models:()=>[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
     reserve:async params=>{calls.push(params);return {voiceSessionId:'test-'+calls.length,provider:'seeduplex',relayTicket:'fixture'};},
     close:async()=>{},dispose:async()=>{}};
   const bridge=createLiveH5Server({web,basePath:'/voice',publicOrigin:web.origin,directVoice,gateway,defaultModel:'seeduplex',
@@ -87,11 +88,12 @@ async function fixture(t,options={}) {
   async function login(target='') {
     const start=await send('/feishu'+(target?'?oauth=1&phone='+target:''));
     const url=new URL(start.headers.location);
+    origins.push(url.origin);
     assert.equal(url.searchParams.get('redirect_uri'),origin+'/voice/feishu/callback');
     const callback=await send('/feishu/callback?code=mock&state='+url.searchParams.get('state'));
     return callback.status===302 ? send(callback.headers.location) : callback;
   }
-  return {send,login,bridge,calls,rpc,cookies,setActor:id=>actor=id,group:()=>kind='group',revoke:()=>deny=true};
+  return {send,login,bridge,calls,rpc,cookies,origins,setActor:id=>actor=id,group:()=>kind='group',revoke:()=>deny=true};
 }
 
 test('browser OAuth enters exactly the authenticated DM, all calls remain subject to the Gateway',async t=>{
@@ -105,7 +107,8 @@ test('browser OAuth enters exactly the authenticated DM, all calls remain subjec
   const status=(await f.send('/api/status?phone='+phone)).json();
   assert.equal(status.accessContext.mode,'connected');assert.equal(status.board,true);
   assert.equal(status.iosBindingAvailable,false);assert.equal(status.nativeDialVersion,undefined);
-  assert.equal(status.directVision,true);assert.equal(status.conversation.replySync,true);
+  assert.equal(status.directVision,true);assert.equal(status.ultraRecording,true);
+  assert.ok(status.models.some(m=>m.id==='seedrealtime'&&m.available));assert.equal(status.conversation.replySync,true);
   const dial=body=>f.send('/api/session?phone='+phone,body);
   assert.equal((await dial({model:'seeduplex',nativeRuntimeVersion:1})).status,400);
   const call=await dial({model:'seeduplex'});
@@ -141,6 +144,7 @@ test('local browser uses an isolated conversation, exposes no private tools or n
   assert.equal((await f.send('/')).headers.location,'/voice/?phone=public');
   const page=await f.send('/?phone=public');assert.equal(page.status,200);
   const s=(await f.send('/api/status?phone=public')).json();
+  assert.equal(s.ultraRecording,undefined);assert.ok(!s.models.some(m=>m.id==='seedrealtime'));
   assert.equal(s.unidentified,true);assert.equal(s.iosBindingAvailable,false);
   assert.deepEqual(s.accessContext.capabilities,['conversation','show_content']);
   for(const path of ['/?tv=1','/tv-entry.bundle.mjs','/assets/tv-aec/license.js','/ios-shell-release.json','/api/ios-binding','/api/ios-public','/api/page-version'])
@@ -156,4 +160,39 @@ test('release control identifies a web package without an iOS shell', async t=>{
   const release={commit:'a'.repeat(40),filesSha256:'b'.repeat(64),clients:{web:{node:'web'},feishu:{node:'web'}}};
   await writeFile(join(dir,'manifest.json'),JSON.stringify({schema:'v-voice-web-v1',...release}));
   assert.deepEqual(await readRelease(pathToFileURL(dir+'/')),{commit:release.commit,filesSha256:release.filesSha256,contract:release.clients});
+});
+
+test('the installed region is pinned for OAuth and token exchange',async t=>{
+  assert.throws(()=>customerWeb({...env,FEISHU_DOMAIN:'other.example'}),/identity provider/);
+  const f=await fixture(t,{FEISHU_DOMAIN:'lark'});
+  assert.equal((await f.login()).status,200);
+  assert.deepEqual(new Set(f.origins),new Set(['https://accounts.larksuite.com','https://open.larksuite.com']));
+});
+
+test('in a group even the installation owner has no owner-only grants',async t=>{
+  const f=await fixture(t);f.group();
+  assert.equal((await f.login(phone)).status,200);
+  assert.equal((await f.send('/api/status?phone='+phone)).json().ultraRecording,undefined);
+  assert.equal((await f.send('/api/session?phone='+phone,{model:'seeduplex'})).status,200);
+  assert.equal(f.calls[0].toolIdentity.ownerDm,undefined);
+  assert.equal(f.calls[0].ownerMedia,undefined);
+});
+
+test('no call before the installer admits this specific release, even after a restart',async t=>{
+  const {dir}=await directory(t);
+  const file=join(dir,'admission');
+  const f=await fixture(t,{VOICE_ADMISSION_FILE:file,VOICE_RELEASE_NAME:'candidate'});
+  assert.equal(f.bridge.serviceReady(),true);
+  assert.equal((await f.login()).status,200);
+  const call=()=>f.send('/api/session?phone='+phone,{model:'seeduplex'});
+  for(const value of [null,'pending candidate\n','ready old\n']) {
+    if(value) await writeFile(file,value);
+    assert.equal(f.bridge.gatewayFeatures().admitting,false);
+    assert.equal((await call()).status,503);
+  }
+  assert.equal(f.calls.length,0);
+  await writeFile(file,'ready candidate\n');
+  assert.equal(f.bridge.gatewayFeatures().admitting,true);
+  assert.equal((await call()).status,200);
+  assert.equal(f.calls.length,1);
 });

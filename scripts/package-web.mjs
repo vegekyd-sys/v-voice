@@ -3,6 +3,8 @@
 import {createHash} from 'node:crypto';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {dirname,join,posix} from 'node:path';
+import {WEB_FEISHU_UPDATES} from '../lab/gpt-live-h5/web-feishu/changelog.mjs';
+import {buildUi} from './build-ui.mjs';
 import {buildBrowser,buildEntryBootstrap} from './build-browser.mjs';
 
 const h5='lab/gpt-live-h5/';
@@ -11,11 +13,6 @@ const offline=`const disabled=()=>{throw Error('This release is for web and Feis
 export const createIosBindings=disabled, iosAppDownload=disabled, createConversationEntries=disabled;
 export class IosBindingAuthorizationError extends Error {}
 `;
-const updates=[{
-  date:'2026-12-19',title:'网页与飞书语音通话',
-  items:['在飞书单聊或群聊打开电话，确认身份后接着原来的对话聊。','通过浏览器拨号，通话时可查看文字和讲解板。可用的语音模型、相机和课件取决于本站配置。']
-}];
-
 function excluded(name) {
   return /^(?:scripts|skills)\//u.test(name) ||
     /^lib\/(?:ios-bindings|phone-provisioning|private-phone-file|conversation-entries)\.mjs$/u.test(name) ||
@@ -29,6 +26,12 @@ export function standaloneText(text) {
     .replaceAll('Your long-term partnership is with Tianyi (Chinese name: 天懿).','Respect the signed-in caller and the current conversation.')
     .replaceAll('You are Tianyi\'s partner, not Tianyi\'s voice.', 'Speak for yourself. Do not impersonate the caller.')
     .replaceAll('Tianyi\'s self-evolving AI partner','a self-evolving AI partner')
+    .replaceAll('电话入口属于天懿的账号，当前说话人可能是天懿或一起聊天的人。','以当前会话核实的身份为准，发言者也可能是身边的人。')
+    .replaceAll('正在和天懿交流的 V','正在接听电话的 V')
+    .replaceAll('天懿（Tianyi）的自我进化 AI 伙伴','这个工作区的 AI 伙伴')
+    .replaceAll('天懿的 AI 伙伴','这个工作区的 AI 伙伴')
+    .replaceAll('查天懿的个人记忆','查当前会话有权使用的记忆')
+    .replaceAll('查询天懿本人的飞书日程','查询当前已授权账号的飞书日程')
     .replaceAll('Tianyi（天懿）','机主').replaceAll('天懿','机主')
     .replaceAll('Tianyi','the owner').replaceAll('tianyi','legacy-owner');
 }
@@ -38,8 +41,33 @@ export async function packageWeb({root,commit,names,target}) {
   const notes=await source(h5+'changelog.mjs');
   const start=notes.indexOf('export function mountChangelog('),end=notes.indexOf('export const ',start);
   if(start<0 || end<start) throw Error('Review the web changelog renderer');
-  const changelog='export const VOICE_UPDATES = '+JSON.stringify(updates,null,2)+';\n'+notes.slice(start,end);
+  const changelog='export const VOICE_UPDATES = '+JSON.stringify(WEB_FEISHU_UPDATES,null,2)+';\n'+notes.slice(start,end);
+  // The native shells hash the shared JSX, application and changelog sources.
+  // Keep those sources byte-identical. Derive the installed UI at build time,
+  // before minification, and reject drift instead of silently shipping controls.
+  const installed={name:'standalone-ui',setup(build){
+    build.onLoad({filter:/\/ui\/call-ui\.jsx$/},async ({path})=>{
+      const jsx=await readFile(path,'utf8');
+      const settings=/<section className="settings-section" aria-labelledby="settingsDeviceTitle">[\s\S]*?<\/section>/gu;
+      if (jsx.match(settings)?.length!==1 || !jsx.includes('state.iosBindingAvailable&&') ||
+          !jsx.includes("binding=value.kind==='binding'")) throw Error('Review native-only UI boundaries');
+      return {resolveDir:dirname(path),loader:'jsx',contents:jsx
+        .replace(settings,'')
+        .replace('state.iosBindingAvailable&&','false&&')
+        .replace("value?.kind==='binding'&&",'false&&')
+        .replace("binding=value.kind==='binding'",'binding=false')
+        .replace(/\bbinding\?/gu,'false?')};
+    });
+  }};
+  const ui=Buffer.from(await buildUi(undefined,{plugins:[installed]}));
   const web={name:'web-only',setup(build){
+    build.onLoad({filter:/\/app\.js$/},async({path})=>{
+      const js=await readFile(path,'utf8');
+      const nativeAction=/^    (?:open|create|copy|revoke)Binding: .*IosBinding\(.*$/gmu;
+      if (js.match(nativeAction)?.length!==4) throw Error('Review native-only phone actions');
+      return {contents:js.replace(nativeAction,''),resolveDir:dirname(path)};
+    });
+    build.onLoad({filter:/\/ui-bundle\.mjs$/},()=>({contents:ui}));
     build.onLoad({filter:/\/tv-host\.mjs$/},()=>({contents:'export const installTvHost=()=>null, tvDefaultModel=()=>({});'}));
     build.onLoad({filter:/\/tv-array-capture\.mjs$/},()=>({contents:'export const captureTvArray=()=>null, hasTvArrayCapture=()=>false, warmTvAudio=()=>{}, tvArraySupportsModel=()=>false;'}));
     build.onLoad({filter:/\/changelog\.mjs$/},()=>({contents:changelog}));
@@ -47,6 +75,7 @@ export async function packageWeb({root,commit,names,target}) {
   const overrides=new Map([
     ['lib/fleet-adapters.mjs',offline],
     [h5+'app.js',"import './app-bundle.mjs';\n"],
+    [h5+'ui-bundle.mjs',ui],
     [h5+'app-bundle.mjs',Buffer.from(await buildBrowser({plugins:[web]}))],
     [h5+'changelog.mjs',changelog],
     [h5+'entry-bootstrap.js',Buffer.from(await buildEntryBootstrap())],
@@ -66,6 +95,8 @@ export async function packageWeb({root,commit,names,target}) {
     if(/\.(?:m?js|css|html|py|json|txt)$/u.test(name)){
       const text=standaloneText(bytes.toString('utf8'));
       if(/(?:\b(?:ou|oc|cli)_[a-z0-9]{16,}|tianyi|天懿|\/Users\/)/iu.test(text))throw Error('Review personal data in '+name);
+      if (name.endsWith('-bundle.mjs') && /iOS 绑定|TestFlight|在 iPhone 继续|ios-binding|下载 V Voice/u.test(text))
+        throw Error('Native handoff in '+name);
       bytes=Buffer.from(text);
       if(/\.m?js$/u.test(name))for(const [,spec] of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/gu)){
         const dep=posix.join(posix.dirname(name),spec.split(/[?#]/u,1)[0]);
@@ -76,7 +107,7 @@ export async function packageWeb({root,commit,names,target}) {
     await writeFile(file,bytes,{flag:'wx'});await chmod(file,name.startsWith('bin/')?0o755:0o644);
     files.push({path:name,sha256:digest(bytes),bytes:bytes.length});
   }
-  const manifest={schema:'v-voice-web-v1',commit,clients:{web:true,feishu:true},gatewayProtocol:4,
+  const manifest={schema:'v-voice-web-v1',version:WEB_FEISHU_UPDATES[0].version,commit,clients:{web:true,feishu:true},gatewayProtocol:4,
     entrypoint:h5+'server.mjs',files,filesSha256:digest(JSON.stringify(files))};
   await writeFile(join(target,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
   console.log(JSON.stringify({artifact:target,commit,files:files.length,bytes:files.reduce((sum,f)=>sum+f.bytes,0),filesSha256:manifest.filesSha256}));
