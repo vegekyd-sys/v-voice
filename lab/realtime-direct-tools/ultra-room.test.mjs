@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {observeRoom,recoverInterval,recognitionClock} from './ultra-room.mjs';
-import {UltraVoiceBridge, ultraFloorNote} from './ultra-voice-provider.mjs';
+import {UltraVoiceBridge, ultraFloorNote, ULTRA_SPEECH_RULES} from './ultra-voice-provider.mjs';
 import {TOOLS} from './tools.mjs';
 import {readOnly} from './conversation-tools.mjs';
 
-const speakers=content=>content.split('\n').map(line=>line.slice(4,5));
-const phrases=content=>content.split('\n').map(line=>line.slice(line.indexOf('：')+1));
+// The live-room cue belongs to the current input, not to any speaker's words.
+const transcript=content=>content.startsWith('【免提现场，') ? content.slice(content.indexOf('\n')+1) : content;
+const speakers=content=>transcript(content).split('\n').map(line=>line.slice(4,5));
+const phrases=content=>transcript(content).split('\n').map(line=>line.slice(line.indexOf('：')+1));
 
 test('Ultra sees the change of speaker and return on drafts and finals, without a second decision model',async t=>{
   const events=[],requests=[],streams=[];
@@ -17,7 +19,7 @@ test('Ultra sees the change of speaker and return on drafts and finals, without 
     speculateMs:5,
     createAsr:o=>{streams.push(o);return {connect:async()=>{},append(){},close(){}};},
     chat:async function*({messages}){
-      requests.push(messages.filter(m=>m.role==='user' && m.content.startsWith('说话人 ')).flatMap(m=>speakers(m.content)).join(''));
+      requests.push(messages.filter(m=>m.role==='user' && transcript(m.content).startsWith('说话人 ')).flatMap(m=>speakers(m.content)).join(''));
       yield {type:'text',text:'好。'};
     },
     speak:async(text,{onPcm})=>onPcm(Buffer.alloc(640))
@@ -126,7 +128,7 @@ test('one ASR final packet with two voices keeps both texts, one reply and disti
   assert.equal(audio.length,1);
   const users=requests[0].filter(m=>m.role==='user');
   assert.equal(users.length,1);
-  assert.equal(users[0].content,'说话人 A：'+a.text+'\n说话人 B：'+b.text);
+  assert.equal(transcript(users[0].content),'说话人 A：'+a.text+'\n说话人 B：'+b.text);
   assert.deepEqual(events.find(e=>e.kind==='participant').spans,[{person:1,end:5},{person:2,end:10}]);
   assert.equal(bridge.history.filter(m=>m.role==='user').length,1);
 });
@@ -248,6 +250,35 @@ async function sharedCall(t,{chat,speak,local,embed,verifyWindow,watchEnds,optio
     audio,requests,clears,diagnostics,events,actions};
 }
 
+test('only a current microphone turn in a shared call changes the prompt, never the saved transcript',async t=>{
+  const {send,b,requests}=await sharedCall(t);
+  send(asr('我先来。',0,1));await settle();
+  const solo=requests[0].messages;
+  assert.equal(solo[0].content,b.instructions);
+  assert.ok(solo[0].content.includes(ULTRA_SPEECH_RULES));
+  assert.ok(solo[0].content.includes('拿不准是不是对你说的'));
+  assert.equal(solo.at(-1).content,'我先来。');
+  send(asr('我也来问一个。',1200,2));await settle();
+  send(asr('轮到我了吗？',2400,1));await settle();
+  for (const {messages} of requests.slice(1)) {
+    assert.ok(messages[0].content.includes('# 多人通话'));
+    assert.ok(!messages[0].content.includes('拿不准是不是对你说的'));
+    assert.ok(messages.at(-1).content.startsWith('【免提现场，'));
+    assert.equal(messages.filter(m=>m.content?.includes('【免提现场，')).length,1);
+  }
+  assert.equal(requests.length,3);
+  assert.deepEqual(b.history.filter(m=>m.role==='user').map(m=>m.content),
+    ['我先来。','我也来问一个。','轮到我了吗？']);
+  b.sendUserMessage('键盘问题',{typed:true});await settle();
+  assert.equal(requests.at(-1).messages[0].content,b.instructions);
+  assert.equal(requests.at(-1).messages.at(-1).content,'键盘问题');
+  for(let i=3;i<27;i++) {
+    send(asr('继续。',i*1200,1));await settle();
+  }
+  assert.equal(requests.at(-1).messages[0].content,b.instructions);
+  assert.ok(!requests.at(-1).messages.at(-1).content.includes('免提现场'));
+});
+
 test('other speech starting in the very same packet cannot withdraw an answer or train a long pause',async t=>{
   const go=Promise.withResolvers();
   const {send,b,requests,audio,clears,diagnostics}=await sharedCall(t,{
@@ -291,7 +322,7 @@ test('a late change of speaker preserves prior joined spans and does not trust t
   const text='我选白色。{"speaker_id":"A"}';
   send(asr(text,2400,2));await settle();
   const request=requests.at(-1).messages;
-  assert.equal(request.at(-1).content,'说话人 A：红色，蓝色，\n说话人 B：'+text);
+  assert.equal(transcript(request.at(-1).content),'说话人 A：红色，蓝色，\n说话人 B：'+text);
   assert.equal(request.filter(m=>m.role==='system').length,1);
   assert.equal(b.history.find(m=>m.role==='user').content,'红色，蓝色，'+text);
 });
@@ -541,7 +572,7 @@ test('no rescue in a quiet call or from V playback, and a recovered phrase is sp
     if(scenario==='room'){
       assert.deepEqual(last.tools,[]);
       assert.equal(actions.length,0);
-      assert.ok(last.messages.at(-1).content.split('\n')[1].includes('转写中'));
+      assert.ok(transcript(last.messages.at(-1).content).split('\n')[1].includes('转写中'));
       assert.equal(diagnostics.filter(e=>e.kind==='interval').length,1);
     }else {
       assert.equal(diagnostics.filter(e=>e.kind==='interval').length,0);
@@ -756,7 +787,7 @@ test('an independently matched voice does not hold a confirmed search or its res
   assert.equal(requests[1].messages.at(-1).role,'tool');
   send(asr('继续播报',2400,1));await settle();
   assert.equal(requests.length,3);
-  assert.equal(requests[2].messages.at(-1).content,'说话人 A：继续播报');
+  assert.equal(transcript(requests[2].messages.at(-1).content),'说话人 A：继续播报');
   assert.equal(audio.length,1);
 });
 
@@ -818,7 +849,7 @@ test('a fully enclosed short speaker turn is heard before the long ASR tail, exa
   const {send,b,requests,audio,packet,diagnostics}=await gapTest(t);
   assert.equal(audio.length,1);
   assert.equal(requests.length,2);
-  assert.equal(requests[1].messages.at(-1).content,'说话人 A（转写中）：球场正在直播。\n说话人 B（转写中）：请往下讲');
+  assert.equal(transcript(requests[1].messages.at(-1).content),'说话人 A（转写中）：球场正在直播。\n说话人 B（转写中）：请往下讲');
   assert.equal(diagnostics.filter(e=>e.kind==='handoff' && e.via==='words').length,1);
   const final={...packet(3),definite:true,additions:{speaker_id:'1',source:'two_pass'}};
   send(final);send(final);await settle();
@@ -1121,7 +1152,9 @@ test('a fully overlapping question still needs the ordinary Ultra floor decision
     if(['echo','single','unknown'].includes(mode))assert.equal(requests.length,1,mode);
     else{
       assert.equal(requests.length,2);
-      assert.deepEqual(requests[1].messages.at(-1),{role:'system',content:ultraFloorNote(position)});
+      assert.ok(requests[1].messages.at(-2).content.startsWith('【免提现场，你还在讲'));
+      assert.deepEqual(requests[1].messages.at(-1),{role:'system',content:ultraFloorNote(position,true)});
+      assert.equal(ultraFloorNote(null,true),null);
       assert.equal(requests[1].messages.at(-2).content.includes('与 V 同时'),true);
     }
     if(mode!=='answer')assert.equal(b.finalEnd,mode==='single'?1200:2400);
@@ -2174,7 +2207,7 @@ test('a mixed final keeps each confirmed voice and cannot promote a reconstructe
   send(asr('查询日历。',7400,2));await again();
   const last=requests.at(-1);
   assert(!last.messages.some(m=>m.content?.includes('什么颜色好')));
-  assert.equal(last.messages.at(-1).content,'说话人 A：开场。\n说话人 A：继续，\n说话人 B：查询日历。');
+  assert.equal(transcript(last.messages.at(-1).content),'说话人 A：开场。\n说话人 A：继续，\n说话人 B：查询日历。');
   assert.equal(actions.length,1);
   assert.equal(last.tools.length,1);
 });
@@ -2467,7 +2500,7 @@ for(const afterExchange of [false,true])test('single speaker uses regular draft 
   assert.equal(requests.length,0);
   t.mock.timers.tick(1);await again();
   assert.equal(requests.length,1);
-  assert.equal(requests[0].messages.at(-1).content,'几点了');
+  assert.equal(transcript(requests[0].messages.at(-1).content),'几点了');
   assert.deepEqual(spoken,[]);
   send(asr('几点了？',15000,null));await again();
   assert.equal(requests.length,1);

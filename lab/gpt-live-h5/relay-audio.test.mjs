@@ -700,7 +700,10 @@ for(const [provider,armed] of [['ultra',true],['ultra',false],['grok',true]])tes
  const messages=f.sent.filter(v=>typeof v==='string').map(v=>JSON.parse(v));
  const start=messages.filter(v=>v.type==='listening.record'&&v.start);
  assert.equal(start.length,Number(armed&&provider==='ultra'));
- if(start.length)assert(messages.indexOf(start[0])<messages.findIndex(v=>v.type==='greeting'));
+ if(start.length){
+  assert.equal(start[0].retention,'keep');
+  assert(messages.indexOf(start[0])<messages.findIndex(v=>v.type==='greeting'));
+ }
 });
 
 test('recorder shows a request before acknowledgement, including on a late availability event',async t=>{
@@ -719,6 +722,8 @@ test('recorder shows a request before acknowledgement, including on a late avail
 test('an in-call recording that fails to start is never shown as recording',async t=>{
   const f=await fixture(t,'ultra');
   f.relay.recordListening(true);
+  const request=f.sent.filter(s=>typeof s==='string').map(s=>JSON.parse(s)).find(e=>e.type==='listening.record');
+  assert.deepEqual(request,{type:'listening.record',start:true,retention:'keep'});
   f.event({type:'listening.state',kind:'lab',record:'unavailable'});
   assert.deepEqual(f.events.filter(e=>e.kind==='lab').map(e=>e.record),['requested','unavailable']);
 });

@@ -1819,11 +1819,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             if (record!=='recording') panel.capture=null;
             if(current(s)&&s.listening===panel) emit(s,{type:'listening.state',kind:'lab',record});
           };
-          panel.control=start=>{
+          panel.control=(start,retention)=>{
             if (!start) {panel.capture?.stop();return;}
             if (s.recordingUsed || s.seeing || !current(s) || s.listening!==panel) return;
             s.recordingUsed=true;
-            try { panel.capture=recorder.start(status); }
+            try { panel.capture=recorder.start(status,{keep:retention==='keep'}); }
             catch { panel.capture=null; }
             if(panel.capture && s.playing)panel.capture.write('playing');
             status(panel.capture?'recording':'unavailable');
@@ -2008,7 +2008,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           s.bridge.sendUserMessage(e.text,{typed:true,position:pos});
         }else s.bridge.sendUserMessage(e.text);
       }
-      else if(e.type==='listening.record'&&typeof e.start==='boolean'&&client===s.client&&(!e.start||!s.seeing))s.listening?.control?.(e.start);
+      else if(e.type==='listening.record'&&typeof e.start==='boolean'&&client===s.client&&(!e.start||!s.seeing))s.listening?.control?.(e.start,e.retention);
       else if(e.type==='listening.inspect'&&Number.isSafeInteger(e.id)&&client===s.client&&!s.seeing)s.listening?.inspect(e.id);
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}if(s.playing!==e.speaking)s.listening?.capture?.write(e.speaking?'playing':'quiet');floor.playbackState(s,e.speaking);audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.stats'){

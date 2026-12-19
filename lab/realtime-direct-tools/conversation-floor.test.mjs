@@ -457,7 +457,9 @@ test('Ultra hears both voices over playback, preserves the old line for a dash a
   assert(!events.some(e=>e.type==='audio.clear'));
   pass(send('法国的首都在哪里？',3000,4700,2),send('下一节节目',4700,5100,1,false));
   await flush();
-  assert.deepEqual(prompts.map(list=>list.findLast(m=>m.role==='user').content),[
+  const turns=prompts.map(list=>list.findLast(m=>m.role==='user').content);
+  assert.ok(turns.every(turn=>turn.startsWith('【免提现场，你还在讲')));
+  assert.deepEqual(turns.map(turn=>turn.slice(turn.indexOf('\n')+1)),[
     '说话人 A（与 V 同时）：这边的广播。\n说话人 B（与 V 同时）：那边的音乐。',
     '说话人 B（与 V 同时）：法国的首都在哪里？'
   ]);

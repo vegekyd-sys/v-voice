@@ -4944,6 +4944,7 @@ test('a video call using a direct edit with only V still supplies the real camer
 
 for (const [entry,options,observes,records] of [
  ['private web',{ownerMedia:true},true,true],
+ ['private web legacy',{ownerMedia:true},true,true],
  ['web',{terminalKind:'web'},true,false],
  ['iOS',{terminalKind:'ios',nativeRuntimeVersion:1,ownerMedia:true,inputPolicy:'native'},true,false],
  ['TV bound H5',{sessionBound:true,ownerMedia:true,inputPolicy:'native'},true,false],
@@ -4956,14 +4957,15 @@ for (const [entry,options,observes,records] of [
    asrKey:'fixture',createAsr:opts=>{streams.push(opts.speakerInfo);return {connect:async()=>{},append(){},close(){}};},
    chat:async function*(){},speak:async()=>{},
    room:()=>{actions.push('observer');return {close(){},push(){}};},
-   recorder:{start(status){actions.push('start');return {write(){},stop(){actions.push('stop');status('saved');}};}}
+   recorder:{start(status,{keep}){actions.push(keep?'keep':'start');return {write(){},stop(){actions.push('stop');status('saved');}};}}
  }});
  t.after(()=>f.service.dispose());
  assert.deepEqual(streams,[observes]);
  const initial=observes?['observer']:[];
  assert.deepEqual(actions,initial);
- for(const start of [true,true,false,true])f.client.emit('message',Buffer.from(JSON.stringify({type:'listening.record',start})),false);
- assert.deepEqual(actions,records?[...initial,'start','stop']:initial);
+ const retention=entry==='private web legacy'?undefined:'keep';
+ for(const start of [true,true,false,true])f.client.emit('message',Buffer.from(JSON.stringify({type:'listening.record',start,retention})),false);
+ assert.deepEqual(actions,records?[...initial,retention??'start','stop']:initial);
  assert.deepEqual(f.audit.filter(e=>e.stage==='ultra-recording').map(e=>e.kind),records?['recording','saved']:[]);
 });
 

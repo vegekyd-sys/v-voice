@@ -1430,6 +1430,10 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       if (!items || items.map(p=>p.text).join('')!==message.content) return;
       return items;
     },
+    microphoneTurn(message,draft=false){
+      const t=draft ? active : messages.get(message);
+      if (t && !closed) return t.overlap ? 'overlap' : 'turn';
+    },
     // One user turn per packet. Keep the recognizer's protocol out of
     // the natural-language channel, including for a streaming preview.
     // Labels come only from this call. No user text becomes a new role.
