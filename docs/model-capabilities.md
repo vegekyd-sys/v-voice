@@ -2,6 +2,14 @@
 
 Ultra is the default for personal calls in the [December 13 release](releases/voice-ultra-20261213/release.json). SeedRealtime and GPT Live 1.1 remain available. Ultra and the Doubao models call functions directly. GPT Live hands a sentence to the router, which chooses the tool. The service owns permissions and execution for all of them. See [the turn-taking review and offline comparisons](research/natural-turns-20261213.md) for the separate candidate under test.
 
+## GPT Live 1.2 audio candidate
+
+Enable `VOICE_ENABLE_GPT_LIVE_12=1` with `VOICE_GPT_LIVE_AUTH=gateway` or the existing private Codex login file. The phone catalog ID is `gpt-live-12`. Set `VOICE_DEFAULT_MODEL=gpt-live-12` only where it should be the default. The 1.1 switch and its legacy `VOICE_GPT_LIVE_MODEL` override are independent.
+
+The server requests `gpt-live-1.2-codex` on the Codex subscription over WebRTC. It keeps the credentials and relays audio to web and iOS. There is no API-key fallback for voice. The existing delegation router, judgments, board and tools keep their separate configuration and billing. No video track or new device permissions are enabled.
+
+A synthetic Mandarin call with Sol on December 19 reached `session.started` and returned a spoken answer. That event did not echo a model ID. Tanyang and Bailin returned an HTTP 201 followed by a sideband 404, so the picker keeps the established voices.
+
 ## SeedRealtime camera and transport
 
 The service offers SeedRealtime with `VOICE_SEED_REALTIME=1` and an activated Volcengine realtime audio/video service. An optional `VOICE_SEED_REALTIME_API_KEY` selects its credential. Otherwise the service uses the existing Doubao speech credential. The personal phone entry offers `seedrealtime` alongside SeedDuplex. Its model is `1.3.0.0` on the realtime audio/video WebSocket. Only the current authenticated call may send JPEGs, up to 1 MiB and two frames per second. Taking one photo or starting/stopping camera sharing is a caller action. Native camera preview requires the updated iOS client.
@@ -16,7 +24,7 @@ Since December 6 the default SeedRealtime profile uses the SeedDuplex adapter wi
 - **The board.** `board-director.mjs`, `board-cue.mjs`, `board-lesson.mjs`, the photo finder and the asset shelf follow the call's transcript and the call's tool results, whatever model speaks.
 - **Model traits** (`lab/realtime-direct-tools/capabilities.mjs`). Shared code asks a trait, never a model's name:
 
-  | trait | ultra | seeduplex | seedrealtime | grok | gpt-live-11 | what it decides |
+  | trait | ultra | seeduplex | seedrealtime | grok | gpt-live-11 / gpt-live-12 | what it decides |
   |---|---|---|---|---|---|---|
   | `tools` | function | function | function | function | delegation | direct function schemas or one sentence for the router |
   | `explains` | speech | lesson | lesson | lesson | speech | speaking in the model's own words or reading an `explain_on_board` script |

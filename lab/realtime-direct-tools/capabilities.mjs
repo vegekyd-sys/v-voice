@@ -98,6 +98,7 @@
  *                 (a function-tool model calls the tool; GPT Live's router picks it from what GPT Live hands over).
  *                 On for every model V keeps up to date (Tianyi, 12-06: one change, every model); Grok is not kept up.
  */
+const GPT_LIVE_TRAITS=Object.freeze({transport:'gpt-live',burstStartMs:960,tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true});
 export const MODEL_TRAITS=Object.freeze({
   seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',noiseGate:'storm'}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
@@ -112,7 +113,8 @@ export const MODEL_TRAITS=Object.freeze({
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
   ultra:Object.freeze({liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
-  'gpt-live-11':Object.freeze({burstStartMs:960,tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
+  'gpt-live-11':GPT_LIVE_TRAITS,
+  'gpt-live-12':GPT_LIVE_TRAITS,
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */

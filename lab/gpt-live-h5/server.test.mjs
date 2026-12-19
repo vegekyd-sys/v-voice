@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLiveH5Server ,callAttemptLimit} from "./server.mjs";
+import {gptLiveFromEnv} from '../realtime-direct-tools/gpt-live-auth.mjs';
 import {createDirectVoiceService} from '../realtime-direct-tools/session.mjs';
 import {SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import { transcriptEvent } from "./events.mjs";
@@ -17,7 +18,7 @@ async function fixture(t, overrides = {}) {
   } };
   if (overrides.gatewayReady !== undefined) gateway.ready = overrides.gatewayReady;
   const offers = [];
-  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, board:overrides.board,boardAssets:overrides.boardAssets,gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.callControlAudit?{callControlAudit:overrides.callControlAudit}:{}),...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
+  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLive12: overrides.enableGptLive12 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, board:overrides.board,boardAssets:overrides.boardAssets,gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.callControlAudit?{callControlAudit:overrides.callControlAudit}:{}),...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
   await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
   t.after(() => bridge.dispose());
   const url = `http://127.0.0.1:${bridge.server.address().port}`;
@@ -667,4 +668,44 @@ test('the App page reads the same default model as /api/status, with no call (pa
   const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
   assert.deepEqual(await (await g.request('page/default-model',{})).json(),{defaultModel:'seeduplex',chosen:null});
   assert.equal((await f.request('page/no-such-feature',{})).status,404);
+});
+
+test('GPT Live 1.2 requires Codex login even with an API key and an explicit default',async t=>{
+ const env={VOICE_ENABLE_GPT_LIVE_12:'1',OPENAI_API_KEY:'api-fixture'};
+ assert.equal(gptLiveFromEnv(env),null);
+ const directVoice=createDirectVoiceService({gateway:{},wsModule:await import('ws'),apiKeys:{seeduplex:'test'},gptLive:gptLiveFromEnv(env)});
+ const f=await fixture(t,{enableGptLive12:true,enableGptLiveOne:false,defaultModel:'gpt-live-12',directVoice});
+ const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+ assert.equal(status.defaultModel,'seeduplex');
+ assert.equal(status.models.some(m=>m.id==='gpt-live-12'),false);
+ assert.equal((await f.request('session',{model:'gpt-live-12'})).status,409);
+});
+
+test('the 1.2 reservation pins the Codex model and voice on web and native, independently of 1.1',async t=>{
+ const env={VOICE_ENABLE_GPT_LIVE_12:'1',VOICE_GPT_LIVE_MODEL:'legacy-override',VOICE_GPT_LIVE_AUTH:'gateway'};
+ const gateway={request:async()=>{throw Error('reservation must not dial');}};
+ const wsModule=await import('ws'),gatewayRequest=gateway.request;
+ const both=createDirectVoiceService({gateway,wsModule,gptLive:gptLiveFromEnv({...env,VOICE_ENABLE_GPT_LIVE_11:'1'},{gatewayRequest})});
+ const old=await fixture(t,{directVoice:both,enableGptLive11:true});
+ assert.equal(both.models().find(m=>m.id==='gpt-live-11').model,'legacy-override');
+ assert.equal(both.models().find(m=>m.id==='gpt-live-12').model,'gpt-live-1.2-codex');
+ assert.equal((await old.request('session',{model:'gpt-live-12'})).status,409);
+ const directVoice=createDirectVoiceService({gateway,wsModule,gptLive:gptLiveFromEnv(env,{gatewayRequest})});
+ assert.equal(directVoice.models().find(m=>m.id==='gpt-live-11').available,false);
+ const f=await fixture(t,{directVoice,enableGptLive12:true,defaultModel:'gpt-live-12'});
+ const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+ assert.equal(status.defaultModel,'gpt-live-12');
+ const live=status.models.find(m=>m.id==='gpt-live-12');
+ assert.deepEqual([live.label,live.available,live.billing,live.nativeTransport,live.voice],['GPT Live 1.2',true,'subscription','gateway-relay','sol']);
+ assert(!status.models.some(m=>m.id==='gpt-live-11'));
+ assert.equal((await f.request('session',{model:'gpt-live-11'})).status,409);
+ assert.equal((await f.request('session',{model:'gpt-live-12',voice:'xiaohe'})).status,400);
+ for(const options of [{},{nativeRuntimeVersion:1,nativeMediaVersion:1}]){
+   const response=await f.request('session',{model:'gpt-live-12',voice:'maple',inputPolicy:'native',...options});
+   const r=await response.json();
+   assert.equal(response.status,200,JSON.stringify(r));
+   assert.deepEqual([r.model,r.provider,r.transport,r.voice],['gpt-live-1.2-codex','gpt-live-12','gateway-relay','maple']);
+   assert.equal((await f.request('close',{voiceSessionId:r.voiceSessionId})).status,200);
+ }
+ assert.deepEqual(f.calls,[]);
 });

@@ -276,7 +276,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   // GPT Live's voice arrives at the speed it plays (20 ms at a time, over the relay): with 120 ms in
   // hand the queue ran dry about every three seconds on a real call (61 times in 167 s of speech, packets
   // up to 0.6 s apart). It starts with more and widens when the network asks for it.
-  const realtimeVoice=reservation.provider==='gpt-live-11';
+  const realtimeVoice=modelTraits(reservation.provider).transport==='gpt-live';
   const startBufferMs=reservation.provider==='grok'?400:realtimeVoice?320:120,bufferGrowMs=realtimeVoice?120:0,bufferMaxMs=realtimeVoice?680:startBufferMs;
   // Grok's short greeting can arrive as two sentences with a multi-second
   // network gap. Hold only that first response to its native completion;

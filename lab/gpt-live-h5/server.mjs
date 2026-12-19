@@ -103,19 +103,22 @@ const PAGE_FEATURES = Object.freeze({
 });
 export const callAttemptLimit = binding => binding.permissionProfile === 'unidentified' ? 6 : 30;
 
-export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '', lessons = null, teach = null }) {
+export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLive12 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '', lessons = null, teach = null }) {
   let agentControl = null;
   if (!['native','speaker'].includes(phoneInputPolicy)) throw new Error('Invalid phone input policy');
   if (defaultModel !== "gpt-live" && !RELAY_MODELS.includes(defaultModel)) throw new Error("Invalid default voice model");
   if (typeof enableGptLive11 !== 'boolean') throw new Error('Invalid GPT Live 1.1 visibility setting');
+  if (typeof enableGptLive12 !== 'boolean') throw new Error('Invalid GPT Live 1.2 visibility setting');
   if (typeof enableGptLiveOne !== 'boolean') throw new Error('Invalid GPT Live One visibility setting');
   if (typeof enableGrok !== 'boolean') throw new Error('Invalid Grok visibility setting');
   // Visibility belongs to the phone product catalog, not provider/device capability.
   // GPT Live One (the Gateway's browser session) can be taken out of the phone catalog: a service that
   // offers the relay models only. Its default then moves to a model that is offered.
-  const phoneModels = () => [...(enableGptLiveOne ? [{id:'gpt-live',label:'GPT Live One',available:true,nativeTransport:'webrtc'}] : []),...(directVoice?.models?.() ?? [])].filter(m => (enableGrok || m.id !== 'grok') && (enableGptLive11 || m.id !== 'gpt-live-11'));
-  const fallback = () => (enableGptLiveOne ? 'gpt-live' : null) ?? phoneModels().find(m => m.id === 'gpt-live-11' && m.available)?.id ?? phoneModels().find(m => m.id === 'seeduplex')?.id ?? phoneModels()[0]?.id ?? 'seeduplex';
-  if (defaultModel === 'gpt-live-11' && !enableGptLive11) defaultModel = fallback();
+  const liveHidden = id => (id === 'gpt-live-11' && !enableGptLive11) || (id === 'gpt-live-12' && !enableGptLive12);
+  const liveUnavailable = id => liveHidden(id) || (id === 'gpt-live-12' && !directVoice?.models?.().some(m => m.id === id && m.available));
+  const phoneModels = () => [...(enableGptLiveOne ? [{id:'gpt-live',label:'GPT Live One',available:true,nativeTransport:'webrtc'}] : []),...(directVoice?.models?.() ?? [])].filter(m => (enableGrok || m.id !== 'grok') && !liveHidden(m.id));
+  const fallback = () => (enableGptLiveOne ? 'gpt-live' : null) ?? phoneModels().find(m => modelTraits(m.id).transport === 'gpt-live' && m.available)?.id ?? phoneModels().find(m => m.id === 'seeduplex')?.id ?? phoneModels()[0]?.id ?? 'seeduplex';
+  if (liveUnavailable(defaultModel)) defaultModel = fallback();
   if (defaultModel === 'grok' && !enableGrok) defaultModel = phoneModels().find(m => m.id === 'seeduplex' && m.available)?.id ?? fallback();
   if (defaultModel === 'gpt-live' && !enableGptLiveOne) defaultModel = fallback();
   // (SeedRealtime is the default where this node offers it; a node without it, the devices' node, offers SeedDuplex.
@@ -460,7 +463,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     // An old cached native preference must not silently start another model or
     // end an existing call. The existing options refresh selects the new default.
     if ((!params.model || params.model === 'gpt-live') && !enableGptLiveOne) return reply(409,{error:'GPT Live One 已下线，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
-    if (params.model === 'gpt-live-11' && !enableGptLive11) return reply(409,{error:'GPT Live 1.1 尚未开放，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
+    if (liveUnavailable(params.model)) return reply(409,{error:`GPT Live ${params.model === 'gpt-live-12' ? '1.2' : '1.1'} 尚未开放，请返回首页刷新后选择可用模型。`,code:'model_hidden',fallbackModel:defaultModel});
     if (params.model === 'grok' && !enableGrok) return reply(409,{error:'Grok 目前仅供测试，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
     if (modelTraits(params.model).directVision && !visionAllowed(binding) && !(params.model==='ultra' && lessons)) return reply(403,{error:'这个入口尚未开放实时看图模型'});
     const externalCancelled=cancelled;
@@ -487,7 +490,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if (params.model === GEMINI_LIVE_MODEL && params.voice !== undefined) {
       try { geminiLiveVoice(params.voice); } catch (error) { return reply(400,{error:error.message}); }
     }
-    if (params.model === 'gpt-live-11' && params.voice !== undefined) {
+    if (modelTraits(params.model).transport === 'gpt-live' && params.voice !== undefined) {
       try { gptLiveVoice(params.voice); } catch (error) { return reply(400,{error:error.message}); }
     }
     // Doubao opens a session for a speaker it does not know and then never sends audio: refuse it here.
@@ -1979,6 +1982,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       phoneInputPolicy:process.env.VOICE_PHONE_INPUT_POLICY ?? 'speaker',
       enableGrok: process.env.VOICE_ENABLE_GROK === '1',
       enableGptLive11: process.env.VOICE_ENABLE_GPT_LIVE_11 === '1',
+      enableGptLive12: process.env.VOICE_ENABLE_GPT_LIVE_12 === '1',
       // Offline unless asked for: the relay models are what the phone is offered.
       enableGptLiveOne: process.env.VOICE_ENABLE_GPT_LIVE_ONE === '1',
       defaultModel: process.env.VOICE_DEFAULT_MODEL ?? "gpt-live",

@@ -104,8 +104,8 @@ async function fixture(t,provider,deferReady=false,options={}){
 test('actual serialized worklet receives only the selected Grok buffer; Xiaohe stays at 120ms',async t=>{
  const f=await fixture(t,'grok');assert.equal(f.relay.stats.startBufferMs,400);assert.equal(f.speaker.processor.queue.prefill,19200);
 });
-test('a voice that arrives at the speed it plays starts with a wider window, which grows when the queue runs dry mid-reply',async t=>{
- const f=await fixture(t,'gpt-live-11');assert.equal(f.relay.stats.startBufferMs,320);
+for(const provider of ['gpt-live-11','gpt-live-12'])test(provider+' starts with a wider window, which grows when the queue runs dry mid-reply',async t=>{
+ const f=await fixture(t,provider);assert.equal(f.relay.stats.startBufferMs,320);
  const q=f.speaker.processor.queue;assert.equal(q.prefill,15360);assert.equal(q.maxPrefill,32640);
  // Run dry in the middle of a reply: the next start waits for more.
  const dry=new PcmPlaybackQueue(48000,320,undefined,{growMs:120,maxMs:680});

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — GPT Live 1.2 candidate
+
+- Add GPT Live 1.2 as an opt-in audio model on the Codex subscription for web and iOS. Keep the current default and remember each GPT Live version’s voice separately.
+
 ## 2026-12-18 — Outbound connection reuse (voice-phone-transport.20261218.1)
 
 - Allow HTTP/2 on the phone model origin so cancelled drafts can retain their connection. Pair recognition tail and first audio per turn. No guarantee of lower end-to-end latency.

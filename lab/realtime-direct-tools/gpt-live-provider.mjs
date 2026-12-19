@@ -6,12 +6,13 @@ import {processExited} from './tools.mjs';
 import {GptLivePeer} from './gpt-live-peer.mjs';
 import {GPT_LIVE_SELF_TOOL} from './gpt-live-router.mjs';
 
-// GPT Live 1.1 through the ChatGPT (Codex) login. That login is admitted over
+// GPT Live 1.1 and 1.2 through the ChatGPT (Codex) login. That login is admitted over
 // WebRTC only, so this service is the media peer; events travel on the call's
 // sideband socket. The model has no function tools: it delegates a sentence,
 // the router turns it into one of this call's own tools, and the result is
 // appended to that delegation for the model to say.
 export const GPT_LIVE_MODEL='gpt-live-1.1-codex';
+export const GPT_LIVE_12_MODEL='gpt-live-1.2-codex';
 export const GPT_LIVE_LABEL='GPT Live 1.1';
 export const GPT_LIVE_VOICES=Object.freeze(['sol','cove','arbor','breeze','ember','juniper','maple','spruce','vale']);
 export const GPT_LIVE_VOICE='sol';

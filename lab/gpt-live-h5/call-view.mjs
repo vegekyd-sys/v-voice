@@ -129,6 +129,7 @@ export const VOICE_SLOTS = Object.freeze({
   seedrealtime: Object.freeze({state:'seedRealtime',storage:'v.seedRealtime.voice'}),
   seeduplex: Object.freeze({state: 'doubao', storage: 'v.doubao.voice'}),
   'gpt-live-11': Object.freeze({state: 'live11', storage: 'v.gptLive11.voice'}),
+  'gpt-live-12': Object.freeze({state: 'live12', storage: 'v.gptLive12.voice'}),
 });
 /** The selected model's voices and the one that is on; an empty list where there is nothing to choose. */
 export function voiceChoice(state) {
@@ -148,6 +149,7 @@ export const INITIAL_VIEW = Object.freeze({
   models: [], model: 'seeduplex', modelDisabled: false,
   grok: {voices: [], voice: null, hint: '', listenHref: './compare', listenAvailable: false},
   live11: {voices: [], voice: null},
+  live12: {voices: [], voice: null},
   geminiLive: {voices: [], voice: null},
   seedRealtime: {voices: [], voice: null},
   doubao: {voices: [], voice: null},
