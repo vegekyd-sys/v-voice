@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-reconnect-20261219",
-  "version": "voice-ultra-reconnect.20261219.2",
-  "entryCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
-  "deviceEntryCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
-  "filesSha256": "9b2d527944c558c4930a2294b939d8201b5b1b7ae7d5aa3a80481f86e74d6c7a",
-  "registration": "voice-ultra-reconnect-20261219/release.json",
-  "previousEntryCommit": "2f1de9f581ec89ce5babca8f429200f4c5811f2d",
+  "release": "voice-gpt-live-12-20261219",
+  "version": "voice-gpt-live-12.20261219.1",
+  "entryCommit": "6784004eb83ebe21c6776aedc9b60389c5535cea",
+  "deviceEntryCommit": "6784004eb83ebe21c6776aedc9b60389c5535cea",
+  "filesSha256": "cac24c6611e4bbed1dc9de9ef2a2657df1de6d8b679fb7b3464d260a46abe1e9",
+  "registration": "voice-gpt-live-12-20261219/release.json",
+  "previousEntryCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-19T15:19:13+08:00",
-  "runtimeDifference": "Ultra 通话页短时断线自动续接，保留静音与计时，支持取消。补全多人通话和断线续接两版首页更新日志。"
+  "validatedAt": "2026-12-19T21:52:37+08:00",
+  "runtimeDifference": "GPT Live 1.2 替换 1.1，保持 Ultra 默认。订阅语音持续听说，视频 API 补充画面信息。支持镜头合影与后台细看。"
 }
