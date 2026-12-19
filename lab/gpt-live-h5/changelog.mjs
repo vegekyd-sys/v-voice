@@ -230,10 +230,18 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 export const VOICE_UPDATES = [
   {
     version:'voice-google-routes.20261220.1',date:'2026-12-20',
-    title:'海外选店时直接看路线',status:'candidate-validation',
+    title:'海外选店时直接看路线',status:'released',
     items:[
       '在 Google 地图上点编号或滑动地点卡，蓝线跟着所选地点切换。卡片标直线距离，地图下方显示实际路线的距离和预计用时。',
       '刚查过同一起点和终点的路线，再问公交时如果没有换乘数据，会保留原路线和出行方式。点「公交换乘」可去 Google Maps 查看。',
+    ],
+  },
+  {
+    version:'voice-ios-music.20261220.1',date:'2026-12-20',
+    title:'iPhone 上可以边听歌边和 V 聊天',status:'released',
+    items:[
+      '更新到 iOS App 1.0.0（63）后，可以听着歌拨给 V，也可以在通话中切到音乐 App 开始播放。',
+      '通话时音乐可能会轻一些。使用蓝牙耳机时，音质可能随耳机切换到通话模式而变化。',
     ],
   },
   {
