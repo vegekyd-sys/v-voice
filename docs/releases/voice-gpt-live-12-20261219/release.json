@@ -1,0 +1,34 @@
+{
+  "version": "voice-gpt-live-12.20261219.1",
+  "verifiedAt": "2026-12-19T21:52:37+08:00",
+  "sourceCommit": "6784004eb83ebe21c6776aedc9b60389c5535cea",
+  "mergePRs": [
+    451
+  ],
+  "previousRunningCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
+  "filesSha256": "cac24c6611e4bbed1dc9de9ef2a2657df1de6d8b679fb7b3464d260a46abe1e9",
+  "iosShellRevision": "c3109a4c178d06d4e8fc7682c40ebfa31e4dfd513948a55eef74f07d02da98fa",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 21:52:00 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 21:45:35 CST"
+    }
+  },
+  "validation": [
+    "PR 和 main 的测试及 Android TV 构建通过。本机主测试 2689 项、音响 96 项、发布保护 15 项通过，已校验 iOS 页面包。",
+    "合入包与验收包的运行内容一致。GPT Live 1.2 合成通话在说话中途开相机后复述了“西瓜”。长答中插话约 1.04 秒后收到清除播放事件，读出 3078，关镜头后仍能回答。此时间不代表手机外放延迟。另测 640×480 高对比度数字卡，24 像素字号的 9182、12 像素字号的 5639 均读对，关闭共享后仍记得 5639。",
+    "前期候选版用合成镜头和 V 形象实际生成合影。合入前复核镜头与形象两张参考图的内容，模拟图片生成及客户端显示回执，创作只提交一次。",
+    "双节点包、iOS 页面版本和 Gateway 身份通过校验。正式网页模型目录默认 Ultra，GPT Live 1.2 替换 1.1，具备视频和按量计费提示。核对了网页、电视、iOS 分发资源和首页更新日志。"
+  ],
+  "limits": [
+    "Codex 订阅持续负责听说和工具。镜头或照片共享使用按量视频 API，画面观察以文字返回，画面变化和回答可能存在时差。密集文字、反光和手抖仍可能影响读字，可交给后台细看。",
+    "本次发布未在实体手机和电视上重新拨号，未更新原生安装包和固件。SeedRealtime 共用取帧路径有自动化覆盖，本次未重新实拨 SeedRealtime 或旧版 GPT Live 1.1。"
+  ]
+}
