@@ -1748,10 +1748,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     const createWebSocket=async(url,options)=>{const warm=s.preconnect?.take();s.preconnect=null;return warm??new wsModule.WebSocket(url,options);};
     // Ultra's bridge. Ultra cannot see: while the camera is shared, SeedRealtime has the call, and Ultra again once it is off (camera-handover.mjs).
     const ultraBridge=owned=>{
-      // Only the owner's private web call can opt in. A speaker label never
-      // changes the caller, tool identity, or the production turn policy.
-      const personal=s.webListening && s.mediaScope?.owner && !s.sessionBound && !s.unidentified && !s.actorScoped && !s.speakerRouting;
-      const room=personal ? ultra.room : null;
+      // Web, TV, iOS and Feishu calls share the phone service. Recognition is
+      // scoped to this call and never changes its account or tool permissions.
+      const listening=s.surface==='phone' && !s.unidentified && !s.speakerRouting;
+      const room=listening ? ultra.room : null;
+      // Recording and inspection of skipped excerpts are separate private controls.
+      const personal=listening && s.webListening && s.mediaScope?.owner && !s.sessionBound && !s.actorScoped;
       const recorder=personal ? ultra.recorder : null;
       if (room || recorder) {
         let serial=0;
@@ -1793,7 +1795,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             const {kind,reference,left,reason,hint,via,voice}=event;
             if(kind==='raw' && panel.control && !s.recordingUsed) emit(s,{type:'listening.state',kind:'lab',record:'available'});
             let id;
-            if(kind==='turn' && reason && event.excerpt){
+            if(personal && kind==='turn' && reason && event.excerpt){
               id=++serial;
               if(excerpts.size>=3)forget(excerpts.keys().next().value);
               const words=Array.from(event.excerpt.trim());

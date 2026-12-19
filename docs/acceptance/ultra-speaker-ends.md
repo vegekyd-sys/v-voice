@@ -10,7 +10,7 @@
 
 ## 启用与回退
 
-仅原有 `VOICE_ULTRA_ATTENTION=room-single` 的私人测试路径可配置 `VOICE_ULTRA_SEGMENTATION`。值为服务端本地模型文件路径。可用 `VOICE_ULTRA_SEGMENTATION_PYTHON` 指定解释器，默认使用已有声线解释器。未设置模型路径时不会创建观察器。模型不可用、工作进程退出、拥堵或协议异常时沿用原来的停顿判断。超过时限的观察丢弃，不排队阻塞 ASR。通话结束时关闭进程。
+开启 `VOICE_ULTRA_ATTENTION=room-single` 后可配置 `VOICE_ULTRA_SEGMENTATION`。值为服务端本地模型文件路径。可用 `VOICE_ULTRA_SEGMENTATION_PYTHON` 指定解释器，默认使用已有声线解释器。未设置模型路径时不会创建观察器。模型不可用、工作进程退出、拥堵或协议异常时沿用原来的停顿判断。超过时限的观察丢弃，不排队阻塞 ASR。通话结束时关闭进程。
 
 使用 [sherpa-onnx 的分割模型](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html) 中的 `sherpa-onnx-pyannote-segmentation-3-0` 浮点模型，来源见 [pyannote 分割模型说明](https://huggingface.co/pyannote/segmentation-3.0)。模型独立安装，代码只允许已校验的 SHA-256 文件。运行依赖 NumPy 和 ONNX Runtime CPU。当前实现每通电话一个推理进程，未做生产并发容量验收。模型文件、录音、转写、工具内容和配置均不进仓库。
 
