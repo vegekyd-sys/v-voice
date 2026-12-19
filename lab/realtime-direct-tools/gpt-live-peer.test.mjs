@@ -30,7 +30,7 @@ test('mono is doubled to stereo for the wire',()=>{
 });
 test('peer offers Opus, paces 20 ms RTP frames from microphone PCM and pads silence',async()=>{
   const {state,werift,OpusScript}=fakes(),errors=[];
-  const peer=new GptLivePeer({werift,OpusScript,onError:e=>errors.push(e.message)});
+  const peer=new GptLivePeer({werift,OpusScript,onState:state=>assert.equal(peer.connected,state==='connected'),onError:e=>errors.push(e.message)});
   assert.equal(await peer.offer(),'v=0\r\noffer');await peer.answer('v=0\r\nanswer');
   assert.equal(state.peer.config.codecs.audio[0].payloadType,111);
   peer.sendAudio(pcm(Array(480).fill(1000))); // exactly one 20 ms frame at 24 kHz

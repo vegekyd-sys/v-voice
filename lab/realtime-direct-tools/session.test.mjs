@@ -4925,6 +4925,23 @@ for (const model of ['grok','seeduplex']) test(model + ' passes a named lesson t
  assert.equal(f.client.sent.filter(e=>e.type==='lesson.transfer'&&e.from===f.reservation.voiceSessionId).length,1);
 });
 
+test('a video call using a direct edit with only V still supplies the real camera frame just like create_visual',async t=>{
+  const commands=[],lent=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender(lent),
+    assets:{available:false,share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null},
+    visualSubjects:async ({cameraOn})=>({withV:true,withCamera:cameraOn}),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  f.service.sendImage(id,Buffer.from([255,216,255,1,2,3,255,217]),{still:true});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'both',name:'exec',
+    arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare --image v '我们一起合影'"})}]});
+  assert(await until(()=>commands.length));
+  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/);
+  assert.equal(commands.length,1);
+  f.service.cameraOff(id);assert.equal(f.service.hasLiveFrame(id),false);
+});
+
 for (const [entry,options,observes,records] of [
  ['private web',{ownerMedia:true},true,true],
  ['web',{terminalKind:'web'},true,false],

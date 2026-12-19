@@ -1592,8 +1592,18 @@ function applyEntryStatus(status) {
     if(tvHost&&!lessonRequest&&!tvDefaultModel(models).available){liveReady=false;entryError='电视语音暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
-    const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];
-    let liveVoice = null; try { liveVoice = localStorage.getItem('v.gptLive11.voice'); } catch {}
+    const liveSettings = id => {
+      const live = status.models?.find(item => item.id === id), voices = live?.voices ?? [];
+      let saved = null;
+      try {
+        saved = localStorage.getItem(VOICE_SLOTS[id].storage);
+        if (id === 'gpt-live-12' && !saved && !status.models?.some(m => m.id === 'gpt-live-11')) {
+          saved = localStorage.getItem(VOICE_SLOTS['gpt-live-11'].storage);
+        }
+      } catch {}
+      const voice = [saved, live?.voice].find(value => voices.some(v => v.id === value)) ?? voices[0]?.id ?? null;
+      return {voices: voices.map(({id, label}) => ({id, label})), voice};
+    };
     const doubao = status.models?.find(item => item.id === "seeduplex"), doubaoVoices = doubao?.voices ?? [];
     const geminiSlot = VOICE_SLOTS['gemini-4-live'];
     const gemini = status.models?.find(item => VOICE_SLOTS[item.id] === geminiSlot);
@@ -1609,10 +1619,8 @@ function applyEntryStatus(status) {
       voice: grokVoices.some(voice => voice.id === "iris") ? "iris" : grokVoices[0]?.id ?? null,
       hint: [grok?.speed && grok.speed !== 1 ? `${grok.speed}× 语速` : "", grok?.expressiveTags ? "自主表达试用" : ""].filter(Boolean).join(" · "),
       listenHref: `./compare${window.location.search}`, listenAvailable: status.comparisonAvailable === true,
-    }, live11: {
-      voices: liveVoices.map(voice => ({ id: voice.id, label: voice.label })),
-      voice: liveVoices.some(voice => voice.id === liveVoice) ? liveVoice : liveVoices.some(voice => voice.id === live11?.voice) ? live11.voice : liveVoices[0]?.id ?? null,
-    }, geminiLive: {voices:geminiVoices,voice:geminiVoices.some(v => v.id === geminiVoice) ? geminiVoice : gemini?.voice ?? null}, seedRealtime: {voices:realtimeVoices,voice:realtimeVoices.some(v => v.id === realtimeVoice) ? realtimeVoice : realtime?.voice ?? null}, doubao: {
+    }, live11: liveSettings('gpt-live-11'), live12: liveSettings('gpt-live-12'),
+    geminiLive: {voices:geminiVoices,voice:geminiVoices.some(v => v.id === geminiVoice) ? geminiVoice : gemini?.voice ?? null}, seedRealtime: {voices:realtimeVoices,voice:realtimeVoices.some(v => v.id === realtimeVoice) ? realtimeVoice : realtime?.voice ?? null}, doubao: {
       // (A service that lists no voices for Doubao gets none sent: the dial is the one it always was.)
       voices: doubaoVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: doubaoVoices.some(voice => voice.id === doubaoVoice) ? doubaoVoice : doubaoVoices.some(voice => voice.id === doubao?.voice) ? doubao.voice : doubaoVoices[0]?.id ?? null,

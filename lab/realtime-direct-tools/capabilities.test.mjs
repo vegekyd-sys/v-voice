@@ -76,6 +76,8 @@ test('tool wording follows the tools trait: the same text for today\'s models, a
   const {voiceCapabilityInstructions,VOICE_CAPABILITY_POLICY}=await import('../gpt-live-h5/capability-policy.mjs');
   const fn=`${VOICE_CAPABILITY_POLICY}\n本模型通过 delegate_to_v({question, context}) 实际委派后台，question 保留完整当前目标，context 带上已有资料、约束和失败状态。挂断调用 end_call；本地飞书只读工具不能发送或修改。`;
   for(const model of ['seeduplex','seedrealtime','grok'])assert.equal(voiceCapabilityInstructions(model),fn);
+  assert.deepEqual(modelTraits('gpt-live-12'),{...modelTraits('gpt-live-11'),videoInput:'h264'});
+  assert.equal(voiceCapabilityInstructions('gpt-live-12'),voiceCapabilityInstructions('gpt-live-11'));
   assert.equal(voiceCapabilityInstructions('gpt-live-11'),`${VOICE_CAPABILITY_POLICY}\n本模型用自己的话把要办的事委派给后台；短查询由本通电话的直接工具当场办完，长任务和写操作交后台 V。`);
   assert.match(voiceCapabilityInstructions('gpt-live'),/native client delegation/u);
   assert.equal(voiceCapabilityInstructions('a-new-function-model'),fn);
@@ -94,7 +96,7 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).seeingVoice),['ultra']);
   // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
-  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any',ultra:'link-loss'});
+  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any','gpt-live-12':'any',ultra:'link-loss'});
 });
 
 test('a Candidate sets only the lesson traits, and only to their values; unset is production',()=>{

@@ -117,3 +117,40 @@ export function liveFramePolicy(use) {
 /** create_visual with `camera` among the pictures it may name. */
 export const withLiveFrameImages = tool => ({...tool, parameters: {...tool.parameters, properties: {...tool.parameters.properties,
   images: {...tool.parameters.properties.images, description: `${tool.parameters.properties.images.description} 用户镜头里正看到的东西写 ${LIVE_FRAME_ID}；已经做好的图（哪怕是用镜头画面做的）再改或做成视频，写那张图的编号，不写 ${LIVE_FRAME_ID}。`}}}});
+
+// The camera's frames are of three kinds (lab/gpt-live-h5/frame-mark.mjs): live (small, the stream), detail (one
+// sharp frame of a picture that has stopped moving, for reading what is in it) and same (still the picture of
+// that sharp frame). Tools always take the sharp frame; the model only when its traits say it reads it better.
+// One camera input policy for every transport. A JPEG adapter can accept a detail frame
+// into the call's cache, whereas RTP must acknowledge actual transmission.
+export function deliverCameraFrame({id,bridge,state,traits,frames,keepFrame,lastMicAt,micLateMs,audit,now=Date.now()},jpeg,options){
+  const rtp=traits.videoInput==='h264';
+  // The camera is on, whatever this upload is (a voice that has the call only while it is: camera-handover.mjs).
+  bridge?.cameraSeen?.();
+  const still=options?.still===true,kind=still?'live':['detail','same'].includes(options?.kind)?options.kind:'live';
+  if(kind==='same'){
+    // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
+    if(!state.sharpFrameAt||now-state.sharpFrameAt>LIVE_FRAME_STALE_MS)return false;
+    state.sharpFrameAt=now;if(keepFrame)frames.touch(id);
+    if(rtp)return bridge?.repeatImage?.()??false;
+    bridge?.repeatImage?.();
+    return true;
+  }
+  state.sharpFrameAt=kind==='detail'?now:null;
+  // What the camera shows now, whether or not this frame waits for the caller's audio: a tool takes it from here.
+  if(keepFrame)frames.put(id,jpeg,{still,sharp:kind==='detail'});
+  // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
+  if(kind==='detail'&&traits.sharpFrames!==true)return true;
+  // (The frame's own upload holds back the audio queued behind it on the phone's uplink: that much of a gap is the
+  // frame's, not a full uplink. 12/04: a 7 KB frame took 0.6 s at 96 kbit/s, and every frame was held back.)
+  const late=now-(lastMicAt??0),own=Number.isFinite(options?.uploadMs)&&options.uploadMs>0?Math.min(options.uploadMs,2000):0;
+  if(!still&&lastMicAt&&late>=micLateMs+own&&late<10_000){
+    if(now-(state.frameYieldAuditAt??0)>=5000){state.frameYieldAuditAt=now;audit({type:'call.provider-status',voiceSessionId:id,stage:'frame-yield'});}
+    // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
+    bridge?.holdFrame?.(jpeg);
+    return !rtp&&kind==='detail';
+  }
+  // Confirm a video frame only after encoding and sending its RTP packets.
+  if(rtp)return bridge?.sendImage?.(jpeg,{still})??false;
+  return bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
+}

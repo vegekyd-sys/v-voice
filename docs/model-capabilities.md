@@ -2,6 +2,32 @@
 
 Ultra is the default for personal calls in the [December 13 release](releases/voice-ultra-20261213/release.json). SeedRealtime and GPT Live 1.1 remain available. Ultra and the Doubao models call functions directly. GPT Live hands a sentence to the router, which chooses the tool. The service owns permissions and execution for all of them. See [the turn-taking review and offline comparisons](research/natural-turns-20261213.md) for the separate candidate under test.
 
+## GPT Live 1.2
+
+Enable `VOICE_ENABLE_GPT_LIVE_12=1` with `VOICE_GPT_LIVE_AUTH=gateway` or the existing private Codex login file. The phone catalog ID is `gpt-live-12`. Set `VOICE_DEFAULT_MODEL=gpt-live-12` only where it should be the default. When enabled, the 1.2 phone profile supersedes 1.1. Its model ID is independent of the legacy `VOICE_GPT_LIVE_MODEL` override.
+
+The server requests `gpt-live-1.2-codex` on the Codex subscription over WebRTC. It keeps the credentials and relays audio to web and iOS. An audio-only call never falls back to API billing. The existing delegation router, judgments, board and tools keep their separate configuration and billing. Video is off by default. Device permissions are unchanged.
+
+A synthetic Mandarin call with Sol on December 19 reached `session.started` and returned a spoken answer. That event did not echo a model ID. Tanyang and Bailin returned an HTTP 201 followed by a sideband 404, so the picker keeps the established voices.
+
+### Subscription audio with API video
+
+Set `VOICE_GPT_LIVE_12_VIDEO=api` and provide `VOICE_GPT_LIVE_12_VIDEO_API_KEY` in the private service environment. To explicitly reuse the Voice decisions project key instead, set `VOICE_GPT_LIVE_12_VIDEO_KEY_SOURCE=decisions`. Without a video key and API mode, no metered video session can open. Use a project key with Live access. The phone advertises metered video before dialing. The server still requires the usual camera permissions and FFmpeg with libx264. Audio-only calls use the selected Codex voice.
+
+The first shared JPEG (including a shared still) opens a separate [Live WebRTC session](https://developers.openai.com/api/docs/guides/voice-webrtc) with `gpt-live-1.2`. The original subscription session keeps the microphone, selected voice, conversation and all tool calls throughout. A camera connection can open or close mid-sentence without transferring an unfinished turn. Its WebRTC audio input carries silence. The API receives the video and up to 300 characters of each new user transcript to focus its observations. No prior conversation or tool results are copied into the API session. Only visual observations are passed back as silent context. Closing the camera discards pending observations.
+
+Camera off, hangup, failure or 12 seconds without a delivered picture releases the API session. A refusal blocks automatic attempts until camera off. API startup and active time may both incur charges. Disable by unsetting the video mode.
+
+The hybrid web phone uses the existing speech detector to lower playback to one quarter amplitude after 140 ms of sustained speech. Only a confirmed interruption clears the current answer. Quiet restores the level after 320 ms. A new answer starts at normal volume.
+
+On December 19 the same H.264 sender and synthetic cards failed via Codex and succeeded via API. One synthetic Mandarin phone call verified a spoken passphrase, two API camera sessions with different cards, and both subscription follow-ups. A subsequent test opened video mid-utterance, then again during a long answer. The caller interrupted, asked for a number in the picture and verified it again after closing the camera. A separate spoken request produced a real image using a synthetic camera frame and V’s portrait. No personal camera, physical-device permissions or long-call recovery were tested.
+
+### Experimental subscription-only video transport
+
+`VOICE_GPT_LIVE_12_VIDEO=1` adds H.264 to the same upstream WebRTC session as Opus. It requires `VOICE_ENABLE_GPT_LIVE_12=1` and FFmpeg with libx264 on the service host. The existing web and App camera relay supplies adaptive JPEG frames. The server encodes independent keyframes, repeats a sharp frame on a still-scene heartbeat and stops on camera close or inactivity. It never hands the call to SeedRealtime. Disabling the switch restores the audio-only profile.
+
+**Keep the switch off for normal calls.** On December 19 the Codex endpoint accepted a receive-only H.264 answer and reported receipt of video packets. Two WebRTC implementations failed a synthetic digit-reading check. Treat a successful upload as transport evidence only. Before enabling, require the model to identify two different unseen test cards across camera stop and restart on one call. Verify speech continues with the camera off and that earlier frames are treated as history. See the [WebRTC video guide](https://developers.openai.com/api/docs/guides/voice-webrtc) and [ChatGPT Voice availability](https://help.openai.com/en/articles/20001274-chatgpt-voice).
+
 ## SeedRealtime camera and transport
 
 The service offers SeedRealtime with `VOICE_SEED_REALTIME=1` and an activated Volcengine realtime audio/video service. An optional `VOICE_SEED_REALTIME_API_KEY` selects its credential. Otherwise the service uses the existing Doubao speech credential. The personal phone entry offers `seedrealtime` alongside SeedDuplex. Its model is `1.3.0.0` on the realtime audio/video WebSocket. Only the current authenticated call may send JPEGs, up to 1 MiB and two frames per second. Taking one photo or starting/stopping camera sharing is a caller action. Native camera preview requires the updated iOS client.
@@ -16,7 +42,7 @@ Since December 6 the default SeedRealtime profile uses the SeedDuplex adapter wi
 - **The board.** `board-director.mjs`, `board-cue.mjs`, `board-lesson.mjs`, the photo finder and the asset shelf follow the call's transcript and the call's tool results, whatever model speaks.
 - **Model traits** (`lab/realtime-direct-tools/capabilities.mjs`). Shared code asks a trait, never a model's name:
 
-  | trait | ultra | seeduplex | seedrealtime | grok | gpt-live-11 | what it decides |
+  | trait | ultra | seeduplex | seedrealtime | grok | gpt-live-11 / gpt-live-12 | what it decides |
   |---|---|---|---|---|---|---|
   | `tools` | function | function | function | function | delegation | direct function schemas or one sentence for the router |
   | `explains` | speech | lesson | lesson | lesson | speech | speaking in the model's own words or reading an `explain_on_board` script |
