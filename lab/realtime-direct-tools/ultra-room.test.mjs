@@ -2550,3 +2550,28 @@ for (const first of [true,false]) test('a tool receipt cannot pair the latest by
  send(asr('明天几点开始？',8000,2));await settle();
  assert.deepEqual(matched().map(e=>e.person),[2]);
 });
+
+test('a shared ASR cluster cannot give a distinct local voice the pinned reference or change the returning caller',async t=>{
+ const {send,events,requests}=await sharedCall(t,{
+  local:(start,end)=>[{ms:end-start,segment:{speakerId:start===4000?'second':'first',id:start}}]});
+ for(const time of [0,2000,4000,6000]){
+  send(asr('完全一样的内容。',time,1));await settle();
+ }
+ assert.deepEqual(events.filter(e=>e.reference==='matched').map(e=>e.person),[1]);
+ assert.deepEqual(events.filter(e=>e.kind==='participant').map(e=>[e.person,e.via]),
+  [[1,'asr'],[1,'asr'],[2,'local'],[1,'asr']]);
+ assert.deepEqual(requests.map(r=>r.messages.filter(m=>m.role==='user').at(-1).content),
+  ['完全一样的内容。','完全一样的内容。','说话人 B：完全一样的内容。','说话人 A：完全一样的内容。']);
+});
+
+test('short or ambiguous local evidence keeps the cloud label even with a reference',()=>{
+ const room=observeRoom({tracker:{pin(){},close(){},overlaps:(start,end)=>[
+  {ms:end-start,segment:{speakerId:start>=4000?'second':'first',id:start,ambiguous:start===6000}}]}});
+ for(const start of [0,2000,4000,6000]){
+  const utterance=asr('一句话',start,1);
+  room.hear({utterance,text:utterance.text,start,end:start+(start===4000?600:1400),final:true});
+  const line=room.accepted(String(start));room.answered(line);
+  assert.equal(line.person,1);
+ }
+ room.close();
+});

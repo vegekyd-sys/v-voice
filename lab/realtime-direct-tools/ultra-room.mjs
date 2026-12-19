@@ -1379,7 +1379,17 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
             t.timed=true;
             t.mixed=null;
             t.person=number(timed);
-          } else if (!t.mixed && t.code!=null) t.person=assign(t.code,t.who.local);
+          } else if (!t.mixed && t.code!=null) {
+            // A cloud cluster can absorb a second voice even after we have
+            // pinned the first. Correct only this clean final. Leave the
+            // cloud mapping intact for the caller's return and keep this
+            // conflicting sample out of the ASR speaker window bank.
+            if (owner && cloud.get(t.code)===gallery.get(owner) && t.who.reliable &&
+                t.who.local!==owner && !t.streaming && !t.handoff && !t.playing && !t.overlap) {
+              t.person=number(t.who.local);
+              t.code=undefined;
+            } else t.person=assign(t.code,t.who.local);
+          }
         }
         latest=t;
         const timed=t.parts?.length && t.parts.every(p=>Number.isFinite(p.end));
