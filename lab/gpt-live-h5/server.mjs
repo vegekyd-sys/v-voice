@@ -36,7 +36,7 @@ import {resolvePublishedLesson, createLessonStore, lessonIdValid, lessonKeyOk} f
 import {createTeachService} from './lesson-teach.mjs';
 import {readRelayUsage} from '../../lib/relay-usage.mjs';
 import {createIosBindings,iosAppDownload,IosBindingAuthorizationError,createConversationEntries} from '../../lib/fleet-adapters.mjs';
-import { verifyPhoneSession } from "../../lib/phone-provisioning.mjs";
+import { verifyPhoneSession } from "../../lib/verify-phone-session.mjs";
 import {conversationReplyTarget,createConversationReplyDelivery} from '../../lib/conversation-replies.mjs';
 import {createFeishuConversationDirectory,parseFeishuConversationPhone,createUnidentifiedPhoneDirectory} from '../../lib/feishu-conversation-directory.mjs';
 import {createFeishuPhoneLogin,readFeishuPhoneLoginFile,feishuPhoneLoginFailure,feishuPhoneLoginErrorPage} from '../../lib/feishu-phone-login.mjs';
