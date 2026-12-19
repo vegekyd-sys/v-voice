@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-room-ends-20261219",
-  "version": "voice-ultra-room-ends.20261219.2",
-  "entryCommit": "2f1de9f581ec89ce5babca8f429200f4c5811f2d",
-  "deviceEntryCommit": "2f1de9f581ec89ce5babca8f429200f4c5811f2d",
-  "filesSha256": "8576178e2714ba6c39a915fb05213856692f835ae8b589bd46cfb89e8f76eb37",
-  "registration": "voice-ultra-room-ends-20261219/release.json",
-  "previousEntryCommit": "6c2f919c770260a633e2ba81b1e51d11457bb863",
+  "release": "voice-ultra-reconnect-20261219",
+  "version": "voice-ultra-reconnect.20261219.2",
+  "entryCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
+  "deviceEntryCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
+  "filesSha256": "9b2d527944c558c4930a2294b939d8201b5b1b7ae7d5aa3a80481f86e74d6c7a",
+  "registration": "voice-ultra-reconnect-20261219/release.json",
+  "previousEntryCommit": "2f1de9f581ec89ce5babca8f429200f4c5811f2d",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-19T11:45:45+08:00",
-  "runtimeDifference": "Ultra 在已识别的网页、手机、电视、飞书通话中使用单路语音识别和声学停声检测，保留按原问题处理的工具结果。"
+  "validatedAt": "2026-12-19T15:19:13+08:00",
+  "runtimeDifference": "Ultra 通话页短时断线自动续接，保留静音与计时，支持取消。补全多人通话和断线续接两版首页更新日志。"
 }
