@@ -2,7 +2,7 @@
 // it on the caller's screen. It runs beside the voice model, never in its
 // audio path, and has no tools, permissions or say in what V does. Its output
 // is validated line by line (board-scene.mjs) before anything reaches a page.
-import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
+import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -521,7 +521,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         const result = {reason, durationMs: now() - started, ...extra};
         audit({type: 'board.run', voiceSessionId: id, trigger, ...result});
         // What was asked and what was drawn, for looking back at a call. Private; not the call log.
-        record({type: 'board.run', voiceSessionId: id, trigger, ...result, ...(row.quiet ? {shapes: drawn.map(op => op.op === 'put' ? 'put:' + op.block.t : op.op)} : {heard: turns?.at(-1) ?? null, drawn})});
+        record({type: 'board.run', voiceSessionId: id, trigger, ...result, ...(row.quiet ? {shapes: drawn.map(op => op.op === 'put' ? 'put:' + op.block.t : op.op)} : {heard: turns?.at(-1) ?? null,
+          drawn: drawn.map(op => op.block ? {...op, block: placeSummary(op.block)} : op)})});
         return result;
       };
       if (!complete) return report('unavailable');

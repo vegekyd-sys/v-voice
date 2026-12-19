@@ -1,6 +1,6 @@
 # Places: maps and recommendations as a kind of explanation
 
-When a caller asks where to eat, stay or have a coffee, V looks up real places, puts a sketched map and a strip of
+When a caller asks where to eat, stay or have a coffee, V looks up real places, puts a map and a strip of
 cards on the screen, and says a short recommendation written for those cards. A question about one card ("第二个怎么样")
 is answered from the cards' facts; asking for another batch ("近一点的", "便宜点") is a new call of the same tool with the
 new wish, and the writer is told what is on the screen.
@@ -23,7 +23,7 @@ that is still playing, with nothing else asked, lets it play on without asking t
 plus "你继续说呀" was judged said to V, the places script stopped, and the model summed it up in its own words).
 
 **Search first, map when it helps** (Tianyi 12-08, production call d1b04a4d). The map tool finds places by a kind
-of place around a point (Amap's keyword search) and knows names, distance, rating, hours and phone, nothing of what
+of place around a point (the map provider's keyword search) and knows names, distance, rating, hours and phone, nothing of what
 is on there now. "明天去哪玩" sent straight to it came back empty twice: the model wrote the wish as the search word
 ("逛逛", "人少的地方" and "明天去哪玩" find no place around 新天地; "轻松逛" finds three unrelated shops 7–13 km off;
 "景点", "公园", "美术馆" find twelve). The tools now say what each knows, and the model chooses: a question that wants
@@ -67,14 +67,13 @@ every tool a stand-in): main sent 「去哪玩」 and 「周末带孩子去哪�
    it ("离浦东新区 710 米"), never as from the caller (12-08: a walk from the middle of 浦东 was heard as from home).
 2. **Where.** `here` asks the phone for its position once, for this call only (`s.location`, the App's native
    location or the browser's). A named place is looked up instead, and the phone is not asked.
-3. **Lookup.** `createPlaceLookup` (`lab/realtime-direct-tools/place-lookup.mjs`): in mainland China V's own map
-   tool `v_map` (Amap, v-openclaw-platform `apps/v-map`, the same tool text V uses), called by this service through
-   the call's Gateway (`tools.invoke`, the call's agent and session, `details: true`; the answer is
-   `output.details.structuredContent`), never by the voice model: Chinese names, rating, average spend, today's
-   hours, phone, photos, in GCJ-02. The phone's WGS84 position goes as `at`, which the Gateway takes only from a
-   direct call like this one, never from a model. Abroad, or for a place the map tool does not know, or when it
-   fails: Brave local results (`createPlaceSearch`). A place named again without its city is looked for in the city
-   the call was last about (`region`). Distances are measured from the caller or the named place.
+3. **Lookup.** `createPlaceLookup` in `lab/realtime-direct-tools/place-lookup.mjs` asks the same `v_map` as text V.
+   The service calls `tools.invoke` on the caller's own Gateway with `details: true`. Only the direct caller can
+   set `at` (the device fix in WGS84). The node selects a provider using the fix, named destination or saved ID.
+   `output.details.structuredContent` carries Amap in GCJ-02 on the mainland and Google Places in WGS84 elsewhere.
+   Names, prices, rating counts, phones, hours, the UTC offset and public Google place IDs come from the lookup.
+   The writer sees distances and local time. The existing Brave fallback handles a failed lookup or an unknown anchor.
+   A bare place name can use the last city in this call (`region`).
 4. **Writer.** `createPlaceRecommender` (`lab/gpt-live-h5/board-places.mjs`), on the lesson writer's model. It gets
    the numbered facts (no coordinates), the wish, what is already on screen and the last script, and returns a title,
    a 3–7 sentence script and its picks (number, a short reason, and a cue copied from the script). It may pick none
@@ -83,7 +82,9 @@ every tool a stand-in): main sent 「去哪玩」 and 「周末带孩子去哪�
    and cards"). Cards stay in pencil until V says their cue, then ink in, and the card V names slides to the middle
    of the strip. The map's pin for the card that is on is enlarged with the place's name over it and the real way
    there drawn. Amap's places are drawn on Amap's own map (JS API 2.0, `AmapPlaces` in `ui/board.jsx`), which the
-   caller can drag and zoom; elsewhere, or when that map does not load in 8 s, a sketch drawn from the coordinates.
+   caller can drag and zoom. Google results use an authenticated Google Maps Static image, selectable numbered pins
+   and one closer view per place. If the image fails, the Google Maps detail and directions links remain usable.
+   A sketch remains available for Brave and when Amap fails to load.
 6. **Voice.** V says the script (`completeBackgroundTool` with `spokenText`). The model also gets the cards' facts
    numbered as on screen, so it can answer "when does the second one close" directly and does not invent.
 7. **Nothing found / failure.** The writer says so, or the call is cancelled and the model is told to say nothing was
@@ -93,8 +94,9 @@ every tool a stand-in): main sent 「去哪玩」 and 「周末带孩子去哪�
    when the caller names a start; `mode` only when they say how). The service asks V's map tool for the route
    (`action: route`; from the caller it sends the phone's position as `at`; a place on the screen goes by its id,
    `createPlaceShelf().idOf`). The way goes on a page of its own: a `map` block from the start to the end with the
-   route's line drawn (`route`: mode, metres, seconds, `[lng, lat]` points, the map tool's Amap navigation link), and
-   how long and how far under it. When the caller did not say how they go and the map tool's way is public transport
+   route's line drawn (`route`: mode, metres, seconds, `[lng, lat]` points, the matching provider's navigation link), and
+   how long and how far under it. A Google `linkOnly` result, e.g. when transit is unavailable, shows the right
+   directions link without a path, duration or distance. A suggested drive can keep a separate transit link. When the caller did not say how they go and the map tool's way is public transport
    (beyond a walk), the drive is asked at the same time and its time and distance go under the map and to the model
    beside it, not drawn (Tianyi 12-08: 远的只有公共交通). The model gets the facts (mode, distance, time, the first steps) as an ordinary
    tool result and says them in its own words: not a script, which SeedRealtime stops on echo (12-07). No position,
@@ -146,8 +148,12 @@ and frames stay closed (`tests/ios-web-release.test.mjs`). The shell comes from 
   through V or the Shanghai machine. It needs a browser key (`VOICE_AMAP_JS_KEY`) and its security code
   (`VOICE_AMAP_JS_CODE`), which go to the page in the places block: Amap makes these keys to be in a page and lets them
   be limited to the pages' domains (Tianyi chose this, 12-07). The Web service key the lookup uses never does.
-- Elsewhere the map is a sketch drawn in SVG from a few coordinates, with no tiles. The block is a few KB, and only the picked
-  cards' thumbnails are fetched, through the existing board picture path (`photos.pin`). Nothing rides the audio.
+- `board-google-map.mjs` reads a mode-0600 service key in `~/.openclaw/secrets/google-maps-server-key`
+  (override the path with `VOICE_GOOGLE_MAPS_KEY_FILE`). Restrict it to the server egress IPs and the Places,
+  Routes and Maps Static APIs used by V. The browser and iOS bridge can request only a `gmap:` reference
+  already on the active call's board. Graphics are served with no-store and kept out of the photo shelf and
+  replay. A replay keeps the public ID so the user can open the live Google Maps detail. No new iOS capability
+  or browser credential is needed. The existing Amap key stays on GCJ-02 blocks only.
 - The call's record keeps whether the position was known, how many places were found and how long it took — never
   coordinates. The writer gets distances, not coordinates. The page block carries the caller's position only for
   their own map.
@@ -163,8 +169,9 @@ the Shanghai machine (12-08, three lookups from V).
 
 ## Buttons
 
-`place-links.mjs`: 导航 opens Amap in mainland China (in the lookup's datum: GCJ-02 from Amap, WGS84 from Brave), Apple Maps on an iPhone elsewhere, Google Maps
-otherwise; walking when within 1.5 km, else public transport. 电话 is a `tel:` link to the place's (first) number,
+`place-links.mjs` opens Amap for mainland Amap results. Overseas the same Google Maps universal links work
+on iPhone and the web. 地点详情 carries `query_place_id` and 导航 uses `destination_place_id`. A named origin can
+have a place ID too. From here, Google Maps gets the phone's position when opened. The link omits the fix. 电话 is a `tel:` link to the place's (first) number,
 shown only when there is one. The call leads (Tianyi 12-08: the card's action is the call, not the way; design D of
 five): the card ends in a foot under a dashed line, the call a blush pill with only its icon on the right, 导航 a small
 grey link on the left. Each card is as tall as its own words (stretched to the tallest, short cards had a band of
@@ -173,6 +180,6 @@ outside link since build 61 (`H5WebHost.outside`); build 60 and earlier drop it.
 
 ## Later phases
 
-- Hotels' own card fields, Google Places where enabled.
+- Hotels' own card fields.
 - 存到飞书 from a card, travel time and weather on the cards.
 - Preference memory (server-side, private), trip cards, and handing a chosen place to the backend V to book.

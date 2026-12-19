@@ -1,16 +1,35 @@
-// Where a place card's buttons go (board places, docs/places.md): the map app that knows the place best, opened
-// on the way there, and the phone. Pure: the page passes in whether it is on an iPhone.
-
-// Mainland China and its neighbours' maps are best on Amap; its links take the lookup's coordinates as they are:
-// GCJ-02 from Amap (`coordinate=gaode`), WGS84 from Brave (`coordinate=wgs84`). A rough box: the cards only choose which map app to open, never where anything is.
+// Only for older saved cards lacking a provider. Live v_map
+// results choose the provider on the server and carry a datum and place ID.
 export const inChina = ({lat, lng}) => lat >= 18 && lat <= 54 && lng >= 73 && lng <= 135 && !(lat < 25.5 && lng > 119.3 && lng < 122.2 && lat > 21.8);
 
-/** The link that opens the way to a place: walking when it is near, else public transport. */
-export function routeLink(place, {iphone = false, metres = place.metres, datum = ''} = {}) {
+export const googlePlaceId = value => typeof value === 'string' && /^[\w-]{8,255}$/u.test(value) ? value : '';
+const placeName = p => [p.h || p.name, p.address].filter(Boolean).join(', ') || `${p.lat},${p.lng}`;
+
+export function googleDetailLink(place) {
+  const id = googlePlaceId(place?.googlePlaceId);
+  return id ? 'https://www.google.com/maps/search/?' + new URLSearchParams({api: '1', query: placeName(place), query_place_id: id}) : '';
+}
+
+// Rebuild the public link from typed fields. Never forward URLs or device
+// coordinates as an origin. Google Maps starts at the phone's own location.
+export function googleRouteLink(to, mode, from) {
+  const id = googlePlaceId(to?.googlePlaceId);
+  if (!id) return '';
+  const query = new URLSearchParams({api: '1', destination: placeName(to), destination_place_id: id});
+  if (googlePlaceId(from?.googlePlaceId)) {
+    query.set('origin', placeName(from));
+    query.set('origin_place_id', from.googlePlaceId);
+  }
+  if (['walking', 'transit', 'driving', 'bicycling'].includes(mode)) query.set('travelmode', mode);
+  return 'https://www.google.com/maps/dir/?' + query;
+}
+
+/** Phone and browser use the same provider, including in the iOS H5 shell. */
+export function routeLink(place, {metres = place.metres, datum = ''} = {}) {
   const near = Number.isFinite(metres) && metres <= 1500, name = encodeURIComponent(place.h ?? place.name ?? '');
   const {lat, lng} = place;
-  if (inChina(place)) return `https://uri.amap.com/navigation?to=${lng},${lat},${name}&mode=${near ? 'walk' : 'bus'}&coordinate=${datum === 'gcj02' ? 'gaode' : 'wgs84'}&callnative=1`;
-  if (iphone) return `https://maps.apple.com/?daddr=${lat},${lng}&q=${name}&dirflg=${near ? 'w' : 'r'}`;
+  if (googlePlaceId(place.googlePlaceId)) return googleRouteLink(place, near ? 'walking' : '');
+  if (datum === 'gcj02' || (!datum && (place.mapProvider ? place.mapProvider === 'amap' : inChina(place)))) return `https://uri.amap.com/navigation?to=${lng},${lat},${name}&mode=${near ? 'walk' : 'bus'}&coordinate=${datum === 'gcj02' ? 'gaode' : 'wgs84'}&callnative=1`;
   return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=${near ? 'walking' : 'transit'}`;
 }
 

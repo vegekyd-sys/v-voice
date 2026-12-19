@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-google-places.20261219.1',date:'2026-12-19',
+    title:'在海外用 Google Maps 找附近的店',status:'released',
+    items:[
+      '在中国大陆以外，可以问“附近哪家拉面好吃”，也可以出发前问“京都站附近有哪些咖啡店”。在中国大陆查附近仍用高德。',
+      '点地图上的编号选店，点「地点详情」看 Google Maps 上的那家分店。营业时间按当地时间显示。在日本查到日元价格时会标明日元。',
+      '接着问“怎么去第二家”就能看路线。如果没有查到公交时刻，可以直接点开 Google Maps 查换乘。',
+    ],
+  },
+  {
     version:'voice-tv-board.20261219.1',date:'2026-12-19',
     title:'电视上看讲解，图片更大了',status:'released',
     items:[
