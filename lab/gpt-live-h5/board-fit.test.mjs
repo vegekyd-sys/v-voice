@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createZoomHold, fitZoom, galleryBudget} from './board-fit.mjs';
+import {createZoomHold, fitZoom, galleryBudget, wideBoardScale} from './board-fit.mjs';
 import {flowArrangement, galleryLayout} from './board-scene.mjs';
 
 // A page as ui/board.jsx useFit sees it: blocks of fixed height and a three-node flow whose shape
@@ -97,4 +97,15 @@ test('a page asked to be bigger is raised back to the biggest zoom that fits aft
   const measure = zoom => zoom > 1.1 ? 900 : 300;
   const zoom = fitZoom({measure, room: 440, least: .62, start: 1.5, passes: 6});
   assert.ok(zoom > 1.0 && zoom <= 1.1, String(zoom));
+});
+
+test('wide call boards expand to the available space, limited by both axes', () => {
+  assert.equal(wideBoardScale(720, 1000), 1);
+  assert.equal(wideBoardScale(1800, 320), 1);
+  assert.equal(wideBoardScale(1640, 1000), 2);
+  assert.equal(wideBoardScale(2000, 890), 2);
+  assert.equal(wideBoardScale(5000, 3000), 4);
+  const room = 740;
+  const zoom = fitZoom({room, least:.62, start:wideBoardScale(1840,room), passes:7, measure:z=>620*z});
+  assert.ok(zoom > 1 && zoom * 620 <= room + 1);
 });

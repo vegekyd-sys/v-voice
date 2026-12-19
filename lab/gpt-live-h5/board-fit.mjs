@@ -67,3 +67,10 @@ export function galleryBudget({room, gap, rows, pieces}) {
   }
   return Math.floor((room - gap * (rows - 1)) / rows);
 }
+
+// Design in board pixels, not screen pixels: during an ordinary call the
+// conversation shares the width; in class the captions take some height.
+export function wideBoardScale(width, height) {
+  if (width < 760 || height < 330) return 1;
+  return Math.max(1, Math.min(width / 820, height / 445, 4));
+}

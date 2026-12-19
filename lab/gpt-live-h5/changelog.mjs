@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-tv-board.20261219.1',date:'2026-12-19',
+    title:'电视上看讲解，图片更大了',status:'released',
+    items:[
+      '在电视和宽屏上，普通讲解给画板留出更多空间。对比图文可以并排看，关系图里的图片也会随画板放大。',
+      '课堂里的图片和字幕也随之放大，坐在沙发上更容易看清。',
+    ],
+  },
+  {
     version:'voice-ultra-room-focus.20261219.1',date:'2026-12-19',
     title:'Ultra 多人通话，旁聊时少插话',status:'released',
     items:[
