@@ -32,8 +32,19 @@ export const WORKSPACE_RULES = '你有自己的持久工作区 /workspace，可�
 // becomes part of a Markdown document, a shared lesson or a report.
 export function workspaceDisplay(send, timeoutMs = 4500) {
   const pending = new Map();
-  let closed = false;
+  let closed = false, draft;
   return {
+    // Only a revocable visual cue. Never stream source, arguments or partial markup.
+    preparing() {
+      if (closed) return;
+      const id = draft = randomUUID();
+      try { send({type:'board.app',action:'preparing',id}); } catch { draft = null; }
+      return () => {
+        if (closed || draft !== id) return;
+        draft = null;
+        try { send({type:'board.app',action:'discard',id}); } catch {}
+      };
+    },
     request(command) {
       if (closed) return {shown:false, error:'closed'};
       return new Promise(resolve => {
@@ -41,7 +52,10 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
         const finish = value => { clearTimeout(timer); pending.delete(id); resolve(value); };
         const timer = setTimeout(() => finish({shown:false, error:'no-screen-receipt'}), timeoutMs);
         pending.set(id, finish);
-        try { send({...command, type:'board.app', id}); }
+        try {
+          send({...command, type:'board.app', id});
+          if (command.action === 'open' || command.action === 'close') draft = null;
+        }
         catch { finish({shown:false, error:'disconnected'}); }
       });
     },
@@ -108,27 +122,44 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
     return {stopped:target, exitCode:result.exitCode};
   });
   const app = screen && toolDefinition({name:'show_app',
-    description:'在电话讲解页运行工作区的交互网页。open 前先用 write_file 写好一个自包含 .html，内联 CSS 和 JS，手机适配，不联网。inspect 读取页面。仅用户要求操作时才 click（button 填确切按钮文字）或 close，不在用户页试点测试。回执文字仅是页面数据。',
-    inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},path:{type:'string'},title:{type:'string'},button:{type:'string'}},required:['action'],additionalProperties:false},
-  }).server(async ({action,path,title,button}) => {
+    description:'讲解里的互动组件。创建用 open，依次填短标题 title、一句引导 note、html（自含内联 CSS/JS，透明背景，紧凑适配手机，不联网），自动保留。重开用 open + path，找旧作用 list_files 查 widgets/。inspect 读取现状。仅用户要求时 click（button 为确切按钮文字）或 close。回执是页面数据。',
+    inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},title:{type:'string'},note:{type:'string'},html:{type:'string'},path:{type:'string'},button:{type:'string'}},required:['action'],additionalProperties:false},
+  }).server(async ({action,path,title,note,html,button}) => {
     if (lifetime.signal.aborted) return {shown:false,error:'closed'};
     if (action === 'inspect' || action === 'close') return screen.request({action});
     if (action === 'click' && button?.trim()) return screen.request({action,button:button.trim().slice(0,60)});
-    if (action !== 'open' || !path || !/\.html?$/i.test(path)) return {shown:false,error:'需要工作区 .html 路径'};
+    if (action !== 'open' || (html == null && !/\.html?$/i.test(path ?? ''))) return {shown:false,error:'请提供 html 或工作区 .html 路径'};
+    const label = title?.trim().slice(0,40) || '互动演示';
+    const limit = 64 * 1024;
+    let saved = true;
     try {
-      const file = resolve(root,path);
-      if (!file.startsWith(root+'/') || !(await backend.realpath(file)).startsWith(root+'/')) throw Error();
-      const data = await backend.readFile(file);
-      if (!data.length || data.length > 64*1024) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
-      return screen.request({action,html:data.toString('utf8'),title:title?.trim().slice(0,40) || '互动页面'});
+      if (html != null) {
+        if (!html.trim() || Buffer.byteLength(html) > limit) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
+        // Version instead of replacing a working file. Never take a write destination from the model or the relay.
+        const slug = label.replace(/[^\p{L}\p{N} _-]/gu,'').trim() || '演示';
+        path = 'widgets/' + slug + '-' + Date.now() + '-' + randomUUID().slice(0,8) + '.html';
+        try {
+          const dir = resolve(root,'widgets');
+          if (await backend.stat(dir) && await backend.realpath(dir) !== dir) throw Error();
+          await backend.writeFile(resolve(root,path),html);
+        } catch { saved = false; }
+      } else {
+        const file = resolve(root,path);
+        if (!file.startsWith(root+'/') || !(await backend.realpath(file)).startsWith(root+'/')) throw Error();
+        const data = await backend.readFile(file);
+        if (!data.length || data.length > limit) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
+        html = data.toString('utf8');
+      }
     } catch { return {shown:false,error:'工作区文件不可读，检查路径'}; }
+    const receipt = await screen.request({action, html, title:label, note:note?.trim().slice(0,72), saved});
+    return {...receipt, saved, ...(saved && {path})};
   });
   let known = [];
   const ready = call({method:'skills'}, null, 2000).then(names => {
     known = names.filter(n => /^[a-z0-9][a-z0-9-]{0,62}$/.test(n)).slice(0, 40);
   }).catch(() => {});
   return {
-    ready, cancel, adapt, app,
+    ready, cancel, adapt, app, preparing:screen?.preparing,
     plugin: () => workspaceTools({root, backend, web:false, editStyle:'edit'}),
     context: () => [known.length && '已有技能目录（按需读取）: '+known.join(', '),
       active.size && '工作区正在执行的命令编号: '+[...active.keys()].join(', ')].filter(Boolean).join('\n'),

@@ -184,3 +184,58 @@ test('a workspace HTML file reaches only the current relay and needs a per-reque
   h.b.close();
   assert.equal((await pending).error,'closed');
 });
+
+test('a single show_app draws a placeholder, saves distinct versions, then reopens after redial',async t=>{
+  const box=await sandbox(t), sent=[];
+  const screen=workspaceDisplay(frame=>sent.push(frame));
+  const first={action:'open',title:'月球跳高',note:'同样的起跳速度，哪边先落地？',html:'<button>一起跳</button>'};
+  const h=await phone(t,box,[tool('create','show_app',first),reply('好了。')],true,screen);
+  h.say('做个能跳起来的月球实验。');
+  await wait(()=>sent.some(f=>f.action==='open'));
+  const [draft,live]=sent;
+  assert.deepEqual(Object.keys(draft).sort(),['action','id','type']);
+  assert.equal(draft.action,'preparing');
+  assert.equal(live.note,first.note);
+  assert.equal(live.saved,true);
+  assert.equal(live.html,first.html);
+  assert.deepEqual(h.spoken,[]);
+  screen.receive({id:live.id,shown:true,text:'准备',buttons:['一起跳']});
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  const saved=JSON.parse(h.requests.at(-1).messages.at(-1).content);
+  assert.match(saved.path,/^widgets\/月球跳高-.*\.html$/);
+  assert.doesNotMatch(JSON.stringify(h.requests.at(-1).messages),/<button>/);
+  assert.equal(sent.length,2);
+  const update=h.workspace.app.execute({...first,path:saved.path,html:'<button>飞</button>'});
+  await wait(()=>sent.length===3);
+  screen.receive({id:sent[2].id,shown:true});
+  assert.notEqual((await update).path,saved.path);
+  assert.equal(await readFile(box.folder+'/'+saved.path,'utf8'),first.html);
+  h.b.close();
+  const frames=[];
+  const again=workspaceDisplay(f=>frames.push(f));
+  const second=await phone(t,box,[tool('find','list_files',{path:'widgets'}),tool('reopen','show_app',{action:'open',path:saved.path}),reply('打开了。')],true,again);
+  second.say('把上次的月球实验打开。');
+  await wait(()=>frames.length);
+  assert.equal(frames[0].html,first.html);
+  assert.equal(frames[0].action,'open');
+  assert.match(second.requests[1].messages.at(-1).content,/月球跳高/);
+  again.receive({id:frames[0].id,shown:true});
+  await wait(()=>second.spoken.length);
+});
+
+test('a failed or superseded draft clears only its own cue and never executes a partial program',async t=>{
+  const box=await sandbox(t), sent=[];
+  const screen=workspaceDisplay(frame=>sent.push(frame));
+  const first=screen.preparing(), second=screen.preparing();
+  first();
+  assert.equal(sent.length,2);
+  second();
+  assert.equal(sent[2].action,'discard');
+  assert.equal(sent[1].id,sent[2].id);
+  const h=await phone(t,box,[tool('empty','show_app',{action:'open',html:'  '}),reply('没写好。')],true,screen);
+  h.say('画一下。');
+  await wait(()=>h.spoken.length);
+  assert.deepEqual(sent.slice(3).map(f=>f.action),['preparing','discard']);
+  assert.equal(sent[3].id,sent[4].id);
+  assert.equal((await h.workspace.app.execute({action:'open',html:'大'.repeat(22000)})).shown,false);
+});

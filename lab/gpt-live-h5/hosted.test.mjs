@@ -565,11 +565,13 @@ test('a public catalog alone does not enable the standalone Public phone',async 
 test('the personal H5 dial keeps Ultra workspace tools when the browser supports live video', async t => {
   const wsModule=await import('ws');
   const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
-  const requests=[];
+  const requests=[], frames=[];
+  let reservation;
   const directVoice=createDirectVoiceService({wsModule,apiKeys:{seedrealtime:'fixture'},gateway:{request:async()=>({groups:[]})},
     loadContext:async()=>'',ultra:{workspaceSocket:'/tmp/voice-no-server-for-tool-list.sock',asrKey:'fixture',speculateMs:0,
       createAsr(){return {connect:async()=>{},append(){},close(){}};},
-      chat:scriptedUltra(createUltraChat,async function* (req){requests.push(req);yield {type:'text',text:'好。'};}),
+      chat:scriptedUltra(createUltraChat,async function* (req){requests.push(req);
+        yield requests.length===1 ? {type:'tools',calls:[{id:'widget',name:'show_app',args:{action:'open',title:'互动',html:'<button>试试</button>'}}]} : {type:'text',text:'好。'};}),
       async speak(_, {onPcm}){onPcm(Buffer.alloc(4800,1));}}});
   const f=await fixture(t,{directVoice,director:async()=>assert.fail('video must not start'),defaultModel:'ultra'});
   const cookie=await f.visitor();
@@ -588,11 +590,21 @@ test('the personal H5 dial keeps Ultra workspace tools when the browser supports
     socket.on('message',(raw,binary)=>{
       if(binary)return;
       const e=JSON.parse(raw);
+      if(e.type==='reservation')reservation=e.voiceSessionId;
+      if(e.type==='board.app'){
+        // The browser drops anything not addressed to this reservation.
+        if(!reservation || e.voiceSessionId!==reservation)return reject(Error('missing live call envelope'));
+        frames.push(e);
+        if(e.action==='open')socket.send(JSON.stringify({type:'board.app.receipt',id:e.id,shown:true,text:'试试'}));
+      }
       if(e.type==='ready')socket.send(JSON.stringify({type:'text',text:'给我做一个能运行的网页。'}));
       if(e.type==='dial.error'||e.type==='error')reject(Error(JSON.stringify(e)));
-      if(requests.length)resolve();
+      if(requests.length===2)resolve();
     });
   });
+  assert.deepEqual(frames.map(e=>e.action),['preparing','open']);
+  assert.equal(frames[1].saved,false);
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).shown,true);
   const names=requests[0].tools.map(t=>t.function.name);
   for(const name of ['improv_live','show_app','write_file','bash'])assert.ok(names.includes(name),name+' missing');
   for(const name of ['exec','process','openclaw_tool'])assert.ok(!names.includes(name),name+' must be absent');

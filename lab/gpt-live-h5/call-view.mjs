@@ -170,12 +170,37 @@ export function createCallView(initial = {}) {
     const next = typeof patch === 'function' ? patch(state) : patch;
     if (!next || Object.keys(next).every(key => Object.is(state[key], next[key]))) return;
     state = {...state, ...next};
+    // A drawing can follow the component. Bind to the first real sheet
+    // once, without writing executable content into its scene or replay.
+    const {boardApp, board} = state;
+    if (boardApp && !boardApp.page && (board?.title || board?.blocks?.length))
+      state.boardApp = {...boardApp, page:board};
     for (const listener of listeners) listener();
   };
   return {
     get: () => state,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     set,
+    boardEvent(value, receipt, now) {
+      const {boardApp:old, board} = state;
+      const {action, id} = value;
+      if (action === 'preparing') {
+        const base = old ?? {id, title:'一起试试', page:board, fromBlank:!board};
+        set({boardApp:{...base, draft:id}});
+      } else if (action === 'discard') {
+        if (old?.draft === id) set({boardApp:old.html ? {...old, draft:null} : null});
+      } else if (action === 'close') {
+        set({boardApp:null});
+        receipt({shown:false, text:'closed'});
+      } else if (action === 'open' && typeof value.html === 'string') {
+        const page = old?.draft && !old.html ? old.page : board;
+        const fromBlank = !page || old?.fromBlank && old.page?.serial === page.serial;
+        set({boardApp:{id, serial:id, page, fromBlank, title:value.title, note:value.note,
+          html:value.html, saved:value.saved, receipt}});
+      } else if (old?.html && (action === 'click' || action === 'inspect')) {
+        set({boardApp:{...old, id, button:value.button, until:now+3500, receipt}});
+      } else receipt({shown:false,error:'not-open'});
+    },
     message(text, tone = 'info', now = Date.now()) {
       const display = messageDisplay(text, tone);
       set({statusText: text, statusTone: tone, message: display && {...display, at: now}, homeNote: state.call === 'idle' && display ? display.full : null, homeNoteTone: display?.kind === 'error' ? 'error' : 'info'});

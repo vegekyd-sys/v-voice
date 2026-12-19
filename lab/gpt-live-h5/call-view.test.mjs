@@ -169,3 +169,34 @@ test('a backend task whose result goes to the call\'s Feishu chat says it takes 
  tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true,resultsIn:'elsewhere'},1000);
  assert.equal(resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000).hint,'挂断也会继续');
 });
+
+test('an interactive drawing stays on its sheet and outside the recorded scene through edits and commands',()=>{
+  const v=connected(), results=[];
+  const receive=(action,id,extra)=>v.boardEvent({action,id,...extra},r=>results.push(r),100);
+  receive('preparing','d');
+  assert.equal(v.get().boardApp.draft,'d');
+  assert.equal(v.get().boardApp.html,undefined);
+  const page={serial:1,title:'光',blocks:[{id:'a',t:'sticky',text:'重叠'}]};
+  v.set({board:page});
+  receive('open','a',{title:'三色光',html:'<button>红</button>',saved:true});
+  const first=v.get().boardApp;
+  assert.equal(first.page,page);
+  receive('preparing','e');
+  receive('discard','d');
+  assert.equal(v.get().boardApp.draft,'e');
+  receive('discard','e');
+  assert.equal(v.get().boardApp.serial,'a');
+  v.set({board:{serial:2,title:'下一页',blocks:[]}});
+  receive('click','b',{button:'红'});
+  assert.equal(v.get().boardApp.page,page);
+  assert.equal(v.get().boardApp.serial,'a');
+  assert.equal(v.get().boardApp.until,3600);
+  assert.deepEqual(Object.keys(page),['serial','title','blocks']);
+  receive('close','c');
+  receive('inspect','f');
+  assert.equal(v.get().boardApp,null);
+  assert.deepEqual(results,[{shown:false,text:'closed'},{shown:false,error:'not-open'}]);
+  receive('preparing','g');
+  receive('discard','g');
+  assert.equal(v.get().boardApp,null);
+});

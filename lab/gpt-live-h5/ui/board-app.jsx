@@ -6,7 +6,7 @@ import React, {useLayoutEffect, useRef, useState} from 'react';
 // origin, no same-origin, top navigation, forms, popups or downloads.
 const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'; worker-src 'none'";
 const head = '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="'+policy+'">';
-const bootstrap = `<style>html{color:#302641;font:16px system-ui}body{margin:0;padding:12px;box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;touch-action:manipulation}</style><script>
+const bootstrap = `<style>html{color:#302641;font:16px system-ui;accent-color:#d74970}body{margin:0;padding:0;box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;touch-action:manipulation;border:0;border-radius:100px;background:#f1ebf6;color:inherit;padding:8px 16px}button:focus-visible{outline:2px solid #d74970}</style><script>
 (()=>{
   let failure='';
   addEventListener('error', e=>{failure=String(e.message||'script-error').slice(0,140)});
@@ -28,7 +28,14 @@ const bootstrap = `<style>html{color:#302641;font:16px system-ui}body{margin:0;p
       send({type:'app-snapshot',id,text,buttons:buttons().slice(0,12).map(label),error:failure||error});
     }));
   });
-  addEventListener('load',()=>send({type:'app-ready'}),{once:true});
+  // A fixed-size illustration can overflow a short phone in landscape.
+  // Ask only for excess height. The parent caps it and owns scrolling.
+  const measure=()=>{
+    const need=Math.max(document.body.scrollHeight,...Array.from(document.body.children).slice(0,64).map(el=>el.offsetHeight||0));
+    send({type:'app-size',width:innerWidth,need:need>innerHeight+2 ? need : 0});
+  };
+  addEventListener('resize',measure);
+  addEventListener('load',()=>{measure();send({type:'app-ready'});},{once:true});
 })();
 </script>`;
 
@@ -37,10 +44,14 @@ function frameDocument(html) {
   return head+'<style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe title="交互内容" sandbox="allow-scripts" srcdoc="'+src+'"></iframe>';
 }
 
-export function BoardApp({app,visible}) {
+function Program({app,visible,onState}) {
   const frame=useRef(null), ready=useRef(false), handled=useRef(null), sent=useRef(null);
-  const [failed,setFailed]=useState(false);
+  const measured=useRef(0);
   const src=React.useMemo(()=>frameDocument(app.html),[app.html]);
+  useLayoutEffect(()=>{
+    const paper=frame.current.parentElement;
+    return ()=>{paper.style.minHeight='';};
+  },[]);
   useLayoutEffect(()=>{
     const ask=()=>{
       if(!ready.current || !visible || sent.current===app.id)return;
@@ -54,22 +65,66 @@ export function BoardApp({app,visible}) {
       const el=frame.current;
       if(!e.source || e.source!==el.contentWindow?.[0] || e.origin!=='null')return;
       const data=e.data;
+      if(data?.type==='app-size' && visible && Number.isFinite(data.need) && Number.isFinite(data.width)) {
+        if(data.need>0 || measured.current!==data.width) {
+          measured.current=data.width;
+          el.parentElement.style.minHeight=Math.min(580,Math.max(0,data.need))+'px';
+        }
+        return;
+      }
       if(data?.type==='app-ready'){ready.current=true;ask();return;}
       if(data?.type!=='app-snapshot' || data.id!==app.id || handled.current===app.id || !visible)return;
       const shown=Boolean(el.getClientRects().length && el.clientWidth && el.clientHeight && !document.hidden);
       handled.current=app.id;
       const error=typeof data.error==='string' ? data.error.slice(0,140) : '';
-      setFailed(Boolean(error && error!=='button-not-found'));
+      onState({serial:app.serial, failed:Boolean(error && error!=='button-not-found')});
       app.receipt({shown:shown && !error,error,text:typeof data.text==='string'?data.text.slice(0,320):'',
         buttons:Array.isArray(data.buttons)?data.buttons.slice(0,12).map(v=>typeof v==='string'?v.slice(0,60):''):[]});
     };
     window.addEventListener('message',receive);
     ask();
     return ()=>window.removeEventListener('message',receive);
-  },[app,visible]);
-  return <>
-    {failed && <span role="status">页面运行出错，可以请 V 修改。</span>}
-    <iframe ref={frame} title={app.title} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'; clipboard-read 'none'"
-      style={{border:0,borderRadius:16,flex:'1 1 auto',minHeight:0,width:'100%',marginBottom:22}} srcDoc={src}/>
-  </>;
+  },[app,visible,onState]);
+  return <iframe ref={frame} title={app.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
+    allow="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'; clipboard-read 'none'"
+    srcDoc={src}/>;
+}
+
+export function BoardApp({app,visible,titled}) {
+  const [state,setState]=useState(null), [help,setHelp]=useState(null);
+  const box=useRef(null);
+  const ready=state && state.serial===app.serial;
+  const failed=ready && state.failed;
+  const busy=Boolean(app.draft || !ready);
+  useLayoutEffect(()=>{
+    if (!visible) return;
+    const host=box.current?.closest('.board-scroll');
+    if (host) host.scrollTop=0;
+  },[app.id, visible]);
+  useLayoutEffect(()=>{
+    if (!visible || !app.html || ready) return;
+    const timer=setTimeout(()=>setState({serial:app.serial,failed:true}),4400);
+    return ()=>clearTimeout(timer);
+  },[visible, app.serial, ready]);
+  return <figure ref={box} className="board-widget" aria-busy={busy} data-state={busy?'drawing':failed?'failed':'ready'}>
+    {titled && <h3 className="board-h">{app.title}</h3>}
+    <div className="board-widget-paper">
+      {app.html && <Program key={app.serial} app={app} visible={visible} onState={setState}/>}
+      {busy ? <div className="board-widget-draft" role="status">
+        <svg viewBox="0 0 90 54" aria-hidden="true">
+          <path pathLength="1" d="M6 40C21 40 29 6 47 9C71 13 40 49 32 35S67 21 80 32"/>
+          <path d="m72 20 9 12-15 2" pathLength="1"/>
+        </svg>
+        <span>{app.html && app.draft ? 'V 正在调整…' : 'V 正在画…'}</span>
+      </div> : failed ? <div className="board-widget-draft" role="status">没能运行，试试让 V 改一下</div> : null}
+    </div>
+    <figcaption>
+      <span>{help === app.serial && app.saved ? '下次可以说「再打开'+app.title+'」' : app.note}</span>
+      {ready && !failed && app.saved === true && <button type="button" aria-expanded={help===app.serial}
+        title="下次如何打开" onClick={()=>setHelp(help===app.serial ? null : app.serial)}>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3q5-1 12 0v14l-6-4-6 4Z"/></svg>已保留
+      </button>}
+      {ready && app.saved === false && <small>未能保留</small>}
+    </figcaption>
+  </figure>;
 }

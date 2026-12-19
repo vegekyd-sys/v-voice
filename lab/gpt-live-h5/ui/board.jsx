@@ -1272,7 +1272,7 @@ function useFit(scroller, page, key, galleries) {
       ...Array.from(inner.children, child => child.offsetWidth + 'x' + child.offsetHeight)].join('/');
     const fit = () => {
       if (fitted === geometry()) return;
-      const wide = outer.clientWidth >= 640, least = wide ? .62 : .78, edge = getComputedStyle(outer), room = outer.clientHeight - (parseFloat(edge.paddingTop) || 0) - (parseFloat(edge.paddingBottom) || 0);
+      const wide = outer.clientWidth >= 640, least = inner.dataset.widget ? 1 : wide ? .62 : .78, edge = getComputedStyle(outer), room = outer.clientHeight - (parseFloat(edge.paddingTop) || 0) - (parseFloat(edge.paddingBottom) || 0);
       // How a page with a canvas is laid out, by the panel's own shape (not the window's: on a desktop the
       // panel is half the window): lying on its side, the canvas on the left and the written blocks beside it;
       // wide but upright, the canvas on top and the blocks two abreast under it; narrow, one under another.
@@ -1338,7 +1338,7 @@ function useFit(scroller, page, key, galleries) {
 }
 
 // One page of the canvas: its blocks, fitted to the panel.
-function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) {
+function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', works = null}) {
   const box = useRef(null), sheet = useRef(null);
   const [missing, setMissing] = useState(() => new Set());
   const galleries = useRef(new Map()).current;
@@ -1410,10 +1410,12 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
       // A tap on the page itself, not on a picture or a control, lets go of the picked thing ("这张" was stuck once picked).
       onClick={event => { if (view.picked && view.pick && !event.target.closest?.('button,a,input,label,[role=button],[data-enlarge],.board-thumb,.board-work-acts')) view.pick(''); }}>
       <div className="board-body" ref={sheet}
+        data-widget={app ? (blocks.length ? 'with-notes' : 'solo') : undefined}
         data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero || modelled ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}
         {/* (Not where the picture follows cues the model wrote: there it decides what shows first.) */}
-        {!blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}
+        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={Boolean(scene.title)} /></BoardGuard>}
+        {!app && !blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}
         {rows.map(row => row.length > 1
           ? <div key={`${scene.serial}:row:${row[0].id}`} className="board-row" data-n={Math.min(3, row.length)} data-w={row[0].w ?? 'half'}>{row.map(piece)}</div>
           : piece(row[0]))}
@@ -1487,11 +1489,11 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
     for(const clip of recordings)if(clip.id!==liveId)pages.push({serial:clip.id,title:"直播录像",blocks:[],clip});
     if(liveId)pages.push({serial: liveId, title: "直播中", blocks: []});
   }
-  const appPage = app && {serial:'app-'+app.serial, title:app.title, blocks:[]};
-  if (appPage) {
-    if (pages.length === 1 && !scene.title && !scene.blocks.length) pages.pop();
-    pages.push(appPage);
-  }
+  // A live component belongs to one ordinary sheet. Keep its original
+  // sheet if a new scene replaces it, never a second copy in the page strip.
+  const appPage = app && (pages.find(item => item.serial === app.page?.serial) || app.page || scene);
+  if (appPage && !pages.includes(appPage)) pages.unshift(appPage);
+  const appIndex = pages.indexOf(appPage);
   const active = Math.max(0, pages.findIndex(page => page.serial === scene.serial));
   const track = useRef(null);
   const [inView, setInView] = useState(active);
@@ -1542,23 +1544,22 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
   }, [liveId, liveFocus]);
   // V drawing anything on its page brings the view there, from a recording too.
   // During a broadcast the live page keeps the view; V's page waits one swipe away.
-  // A live app stays on its own page as the current scene fills in.
-  // A new scene or an explicit app request can still turn the page.
+  // Revisions on the same sheet preserve its component and its live state.
   const selection = useRef({});
   useLayoutEffect(() => {
     const key = `${scene.serial}:${scene.rev}`, changed = lastScene.current !== key;
     lastScene.current = key;
     const last = selection.current;
     if (app && !hidden && (last.id !== app.id || last.selected && last.serial === scene.serial)) {
-      if (last.id !== app.id || last.hidden || last.count !== pages.length) go(pages.length - 1);
+      if (last.id !== app.id || last.hidden || last.count !== pages.length || last.index !== appIndex) go(appIndex);
     } else if (liveId) {
       if (track.current && inView >= pages.length - 1) go(pages.length - 1);
     } else if (changed || inView >= pages.length) go(active);
-  }, [active, pages.length, scene.serial, scene.rev, app?.id, hidden]);
+  }, [active, pages.length, scene.serial, scene.rev, app?.id, appIndex, hidden]);
   const onScroll = () => { const strip = track.current; if (strip?.clientWidth) setInView(Math.max(0, Math.min(pages.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)))); };
   const page = pages[Math.min(inView, pages.length - 1)];
   useLayoutEffect(() => {
-    selection.current = {id:app?.id, selected:page === appPage, count:pages.length, serial:scene.serial, hidden};
+    selection.current = {id:app?.id, index:appIndex, selected:page === appPage, count:pages.length, serial:scene.serial, hidden};
   });
   useEffect(() => {
     const current=track.current?.querySelector('.board-page[data-current]');
@@ -1581,12 +1582,13 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
   },[page.serial,scene.rev,works?.photos,works?.assets,liveId]);
   // A page that goes further into something on an earlier page is titled with where it came from.
   const parent = page.from ? pages.find(item => `z${item.serial}` === page.from) : null;
+  const title = page.title || (page === appPage && app.title);
   return (
-    <section className="board" style={hidden ? {display:"none"} : undefined} data-tv-board={tv || undefined} data-pages={pages.length} aria-label={page.title ? `画面：${page.title}` : '画面'}>
+    <section className="board" style={hidden ? {display:"none"} : undefined} data-tv-board={tv || undefined} data-pages={pages.length} aria-label={title ? `画面：${title}` : '画面'}>
       <header className="board-top">
-        {page.title ? <h2 key={page.serial} className="board-title">{parent?.title && <small>{parent.title} ›</small>}<span>{page.title}</span><Stroke className="board-title-line" d={underline(page.title)} /></h2> : <span />}
+        {title ? <h2 key={page.serial} className="board-title">{parent?.title && <small>{parent.title} ›</small>}<span>{title}</span><Stroke className="board-title-line" d={underline(title)} /></h2> : <span />}
         {/* (A made thing's own card in the conversation is not a report to open: the thing is here on the page.) */}
-        {onReport && page !== appPage && !page.clip && page.serial !== liveId && !page.blocks.some(block => block.t === 'work') && <button type="button" className="board-report" onClick={onReport}>完整报告</button>}
+        {onReport && (page !== appPage || page.blocks.length > 0) && !page.clip && page.serial !== liveId && !page.blocks.some(block => block.t === 'work') && <button type="button" className="board-report" onClick={onReport}>完整报告</button>}
         <button type="button" className="board-close" aria-label="收起画面" onClick={onClose}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
@@ -1594,9 +1596,9 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
       <div className="board-track" ref={track} onScroll={onScroll} onClick={tv ? enterContent : undefined}
         onKeyDown={tv ? event => { if (event.key === 'Enter') enterContent(event); } : undefined}>
         {pages.map((item, index) => (
-          <div key={item.serial} className="board-page" data-lesson={item.lesson || undefined} data-current={index === inView || undefined} aria-hidden={index !== inView || undefined}>
+          <div key={item === appPage && app.fromBlank ? "live-first" : item.serial} className="board-page" data-lesson={item.lesson || undefined} data-current={index === inView || undefined} aria-hidden={index !== inView || undefined}>
             <BoardGuard retry={`${item.serial}:${item.rev}`}>
-              {item === appPage ? <BoardApp app={app} visible={index === inView && !hidden}/> : item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} />}
+              {item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} app={item === appPage ? app : null} visible={index === inView && !hidden} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} />}
             </BoardGuard>
           </div>
         ))}

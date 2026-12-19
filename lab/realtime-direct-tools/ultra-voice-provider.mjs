@@ -214,8 +214,8 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
   }
   // Join split names by index before the SDK opens a call. A name can
   // start with a real tool's name and still be unknown. Text stays live.
-  async *joinNames(stream) {
-    const names = new Map(), pending = [];
+  async *joinNames(stream, preparing) {
+    const names = new Map(), pending = [], prefixes = new Map();
     for await (const chunk of stream) {
       const choice = chunk.choices?.[0], calls = choice?.delta?.tool_calls;
       if (calls?.length) {
@@ -223,6 +223,15 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
           if (!fn?.name || index == null) continue;
           if (!names.has(index)) names.set(index, fn);
           else { names.get(index).name += fn.name; delete fn.name; }
+        }
+        // The SDK deliberately sees only joined names. While a component is
+        // still being written, send one inert cue through the *same* draft
+        // stream as speech. No HTML, arguments or tool execution cross here.
+        if (preparing) for (const {index, function: fn} of calls) {
+          if (names.get(index)?.name !== 'show_app' || !fn?.arguments) continue;
+          const prefix = ((prefixes.get(index) || '') + fn.arguments).slice(0,1024);
+          if (/"html"\s*:\s*"/u.test(prefix)) { preparing(); preparing = null; break; }
+          prefixes.set(index,prefix);
         }
         pending.push(...calls);
         delete choice.delta.tool_calls;
@@ -233,7 +242,7 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
     }
   }
   processStreamChunks(stream, options, state) {
-    return super.processStreamChunks(this.joinNames(stream), options, state);
+    return super.processStreamChunks(this.joinNames(stream, this.preparing), options, state);
   }
 }
 
@@ -260,7 +269,7 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
   const shared = makeAdapter();
   return function chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher, workspace}) {
     const steps = workspace ? 16 : defaultSteps;
-    const adapter = dispatcher ? makeAdapter(dispatcher) : shared;
+    let adapter;
     let operation, output, stop, gate, afterTools, malformed, results;
     const cancel = () => {
       gate?.resolve();
@@ -326,6 +335,8 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
       const keep = slot === workspace;
       slot.busy = true;
       slot.voice = voice;
+      adapter = slot.adapter ??= dispatcher || workspace?.app ? makeAdapter(dispatcher) : shared;
+      if (workspace?.app) adapter.preparing = () => output?.enqueue({type:'app-draft'});
       const host = slot.host ??= createHarnessHost({persistence: memoryPersistence(),
         logger: {debug() {}, info() {}, warn() {}, error() {}}});
       try {
@@ -351,6 +362,7 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
         stop.removeEventListener('abort', cancel);
         slot.busy = false;
         slot.voice = null;
+        if (workspace?.app) adapter.preparing = null;
         if (!keep) await host.close();
       }
     }
@@ -1202,6 +1214,7 @@ export class UltraVoiceBridge {
       if (response.held) response.board = board;
       else this.request.onBoardNotes(board);
     };
+    let discardDraft;
     let text = '', calls = null, confirm, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
     try {
       // Prepared speech follows the same ordered TTS, interruption, tool
@@ -1220,6 +1233,10 @@ export class UltraVoiceBridge {
           usage = item.usage;
           if (!result && Number.isSafeInteger(usage?.promptTokens) && usage.promptTokens > 0)
             this.promptSample = {tokens: usage.promptTokens, weight: promptWeight};
+        }
+        else if (item.type === 'app-draft') {
+          if (!response.held && !response.behind && !result && !leadIn && (!response.floor || response.floorAnswered))
+            discardDraft ??= this.workspace?.preparing?.();
         }
         else if (item.type === 'tools' && (result || leadIn)) { item.confirm(); break; }
         else if (item.type === 'tools') {
@@ -1254,6 +1271,7 @@ export class UltraVoiceBridge {
     // What Ultra made of words over V's speech (or after it): its kind only, never its words.
     // (Whether it was over V's speech is taken from how the round began: the verdict turns a floor reply into a plain one.)
     const weighed = kind => { if (floor || listening) this.request.onDiagnostic?.({stage: 'ultra-floor', kind, after: !floor, ms: Math.round(this.now() - started), ...(failure ? {status: Number(String(failure?.message ?? '').match(/HTTP (\d{3})/u)?.[1] ?? 0)} : {})}); };
+    if (!response.live || !calls || dashed) discardDraft?.();
     if (!response.live) { weighed('stopped'); return; }
     if (dashed) calls = null;
     let rest = dashed ? '' : hints.push(thought.flush()).speech;
@@ -1306,6 +1324,7 @@ export class UltraVoiceBridge {
       }
       const turn = this.turnSeq, available = this.tools;
       if (confirm?.((receipts, results, listen) => {
+        discardDraft?.();
         for (const {id} of calls) this.calls.delete(id);
         if (this.history.includes(response.message)) {
           for (const receipt of receipts) {
@@ -1317,8 +1336,16 @@ export class UltraVoiceBridge {
       })) {
         response.toolsCalled = true;
         for (const {id} of calls) this.calls.set(id, {started: this.now()});
-        response.message.tool_calls = calls;
-      }
+        // The workspace holds the source. Keep only the tool intent in
+        // context; the paired receipt carries the file and live screen text.
+        response.message.tool_calls = calls.map(call => {
+          if (call.function.name !== 'show_app' || !this.workspace) return call;
+          try {
+            const {html, ...args} = JSON.parse(call.function.arguments);
+            return html == null ? call : {...call, function:{...call.function, arguments:JSON.stringify(args)}};
+          } catch { return call; }
+        });
+      } else discardDraft?.();
       this.history.push(response.message);
     }
     const unhinted = this.boardNotes && !this.goal?.preparedSlides && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
