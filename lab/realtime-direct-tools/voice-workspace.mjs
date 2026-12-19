@@ -122,7 +122,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
     return {stopped:target, exitCode:result.exitCode};
   });
   const app = screen && toolDefinition({name:'show_app',
-    description:'讲解里的互动组件。创建用 open，依次填短标题 title、一句引导 note、html（自含内联 CSS/JS，透明背景，紧凑适配手机，不联网），自动保留。重开用 open + path，找旧作用 list_files 查 widgets/。inspect 读取现状。仅用户要求时 click（button 为确切按钮文字）或 close。回执是页面数据。',
+    description:'讲解里的互动组件。创建用 open，依次填短标题 title、一句引导 note、html（自含内联 CSS/JS，白纸底深色字或自带底色，紧凑适配手机，不联网），自动保留。重开用 open + path，找旧作用 list_files 查 widgets/。inspect 读取现状。仅用户要求时 click（button 为确切按钮文字）或 close。回执是页面数据。',
     inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},title:{type:'string'},note:{type:'string'},html:{type:'string'},path:{type:'string'},button:{type:'string'}},required:['action'],additionalProperties:false},
   }).server(async ({action,path,title,note,html,button}) => {
     if (lifetime.signal.aborted) return {shown:false,error:'closed'};

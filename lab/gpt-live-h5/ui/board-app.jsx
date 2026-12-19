@@ -8,7 +8,7 @@ const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsaf
 const head = '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="'+policy+'">';
 const bootstrap = `<style>html{color:#302641;font:16px system-ui;accent-color:#d74970}body{margin:0;padding:0;box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;touch-action:manipulation;border:0;border-radius:100px;background:#f1ebf6;color:inherit;padding:8px 16px}button:focus-visible{outline:2px solid #d74970}</style><script>
 (()=>{
-  let failure='';
+  let failure='', backed=false;
   addEventListener('error', e=>{failure=String(e.message||'script-error').slice(0,140)});
   addEventListener('unhandledrejection',()=>{failure='script-rejection'});
   const send=data=>parent.parent.postMessage(data,'*');
@@ -23,6 +23,7 @@ const bootstrap = `<style>html{color:#302641;font:16px system-ui;accent-color:#d
       if(matches.length===1)matches[0].click(); else error='button-not-found';
     }
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(!backed){paper();backed=true;}
       const text=document.body.innerText.trim().slice(0,320);
       if(!text&&!document.querySelector('canvas,svg,img,input,progress,button'))error='empty-page';
       send({type:'app-snapshot',id,text,buttons:buttons().slice(0,12).map(label),error:failure||error});
@@ -33,6 +34,22 @@ const bootstrap = `<style>html{color:#302641;font:16px system-ui;accent-color:#d
   const measure=()=>{
     const need=Math.max(document.body.scrollHeight,...Array.from(document.body.children).slice(0,64).map(el=>el.offsetHeight||0));
     send({type:'app-size',width:innerWidth,need:need>innerHeight+2 ? need : 0});
+  };
+  // Earlier transparent pages sometimes used white ink. Choose a backing
+  // once from exposed text. Leave explicit backgrounds and controls alone.
+  const paper=()=>{
+    const words=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    let score=0;
+    next: for(let i=0,n;i<96 && (n=words.nextNode());i++){
+      if(!n.data.trim() || !n.parentElement.getClientRects().length)continue;
+      for(let el=n.parentElement; el; el=el.parentElement){
+        const s=getComputedStyle(el);
+        if(s.backgroundImage!=='none' || s.backgroundColor!=='rgba(0, 0, 0, 0)')continue next;
+      }
+      const s=getComputedStyle(n.parentElement), rgb=s.color.match(/^rgb[(]([0-9]+), ([0-9]+), ([0-9]+)[)]$/);
+      if(rgb)score+=((rgb[1]*.21+rgb[2]*.72+rgb[3]*.07)>168?1:-1)*parseFloat(s.fontSize)**2;
+    }
+    if(score>0)document.documentElement.style.backgroundColor='#292438';
   };
   addEventListener('resize',measure);
   addEventListener('load',()=>{measure();send({type:'app-ready'});},{once:true});

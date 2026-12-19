@@ -2892,6 +2892,9 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board .board-widget-draft path { stroke-dasharray:1; animation:widget-pen 2.3s ease-in-out infinite; }
 .board .board-widget-draft path + path { animation-delay:.36s; }
 @keyframes widget-pen { 0%{stroke-dashoffset:1} 55%,80%{stroke-dashoffset:0} 100%{stroke-dashoffset:-1} }
+.board-widget-history { display:flex; gap:10px; align-items:center; color:var(--ink-soft); font:500 15px/1.4 var(--hand); margin:0 4px; grid-column:1 / -1; }
+.board-widget-history::after { content:''; flex:1; border-top:1px dashed #cfc2d8; }
+.board-body[data-lay="side"] .board-widget-history { display:none; }
 .board-widget figcaption { display:flex; align-items:center; gap:12px; padding:0 4px; min-height:38px; }
 .board-widget figcaption span { flex:1; min-width:0; color:var(--ink); font:500 16px/1.4 var(--hand); overflow-wrap:anywhere; }
 .board-widget figcaption button { display:inline-flex; align-items:center; gap:3px; min-height:38px; padding:0 2px; font-size:13px; color:var(--ink-soft); }
