@@ -2,15 +2,25 @@
 
 Ultra is the default for personal calls in the [December 13 release](releases/voice-ultra-20261213/release.json). SeedRealtime and GPT Live 1.1 remain available. Ultra and the Doubao models call functions directly. GPT Live hands a sentence to the router, which chooses the tool. The service owns permissions and execution for all of them. See [the turn-taking review and offline comparisons](research/natural-turns-20261213.md) for the separate candidate under test.
 
-## GPT Live 1.2 audio candidate
+## GPT Live 1.2 candidate
 
 Enable `VOICE_ENABLE_GPT_LIVE_12=1` with `VOICE_GPT_LIVE_AUTH=gateway` or the existing private Codex login file. The phone catalog ID is `gpt-live-12`. Set `VOICE_DEFAULT_MODEL=gpt-live-12` only where it should be the default. The 1.1 switch and its legacy `VOICE_GPT_LIVE_MODEL` override are independent.
 
-The server requests `gpt-live-1.2-codex` on the Codex subscription over WebRTC. It keeps the credentials and relays audio to web and iOS. There is no API-key fallback for voice. The existing delegation router, judgments, board and tools keep their separate configuration and billing. Video is off by default. Device permissions are unchanged.
+The server requests `gpt-live-1.2-codex` on the Codex subscription over WebRTC. It keeps the credentials and relays audio to web and iOS. An audio-only call never falls back to API billing. The existing delegation router, judgments, board and tools keep their separate configuration and billing. Video is off by default. Device permissions are unchanged.
 
 A synthetic Mandarin call with Sol on December 19 reached `session.started` and returned a spoken answer. That event did not echo a model ID. Tanyang and Bailin returned an HTTP 201 followed by a sideband 404, so the picker keeps the established voices.
 
-### Experimental video transport
+### Subscription audio with API video
+
+Set `VOICE_GPT_LIVE_12_VIDEO=api` and provide `VOICE_GPT_LIVE_12_VIDEO_API_KEY` in the private service environment. Without both, no API video session can open. Use a project key with Live access. The phone advertises metered video before dialing. The server still requires the usual camera permissions and FFmpeg with libx264. Audio-only calls use the selected Codex voice.
+
+The first shared JPEG (including a shared still) opens a separate [Live WebRTC session](https://developers.openai.com/api/docs/guides/voice-webrtc) with `gpt-live-1.2` and Tanyang. Sol was refused on the API. The phone keeps its call ID and socket. Only one upstream receives the caller's speech at a time. The subscription stays connected during video. The API sideband uses the same task router. Camera off, hangup, failure or 12 seconds without a delivered picture releases the API leg. A refusal blocks automatic attempts until camera off. API startup and active time may both incur charges. Disable by unsetting the video mode.
+
+The relay uses [role-tagged text history](https://developers.openai.com/api/docs/guides/live-conversations) for the current conversation (up to 48 recent lines under a size limit), forwards late transcripts, and returns recent video dialogue as context on the original subscription session. It sends no prior frames back to Codex. This carries spoken observations, not the model's internal state. Camera startup buffers at most two seconds of microphone input. Opening during sustained speech or closing before a sentence has been transcribed can lose part of a turn.
+
+On December 19 the same H.264 sender and synthetic cards failed via Codex and succeeded via API. One synthetic Mandarin phone call verified a spoken passphrase, two API camera sessions with different cards, and both subscription follow-ups. A second check opened video before the passphrase transcript arrived and verified both directions. No personal camera, tools, physical-device permissions or long-call recovery were tested.
+
+### Experimental subscription-only video transport
 
 `VOICE_GPT_LIVE_12_VIDEO=1` adds H.264 to the same upstream WebRTC session as Opus. It requires `VOICE_ENABLE_GPT_LIVE_12=1` and FFmpeg with libx264 on the service host. The existing web and App camera relay supplies adaptive JPEG frames. The server encodes independent keyframes, repeats a sharp frame on a still-scene heartbeat and stops on camera close or inactivity. It never hands the call to SeedRealtime. Disabling the switch restores the audio-only profile.
 

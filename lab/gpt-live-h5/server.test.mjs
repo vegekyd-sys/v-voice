@@ -744,3 +744,16 @@ test('GPT Live video awaits RTP submission and discards a frame still in flight 
  directVoice.sendImage=async()=>false;assert.equal((await post()).status,409);
  directVoice.sendImage=async()=>true;assert.equal((await post()).status,200);
 });
+
+test('hybrid GPT Live declares metered video without exposing any API credential to the phone',async t=>{
+ const gateway={request:async()=>{throw Error('no dial')}};
+ const env={VOICE_ENABLE_GPT_LIVE_12:'1',VOICE_GPT_LIVE_AUTH:'gateway',VOICE_GPT_LIVE_12_VIDEO:'api',VOICE_GPT_LIVE_12_VIDEO_API_KEY:'fixture-server-only'};
+ const directVoice=createDirectVoiceService({gateway,wsModule:await import('ws'),gptLive:gptLiveFromEnv(env,{gatewayRequest:gateway.request})});
+ const f=await fixture(t,{directVoice,enableGptLive12:true,defaultModel:'gpt-live-12'});
+ const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+ const m=status.models.find(x=>x.id==='gpt-live-12');
+ assert.equal(m.directVision,true);
+ assert.deepEqual([m.billing,m.audioBilling,m.videoBilling,m.videoVoice],['hybrid','subscription','api','tanyang']);
+ assert.match(m.label,/按量计费/);
+ assert(!JSON.stringify(status).includes('fixture-server-only'));
+});
