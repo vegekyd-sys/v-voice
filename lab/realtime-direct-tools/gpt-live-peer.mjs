@@ -44,9 +44,13 @@ export class GptLivePeer {
     this.peer.onTrack.subscribe(track=>this.attach(track));
     this.peer.connectionStateChange.subscribe(state=>{
       if(this.closed)return;
+      // A sideband may have started before ICE. Its readiness check runs synchronously here.
+      const lost=['failed','disconnected','closed'].includes(state);
+      if(state==='connected')this.connected=true;
+      else if(lost)this.connected=false;
       this.onState(state);
-      if(state==='connected'){this.connected=true;this.pump();}
-      else if(['failed','disconnected','closed'].includes(state)){this.connected=false;this.onError(Error(`GPT Live 媒体连接${state==='failed'?'失败':'已断开'}`));}
+      if(state==='connected')this.pump();
+      else if(lost){this.onError(Error(`GPT Live 媒体连接${state==='failed'?'失败':'已断开'}`));}
     });
   }
   async offer(){

@@ -756,4 +756,7 @@ test('hybrid GPT Live declares metered video without exposing any API credential
  assert.deepEqual([m.billing,m.audioBilling,m.videoBilling,m.videoVoice],['hybrid','subscription','api','selected']);
  assert.match(m.label,/按量计费/);
  assert(!JSON.stringify(status).includes('fixture-server-only'));
+ const r=await(await f.request('session',{model:m.id,voice:'sol',inputPolicy:'native'})).json();
+ assert.equal(r.localSpeechYield,'duck');
+ assert.equal((await f.request('close',{voiceSessionId:r.voiceSessionId})).status,200);
 });

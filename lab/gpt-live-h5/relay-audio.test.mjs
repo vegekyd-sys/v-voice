@@ -672,3 +672,24 @@ test('a gap after an early start is counted through clears and disables early st
   f.pump(48*1250);
   assert.deepEqual([f.relay.stats.burstStarts,f.relay.stats.burstUnderflows],[1,1]);
 });
+
+test('local speech softens a relayed answer before confirmation without losing samples or muting its successor',async t=>{
+ const f=await fixture(t,'gpt-live-12',false,{reservation:{localSpeechYield:'duck'}});
+ const mic=f.nodes.find(n=>n.name==='v-direct-mic');
+ const frame=value=>Buffer.from(pcm(48000,value).buffer).toString('base64');
+ f.event({type:'audio',responseId:'long',sequence:1,sampleRate:24000,audio:frame(8192)});
+ assert(f.pump(19200).some(x=>x===.25));
+ for(let i=0;i<6;i++)mic.port.onmessage({data:voiceFrame()});
+ assert.equal(f.relay.stats.nativePauses,0);
+ mic.port.onmessage({data:voiceFrame()});
+ assert.equal(f.relay.stats.nativePauses,1);
+ assert(Math.abs(f.pump(19200).at(-1)-.25*DUCK_GAIN)<1e-3);
+ for(let i=0;i<16;i++)mic.port.onmessage({data:new Int16Array(480).buffer});
+ assert(Math.abs(f.pump(19200).at(-1)-.25)<1e-3);
+ assert.equal(f.relay.stats.clears,0);
+ assert(!f.sent.some(x=>typeof x==='string'&&JSON.parse(x).type==='barge-in'));
+ for(let i=0;i<7;i++)mic.port.onmessage({data:voiceFrame()});
+ f.event({type:'audio.clear',reason:'barge-in',retiredResponseId:'long'});
+ f.event({type:'audio',responseId:'next',sequence:2,sampleRate:24000,audio:frame(-8192)});
+ assert.equal(f.pump(19200).at(-1),-.25);
+});
