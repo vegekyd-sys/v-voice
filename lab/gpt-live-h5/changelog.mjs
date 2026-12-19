@@ -229,10 +229,10 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
-    version:'voice-gpt-live-12.20261219.1',date:'2026-12-19',
+    version:'voice-gpt-live-12.20261219.2',date:'2026-12-19',
     title:'GPT Live 1.2 能看镜头了',status:'released',
     items:[
-      'GPT Live 1.2 替换了 1.1。聊到一半打开或关闭镜头，V 会用你选的声音接着聊。网页上插话时，V 会先放低音量。',
+      'GPT Live 1.2 替换了 1.1。首页和下拉菜单只显示模型名称。聊到一半打开或关闭镜头，V 会用你选的声音接着聊。网页上插话时，V 会先放低音量。',
       '可以问 V 眼前有什么，也可以说“我们俩合个影”，把镜头画面和 V 放进同一张图。小字看不清时，可以请后台再仔细看看。',
       '语音走 Codex 订阅。打开镜头或共享照片时，画面和当前发言的文字提示会交给 OpenAI 视频 API，按量计费。关闭共享即可结束视频连接。',
     ],
