@@ -49,7 +49,7 @@ names.push('lab/gpt-live-h5/dial-connection.mjs');
 names.push('lib/terminal-context.mjs','lib/device-requests.mjs','lab/gpt-live-h5/device-location.mjs','scripts/device-call.mjs','skills/device-use/SKILL.md');
 names.push('lab/robot/robot-semantics.mjs');
 names.push('lab/realtime-direct-tools/idle-hangup.mjs');
-names.push(...['peer','provider','router','auth'].map(n=>`lab/realtime-direct-tools/gpt-live-${n}.mjs`));
+names.push(...['peer','provider','router','auth','video'].map(n=>`lab/realtime-direct-tools/gpt-live-${n}.mjs`));
 // What differs between voice models, asked by session.mjs and the GPT Live bridge (docs/model-capabilities.md).
 names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-tools/seedrealtime-provider.mjs','lab/realtime-direct-tools/gemini-live-provider.mjs','lab/realtime-direct-tools/ultra-voice-provider.mjs');
 // What the caller types, said aloud for a model that answers speech only (typedInput).

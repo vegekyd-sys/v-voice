@@ -6,9 +6,15 @@ Ultra is the default for personal calls in the [December 13 release](releases/vo
 
 Enable `VOICE_ENABLE_GPT_LIVE_12=1` with `VOICE_GPT_LIVE_AUTH=gateway` or the existing private Codex login file. The phone catalog ID is `gpt-live-12`. Set `VOICE_DEFAULT_MODEL=gpt-live-12` only where it should be the default. The 1.1 switch and its legacy `VOICE_GPT_LIVE_MODEL` override are independent.
 
-The server requests `gpt-live-1.2-codex` on the Codex subscription over WebRTC. It keeps the credentials and relays audio to web and iOS. There is no API-key fallback for voice. The existing delegation router, judgments, board and tools keep their separate configuration and billing. No video track or new device permissions are enabled.
+The server requests `gpt-live-1.2-codex` on the Codex subscription over WebRTC. It keeps the credentials and relays audio to web and iOS. There is no API-key fallback for voice. The existing delegation router, judgments, board and tools keep their separate configuration and billing. Video is off by default. Device permissions are unchanged.
 
 A synthetic Mandarin call with Sol on December 19 reached `session.started` and returned a spoken answer. That event did not echo a model ID. Tanyang and Bailin returned an HTTP 201 followed by a sideband 404, so the picker keeps the established voices.
+
+### Experimental video transport
+
+`VOICE_GPT_LIVE_12_VIDEO=1` adds H.264 to the same upstream WebRTC session as Opus. It requires `VOICE_ENABLE_GPT_LIVE_12=1` and FFmpeg with libx264 on the service host. The existing web and App camera relay supplies adaptive JPEG frames. The server encodes independent keyframes, repeats a sharp frame on a still-scene heartbeat and stops on camera close or inactivity. It never hands the call to SeedRealtime. Disabling the switch restores the audio-only profile.
+
+**Keep the switch off for normal calls.** On December 19 the Codex endpoint accepted a receive-only H.264 answer and reported receipt of video packets. Two WebRTC implementations failed a synthetic digit-reading check. Treat a successful upload as transport evidence only. Before enabling, require the model to identify two different unseen test cards across camera stop and restart on one call. Verify speech continues with the camera off and that earlier frames are treated as history. See the [WebRTC video guide](https://developers.openai.com/api/docs/guides/voice-webrtc) and [ChatGPT Voice availability](https://help.openai.com/en/articles/20001274-chatgpt-voice).
 
 ## SeedRealtime camera and transport
 

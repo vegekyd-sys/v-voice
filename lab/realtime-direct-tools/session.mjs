@@ -350,10 +350,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   };
   const websocketServer=new wsModule.WebSocketServer({noServer:true,maxPayload:65536});
   if(gptLive)gptLive={...gptLive,voice:gptLiveVoice(gptLive.voice)};
+  // A separately enabled profile: accepting SDP does not prove the subscription can see.
+  const liveVideo=id=>modelTraits(id).videoInput==='h264'&&gptLive?.video12===true;
   const liveConfigured=id=>typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function'&&
     (id==='gpt-live-12'?gptLive.enabled12===true:gptLive.enabled11!==false);
   const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&ultra?.asrKey):id==='grok'&&Boolean(apiKeys.grok);
-  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...(m.id==='ultra'&&apiKeys.seedrealtime?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',nativeTransport:'gateway-relay'}));
+  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...((m.id==='ultra'&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   // Every stored lesson uses the same goal engine.
   const goalMode=s=>Boolean(lessonGoal)&&traitsOf(s).callGoals===true;
@@ -523,7 +525,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // How a call's model takes part (capabilities.mjs). GPT Live explains and tells stories in its own voice
   // and words, and the page draws along with what it says: a script written by another model and read out
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
-  const traitsOf=s=>isGptLive(s.model)&&gptLive?.scriptedLessons===true?{...traitsFor(s.model),explains:'lesson'}:traitsFor(s.model);
+  const traitsOf=s=>{
+    const base=traitsFor(s.model);
+    if(!isGptLive(s.model))return base;
+    return {...base,...(gptLive?.scriptedLessons?{explains:'lesson'}:{}),...(s.liveVideo?{directVision:true,sharpFrames:true}:{})};
+  };
   // The traits of the voice that has the call now: SeedRealtime's while it has an Ultra call with the camera on
   // (camera-handover.mjs), so everything done for it on its own calls is done for it there too (12-13, Tianyi's call: a
   // picture of V as the card dealer was made without V's look or the table, as the subjects were not weighed for it).
@@ -720,7 +726,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
       if(!publicVoice)callGateway={async request(){throw Error('当前通话没有账号工具权限');}};
     }
-    const s={improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
+    const s={improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
     // Worker-owned IDs live in a different native registry. Their exact Worker
     // controller is responsible for cleanup; Gateway process is never fallback.
@@ -742,7 +748,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       audit({type:'call.resumed',voiceSessionId:s.id,...resumed});
       const tail=lostTails.get(sessionKey);
       if(tail&&Date.now()-tail.at<LOST_TAIL_MS&&tail.model===model&&
-        (!traitsFor(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall)){
+        (!traitsOf(s).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall)){
         lostTails.delete(sessionKey);
         s.resume=tail.words();s.resumedTail=tail;
       }
@@ -1798,7 +1804,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
-      if(isGptLive(s.model))return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:s.providerModel,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
+      if(isGptLive(s.model))return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:s.providerModel,video:s.liveVideo,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(entries,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
         screen:shelfFor(s)?()=>assets.context(s.id):null,
@@ -2027,6 +2033,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
         if(!s.sharpFrameAt||Date.now()-s.sharpFrameAt>LIVE_FRAME_STALE_MS)return false;
         s.sharpFrameAt=Date.now();if(s.frameUse)frames.touch(s.id);
+        if(s.liveVideo)return s.bridge?.repeatImage?.()??false;
         s.bridge?.repeatImage?.();
         return true;
       }
@@ -2042,8 +2049,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
         // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
         s.bridge?.holdFrame?.(jpeg);
-        return kind==='detail';
+        return !s.liveVideo&&kind==='detail';
       }
+      // Confirm a video frame only after encoding and sending its RTP packets.
+      if(s.liveVideo)return s.bridge?.sendImage?.(jpeg,{still})??false;
       return s.bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
     },
     /**
@@ -2051,7 +2060,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
      * to the setting the call has once it is switched, or null where the call's model has no such switch.
      */
     /** The page closed the camera (a voice that has the call only while it is on gives it back now). */
-    cameraOff(id){const s=sessions.get(id);if(!current(s))return false;return s.bridge?.cameraOff?.()===true;},
+    cameraOff(id){
+      const s=sessions.get(id);if(!current(s))return false;
+      if(s.liveVideo){s.sharpFrameAt=null;frames.clear(id);}
+      return s.bridge?.cameraOff?.()===true;
+    },
     async setProactive(id,on){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).proactiveSpeech!==true||typeof s.bridge?.setProactive!=='function')return null;
       const next=(await s.bridge.setProactive(on===true))===true;

@@ -1,3 +1,4 @@
+import {GptLiveVideo,VIDEO_PT} from './gpt-live-video.mjs';
 import {PcmResampler} from './pcm-input.mjs';
 export {PcmResampler};
 import {randomInt} from 'node:crypto';
@@ -26,10 +27,15 @@ const forward=(expected,sequence)=>sequence-expected+65536&65535;
 
 export class GptLivePeer {
   // `werift` and `OpusScript` are injected so tests run without a network stack.
-  constructor({werift,OpusScript,inputSampleRate=24000,onAudio=()=>{},onError=()=>{},onState=()=>{},iceServers,now=()=>Date.now()}){
+  constructor({werift,OpusScript,video=false,onVideoState,encodeVideo,inputSampleRate=24000,onAudio=()=>{},onError=()=>{},onState=()=>{},iceServers,now=()=>Date.now()}){
     Object.assign(this,{werift,OpusScript,onAudio,onError,onState,now});
-    this.peer=new werift.RTCPeerConnection({codecs:{audio:[werift.useOPUS({payloadType:PAYLOAD_TYPE})],video:[]},...(iceServers?{iceServers}:{})});
+    this.peer=new werift.RTCPeerConnection({codecs:{audio:[werift.useOPUS({payloadType:PAYLOAD_TYPE})],video:video?[werift.useH264({payloadType:VIDEO_PT})]:[]},...(iceServers?{iceServers}:{})});
     this.transceiver=this.peer.addTransceiver('audio',{direction:'sendrecv'});
+    // Negotiate before the offer, without opening a camera or sending pixels.
+    if(video){
+      this.videoTrack=this.peer.addTransceiver('video',{direction:'sendonly'});
+      this.videoOptions={werift,now,onState:onVideoState,encode:encodeVideo};
+    }
     this.encoder=new OpusScript(WIRE_RATE,WIRE_CHANNELS,OpusScript.Application.VOIP);
     this.input=new PcmResampler(inputSampleRate,WIRE_RATE);
     this.pending=Buffer.alloc(0);this.sequence=randomInt(65536);this.timestamp=randomInt(4294967296);
@@ -50,6 +56,11 @@ export class GptLivePeer {
   async answer(sdp){
     await this.peer.setRemoteDescription({type:'answer',sdp});
     this.attach(this.transceiver.receiver.track);
+    if(this.closed||!this.videoTrack)return;
+    const {currentDirection,sender}=this.videoTrack;
+    if(currentDirection==='sendonly'&&sender.codec?.mimeType?.toLowerCase()==='video/h264')
+      this.video=new GptLiveVideo({...this.videoOptions,sender});
+    else this.videoOptions.onState?.('rejected');
   }
   // Microphone PCM (mono, the session's input rate). Paced out by the pump at 20 ms.
   sendAudio(bytes){
@@ -176,6 +187,7 @@ export class GptLivePeer {
   }
   close(){
     if(this.closed)return;this.closed=true;this.connected=false;
+    this.video?.close();
     clearInterval(this.timer);this.pending=Buffer.alloc(0);
     for(const stream of this.streams.values()){clearTimeout(stream.timer);stream.packets.clear();try{stream.decoder.delete();}catch{}}
     this.streams.clear();this.current=null;

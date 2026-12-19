@@ -173,8 +173,9 @@ export function gptLiveInitialItems(instructions){
 const verbatim=text=>`原样念出 <say> 里的内容，不加开场白，不解释，不改写，不省略：<say>${text}</say>`;
 
 export class GptLiveBridge {
-  constructor(request,{createWebSocket,resolveAuth,route,loadMedia,fetchImpl=fetch,model=GPT_LIVE_MODEL,voice=GPT_LIVE_VOICE,notes='',screen=null,judge=null,resume=null,display=true,connectTimeoutMs=25000,pollGapMs=1500,now=()=>Date.now()}){
+  constructor(request,{createWebSocket,resolveAuth,route,loadMedia,fetchImpl=fetch,model=GPT_LIVE_MODEL,video=false,voice=GPT_LIVE_VOICE,notes='',screen=null,judge=null,resume=null,display=true,connectTimeoutMs=25000,pollGapMs=1500,now=()=>Date.now()}){
     Object.assign(this,{request,createWebSocket,resolveAuth,route,loadMedia,fetchImpl,model,voice:gptLiveVoice(voice),notes,screen,judge,resume,display,connectTimeoutMs,pollGapMs,now});
+    this.video=video===true&&model===GPT_LIVE_12_MODEL;
     this.delegations=new Map();this.background=new Set();this.follows=new Map();this.abort=new AbortController();
     this.early=[];this.earlyMs=0;this.earlyLoudAt=-Infinity;this.pauseMs=Infinity;this.lateMs=0;
     this.retiredReplies = new Set();
@@ -197,7 +198,7 @@ export class GptLiveBridge {
       if(!auth?.token||!auth.accountId)return this.fail('GPT Live 登录凭据不可用，请稍后重试');
       const {werift,OpusScript}=await this.loadMedia();
       if(this.closed)return;
-      this.peer=new GptLivePeer({werift,OpusScript,now:this.now,inputSampleRate:this.request.inputSampleRate===16000?16000:24000,
+      this.peer=new GptLivePeer({werift,OpusScript,now:this.now,video:this.video,onVideoState:state=>this.videoState(state),inputSampleRate:this.request.inputSampleRate===16000?16000:24000,
         onAudio:pcm=>this.audio(pcm),onError:error=>this.fail(error.message),
         onState:state=>{this.mediaState=state;this.request.onDiagnostic?.({stage:`media-${state}`,elapsedMs:Math.round(this.now()-this.startedAt)});if(state==='connected')clearTimeout(this.mediaTimer);}});
       const headers={Authorization:`Bearer ${auth.token}`,'chatgpt-account-id':auth.accountId,'OpenAI-Alpha':'quicksilver=v2','session-id':randomUUID(),'thread-id':randomUUID(),'x-session-id':randomUUID()};
@@ -238,6 +239,21 @@ export class GptLiveBridge {
   target(callId){const entry=this.delegations.get(callId);return entry&&entry.state!=='done'?this.on(callId):{};}
   // A call this service started itself has no delegation on the wire: what it yields is said to the session.
   on(callId){return this.delegations.get(callId)?.own?{}:{delegationId:callId};}
+  videoState(state){
+    this.request.onDiagnostic?.({stage:'video-'+state});
+    if(!this.ready||this.closed||state==='rejected')return;
+    const fact=state==='off'?'画面共享已停止，先前的画面属于历史，不能当作现在的画面。'
+      :state==='photo'?'用户发来一张静态照片。':'用户已开始共享摄像头，请以新到的视频帧为准。';
+    this.append(fact+'无需播报状态变化。直接根据实际看到的内容回答，没看清就如实说明。');
+  }
+  sendImage(jpeg,options){
+    return this.ready&&!this.closed&&this.peer?.connected===true&&this.peer.video?.send(jpeg,options);
+  }
+  repeatImage(){return this.ready&&!this.closed&&this.peer?.connected===true&&this.peer.video?.repeat();}
+  cameraOff(){
+    if(!this.peer?.video)return false;
+    this.peer.video.stop();return true;
+  }
   sendAudio(bytes){if(!this.ready||this.closed)return;this.peer?.sendAudio(bytes);if(this.ending)this.listen(bytes);}
   // Is the caller audibly saying something? Asked only while the call is being hung up (`endingHeld`):
   // a run of loud audio, not one click.

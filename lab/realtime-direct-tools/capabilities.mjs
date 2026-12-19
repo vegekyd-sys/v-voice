@@ -114,7 +114,8 @@ export const MODEL_TRAITS=Object.freeze({
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
   ultra:Object.freeze({liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
   'gpt-live-11':GPT_LIVE_TRAITS,
-  'gpt-live-12':GPT_LIVE_TRAITS,
+  // This is the upstream transport. Only video-enabled servers advertise directVision.
+  'gpt-live-12':Object.freeze({...GPT_LIVE_TRAITS,videoInput:'h264'}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */

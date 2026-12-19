@@ -324,6 +324,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   const conversationPresentation=binding=>{const context=voiceAccessContext(binding,{publicEnabled:iosPublicEntry,publicTools});return {name:context.conversationLabel,kind:binding.kind,replySync:binding.replySync,accountLabel:context.accountLabel,entryKind:context.entryKind,scopeNote:context.scopeNote};};
   // SeedRealtime and its live camera: the owner's entry and every Feishu group or DM phone (a caller Gateway admitted).
   // Unidentified guests and Public do not get it. Making pictures and keeping reference images stay with the owner (ownerMedia, referenceAllowed).
+  // Some profiles offer a video track only on nodes explicitly testing it.
+  const directVision = id => modelTraits(id).directVision === true ||
+    (modelTraits(id).videoInput==='h264' && phoneModels().some(m=>m.id===id&&m.available&&m.directVision));
   const visionAllowed = binding => ['personal-tianyi','feishu-current'].includes(binding.permissionProfile) && phoneModels().some(m => m.directVision && m.available);
   const entryModels = binding => phoneModels().flatMap(m => {
     if (!m.directVision || visionAllowed(binding)) return [m];
@@ -465,7 +468,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     if ((!params.model || params.model === 'gpt-live') && !enableGptLiveOne) return reply(409,{error:'GPT Live One 已下线，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
     if (liveUnavailable(params.model)) return reply(409,{error:`GPT Live ${params.model === 'gpt-live-12' ? '1.2' : '1.1'} 尚未开放，请返回首页刷新后选择可用模型。`,code:'model_hidden',fallbackModel:defaultModel});
     if (params.model === 'grok' && !enableGrok) return reply(409,{error:'Grok 目前仅供测试，请返回首页刷新后选择可用模型。',code:'model_hidden',fallbackModel:defaultModel});
-    if (modelTraits(params.model).directVision && !visionAllowed(binding) && !(params.model==='ultra' && lessons)) return reply(403,{error:'这个入口尚未开放实时看图模型'});
+    if (directVision(params.model) && !visionAllowed(binding) && !(params.model==='ultra' && lessons)) return reply(403,{error:'这个入口尚未开放实时看图模型'});
     const externalCancelled=cancelled;
     cancelled=()=>externalCancelled()||Boolean(binding.cliManaged&&!agentControl?.active(binding.id));
     const visitor = hosted && req ? readVisitor(req,binding) : null;
@@ -1262,7 +1265,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if (req.method !== "POST") return json(res, 404, { error: "没有这个入口" });
       if (pathname === '/api/reference-image') {
         const active = context.active;
-        const nativeVision = modelTraits(active?.reservation?.provider).directVision === true;
+        const nativeVision = directVision(active?.reservation?.provider);
+        const cameraEpoch=active?.cameraEpoch;
         if (!active?.direct || !(nativeVision ? visionAllowed(binding) : referenceAllowed(binding)) ||
             active.reservation.voiceSessionId !== url.searchParams.get('call')) return json(res,409,{error:'参考图需要当前通话'});
         const type = req.headers['content-type'], chunks = [], receivedAt = Date.now();
@@ -1285,8 +1289,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
           const still = url.searchParams.get('still')==='1';
-          const sent = directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
-          if (!sent) return json(res,409,{error:'画面尚未送达，请稍后重试'});
+          if(!still&&cameraEpoch!==active.cameraEpoch)return json(res,409,{error:'已停止共享画面'});
+          const sent = await directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
+          if (!sent || context.active!==active || (!still&&cameraEpoch!==active.cameraEpoch)) return json(res,409,{error:'画面尚未送达，请稍后重试'});
           if (url.searchParams.get('attachment') !== '1' || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.
           // Their pixels already belong to the live model; skip the image describer.
@@ -1345,7 +1350,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(pathname==='/api/close'&&params.voiceSessionId!==context.active?.reservation.voiceSessionId&&isClosedCall(context,params.voiceSessionId)){letGo(context,params.voiceSessionId);return json(res,200,{ok:true});}
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
-      if(pathname==='/api/camera-off')return json(res,200,{handedBack:directVoice?.cameraOff?.(params.voiceSessionId)===true});
+      if(pathname==='/api/camera-off'){
+        context.active.cameraEpoch=(context.active.cameraEpoch??0)+1;
+        return json(res,200,{handedBack:directVoice?.cameraOff?.(params.voiceSessionId)===true});
+      }
       if(pathname==='/api/proactive'){
         const on=await directVoice?.setProactive?.(params.voiceSessionId,params.on===true)??null;
         return on===null?json(res,409,{error:'这个模型不能主动说话'}):json(res,200,{on});
@@ -1455,7 +1463,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if(Array.isArray(params.visible))boardAssets.visible?.(owner,params.visible);
         if (Array.isArray(params.seen)) boardAssets.seen(owner, params.seen.filter(id => typeof id === 'string' && SHELF_ID.test(id)),params.shapes);
         const state = board.state(owner);
-        return json(res,200,{...boardAssets.page(owner),...(modelTraits(context.active.reservation.provider).directVision&&visionAllowed(binding)?{referenceUpload:true}:{}),...(context.active.direct && referenceAllowed(binding) ? {referenceUpload:true} : {}),rev:state.scene.rev,...(address?{address}:{}),...(Number.isSafeInteger(params.rev)&&(params.rev!==state.scene.rev||typeof params.call==='string'&&params.call!==owner.slice(0,8))?{sync:state}:{})});
+        return json(res,200,{...boardAssets.page(owner),...(directVision(context.active.reservation.provider)&&visionAllowed(binding)?{referenceUpload:true}:{}),...(context.active.direct && referenceAllowed(binding) ? {referenceUpload:true} : {}),rev:state.scene.rev,...(address?{address}:{}),...(Number.isSafeInteger(params.rev)&&(params.rev!==state.scene.rev||typeof params.call==='string'&&params.call!==owner.slice(0,8))?{sync:state}:{})});
       }
       if (context.active.direct) {
         if (pathname === '/api/close') { await close(context); return json(res,200,{ok:true}); }

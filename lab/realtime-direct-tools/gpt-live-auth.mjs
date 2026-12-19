@@ -52,6 +52,7 @@ export function gptLiveFromEnv(env=process.env,{fetchImpl,gatewayRequest}={}){
   const complete=routerCompletionFromEnv(env,{fetchImpl});
   return {
     enabled11,enabled12,
+    video12:enabled12&&env.VOICE_GPT_LIVE_12_VIDEO==='1',
     resolveAuth:viaGateway?createGatewayGptLiveAuth({request:gatewayRequest,agentId:env.VOICE_GPT_LIVE_AUTH_AGENT||'makaron'}):createGptLiveAuth({file:env.VOICE_GPT_LIVE_AUTH_FILE}),
     // Loaded on the first call only; a service that never offers the model never loads a WebRTC stack.
     loadMedia:async()=>{const [werift,opus]=await Promise.all([import('werift'),import('opusscript')]);return {werift,OpusScript:opus.default??opus};},

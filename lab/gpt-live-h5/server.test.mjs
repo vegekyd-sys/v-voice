@@ -709,3 +709,38 @@ test('the 1.2 reservation pins the Codex model and voice on web and native, inde
  }
  assert.deepEqual(f.calls,[]);
 });
+
+test('only the enabled GPT Live 1.2 profile advertises video; no Seed credentials or extra transport needed',async t=>{
+ const gateway={request:async()=>{throw Error('no dial')}};
+ const wsModule=await import('ws');
+ for(const enabled of [false,true]){
+  const env={VOICE_ENABLE_GPT_LIVE_11:'1',VOICE_ENABLE_GPT_LIVE_12:'1',VOICE_GPT_LIVE_AUTH:'gateway',VOICE_GPT_LIVE_12_VIDEO:enabled?'1':'0'};
+  const directVoice=createDirectVoiceService({gateway,wsModule,gptLive:gptLiveFromEnv(env,{gatewayRequest:gateway.request})});
+  const f=await fixture(t,{directVoice,enableGptLive11:true,enableGptLive12:true,defaultModel:'gpt-live-12'});
+  const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+  const live=status.models.find(m=>m.id==='gpt-live-12');
+  assert.equal(Boolean(status.directVision),enabled);
+  assert.equal(Boolean(live.directVision),enabled);
+  assert.equal(live.nativeTransport,'gateway-relay');
+  assert.equal(live.billing,'subscription');
+  assert.equal(status.models.find(m=>m.id==='gpt-live-11').directVision,undefined);
+  assert.equal(status.models.some(m=>m.id==='seedrealtime'),false);
+ }
+});
+
+test('GPT Live video awaits RTP submission and discards a frame still in flight at camera-off',async t=>{
+ const owner='video-owner';let resolve,started;
+ const sending=new Promise(r=>started=r);
+ const directVoice={models:()=>[{id:'gpt-live-12',directVision:true,available:true}],
+  reserve:async()=>({voiceSessionId:owner,provider:'gpt-live-12',transport:'gateway-relay'}),
+  sendImage:async()=>{started();return new Promise(r=>resolve=r);},cameraOff:id=>id===owner,dispose:async()=>{},close:async()=>{},has:()=>true};
+ const f=await fixture(t,{directVoice,enableGptLive12:true});
+ assert.equal((await f.request('session',{model:'gpt-live-12'})).status,200);
+ const post=()=>fetch(f.url+'/api/reference-image?call='+owner,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:Buffer.from([255,216,255,217])});
+ const pending=post();await sending;
+ assert.equal((await f.request('camera-off',{voiceSessionId:'old'})).status,409);
+ assert.equal((await f.request('camera-off',{voiceSessionId:owner})).status,200);
+ resolve(true);assert.equal((await pending).status,409);
+ directVoice.sendImage=async()=>false;assert.equal((await post()).status,409);
+ directVoice.sendImage=async()=>true;assert.equal((await post()).status,200);
+});

@@ -2,6 +2,7 @@
 
 ## Unreleased — GPT Live 1.2 candidate
 
+- Add an experimental send-only H.264 track to the Codex audio session. Keep it disabled pending successful visual recognition.
 - Add GPT Live 1.2 as an opt-in audio model on the Codex subscription for web and iOS. Keep the current default and remember each GPT Live version’s voice separately.
 
 ## 2026-12-18 — Outbound connection reuse (voice-phone-transport.20261218.1)
