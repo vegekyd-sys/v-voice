@@ -1,0 +1,34 @@
+{
+  "version": "voice-ultra-reconnect.20261219.2",
+  "verifiedAt": "2026-12-19T15:19:13+08:00",
+  "sourceCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
+  "mergePRs": [
+    449
+  ],
+  "previousRunningCommit": "2f1de9f581ec89ce5babca8f429200f4c5811f2d",
+  "filesSha256": "9b2d527944c558c4930a2294b939d8201b5b1b7ae7d5aa3a80481f86e74d6c7a",
+  "iosShellRevision": "78b7a41374e056ad08f1ea5f5dcfd0ff46e6e84a5ddfbcc0ae4343542d32179f",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 15:18:11 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 15:18:22 CST"
+    }
+  },
+  "validation": [
+    "PR 和 main CI 通过，含 Android TV 构建。主测试 2665 项、音响 96 项、发布器 15 项、停声及音频对齐 26 项通过。",
+    "私人 Candidate 的浏览器使用合成麦克风输入和真实 ASR、Ultra、语音合成。强制断开连接及离线约 4 秒后可接回，核对了续播、已播完时的短提示、上下文追问、静音保持、取消重连和挂断。SeedRealtime 和 GPT Live 1.1 也完成语音问答。",
+    "两节点均就绪，发布前后 Gateway 身份和受保护配置一致。核对正式网页、电视入口、iOS 页面包和首页两版更新日志。"
+  ],
+  "limits": [
+    "保持通话页打开，短时断线时尝试重连。续播可能重复半句，录音需重新开启，声线需重新识别。原生 iOS 保留原有接回行为，不自动续播。",
+    "部分追问仍会漏听。独立 ASR 对照也出现过中间转写有字、最终结果无字，未确认每次漏听的原因。未调整多人分声或声纹绑定策略。",
+    "未在手机、电视真机和飞书客户端现场断网验收。未更新原生安装包或固件。"
+  ]
+}
