@@ -2869,7 +2869,8 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 }
 
 /* A place on the same dotted sheet, through drawing, running and editing. */
-.board-body[data-widget] { padding: 20px 16px 25px; gap: 18px; }
+.board-body[data-widget] { padding: 20px 16px 25px; gap: 18px; overflow-anchor:none; }
+.board-body[data-widget] .board-block[data-repeat] > .board-h { display:none; }
 .board .board-body[data-widget] > .board-widget {
   position:relative; display:grid; align-content:center; gap:8px; grid-column:1 / -1;
   margin:0 auto; width:100%; max-width:680px; min-width:0; --paper-h:clamp(240px,calc(var(--room,480px) - 246px),410px);

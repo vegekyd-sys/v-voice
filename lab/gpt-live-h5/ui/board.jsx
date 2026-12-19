@@ -213,6 +213,7 @@ function Figure({value, on}) {
   }, [whole, on, goal]);
   return whole ? shown : em(value);
 }
+const sameTitle = (a, b) => Boolean(a && b && String(a).replace(/\s/gu, '') === String(b).replace(/\s/gu, ''));
 const Heading = ({block}) => block.h ? <h3 className="board-h">{block.h}</h3> : null;
 
 function List({block, view, ordered}) {
@@ -1361,13 +1362,16 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
   // also scrolled the strip of pages sideways, to whichever page last had a focus, while the board
   // brought the view back to V's page; on a phone the view swung between two pages (11/14).
   useEffect(() => {
+    // An interactive sheet is under the caller's hand. Keep highlighting
+    // spoken notes, but never scroll the controls away to follow a line.
+    if (app) return;
     const host = box.current, target = spoken && view.focus ? host?.querySelector('[data-now]') : null;
     if (!host || !target || host.closest('.board[data-tv-board]:focus-within')) return;
     const at = target.getBoundingClientRect(), frame = host.getBoundingClientRect();
     if (at.top >= frame.top && at.bottom <= frame.bottom) return;
     const top = host.scrollTop + (at.top < frame.top ? at.top - frame.top - 12 : at.bottom - frame.bottom + 12);
     host.scrollTo?.({top, behavior: 'smooth'});
-  }, [view.focus, scene.rev, Boolean(spoken)]);
+  }, [view.focus, scene.rev, Boolean(spoken), Boolean(app)]);
   // The canvas's pointer (scene.canvas): one on the page, where V's voice is - at the place on a
   // photograph the stage marks for it ([data-aim]), else on the written item V is on. It is placed by
   // looking at where that is on the page as laid out (a photograph may arrive, the page may be refitted),
@@ -1414,7 +1418,7 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
         data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero || modelled ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}
         {/* (Not where the picture follows cues the model wrote: there it decides what shows first.) */}
-        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={scene.title && scene.title !== app.title} /></BoardGuard>}
+        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={scene.title && !sameTitle(scene.title, app.title)} /></BoardGuard>}
         {!app && !blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}
         {rows.map(row => row.length > 1
           ? <div key={`${scene.serial}:row:${row[0].id}`} className="board-row" data-n={Math.min(3, row.length)} data-w={row[0].w ?? 'half'}>{row.map(piece)}</div>
@@ -1437,6 +1441,7 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
     if (!View) return null;
     return (
       <div key={key} className="board-block" data-type={block.t} data-edit={scene.edits?.[block.id]} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
+        data-repeat={app && (sameTitle(block.h, scene.title) || sameTitle(block.h, app.title)) || undefined}
         data-held={view.focus.split('/')[0] === block.id || undefined} style={{'--tilt': tilt(key, small ? 2.6 : paper ? .6 : 0) + 'deg'}}>
         <BoardGuard retry={`${key}:${scene.rev}`}><View block={block} view={view} /></BoardGuard>
       </div>
