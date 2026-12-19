@@ -1,8 +1,10 @@
 export const ULTRA_ROOM_TURNS_CANDIDATE_UPDATE = {
-  version:'voice-ultra-room-ends.20261218.1',date:'2026-12-18',
+  version:'voice-ultra-room-ends.20261219.1',date:'2026-12-19',
   label:'Ultra · 多人接话',title:'旁边还在说，V 也能接话（私人体验）',status:'candidate-validation',
   summary:'旁边的对话或解说还在继续时，V 可以先回答已经听清的问题。',
   items:[
+    '一个人说话时，沿用普通通话的接话节奏。多人交替发言时，V 可以提前准备语音。',
+    '后台报告恰好在你提问时回来，V 会先回答新问题，再讲原任务的结果。',
     '多人连续说话时，V 会结合声线变化和每个词的时间，分辨你什么时候说完。',
     '你接着补充或改口时，V 会撤回还没说出口的旧回答。已经答过的部分会和后面的话分开。',
     '需要查资料或办事时，V 仍会等语音识别确认后再执行。',

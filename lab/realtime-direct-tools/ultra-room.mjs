@@ -403,6 +403,9 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     }
     return false;
   }
+  // Share the short-gap evidence window. Keep attribution history available
+  // even after the room has gone back to one caller.
+  const recentExchange=()=>!closed && exchangeSince(Math.max(resetAt,at-12000));
   // A local end can ask this same ASR stream to commit its current input.
   // Never cache the event for another draft or finalize words ourselves.
   function earlyEnd(edge) {
@@ -423,7 +426,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     // A brief gap can rescue an open exchange just before the next
     // voice enters. Leave short fragments and undrafted audio to ASR.
     if (edge.brief && (!matched || t.pauseSent || edge.at-t.start<2000 ||
-        !exchangeSince(Math.max(resetAt,at-12000)))) return;
+        !recentExchange())) return;
     const after=Math.max(resetAt,lastHint);
     // A pause may already have closed the stream's previous utterance.
     // A residual gap between utterances must not move the recognition
@@ -1157,7 +1160,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       return Boolean(last.ignored || last.parts || last.sections || last.mixed || !active?.who?.reliable ||
         !person(last) || person(last)!==person(active));
     },
-    multiple, assemble,
+    multiple, recentExchange, assemble,
     // A repeated partial may now cover the syllable which was still
     // audible on its first arrival. No speaker, playback or span change
     // can supply this confirmation on behalf of an older turn.

@@ -1889,3 +1889,30 @@ test('an audible fallback to an overloaded model is never a successful turn in l
   assert.equal(turn.status,503);
   assert.equal(JSON.stringify(turn).includes('fixture only'),false);
 });
+
+for (const room of [false,true]) for (const typed of [false,true]) {
+  test(`a report between words cannot swallow the next ${typed?'typed':'spoken'} question (room=${room})`,async t=>{
+    const question='三加五是多少';
+    const h=harness({tools:[DELEGATE],options:room?{room:()=>({push(){},close(){},overlaps:()=>[]})}:{},
+      replies:[accepted,[{type:'text',text:'八。'}],[{type:'text',text:taskReply.spokenSummary}]]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.connect();
+    h.say('请核对评审记录');await settle();
+    h.bridge.beginBackgroundTool('task1','核对评审记录');
+    if(typed) h.bridge.playbackState(true);
+    else h.say('三加五',{final:false});
+    h.bridge.completeBackgroundTool('task1',taskReply,{whole:true});
+    if(typed) {
+      h.bridge.sendUserMessage(question,{typed:true});
+      h.bridge.playbackState(false);
+    } else h.say(question);
+    await settle();
+    assert.equal(h.requests.length,3);
+    assert.equal(h.requests[1].messages.at(-1).content,question);
+    assert.equal(h.requests[2].messages.at(-1).tool_call_id,'task1');
+    assert(!h.requests[2].messages.some(m=>m.content?.includes(question)));
+    assert.deepEqual(h.requests[2].tools,[]);
+    assert.equal(h.calls.length,1);
+    assert.deepEqual(wordsOf(h),['好，我去查。','八。',taskReply.spokenSummary]);
+  });
+}

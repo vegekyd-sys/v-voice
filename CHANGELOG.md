@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased — Ultra private web candidate (voice-ultra-room-ends.20261218.1)
+## Unreleased — Ultra private web candidate (voice-ultra-room-ends.20261219.1)
 
+- Keep standard draft timing outside a recent speaker exchange. Preserve caller questions while a separate background report is pending.
 - Track speakers on one ASR stream and optionally request an earlier final when a speaker stops amid ongoing speech. Keep speaker labels separate from permissions.
 - Preserve tool receipts across overlapping turns and show call time, speaker labels and optional recording controls on the web. Add isolated microphone replay for comparison with production.
 

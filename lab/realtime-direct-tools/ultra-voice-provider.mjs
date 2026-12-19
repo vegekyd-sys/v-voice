@@ -478,9 +478,9 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, room, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, speak, room, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
-    Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
+    Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, roomSpeculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
@@ -826,11 +826,13 @@ export class UltraVoiceBridge {
       speculation.startedAt = this.now();
       if (this.input) this.input.draftsStarted = (this.input.draftsStarted ?? 0) + 1;
       speculation.person=this.room?.speaker(null,true);
-      const preview=this.room && !this.goal && prepareOpening(speculation,this.speak,this.speaker);
+      const preview=this.room?.recentExchange() && !this.goal ? prepareOpening(speculation,this.speak,this.speaker) : null;
       speculation.stream = this.buffered(this.chat({messages, tools: this.tools, signal: speculation.controller.signal}),
         speculation, item=>{if (this.speculation===speculation) preview?.(item);});
     };
-    speculation.timer = setTimeout(prepare, this.speculateMs);
+    // Merely installing the observer must not accelerate a single caller.
+    const delay = this.room?.recentExchange() ? this.roomSpeculateMs ?? this.speculateMs : this.speculateMs;
+    speculation.timer = setTimeout(prepare, delay);
     speculation.timer.unref?.();
   }
 
@@ -1072,7 +1074,9 @@ export class UltraVoiceBridge {
     }
     // The result arrived while the caller was still adding information.
     // Include both in one round, without starting a competing answer.
-    if (!floor && this.deferredResult) {
+    // A report has its own isolated context and cannot answer this question.
+    // Leave it queued until the caller turn has finished.
+    if (!floor && this.deferredResult && !this.deferredResult.report) {
       // The result can win the race with the other speaker's final by
       // just one packet. Keep its originating turn in either order.
       const pending=this.deferredResult;
@@ -1082,7 +1086,7 @@ export class UltraVoiceBridge {
       if (!preview) speculation?.controller?.abort();
       // A correction that arrived before delivery also sees the finished
       // operation. It takes precedence over blindly reading an old script.
-      void this.runTurn({...timing, pass:true, origin, result:pending.report,
+      void this.runTurn({...timing, pass:true, origin,
         receipt:pending, receiptId:origin && pending.receiptId, speculation:preview});
       return;
     }
@@ -1519,7 +1523,7 @@ export class UltraVoiceBridge {
     if (this.closed || this.held) return;
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
-    const joined = floor && this.deferredResult;
+    const joined = floor && !this.deferredResult?.report && this.deferredResult;
     if (floor && !note) {
       note = ultraFloorNote(this.goal?.preparedSlides ? {said: this.floorPosition?.said} : this.floorPosition);
     }
@@ -1897,6 +1901,13 @@ export class UltraVoiceBridge {
     // A completed presentation waits for the current line, never for
     // unrelated ASR silence. No scripted speech over active playback.
     if (pending.presentation && (this.clientPlaying || this.replyOpen())) return;
+    // Only an ordinary turn sees the queued keyboard input. Do not retire
+    // it as part of a report that sees only its original tool invocation.
+    if (pending.report && this.queue.some(item => item.typed)) {
+      this.queue = this.queue.filter(item => !item.typed);
+      void this.runTurn();
+      return;
+    }
     const turns = [...this.responses].filter(r => r.live && r.turn);
     if (turns.some(r => !r.textDone)) return;
     const {spoke, followedUp, waiting} = pending;

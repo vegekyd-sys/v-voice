@@ -571,6 +571,15 @@ test('two separate local segments can resolve a conflicting ASR number only with
   }
 });
 
+function establishExchange(b) {
+  for(const [start,id] of [[0,1],[1200,2]]){
+    const utterance=asr('上一句',start,id);
+    b.room.hear({utterance,start,end:utterance.end_time,text:utterance.text,final:true});
+    b.room.accepted('prior-'+id);
+  }
+  assert.equal(b.room.multiple(),true);
+}
+
 // Production speculation timers do not keep Node alive. Keep the test
 // deadline referenced until preparation completes, including on Node 22.
 async function waitForPreparation(primed) {
@@ -588,11 +597,12 @@ test('prepared speech is silent until the ASR final matches, plays once, and is 
       chat:(_,n)=>[{type:'text',text:n===1?'是蓝色。':'是绿色。'}]
     });
     b.speculateMs=1;
-    send(asr('这是什么颜色',0,null,false));
+    establishExchange(b);
+    send(asr('这是什么颜色',2400,1,false));
     await waitForPreparation(primed);
     assert.equal(audio.length,0);
     assert.equal(b.history.length,0);
-    send(asr(revised?'另一件是什么颜色？':'这是什么颜色？',0,1));await settle();
+    send(asr(revised?'另一件是什么颜色？':'这是什么颜色？',2400,null));await settle();
     assert.equal(requests.length,revised?2:1);
     assert.equal(requests[0].signal.aborted,revised);
     assert.deepEqual(spoken,revised?['是蓝色。','是绿色。']:['是蓝色。']);
@@ -617,9 +627,10 @@ test('failed preparation retries only if the accepted opening has emitted no sou
       }
     });
     b.speculateMs=1;
-    send(asr('能听见吗',0,null,false));
+    establishExchange(b);
+    send(asr('能听见吗',2400,1,false));
     await waitForPreparation(primed);
-    send(asr('能听见吗？',0,1));
+    send(asr('能听见吗？',2400,null));
     await settle();
     late.resolve();await settle();
     assert.equal(starts,emitted?1:2);
@@ -2436,5 +2447,50 @@ test('a tool preview inside continuous speech can only request one final, which 
   assert.equal(audio.length,0);
   send({...asr('不用查了。',2400,1),end_time:10000});await settle();
   assert.equal(actions.length,0);
+  assert.equal(audio.length,1);
+});
+
+for(const afterExchange of [false,true])test('single speaker uses regular draft timing without early synthesis, after exchange='+afterExchange,async t=>{
+  const spoken=[];
+  const {b,send,requests,audio}=await sharedCall(t,{speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(480));}});
+  b.speculateMs=100;
+  b.roomSpeculateMs=50;
+  t.mock.timers.enable({apis:['setTimeout']});
+  if(afterExchange){
+    establishExchange(b);
+    assert(b.room.recentExchange());
+    b.room.push(Buffer.alloc(15000*32),false);
+    assert(!b.room.recentExchange());
+  }
+  send(asr('几点了',15000,null,false));
+  t.mock.timers.tick(99);await again();
+  assert.equal(requests.length,0);
+  t.mock.timers.tick(1);await again();
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].messages.at(-1).content,'几点了');
+  assert.deepEqual(spoken,[]);
+  send(asr('几点了？',15000,null));await again();
+  assert.equal(requests.length,1);
+  assert.deepEqual(spoken,['明白了。']);
+  assert.equal(audio.length,1);
+});
+
+test('only a recent exchange gets the room draft delay and late labels replace a mismatched preview', async t=>{
+  const spoken=[];
+  const {b,send,requests,audio}=await sharedCall(t,{speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(480));}});
+  establishExchange(b);
+  b.speculateMs=100;
+  b.roomSpeculateMs=50;
+  t.mock.timers.enable({apis:['setTimeout']});
+  send(asr('几点了',2400,null,false));
+  t.mock.timers.tick(49);await again();
+  assert.equal(requests.length,0);
+  t.mock.timers.tick(1);await again();
+  assert.equal(requests.length,1);
+  assert.equal(spoken.length,1);
+  assert.equal(audio.length,0);
+  send(asr('几点了？',2400,2));await again();
+  assert(requests[0].signal.aborted);
+  assert.equal(requests.length,2);
   assert.equal(audio.length,1);
 });

@@ -161,7 +161,8 @@ async function replay(plan, env, showText, describe) {
   const probe=plan.speakerEndProbe;
   const ultra = {model: route.model, speak, room:probeSpeakerEnds(room,probe,log), createAsr, asrKey: env.VOLCENGINE_ASR_API_KEY,
     endWindowMs: Number(env.VOICE_ULTRA_END_WINDOW_MS) || 400,
-    speculateMs: Number(env.VOICE_ULTRA_SPECULATE_MS) || (room ? 50 : 100),
+    speculateMs: Number(env.VOICE_ULTRA_SPECULATE_MS) || 100,
+    roomSpeculateMs: Number(env.VOICE_ULTRA_SPECULATE_MS) || 50,
     chat(args) {
       if (!toolDigest) {
         toolDigest = digest(JSON.stringify(args.tools));

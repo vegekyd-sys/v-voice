@@ -1814,7 +1814,6 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         }};
       }
       const voiceOptions={...ultra,room,
-        ...(room && ultra.roomSpeculateMs!=null ? {speculateMs:ultra.roomSpeculateMs} : {}),
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;
