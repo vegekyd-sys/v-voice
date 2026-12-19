@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-room-focus-20261219",
-  "version": "voice-ultra-room-focus.20261219.1",
-  "entryCommit": "c586b9f2b62bf7405a78cbbce22e3fcc896055e2",
-  "deviceEntryCommit": "c586b9f2b62bf7405a78cbbce22e3fcc896055e2",
-  "filesSha256": "7e40df11bd60732a700101c9aab6c57824ab686e35eb8fee12f2fc532cd6ee0f",
-  "registration": "voice-ultra-room-focus-20261219/release.json",
-  "previousEntryCommit": "1b33352fb5eb389ce8ef59b9006e3e5792346dd1",
+  "release": "voice-tv-board-20261219",
+  "version": "voice-tv-board.20261219.1",
+  "entryCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
+  "deviceEntryCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
+  "filesSha256": "81341055be373bf383e8157d18ba774595690badf99719be280034d1199ad891",
+  "registration": "voice-tv-board-20261219/release.json",
+  "previousEntryCommit": "c586b9f2b62bf7405a78cbbce22e3fcc896055e2",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-19T22:43:52+08:00",
-  "runtimeDifference": "Ultra 多人通话减少误接旁聊。私人网页新授权的录音长期保存，每通单独开启。"
+  "validatedAt": "2026-12-19T23:07:12+08:00",
+  "runtimeDifference": "电视和宽屏的普通讲解、课堂共用画板放大图文，优化并排对比和课堂字幕。"
 }
