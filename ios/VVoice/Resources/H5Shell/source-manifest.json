@@ -2,10 +2,10 @@
   "sources": {
     "index.html": "ec12729a0da0ef472fc977e37bb75c413eb66bbcde725b1aa47a5fdf7f450105",
     "styles.css": "7178317f706cc34d17fdd92c0f5212c75f7dd93ecb7294df52be4bc0d91aa27f",
-    "ui/call-ui.jsx": "e1e7519342f43156f04886c1081050c6719c8f85443b7f661c8e2fe0b6bb9352",
+    "ui/call-ui.jsx": "9a329be88b4767f6a147208c2cfdc134276465ab8053daeb057ee903fa9dcc7c",
     "ui/camera.jsx": "b24fc9ec092c739bf199050977cb71a0bf4f8ae0911f9a4eb288a886f0a98594",
-    "camera-photo.mjs": "f9a8baa8e440bfab4c1989ac1e34c064ff51b5ffb9431d73555962026fa6efb8",
-    "ui-bundle.mjs": "9ecfdc9ed544640ee58191b97b1c6053ac113e92b451e1a9c6ac03dca722c8eb",
+    "camera-photo.mjs": "f51a6f74249c76c368df885534eef1f2055d97ba953f6a693ddc899937d65b34",
+    "ui-bundle.mjs": "6d0da630abec24271ca493a427df69f5c4e4b5e5cc09c911600849caa1d1e11e",
     "board-three.js": "19461f45fca824ad90f0b748281d9d724ef797a4dd3531d216259b8351bad211",
     "app-handoff.mjs": "31705d0424c9043e64844ac047ef090fe4582f475b74d78e4b5dec04ebca3465",
     "call-view.mjs": "f5eb28fc0ace6a22f4b5d279bf0cc956ac08677f41306951041711d2b1f1e8c9",
@@ -135,11 +135,11 @@
     "ios/H5/native-h5.mjs": "0ad9587d1461b84de483e01e3a0eff3fdd02652b725245d709f4f87b16c529d1",
     "ios/H5/default-model.mjs": "2bb8fbe9ad82507fc290be350b98addb6fddedbb1ca942cb11c819ece336b5cb"
   },
-  "build": "1a2a29e2f10e",
+  "build": "edfb1048ede4",
   "updated": "2026-12-18",
   "outputs": {
     "index.html": "70161080fd60677cefe41f6c2423ae5d7177fef152dc3ec09e09e9f938052615",
-    "native-h5.js": "f509155f929902b4c9ca0238b6d258471cd3978ed67f7681feb840b8817bbc10",
+    "native-h5.js": "f40b710774beb4cbd255fab4bac8bfc910c90844cbc8e51fd3e0a7a48881bd50",
     "comparison.html": "a73a435572885ca5a8dcb1bc4c7dc49c0375e0020164b252b2faad4fdf683722",
     "styles.css": "7178317f706cc34d17fdd92c0f5212c75f7dd93ecb7294df52be4bc0d91aa27f",
     "board-three.js": "19461f45fca824ad90f0b748281d9d724ef797a4dd3531d216259b8351bad211",

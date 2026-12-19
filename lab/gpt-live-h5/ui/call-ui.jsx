@@ -8,7 +8,7 @@ import {clock, resolveStatus, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
 import {Board, ConversationPhotos} from './board.jsx';
 import {ReportReplay} from './board-replay.jsx';
-import {frameJpeg} from '../camera-photo.mjs';
+import {autoSharedPhoto, frameJpeg} from '../camera-photo.mjs';
 import {previewImageUrl} from '../media-references.mjs';
 import {Camera} from './camera.jsx';
 import {modelTraits} from '../model-traits.mjs';
@@ -702,9 +702,7 @@ function CallPage({view, actions, options}) {
     void send().catch(() => {});
     return () => { current = false; };
   },[owner,cameraOpen,state.cameraForeground,options.loadBoardPhoto,actions]);
-  // Only the picture brought into focus goes to the model, never every
-  // thumbnail that happened to finish downloading.
-  const focusedPhoto = scene?.blocks.length === 1 && scene.blocks[0].t === 'photo' ? scene.blocks[0].query : null;
+  const focusedPhoto = autoSharedPhoto(scene, modelTraits(state.model));
   const lastBoardFocus = useRef(null);
   useEffect(() => {
     if (!owner || !focusedPhoto) { lastBoardFocus.current = null; return; }
