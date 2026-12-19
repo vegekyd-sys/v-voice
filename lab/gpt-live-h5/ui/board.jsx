@@ -978,7 +978,7 @@ function AmapPlaces({block, view, onFail}) {
 // Google Maps Static underneath the tappable marks. The key never reaches
 // this page. Don't replace a missing Google map with another provider's map.
 function GooglePlaces({block, view}) {
-  const {spots, route, mapRef} = block;
+  const {spots, route: given, mapRef} = block;
   const active = Math.max(0, focusedSpot(block, view));
   const [zoom, setZoom] = useState(-1), [image, setImage] = useState({});
   const focus = zoom === active ? zoom : -1;
@@ -991,7 +991,21 @@ function GooglePlaces({block, view}) {
     });
     return () => { live = false; };
   }, [query, view.loadPhoto]);
-  const frame = googleViewport(block, focus);
+  const [preview, setPreview] = useState({});
+  const request = !given && block.here && mapRef && view.loadPhoto?.route ? mapRef + ':' + (active + 1) : '';
+  const loadRoute = view.loadPhoto?.route;
+  useEffect(() => {
+    if (!request) return;
+    let live = true;
+    const timer = setTimeout(async () => {
+      const way = await loadRoute(request).catch(() => null);
+      if (live) setPreview({request, way});
+    }, 150);
+    return () => { live = false; clearTimeout(timer); };
+  }, [request, loadRoute]);
+  const route = given ?? (request && preview.request === request && preview.way?.spot === spots[active].id ? preview.way : null);
+  const frame = googleViewport(block, focus, route?.line);
+  const points = frame.line.map(p => `${p.x},${p.y}`).join(' ');
   const pins = focus < 0 ? spreadPins(frame) : frame.pins;
   const position = point => ({left: `${100 * point.x / frame.width}%`, top: `${100 * point.y / frame.height}%`});
   const spot = spots[active], src = image.query === query ? image.src : undefined;
@@ -1004,7 +1018,10 @@ function GooglePlaces({block, view}) {
           {src ? <>
             <img src={src} alt={`Google Maps 地图，${focus >= 0 ? spot.h : spots.map(s => s.h).join('、')}`} onError={() => setImage({query, src: null})} />
             {(frame.line.length >= 2 || pins.some(p => p.anchor)) && <svg className="board-google-route" viewBox={`0 0 ${frame.width} ${frame.height}`} aria-hidden="true">
-              {frame.line.length >= 2 && <polyline points={frame.line.map(p => `${p.x},${p.y}`).join(' ')} />}
+              {frame.line.length >= 2 && <g key={request || mapRef}>
+                <polyline className="board-google-outline" points={points} />
+                <polyline points={points} />
+              </g>}
               {pins.map((p, i) => p.anchor && <g key={i}>
                 <line x1={p.anchor.x} y1={p.anchor.y} x2={p.x} y2={p.y} />
                 <circle cx={p.anchor.x} cy={p.anchor.y} r="4" />
@@ -1019,13 +1036,19 @@ function GooglePlaces({block, view}) {
       <div className="board-google-key">
         {spots.length > 1 && <button type="button" aria-label="下一个地点" className="board-google-next" onClick={() => choose((active + 1) % spots.length)}>{active + 1} / {spots.length}</button>}
         <a href={googleDetailLink(spot)} target="_blank" rel="noopener noreferrer">{spot.h} ↗</a>
-        {!route && (src || focus >= 0) && <button type="button" className="board-google-zoom" onClick={() => setZoom(focus < 0 ? active : -1)}>{focus < 0 ? '放大' : '看全部'}</button>}
+        {!given && (src || focus >= 0) && <button type="button" className="board-google-zoom" onClick={() => setZoom(focus < 0 ? active : -1)}>{focus < 0 ? '放大' : '看全部'}</button>}
       </div>
+      {request && !route && <div className="board-place-way-row">
+        <span>{preview.request === request ? '暂未查到路线' : '正在规划路线…'}</span>
+        <a className="board-place-way-go" href={routeLink(spot, {datum: block.datum})} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>
+      </div>}
       {route && <div className="board-place-way-row">
         <span>{route.linkOnly ? '请在 Google Maps 查看' : routeLabel(route)}</span>
         {route.alternateOpen && <a className="board-place-go" href={route.alternateOpen} target="_blank" rel="noopener noreferrer">公交换乘</a>}
         {route.open && <a className="board-place-way-go" href={route.open} target="_blank" rel="noopener noreferrer"><GoIcon />{route.linkOnly ? MODE_WORDS[route.mode] : '导航'}</a>}
       </div>}
+      {route?.alternateOpen && <small className="board-place-credit">暂未查到公交换乘，图中为{route.mode === 'driving' ? '驾车' : MODE_WORDS[route.mode]}路线。</small>}
+      {route && !route.linkOnly && frame.line.length < 2 && <small className="board-place-credit">暂时没有路线图，请点导航查看。</small>}
       {route && !route.linkOnly && ['walking', 'bicycling'].includes(route.mode) && <small className="board-place-credit">Google Maps 步行和骑行路线仍在测试，可能遗漏人行道或自行车道。请以现场为准。</small>}
       {providers.length > 0 && <small className="board-place-credit">{providers.join(' · ')}</small>}
     </div>
@@ -1124,7 +1147,7 @@ function Places({block, view}) {
       <ol className="board-place-cards" ref={strip} onScroll={rested} onPointerDown={touch} onTouchStart={touch} onTouchMove={touch} onWheel={touch}>
         {items.map((item, at) => {
           const state = itemState(view, block, item), tel = callLink(item), detail = googleDetailLink(item);
-          const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
+          const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres, item)].filter(Boolean);
           // (A card without a picture has none: its number stands by the name. A blank square took room, 12-07.)
           const picture = Boolean(item.img && !noPicture.has(item.img));
           return (

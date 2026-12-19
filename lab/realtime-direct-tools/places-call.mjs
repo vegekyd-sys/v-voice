@@ -102,7 +102,10 @@ export async function recommendPlaces({call, owner, bridge, location, places, in
   }
   // Nothing found where the map could not look (no position, an unknown place): the writer says so and asks back.
   // (With a reference the writer may recommend from the web alone: places with no card, the map offered next.)
-  const made = await places.recommender.recommend({owner, want, ask, query, found, reference, quiet, signal}).catch(() => null);
+  // Use the same authorized map tool for the active destination on this call's board.
+  const previewRoute = found.source === 'google' && places.search.route
+    ? async request => (await places.search.route({...request, invoke})).route : null;
+  const made = await places.recommender.recommend({owner, want, ask, query, found, reference, quiet, signal, previewRoute}).catch(() => null);
   if (made) await settle();
   if (!live()) return {placesDelivered: false, stale: true};
   if (!made) {
@@ -129,9 +132,10 @@ export function routeFacts(route) {
   const also = (route.also ?? []).map(way => `${MODE_WORDS[way.mode]} ${far(way.metres)}，约 ${minutes(way.seconds)}`);
   return [`路线（${provider}）：${route.from.name || '你这里'} → ${route.to.name}，${MODE_WORDS[route.mode]} ${far(route.metres)}，约 ${minutes(route.seconds)}`
     + (route.asked ? `（${route.source === 'google' ? '暂未查到' : '没有'}${MODE_WORDS[route.asked]}的路线，这是${MODE_WORDS[route.mode]}的）` : '') + '。',
-    route.alternateOpen ? 'Google Maps 未返回公交地铁时间，可点公交入口查看。这里的时间只适用于开车。' : '',
+    route.alternateOpen ? `Google Maps 未返回公交地铁时间，可点公交入口查看。这里的时间只适用于${MODE_WORDS[route.mode]}。` : '',
     also.length ? `另外：${also.join('；')}。` : '',
     route.steps.length ? `${MODE_WORDS[route.mode]}怎么走：${route.steps.slice(0, 5).join('；')}。` : '',
+    route.source === 'google' && !route.line?.length ? '地图没有返回路线图形，可点导航查看。不要说图上已画线。' :
     `屏幕上的地图已画出${also.length ? `${MODE_WORDS[route.mode]}的` : '这条'}路线，下面有导航按钮（用户自己点）。用一两句话告诉用户多远、多久${also.length ? '（几种走法的时间都说）' : ''}、大致怎么走；没给的信息不要编。`].filter(Boolean).join('\n');
 }
 // Beyond a walk the map tool picks public transport; the caller may as well drive, so the drive is asked alongside
@@ -169,6 +173,6 @@ export async function showRoute({call, owner, location, places, invoke, signal, 
   if (failure) return {error: '这次没查到路线。告诉用户没查到，不要编路线，可以问要不要换个说法再查。'};
   if (found?.missing === 'location') return {error: '拿不到用户现在的位置。请用户说一个出发的地方（地名或地标），再查。'};
   if (!found?.route) return {error: '这两个地方有一个没找到，或者它们之间没有路线。请用户把地名说得具体一点（带上城市）。'};
-  places.recommender.showRoute?.({owner, route: found.route, fromCaller: !from && Boolean(here)});
-  return {route: routeFacts(found.route)};
+  const displayed = places.recommender.showRoute?.({owner, route: found.route, fromCaller: !from && Boolean(here), other});
+  return {route: routeFacts(displayed?.mode ? displayed : found.route)};
 }

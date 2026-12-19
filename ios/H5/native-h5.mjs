@@ -28,7 +28,9 @@ const readerWindow={get location(){return {href:current?.baseURL??'https://voice
 const content = createContentView(document,readerWindow,{mediaSaveLabel:()=>current?.capabilities?.mediaSave?'保存':'分享链接',onSaveMedia:async entry=>{if(current?.capabilities?.mediaSave){view.set({message:null});try{await post('saveMedia',{url:entry.url,kind:entry.kind});}catch(error){view.message(String(error.message??error),'problem');throw error;}return '已存到相册';}await send('share',{text:entry.url,title:entry.title}).catch(()=>{});},onReading:reading=>{view.set({reading});void post('reading',{reading}).catch(()=>{});if(!reading){reactions?.resume();if(pendingDocument)requestAnimationFrame(openPending);}}});
 const cards=new Map();
 mountCallUi(document,view,{
-  loadBoardPhoto:query=>loadBoardPhoto(query),
+  loadBoardPhoto:Object.assign(query=>loadBoardPhoto(query),{
+    route:async query=>board?(await page('board-image',{query,preview:true},owner))?.route:null,
+  }),
   // (Saved by the App from an address: a made thing's own, or the one a found photograph is lent out under.)
   // (`viewing`: a picture or video is being looked at large. The App is told the way it is told of a document
   // being read, and takes its settings button off the corner the view's own close button is in.

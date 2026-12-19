@@ -51,7 +51,7 @@ const renderAssistant = (target, item) => {
 };
 if (document.querySelector) mountCallUi(document, view, {
   renderAssistant, onDocumentShown: callId => documentShown(callId),
-  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query)}),
+  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query), route: loadBoardRoute}),
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
   boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
   actions: {
@@ -658,6 +658,13 @@ async function saveBoardPicture(item) {
 // gallery drawn again) it is looked for again. (One more try after 2.5 s used
 // to give up while the picture would have come a few seconds later.)
 const BOARD_PHOTO_RETRY_MS = [2500, 6000];
+async function loadBoardRoute(query) {
+  const active = call;
+  if (!active?.board) return null;
+  const response = await fetch(apiUrl('board-image'), {method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({voiceSessionId: active.voiceSessionId, query, preview: true})});
+  return response.ok && call === active ? (await response.json()).route : null;
+}
 function loadBoardPhoto(query) {
   const active = call;
   if (!active?.board || typeof query !== 'string') return Promise.resolve(null);

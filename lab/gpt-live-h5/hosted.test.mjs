@@ -565,7 +565,11 @@ test('Google bases are scoped to the active call and its server-created maps on 
   const {placeBlocks} = await import('./board-places.mjs');
   const {normalizeOp} = await import('./board-scene.mjs');
   const board = createBoardDirector({complete: async function* () {}});
-  const served = [], searched = [];
+  const served = [], searched = [], previews = [];
+  board.places = {async preview(owner, block, focus) {
+    previews.push([owner, block.here.lat, focus]);
+    return {spot: block.spots[focus].id};
+  }};
   const renderBoardMap = async ({block, focus}) => {
     served.push({focus, lat: block.spots[0].lat});
     return {bytes: Buffer.from([1, 2, 3]), type: 'image/png'};
@@ -575,11 +579,16 @@ test('Google bases are scoped to the active call and its server-created maps on 
   const {voiceSessionId} = await (await f.request('/voice/api/session?entry=tianyi', cookie, {})).json();
   const ask = (who, query, extra = {}) => f.request('/voice/api/board-image?entry=tianyi', who, {voiceSessionId, query, ...extra});
   const {map} = placeBlocks({cards: [{key: 'k', googlePlaceId: 'ChIJ_fixture', name: '駅前', lat: 35.6, lng: 139.7}],
-    picks: [{n: 1}], datum: 'wgs84', from: 'none'});
+    picks: [{n: 1}], datum: 'wgs84', from: 'named', center: {lat: 35.64, lng: 139.71}});
   assert.equal((await ask(cookie, map.mapRef)).status, 404);
   board.page(voiceSessionId, [normalizeOp({op: 'scene', title: '东京'}), normalizeOp({op: 'put', block: map})], 1000);
   assert.equal((await ask(other, map.mapRef)).status, 409);
   for (const bad of ['gmap:free', map.mapRef + ':2', map.mapRef + ':0', map.mapRef + '?lat=1']) assert.equal((await ask(cookie, bad)).status, 404);
+  assert.equal((await ask(other, map.mapRef + ':1', {preview: true})).status, 409);
+  assert.equal((await ask(cookie, map.mapRef, {preview: true})).status, 404);
+  const preview = await ask(cookie, map.mapRef + ':1', {preview: true, inline: true, lat: 1, lng: 2});
+  assert.deepEqual(await preview.json(), {route: {spot: 'p1'}});
+  assert.deepEqual(previews, [[voiceSessionId, 35.64, 0]]);
   const web = await ask(cookie, map.mapRef, {lat: 1, lng: 2});
   assert.deepEqual([web.status, web.headers.get('cache-control'), web.headers.get('content-type'), [...new Uint8Array(await web.arrayBuffer())]],
     [200, 'no-store', 'image/png', [1, 2, 3]]);
