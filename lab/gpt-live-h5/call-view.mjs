@@ -194,9 +194,12 @@ export function createCallView(initial = {}) {
         set({boardApp:null});
         receipt({shown:false, text:'closed'});
       } else if (action === 'open' && typeof value.html === 'string') {
-        const page = old?.draft && !old.html ? old.page : board;
+        // A second open may only refine the caption. Acknowledge it with
+        // the live state, without remounting the program or replaying a tap.
+        const same = old?.html === value.html && old.title === value.title;
+        const page = same || old?.draft && !old.html ? old.page : board;
         const fromBlank = !page || old?.fromBlank && old.page?.serial === page.serial;
-        set({boardApp:{id, serial:id, page, fromBlank, title:value.title, note:value.note,
+        set({boardApp:{id, serial:same ? old.serial : id, page, fromBlank, title:value.title, note:value.note,
           html:value.html, saved:value.saved, receipt}});
       } else if (old?.html && (action === 'click' || action === 'inspect')) {
         set({boardApp:{...old, id, button:value.button, until:now+3500, receipt}});
