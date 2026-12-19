@@ -33,7 +33,7 @@ function fixture(t,{deny=false}={}){
   socket.send=s=>sent.push(JSON.parse(s));socket.readyState=1;socket.close=()=>{socket.readyState=3;socket.emit('close');};
   const msg=e=>socket.emit('message',Buffer.from(JSON.stringify(e)));
   const peer={offer:async()=>'offer',answer:async s=>{received.push(s);peer.connected=true;},sendAudio:b=>mic.push(b),
-    video:{send:async()=>true,repeat:async()=>true},close(){this.closed=true;}};
+    frames:[],video:{send:async jpeg=>{peer.frames.push(jpeg);return true;},repeat:async()=>true},close(){this.closed=true;}};
   const bridge=new GptLiveBridge({onTranscript:(r,s,final)=>{if(final)phone.push([r,s]);},onDiagnostic:e=>events.push(e.stage),tools:[]},
     {model:GPT_LIVE_12_MODEL,video:true,videoApiKey:'fixture',route:async()=>null});
   bridge.ready=true;
@@ -44,7 +44,7 @@ function fixture(t,{deny=false}={}){
     key:'fixture',rate:24000,instructions:'继续',history:()=>bridge.history,
     makePeer:()=>peer,fetchImpl:async(url,opts)=>{calls.push({url,opts});return {ok:!deny,status:403,json:async()=>({session:{id:'live_demo'},transport:{sdp:'answer'}})};},
     createWebSocket:async(url,opts)=>{calls.push({url,opts});return socket;},
-    event:e=>bridge.receive(e),diagnostic:e=>events.push(e.stage),activate:()=>bridge.activateVideo(leg),release:r=>bridge.releaseVideo(leg,r)});
+    event:e=>bridge.receiveVideo(leg,e),diagnostic:e=>events.push(e.stage),activate:()=>bridge.activateVideo(leg),release:r=>bridge.releaseVideo(leg,r)});
   t.after(()=>bridge.close());
   return {bridge,leg,msg,events,sent,calls,peer,mic,received,phone,restored,returned};
 }
@@ -58,6 +58,9 @@ test('subscription to API and back routes each mic packet once, catches late wor
   b.remember('assistant','记住了');
   f.msg({type:'session.started'});
   assert(await open);
+  assert.deepEqual(f.peer.frames,[img],'the first frame is only encoded once');
+  assert(await b.sendImage(img));
+  assert.deepEqual(f.peer.frames,[img,img]);
   const [{url,opts},sideband]=f.calls;
   assert.equal(url,'https://api.openai.com/v1/live/sessions');
   assert.equal(sideband.url,'wss://api.openai.com/v1/live/sessions/live_demo/attach');
@@ -73,6 +76,12 @@ test('subscription to API and back routes each mic packet once, catches late wor
   f.msg({type:'session.input_transcript.delta',delta:'读卡'});
   f.msg({type:'session.output_transcript.delta',delta:'六二'});
   f.msg({type:'session.output_transcript.delta',delta:'五四'});
+  f.leg.transcripts.stop();
+  assert.deepEqual(f.phone,[['user','读卡']],'the API answer never goes directly to the phone');
+  assert.match(f.returned.at(-1).content[0].text,/<say>六二五四<\/say>/);
+  assert.equal(f.returned.at(-1).channel,'speakable');
+  b.receiveSubscription({type:'turn.created',turn:{id:'codex-answer',role:'assistant'}});
+  b.receiveSubscription({type:'turn.done',turn:{id:'codex-answer',role:'assistant',transcript:'六二五四'}});
   assert(b.cameraOff());
   f.msg({type:'session.output_transcript.delta',delta:'迟到'});
   b.sendAudio(Buffer.from('c'));
@@ -110,7 +119,7 @@ test('Codex final after handover reaches API exactly once, without replaying a c
   await tick();f.msg({type:'session.started'});assert(await opening);
   const done={type:'turn.done',turn:{id:'last',role:'user',transcript:'刚说的暗号'}};
   b.receiveSubscription(done);b.receiveSubscription(done);
-  b.receiveSubscription({type:'turn.done',turn:{id:'old',role:'assistant',transcript:'旧的回复'}});
+  b.receiveSubscription({type:'delegation.created',item:{id:'item_old',content:[]}});
   assert.equal(f.sent.length,1);assert.match(f.sent[0].content,/刚说的暗号/);
   assert.equal(f.sent[0].type,'session.thinking.append');
   assert.equal(b.videoHistory.at(-1).text,'刚说的暗号');

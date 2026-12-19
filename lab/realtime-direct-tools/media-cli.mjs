@@ -25,6 +25,34 @@ export function mediaArgv(command) {
   if(out.shift()!=='makaron')throw Error('此执行器只支持 makaron 创作命令');
   return out;
 }
+// Normalize only the small, unambiguous edit form. Explicit image URLs,
+// other models and unsupported options retain the normal CLI validation.
+export function cameraEdit(args){
+  if(!args||Object.keys(args).some(k=>!['command','timeoutSeconds','completionLine','failureLine'].includes(k)))return null;
+  let argv;
+  try{argv=mediaArgv(args.command);}catch{return null;}
+  if(argv.shift()!=='edit')return null;
+  const images=[],seen=new Set();
+  let prompt,aspect;
+  for(let i=0;i<argv.length;i++){
+    const flag=argv[i];
+    if(!flag.startsWith('-')){
+      if(prompt!==undefined)return null;
+      prompt=flag;continue;
+    }
+    const value=argv[++i];
+    if(!value||value.startsWith('--')||seen.has(flag)&&flag!=='--ref')return null;
+    seen.add(flag);
+    if(flag==='--image-model'&&value===CALL_IMAGE_MODEL.id)continue;
+    if(flag==='--aspect')aspect=value;
+    else if(flag==='--prompt'&&prompt===undefined)prompt=value;
+    else if(['--image','--ref'].includes(flag)&&value.length<=40&&!value.includes('://')){
+      if(flag==='--image')images.unshift(value);else images.push(value);
+    }else return null;
+  }
+  if(!seen.has('--image-model')||!prompt||images.length>4)return null;
+  return {kind:'image',prompt,images,...(aspect?{aspect}:{})};
+}
 const specs={edit:['image-model','aspect','image','ref'],create:['image','title'],'video create':['video-model','duration','video-resolution','script','image'], 'video status':[]};
 // The pictures a thing is made from may be several (two characters in one frame need a picture of each):
 // one base picture and further references for an image, several pictures for a reference video.

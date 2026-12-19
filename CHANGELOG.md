@@ -2,7 +2,8 @@
 
 ## Unreleased — GPT Live 1.2 candidate
 
-- Add an opt-in GPT Live 1.2 camera mode with subscription audio, metered API video and conversation history in both directions. Camera sharing uses the Tanyang voice. Closing it restores the selected subscription voice.
+- Add an opt-in GPT Live 1.2 camera mode with subscription audio, metered API video and conversation history in both directions. The selected subscription voice speaks throughout.
+- Share camera frames and portrait references across video-capable models. Check the display receipt before reporting that a picture is on screen.
 - Add an experimental send-only H.264 track to the Codex audio session. Keep it disabled pending successful visual recognition.
 - Add GPT Live 1.2 as an opt-in audio model on the Codex subscription for web and iOS. Keep the current default and remember each GPT Live version’s voice separately.
 

@@ -5,7 +5,7 @@ import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
-import {mediaArgv} from './media-cli.mjs';
+import {mediaArgv,cameraEdit} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
 import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
 import {DISCUSSION_NONE,DISCUSSION_NUDGE,OWN_ANSWER_CHARS,THINKING_ACK,THINKING_AGAIN,THINKING_NOTE,THINKING_QUIET,createDiscussionWatch,discussionContext} from './discussion.mjs';
@@ -54,7 +54,7 @@ import {createPlaybackPosition} from './playback-position.mjs';
 import {createConversationFloor, DEFAULT_SPEECH_YIELD} from './conversation-floor.mjs';
 import {IDLE_FAREWELL,IDLE_HANGUP_DEFAULTS,idleHangupDue,idleHangupExempt} from './idle-hangup.mjs';
 import {withVisualSubjects} from './visual-subjects.mjs';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,isLiveFrameName,LIVE_FRAME_ID,LIVE_FRAME_MISSING,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
+import {deliverCameraFrame,createLiveFrames,liveFrameUse,liveFramePolicy,liveFrameContext,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,withLiveFrameImages,isLiveFrameName,LIVE_FRAME_ID,LIVE_FRAME_MISSING} from './live-frame.mjs';
 
 // The one line between what the voice model does itself and what goes to V's backend, for every kind
 // of request (docs/research/voice-routing/handbook.md). It was a rule per kind of task, each added
@@ -356,7 +356,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     (id==='gpt-live-12'?gptLive.enabled12===true:gptLive.enabled11!==false);
   const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&ultra?.asrKey):id==='grok'&&Boolean(apiKeys.grok);
   const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...((m.id==='ultra'&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
-    ...(liveVideo(m.id)&&gptLive.videoApiKey?{label:'GPT Live 1.2 · 视频按量计费',billing:'hybrid',videoBilling:'api',audioBilling:'subscription',videoVoice:'tanyang'}:{}),nativeTransport:'gateway-relay'}));
+    ...(liveVideo(m.id)&&gptLive.videoApiKey?{label:'GPT Live 1.2 · 视频按量计费',billing:'hybrid',videoBilling:'api',audioBilling:'subscription',videoVoice:'selected'}:{}),nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   // Every stored lesson uses the same goal engine.
   const goalMode=s=>Boolean(lessonGoal)&&traitsOf(s).callGoals===true;
@@ -529,7 +529,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   const traitsOf=s=>{
     const base=traitsFor(s.model);
     if(!isGptLive(s.model))return base;
-    return {...base,...(gptLive?.scriptedLessons?{explains:'lesson'}:{}),...(s.liveVideo?{directVision:true,sharpFrames:true}:{})};
+    return {...base,...(gptLive?.scriptedLessons?{explains:'lesson'}:{}),...(s.liveVideo?{directVision:true,sharpFrames:true,visualSubjects:'judged'}:{})};
   };
   // The traits of the voice that has the call now: SeedRealtime's while it has an Ultra call with the camera on
   // (camera-handover.mjs), so everything done for it on its own calls is done for it there too (12-13, Tianyi's call: a
@@ -1018,7 +1018,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             if(fact){
               const receipt={...output,media:{...output.media,id:fact.id,...(fact.name?{name:fact.name}:{}),...(fact.from?{from:fact.from}:{}),...(fact.references?{references:fact.references}:{}),...(fact.see?{see:fact.see}:{})},presentation:{...presentation,shown:presentation.shown||assets.shown(s.id,fact.id)}};
               if(!infer)return receipt;
-              return {...receipt,instruction:'作品已经在用户屏幕的画面上（编号 '+fact.id+'）。用一两句话自然地告诉用户做好了'+(fact.see?'，并按 media.see 挑一两处图里真实画出来的东西说给用户听（谁在哪边、在做什么）':'')+'；不念编号和链接。'+(fact.references?'这次实际照着的参考图是：'+fact.references.map(name=>'「'+name+'」').join('、')+'；如果用户要的不是这些，换成对的那张重做。':'')+'不再保存、轮询或重复 show_content；追问进度不重新生成。之后用户说“这张”“让它动起来”，创作命令里写 --image '+(fact.kind==='video'&&fact.from?fact.from:fact.id)+'。'};
+              return {...receipt,instruction:(receipt.presentation.shown?'作品已经在用户屏幕的画面上':'作品已经生成并提交显示，但尚未确认对方看到，不要说已显示')+'（编号 '+fact.id+'）。用一两句话自然地告诉用户做好了'+(fact.see?'，并按 media.see 挑一两处图里真实画出来的东西说给用户听（谁在哪边、在做什么）':'')+'；不念编号和链接。'+(fact.references?'这次实际照着的参考图是：'+fact.references.map(name=>'「'+name+'」').join('、')+'；如果用户要的不是这些，换成对的那张重做。':'')+'不再保存、轮询或重复 show_content；追问进度不重新生成。之后用户说“这张”“让它动起来”，创作命令里写 --image '+(fact.kind==='video'&&fact.from?fact.from:fact.id)+'。'};
             }
             if(!infer)return {...output,presentation};
             return {...output,presentation,instruction:'媒体已经自动提交显示。根据 presentation 回执简短说明结果，不再保存、轮询或重复 show_content；追问进度不重新生成。'};
@@ -1264,6 +1264,12 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
       let callError=null;
+      // A direct edit from a router or a native model must pass through the
+      // same subject and reference checks as create_visual.
+      if(call.name==='exec'&&s.frameUse?.create&&!ownsToolTurns&&!mediaStatusQuestion(requestTurn?.text)){
+        const edit=cameraEdit(call.args);
+        if(edit)call={...call,name:CREATE_VISUAL_TOOL.name,args:edit};
+      }
       if(call.name===CREATE_VISUAL_TOOL.name){
         // A picture the caller pointed at and the model left out is put in (call of 12/02 01:04: V's own
         // look, "the second one" and "a similar one" all made from words, so the video was not of the picture).
@@ -1293,7 +1299,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
             if(added.length)visual={...visual,images};
           }
         }
-        try{if(!s.visualTool)throw Error('本通话未开放创作。');call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
+        try{if(!s.visualTool)throw Error('本通话未开放创作。');
+          call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
@@ -1645,11 +1652,15 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // A search tool told to be answered aloud first, for a model whose host speaks for its tools (hostToolSpeech).
     const searchAckTool=tool=>({...tool,description:(tool.name==='memory_search'&&!s.sessionBound?'检索天懿的 V/OpenClaw 跨通话个人记录，用于历史约定、家庭资料、长期偏好和项目历史。只在答案需要当前通话之外的记录时调用。本通话已经介绍的姓名、喜好、计划，以及现在是谁在说话，由当前声音与本通话上下文回答，不调用本工具。':tool.description)+' 只为按通话规则确认的向 V 提问执行，电视和旁聊不能触发。上述先查记录是指先查再回答事实，不限制在查询前简短接话。调用本工具之前，必须先用语音简短自然地回应当前用户问题，再在同一轮立刻调用本工具。不能只调用工具而保持沉默。'});
     const voiceTools=(hostCallControl?tools.filter(t=>t.name!=='end_call'):tools).map(tool=>s.publicVoice&&tool.name==='memory_search'?{...tool,description:'使用 V 现有的普通 memory_search 查询通用知识、项目历史、产品与技术记忆。严格遵守 Public 个人内容红线。'}:searchAck&&isSearchTool(tool.name)?searchAckTool(tool):tool);
+    // The transport determines how a call requests work, not whether it can
+    // use its camera. Delegation routers see the same structured tool as
+    // function-calling models, behind the same media account and tool gates.
+    const visualCapable=traitsOf(s).tools==='function'||traitsOf(s).directVision===true;
     if(s.mediaCliAvailable){
       const execTool=voiceTools.find(tool=>tool.name==='exec');
-      if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='process')?SHORT_CALL_EXEC_ROUTE:'')+MEDIA_CLI_START_NOTICE});
+      if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(visualCapable&&voiceTools.some(tool=>tool.name==='process')?SHORT_CALL_EXEC_ROUTE:'')+MEDIA_CLI_START_NOTICE});
     }
-    s.visualTool=s.mediaCliAvailable&&traitsOf(s).tools==='function'&&voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process');
+    s.visualTool=s.mediaCliAvailable&&visualCapable&&voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process');
     if(s.visualTool)voiceTools.push(traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL);
     // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
@@ -1806,9 +1817,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(isGptLive(s.model))return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:s.providerModel,video:s.liveVideo,videoApiKey:s.liveVideo?gptLive.videoApiKey:null,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
-        notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?mediaCliInstructions(entries,{surface:s.surface}):'',screen:shelfFor(s)?screenPolicy():''}),
+        notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?[mediaCliInstructions(entries,{surface:s.surface,visual:s.visualTool}),liveFramePolicy(s.frameUse)].filter(Boolean).join('\n'):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
-        screen:shelfFor(s)?()=>assets.context(s.id):null,
+        screen:shelfFor(s)||s.frameUse?()=>[shelfFor(s)?assets.context(s.id):'',s.frameUse?.create&&frames.latest(s.id)?'摄像头正在共享。镜头中的人或物写 camera，和 V 合影用 create_visual 并写 images: ["camera","v"]。':''].filter(Boolean).join('\n'):null,
         route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})})});
       return s.model==='seeduplex'?new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,resume:s.resume})
         :new GrokVoiceBridge(owned,{createWebSocket,apiKey:apiKeys.grok,model:grokModel,voice:s.voice,speed:grokSpeed,expressiveTags:grokExpressiveTags});
@@ -2022,48 +2033,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     // the call's audio goes first (12/02 17:41: two VGA frames a second stalled the App's audio for 12 s).
     // A photo the caller chose (still) is always taken. A muted phone sends no audio, so a gap of 10 s or
     // more is not counted.
-    // The camera's frames are of three kinds (lab/gpt-live-h5/frame-mark.mjs): live (small, the stream), detail (one
-    // sharp frame of a picture that has stopped moving, for reading what is in it) and same (still the picture of
-    // that sharp frame). Tools always take the sharp frame; the model only when its traits say it reads it better.
     sendImage(id,jpeg,options){
       const s=sessions.get(id);if(!current(s)||traitsOf(s).directVision!==true)return false;
-      // The camera is on, whatever this upload is (a voice that has the call only while it is: camera-handover.mjs).
-      s.bridge?.cameraSeen?.();
-      const still=options?.still===true,kind=still?'live':['detail','same'].includes(options?.kind)?options.kind:'live';
-      if(kind==='same'){
-        // Nothing new to see: the sharp frame stays the call's current picture, and the model is shown again what it last saw.
-        if(!s.sharpFrameAt||Date.now()-s.sharpFrameAt>LIVE_FRAME_STALE_MS)return false;
-        s.sharpFrameAt=Date.now();if(s.frameUse)frames.touch(s.id);
-        if(s.liveVideo)return s.bridge?.repeatImage?.()??false;
-        s.bridge?.repeatImage?.();
-        return true;
-      }
-      s.sharpFrameAt=kind==='detail'?Date.now():null;
-      // What the camera shows now, whether or not this frame waits for the caller's audio: a tool takes it from here.
-      if(s.frameUse)frames.put(s.id,jpeg,{still,sharp:kind==='detail'});
-      // A model that does not read the sharp frame better keeps watching its live frames (it is taken all the same).
-      if(kind==='detail'&&voiceTraits(s).sharpFrames!==true)return true;
-      // (The frame's own upload holds back the audio queued behind it on the phone's uplink: that much of a gap is the
-      // frame's, not a full uplink. 12/04: a 7 KB frame took 0.6 s at 96 kbit/s, and every frame was held back.)
-      const late=Date.now()-(s.lastMicAt??0),own=Number.isFinite(options?.uploadMs)&&options.uploadMs>0?Math.min(options.uploadMs,2000):0;
-      if(!still&&s.lastMicAt&&late>=MIC_LATE_MS+own&&late<10_000){
-        if(Date.now()-(s.frameYieldAuditAt??0)>=5000){s.frameYieldAuditAt=Date.now();audit({type:'call.provider-status',voiceSessionId:s.id,stage:'frame-yield'});}
-        // The newest held-back frame is shown when the caller starts to speak: what they ask about is in it.
-        s.bridge?.holdFrame?.(jpeg);
-        return !s.liveVideo&&kind==='detail';
-      }
-      // Confirm a video frame only after encoding and sending its RTP packets.
-      if(s.liveVideo)return s.bridge?.sendImage?.(jpeg,{still})??false;
-      return s.bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
+      return deliverCameraFrame({id,bridge:s.bridge,state:s,traits:voiceTraits(s),frames,keepFrame:s.frameUse,
+        lastMicAt:s.lastMicAt,micLateMs:MIC_LATE_MS,audit},jpeg,options);
     },
-    /**
-     * The caller's switch for V speaking up on its own about what it sees (model trait proactiveSpeech). Resolves
-     * to the setting the call has once it is switched, or null where the call's model has no such switch.
-     */
-    /** The page closed the camera (a voice that has the call only while it is on gives it back now). */
+    // An explicit stop revokes the current picture for every model. A frame
+    // already lent to a running job retains that job's bounded lifetime.
     cameraOff(id){
       const s=sessions.get(id);if(!current(s))return false;
-      if(s.liveVideo){s.sharpFrameAt=null;frames.clear(id);}
+      s.sharpFrameAt=null;frames.clear(id);
       return s.bridge?.cameraOff?.()===true;
     },
     async setProactive(id,on){

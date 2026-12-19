@@ -205,7 +205,7 @@ export class GptLiveBridge {
       if(this.closed)return;
       if(this.videoApiKey)this.media={werift,OpusScript};
       this.peer=new GptLivePeer({werift,OpusScript,now:this.now,video:this.video&&!this.videoApiKey,onVideoState:state=>this.videoState(state),inputSampleRate:this.request.inputSampleRate===16000?16000:24000,
-        onAudio:pcm=>{if(!this.api?.active)this.audio(pcm);},onError:error=>this.fail(error.message),
+        onAudio:pcm=>this.audio(pcm),onError:error=>this.fail(error.message),
         onState:state=>{this.mediaState=state;this.request.onDiagnostic?.({stage:`media-${state}`,elapsedMs:Math.round(this.now()-this.startedAt)});if(state==='connected')clearTimeout(this.mediaTimer);}});
       const headers={Authorization:`Bearer ${auth.token}`,'chatgpt-account-id':auth.accountId,'OpenAI-Alpha':'quicksilver=v2','session-id':randomUUID(),'thread-id':randomUUID(),'x-session-id':randomUUID()};
       const sdp=await this.peer.offer();
@@ -233,12 +233,12 @@ export class GptLiveBridge {
   // Appends are bounded per event; a long text goes as consecutive pieces of one append.
   // `whole`: a long text to answer from arrives in pieces; only its last piece asks to be spoken about,
   // so the model answers once it has all of it (it used to start on the first piece with "let me think").
-  append(text,{delegationId,channel,whole=false}={}){
+  append(text,{delegationId,channel,whole=false,subscription=false}={}){
     if(channel==='speakable')this.muted=false;
     const parts=chunks(String(text));
     parts.forEach((part,index)=>{
       const said=whole&&index<parts.length-1?undefined:channel;
-      if(this.api?.active){this.api.append(part,said,delegationId);return;}
+      if(this.api?.active&&!subscription){this.api.append(part,said,delegationId);return;}
       // API delegation IDs are local to that session, never send them to Codex.
       if(delegationId?.startsWith('item_video_'))delegationId=undefined;
       this.send({type:delegationId?'delegation.context.append':'session.context.append',...(delegationId?{delegation_item_id:delegationId}:{}),...(said?{channel:said}:{}),content:[{type:'input_text',text:part}]});
@@ -256,8 +256,28 @@ export class GptLiveBridge {
       :state==='photo'?'用户发来一张静态照片。':'用户已开始共享摄像头，请以新到的视频帧为准。';
     this.append(fact+'无需播报状态变化。直接根据实际看到的内容回答，没看清就如实说明。');
   }
+  // The Live API sees and hears. Only Codex speaks, in the same voice
+  // on the same connection throughout. Never replay the API's audio or
+  // present the draft as an answer before Codex has actually said it.
+  receiveVideo(leg,event){
+    if(this.closed||leg!==this.api)return;
+    if(event.turn?.role==='assistant'||event.type==='turn.delta'&&event.turn_id===leg.draft){
+      if(event.type==='turn.created')leg.draft=event.turn.id;
+      if(event.type==='turn.done'&&event.turn.id===leg.draft){
+        leg.draft=null;
+        const text=gptLiveText(event.turn.transcript);
+        if(text){
+          this.request.onDiagnostic?.({stage:'video-voice-relay'});
+          this.append(verbatim(text),{channel:'speakable',whole:true,subscription:true});
+        }
+      }
+      return;
+    }
+    this.receive(event);
+  }
   receiveSubscription(event){
-    if(!this.api?.active||event.type==='error')return this.receive(event);
+    if(!this.api?.active||event.type==='error'||event.turn?.role==='assistant'||
+      event.type==='turn.delta'&&event.turn_id===this.turnId)return this.receive(event);
     // A turn already underway at the switch can finish after the snapshot.
     if(event.type==='turn.created'&&event.turn?.role==='user')this.api.inFlight.add(event.turn.id);
     if(event.type==='turn.done'&&this.api.inFlight?.delete(event.turn?.id)){
@@ -270,10 +290,8 @@ export class GptLiveBridge {
     }
   }
   activateVideo(leg){
-    leg.inFlight=new Set([this.userTurn?.id,this.turnOpen&&this.turnId].filter(Boolean));
+    leg.inFlight=new Set([this.userTurn?.id].filter(Boolean));
     if(this.userTurn){this.userTurn.done();this.userTurn=null;this.userSpeaking=false;this.request.onInputSpeech?.(false,{recognized:false});}
-    if(this.turnOpen){this.request.onResponseDone?.({responseId:this.turnId,status:'cancelled'});this.turnOpen=false;}
-    this.finishReply();this.early=[];this.earlyMs=0;this.turnDoneAt=0;this.pauseMs=Infinity;
     // Only turns finalized after the POST need to be added to session.input.
     for(const {role,text} of leg.lines)this.append('刚才已经说过的内容，供继续对话。'+(role==='user'?'对方':'V')+'：'+text);
     leg.lines=[];
@@ -287,7 +305,6 @@ export class GptLiveBridge {
     this.request.onDiagnostic?.({stage:'video-api-'+reason});
     if(this.closed)return true;
     if(active){
-      this.finishReply();this.early=[];this.earlyMs=0;this.pauseMs=Infinity;this.turnDoneAt=0;
       const lines=leg.lines.map(({role,text})=>(role==='assistant'?'V':'对方')+'：'+text).join('\n');
       this.append('摄像头已关闭。下面是本通电话刚才视频期间已经说过的内容，仅供后续接话。画面属于历史，不要复述，不打招呼，等待对方下一句话。\n'+lines.slice(-4000),{channel:'commentary'});
     }
@@ -301,7 +318,7 @@ export class GptLiveBridge {
       if(!this.api){
         const leg=this.api=new ApiVideoLeg({key:this.videoApiKey,rate:this.request.inputSampleRate??24000,
           media:this.media,createWebSocket:this.createWebSocket,fetchImpl:this.fetchImpl,instructions:this.videoInstructions,
-          history:()=>this.videoHistory,audio:pcm=>this.audio(pcm),event:e=>this.receive(e),
+          history:()=>this.videoHistory,event:e=>this.receiveVideo(leg,e),
           diagnostic:e=>this.request.onDiagnostic?.(e),activate:()=>this.activateVideo(leg),release:why=>this.releaseVideo(leg,why)});
         this.request.onDiagnostic?.({stage:'video-api-opening'});
       }
