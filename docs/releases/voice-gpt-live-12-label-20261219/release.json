@@ -1,0 +1,32 @@
+{
+  "version": "voice-gpt-live-12.20261219.2",
+  "verifiedAt": "2026-12-19T22:15:46+08:00",
+  "sourceCommit": "1b33352fb5eb389ce8ef59b9006e3e5792346dd1",
+  "mergePRs": [
+    453
+  ],
+  "previousRunningCommit": "6784004eb83ebe21c6776aedc9b60389c5535cea",
+  "filesSha256": "d34266025955980dc2a218a9f5cd76f9971208fc83f9bcf5675fe5761272f774",
+  "iosShellRevision": "df82ab5796189b8247ec25035fa1ee8617e3058eaf2207c3fef392dd4eca9be0",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 22:15:04 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 22:15:18 CST"
+    }
+  },
+  "validation": [
+    "内置浏览器用本地预览验证从 Ultra 展开菜单并切换，菜单选项和选中后的首页均只显示 GPT Live 1.2。",
+    "服务端测试核对模型名称、视频能力和计费字段。PR 和 main 自动化测试、Android TV 构建通过。",
+    "网页和设备节点同一发布包，Gateway 身份保持不变。核对正式个人入口模型目录、网页和电视资源、更新日志及 iOS 页面分发包。"
+  ],
+  "limits": [
+    "仅调整模型名称显示。费用说明仍在更新日志中，语音走 Codex 订阅，视频走按量 API。未重新拨号、实测实体设备或更改原生安装包及固件。"
+  ]
+}
