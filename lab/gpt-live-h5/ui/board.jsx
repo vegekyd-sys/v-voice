@@ -7,7 +7,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
-import {createZoomHold, fitZoom, galleryBudget} from '../board-fit.mjs';
+import {createZoomHold, fitZoom, galleryBudget, wideBoardScale} from '../board-fit.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
 import {callLink, distanceLabel, routeLink, sketchMap} from '../place-links.mjs';
@@ -1198,6 +1198,8 @@ function useFit(scroller, page, key, galleries) {
       // wide but upright, the canvas on top and the blocks two abreast under it; narrow, one under another.
       const lay = outer.clientWidth >= 760 && outer.clientWidth >= outer.clientHeight ? 'side' : outer.clientWidth >= 640 ? 'top' : '';
       if (lay) inner.dataset.lay = lay; else delete inner.dataset.lay;
+      const cinema = edge.getPropertyValue('--wide-board').trim() === '1' && outer.clientWidth >= 760 && room >= 330;
+      inner.toggleAttribute('data-cinema', cinema);
       // The page is at least as tall as the panel, at any zoom. (In px: a length is drawn at the
       // page's zoom, while a percentage is of the panel as it is; `100% / zoom` made a page drawn
       // smaller taller than the panel, so its content sat low and the bottom was cut off.)
@@ -1219,7 +1221,8 @@ function useFit(scroller, page, key, galleries) {
       // A panel that stands in for a whole screen (the classroom, the lesson preview) asks for a bigger page:
       // drawn for a phone-sized panel, a lesson on a classroom screen is small print in an empty room.
       const grow = outer.closest('[data-board-grow]'), start = grow ? Math.max(1, Math.min(Number(grow.dataset.boardGrow) || 1.6, outer.clientWidth / 680)) : 1;
-      const asked = fitZoom({room, least, start, passes: start > 1 ? 6 : 4, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
+      const target = cinema ? wideBoardScale(outer.clientWidth, room) : start;
+      const asked = fitZoom({room, least, start: target, passes: cinema ? 7 : start > 1 ? 6 : 4, measure: zoom => { if (zoom !== 1) draw(zoom); return zoom === 1 ? full : inner.getBoundingClientRect().height; }});
       // (Held: a flow that stands up when drawn full size made the page flip between two sizes, see board-fit.mjs.)
       // A growing panel is not held: fitted first before its pictures arrive (taller, so smaller), it stayed small
       // for good. Its fit settles by itself: the zoom it ends on is one at which the page was measured to fit.
@@ -1311,6 +1314,11 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   }, [view.focus, scene.rev, Boolean(spoken), Boolean(scene.canvas)]);
   // Pen marks V has reached are on their items; the others are still to come.
   const blocks = markedBlocks(scene, view.ahead).filter(block => !(block.t === 'photo' && missing.has(block.query)));
+  const diagrams = blocks.filter(b => !SMALL.has(b.t));
+  const spread = blocks.length === 3 && !hero && diagrams.every(b =>
+    !b.w && ['versus', 'timeline', 'compare', 'flow'].includes(b.t))
+    ? diagrams.length === 1 ? 'aside' : diagrams.length === 2 && blocks.some(b => b.t === 'sticky') ? 'pair' : null
+    : null;
   // Neighbours that each ask for part of the width (`w`) stand side by side.
   const rows = [];
   for (const block of blocks) {
@@ -1327,7 +1335,7 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
     <div className="board-scroll" ref={box} role="region" aria-live="polite" aria-label="画面内容" tabIndex={0}
       // A tap on the page itself, not on a picture or a control, lets go of the picked thing ("这张" was stuck once picked).
       onClick={event => { if (view.picked && view.pick && !event.target.closest?.('button,a,input,label,[role=button],[data-enlarge],.board-thumb,.board-work-acts')) view.pick(''); }}>
-      <div className="board-body" ref={sheet}
+      <div className="board-body" ref={sheet} data-spread={spread}
         data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}
         {/* (Not where the picture follows cues the model wrote: there it decides what shows first.) */}
