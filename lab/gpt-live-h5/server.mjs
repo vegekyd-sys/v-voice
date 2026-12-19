@@ -1790,6 +1790,11 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
     }
   }
   return { server, emit, sessionBusy, serviceReady: backendReady, releaseReadiness, releaseGate,
+    ...(web ? {gatewayFeatures:()=>({
+      tasks:gateway?.supportsMethod?.('voice.product.task.start')===true,
+      feishu:gateway?.supportsMethod?.('voice.feishu.resolve')===true,
+      gpt:gateway?.supportsMethod?.('voice.product.gpt-live-auth')===true,
+    })} : {}),
     setAgentControl:control=>{if(agentControl||entries.publicEntries().some(e=>e.id.startsWith('cli_')))throw Error('CLI controller or reserved entry prefix already in use');agentControl=control;},
     invalidateManagedCalls,
     cliConfiguration:()=>({publicOrigin,basePath,accountId:feishuLogin?.conversations?feishuLogin.accountId:null,guestEnabled:!!guestAccess&&(!!web||iosPublicEntry),publicTools:!!guestAccess&&iosPublicEntry&&publicTools}),

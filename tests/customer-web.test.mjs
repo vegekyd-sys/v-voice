@@ -112,7 +112,7 @@ test('browser OAuth enters exactly the authenticated DM, all calls remain subjec
   assert.equal(call.status,200,call.text);
   assert.equal(f.calls[0].actorScoped,true);assert.equal(f.calls[0].ownerMedia,true);
   assert.equal(f.calls[0].sessionKey,'agent:makaron:feishu:direct:'+owner);
-  assert.equal(f.calls[0].toolIdentity.openId,owner);
+  assert.equal(f.calls[0].toolIdentity.openId,owner);assert.equal(f.calls[0].toolIdentity.ownerDm,true);
   assert.equal(f.calls[0].replyTarget.to,owner);
   f.revoke();
   assert.notEqual((await dial({model:'seeduplex'})).status,200);
@@ -133,7 +133,7 @@ test('no account can be inferred from a link, a group or an absent private chat'
   assert.equal((await f.send('/api/session?phone='+phone,{model:'seeduplex'})).status,200);
   assert.equal(f.calls[0].sessionKey,'agent:makaron:feishu:group:'+chat);
   assert.equal(f.calls[0].ownerMedia,undefined);assert.equal(f.calls[0].toolIdentity.openId,'ou_peer');
-  assert.equal(f.calls[0].actorScoped,true);
+  assert.equal(f.calls[0].actorScoped,true);assert.equal(f.calls[0].toolIdentity.ownerDm,undefined);
 });
 
 test('local browser uses an isolated conversation, exposes no private tools or native routes',async t=>{
