@@ -1426,7 +1426,7 @@ export class UltraVoiceBridge {
       started: piece => {
         if (!response.live) return;
         if (!response.said.length) {
-          this.room?.answered(response.observation,{direct:response.directReply});
+          this.room?.answered(response.observation);
           response.requestedAt=piece.requestedAt;
           response.readyAt=piece.readyAt;
         }
@@ -1541,8 +1541,6 @@ export class UltraVoiceBridge {
     if (response.duringTool && speechEnd !== null) this.calls.followedUp();
     response.callerTurn = speechEnd !== null;
     if (response.callerTurn) response.observation=this.roomTurn;
-    response.directReply=response.callerTurn && !receipt && !receiptId && !response.duringTool &&
-      !pass && !floor && !crossing && !joined && (!origin || origin===response.observation);
     // An early receipt may itself propose another operation. Keep the
     // same correction barrier for that round, even without a speechEnd.
     response.earlyResult=Boolean(origin && this.input?.competing);

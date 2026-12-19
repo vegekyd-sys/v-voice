@@ -236,7 +236,7 @@ async function sharedCall(t,{chat,speak,local,embed,verifyWindow,watchEnds,optio
     onToolCall:call=>actions.push(call),
     ...options
   },{
-    room:()=>({push(){},close(){},pin(){},embed,verifyWindow,watchEnds,overlaps:local??(()=>[])}),
+    room:()=>({push(){},close(){},embed,verifyWindow,watchEnds,overlaps:local??(()=>[])}),
     createAsr:o=>{assert.equal(stream,undefined);stream=o;return {connect:async()=>{},append(){},close(){}};},
     chat:o=>{requests.push(o);return chat?.(o,requests.length)??[{type:'text',text:'明白了。'}];},
     speak:speak??(async(_,{onPcm})=>onPcm(Buffer.alloc(960))),
@@ -2495,25 +2495,6 @@ test('only a recent exchange gets the room draft delay and late labels replace a
   assert.equal(audio.length,1);
 });
 
-test('Ultra does not learn a bystander from a receipt racing the latest final or a mixed join',()=>{
- const pins=[],events=[];
- const room=observeRoom({tracker:{pin:id=>pins.push(id),close(){},overlaps:(start,end)=>[
-  {ms:end-start,segment:{speakerId:start===2000?'asker':'other',id:start}}]},listening:e=>events.push(e)});
- const line=start=>{room.hear({start,end:start+1500,final:true,playing:false});return room.accepted(String(start));};
- room.answered(line(0));
- const asker=line(2000),joined=line(4000);
- room.joined(joined.id,asker);
- room.answered(joined);
- const background=line(6000);
- room.waiting(background);
- room.answered(background,{direct:false});
- assert.ok(events.some(e=>e.kind==='used'&&e.turnId===background.id));
- assert.deepEqual(pins,[]);
- room.answered(line(8000));
- assert.deepEqual(pins,['other']);
- room.close();
-});
-
 test('Ultra carries the interrupted sentence, no tool or speaker state, and does not replay drained audio',async t=>{
  const b=new UltraVoiceBridge({inputSampleRate:16000,tools:[],instructions:''},{
   createAsr:()=>({connect:async()=>{},append(){},close(){}}),chat:async function*(){},
@@ -2526,52 +2507,4 @@ test('Ultra carries the interrupted sentence, no tool or speaker state, and does
  assert.deepEqual(b.lastWords(position),{turns:[{role:'user',text:'讲个故事。'},{role:'assistant',text:'先说第一句。'}],remaining:'再说第二句。最后是结尾。'});
  assert.equal(b.lastWords(null).remaining,'');
  assert.equal(b.lastWords({...position,responseId:'retired'}).remaining,'');
-});
-
-for (const first of [true,false]) test('a tool receipt cannot pair the latest bystander, result first: '+first,async t=>{
- const {send,b,events,audio,actions}=await sharedCall(t,{
-  local:(start,end)=>[{ms:end-start,segment:{speakerId:start===2000||start>=6000?'asker':'other',id:start}}],
-  chat:async function*(_,i){
-   if(i===2) yield {type:'tools',calls:[lookup]};
-   else yield {type:'text',text:'明天有比赛。'};
-  }});
- send(asr('一起聊聊。',0,1));await settle();
- send(asr('帮忙查一下赛程。',2000,2));await settle();
- assert.equal(actions.length,1);
- send(asr('旁边的声音',4000,null,false));
- if(first)b.submitToolResult('lookup',{ok:true});
- send(asr('旁边的声音又响起来。',4000,1));
- if(!first)b.submitToolResult('lookup',{ok:true});
- await settle();
- assert.ok(audio.length>=2);
- const matched=()=>events.filter(e=>e.reference==='matched');
- assert.deepEqual(matched(),[]);
- send(asr('请说一下比赛时间。',6000,2));await settle();
- send(asr('明天几点开始？',8000,2));await settle();
- assert.deepEqual(matched().map(e=>e.person),[2]);
-});
-
-test('a shared ASR cluster cannot give a distinct local voice the pinned reference or change the returning caller',async t=>{
- const {send,events,requests}=await sharedCall(t,{
-  local:(start,end)=>[{ms:end-start,segment:{speakerId:start===4000?'second':'first',id:start}}]});
- for(const time of [0,2000,4000,6000]){
-  send(asr('完全一样的内容。',time,1));await settle();
- }
- assert.deepEqual(events.filter(e=>e.reference==='matched').map(e=>e.person),[1]);
- assert.deepEqual(events.filter(e=>e.kind==='participant').map(e=>[e.person,e.via]),
-  [[1,'asr'],[1,'asr'],[2,'local'],[1,'asr']]);
- assert.deepEqual(requests.map(r=>r.messages.filter(m=>m.role==='user').at(-1).content),
-  ['完全一样的内容。','完全一样的内容。','说话人 B：完全一样的内容。','说话人 A：完全一样的内容。']);
-});
-
-test('short or ambiguous local evidence keeps the cloud label even with a reference',()=>{
- const room=observeRoom({tracker:{pin(){},close(){},overlaps:(start,end)=>[
-  {ms:end-start,segment:{speakerId:start>=4000?'second':'first',id:start,ambiguous:start===6000}}]}});
- for(const start of [0,2000,4000,6000]){
-  const utterance=asr('一句话',start,1);
-  room.hear({utterance,text:utterance.text,start,end:start+(start===4000?600:1400),final:true});
-  const line=room.accepted(String(start));room.answered(line);
-  assert.equal(line.person,1);
- }
- room.close();
 });

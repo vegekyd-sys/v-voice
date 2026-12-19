@@ -1,15 +1,16 @@
 # Changelog
 
-## Candidate — Ultra reconnect (voice-ultra-reconnect.20261219.1)
+## 2026-12-19 — Ultra 短暂断线自动续接（voice-ultra-reconnect.20261219.2）
 
-- Reuse link-loss redial and restore recent text for the same authenticated caller, entry and lost call. Continue interrupted speech from its estimated sentence boundary without replaying tools or recording consent.
-- Exclude ambiguous joins and tool-result turns from local voice reference learning. Preserve transcript delivery and direct replies.
+- Ultra 在通话页面仍打开时复用已有的断线重拨机制，最多等待 30 秒。可取消重连，主动挂断后不重拨。保留麦克风和播放静音。
+- 同一已验证入口、访客、会话与原通话编号可一次性取回近期文字。按实际播放进度估算中断句，继续播报已生成的回答。重连不会重新执行工具、恢复摄像头、录音授权或声纹。
+- 服务重启、页面退出、没有可续播文本等情况下无法保证恢复。播放位置可能有半句误差。本次不包含实验中的声纹绑定调整。
 
-## 2026-12-19 — Ultra speaker turns (voice-ultra-room-ends.20261219.2)
+## 2026-12-19 — Ultra 多人识别与接话（voice-ultra-room-ends.20261219.2）
 
-- Keep standard draft timing outside a recent speaker exchange. Preserve caller questions while a separate background report is pending.
-- Track speakers within authenticated web, mobile, TV and Feishu Ultra calls on one ASR stream and optionally request an earlier final when a speaker stops amid ongoing speech. Keep speaker labels separate from permissions.
-- Preserve tool receipts across overlapping turns and show call time, speaker labels and opt-in recording controls on the private owner web entry. Add isolated microphone replay for comparison with production.
+- 网页、手机、电视和飞书共用单路 ASR，结合通话内的声线特征和停声检测，尝试在另一个人仍说话时接住已经说完的问题。无需设置，安静环境沿用原来的接话节奏。
+- 字幕按说话人区分，后续上下文用到先前的「仅倾听」片段时恢复普通气泡。声线参考只在本次通话内使用，不能作为身份或权限凭证。
+- 工具与后台结果沿用原问题归属。通话时长和声线状态移到挂断按钮下方，私人网页支持主动录音与排查回放，默认关闭，录音保留 24 小时。相似声线和持续重叠仍可能误识别。
 
 ## 2026-12-18 — Outbound connection reuse (voice-phone-transport.20261218.1)
 

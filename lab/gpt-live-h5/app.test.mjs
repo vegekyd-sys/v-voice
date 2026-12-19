@@ -1593,3 +1593,27 @@ test('recording consent is consumed once and cannot carry across redial',async t
   assert.equal(f.relays.at(-1).recordOnConnect,false);
   await f.context.stopCall();
 });
+
+test('Ultra keeps privacy controls and elapsed time, and permits cancellation while offline',async t=>{
+ const relays=[],output=[];
+ const f=await fixture(t,{api:(route,payload,result)=>route==='session'?{...result,transport:'gateway-relay',provider:'ultra'}:result,
+  relayFactory:values=>{relays.push(values);return {start:async()=>{},setOutputMuted:x=>output.push(x),dispose(){}};}});
+ const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
+ await f.context.startCall();await settle();
+ f.context.toggleMicrophone();f.context.setOutputMuted(true);
+ const began=f.view.get().callStartedAt;
+ f.context.navigator.onLine=false;f.setNow(40000);
+ relays[0].onClosed({code:1006,clean:false});await settle();
+ assert.equal(f.body.dataset.callState,'dialing');
+ assert.equal(f.view.get().stopLabel,'取消重连');
+ f.context.navigator.onLine=true;f.pageEvents.get('online')();await settle();
+ assert.equal(relays.length,2);
+ assert.equal(relays[1].stream.getAudioTracks()[0].enabled,false);
+ assert.deepEqual(output,[true,true]);
+ assert.equal(f.view.get().muted,true);assert.equal(f.view.get().outputMuted,true);
+ assert.equal(f.view.get().callStartedAt,began);
+ f.context.navigator.onLine=false;f.setNow(52000);
+ relays[1].onClosed({code:1006,clean:false});await settle();
+ await f.context.stopCall();f.context.navigator.onLine=true;f.pageEvents.get('online')();await settle();
+ assert.equal(relays.length,2);assert.equal(f.body.dataset.callState,'idle');
+});

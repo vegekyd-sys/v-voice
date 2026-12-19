@@ -896,9 +896,11 @@ async function stopCall({failure}={}) {
   tasks.reset(); taskState(); setVoiceState("idle");
   resetTranscript();
   if ($("steerText")) $("steerText").value = "";
-  setCallState("idle");
-  view.set(state => ({ dial: { ...state.dial, disabled: false }, stopLabel: "结束通话", badge: liveReady ? "可以拨号" : "暂未连接",
-    composer: { enabled: false, open: false }, modelDisabled: false }));
+  const reconnecting = Boolean(redialing?.controls);
+  setCallState(reconnecting ? "dialing" : "idle");
+  view.set(state => ({ dial: { ...state.dial, disabled: reconnecting }, stopLabel: reconnecting ? "取消重连" : "结束通话",
+    badge: reconnecting ? "正在重新连接…" : liveReady ? "可以拨号" : "暂未连接",
+    composer: { enabled: false, open: false }, modelDisabled: reconnecting }));
   view.set({failureCode:failure?.code??null});
   setStatus(failure?.message??"拨号后，直接说话。",{tone:failure&&failure.code!=='RELAY_REDIALING'?"error":"info"});
   if (active) {
@@ -935,11 +937,11 @@ async function redialWhenOnline(pending, context, lost) {
   const online = await waitForNetwork(Math.max(0, pending.until - performance.now()));
   if (redialing !== pending || call || starting) { await context?.close().catch(() => {}); return; }
   if (!online || performance.now() >= pending.until) {
-    redialing = null; await context?.close().catch(() => {});
-    view.set({failureCode: 'RELAY_CLOSED'}); setStatus('连接已中断，请重新呼叫', {tone: 'error'});
+    void context?.close().catch(() => {});
+    await stopCall({failure:Object.assign(Error('连接已中断，请重新呼叫'),{code:'RELAY_CLOSED'})});
     return;
   }
-  await startCall({context, resumed: lost, redial: pending});
+  await startCall({context, resumed: lost, redial: pending, muted: pending.controls?.muted});
 }
 // This redial never connected: not hung up on the service (its next dial closes it as a redial, so the board
 // and V's last words still go on), and tried again after a moment while the window lasts.
@@ -966,8 +968,11 @@ async function redialLostCall(active, failure, closed = {}) {
   // The lost call is not closed from here: the service saw its socket go, and an explicit close is a hang-up
   // there (it lets the call's board go, which the call that follows is to carry on).
   active.voiceSessionId = null;
+  // Keep manual privacy controls across retries. Never carry recording consent.
+  const controls = modelTraits(active.provider).resumePlayback
+    ? {muted:view.get().muted, outputMuted:view.get().outputMuted, startedAt:view.get().callStartedAt} : null;
+  const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS, controls};
   await stopCall({failure: Object.assign(Error('连接断了一下，正在接回…'), {code: 'RELAY_REDIALING'})});
-  const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS};
   await redialWhenOnline(pending, context, lost);
 }
 // Both action replies and long polls use the same monotone sequence.
@@ -1057,7 +1062,7 @@ async function startCall(options = {}) {
   for (const name of ["voice.dial.requested", "voice.microphone.ready", "voice.reservation.ready", "voice.connection.ready", "voice.output.received", "voice.output.rendered"])
     performance.clearMarks?.(name);
   markVoiceTiming("voice.dial.requested");
-  view.set(state => ({ dial: { ...state.dial, disabled: true }, stopLabel: "取消拨号", badge: "连接中", modelDisabled: true }));
+  view.set(state => ({ dial: { ...state.dial, disabled: true }, stopLabel: options.redial?.controls ? "取消重连" : "取消拨号", badge: options.redial?.controls ? "正在重新连接…" : "连接中", modelDisabled: true }));
   setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
   resetTranscript();view.set({failureCode:null});
   const chosenModel = options.lessonFrom || lessonRequest ? 'ultra' : view.get().model;
@@ -1352,11 +1357,13 @@ async function startCall(options = {}) {
           // Side talk the floor judge heard as not said to V: its line quietly steps back.
           if(value.type==='input.speech.ignored'&&value.reason==='not-addressed'&&!reservation.speakerRouting){renderTranscript(presentation.consume(value));view.set({thinkingAt:null});}
         }});
+      if (options.redial?.controls?.outputMuted) setOutputMuted(true);
       await active.relay.start();if(call!==active)return;
+      if (options.redial?.controls?.startedAt != null) view.set({callStartedAt:options.redial.controls.startedAt});
       startPresentationRecovery(active);
       active.readyAt=performance.now();setCallState('connected');view.set({badge:'通话中',stopLabel:'结束通话',composer:{enabled:true,open:false}});
       setStatus('V 正在听，直接说话就好');
-      void active.sounds.connected();
+      if (!options.redial?.controls?.outputMuted) void active.sounds.connected();
       active.heartbeat=setInterval(()=>void api('heartbeat',{voiceSessionId:active.voiceSessionId}).catch(()=>{}),15000);
       return;
     }

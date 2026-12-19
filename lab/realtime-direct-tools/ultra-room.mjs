@@ -679,9 +679,8 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
   }
   function learn(t) {
     const {local,segment,reliable}=t.who;
-    if (owner || t.handoff || t.sections || t.overlap || t.streaming || t.mixed || t.parts || !t.answered || t.ignored || t.playing || !reliable || !local ||
+    if (owner || t.handoff || t.streaming || t.mixed || t.parts || !t.answered || t.ignored || t.playing || !reliable || !local ||
         (t.person && t.person!==gallery.get(local)) || t.end-t.start<1200) return;
-    if (t.prefix?.some(p=>p.mixed || p.parts || p.sections || p.who.local!==local)) return;
     const previous=turns.find(p=>p!==t && p.anchor && p.who.reliable && p.who.local===local &&
       p.who.segment!==segment && Math.abs(p.end-t.end)<90000);
     t.anchor=true;
@@ -1379,17 +1378,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
             t.timed=true;
             t.mixed=null;
             t.person=number(timed);
-          } else if (!t.mixed && t.code!=null) {
-            // A cloud cluster can absorb a second voice even after we have
-            // pinned the first. Correct only this clean final. Leave the
-            // cloud mapping intact for the caller's return and keep this
-            // conflicting sample out of the ASR speaker window bank.
-            if (owner && cloud.get(t.code)===gallery.get(owner) && t.who.reliable &&
-                t.who.local!==owner && !t.streaming && !t.handoff && !t.playing && !t.overlap) {
-              t.person=number(t.who.local);
-              t.code=undefined;
-            } else t.person=assign(t.code,t.who.local);
-          }
+          } else if (!t.mixed && t.code!=null) t.person=assign(t.code,t.who.local);
         }
         latest=t;
         const timed=t.parts?.length && t.parts.every(p=>Number.isFinite(p.end));
@@ -1511,12 +1500,9 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       notify({kind:'waiting',turnId:t.id});
     },
     used,
-    answered(t,{direct=true}={}){
+    answered(t){
       if (closed || !t?.id) return;
       used(t);
-      // A receipt can speak just after a bystander. Its line was used,
-      // but that is no evidence of who the reply was addressed to.
-      if (!direct) return;
       t.answered=true;
       learn(t);
     },
