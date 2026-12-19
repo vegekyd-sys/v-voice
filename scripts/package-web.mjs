@@ -23,6 +23,8 @@ function excluded(name) {
 // call history, names, environment or conversation data.
 export function standaloneText(text) {
   return text.replaceAll('https://openclaw.tianyi.live','')
+    .replaceAll('，并可连接 iOS App。','。')
+    .replace(/https:\/\/testflight\.apple\.com\/join\/[a-z0-9]+/giu,'')
     .replaceAll('Your long-term partnership is with Tianyi (Chinese name: 天懿).','Respect the signed-in caller and the current conversation.')
     .replaceAll('You are Tianyi\'s partner, not Tianyi\'s voice.', 'Speak for yourself. Do not impersonate the caller.')
     .replaceAll('Tianyi\'s self-evolving AI partner','a self-evolving AI partner')
@@ -94,7 +96,9 @@ export async function packageWeb({root,commit,names,target}) {
     let bytes=Buffer.from(overrides.get(name)??await readFile(join(root,name)));
     if(/\.(?:m?js|css|html|py|json|txt)$/u.test(name)){
       const text=standaloneText(bytes.toString('utf8'));
-      if(/(?:\b(?:ou|oc|cli)_[a-z0-9]{16,}|tianyi|天懿|\/Users\/)/iu.test(text))throw Error('Review personal data in '+name);
+      if(/(?:\b(?:ou|oc|cli)_[a-z0-9]{16,}|tianyi|天懿|testflight\.apple|\/Users\/)/iu.test(text))throw Error('Review personal data in '+name);
+      if (name === 'lib/feishu-card-confirmation.mjs' && /iOS App|TestFlight/u.test(text))
+        throw Error('Native handoff in Feishu confirmation');
       if (name.endsWith('-bundle.mjs') && /iOS 绑定|TestFlight|在 iPhone 继续|ios-binding|下载 V Voice/u.test(text))
         throw Error('Native handoff in '+name);
       bytes=Buffer.from(text);
