@@ -182,7 +182,8 @@ export function createCallView(initial = {}) {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     set,
     boardEvent(value, receipt, now) {
-      const {boardApp:old, board} = state;
+      const {boardApp:old} = state;
+      const board = state.board?.title || state.board?.blocks?.length ? state.board : null;
       const {action, id} = value;
       if (action === 'preparing') {
         const base = old ?? {id, title:'一起试试', page:board, fromBlank:!board};

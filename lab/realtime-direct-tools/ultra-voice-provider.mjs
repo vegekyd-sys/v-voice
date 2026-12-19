@@ -1323,7 +1323,7 @@ export class UltraVoiceBridge {
         if (calls?.some(c => c.function.name === 'web_search' || c.function.name === 'web_fetch')) response.message.lookupAt = this.now();
       }
       const turn = this.turnSeq, available = this.tools;
-      if (confirm?.((receipts, results, listen) => {
+      if (confirm?.(async (receipts, results, listen) => {
         discardDraft?.();
         for (const {id} of calls) this.calls.delete(id);
         if (this.history.includes(response.message)) {
@@ -1332,19 +1332,23 @@ export class UltraVoiceBridge {
             this.history.push({...receipt, ...(output?.error || output?.isError ? {lookupError: true} : {})});
           }
         }
-        return this.replyToTools(response.message, results, turn, listen, available);
+        const resume = await this.replyToTools(response.message, results, turn, listen, available);
+        // The generating step needs its actual arguments alongside the screen receipt.
+        // Later turns can refer to that same version by path, without replaying its source.
+        if (this.workspace && results.some(r => r.toolName === 'show_app' && r.result?.saved)) {
+          response.message.tool_calls = calls.map(call => {
+            if (call.function.name !== 'show_app') return call;
+            const path = results.find(r => r.toolCallId === call.id)?.result?.path;
+            if (!path) return call;
+            const {html, ...args} = JSON.parse(call.function.arguments);
+            return html == null ? call : {...call, function:{...call.function, arguments:JSON.stringify({...args,path})}};
+          });
+        }
+        return resume;
       })) {
         response.toolsCalled = true;
         for (const {id} of calls) this.calls.set(id, {started: this.now()});
-        // The workspace holds the source. Keep only the tool intent in
-        // context; the paired receipt carries the file and live screen text.
-        response.message.tool_calls = calls.map(call => {
-          if (call.function.name !== 'show_app' || !this.workspace) return call;
-          try {
-            const {html, ...args} = JSON.parse(call.function.arguments);
-            return html == null ? call : {...call, function:{...call.function, arguments:JSON.stringify(args)}};
-          } catch { return call; }
-        });
+        response.message.tool_calls = calls;
       } else discardDraft?.();
       this.history.push(response.message);
     }

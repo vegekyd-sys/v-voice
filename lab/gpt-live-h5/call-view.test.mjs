@@ -173,7 +173,9 @@ test('a backend task whose result goes to the call\'s Feishu chat says it takes 
 test('an interactive drawing stays on its sheet and outside the recorded scene through edits and commands',()=>{
   const v=connected(), results=[];
   const receive=(action,id,extra)=>v.boardEvent({action,id,...extra},r=>results.push(r),100);
+  v.set({board:{serial:0,title:'',blocks:[]}});
   receive('preparing','d');
+  assert.equal(v.get().boardApp.page,null);
   assert.equal(v.get().boardApp.draft,'d');
   assert.equal(v.get().boardApp.html,undefined);
   const page={serial:1,title:'光',blocks:[{id:'a',t:'sticky',text:'重叠'}]};

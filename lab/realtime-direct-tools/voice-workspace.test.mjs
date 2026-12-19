@@ -203,6 +203,11 @@ test('a single show_app draws a placeholder, saves distinct versions, then reope
   await wait(()=>h.spoken.length && !h.workspace.busy);
   const saved=JSON.parse(h.requests.at(-1).messages.at(-1).content);
   assert.match(saved.path,/^widgets\/月球跳高-.*\.html$/);
+  const args = messages => JSON.parse(messages.find(m=>m.tool_calls)?.tool_calls[0].function.arguments);
+  assert.deepEqual(args(h.requests.at(-1).messages),first);
+  h.say('画面叫什么？');
+  await wait(()=>h.spoken.length===2);
+  assert.deepEqual(args(h.requests.at(-1).messages),{action:'open',title:first.title,note:first.note,path:saved.path});
   assert.doesNotMatch(JSON.stringify(h.requests.at(-1).messages),/<button>/);
   assert.equal(sent.length,2);
   const update=h.workspace.app.execute({...first,path:saved.path,html:'<button>飞</button>'});
@@ -217,6 +222,7 @@ test('a single show_app draws a placeholder, saves distinct versions, then reope
   second.say('把上次的月球实验打开。');
   await wait(()=>frames.length);
   assert.equal(frames[0].html,first.html);
+  assert.equal(frames[0].title,first.title);
   assert.equal(frames[0].action,'open');
   assert.match(second.requests[1].messages.at(-1).content,/月球跳高/);
   again.receive({id:frames[0].id,shown:true});

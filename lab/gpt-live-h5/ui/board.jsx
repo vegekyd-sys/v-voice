@@ -1414,7 +1414,7 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
         data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero || modelled ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}
         {/* (Not where the picture follows cues the model wrote: there it decides what shows first.) */}
-        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={Boolean(scene.title)} /></BoardGuard>}
+        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={scene.title && scene.title !== app.title} /></BoardGuard>}
         {!app && !blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}
         {rows.map(row => row.length > 1
           ? <div key={`${scene.serial}:row:${row[0].id}`} className="board-row" data-n={Math.min(3, row.length)} data-w={row[0].w ?? 'half'}>{row.map(piece)}</div>

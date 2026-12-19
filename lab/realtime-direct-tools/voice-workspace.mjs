@@ -2,7 +2,7 @@
 // workspace files. No fallback to a command, path or socket on the Voice host.
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {randomUUID} from 'node:crypto';
-import {resolve} from 'node:path';
+import {basename, resolve} from 'node:path';
 import {request} from 'node:http';
 import {workspaceTools, toolDefinition} from '../voice-ai.mjs';
 
@@ -129,7 +129,9 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
     if (action === 'inspect' || action === 'close') return screen.request({action});
     if (action === 'click' && button?.trim()) return screen.request({action,button:button.trim().slice(0,60)});
     if (action !== 'open' || (html == null && !/\.html?$/i.test(path ?? ''))) return {shown:false,error:'请提供 html 或工作区 .html 路径'};
-    const label = title?.trim().slice(0,40) || '互动演示';
+    // A model can reopen a saved file by path alone. Keep its human label.
+    const previous = html == null && path ? basename(path).replace(/(?:-\d{13}-[\da-f]{8})?\.html?$/i,'') : '';
+    const label = (title?.trim() || previous || '互动演示').slice(0,40);
     const limit = 64 * 1024;
     let saved = true;
     try {

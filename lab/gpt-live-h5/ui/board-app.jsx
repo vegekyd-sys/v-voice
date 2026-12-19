@@ -44,7 +44,7 @@ function frameDocument(html) {
   return head+'<style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe title="交互内容" sandbox="allow-scripts" srcdoc="'+src+'"></iframe>';
 }
 
-function Program({app,visible,onState}) {
+function Program({app,visible,onState,interactive}) {
   const frame=useRef(null), ready=useRef(false), handled=useRef(null), sent=useRef(null);
   const measured=useRef(0);
   const src=React.useMemo(()=>frameDocument(app.html),[app.html]);
@@ -85,7 +85,7 @@ function Program({app,visible,onState}) {
     ask();
     return ()=>window.removeEventListener('message',receive);
   },[app,visible,onState]);
-  return <iframe ref={frame} title={app.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
+  return <iframe ref={frame} inert={interactive ? undefined : ''} title={app.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
     allow="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'; clipboard-read 'none'"
     srcDoc={src}/>;
 }
@@ -100,7 +100,7 @@ export function BoardApp({app,visible,titled}) {
     if (!visible) return;
     const host=box.current?.closest('.board-scroll');
     if (host) host.scrollTop=0;
-  },[app.id, visible]);
+  },[app.id, app.draft, visible]);
   useLayoutEffect(()=>{
     if (!visible || !app.html || ready) return;
     const timer=setTimeout(()=>setState({serial:app.serial,failed:true}),4400);
@@ -109,7 +109,7 @@ export function BoardApp({app,visible,titled}) {
   return <figure ref={box} className="board-widget" aria-busy={busy} data-state={busy?'drawing':failed?'failed':'ready'}>
     {titled && <h3 className="board-h">{app.title}</h3>}
     <div className="board-widget-paper">
-      {app.html && <Program key={app.serial} app={app} visible={visible} onState={setState}/>}
+      {app.html && <Program key={app.serial} app={app} visible={visible} interactive={visible && !busy && !failed} onState={setState}/>}
       {busy ? <div className="board-widget-draft" role="status">
         <svg viewBox="0 0 90 54" aria-hidden="true">
           <path pathLength="1" d="M6 40C21 40 29 6 47 9C71 13 40 49 32 35S67 21 80 32"/>
