@@ -802,12 +802,61 @@ import VVoiceCore
         try await until { call.phase == .listening }
         let current = try await stats(); XCTAssertEqual(current["sessions"] as? Int, 1)
     }
+    func testMixingKeepsHeadsetsAndDefaultsToSpeakerOnlyOnBuiltInRoutes() {
+        let mixed: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothHFP]
+        for route: AVAudioSession.Port in [.headphones, .bluetoothHFP, .bluetoothLE, .bluetoothA2DP, .usbAudio] {
+            XCTAssertEqual(VoiceAudio.callOptions(outputs: [route]), mixed)
+        }
+        for routes: [AVAudioSession.Port] in [[], [.builtInReceiver], [.builtInSpeaker]] {
+            XCTAssertEqual(VoiceAudio.callOptions(outputs: routes), mixed.union(.defaultToSpeaker))
+        }
+    }
+    func testHeadsetLossStopsAudioUntilManualResume() async throws {
+        let audio = VoiceAudio(), call = try await client(audio: audio)
+        try await call.startOrContinue()
+        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil,
+            userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue])
+        try await until { call.phase == .interrupted }
+        XCTAssertFalse(audio.isRunning)
+        await call.resume()
+        XCTAssertTrue(audio.isRunning)
+        XCTAssertTrue(AVAudioSession.sharedInstance().categoryOptions.contains(.mixWithOthers))
+    }
+    func testCallKeepsMixingWhilePlayingAndCapturing() async throws {
+        let audio = VoiceAudio(), call = try await client(audio: audio)
+        try await call.startOrContinue()
+        let session = AVAudioSession.sharedInstance()
+        XCTAssertEqual(session.category, .playAndRecord)
+        XCTAssertEqual(session.mode, .voiceChat)
+        XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
+        XCTAssertFalse(session.categoryOptions.contains(.duckOthers))
+        try await fixture("audio", ["ms": 8000])
+        try await until { (audio.playbackSampleTime ?? 0) > 0 }
+        let start = try XCTUnwrap(audio.playbackSampleTime)
+        let before = try await stats()["inputFrames"] as? Int ?? 0
+        try await Task.sleep(for: .seconds(7))
+        let rendered = try XCTUnwrap(audio.playbackSampleTime) - start
+        let after = try await stats()
+        let captured = try XCTUnwrap(after["inputFrames"] as? Int) - before
+        print("Mix check: rendered=\(rendered) captured=\(captured) otherAudio=\(session.isOtherAudioPlaying)")
+        XCTAssertGreaterThan(rendered, 144000)
+        XCTAssertGreaterThan(captured, 300)
+        XCTAssertEqual(after["sessions"] as? Int, 1)
+        XCTAssertTrue(audio.isRunning)
+        XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
+        await call.end()
+        XCTAssertFalse(audio.isRunning)
+    }
     func testSyntheticSystemInterruptionPreservesMuteAndResumes() async throws {
-        let call = try await client(); try await call.startOrContinue(); call.toggleMute()
+        let audio = VoiceAudio(), call = try await client(audio: audio)
+        try await call.startOrContinue(); call.toggleMute()
         NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
         try await until { call.phase == .interrupted }; XCTAssertTrue(call.muted)
+        XCTAssertFalse(audio.isRunning)
         await call.resume()
         try await until { call.phase == .muted }
+        XCTAssertTrue(audio.isRunning)
+        XCTAssertTrue(AVAudioSession.sharedInstance().categoryOptions.contains(.mixWithOthers))
     }
     func testReceivedResultsAreKeptInMemoryAndClearedOnHangup() async throws {
         let call = try await client(); try await call.startOrContinue()
