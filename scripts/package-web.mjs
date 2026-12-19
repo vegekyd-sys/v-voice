@@ -120,7 +120,7 @@ export async function packageWeb({root,commit,names,target}) {
     [h5+'phone-codec.mjs',await source(h5+'tv-opus.mjs')],
     [h5+'server.mjs',(await source(h5+'server.mjs')).replaceAll('tv-opus.mjs','phone-codec.mjs').replaceAll('assets/tv-aec/','assets/phone-aec/')],
   ]);
-  // The mobile browser's SeedRealtime path also uses AEC3. Include its
+  // Mobile browsers use AEC3 for models with selfInterrupts. Include its
   // runtime and license independently of the excluded TV microphone array.
   for(const name of ['webrtcaec3-0.3.0.js','webrtcaec3-0.3.0.wasm','license.js','source.json'])
     overrides.set(h5+'assets/phone-aec/'+name,await readFile(join(root,h5+'assets/tv-aec/'+name)));
