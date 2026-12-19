@@ -1,0 +1,44 @@
+{
+  "version": "voice-board-resize.20261217.1",
+  "verifiedAt": "2026-12-17T15:30:37+08:00",
+  "sourceCommit": "33622441fde601b93459a559c26c54007dc363c8",
+  "mergePRs": [
+    433
+  ],
+  "includedBranches": [],
+  "previousRunningCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
+  "filesSha256": "fe298e7d7c51b8644813a04428ee9a4e563c28e5bdd70f24778c26be564c680e",
+  "iosShellRevision": "31826e19e13d8289f63687a2cfcb0e4818828e797fa9de22dfa29fd52d18bd63",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false
+    }
+  },
+  "publishedAt": "2026-12-17T15:29:40+08:00",
+  "configuration": [
+    "两节点的服务账号、私有配置和接入范围保持不变。等待主干检查期间 Gateway 配置摘要有变化，重新核对后以切换前的现场配置为准。发布未修改该配置，Gateway 未重启。"
+  ],
+  "changes": [
+    "讲解画板在缩放前统一测量图组，按行分配可用高度。窗口改变后按新宽度换行，避免图片在一排和两排之间反复跳动。"
+  ],
+  "acceptance": [
+    "PR #433 与主干的服务和 Android TV 检查通过。本地 Node 2241 项、音响 95 项、发布器 15 项及 iOS 共用页面一致性检查通过。",
+    "双节点恢复接入，运行提交、文件清单摘要和 iOS 页面版本一致。正式站 8 个资源与正式包相符，iOS 页面包内 114 个文件逐一校验通过。首页可见本次更新。",
+    "正式站下发的画板组件加载测试图组。Chrome 和 WebKit 在相同窗口尺寸下复测双图组，稳定后连续 120 帧未再换行或切换缩放。",
+    "1956 × 1206 下，正式站双图组在修复前 120 帧内出现 6 种布局，修复后保持 1 种。WebKit 切到手机宽度时仍有正常过渡，追加两次各 300 帧复测，最后一次尺寸变化均在 0.34 秒内。"
+  ],
+  "notVerified": [
+    "未拨打真实电话，未更新原生 App 或固件，未验收实体设备。教育版 #432 仅在测试浏览器中叠加修复验证，未随本次发布。",
+    "发布后检查时两台音响和一台机器人未连接。"
+  ],
+  "evidence": {
+    "mainWorkflow": "https://github.com/vegekyd-sys/v-voice/actions/runs/50000233598",
+    "previousFilesSha256": "fb1da205322600ac10969e412a4d8ff8d5d6357485a345a88ce3f2e5cd10891e"
+  }
+}
