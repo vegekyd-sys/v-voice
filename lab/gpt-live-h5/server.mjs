@@ -334,10 +334,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   });
   const referenceAllowed = binding => binding.permissionProfile === 'personal-tianyi' && director?.uploadReference && boardAssets && boardAllowed(binding);
   const improvAllowed = binding => Boolean(director) && binding.permissionProfile === 'personal-tianyi';
+  const recordingInfo=binding=>binding.permissionProfile==='personal-tianyi' && directVoice?.ultraRecording ? {ultraRecording:true} : {};
   const entrySnapshot=(binding,req)=>({ready:backendReady(),preview,defaultModel,
     ...(directVoice?.attach?{nativeDialVersion:1,nativeMediaVersion:1,nativeFeatures:NATIVE_FEATURES,webDialVersion:2,dialGreeting:true,tvDialStandby:hosted}:{}),conversation:conversationPresentation(binding),iosBindingAvailable:hosted,
     ...(speakerRouting?{speakerRouting:true,phoneInputPolicy}:{}),...(listening?{comparisonAvailable:true}:{}),
-    models:entryModels(binding),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),...(improvAllowed(binding)?{improvLive:true,...(referenceAllowed(binding) ? {referenceUpload:true} : {})}:{}),...(boardAllowed(binding)?{board:true}:{})});
+    models:entryModels(binding),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),...recordingInfo(binding),...(improvAllowed(binding)?{improvLive:true,...(referenceAllowed(binding) ? {referenceUpload:true} : {})}:{}),...(boardAllowed(binding)?{board:true}:{})});
   const visual = createAvatarReactionSelector({evaluate:avatarEvaluate});
   // The board sends lookup results to its own text model, so it stays on the
   // owner's fixed entry until other callers have agreed to that.
@@ -406,7 +407,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     // (A new dial while the last call was never hung up: that call is being connected again.)
     if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); forgetBoard(old.reservation.voiceSessionId); } }
     if (old?.reservation?.voiceSessionId) teach?.close(old.reservation.voiceSessionId);
-    if (old?.direct) await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : why);
+    if (old?.direct) {
+      await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : why);
+      if (!redial) directVoice.forgetContinuation?.(old.reservation.voiceSessionId);
+    }
     else if (old) await (old.gateway??gateway).request("talk.client.close", { sessionKey: old.sessionKey, voiceSessionId: old.reservation.voiceSessionId });
     if(old)rememberClosedCall(context,old.reservation.voiceSessionId);
     if(old&&!old.direct)callControlAudit({type:'call.closed',voiceSessionId:old.reservation.voiceSessionId});
@@ -567,7 +571,12 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const inputPolicy = params.inputPolicy ?? 'speaker';
         const improv = !teachLesson && params.improvLive === true && !params.nativeRuntimeVersion && improvAllowed(binding) ? createImprovShow({run:director,story:process.env.VOICE_IMPROV_STORY!=='0'}) : null;
         // Tianyi's own entries pay for media like the session's background tasks do: with the owner's account.
-        const reservation = await directVoice.reserve({...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
+        // A group session is shared. The previous call id is only a lookup hint.
+        // Scope the in-memory continuation to this authenticated entry and visitor.
+        const resumeScope=modelTraits(params.model).resumePlayback && visitor?.id && !unidentified && !teachLesson &&
+          (binding.permissionProfile==='personal-tianyi' || binding.actorPrincipal?.openId)
+          ? createHash('sha256').update(JSON.stringify([binding.id,visitor.id,binding.actorPrincipal])).digest('hex') : null;
+        const reservation = await directVoice.reserve({...(resumeScope?{resumeScope}:{}),...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
           ...(lessons && teach && !lessonGuest && !params.nativeRuntimeVersion ? {
             openClass,
             transferClass: (from, lesson) => {
@@ -1194,7 +1203,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         ready: backendReady(), preview, defaultModel, ...(directVoice?.attach?{nativeDialVersion:1,nativeMediaVersion:1,nativeFeatures:NATIVE_FEATURES,webDialVersion:2,dialGreeting:true,tvDialStandby:hosted}:{}), conversation:conversationPresentation(binding),iosBindingAvailable:hosted, ...(speakerRouting&&binding.permissionProfile!=='unidentified'?{speakerRouting:true,phoneInputPolicy,speakerStats:speakerRouting.snapshot()}:{}),
         releaseReadiness: releaseReadiness(),
         ...(listening?{comparisonAvailable:true}:{}), model: "gpt-live-1-codex", activeCall: Boolean(context.active), creatingSession: context.creatingSession,
-        models:entryModels(binding),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),
+        models:entryModels(binding),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),...recordingInfo(binding),
         ...(improvAllowed(binding)?{improvLive:true,...(referenceAllowed(binding) ? {referenceUpload:true} : {})}:{}),
         ...(boardAllowed(binding)?{board:true}:{}),
       });
@@ -1347,7 +1356,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         catch{return json(res,503,{error:'头像记录暂未保存'});}
       }
       // (Hung up after its connection had already gone: nothing is kept for a redial.)
-      if(pathname==='/api/close'&&params.voiceSessionId!==context.active?.reservation.voiceSessionId&&isClosedCall(context,params.voiceSessionId)){letGo(context,params.voiceSessionId);return json(res,200,{ok:true});}
+      if(pathname==='/api/close'&&params.voiceSessionId!==context.active?.reservation.voiceSessionId&&isClosedCall(context,params.voiceSessionId)){
+        directVoice?.forgetContinuation?.(params.voiceSessionId);
+        letGo(context,params.voiceSessionId);
+        return json(res,200,{ok:true});
+      }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
       if(pathname==='/api/camera-off'){
@@ -1923,8 +1936,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const asrKey=process.env.VOLCENGINE_ASR_API_KEY;
       if(!route||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
       const number=(name,fallback)=>Number.isFinite(Number(process.env[name]))&&process.env[name]!==''?Number(process.env[name]):fallback;
+      const {privateLab}=await import('../realtime-direct-tools/ultra-replay.mjs');
+      const recorder=privateLab(process.env.VOICE_ULTRA_RECORDING_DIR);
+      let room;
+      if(process.env.VOICE_ULTRA_ATTENTION==='room-single'){
+        const {roomTracker}=await import('../realtime-direct-tools/ultra-room.mjs');
+        try { room=await roomTracker(process.env); }
+        catch { console.warn('Room observer unavailable, using ordinary Ultra'); }
+      }
       console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast');
-      return {chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100)};
+      return {room,recorder,chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.
@@ -1989,7 +2010,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       directVoice, speakerRouting, avatarLog,board,boardAssets:assets,boardAudience:process.env.VOICE_BOARD_AUDIENCE==='all'?'all':'owner',boardPhotos:board?photos=createPhotoFinder({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??'',directory:process.env.VOICE_BOARD_PHOTO_DIR??(process.env.RTC_H5_TRANSCRIPT_DIR?join(process.env.RTC_H5_TRANSCRIPT_DIR,'board-photos'):''),keepUnchecked:!assets?.canLook,observe:event=>board.log?.(event)}):null,callControlAudit:transcriptLog.audit,
       phoneInputPolicy:process.env.VOICE_PHONE_INPUT_POLICY ?? 'speaker',
       enableGrok: process.env.VOICE_ENABLE_GROK === '1',
-      enableGptLive11: process.env.VOICE_ENABLE_GPT_LIVE_11 === '1',
+      // Keep the old switch intact for rollback. Only the new profile is offered after the upgrade.
+      enableGptLive11: process.env.VOICE_ENABLE_GPT_LIVE_11 === '1' && process.env.VOICE_ENABLE_GPT_LIVE_12 !== '1',
       enableGptLive12: process.env.VOICE_ENABLE_GPT_LIVE_12 === '1',
       // Offline unless asked for: the relay models are what the phone is offered.
       enableGptLiveOne: process.env.VOICE_ENABLE_GPT_LIVE_ONE === '1',

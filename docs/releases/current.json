@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-direct-20261216",
-  "version": "voice-ultra-direct.20261216.1",
-  "entryCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
-  "deviceEntryCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
-  "filesSha256": "fb1da205322600ac10969e412a4d8ff8d5d6357485a345a88ce3f2e5cd10891e",
-  "registration": "voice-ultra-direct-20261216/release.json",
-  "previousEntryCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "release": "voice-ultra-reconnect-20261219",
+  "version": "voice-ultra-reconnect.20261219.2",
+  "entryCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
+  "deviceEntryCommit": "349e4a34c394ddf902b226761c0d55d6636311bd",
+  "filesSha256": "9b2d527944c558c4930a2294b939d8201b5b1b7ae7d5aa3a80481f86e74d6c7a",
+  "registration": "voice-ultra-reconnect-20261219/release.json",
+  "previousEntryCommit": "2f1de9f581ec89ce5babca8f429200f4c5811f2d",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-16T10:57:45+08:00",
-  "runtimeDifference": "Ultra 切换到 OpenRouter 的 Flash 1214 Low，自主决定工具和回话。其他模型保留原干预，实时画板、讲稿与 Ultra 对话放开默认输出上限。"
+  "validatedAt": "2026-12-19T15:19:13+08:00",
+  "runtimeDifference": "Ultra 通话页短时断线自动续接，保留静音与计时，支持取消。补全多人通话和断线续接两版首页更新日志。"
 }

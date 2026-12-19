@@ -268,7 +268,7 @@ export function observeAudioMeters({context,input,output,onLevel,inputLevel}) {
 // the page being suspended rather than the link.
 export const LINK_WATCH={silentMs:12000,afterOfflineMs:7000,tickMs:1000,frozenMs:3000};
 const {shedBytes:UPLOAD_SHED_BYTES,resumeBytes:UPLOAD_RESUME_BYTES,stallMS:UPLOAD_STALL_MS}=UPLOAD_BACKPRESSURE;
-export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,inputGated=false,linkWatch=LINK_WATCH,clock=()=>performance.now()}) {
+export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,recordOnConnect=false,inputGated=false,linkWatch=LINK_WATCH,clock=()=>performance.now()}) {
   let phoneEcho,stopMeter,stopPcm,pcmLevel=0,pcmLevelAt=0,outputMuted=false;
   const timing=name=>{try{onTiming(name);}catch{}};
   // Recorded Grok packets: 245ms of speech, then a 595ms arrival gap.
@@ -321,6 +321,17 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const stats={inputOpusPackets:0,inputOpusChars:0,opusChunks:0,audioPayloadChars:0,droppedInputFrames:0,inputFrames:0,inputActiveFrames:0,maxInputGapMs:0,inputIdleMs:0,inputBytes:0,outputBytes:0,queuedOutputBytes:0,peakQueuedOutputBytes:0,clears:0,duplicateFrames:0,underflows:0,maxReceiveGapMs:0,startBufferMs,contextState:context.state,contextSampleRate:context.sampleRate,playbackDrained:false,peakInputBufferedBytes:0,inputBatches:0,nativePauses:0,nativeResumes:0,lagShedFrames:0};
   const activity=value=>{if(playbackActive!==value){playbackActive=value;onPlaybackActivity(value);}};
   const send=e=>{if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify(e));};
+  // Consent and recorder acknowledgement are separate states. Never
+  // show a live recording just because we sent an instruction.
+  let awaitingRecorder=false;
+  const recordListening=start=>{
+    if (reservation.provider!=='ultra' || closed || !ready || (start && awaitingRecorder)) return;
+    if (start) {
+      awaitingRecorder=true;
+      onEvent({type:'listening.state',voiceSessionId:reservation.voiceSessionId,kind:'lab',record:'requested'});
+    }
+    send({type:'listening.record',start});
+  };
   const reportBusy=()=>{const next=stats.queuedOutputBytes>0||playbackActive;if(next!==busy){busy=next;send({type:'playback.state',speaking:busy});}};
   const yieldMessage=held=>yieldCommand==='duck'?{type:'duck',ducked:held,epoch}:{type:'pause',paused:held,epoch};
   const pause=paused=>{if(nativePaused===paused)return;nativePaused=paused;speaker?.port.postMessage(yieldMessage(paused));stats[paused?'nativePauses':'nativeResumes']++;onEvent({type:paused?'playback.duplex-paused':'playback.duplex-resumed',mode:yieldCommand});};
@@ -390,10 +401,16 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const promise=new Promise((resolve,reject)=>{
     socket.onmessage=e=>{if(closed||linkDead)return;lastMessageAt=performance.now();lastHeardAt=clock();try{
       const value=JSON.parse(e.data);if(value.type==='keepalive')keepaliveSeen=true;if(value.voiceSessionId!==reservation.voiceSessionId)return;
-      if(value.type==='ready'&&!ready){ready=true;stats.dialToReadyMs=Math.round(performance.now()-dialStartedAt);resolve();if(greeting)send({type:'greeting'});reportBusy();statsTimer=setInterval(reportStats,2000);
+      if(value.type==='ready'&&!ready){ready=true;stats.dialToReadyMs=Math.round(performance.now()-dialStartedAt);resolve();
+        if(recordOnConnect)recordListening(true);
+        if(greeting)send({type:'greeting'});reportBusy();statsTimer=setInterval(reportStats,2000);
         // A mark queued behind the microphone audio tells the service how late that audio arrives.
         markTimer=setInterval(()=>send({type:'uplink.mark',at:Math.round(performance.now())}),UPLINK_LAG.markMS);
         lastLinkCheck=clock();linkTimer=setInterval(checkLink,linkWatch.tickMs);globalThis.addEventListener?.('offline',offline);}
+      if(value.type==='listening.state' && value.kind==='lab' && awaitingRecorder){
+        if(value.record==='available')return;
+        awaitingRecorder=false;
+      }
       if(value.type==='input.codec.ready' && value.codec==='opus24-v1')micCodecReady=true;
       if(value.type==='uplink.lag'){uplinkBehind=value.behind===true;if(Number.isFinite(value.lagMs))stats.uplinkLagMs=value.lagMs;}
       if(value.type==='audio')play(value);
@@ -431,7 +448,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   // Received PCM is retained until the speaker node exists, so a dial that
   // already owns its socket asks for the greeting now; the server speaks it at
   // ready. The ready handler repeats the request for a server that ignored this.
-  if(connection&&greeting)send({type:'greeting'});
+  if(connection&&greeting&&!recordOnConnect)send({type:'greeting'});
   async function capture(){
     if(prepareCapture){
       const input=await prepareCapture();
@@ -545,6 +562,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
         micEncoder = createTvMicEncoder(module); send({type:'input.codec',codec:'opus24-v1'});
       }).catch(() => {}); // Keep PCM if this WebView cannot instantiate libopus.
       if(!closed)await capture();if(!closed)await startCapture?.();
-    },sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
+    },recordListening,inspectListening:id=>send({type:'listening.inspect',id}),
+    sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
     dispose(){if(closed)return;phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
 }

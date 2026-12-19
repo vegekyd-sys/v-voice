@@ -2,9 +2,9 @@
 
 Ultra is the default for personal calls in the [December 13 release](releases/voice-ultra-20261213/release.json). SeedRealtime and GPT Live 1.1 remain available. Ultra and the Doubao models call functions directly. GPT Live hands a sentence to the router, which chooses the tool. The service owns permissions and execution for all of them. See [the turn-taking review and offline comparisons](research/natural-turns-20261213.md) for the separate candidate under test.
 
-## GPT Live 1.2 candidate
+## GPT Live 1.2
 
-Enable `VOICE_ENABLE_GPT_LIVE_12=1` with `VOICE_GPT_LIVE_AUTH=gateway` or the existing private Codex login file. The phone catalog ID is `gpt-live-12`. Set `VOICE_DEFAULT_MODEL=gpt-live-12` only where it should be the default. The 1.1 switch and its legacy `VOICE_GPT_LIVE_MODEL` override are independent.
+Enable `VOICE_ENABLE_GPT_LIVE_12=1` with `VOICE_GPT_LIVE_AUTH=gateway` or the existing private Codex login file. The phone catalog ID is `gpt-live-12`. Set `VOICE_DEFAULT_MODEL=gpt-live-12` only where it should be the default. When enabled, the 1.2 phone profile supersedes 1.1. Its model ID is independent of the legacy `VOICE_GPT_LIVE_MODEL` override.
 
 The server requests `gpt-live-1.2-codex` on the Codex subscription over WebRTC. It keeps the credentials and relays audio to web and iOS. An audio-only call never falls back to API billing. The existing delegation router, judgments, board and tools keep their separate configuration and billing. Video is off by default. Device permissions are unchanged.
 
@@ -12,7 +12,7 @@ A synthetic Mandarin call with Sol on December 19 reached `session.started` and 
 
 ### Subscription audio with API video
 
-Set `VOICE_GPT_LIVE_12_VIDEO=api` and provide `VOICE_GPT_LIVE_12_VIDEO_API_KEY` in the private service environment. Without both, no API video session can open. Use a project key with Live access. The phone advertises metered video before dialing. The server still requires the usual camera permissions and FFmpeg with libx264. Audio-only calls use the selected Codex voice.
+Set `VOICE_GPT_LIVE_12_VIDEO=api` and provide `VOICE_GPT_LIVE_12_VIDEO_API_KEY` in the private service environment. To explicitly reuse the Voice decisions project key instead, set `VOICE_GPT_LIVE_12_VIDEO_KEY_SOURCE=decisions`. Without a video key and API mode, no metered video session can open. Use a project key with Live access. The phone advertises metered video before dialing. The server still requires the usual camera permissions and FFmpeg with libx264. Audio-only calls use the selected Codex voice.
 
 The first shared JPEG (including a shared still) opens a separate [Live WebRTC session](https://developers.openai.com/api/docs/guides/voice-webrtc) with `gpt-live-1.2`. The original subscription session keeps the microphone, selected voice, conversation and all tool calls throughout. A camera connection can open or close mid-sentence without transferring an unfinished turn. Its WebRTC audio input carries silence. The API receives the video and up to 300 characters of each new user transcript to focus its observations. No prior conversation or tool results are copied into the API session. Only visual observations are passed back as silent context. Closing the camera discards pending observations.
 

@@ -1457,10 +1457,10 @@ test("a picture being made keeps the way to the media CDN warm; other tools do n
   assert.equal(warmed, 1);
 });
 
-test('a link that died without a close is dialled again once the phone is back online, and a redial that fails before it connects is tried again',async t=>{
- // Invented flow: airplane mode for a few seconds in the middle of a Gemini 4 Live call (a model that redials after a lost link) on the phone.
- const relays=[],dials=[];let failNext=false;
- const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider:'gemini-4-live'};}return result;},
+for (const provider of ['gemini-4-live','ultra']) test(provider+': a link that died without a close is dialled again once the phone is back online, and a redial that fails before it connects is tried again',async t=>{
+ // Invented flow: airplane mode for a few seconds during a call on the phone.
+ const relays=[],dials=[],telemetry=[];let failNext=false;
+ const f=await fixture(t,{telemetry:v=>{telemetry.push(v);return {close(){},display(){},decision(){}};},api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider};}return result;},
   relayFactory:values=>{const failing=failNext;failNext=false;relays.push(values);return {start:async()=>{if(failing)throw Object.assign(Error('实时语音连接已关闭'));},dispose(){}};}});
  const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
  const fire=delay=>{for(const [id,v] of [...f.timeouts])if(v.delay===delay){f.timeouts.delete(id);v.callback();}};
@@ -1468,6 +1468,8 @@ test('a link that died without a close is dialled again once the phone is back o
  // The page's own watchdog finds the link dead while the phone is offline: nothing is dialled yet.
  f.context.navigator.onLine=false;
  f.setNow(40000);relays[0].onClosed({code:null,clean:false,dead:true,offline:true,silentMs:7400});await settle();
+ await telemetry[0].send({captureId:'test',events:[]});
+ assert.equal(f.requests.findLast(r=>r.route==='avatar-events').payload.voiceSessionId,'voice-1');
  assert.equal(dials.length,1,'no dial while offline');assert(!f.requests.some(r=>r.route==='close'),'the lost call is not hung up');
  assert.equal(f.view.get().failureCode,'RELAY_REDIALING');
  // Back online: dialled again with what the page saw, and this redial's socket fails before it is ready.
@@ -1532,6 +1534,12 @@ test("classroom mic: manual interruption survives a progress update, manual mute
   assert.equal(mic.enabled, false);
 });
 
+test('when 1.2 replaces 1.1 it inherits an available voice without changing the saved 1.1 preference',async t=>{
+ const models=[{id:'gpt-live-12',available:true,voice:'sol',voices:['sol','maple'].map(id=>({id,label:id})),nativeTransport:'gateway-relay'}];
+ const f=await fixture(t,{localStorage:{getItem:k=>k==='v.gptLive11.voice'?'maple':null},
+   api:(route,payload,result)=>route==='status'?{ready:true,defaultModel:'gpt-live-12',models}:result});
+ assert.equal(f.view.get().live12.voice,'maple');
+});
 test('GPT Live 1.2 dials with its own voice preference, leaving 1.1 alone',async t=>{
  const saved=new Map([['v.gptLive11.voice','maple']]);let ui;
  const voices=['sol','maple','cove'].map(id=>({id,label:id}));
@@ -1546,4 +1554,88 @@ test('GPT Live 1.2 dials with its own voice preference, leaving 1.1 alone',async
  await f.context.startCall();
  const dial=f.requests.find(r=>r.route==='session').payload;
  assert.deepEqual([dial.model,dial.voice],['gpt-live-12','cove']);
+});
+
+async function lossFixture(t, extra={}) {
+  const relays=[], dials=[], outputs=[], mic=track();
+  const f=await fixture(t,{
+    api:(route,payload,result)=>{
+      if (route==='status') return {ready:true,defaultModel:'ultra',models:[{id:'ultra',available:true,nativeTransport:'gateway-relay'}]};
+      if (route!=='session') return result;
+      dials.push(payload);
+      return {...result,transport:'gateway-relay',provider:'ultra',
+        ...(payload.resumed && extra.continued ? {continued:true,replay:extra.replay} : {})};
+    },
+    getUserMedia:async()=>stream([mic]),
+    relayFactory:values=>{
+      relays.push(values);
+      const n=relays.length;
+      return {async start(){ await extra.start?.(n,values); },setOutputMuted:v=>outputs.push([n,v]),dispose(){}};
+    },
+  });
+  const settle=async()=>{for(let i=0;i<10;i++)await tick();};
+  await f.context.startCall();await settle();f.setNow(66978);
+  return {...f,relays,dials,outputs,mic,settle};
+}
+
+test('Ultra listening events stay in one web call and outside of captions',async t=>{
+  const f=await lossFixture(t);
+  const send=(event,id='voice-1')=>f.relays[0].onEvent({type:'listening.state',voiceSessionId:id,...event});
+  send({kind:'observing'},'wrong-call');
+  assert.equal(f.view.get().listening,null);
+  send({kind:'observing'});
+  send({kind:'turn',reference:'sample',left:90000,via:'model'});
+  assert.equal(f.view.get().listening.reference,'sample');
+  send({kind:'ready'});send({kind:'filtered'});
+  assert.ok(f.view.get().listening.filtered);
+  for(let id=1;id<6;id++)send({kind:'turn',id,reason:'context',reference:'matched',via:'model'});
+  send({kind:'failed'});
+  const panel=f.view.get().listening;
+  assert.equal(panel.reference,'matched');
+  assert.equal(panel.count,5);
+  assert.equal(panel.missed.length,3);
+  assert.equal(panel.filtered,null);
+  assert.equal(panel.lane,'failed');
+  send({type:'listening.excerpt',id:5,text:'旁人的话'});
+  assert(!JSON.stringify(f.view.get()).includes('旁人的话'));
+  await f.context.stopCall();
+  send({kind:'ready'});
+  assert.equal(f.view.get().listening,null);
+});
+
+test('recording consent is consumed once and cannot carry across redial',async t=>{
+  const f=await lossFixture(t);
+  await f.context.stopCall();
+  f.view.set({ultraRecording:true,recordNext:true});
+  await f.context.startCall({manual:true});
+  assert.equal(f.relays.at(-1).recordOnConnect,true);
+  assert.equal(f.view.get().recordNext,false);
+  await f.context.stopCall();
+  await f.context.startCall({manual:true});
+  assert.equal(f.relays.at(-1).recordOnConnect,false);
+  await f.context.stopCall();
+});
+
+test('Ultra keeps privacy controls and elapsed time, and permits cancellation while offline',async t=>{
+ const relays=[],output=[];
+ const f=await fixture(t,{api:(route,payload,result)=>route==='session'?{...result,transport:'gateway-relay',provider:'ultra'}:result,
+  relayFactory:values=>{relays.push(values);return {start:async()=>{},setOutputMuted:x=>output.push(x),dispose(){}};}});
+ const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
+ await f.context.startCall();await settle();
+ f.context.toggleMicrophone();f.context.setOutputMuted(true);
+ const began=f.view.get().callStartedAt;
+ f.context.navigator.onLine=false;f.setNow(40000);
+ relays[0].onClosed({code:1006,clean:false});await settle();
+ assert.equal(f.body.dataset.callState,'dialing');
+ assert.equal(f.view.get().stopLabel,'取消重连');
+ f.context.navigator.onLine=true;f.pageEvents.get('online')();await settle();
+ assert.equal(relays.length,2);
+ assert.equal(relays[1].stream.getAudioTracks()[0].enabled,false);
+ assert.deepEqual(output,[true,true]);
+ assert.equal(f.view.get().muted,true);assert.equal(f.view.get().outputMuted,true);
+ assert.equal(f.view.get().callStartedAt,began);
+ f.context.navigator.onLine=false;f.setNow(52000);
+ relays[1].onClosed({code:1006,clean:false});await settle();
+ await f.context.stopCall();f.context.navigator.onLine=true;f.pageEvents.get('online')();await settle();
+ assert.equal(relays.length,2);assert.equal(f.body.dataset.callState,'idle');
 });

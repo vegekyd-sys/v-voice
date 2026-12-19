@@ -50,12 +50,13 @@ export function gptLiveFromEnv(env=process.env,{fetchImpl,gatewayRequest}={}){
   const enabled11=env.VOICE_ENABLE_GPT_LIVE_11==='1',enabled12=env.VOICE_ENABLE_GPT_LIVE_12==='1';
   if((!enabled11&&!enabled12)||(!viaGateway&&!env.VOICE_GPT_LIVE_AUTH_FILE))return null;
   const complete=routerCompletionFromEnv(env,{fetchImpl});
+  // The operator must opt in both to metered video and to the key used by this Voice service.
+  const videoKey=env.VOICE_GPT_LIVE_12_VIDEO_API_KEY?.trim()||
+    (env.VOICE_GPT_LIVE_12_VIDEO_KEY_SOURCE==='decisions'?env.VOICE_GPT_LIVE_DECISIONS_API_KEY?.trim():undefined);
   return {
     enabled11,enabled12,
     video12:enabled12&&env.VOICE_GPT_LIVE_12_VIDEO==='1',
-    // Billing must be selected explicitly. Never inherit another product's key.
-    ...(enabled12&&env.VOICE_GPT_LIVE_12_VIDEO==='api'&&env.VOICE_GPT_LIVE_12_VIDEO_API_KEY?.trim()
-      ?{video12:true,videoApiKey:env.VOICE_GPT_LIVE_12_VIDEO_API_KEY.trim()}:{}),
+    ...(enabled12&&env.VOICE_GPT_LIVE_12_VIDEO==='api'&&videoKey?{video12:true,videoApiKey:videoKey}:{}),
     resolveAuth:viaGateway?createGatewayGptLiveAuth({request:gatewayRequest,agentId:env.VOICE_GPT_LIVE_AUTH_AGENT||'makaron'}):createGptLiveAuth({file:env.VOICE_GPT_LIVE_AUTH_FILE}),
     // Loaded on the first call only; a service that never offers the model never loads a WebRTC stack.
     loadMedia:async()=>{const [werift,opus]=await Promise.all([import('werift'),import('opusscript')]);return {werift,OpusScript:opus.default??opus};},

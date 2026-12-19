@@ -9,6 +9,9 @@ import {GptLiveBridge,GPT_LIVE_12_MODEL} from './gpt-live-provider.mjs';
 test('only explicit 1.2 video API mode with its own server key can incur video charges',()=>{
   const env={VOICE_ENABLE_GPT_LIVE_12:'1',VOICE_GPT_LIVE_AUTH_FILE:'/fixture',OPENAI_API_KEY:'other',VOICE_GPT_LIVE_12_VIDEO:'api'};
   assert.equal(gptLiveFromEnv(env).video12,false);
+  const scoped={...env,VOICE_GPT_LIVE_DECISIONS_API_KEY:'existing'};
+  assert.equal(gptLiveFromEnv(scoped).video12,false);
+  assert.equal(gptLiveFromEnv({...scoped,VOICE_GPT_LIVE_12_VIDEO_KEY_SOURCE:'decisions'}).videoApiKey,'existing');
   const keyed={...env,VOICE_GPT_LIVE_12_VIDEO_API_KEY:'demo'};
   assert.equal(gptLiveFromEnv(keyed).videoApiKey,'demo');
   for(const mode of ['0','1',undefined]){

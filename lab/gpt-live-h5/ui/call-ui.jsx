@@ -4,11 +4,11 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
-import {clock, resolveStatus, splitTurns, voiceChoice} from '../call-view.mjs';
+import {clock, resolveStatus, roomSpeaker, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
 import {Board, ConversationPhotos} from './board.jsx';
 import {ReportReplay} from './board-replay.jsx';
-import {frameJpeg} from '../camera-photo.mjs';
+import {autoSharedPhoto, frameJpeg} from '../camera-photo.mjs';
 import {previewImageUrl} from '../media-references.mjs';
 import {Camera} from './camera.jsx';
 import {modelTraits} from '../model-traits.mjs';
@@ -140,8 +140,25 @@ function Turn({row, options, quiet}) {
   );
 }
 
-function Conversation({state, options, history, setHistory, onOverflow, wide, photos}) {
-  const turns = splitTurns(state.transcript);
+// A filtered utterance stays out of chat history. Only a tap fetches its
+// short-lived excerpt over this call's private socket.
+function Aside({row,actions}) {
+  const [open,toggle]=useState(false), [quote,read]=useState('');
+  useEffect(()=>open ? actions.inspectListening?.(row.id,read) : undefined,[open,row.id,actions]);
+  return <article className="turn user" data-listen-only="true" data-tone={(row.person-1)%5}>
+    <button className="room-aside" type="button" aria-expanded={open} onClick={()=>toggle(!open)}>
+      <span>说话人 {String.fromCharCode(64+row.person)} · 已略过</span>
+      <span>{open?'收起':'查看'}</span>
+    </button>
+    {open && <div className="turn-text">{quote||'正在读取…'}</div>}
+  </article>;
+}
+
+function Conversation({state, options, history, setHistory, onOverflow, wide, photos,now,actions}) {
+  const caller=roomSpeaker(state.listening);
+  const skipped=state.listening?.missed.filter(r=>r.person && r.reason==='voice' && now-r.at<30000)
+    .map(r=>({...r,key:'aside-'+r.id,role:'user',listenOnly:true,skip:true}));
+  const turns = splitTurns(skipped?.length ? {...state.transcript,history:[...state.transcript.history,...skipped]} : state.transcript);
   const scroller = useRef(null), pinned = useRef(true);
   const all = [...turns.earlier, ...turns.now];
   const firstNow = turns.now[0]?.key;
@@ -168,18 +185,18 @@ function Conversation({state, options, history, setHistory, onOverflow, wide, ph
         : null}
       {!history && turns.earlier.length > 0 && (
         <div className="earlier" aria-label="之前的对话">
-          {turns.earlier.slice(-3).map(row => <Turn key={row.key} row={row} options={options} quiet />)}
+          {turns.earlier.filter(row=>!row.skip).slice(-3).map(row => <Turn key={row.key} row={row} options={options} quiet />)}
         </div>
       )}
       <div ref={scroller} tabIndex={state.tvHost && state.tvLayout === 'full' ? 0 : undefined} onScroll={onScroll} className={history ? 'turns all' : 'turns now'} role="log" aria-live="polite" aria-label={history ? '全部对话' : '当前这一轮'}>
-        {(history ? all : turns.now).map(row => <Turn key={row.key} row={row} options={options} />)}
-        {state.callerCaption && <article className="turn user" data-streaming="true"><span className="turn-who">你</span><div className="turn-text">{state.callerCaption}</div></article>}
+        {(history ? all : turns.now).map(row => row.skip ? <Aside key={row.key} row={row} actions={actions}/> : <Turn key={row.key} row={row} options={options} />)}
+        {state.callerCaption && <article className="turn user" data-streaming="true" data-tone={caller?.tone}><span className="turn-who">{caller?.label ?? (state.listening?.room ? '听辨中' : '你')}</span><div className="turn-text">{state.callerCaption}</div></article>}
       </div>
     </div>
   );
 }
 
-function Controls({state, actions, onHeight, camera, onCamera, cameraHost, cameraResult}) {
+function Controls({state, actions, onHeight, children, camera, onCamera, cameraHost, cameraResult}) {
   const input = useRef(null), box = useRef(null);
   const [adding, setAdding] = useState(null);
   const pendingPhoto = useRef(null), sending = useRef(false);
@@ -271,6 +288,7 @@ function Controls({state, actions, onHeight, camera, onCamera, cameraHost, camer
         )}
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
+      {children}
       {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onShareEnd={liveCamera ? actions.cameraOff : undefined} setProactive={liveCamera && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined} result={liveCamera ? cameraResult : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
@@ -333,6 +351,7 @@ function GrokPicker({state, actions}) {
 // Settings: the voice of the model chosen on the home page, and the way to the iPhone App.
 // A voice is fixed when a call is set up (both models take it in the session they open), so a
 // choice made here is for the next dial; during a call the list can be read, not changed.
+const recordingNote='录下麦克风、周围声音和 V 的回复，供排查通话问题。服务器保留约 24 小时，请先征得在场人同意。';
 function SettingsSheet({state, actions, onClose}) {
   const dialog = useRef(null), {model, voices, current} = voiceChoice(state);
   const label = state.models.find(item => item.id === model)?.label, busy = state.call !== 'idle';
@@ -346,6 +365,11 @@ function SettingsSheet({state, actions, onClose}) {
   return createPortal(<dialog ref={dialog} id="settingsDialog" className="session-dialog access-dialog settings-dialog" aria-labelledby="settingsTitle" onCancel={onClose}>
     <header><div><span className="session-eyebrow">V Voice</span><h2 id="settingsTitle">设置</h2></div><button type="button" aria-label="关闭" onClick={onClose}>×</button></header>
     <div className="session-dialog-body">
+      {state.ultraRecording && state.model==='ultra' && <section className="settings-section">
+        <label className="record-next">仅录下一通电话<input type="checkbox" checked={!!state.recordNext} disabled={busy}
+          aria-describedby="recordNotice" onChange={event=>actions.armRecording(event.target.checked)}/></label>
+        <p id="recordNotice" className="settings-note">{recordingNote}挂断或断线即停止。</p>
+      </section>}
       <section className="settings-section" aria-labelledby="settingsVoiceTitle">
         <h3 id="settingsVoiceTitle">V 的声音{label && <small>{label}</small>}</h3>
         {voices.length > 1 ? <>
@@ -618,6 +642,85 @@ function ImprovStage({show, actions}) {
   </figure>;
 }
 
+const skipLabels = {context:'疑似旁话', voice:'其他声线', aside:'连续旁话', unconfirmed:'未确认', unavailable:'未能判断'};
+function Listening({data, now, actions, muted, duration}) {
+  const [open,setOpen]=useState(false);
+  const [peek,setPeek]=useState(null);
+  const host=useRef(null), trigger=useRef(null);
+  const rows=data.missed.filter(row=>now-row.at<30000);
+  const selected=rows.find(row=>row.id===peek?.id);
+  const matched=data.reference==='matched';
+  const sample=!matched && data.reference==='sample' && data.until>now;
+  const absent=data.lane==='absent'||data.hint==='unavailable';
+  const [confirm,setConfirm]=useState(false);
+  const recording=data.record==='recording', requested=data.record==='requested';
+  const recordingLabel=recording?'录音中':requested?(now-data.recordAt<4000?'正在开启录音':'录音未确认'):
+    ({unavailable:'录音不可用',error:'录音未保存',empty:'未录到声音'})[data.record];
+  const recent=data.ignored!=null && now-data.ignored<3200;
+  const status=muted?'已静音':absent?'普通收音':recent?'略过一句':
+    data.room && data.people>1 ? data.people+' 条声线' :
+    matched?'声线已识别':data.room?'识别声线中':sample?'正在匹配':'收音';
+  const title=(recordingLabel?recordingLabel+'，':'')+status;
+  const close=()=>{setOpen(false);trigger.current?.focus();};
+  useEffect(()=>{if(!open || data.record!=='available')setConfirm(false);},[open,data.record]);
+  useEffect(()=>{
+    if(!open)return;
+    function away(e){if(!host.current?.contains(e.target))setOpen(false);}
+    function escape(e){if(e.key==='Escape'){setOpen(false);trigger.current?.focus();}}
+    function hide(){if(document.hidden)setOpen(false);}
+    document.addEventListener('pointerdown',away);
+    document.addEventListener('focusin',away);
+    document.addEventListener('keydown',escape);
+    document.addEventListener('visibilitychange',hide);
+    return ()=>{
+      document.removeEventListener('pointerdown',away);
+      document.removeEventListener('focusin',away);
+      document.removeEventListener('keydown',escape);
+      document.removeEventListener('visibilitychange',hide);
+    };
+  },[open]);
+  useEffect(()=>{
+    if(!open||!selected){setPeek(null);return;}
+    const id=selected.id;
+    const cancel=actions.inspectListening?.(id,text=>setPeek({id,text}));
+    const timer=setTimeout(()=>setPeek(null),Math.max(0,Math.min(8000,selected.at+30000-Date.now())));
+    return ()=>{cancel?.();clearTimeout(timer);};
+  },[open,selected?.id,actions]);
+  return <div className="ear" ref={host}>
+    <button className="ear-toggle" ref={trigger} type="button" aria-expanded={open}
+      aria-label={'通话时长 '+duration+'，'+title+'，收音详情'} aria-controls={open?'ear-details':undefined}
+      data-tone={muted||absent?'quiet':matched?'teal':'iris'} onClick={()=>setOpen(!open)}>
+      <time className="call-clock">{duration}</time>
+      {recordingLabel && <span className="ear-live" role="status">{recording && <i className="record-dot"/>}{recordingLabel}</span>}
+      <span className="ear-state"><Icon d={WAVE}/>{status}</span>
+      <svg viewBox="0 0 12 12" aria-hidden="true" className="ear-chevron" fill="none"><path d="m2 4 4 4 4-4"/></svg>
+    </button>
+    {open && <section id="ear-details" className="ear-panel" aria-label="本次通话的收音详情">
+      <header><h2>通话收音</h2><button type="button" aria-label="关闭收音详情" onClick={close}>×</button></header>
+      {data.lane!=='absent' && <>{data.reference!=='off' && <div className="ear-line"><span>{data.room?'你的声线':'声线'}</span><strong>{muted?'已静音':absent?'暂不可用':matched?'已识别':data.room&&data.people?'正在确认':sample?'正在匹配':'等待识别'}</strong></div>}
+      {data.room && <div className="ear-line"><span>说话人</span><strong>{absent?'普通收音':data.people?data.people+' 条声线':'正在区分'}</strong></div>}
+      <div className="ear-line"><span>旁话</span><strong>{data.filtered!=null && now-data.filtered<1800?'分离中':recent?'刚略过一句':data.count?'已略过 '+data.count+' 句':'暂无略过'}</strong></div>
+      {rows.map(row=><button className="ear-row" key={row.id} type="button"
+        aria-expanded={selected===row} onClick={()=>setPeek(selected===row?null:{id:row.id})}>
+        <time>{row.time}</time><span>{roomSpeaker(data,row.person ?? null)?.label ?? skipLabels[row.reason]??'未接话'}</span><small>{selected===row?'收起':'查看'}</small>
+        {selected===row && <span className="ear-quote">{peek.text||'正在读取…'}</span>}
+      </button>)}
+      {rows.length>0 && <p>仅展示最近 30 秒内的三句。</p>}</>}
+      {data.record && <div className="ear-record">
+        {data.record==='available' ? confirm ? <>
+          <p id="recordTerms">{recordingNote}可随时停止，挂断或断线即保存。</p>
+          <div className="ear-line"><button type="button" onClick={()=>setConfirm(false)}>取消</button>
+            <button className="record-start" type="button" aria-describedby="recordTerms" onClick={()=>{setConfirm(false);actions.recordListening(true);}}>同意并开始录音</button></div>
+        </> : <button className="ear-action" type="button" onClick={()=>setConfirm(true)}><i className="record-dot"/>录制本次通话…</button>
+        : requested ? <><span role="status">等待服务器确认，显示“录音中”后才算开启。</span>
+          <button type="button" className="ear-action" onClick={()=>actions.recordListening(false)}>停止录音请求</button></>
+        : recording ? <button className="ear-action" type="button" onClick={()=>actions.recordListening(false)}><i className="record-stop"/>停止并保存<time>{clock(now-data.recordAt)}</time></button>
+        : <span role="status">{{saving:'录音保存中…',saved:'已保存 · 保留约 24 小时',empty:'没有录到声音',error:'录音未保存',unavailable:'录音暂不可用'}[data.record]}</span>}
+      </div>}
+    </section>}
+  </div>;
+}
+
 function CallPage({view, actions, options}) {
   const state = useView(view);
   const active = state.call !== 'idle';
@@ -700,9 +803,7 @@ function CallPage({view, actions, options}) {
     void send().catch(() => {});
     return () => { current = false; };
   },[owner,cameraOpen,state.cameraForeground,options.loadBoardPhoto,actions]);
-  // Only the picture brought into focus goes to the model, never every
-  // thumbnail that happened to finish downloading.
-  const focusedPhoto = scene?.blocks.length === 1 && scene.blocks[0].t === 'photo' ? scene.blocks[0].query : null;
+  const focusedPhoto = autoSharedPhoto(scene, modelTraits(state.model));
   const lastBoardFocus = useRef(null);
   useEffect(() => {
     if (!owner || !focusedPhoto) { lastBoardFocus.current = null; return; }
@@ -746,6 +847,9 @@ function CallPage({view, actions, options}) {
   const openTasks = working ? () => setSheet(true) : undefined;
   const latchOverflow = useCallback(() => setOverflow(true), []);
   const voice = state.call === 'dialing' ? 'dialing' : status?.key === 'voice' ? (status.thinking ? 'thinking' : state.voice === 'speaking' ? 'speaking' : status.who ? 'hearing' : 'listening') : state.voice === 'speaking' ? 'speaking' : 'listening';
+  const showListening = Boolean(state.call==='connected' && state.listening && !state.tvHost && !cameraVisible && !state.reading);
+  const duration = state.callStartedAt ? clock(now-state.callStartedAt) : '0:00';
+  const callInfo = showListening && <Listening data={state.listening} now={now} duration={duration} muted={state.muted} actions={actions} />;
   const dock = (
     <>
       {inCall && <StatusLine status={status} onTask={openTasks} actions={actions} />}
@@ -767,8 +871,10 @@ function CallPage({view, actions, options}) {
         data-alert={status && ['error', 'warn'].includes(status.key) ? status.key : undefined} data-history={String(!wide && history)} data-compact={String(compact)}
         data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined} data-lesson={lessonState ? 'true' : undefined}
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
-        <header className="topbar" aria-live="off">
-          {state.call === 'connected' || state.call === 'ending' ? <time className="call-clock">{state.callStartedAt ? clock(now - state.callStartedAt) : ''}</time> : null}
+        {state.call==='connected' && state.listening?.record==='recording' && (cameraVisible || state.reading) &&
+          <button type="button" className="ear-recording" aria-label="录音中，停止并保存" onClick={()=>actions.recordListening(false)}>● 录音中 · 停止</button>}
+        <header className="topbar" data-footer={showListening || undefined} aria-live="off">
+          {!showListening && (state.call==='connected' || state.call==='ending') && <time className="call-clock">{duration}</time>}
           {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>{lessonState ? '看课件' : '看画面'}</button>}
         </header>
         {lessonState && wide && <LessonMode state={state} actions={actions} />}
@@ -790,6 +896,7 @@ function CallPage({view, actions, options}) {
                   <button id="start" className={`dial${state.confirmation?' confirmation-dial':''}`} type="button" disabled={state.confirmation?state.confirmation.phase!=='failed':state.dial.disabled} aria-label={state.confirmation?(state.confirmation.phase==='failed'?'重试身份确认':'等待飞书确认'):state.dial.label} title={state.dial.label} onClick={state.confirmation?actions.connectIdentity:actions.dial}><Icon d={PHONE} /></button>
                   {state.confirmation?<div className="confirmation-actions"><button type="button" disabled={state.confirmation.phase==='cancelling'} onClick={actions.skipConfirmation}>访客通话</button></div>:<>
                   <ModelPicker state={state} actions={actions} />
+                  {state.recordNext && state.model==='ultra' && <button className="record-armed" type="button" onClick={()=>actions.armRecording(false)}>● 下一通将录音 · 取消</button>}
                   {/* (Ready to dial is what the dial itself says: the line is kept for when something is not ready.) */}
                   {state.badge !== '可以拨号' && <span id="badge" className="home-badge" role="status">{state.badge}</span>}
                   <IdentitySummary context={state.accessContext} onClick={state.nativeSettings?undefined:()=>setAccessOpen(true)}/>
@@ -818,8 +925,8 @@ function CallPage({view, actions, options}) {
                   {lessonLine ? <><b>{nowLine.who === 'user' ? '你' : 'V'}</b><span>{nowLine.text}</span></>
                     : <>{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</>}
                 </button>
-              : <Conversation photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
-            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight} />}
+              : <Conversation now={now} actions={actions} photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
+            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight}>{callInfo}</Controls>}
           </aside>
         )}
       </main>

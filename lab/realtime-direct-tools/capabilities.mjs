@@ -57,6 +57,7 @@
  *                 stop V nor are answered, and stay in the log; 'log' — recorded only (Ultra's own check).
  * redial:         after a lost link the page dials again and hands the model the call so far:
  *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
+ * resumePlayback: keep bounded text and the interrupted sentence for a verified visitor on link loss.
  * proactiveSpeech: the model can speak up on its own about what it sees change, with no words from the caller
  *                 (SeedRealtime's enable_proactive_speak). The caller switches it during a call, from the camera
  *                 (the page asks the service, /api/page/proactive); off unless switched on. Ultra: through the
@@ -112,7 +113,7 @@ export const MODEL_TRAITS=Object.freeze({
   // turn with the call's tools, and V's voice from TTS. It is the one who explains (explains:'speech'): no lesson tool
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
-  ultra:Object.freeze({liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
+  ultra:Object.freeze({redial:'link-loss',resumePlayback:true,liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
   'gpt-live-11':GPT_LIVE_TRAITS,
   // This is the upstream transport. Only video-enabled servers advertise directVision.
   'gpt-live-12':Object.freeze({...GPT_LIVE_TRAITS,videoInput:'h264'}),

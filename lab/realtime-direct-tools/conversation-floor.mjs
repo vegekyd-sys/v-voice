@@ -261,6 +261,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
   }
 
   function callbacks(s) {
+    let interruptedId;
     const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
     return {
       awaitingFloorAnswer,
@@ -299,8 +300,17 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
         const recognized = detail?.recognized === true;
         if (active && detail?.typed) releaseDropped(s);
         if (!detail?.typed && (s.nativeDuplex || (s.seeing && traitsOf(s).nativeDuplex) || traitsOf(s).providerTurnEvents === true)) {
-          if (active) begin(s);
-          else end(s, recognized);
+          if (active) {
+            begin(s);
+            interruptedId = s.floor?.state === 'heard' ? s.floor.responseId : undefined;
+          } else {
+            // The wordless timeout may already have released a long room
+            // partial. Its final can still interrupt the same playing line.
+            if (recognized && detail?.roomOverlap && !s.floor && interruptedId != null &&
+                stillPlaying(s)?.responseId === interruptedId) begin(s);
+            interruptedId = undefined;
+            end(s, recognized);
+          }
         }
         // GPT reports speech boundaries here before sending a final transcript.
         // Don't let background speech start while the caller is still talking.

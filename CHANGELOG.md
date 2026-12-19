@@ -1,12 +1,22 @@
 # Changelog
 
-## Unreleased — GPT Live 1.2 candidate
+## 2026-12-19 — GPT Live 1.2 视频通话（voice-gpt-live-12.20261219.1）
 
-- Add an opt-in GPT Live 1.2 camera mode with subscription audio and metered API video. Keep the microphone, selected voice and tool calls on the original connection through camera startup, failure and shutdown.
-- Soften web playback during sustained caller speech while GPT Live confirms an interruption.
-- Share camera frames and portrait references across video-capable models. Check the display receipt before reporting that a picture is on screen.
-- Add an experimental send-only H.264 track to the Codex audio session. Keep it disabled pending successful visual recognition.
-- Add GPT Live 1.2 as an opt-in audio model on the Codex subscription for web and iOS. Keep the current default and remember each GPT Live version’s voice separately.
+- 正式入口用 GPT Live 1.2 替换 1.1，保留默认模型 Ultra。首次切换沿用已保存且仍可用的 GPT 音色，之后独立保存。
+- 麦克风、对话和发声保留在同一条 Codex 订阅连接。开镜头或共享照片时，按量计费的 GPT Live API 接收画面和当前发言的文字提示，把观察结果传回对话。关闭共享会释放视频连接。
+- 网页检测到持续插话时先降低播放音量。视频通话共用取帧和创作流程，合影可同时参考当前画面和 V 的形象。小字仍可能看不清，必要时可交给后台细看。
+
+## 2026-12-19 — Ultra 短暂断线自动续接（voice-ultra-reconnect.20261219.2）
+
+- Ultra 在通话页面仍打开时复用已有的断线重拨机制，最多等待 30 秒。可取消重连，主动挂断后不重拨。保留麦克风和播放静音。
+- 同一已验证入口、访客、会话与原通话编号可一次性取回近期文字。按实际播放进度估算中断句，继续播报已生成的回答。重连不会重新执行工具、恢复摄像头、录音授权或声纹。
+- 服务重启、页面退出、没有可续播文本等情况下无法保证恢复。播放位置可能有半句误差。本次不包含实验中的声纹绑定调整。
+
+## 2026-12-19 — Ultra 多人识别与接话（voice-ultra-room-ends.20261219.2）
+
+- 网页、手机、电视和飞书共用单路 ASR，结合通话内的声线特征和停声检测，尝试在另一个人仍说话时接住已经说完的问题。无需设置，安静环境沿用原来的接话节奏。
+- 字幕按说话人区分，后续上下文用到先前的「仅倾听」片段时恢复普通气泡。声线参考只在本次通话内使用，不能作为身份或权限凭证。
+- 工具与后台结果沿用原问题归属。通话时长和声线状态移到挂断按钮下方，私人网页支持主动录音与排查回放，默认关闭，录音保留 24 小时。相似声线和持续重叠仍可能误识别。
 
 ## 2026-12-18 — Outbound connection reuse (voice-phone-transport.20261218.1)
 

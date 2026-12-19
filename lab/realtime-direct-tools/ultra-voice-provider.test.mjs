@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createUltraSpeech, ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {TOOLS} from './tools.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -399,6 +400,44 @@ test('acoustic pauses start one draft; neither active speech nor a lagging fragm
   await advance(t);
   assert.equal(h.calls.length, 1);
   assert.equal(h.requests.length, 1);
+});
+
+test('only a repeated partial covering the newer speech may retry an unstarted draft', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  for (const which of ['caught up','repeated','short','moved','voice resumed','playing','disabled']) {
+    const h = harness({options:{now:Date.now, speculateMs:50, room:()=>({
+      push(){},close(){},overlaps:()=>[],
+      watchEnds:which==='disabled'?undefined:()=>({push(){},close(){}}),
+    })},replies:[searchRound]});
+    await h.bridge.connect();
+    const stream=(end_time,start_time=0)=>h.asrOptions().onResult({body:{result:{utterances:[{
+      text:'查一下天气', start_time, end_time, definite:false, additions:{source:'stream'},
+    }]}}});
+    const voice=()=>h.bridge.sendAudio(pcm(vowel(0.2,-24,160)));
+    const quiet=()=>h.bridge.sendAudio(Buffer.alloc(200*32));
+    voice();voice();
+    stream(200);
+    await advance(t,50);
+    assert.equal(h.requests.length,0);
+    if (which==='playing') h.bridge.room.playbackStarted('new');
+    quiet();
+    const end=which==='repeated'?200:which==='short'?360:600;
+    stream(end,which==='moved'?120:0);
+    if (which==='voice resumed') voice();
+    await advance(t,50);
+    assert.equal(h.requests.length,Number(which==='caught up'),which);
+    if (which==='caught up') {
+      quiet();stream(800);
+      await advance(t,50);
+      assert.equal(h.calls.length+h.audio.length+h.transcripts.length,0);
+      assert.equal(h.requests.length,1);
+      h.bridge.utteranceEnded('查一下天气。',{start:0,end:800});
+      await advance(t);
+      assert.equal(h.calls.length,1);
+      assert.equal(h.requests.length,1);
+    }
+    h.bridge.close();
+  }
 });
 
 test('a final during voiced audio always goes through immediately, even on short utterances', async t => {
@@ -1314,7 +1353,7 @@ test('a held Ultra answer only prepares its first two pieces, then drains the en
 });
 
 test('words left unanswered while a picture is made (only a status check): the picture\'s round answers them as well', async () => {
-  const h = harness({options: {toolWaitMs: 50}, replies: [
+  const h = harness({tools: TOOLS, options: {toolWaitMs: 50}, replies: [
     [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 'p1', name: 'exec', arguments: '{}'}]}],
     [{type: 'tools', calls: [{id: 'p2', name: 'process', arguments: '{}'}]}],
     [{type: 'text', text: '做好了。刚才讲到琥珀，接着讲。'}]]});
@@ -1835,3 +1874,45 @@ test('marked internal spans are filtered regardless of stream boundaries', () =>
     }
   }
 });
+
+test('an audible fallback to an overloaded model is never a successful turn in latency data',async t=>{
+  const chat=createUltraChat({apiKey:'test',fetchImpl:async()=>new Response('fixture only',{status:503})});
+  const h=harness({options:{chat}});
+  t.after(()=>h.bridge.close());
+  await h.bridge.connect();
+  assert.equal(h.asrOptions().hotwords,undefined);
+  h.say('可以听见吗？');
+  await settle();
+  assert.equal(h.audio.length,1);
+  const turn=h.events.find(e=>e.diagnostic?.stage==='ultra-turn')?.diagnostic;
+  assert.equal(turn.failed,true);
+  assert.equal(turn.status,503);
+  assert.equal(JSON.stringify(turn).includes('fixture only'),false);
+});
+
+for (const room of [false,true]) for (const typed of [false,true]) {
+  test(`a report between words cannot swallow the next ${typed?'typed':'spoken'} question (room=${room})`,async t=>{
+    const question='三加五是多少';
+    const h=harness({tools:[DELEGATE],options:room?{room:()=>({push(){},close(){},overlaps:()=>[]})}:{},
+      replies:[accepted,[{type:'text',text:'八。'}],[{type:'text',text:taskReply.spokenSummary}]]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.connect();
+    h.say('请核对评审记录');await settle();
+    h.bridge.beginBackgroundTool('task1','核对评审记录');
+    if(typed) h.bridge.playbackState(true);
+    else h.say('三加五',{final:false});
+    h.bridge.completeBackgroundTool('task1',taskReply,{whole:true});
+    if(typed) {
+      h.bridge.sendUserMessage(question,{typed:true});
+      h.bridge.playbackState(false);
+    } else h.say(question);
+    await settle();
+    assert.equal(h.requests.length,3);
+    assert.equal(h.requests[1].messages.at(-1).content,question);
+    assert.equal(h.requests[2].messages.at(-1).tool_call_id,'task1');
+    assert(!h.requests[2].messages.some(m=>m.content?.includes(question)));
+    assert.deepEqual(h.requests[2].tools,[]);
+    assert.equal(h.calls.length,1);
+    assert.deepEqual(wordsOf(h),['好，我去查。','八。',taskReply.spokenSummary]);
+  });
+}

@@ -693,3 +693,32 @@ test('local speech softens a relayed answer before confirmation without losing s
  f.event({type:'audio',responseId:'next',sequence:2,sampleRate:24000,audio:frame(-8192)});
  assert.equal(f.pump(19200).at(-1),-.25);
 });
+
+for(const [provider,armed] of [['ultra',true],['ultra',false],['grok',true]])test('one-call recording before greeting '+provider+' '+armed,async t=>{
+ const f=await fixture(t,provider,false,{recordOnConnect:armed});
+ f.event({type:'ready'});
+ const messages=f.sent.filter(v=>typeof v==='string').map(v=>JSON.parse(v));
+ const start=messages.filter(v=>v.type==='listening.record'&&v.start);
+ assert.equal(start.length,Number(armed&&provider==='ultra'));
+ if(start.length)assert(messages.indexOf(start[0])<messages.findIndex(v=>v.type==='greeting'));
+});
+
+test('recorder shows a request before acknowledgement, including on a late availability event',async t=>{
+  const f=await fixture(t,'ultra',false,{recordOnConnect:true});
+  const states=()=>f.events.filter(e=>e.kind==='lab').map(e=>e.record);
+  const update=record=>f.event({type:'listening.state',kind:'lab',record});
+  assert.deepEqual(states(),['requested']);
+  update('available');
+  f.relay.recordListening(true);
+  assert.deepEqual(states(),['requested']);
+  assert.equal(f.sent.filter(s=>typeof s==='string' && JSON.parse(s).type==='listening.record').length,1);
+  update('recording');update('saving');update('saved');
+  assert.deepEqual(states(),['requested','recording','saving','saved']);
+});
+
+test('an in-call recording that fails to start is never shown as recording',async t=>{
+  const f=await fixture(t,'ultra');
+  f.relay.recordListening(true);
+  f.event({type:'listening.state',kind:'lab',record:'unavailable'});
+  assert.deepEqual(f.events.filter(e=>e.kind==='lab').map(e=>e.record),['requested','unavailable']);
+});

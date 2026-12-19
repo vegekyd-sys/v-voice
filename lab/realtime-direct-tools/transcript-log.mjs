@@ -97,6 +97,60 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
+      if(event.stage==='ultra-recording'){
+        if(owner.provider!=='ultra'||!['recording','saving','saved','empty','error','unavailable'].includes(event.kind))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind});
+      }
+      if(event.stage==='ultra-result'){
+        if(owner.provider!=='ultra'||!['ready','selected'].includes(event.kind)||
+            typeof event.callId!=='string'||!event.callId)return false;
+        const safe={stage:event.stage,kind:event.kind,callId:event.callId.slice(0,160)};
+        if(event.kind==='selected'){
+          if(typeof event.responseId!=='string'||!event.responseId)return false;
+          safe.responseId=event.responseId.slice(0,160);
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-room'){
+        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(['participant','context','paired'].includes(event.kind)&&Number.isInteger(event.person)&&event.person>=1&&event.person<=10)safe.person=event.person;
+        if(event.kind==='participant' && ['local','asr','window','split','mixed','timed'].includes(event.via))safe.via=event.via;
+        if(event.kind==='sent'){
+          if(!Array.isArray(event.people) || !event.people.length ||
+            !event.people.every(person=>Number.isInteger(person) && person>=1 && person<=10))return false;
+          safe.people=event.people.slice(0,24);
+          safe.playing=event.playing===true;
+        }
+        if(event.kind==='preview'){
+          if(!['started','silent','tool','superseded','failed'].includes(event.via))return false;
+          safe.via=event.via;
+        }
+        if(event.kind==='handoff' && ['words','audio','change','windows'].includes(event.via))safe.via=event.via;
+        if(event.kind==='continued' && ['search','result','final','split','joined','released','confirmed-only'].includes(event.via))safe.via=event.via;
+        if(event.kind==='endpoint' && ['pause','switch','contrast','receipt','overlap','speaker-end'].includes(event.via))safe.via=event.via;
+        if(event.kind==='endpoint' && safe.via==='speaker-end'){
+          if(['word','gap','exchange','unreported','onset'].includes(event.basis))safe.basis=event.basis;
+          if(Number.isSafeInteger(event.ms)&&event.ms>=0&&event.ms<=2000)safe.ms=event.ms;
+        }
+        if(event.kind==='wait'){
+          if(!ms(event.ms)||!['search','result','receipt','correction'].includes(event.via))return false;
+          safe.via=event.via;
+          safe.ms=event.ms;
+        }
+        if(event.kind==='final'){
+          // Per-span lag catches a short question delayed by a long trailing
+          // speaker, where the last word in the packet looks perfectly fast.
+          if(Array.isArray(event.spanLagsMs) && event.spanLagsMs.length>0 && event.spanLagsMs.length<=24 &&
+            event.spanLagsMs.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=180000))
+            safe.spanLagsMs=[...event.spanLagsMs];
+          for(const key of ['local','matched','playing'])
+            if(typeof event[key]==='boolean')safe[key]=event[key];
+          if(Number.isSafeInteger(event.recognitionLagMs)&&event.recognitionLagMs>=0&&event.recognitionLagMs<=180000)
+            safe.recognitionLagMs=event.recognitionLagMs;
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
       if(event.stage==='ultra-input'){
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
         const safe={stage:event.stage,draftsStarted:event.draftsStarted};
@@ -109,8 +163,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.stage==='ultra-turn'||event.stage==='ultra-held-withdrawn'){
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
-        for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
-        for(const key of ['asrTailMs','inputEndToFirstAudioMs','firstTextMs','speculatedBeforeEndMs','tailWaitMs','finalToSynthesisMs','synthesisToPcmMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['tailOverlap','speculated','failed'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        if(safe.failed && Number.isInteger(event.status) && event.status>=400 && event.status<600)safe.status=event.status;
+        for(const key of ['asrTailMs','inputEndToFirstAudioMs','finalToSynthesisMs','synthesisToPcmMs','firstTextMs','speculatedBeforeEndMs','tailWaitMs','firstPieceMs','synthesisWaitMs','audioQueueMs'])if(ms(event[key]))safe[key]=event[key];
         if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
         if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
         return enqueue({...owner,type:event.type,...safe});
@@ -372,6 +427,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       return enqueue({...owner,type:event.type,...safe});
     }
     // A call the page dialled by itself after its connection was cut: what the page saw of the lost one, as numbers and flags.
+    if(event.type==='call.continuation'){
+      const {turns,remainingChars}=event;
+      if(![turns,remainingChars].every(n=>Number.isSafeInteger(n)&&n>=0))return false;
+      return enqueue({...owner,type:'call.continuation',turns,remainingChars});
+    }
     if(event.type==='call.resumed'){
       const safe={};
       for(const key of ['code','quietMs','silentMs','heldMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];

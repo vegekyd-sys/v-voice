@@ -269,7 +269,11 @@ test('a call dialled again after a cut connection records what the page saw, as 
  const f=await fixture(t);f.created();
  assert(f.log.audit({type:'call.resumed',voiceSessionId:'v1',code:1006,clean:false,quietMs:120,heldMs:147500,online:true,hidden:false,net:'4g',note:'SECRET',text:'SECRET'}));
  assert(f.log.audit({type:'call.resumed',voiceSessionId:'v1',code:-1,quietMs:'SECRET',net:'SECRET words'}));
+ assert(f.log.audit({type:'call.continuation',voiceSessionId:'v1',turns:3,remainingChars:30,text:'SECRET'}));
  await f.log.close();const rows=(await f.rows()).filter(e=>e.type==='call.resumed');
+ const continuation=(await f.rows()).find(e=>e.type==='call.continuation');
+ assert.deepEqual([continuation.turns,continuation.remainingChars],[3,30]);
+ assert(!JSON.stringify(continuation).includes('SECRET'));
  assert.deepEqual([rows[0].code,rows[0].clean,rows[0].quietMs,rows[0].heldMs,rows[0].online,rows[0].hidden,rows[0].net],[1006,false,120,147500,true,false,'4g']);
  assert.deepEqual([rows[1].code,rows[1].quietMs,rows[1].net],[undefined,undefined,undefined]);assert(!JSON.stringify(rows).includes('SECRET'));
 });
@@ -469,11 +473,13 @@ test('input costs include abandoned drafts, never the words or audio', async t =
 test('only scalar turn and playback measurements survive, including withdrawn Ultra drafts',async t=>{
  const f=await fixture(t);f.created('v1','ultra');
  const status={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-turn',tailOverlap:true,
-   asrTailMs:300,inputEndToFirstAudioMs:1205,firstTextMs:490,finalToSynthesisMs:560,synthesisToPcmMs:345,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
+   asrTailMs:300,inputEndToFirstAudioMs:1205,firstTextMs:490,firstPieceMs:590,synthesisWaitMs:310,audioQueueMs:5,finalToSynthesisMs:560,synthesisToPcmMs:345,speechEndToFirstAudioMs:905,tailWaitMs:400,piecesPrepared:1,speculated:false,
    usage:{secret:'SECRET'},tool:'SECRET',responseId:'SECRET',text:'SECRET',speculatedBeforeEndMs:-1};
  assert(f.log.audit(status));
  assert(f.log.audit({...status,stage:'ultra-held-withdrawn',piecesPrepared:3,inputEndToFirstAudioMs:'SECRET',asrTailMs:-1,speechEndToFirstAudioMs:'SECRET',tailWaitMs:900000}));
  assert(f.log.audit({type:'client.playback-stats',voiceSessionId:'v1',stats:{burstStarts:2,burstUnderflows:1,raw:'SECRET'}}));
+ assert(f.log.audit({...status,failed:true,status:503,message:'SECRET'}));
+ assert(f.log.audit({...status,failed:true,status:123456789}));
  await f.log.close();
  const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
@@ -484,6 +490,7 @@ test('only scalar turn and playback measurements survive, including withdrawn Ul
  assert.equal(rows[2].asrTailMs,undefined);
  assert.equal(rows[1].finalToSynthesisMs,560);
  assert.equal(rows[1].synthesisToPcmMs,345);
+ assert.deepEqual([rows[1].firstPieceMs,rows[1].synthesisWaitMs,rows[1].audioQueueMs],[590,310,5]);
  assert.equal(rows[1].tailWaitMs,400);
  assert.equal(rows[1].piecesPrepared,1);
  assert.equal(rows[1].speculatedBeforeEndMs,undefined);
@@ -491,6 +498,77 @@ test('only scalar turn and playback measurements survive, including withdrawn Ul
  assert.equal(rows[2].finalToFirstPcmMs,undefined);
  assert.equal(rows[2].tailWaitMs,undefined);
  assert.deepEqual(rows[3].stats,{burstStarts:2,burstUnderflows:1});
+ assert.deepEqual([rows[4].failed,rows[4].status,rows[5].status],[true,503,undefined]);
+});
+
+test('room audit retains only anonymous recognition and admission evidence',async t=>{
+ const f=await fixture(t);f.created('v1','ultra');f.created('v2','seeduplex');
+ const log=(kind,voiceSessionId='v1')=>f.log.audit({type:'call.provider-status',voiceSessionId,stage:'ultra-room',kind,local:true,cloud:false,matched:false,playing:true,recognitionLagMs:123,prior:'SECRET',speakerId:'SECRET',text:'SECRET',vector:['SECRET']});
+ const record=(kind,voiceSessionId='v1')=>f.log.audit({type:'call.provider-status',voiceSessionId,stage:'ultra-recording',kind,path:'SECRET',text:'SECRET'});
+ assert.equal(record('saved','v2'),false);
+ assert.equal(record('SECRET'),false);
+ for(const kind of ['recording','saving','saved'])assert(record(kind));
+ assert.equal(log('final','v2'),false);
+ assert.equal(log('SECRET'),false);
+ for(const k of ['ready','final','paired','recovered','bypass','interval'])assert(log(k));
+ const sent=people=>f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-room',kind:'sent',people,playing:true,text:'SECRET'});
+ const timing=(kind,via,spanLagsMs)=>f.log.audit({type:'call.provider-status',voiceSessionId:'v1',
+   stage:'ultra-room',kind,via,spanLagsMs,words:['SECRET'],text:'SECRET'});
+ assert(timing('final','SECRET',[8250,1190]));
+ assert(timing('final','SECRET',[790,'SECRET']));
+ assert(timing('final','SECRET',[-1,180001]));
+ assert(timing('final','SECRET',Array(25).fill(10)));
+ const wait=(via,ms)=>f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-room',
+   kind:'wait',via,ms,arguments:'SECRET',audio:'SECRET',text:'SECRET'});
+ assert(wait('result',500));
+ assert(wait('receipt',1200));
+ const result=(kind,responseId,voiceSessionId='v1')=>f.log.audit({type:'call.provider-status',voiceSessionId,
+   stage:'ultra-result',kind,callId:'job',responseId,arguments:'SECRET',text:'SECRET',audio:'SECRET'});
+ assert(!result('ready',undefined,'v2'));
+ assert(!result('SECRET'));
+ assert(!result('selected'));
+ assert(result('ready','SECRET'));
+ assert(result('selected','reply'));
+ assert(timing('endpoint','receipt',[10]));
+ assert(!wait('SECRET',300));
+ assert(!wait('search',-1));
+ assert(timing('endpoint','SECRET',[10]));
+ assert(timing('endpoint','switch',[10]));
+ const hint=(basis,ms)=>f.log.audit({type:'call.provider-status',voiceSessionId:'v1',
+   stage:'ultra-room',kind:'endpoint',via:'speaker-end',basis,ms,text:'SECRET',speaker:'SECRET'});
+ assert(hint('word',740));
+ assert(hint('exchange',260));
+ assert(hint('onset',0));
+ assert(hint('SECRET',2001));
+ assert(log('end-unavailable'));
+ assert(timing('continued','result',[10]));
+ for(const via of ['split','joined','released','confirmed-only'])assert(timing('continued',via,[10]));
+ assert(timing('continued','SECRET',[10]));
+ assert(timing('handoff','audio',[10]));
+ assert(timing('handoff','windows',[10]));
+ assert(timing('handoff','change',[10]));
+ assert(timing('preview','silent',[10]));
+ assert(!timing('preview','SECRET',[10]));
+ assert(sent([2,1,2]));
+ assert.equal(sent(['SECRET']),false);
+ assert.equal(sent([1,999]),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows.find(r=>r.kind==='final').recognitionLagMs,123);
+ assert.equal(rows.find(r=>r.kind==='paired').local,undefined);
+ assert.equal(rows.find(r=>r.stage==='ultra-result'&&r.kind==='selected').responseId,'reply');
+ assert(rows.some(r=>r.kind==='endpoint'&&r.via==='receipt'));
+ assert.deepEqual(rows.find(r=>r.kind==='sent').people,[2,1,2]);
+ assert.deepEqual(rows.filter(r=>r.spanLagsMs).map(r=>r.spanLagsMs),[[8250,1190]]);
+ assert.deepEqual(rows.filter(r=>r.kind==='continued').map(r=>r.via),['result','split','joined','released','confirmed-only',undefined]);
+ assert.equal(rows.find(r=>r.kind==='wait').ms,500);
+ assert.deepEqual(rows.filter(r=>r.kind==='endpoint').map(r=>r.via),['receipt',undefined,'switch','speaker-end','speaker-end','speaker-end','speaker-end']);
+ assert.deepEqual(rows.filter(r=>r.via==='speaker-end').map(r=>[r.basis,r.ms]),[['word',740],['exchange',260],['onset',0],[undefined,undefined]]);
+ assert.deepEqual(rows.filter(r=>r.kind==='end-unavailable').map(r=>r.via),[undefined]);
+ assert.equal(rows.find(r=>r.via==='receipt').ms,1200);
+ assert.deepEqual(rows.filter(r=>r.kind==='handoff').map(r=>r.via),['audio','windows','change']);
+ assert.equal(rows.find(r=>r.kind==='preview').via,'silent');
 });
 
 test('reservation rehearsal minutes are scoped to the server call owner, not tool fields', async t=>{
