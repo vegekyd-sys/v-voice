@@ -66,10 +66,10 @@ import {createDiscussionJudge} from '../realtime-direct-tools/discussion.mjs';
 import {createTaskReplyWriter} from '../realtime-direct-tools/task-reply.mjs';
 import {createPhotoFinder,createPhotoGallery} from './board-photo.mjs';
 import {STREAM_INSTRUCTIONS,createLessonWriter,refineStreamOp} from './board-lesson.mjs';
+import {boardMapRequest,boardGoogleMap} from './board-google-map.mjs';
 import {PLACE_NOTES,createPlaceRecommender} from './board-places.mjs';
 import {createPlaceSearch} from '../realtime-direct-tools/places.mjs';
 import {createMapToolSearch, createPlaceLookup} from '../realtime-direct-tools/place-lookup.mjs';
-import {inChina} from './place-links.mjs';
 import {CANVAS_CUE_INSTRUCTIONS,CANVAS_SCRIPT_INSTRUCTIONS,CUE_INSTRUCTIONS,CUE_SCRIPT_INSTRUCTIONS,cueTurns,refineCueOp} from './board-cue.mjs';
 import {createBoardEye} from './board-eye.mjs';
 import {scenePictures,namedThings} from './board-scene.mjs';
@@ -103,7 +103,7 @@ const PAGE_FEATURES = Object.freeze({
 });
 export const callAttemptLimit = binding => binding.permissionProfile === 'unidentified' ? 6 : 30;
 
-export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLive12 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '', lessons = null, teach = null }) {
+export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, renderBoardMap = boardGoogleMap, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLive12 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '', lessons = null, teach = null }) {
   let agentControl = null;
   if (!['native','speaker'].includes(phoneInputPolicy)) throw new Error('Invalid phone input policy');
   if (defaultModel !== "gpt-live" && !RELAY_MODELS.includes(defaultModel)) throw new Error("Invalid default voice model");
@@ -1427,14 +1427,27 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         res.end();return;
       }
       if (pathname === '/api/board-image') {
-        if ((!boardAllowed(binding) && !teach?.get(params.voiceSessionId)) || !boardPhotos) return json(res,404,{error:'没有这个入口'});
-        // Only a photograph the director has put on this call's board.
+        if (!board || (!boardAllowed(binding) && !teach?.get(params.voiceSessionId))) return json(res,404,{error:'没有这个入口'});
+        // Only a map or photograph the director has put on this call's board.
         const query = typeof params.query === 'string' ? params.query : '';
         // (Any page of this call's canvas: earlier pages stay on it.)
         // (Each picture the page is refused is logged with why, not with what it is of: a page that is
         // told "none" leaves the picture out for the rest of the call.)
         const refused = (status, reason) => { board.log?.({type: 'board.image', voiceSessionId: params.voiceSessionId, status, reason}); return json(res, status, {error: {'not-on-board': '画面上没有这张照片', 'not-found': '没有找到照片', unavailable: '暂时找不到照片', 'too-large': '照片太大'}[reason]}); };
-        if (!scenePictures(board.scene(params.voiceSessionId)).has(query)&&!(board.canvas?.(params.voiceSessionId).zones??[]).some(zone=>scenePictures(zone).has(query))) return refused(404, 'not-on-board');
+        const pages = [board.scene(params.voiceSessionId), ...(board.canvas?.(params.voiceSessionId)?.zones ?? [])];
+        const image = found => {
+          // The iOS bridge passes JSON only. Never send the upstream URL or key.
+          if (params.inline === true) return found.bytes.length <= 1400*1024 ? json(res,200,{type:found.type,data:Buffer.from(found.bytes).toString('base64')}) : refused(404, 'too-large');
+          res.writeHead(200,{'content-type':found.type,'cache-control':'no-store','content-length':found.bytes.length});
+          res.end(found.bytes);
+        };
+        if (query.startsWith('gmap:')) {
+          const wanted = boardMapRequest(query, pages);
+          if (!wanted) return refused(404, 'not-on-board');
+          const map = await renderBoardMap(wanted);
+          return map ? image(map) : refused(503, 'unavailable');
+        }
+        if (!boardPhotos || !pages.some(page => page && scenePictures(page).has(query))) return refused(404, 'not-on-board');
         // V's own web search, in this call's session, for things Wikipedia has no picture of.
         const active = context.active;
         const search = text => (active.gateway??gateway).request('tools.invoke',{agentId:binding.agentId??'makaron',sessionKey:active.sessionKey,name:'web_search',args:{query:text,count:5}},{timeoutMs:12000});
@@ -1448,10 +1461,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!found) return boardPhotos.settled?.(query) === false ? refused(503, 'unavailable') : refused(404, 'not-found');
         // On the caller's screen from now on: V can name it as the picture to work from (board-assets.mjs).
         if (boardAssets) { const state = board.state?.(params.voiceSessionId); boardAssets.found(params.voiceSessionId, {query, name: pictureName([state?.scene, ...(state?.canvas?.zones ?? [])], query)}); }
-        // (`inline`: for the iOS app's native bridge, which passes JSON only.)
-        if (params.inline === true) return found.bytes.length <= 1400*1024 ? json(res,200,{type:found.type,data:Buffer.from(found.bytes).toString('base64')}) : refused(404, 'too-large');
-        res.writeHead(200,{'content-type':found.type,'cache-control':'no-store','content-length':found.bytes.length});
-        res.end(found.bytes);return;
+        return image(found);
       }
       // The classroom's live state (the teaching edition): what the lesson service has for this call, pushed as it changes.
       // Keyed by the call's own id and protected by the same call binding as the rest of the page's API.
@@ -1872,9 +1882,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // picked and scripted by the lesson's writer (VOICE_PLACES_MODEL: another model for it), shown as a map and cards.
     const placesWriter=process.env.VOICE_PLACES_MODEL?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:process.env.VOICE_PLACES_MODEL,VOICE_BOARD_REASONING:process.env.VOICE_PLACES_REASONING??'',VOICE_BOARD_MAX_TOKENS:'2000'})
       :lessonModel&&lessonModel!==(process.env.VOICE_BOARD_MODEL??'deepseek/deepseek-v4.1-flash')?boardCompletionFromEnv({...process.env,VOICE_BOARD_MODEL:lessonModel,VOICE_BOARD_REASONING:lessonReasoning,VOICE_BOARD_MAX_TOKENS:lessonReasoning?'4000':'1600'}):boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'1600'});
-    // In China the places come from V's own map tool v_map (Amap; v-openclaw-platform apps/v-map), called through
-    // the call's Gateway like memory_search; elsewhere, or when it does not know the place, from Brave's local results.
-    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({map:createMapToolSearch(),brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),inChina}),
+    // V chooses Amap or Google Maps using the target, independent of the server location.
+    const places=board&&process.env.VOICE_PLACES==='1'?{search:createPlaceLookup({map:createMapToolSearch(),brave:createPlaceSearch({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''})}),
       recommender:createPlaceRecommender({complete:placesWriter,director:board,pin:(query,url)=>photos?.pin?.(query,url)??false,record:board.log,
         map:process.env.VOICE_AMAP_JS_KEY&&process.env.VOICE_AMAP_JS_CODE?{key:process.env.VOICE_AMAP_JS_KEY,code:process.env.VOICE_AMAP_JS_CODE}:null})}:null;
     // The illustrator may put the places looked up in a call on its own pages (a map, cards; board-places.mjs PLACE_NOTES).

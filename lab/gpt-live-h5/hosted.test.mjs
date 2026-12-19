@@ -559,3 +559,31 @@ test('a public catalog alone does not enable the standalone Public phone',async 
   const f=await fixture(t,{iosPublicEntry:true});
   assert.equal((await f.request('/voice/?phone=public')).status,401);
 });
+
+test('Google bases are scoped to the active call and its server-created maps on both Web and the inline iOS bridge', async t => {
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const {placeBlocks} = await import('./board-places.mjs');
+  const {normalizeOp} = await import('./board-scene.mjs');
+  const board = createBoardDirector({complete: async function* () {}});
+  const served = [], searched = [];
+  const renderBoardMap = async ({block, focus}) => {
+    served.push({focus, lat: block.spots[0].lat});
+    return {bytes: Buffer.from([1, 2, 3]), type: 'image/png'};
+  };
+  const f = await fixture(t, {board, renderBoardMap, boardPhotos: {find: async q => { searched.push(q); return null; }}});
+  const cookie = await f.visitor(), other = await f.visitor();
+  const {voiceSessionId} = await (await f.request('/voice/api/session?entry=tianyi', cookie, {})).json();
+  const ask = (who, query, extra = {}) => f.request('/voice/api/board-image?entry=tianyi', who, {voiceSessionId, query, ...extra});
+  const {map} = placeBlocks({cards: [{key: 'k', googlePlaceId: 'ChIJ_fixture', name: '駅前', lat: 35.6, lng: 139.7}],
+    picks: [{n: 1}], datum: 'wgs84', from: 'none'});
+  assert.equal((await ask(cookie, map.mapRef)).status, 404);
+  board.page(voiceSessionId, [normalizeOp({op: 'scene', title: '东京'}), normalizeOp({op: 'put', block: map})], 1000);
+  assert.equal((await ask(other, map.mapRef)).status, 409);
+  for (const bad of ['gmap:free', map.mapRef + ':2', map.mapRef + ':0', map.mapRef + '?lat=1']) assert.equal((await ask(cookie, bad)).status, 404);
+  const web = await ask(cookie, map.mapRef, {lat: 1, lng: 2});
+  assert.deepEqual([web.status, web.headers.get('cache-control'), web.headers.get('content-type'), [...new Uint8Array(await web.arrayBuffer())]],
+    [200, 'no-store', 'image/png', [1, 2, 3]]);
+  assert.deepEqual(await (await ask(cookie, map.mapRef + ':1', {inline: true})).json(), {type: 'image/png', data: 'AQID'});
+  assert.deepEqual(served, [{focus: -1, lat: 35.6}, {focus: 0, lat: 35.6}]);
+  assert.deepEqual(searched, [], 'no photo search, storage or arbitrary image proxy');
+});

@@ -70,6 +70,23 @@ const unique = (items, prefix) => {
   });
 };
 // A point on the earth, to a tenth of a metre or so; null when it is not one.
+// A Google place always has an exact ID. Navigation is restricted to that
+// destination, with an optional named origin. Never accept arbitrary links.
+const placeDatum = raw => ['gcj02', 'wgs84'].includes(raw.datum) ? raw.datum : '';
+const googleId = value => typeof value === 'string' && /^[\w-]{8,255}$/u.test(value);
+function providerFields(item) {
+  if (!googleId(item.googlePlaceId)) return ['amap', 'google'].includes(item.mapProvider) ? {mapProvider: item.mapProvider} : {};
+  const attributions = list(item.attributions, 5).map(a => text(a, 64)).filter(Boolean);
+  return {googlePlaceId: item.googlePlaceId, ...(attributions.length ? {attributions} : {})};
+}
+function googleWay(link, id, mode, from) {
+  if (!id || typeof link !== 'string' || !link.startsWith('https://www.google.com/maps/dir/?') || link.length > 2048) return '';
+  const params = new URL(link).searchParams;
+  if (params.get('api') !== '1' || params.get('destination_place_id') !== id || params.get('travelmode') !== mode) return '';
+  if (from === 'here' && (params.has('origin') || params.has('origin_place_id'))) return '';
+  if (params.has('origin') && !googleId(params.get('origin_place_id'))) return '';
+  return link;
+}
 const coordinate = value => value && Number.isFinite(value.lat) && Number.isFinite(value.lng) && Math.abs(value.lat) <= 90 && Math.abs(value.lng) <= 180 ? {lat: Math.round(value.lat * 1e6) / 1e6, lng: Math.round(value.lng * 1e6) / 1e6} : null;
 const entries = (raw, prefix) => unique(list(raw, BOARD_LIMITS.items).map((item, index) => {
   const entry = typeof item === 'string' ? {h: item} : item && typeof item === 'object' ? item : {};
@@ -294,7 +311,7 @@ const BLOCKS = {
       if (!item || typeof item !== 'object') return null;
       const h = text(item.h ?? item.name, 40), at = coordinate(item);
       if (!h || !at) return null;
-      const card = optional({id: ident(item.id, `p${index + 1}`), h, ...at}, 'd', text(item.d, 40));
+      const card = optional({id: ident(item.id, `p${index + 1}`), h, ...at, ...providerFields(item)}, 'd', text(item.d, 40));
       if (Number.isFinite(item.metres) && item.metres >= 0) card.metres = Math.round(item.metres);
       const rating = Number(item.rating?.value);
       if (rating > 0 && rating <= 10) card.rating = optional(optional({value: Math.round(rating * 10) / 10}, 'count', Number.isSafeInteger(item.rating.count) && item.rating.count > 0 ? item.rating.count : 0), 'source', text(item.rating.source, 16));
@@ -307,7 +324,7 @@ const BLOCKS = {
     }).filter(Boolean), 'p');
     if (!items.length) return null;
     // `datum`: gcj02 when the places came from Amap (its coordinates and links are in GCJ-02); else WGS84.
-    return optional(optional({items}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40));
+    return optional(optional({items}, 'datum', placeDatum(raw)), 'h', text(raw.h, 40));
   },
   // A map of places found in a call: a numbered pin for each spot, and where distances are measured from (`here`:
   // the caller, or a place they named). A spot that is also a card on the page (the same id) is lit, and its way
@@ -318,22 +335,32 @@ const BLOCKS = {
       if (!spot || typeof spot !== 'object') return null;
       const h = text(spot.h ?? spot.name, 40), at = coordinate(spot);
       if (!h || !at) return null;
-      return quoted({id: ident(spot.id, `s${index + 1}`), h, ...at}, spot);
+      return quoted({id: ident(spot.id, `s${index + 1}`), h, ...at, ...providerFields(spot)}, spot);
     }).filter(Boolean), 's');
     if (!spots.length) return null;
+    const google = raw.datum === 'wgs84';
+    if (google && !spots.every(spot => spot.googlePlaceId)) return null;
+    if (!google && spots.some(spot => spot.googlePlaceId)) return null;
     const here = coordinate(raw.here);
-    const block = optional(optional(optional({spots}, 'datum', raw.datum === 'gcj02' ? 'gcj02' : ''), 'h', text(raw.h, 40)), 'here', here ? optional(optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : ''), 'h', text(raw.here.h, 30)) : null);
+    const block = optional(optional(optional({spots}, 'datum', placeDatum(raw)), 'h', text(raw.h, 40)), 'here', here ? optional(optional(here, 'from', ['here', 'named'].includes(raw.here.from) ? raw.here.from : ''), 'h', text(raw.here.h, 30)) : null);
     // `route`: the way from `here` to one spot, as V's map tool found it (places-call.mjs showRoute): its mode, how far
     // and how long, its line ([lng, lat] points) and the map tool's navigation link.
+    if (google && typeof raw.mapRef === 'string' && /^gmap:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(raw.mapRef)) block.mapRef = raw.mapRef;
     const way = raw.route;
+    const destination = google && spots.find(spot => spot.id === way?.spot)?.googlePlaceId;
+    const open = google ? googleWay(way?.open, destination, way?.mode, here?.from)
+      : typeof way?.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?[^\s"'<>]{4,580}$/u.test(way.open) ? way.open : '';
+    const alternateOpen = google && googleWay(way?.alternateOpen, destination, 'transit', here?.from);
+    const linkOnly = google && !!open && way?.linkOnly === true;
     if (here && way && typeof way === 'object' && spots.some(spot => spot.id === way.spot) && ['walking', 'transit', 'driving', 'bicycling'].includes(way.mode)
-      && Number.isFinite(way.metres) && Number.isFinite(way.seconds)) {
-      const line = (Array.isArray(way.line) ? way.line : []).slice(0, 400).filter(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+      && (linkOnly || (Number.isFinite(way.metres) && Number.isFinite(way.seconds)))) {
+      const line = (Array.isArray(way.line) ? way.line : []).slice(0, 400).filter(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90);
       // `also`: how long another way takes (driving beside public transport), told under the map, not drawn.
       const also = (Array.isArray(way.also) ? way.also : []).filter(other => ['walking', 'transit', 'driving', 'bicycling'].includes(other?.mode) && other.mode !== way.mode
         && Number.isFinite(other.metres) && Number.isFinite(other.seconds)).slice(0, 2).map(other => ({mode: other.mode, metres: Math.max(0, Math.round(other.metres)), seconds: Math.max(0, Math.round(other.seconds))}));
-      block.route = {spot: way.spot, mode: way.mode, metres: Math.max(0, Math.round(way.metres)), seconds: Math.max(0, Math.round(way.seconds)), line: line.length >= 2 ? line : [],
-        ...(also.length ? {also} : {}), ...(typeof way.open === 'string' && /^https:\/\/uri\.amap\.com\/navigation\?[^\s"'<>]{4,580}$/u.test(way.open) ? {open: way.open} : {})};
+      block.route = linkOnly ? {spot: way.spot, mode: way.mode, linkOnly: true, open, line: []}
+        : {spot: way.spot, mode: way.mode, metres: Math.max(0, Math.round(way.metres)), seconds: Math.max(0, Math.round(way.seconds)), line: line.length >= 2 ? line : [],
+          ...(also.length ? {also} : {}), ...(open ? {open} : {}), ...(alternateOpen ? {alternateOpen} : {})};
     }
     // `map`: Amap's browser key and security code, for a real map of Amap's places (board-places.mjs).
     const hex = value => typeof value === 'string' && /^[0-9a-f]{32}$/u.test(value);
@@ -769,9 +796,17 @@ export function normalizeScene(raw) {
 }
 
 /** The scene as the director model reads it back: compact, ids first. */
+// Only the caller's live renderer needs geometry. Follow-up requests can
+// refer to known places by id and name without the fix, route or map keys.
+export function placeSummary(block) {
+  if (!['map', 'places'].includes(block?.t)) return block;
+  const key = block.t === 'map' ? 'spots' : 'items';
+  return {t: block.t, id: block.id, ...(block.h ? {h: block.h} : {}),
+    [key]: (block[key] ?? []).map(({id, h}) => ({id, h}))};
+}
 export const sceneDigest = scene => scene.pending !== null
   ? {title: scene.pending, focus: '', blocks: [], note: '新画面已开，还没有内容；放入第一个区块后屏幕才会换过去'}
-  : scene.blocks.length || scene.title ? {title: scene.title, focus: scene.focus, blocks: scene.blocks} : null;
+  : scene.blocks.length || scene.title ? {title: scene.title, focus: scene.focus, blocks: scene.blocks.map(placeSummary)} : null;
 
 /**
  * The page's blocks with its pen marks made: each mark V has reached (not in

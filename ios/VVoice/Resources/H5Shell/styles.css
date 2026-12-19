@@ -2521,6 +2521,31 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-place-pin[data-ink="false"] circle { fill: var(--pencil); }
 .board-place-pin[data-at] circle { stroke: #fff4c7; stroke-width: .9; }
 .board-place-scale line { stroke: var(--ink-soft); stroke-width: .5; }
+/* Keep the whole Google frame, including the logo and provider credits. */
+.board-google-base { position: relative; display: grid; place-items: center; aspect-ratio: 5 / 3; margin: auto; width: min(100%, 58vh); background: #eef3f8; font-size: 13px; color: var(--ink-soft); }
+.board-google-base > img, .board-google-route { position: absolute; inset: 0; width: 100%; height: 100%; }
+.board-google-route { pointer-events: none; filter: drop-shadow(0 0 1px white); }
+.board-google-route line { stroke: var(--pen); stroke-width: 2; }
+.board-google-route circle { fill: var(--pen); stroke: white; stroke-width: 1; }
+.board-google-route polyline { stroke: #356bc1; stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; fill: none; }
+.board-google-base .board-google-pin, .board-google-base .board-google-origin { position: absolute; translate: -50% -50%; }
+.board-google-base .board-google-pin { padding: 0; cursor: pointer; min-width: 0; min-height: 0; }
+.board-google-base .board-google-pin[data-at] { z-index: 2; }
+.board-google-key { display: flex; align-items: center; gap: 9px; padding-top: 4px; min-height: 30px; }
+.board-google-key > a { flex: 1; font-size: 14px; font-weight: 600; text-decoration: none; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-google-key button { flex: none; border: none; color: var(--lav-strong); font-size: 13px; font-weight: 600; cursor: pointer; padding: 5px 10px; background: var(--lav); border-radius: 999px; }
+.board-google-key .board-google-zoom { color: var(--pen); background: var(--blush); }
+.board-google-unavailable, .board-place-credit { display: block; color: var(--ink-soft); font-size: 12px; }
+.board-place-google > .board-place-credit { margin-top: 4px; line-height: 1.35; }
+.board-place-google .board-place-way-row { flex-wrap: wrap; gap: 4px 8px; }
+.board-place-address { color: var(--ink-soft); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.board-place-acts:has(.board-place-detail) { gap: 6px; flex-wrap: wrap; }
+.board-place-acts .board-place-detail { color: var(--lav-strong); }
+.board-place-acts:has(.board-place-detail) .board-place-call { width: 36px; }
+.board-place-google { max-width: 560px; margin-inline: auto; width: 100%; }
+.board-place-source.board-place-google-source { font: 500 12px/1.4 Arial, sans-serif; color: #4c494e; }
+.board-page[data-lesson] .board-place-cards > .board-place[data-on][data-ink="true"]:has(.board-place-detail) { opacity: 1; }
+.board-place-acts .board-place-detail { white-space: nowrap; }
 /* The cards: a strip swiped sideways, the next card's edge showing; the one that is on slides to the middle
    (Tianyi 12-07: one under another took the whole screen). */
 .board-place-cards { display: flex; gap: 10px; margin: 0 -2px; padding: 4px 2px 8px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; }

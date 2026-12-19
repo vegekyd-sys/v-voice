@@ -11,8 +11,8 @@ export const PLACES_TOOL = Object.freeze({type: 'function', name: 'recommend_pla
   description: '在屏幕上放地图和地点卡，并写好讲稿给你念：按类别查一片地方附近真实的店和场所（名字、距离、评分、营业时间、电话），不知道那里正在办什么活动、展览或演出。用户说了要哪类地方（吃饭、咖啡、住宿、公园、美术馆），或已经说定的场所想看在哪、多远，或要换一批时调用；只说去哪玩、想逛逛，没说哪类（只说了在哪，比如新天地附近、家附近，也不算说了哪类），不要调用，先搜索或问一句。调用后只说一句短话等讲稿，不要自己推荐或编店名。',
   parameters: {type: 'object', additionalProperties: false, required: ['want', 'query', 'near'], properties: {
     want: {type: 'string', description: '用户要什么，用用户的话写全（口味、预算、人数、不要哪几家）；先搜索过的，写上搜到的要点。'},
-    query: {type: 'string', description: '地图搜索词：一类地方（川菜、火锅、咖啡、酒店、公园、美术馆）或一个具体场所的名字；国外用英文（hotpot、hotel）。“好玩、人少、适合逛”这类要求写进 want，不写这里（地图按词找店，搜不到）；写不出一类地方或店名，就不要调用。'},
-    near: {type: 'string', description: '用户说附近、这里、我家附近时写 here（工具自己取位置）；否则写那个地方的当地叫法，带上城市，例如 上海新天地、Shibuya Station。'},
+    query: {type: 'string', description: '地图搜索词：一类地方（川菜、火锅、咖啡、酒店、公园、美术馆）或一个具体场所的名字；境外可用当地名称（如 ラーメン）。“好玩、人少、适合逛”这类要求写进 want，不写这里（地图按词找店，搜不到）；写不出一类地方或店名，就不要调用。'},
+    near: {type: 'string', description: '用户说附近、这里、我家附近时写 here（工具自己取位置）；否则写那个地方的当地叫法，带上城市，例如 上海新天地、东京涩谷站。'},
   }}});
 
 // The way somewhere, drawn on the screen's map (places-call.mjs showRoute): looked up by V's map tool, answered to
@@ -67,8 +67,12 @@ export function placeFromBrave(raw, {now = Date.now()} = {}) {
   const site = [raw.provider_url, raw.url].find(value => typeof value === 'string' && /^https:\/\//u.test(value) && value.length < 400) ?? '';
   const picture = [raw.thumbnail?.src, raw.thumbnail?.original].find(value => typeof value === 'string' && /^https:\/\//u.test(value) && value.length < 1200) ?? '';
   const hours = hoursToday(raw.opening_hours, raw.timezone, now);
+  // This fallback has WGS84 coordinates but no provider ID. Use the
+  // result's country/time zone rather than guessing from a bounding box.
+  const country = text(raw.postal_address?.countryCode ?? raw.country_code, 2).toUpperCase();
+  const mainland = country ? country === 'CN' : ['Asia/Shanghai', 'Asia/Urumqi', 'Asia/Chongqing', 'Asia/Harbin', 'PRC'].includes(raw.timezone);
   const kinds = [...(Array.isArray(raw.serves_cuisine) ? raw.serves_cuisine : []), ...(Array.isArray(raw.categories) ? raw.categories : []), raw.description].map(value => text(value, 30)).filter(Boolean);
-  return {key: createHash('sha256').update(String(raw.id ?? name + at.lat + at.lng)).digest('hex').slice(0, 12), name, lat: at.lat, lng: at.lng,
+  return {key: createHash('sha256').update(String(raw.id ?? name + at.lat + at.lng)).digest('hex').slice(0, 12), name, lat: at.lat, lng: at.lng, mapProvider: mainland ? 'amap' : 'google',
     ...(rating ? {rating} : {}), ...(text(raw.price_range, 16) ? {price: text(raw.price_range, 16)} : {}), ...(kinds.length ? {kinds: [...new Set(kinds)].slice(0, 4)} : {}),
     ...(text(raw.postal_address?.displayAddress, 120) ? {address: text(raw.postal_address.displayAddress, 120)} : {}),
     ...(phone.replace(/\D/gu, '').length >= 5 ? {phone} : {}), ...(site ? {site} : {}), ...(picture ? {picture} : {}), ...(hours ? {hours} : {})};

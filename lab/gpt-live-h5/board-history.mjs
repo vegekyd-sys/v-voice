@@ -22,7 +22,23 @@ export const PHOTO_TYPES = Object.freeze(Object.fromEntries(Object.entries(EXTEN
 
 // A page as it is kept: what is drawn on it, not where V's voice has got to on it (`focus`
 // follows the voice and is worked out again from the conversation) or its revision count.
-const keptPage = page => { const {rev: _rev, focus: _focus, pending: _pending, ...rest} = page; return rest; };
+// Keep a stable link in the replay, not Google's map, caller fix, route or
+// perishable place details. A map with companion cards only needs one set.
+function keptPage(page) {
+  const {rev: _rev, focus: _focus, pending: _pending, ...rest} = page;
+  const ids = new Set(page.blocks.filter(b => b.t === 'places').flatMap(b => b.items.map(p => p.googlePlaceId)));
+  const blocks = page.blocks.flatMap(block => {
+    const map = block.t === 'map' && block.datum === 'wgs84';
+    if (!map && (block.t !== 'places' || !block.items.some(p => p.googlePlaceId))) return [block];
+    const rows = map ? block.spots.filter(p => !ids.has(p.googlePlaceId)) : block.items;
+    if (!rows.length) return [];
+    const items = rows.map((item, i) => item.googlePlaceId
+      ? {id: item.id, h: '地点 ' + (i + 1), googlePlaceId: item.googlePlaceId}
+      : item);
+    return [{id: block.id, t: 'places', ...(block.datum ? {datum: block.datum} : {}), items, ...(!map && block.h ? {h: block.h} : {})}];
+  });
+  return {...rest, blocks};
+}
 export const photoName = (query, type) => EXTENSIONS[type] ? createHash('sha256').update('board-history:' + query).digest('hex').slice(0, 32) + '.' + EXTENSIONS[type] : '';
 
 /**

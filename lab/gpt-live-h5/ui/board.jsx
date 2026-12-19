@@ -10,7 +10,8 @@ import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, 
 import {createZoomHold, fitZoom, galleryBudget, wideBoardScale} from '../board-fit.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
-import {callLink, distanceLabel, routeLink, sketchMap} from '../place-links.mjs';
+import {googleViewport, spreadPins} from '../google-viewport.mjs';
+import {callLink, distanceLabel, googleDetailLink, routeLink, sketchMap} from '../place-links.mjs';
 
 // One pen stroke over its target. CSS sizes the box; the path is fitted to the
 // box's real size once it is known, and `pathLength` lets CSS draw it on.
@@ -974,11 +975,67 @@ function AmapPlaces({block, view, onFail}) {
   );
 }
 
-// A map of places found in the call (board-places.mjs): Amap's places on Amap's own map (AmapPlaces); elsewhere,
-// or when that map cannot be loaded, a sketch drawn from the places' coordinates, with nothing downloaded.
+// Google Maps Static underneath the tappable marks. The key never reaches
+// this page. Don't replace a missing Google map with another provider's map.
+function GooglePlaces({block, view}) {
+  const {spots, route, mapRef} = block;
+  const active = Math.max(0, focusedSpot(block, view));
+  const [zoom, setZoom] = useState(-1), [image, setImage] = useState({});
+  const focus = zoom === active ? zoom : -1;
+  useEffect(() => { setZoom(-1); }, [active]);
+  const query = focus < 0 ? mapRef : mapRef + ':' + (focus + 1);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve(query && view.loadPhoto?.(query)).catch(() => null).then(src => {
+      if (live) setImage({query, src: src || null});
+    });
+    return () => { live = false; };
+  }, [query, view.loadPhoto]);
+  const frame = googleViewport(block, focus);
+  const pins = focus < 0 ? spreadPins(frame) : frame.pins;
+  const position = point => ({left: `${100 * point.x / frame.width}%`, top: `${100 * point.y / frame.height}%`});
+  const spot = spots[active], src = image.query === query ? image.src : undefined;
+  const choose = i => { setZoom(-1); view.place?.choose(spotKey(block, spots[i], view)); };
+  const providers = [...new Set(spots.flatMap(p => p.attributions ?? []))];
+  return (
+    <div className="board-place-google">
+      {src === null ? <div className="board-google-unavailable">地图暂时加载不了，可直接打开 Google Maps</div> :
+        <div className="board-google-base" aria-busy={!src}>
+          {src ? <>
+            <img src={src} alt={`Google Maps 地图，${focus >= 0 ? spot.h : spots.map(s => s.h).join('、')}`} onError={() => setImage({query, src: null})} />
+            {(frame.line.length >= 2 || pins.some(p => p.anchor)) && <svg className="board-google-route" viewBox={`0 0 ${frame.width} ${frame.height}`} aria-hidden="true">
+              {frame.line.length >= 2 && <polyline points={frame.line.map(p => `${p.x},${p.y}`).join(' ')} />}
+              {pins.map((p, i) => p.anchor && <g key={i}>
+                <line x1={p.anchor.x} y1={p.anchor.y} x2={p.x} y2={p.y} />
+                <circle cx={p.anchor.x} cy={p.anchor.y} r="4" />
+              </g>)}
+            </svg>}
+            {frame.here && focus < 0 && <span style={position(frame.here)} className="board-amap-me board-google-origin" role="img" aria-label={meLabel(block.here)}><i /></span>}
+            {pins.map((point, i) => (focus < 0 || focus === i) && <button type="button" key={spots[i].id} style={position(point)}
+              className="board-amap-pin board-google-pin" data-at={i === active || undefined} data-ink={String(i === active || spotInked(view, block, spots[i]))}
+              aria-pressed={i === active} aria-label={`${i + 1} · ${spots[i].h}`} onClick={() => choose(i)}>{i + 1}</button>)}
+          </> : <span>正在加载 Google Maps…</span>}
+        </div>}
+      <div className="board-google-key">
+        {spots.length > 1 && <button type="button" aria-label="下一个地点" className="board-google-next" onClick={() => choose((active + 1) % spots.length)}>{active + 1} / {spots.length}</button>}
+        <a href={googleDetailLink(spot)} target="_blank" rel="noopener noreferrer">{spot.h} ↗</a>
+        {!route && (src || focus >= 0) && <button type="button" className="board-google-zoom" onClick={() => setZoom(focus < 0 ? active : -1)}>{focus < 0 ? '放大' : '看全部'}</button>}
+      </div>
+      {route && <div className="board-place-way-row">
+        <span>{route.linkOnly ? '请在 Google Maps 查看' : routeLabel(route)}</span>
+        {route.alternateOpen && <a className="board-place-go" href={route.alternateOpen} target="_blank" rel="noopener noreferrer">公交换乘</a>}
+        {route.open && <a className="board-place-way-go" href={route.open} target="_blank" rel="noopener noreferrer"><GoIcon />{route.linkOnly ? MODE_WORDS[route.mode] : '导航'}</a>}
+      </div>}
+      {route && !route.linkOnly && ['walking', 'bicycling'].includes(route.mode) && <small className="board-place-credit">Google Maps 步行和骑行路线仍在测试，可能遗漏人行道或自行车道。请以现场为准。</small>}
+      {providers.length > 0 && <small className="board-place-credit">{providers.join(' · ')}</small>}
+    </div>
+  );
+}
+
 function PlaceMap({block, view}) {
   const here = block.here ?? null, spots = block.spots;
   const [mapFailed, setMapFailed] = useState(false);
+  if (block.datum === 'wgs84') return <><Heading block={block} /><GooglePlaces key={block.mapRef} block={block} view={view} /></>;
   if (block.map && block.datum === 'gcj02' && !mapFailed) return <><Heading block={block} /><AmapPlaces block={block} view={view} onFail={() => setMapFailed(true)} /></>;
   const {spots: marks, scale} = sketchMap([...(here ? [here] : []), ...spots]);
   const pins = here ? marks.slice(1) : marks, me = here ? marks[0] : null;
@@ -1022,8 +1079,6 @@ const CallIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6
 function Places({block, view}) {
   const items = block.items, strip = useRef(null), touched = useRef(0), settle = useRef(0);
   const [noPicture, setNoPicture] = useState(() => new Set());
-  const app = typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.voice);
-  const iphone = app || typeof navigator !== 'undefined' && /iPhone|iPad/u.test(navigator.userAgent ?? '');
   const on = placeOn(view), index = items.findIndex(item => `${block.id}/${item.id}` === on);
   // The card that is on is slid to the middle of the strip; never while the caller's finger is on it. The slide is
   // drawn frame by frame, not scrollTo's smooth: WebKit drops a smooth sideways scroll when the board scrolls up or
@@ -1061,12 +1116,14 @@ function Places({block, view}) {
   };
   const touch = () => { touched.current = Date.now(); };
   const sources = [...new Set(items.map(item => item.rating?.source).filter(Boolean))];
+  const providers = [...new Set(items.flatMap(p => p.attributions ?? []))];
+  const google = items.some(p => googleDetailLink(p));
   return (
     <>
       <Heading block={block} />
       <ol className="board-place-cards" ref={strip} onScroll={rested} onPointerDown={touch} onTouchStart={touch} onTouchMove={touch} onWheel={touch}>
         {items.map((item, at) => {
-          const state = itemState(view, block, item), tel = callLink(item);
+          const state = itemState(view, block, item), tel = callLink(item), detail = googleDetailLink(item);
           const facts = [item.rating ? `★${item.rating.value}${item.rating.count ? `（${item.rating.count}）` : ''}` : '', item.price ?? '', distanceLabel(item.metres)].filter(Boolean);
           // (A card without a picture has none: its number stands by the name. A blank square took room, 12-07.)
           const picture = Boolean(item.img && !noPicture.has(item.img));
@@ -1079,23 +1136,26 @@ function Places({block, view}) {
               <div className="board-place-text">
                 <Label item={item} state={state} />
                 {facts.length > 0 && <span className="board-place-facts">{facts.join(' · ')}</span>}
-                {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{item.hours.open === false ? '现在没开 · ' : ''}今天 {item.hours.span}</span>}
+                {item.hours && <span className="board-place-hours" data-open={item.hours.open === undefined ? undefined : String(item.hours.open)}>{['营业中','现在不营业','暂停营业'].includes(item.hours.span) ? item.hours.span : (item.hours.open === false ? '现在没开 · ' : '') + '今天 ' + item.hours.span}</span>}
+                {detail && item.address && <span className="board-place-address" title={item.address}>{item.address}</span>}
                 {item.d && <span className="board-place-why">{em(item.d)}</span>}
               </div>
               {/* The card's foot, under a dashed line: the way there a quiet link, the call an icon on the right
                   (Tianyi 12-08: the call leads, the way there steps back; design D). */}
               <span className="board-place-acts">
-                <a className="board-place-go" href={routeLink(item, {iphone, datum: block.datum})} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>
+                {detail && <a className="board-place-go board-place-detail" href={detail} target="_blank" rel="noopener noreferrer" aria-label={`在 Google Maps 查看${item.h}详情`}>地点详情 ↗</a>}
+                <a className="board-place-go" href={routeLink(item, {datum: block.datum})} target="_blank" rel="noopener noreferrer"><GoIcon />导航</a>
                 {tel && <a className="board-place-call" href={tel} aria-label={`打电话给${item.h}`} title="打电话"><CallIcon /></a>}
               </span>
             </li>
           );
         })}
       </ol>
+      {providers.length > 0 && <small className="board-place-credit">{providers.join(' · ')}</small>}
       {/* The dots and where the ratings are from share one line. */}
-      {(items.length > 1 || sources.length > 0) && <div className="board-place-foot">
+      {(google || items.length > 1 || sources.length > 0) && <div className="board-place-foot">
         {items.length > 1 && <span className="board-place-dots" aria-hidden="true">{items.map((item, at) => <i key={item.id} data-on={at === index || undefined} />)}</span>}
-        {sources.length > 0 && <small className="board-place-source">评分：{sources.join('、')}</small>}
+        {google ? <small className="board-place-source board-place-google-source">Google Maps</small> : sources.length > 0 && <small className="board-place-source">评分：{sources.join('、')}</small>}
       </div>}
     </>
   );
@@ -1271,9 +1331,13 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   // (`pin`: the place on a picture V is on, when it is on one; the mark is then on what the picture belongs to.)
   // The place the caller last tapped or swiped to (a map's pin, a place card), held for a while (see placeOn).
   const [chosen, setChosen] = useState({id: '', at: 0, serial: scene.serial});
-  const choice = chosen.serial === scene.serial && Date.now() - chosen.at < HOLD_MS ? chosen.id : '';
-  useEffect(() => { if (!choice) return; const timer = setTimeout(() => setChosen(old => ({...old})), HOLD_MS - (Date.now() - chosen.at) + 20); return () => clearTimeout(timer); }, [choice, chosen.at]);
-  const view = {galleries, lesson: scene.lesson, focus: spoken?.focus || scene.focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
+  const focus = spoken?.focus || scene.focus;
+  // A silent board should not jump back to the first card while the caller
+  // is inspecting or zooming into a place. Resume following a new spoken cue.
+  const inspecting = chosen.focus === focus && scene.blocks.some(b => b.datum === 'wgs84');
+  const choice = chosen.serial === scene.serial && (inspecting || Date.now() - chosen.at < HOLD_MS) ? chosen.id : '';
+  useEffect(() => { if (!choice || inspecting) return; const timer = setTimeout(() => setChosen(old => ({...old, focus: null})), HOLD_MS - (Date.now() - chosen.at) + 20); return () => clearTimeout(timer); }, [choice, chosen.at, inspecting]);
+  const view = {galleries, lesson: scene.lesson, focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, focus, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
   // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.

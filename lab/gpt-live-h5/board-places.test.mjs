@@ -72,7 +72,7 @@ test('the buttons open the map app that knows the place, on foot when it is near
   assert.match(routeLink({...shanghai, metres: 5000}), /mode=bus/u);
   const tokyo = {h: 'Fixture Ramen', lat: 35.6575, lng: 139.708, metres: 300};
   assert(!inChina(tokyo));
-  assert.equal(routeLink(tokyo, {iphone: true}), 'https://maps.apple.com/?daddr=35.6575,139.708&q=Fixture%20Ramen&dirflg=w');
+  assert.equal(routeLink(tokyo, {iphone: true}), routeLink(tokyo));
   assert.equal(routeLink(tokyo), 'https://www.google.com/maps/dir/?api=1&destination=35.6575,139.708&travelmode=walking');
   assert(!inChina({lat: 25.03, lng: 121.56}), 'Taipei');
   assert.equal(callLink({phone: '+86 21 5555 0101'}), 'tel:+862155550101');
