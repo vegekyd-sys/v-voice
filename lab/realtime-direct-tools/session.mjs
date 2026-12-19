@@ -456,22 +456,36 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // What was being said when a call lost its connection, by conversation, for the call that follows it
   // within two minutes (in memory only; read once).
   const LOST_TAIL_MS=120000,lostTails=new Map();
+  function saveTail(key,tail){
+    lostTails.set(key,tail);
+    while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
+    const id=tail.id;
+    setTimeout(()=>{if(lostTails.get(key)?.id===id)lostTails.delete(key);},LOST_TAIL_MS).unref();
+  }
   const close=async(id,why='requested')=>{
     const s=sessions.get(id);if(!s)return;
     s.closeWhy??=why;
     s.lost=lostReason(s.closeWhy);
     if(s.lost){lostCalls.add(id);while(lostCalls.size>64)lostCalls.delete(lostCalls.values().next().value);}
+    if(s.closePromise)return s.closePromise;
+    if(s.closed&&!s.cleanupFailed)return;
     // A redial that took up a lost call's words but was itself cut before it was ready (its socket failed on a
     // network still coming back) never said them: they go back for the redial after it, which carries on as before.
     if(s.resumedTail&&!s.readyAnnounced){
-      if(!lostTails.has(s.sessionKey)&&Date.now()-s.resumedTail.at<LOST_TAIL_MS)lostTails.set(s.sessionKey,s.resumedTail);
-    }else if(s.lost&&s.sessionKey&&typeof s.bridge?.lastWords==='function'){
-      const bridge=s.bridge;lostTails.set(s.sessionKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords()});
-      while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
+      if((!traitsOf(s).resumePlayback||s.lost)&&!lostTails.has(s.tailKey)&&Date.now()-s.resumedTail.at<LOST_TAIL_MS)lostTails.set(s.tailKey,s.resumedTail);
+    }else if(s.lost&&s.tailKey&&typeof s.bridge?.lastWords==='function'){
+      if(traitsOf(s).resumePlayback){
+        if(s.readyAnnounced&&!s.seeing){
+          const position=s.playback.snapshot({chars:Array.from(s.playbackText.text).length});
+          const words=s.bridge.lastWords(position);
+          if(words)saveTail(s.tailKey,{at:Date.now(),id:s.id,model:s.model,snapshot:words});
+        }
+      }else{
+        const bridge=s.bridge;
+        saveTail(s.tailKey,{at:Date.now(),id:s.id,model:s.model,words:()=>bridge.lastWords()});
+      }
     }
     s.resumedTail=null;
-    if(s.closePromise)return s.closePromise;
-    if(s.closed&&!s.cleanupFailed)return;
     s.closePromise=(async()=>{
       s.closed=true;s.listening?.close();floor.close(s);frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.downlink?.close();if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
@@ -701,7 +715,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     }
     return e.type==='device.result'?s.deviceRequests?.receive(e)??false:false;
   }
-  async function reserve({model,sessionKey,improv=null,ownerMedia=false,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
+  async function reserve({model,sessionKey,improv=null,ownerMedia=false,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,resumeScope=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
     if(nativeRuntimeVersion!==undefined&&(nativeRuntimeVersion!==1||surface!=='phone'))throw Error('Unsupported native runtime');
     const deviceActions=normalizeDeviceActions(terminalAdapter?{version:1,capabilities:terminalAdapter.capabilities()}:nativeDeviceActions??(nativeLocationVersion===1?{version:1,capabilities:{'location.current':{status:'prompt'}}}:undefined));
     if(nativeLocationVersion!==undefined&&(nativeLocationVersion!==1||surface!=='phone'||nativeRuntimeVersion!==1))throw Error('Unsupported native location');
@@ -721,6 +735,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     }
     const s={improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
+    s.tailKey=traitsFor(model).resumePlayback
+      ? resumeScope&&!unidentified&&!teachLesson ? JSON.stringify([model,sessionKey,resumeScope]) : null
+      : sessionKey;
     // Worker-owned IDs live in a different native registry. Their exact Worker
     // controller is responsible for cleanup; Gateway process is never fallback.
     s.playbackText=createPlaybackText();
@@ -738,13 +755,16 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     audit({type:'call.created',voiceSessionId:s.id,sessionKey,provider:model,model:spec.model,voice:s.voice,surface,...(model==='grok'?{speed:grokSpeed,expressiveTags:grokExpressiveTags}:{})});
     // The page dialled again by itself after its connection was cut: what it saw is kept with this call, and
     // the call that was lost in this conversation a moment ago (if there is one) is what V takes up again.
+    if(!resumed && traitsFor(model).resumePlayback)lostTails.delete(s.tailKey);
     if(resumed){
       audit({type:'call.resumed',voiceSessionId:s.id,...resumed});
-      const tail=lostTails.get(sessionKey);
+      const tail=lostTails.get(s.tailKey);
       if(tail&&Date.now()-tail.at<LOST_TAIL_MS&&tail.model===model&&
-        (!traitsFor(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall)){
-        lostTails.delete(sessionKey);
-        s.resume=tail.words();s.resumedTail=tail;
+        (traitsFor(model).resumePlayback ? tail.id===resumed.previousCall :
+          !traitsFor(model).directVision || ownerMedia&&!actorScoped&&!unidentified&&tail.id===resumed.previousCall)){
+        lostTails.delete(s.tailKey);
+        s.resume=tail.snapshot??tail.words();s.resumedTail=tail;
+        if(tail.snapshot)audit({type:'call.continuation',voiceSessionId:s.id,turns:s.resume.turns.length,remainingChars:s.resume.remaining.length});
       }
     }
     // Receivers choose microphone routing explicitly; conversation policy is shared.
@@ -1815,7 +1835,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           } catch { /* An optional display must never interrupt the audio. */ }
         }};
       }
-      const voiceOptions={...ultra,room,
+      const voiceOptions={...ultra,room,resume:s.resume,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;
@@ -1877,6 +1897,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         :new GrokVoiceBridge(owned,{createWebSocket,apiKey:apiKeys.grok,model:grokModel,voice:s.voice,speed:grokSpeed,expressiveTags:grokExpressiveTags});
     };
     s.bridge=makeBridge();
+    if(traitsOf(s).resumePlayback)s.resume=null;
     applyGoal(s);
     // A message the caller typed is their turn in the conversation, recorded as one at once, whatever model speaks.
     s.callerTyped=text=>request.onTranscript('user',text,true,undefined,{turnId:`typed-${randomUUID()}`,typed:true});
@@ -2057,7 +2078,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       audit({type:'transcript',voiceSessionId:s.id,role:'user',text,final:true,source:'speaker-asr'});
       if(s.delivery.observeUser(text,{automatic:!voiceTraits(s).ownsToolTurns}))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));
     }emit(s,value);if(value.type==='error')void close(s.id,'event-error').catch(()=>{});});
-    if(current(s)){connectionStage('provider-ready');s.replyDelivery?.ready();s.readyAnnounced=true;emit(s,{type:'ready',model:s.model,tools:voiceTools.map(t=>t.name)});if(s.greetingWanted)greet();}
+    if(current(s)){connectionStage('provider-ready');s.replyDelivery?.ready();s.readyAnnounced=true;s.resumedTail=null;emit(s,{type:'ready',model:s.model,tools:voiceTools.map(t=>t.name)});if(s.greetingWanted)greet();}
   }
   return {
     /** The server's lender for the call's current picture (it owns the short-lived addresses); null turns the hand-on off. */
@@ -2082,6 +2103,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     boardOpening(id,names){const s=sessions.get(id);if(current(s))s.bridge?.boardOpening?.(Array.isArray(names)?names.filter(name=>typeof name==='string').slice(0,6):[]);},
     /** Whether a call that has ended lost its connection (it may be connected again as another session). */
     lostCall:id=>lostCalls.has(id),
+    // The browser may finish closing the socket before its explicit
+    // hangup arrives. Invalidate that call's playback snapshot as well.
+    forgetContinuation(id){
+      for(const [key,tail] of lostTails)if(tail.snapshot&&tail.id===id)lostTails.delete(key);
+    },
     // A disconnected client is not proof its cleanup or final reply delivery finished.
     ultraRecording:Boolean(ultra?.recorder),
     backgroundTaskCount:()=>Number(Boolean(ultra?.recorder?.busy))+[...new Set([...sessions.values(),...detached])].filter(s=>s.backend.snapshot() || s.replyDelivery?.pending || s.delivery?.pending || s.closePromise || s.cleanupFailed || (s.closed && s.localCleanups.size)).length,
@@ -2172,6 +2198,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       return {...result,...(mode==='cancel'?{ok:result.cancelled===true}:{})};},
     async dispose({drain=false}={}){
       await Promise.all([...sessions.keys()].map(close));
+      lostTails.clear();
       await ultra?.recorder?.dispose?.();
       if(drain)while([...detached].some(s=>s.backend.snapshot()))await new Promise(resolve=>setTimeout(resolve,50));
       else await Promise.all([...detached].map(s=>s.backend.cancel().catch(()=>{})));

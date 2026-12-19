@@ -478,7 +478,7 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, room, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, speak, room, resume, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, roomSpeculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
@@ -504,6 +504,10 @@ export class UltraVoiceBridge {
     this.finalEnd = -1;
     this.clientPlaying = false;
     this.closed = false; this.ready = false;
+    if (resume) {
+      this.recall(resume.turns);
+      this.resumedSpeech = resume.remaining || '接回来了。';
+    }
   }
 
   connect() { return this.connection ??= this.open(); }
@@ -1466,6 +1470,8 @@ export class UltraVoiceBridge {
     if (response.following) this.reviewFollowing(response);
     if (this.closed) return;
     if (response.cancelled) status = 'cancelled';
+    if (status==='completed' && response.id===this.lastSpokenId && response.message)
+      this.completedReply={id:response.id,message:response.message};
     const said = response.said.join('');
     if (said) this.request.onTranscript?.('assistant', said, true, response.source, {responseId: response.id});
     if (this.response === response) this.response = null;
@@ -2134,6 +2140,12 @@ export class UltraVoiceBridge {
   }
 
   triggerGreeting(text) {
+    if (this.resumedSpeech) {
+      const speech=this.resumedSpeech;
+      this.resumedSpeech=null;
+      if (this.idle() && !this.turnSeq) this.sayLine({text:speech});
+      return;
+    }
     this.history.push({role: 'system', content: text});
     this.queue.push({turn: true});
     this.flushQueue();
@@ -2243,6 +2255,30 @@ export class UltraVoiceBridge {
 
   /** Another voice takes the call now, over what Ultra is saying: all of it stops, and what is heard is not answered here. */
   yieldCall() { this.clearResponse('handover'); this.hold(true); }
+
+  // Snapshot plain turns only. No tools, audio, speaker ids, or pending
+  // operations cross a redial. A fresh ASR stream starts a new room.
+  lastWords(position) {
+    const turns=this.recentTurns();
+    let remaining='';
+    const reply=[...this.responses].find(r=>r.live && r.id===position?.responseId) ?? this.completedReply;
+    const last=this.history.at(-1);
+    if (position?.remainingMs>0 && position.responseId===this.lastSpokenId &&
+        reply?.id===position.responseId && reply.message===last && last?.content && !last.tool_calls) {
+      // Playback is estimated. Resume at the beginning of the interrupted
+      // sentence, even when the synthesizer has already finished the reply.
+      const text=last.content;
+      const sent=reply.said?.join('') || text;
+      const offset=Math.floor(sent.length*position.playedMs/position.totalMs);
+      const part=new Intl.Segmenter('zh',{granularity:'sentence'}).segment(text).containing(offset);
+      if (part) {
+        remaining=text.slice(part.index,part.index+4000);
+        turns.pop();
+        if (part.index) turns.push({role:'assistant',text:text.slice(0,part.index).slice(-600)});
+      }
+    }
+    return {turns,remaining};
+  }
 
   /** The conversation's last turns, for the voice that takes the call over. */
   recentTurns(limit = 16) {

@@ -2494,3 +2494,17 @@ test('only a recent exchange gets the room draft delay and late labels replace a
   assert.equal(requests.length,2);
   assert.equal(audio.length,1);
 });
+
+test('Ultra carries the interrupted sentence, no tool or speaker state, and does not replay drained audio',async t=>{
+ const b=new UltraVoiceBridge({inputSampleRate:16000,tools:[],instructions:''},{
+  createAsr:()=>({connect:async()=>{},append(){},close(){}}),chat:async function*(){},
+  speak:async(text,{onPcm})=>onPcm(Buffer.alloc(640))});
+ t.after(()=>b.close());await b.connect();
+ b.recall([{role:'user',text:'讲个故事。'}]);
+ b.sayLine({text:'先说第一句。再说第二句。最后是结尾。'});
+ while(b.replyOpen())await new Promise(resolve=>setImmediate(resolve));
+ const position={responseId:b.lastSpokenId,playedMs:500,totalMs:1000,remainingMs:500};
+ assert.deepEqual(b.lastWords(position),{turns:[{role:'user',text:'讲个故事。'},{role:'assistant',text:'先说第一句。'}],remaining:'再说第二句。最后是结尾。'});
+ assert.equal(b.lastWords(null).remaining,'');
+ assert.equal(b.lastWords({...position,responseId:'retired'}).remaining,'');
+});
