@@ -35,7 +35,7 @@
     "build": 8,
     "ipaSHA256": "a3393b1a9227f1472d50140b5948e714bd3614a41f70e1a551897387ae3f0bab"
   },
-  "deviceReportedBuild": "44",
+  "deviceReportedBuild": "63",
   "savedH5Baseline": {
     "build": 10,
     "sourceCommit": "3ffeb94",
@@ -770,6 +770,17 @@
     "sourceCommit": "af068e9ce97077aa044bcb7c51c06f16c89a0df6",
     "record": "../releases/relay-usage-medium-20261113/release.json",
     "installedOnRequestedIPhone": true,
+    "stableAudioBaselineBuild": 32
+  },
+  "musicMixingBuild": {
+    "version": "1.0.0",
+    "build": 63,
+    "candidateCommit": "781d38c355672d77afc720b5377368d168c801b5",
+    "installedOverBuild": 62,
+    "verifiedInstalledBuild": 63,
+    "deviceFeedback": "Music playback did not interrupt the call during the user trial.",
+    "remainingChecks": "Separate route, echo, volume and physical interruption timing comparisons",
+    "distributionTarget": "internal TestFlight",
     "stableAudioBaselineBuild": 32
   },
   "previousNativeReleaseBeforeWidget": {

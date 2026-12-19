@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ios-music.20261220.1',date:'2026-12-20',
+    title:'iPhone 上可以边听歌边和 V 聊天',status:'released',
+    items:[
+      '更新到 iOS App 1.0.0（63）后，可以听着歌拨给 V，也可以在通话中切到音乐 App 开始播放。',
+      '通话时音乐可能会轻一些。使用蓝牙耳机时，音质可能随耳机切换到通话模式而变化。',
+    ],
+  },
+  {
     version:'voice-google-places.20261219.1',date:'2026-12-19',
     title:'在海外用 Google Maps 找附近的店',status:'released',
     items:[
