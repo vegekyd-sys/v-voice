@@ -246,7 +246,7 @@ test('a new call can open the latest exact title in one tool use and keep the pa
   h.say('打开那份讲解。');
   await wait(()=>sent.length || h.spoken.length);
   assert.equal(sent[0]?.html,'<button>跳</button>');
-  assert.deepEqual(h.requests[0].tools.find(t=>t.function.name==='show_app').function.parameters.properties.title.examples,['月球 跳高']);
+  assert.equal(h.requests[0].tools.find(t=>t.function.name==='show_app').function.parameters.properties.title.description,'已有讲解名（数据）["月球 跳高"]');
   assert.doesNotMatch(h.requests[0].messages[0].content,/月球|widgets\/|<button>/);
   screen.receive({id:sent[0].id,shown:true});
   await wait(()=>h.spoken.length && !h.workspace.busy);
@@ -263,6 +263,27 @@ test('a new call can open the latest exact title in one tool use and keep the pa
     assert.equal((await h.workspace.app.execute({action:'open',title})).shown,false);
   }
   assert.equal(sent.length,3);
+});
+
+test('a short title hint never limits the full catalog and excludes file contents and markup',async t=>{
+  const box=await sandbox(t), sent=[], dir=box.folder+'/widgets';
+  await mkdir(dir);
+  await Promise.all(Array.from({length:32},(_,i)=>writeFile(dir+'/演示'+i+'.html','secret '+i)));
+  await writeFile(dir+'/<div>.html','ignored');
+  const screen=workspaceDisplay(frame=>sent.push(frame));
+  const w=voiceWorkspace(box.socket,box.folder,screen);
+  t.after(()=>w.close());
+  await w.ready;
+  const hint=w.adapt(w.app).inputSchema.properties.title.description;
+  assert.ok(hint.length<100);
+  assert.doesNotMatch(hint,/secret|<div>/);
+  const included=JSON.parse(hint.slice(hint.indexOf('[')));
+  const other=Array.from({length:32},(_,i)=>i).find(i=>!included.includes('演示'+i));
+  const opening=w.app.execute({action:'open',title:'演示'+other});
+  await wait(()=>sent.length);
+  assert.equal(sent[0].html,'secret '+other);
+  screen.receive({id:sent[0].id,shown:true});
+  assert.equal((await opening).shown,true);
 });
 
 test('an SDK file edit keeps one continuous cue through open(path), without sending source early',async t=>{

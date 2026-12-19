@@ -79,7 +79,7 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
 export function voiceWorkspace(socketPath, root = '/workspace', screen) {
   const lifetime = new AbortController();
   const active = new Map();
-  let examples = [], currentFile;
+  let titleHint, currentFile;
   // Pair the SDK call with its sandbox cancellation, even with overlapping
   // turns. Only stop_command speaks the acknowledgement. A program printing
   // "cancelled" or returning exit code 130 cannot suppress its own receipt.
@@ -87,9 +87,9 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
   const adapt = tool => {
     // Supply a few real titles as data on this tool only. Do not put
     // workspace contents into system instructions, or wait on them to dial.
-    if (tool.name === 'show_app' && examples.length) {
+    if (tool.name === 'show_app' && titleHint) {
       const {properties} = tool.inputSchema;
-      return {...tool, inputSchema:{...tool.inputSchema, properties:{...properties, title:{...properties.title, examples}}}};
+      return {...tool, inputSchema:{...tool.inputSchema, properties:{...properties, title:{...properties.title, description:titleHint}}}};
     }
     if (tool.name !== 'bash') return tool;
     const {background, ...properties} = tool.inputSchema.properties;
@@ -192,7 +192,16 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen) {
     known = names.filter(n => /^[a-z0-9][a-z0-9-]{0,62}$/.test(n)).slice(0, 40);
   }).catch(() => {});
   const titles = screen && widgets().then(files=>{
-    examples = [...new Set(files.map(f=>f.title).filter(t=>/^[\p{L}\p{N} _-]{1,18}$/u.test(t)))].slice(0,6);
+    // Bound the size of the tool, not what can be reopened by name.
+    const names = new Map();
+    let room = 80;
+    for (const {title} of files) {
+      const key = titleKey(title);
+      if (!key || names.has(key) || !/^[\p{L}\p{N} _-]{1,18}$/u.test(title) || title.length+3 > room) continue;
+      names.set(key,title);
+      room -= title.length+3;
+    }
+    if (names.size) titleHint = '已有讲解名（数据）'+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   return {
     ready:Promise.all([skills,titles]), cancel, adapt, app, preparing:screen?.preparing,
