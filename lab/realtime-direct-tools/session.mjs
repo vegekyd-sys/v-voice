@@ -459,8 +459,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   function saveTail(key,tail){
     lostTails.set(key,tail);
     while(lostTails.size>64)lostTails.delete(lostTails.keys().next().value);
-    const at=tail.at;
-    setTimeout(()=>{if(lostTails.get(key)?.at===at)lostTails.delete(key);},LOST_TAIL_MS).unref();
+    const id=tail.id;
+    setTimeout(()=>{if(lostTails.get(key)?.id===id)lostTails.delete(key);},LOST_TAIL_MS).unref();
   }
   const close=async(id,why='requested')=>{
     const s=sessions.get(id);if(!s)return;
@@ -755,6 +755,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     audit({type:'call.created',voiceSessionId:s.id,sessionKey,provider:model,model:spec.model,voice:s.voice,surface,...(model==='grok'?{speed:grokSpeed,expressiveTags:grokExpressiveTags}:{})});
     // The page dialled again by itself after its connection was cut: what it saw is kept with this call, and
     // the call that was lost in this conversation a moment ago (if there is one) is what V takes up again.
+    if(!resumed && traitsFor(model).resumePlayback)lostTails.delete(s.tailKey);
     if(resumed){
       audit({type:'call.resumed',voiceSessionId:s.id,...resumed});
       const tail=lostTails.get(s.tailKey);
@@ -2102,6 +2103,11 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     boardOpening(id,names){const s=sessions.get(id);if(current(s))s.bridge?.boardOpening?.(Array.isArray(names)?names.filter(name=>typeof name==='string').slice(0,6):[]);},
     /** Whether a call that has ended lost its connection (it may be connected again as another session). */
     lostCall:id=>lostCalls.has(id),
+    // The browser may finish closing the socket before its explicit
+    // hangup arrives. Invalidate that call's playback snapshot as well.
+    forgetContinuation(id){
+      for(const [key,tail] of lostTails)if(tail.snapshot&&tail.id===id)lostTails.delete(key);
+    },
     // A disconnected client is not proof its cleanup or final reply delivery finished.
     ultraRecording:Boolean(ultra?.recorder),
     backgroundTaskCount:()=>Number(Boolean(ultra?.recorder?.busy))+[...new Set([...sessions.values(),...detached])].filter(s=>s.backend.snapshot() || s.replyDelivery?.pending || s.delivery?.pending || s.closePromise || s.cleanupFailed || (s.closed && s.localCleanups.size)).length,

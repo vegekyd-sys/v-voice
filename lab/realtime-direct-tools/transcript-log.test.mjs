@@ -269,7 +269,11 @@ test('a call dialled again after a cut connection records what the page saw, as 
  const f=await fixture(t);f.created();
  assert(f.log.audit({type:'call.resumed',voiceSessionId:'v1',code:1006,clean:false,quietMs:120,heldMs:147500,online:true,hidden:false,net:'4g',note:'SECRET',text:'SECRET'}));
  assert(f.log.audit({type:'call.resumed',voiceSessionId:'v1',code:-1,quietMs:'SECRET',net:'SECRET words'}));
+ assert(f.log.audit({type:'call.continuation',voiceSessionId:'v1',turns:3,remainingChars:30,text:'SECRET'}));
  await f.log.close();const rows=(await f.rows()).filter(e=>e.type==='call.resumed');
+ const continuation=(await f.rows()).find(e=>e.type==='call.continuation');
+ assert.deepEqual([continuation.turns,continuation.remainingChars],[3,30]);
+ assert(!JSON.stringify(continuation).includes('SECRET'));
  assert.deepEqual([rows[0].code,rows[0].clean,rows[0].quietMs,rows[0].heldMs,rows[0].online,rows[0].hidden,rows[0].net],[1006,false,120,147500,true,false,'4g']);
  assert.deepEqual([rows[1].code,rows[1].quietMs,rows[1].net],[undefined,undefined,undefined]);assert(!JSON.stringify(rows).includes('SECRET'));
 });

@@ -426,6 +426,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       return enqueue({...owner,type:event.type,...safe});
     }
     // A call the page dialled by itself after its connection was cut: what the page saw of the lost one, as numbers and flags.
+    if(event.type==='call.continuation'){
+      const {turns,remainingChars}=event;
+      if(![turns,remainingChars].every(n=>Number.isSafeInteger(n)&&n>=0))return false;
+      return enqueue({...owner,type:'call.continuation',turns,remainingChars});
+    }
     if(event.type==='call.resumed'){
       const safe={};
       for(const key of ['code','quietMs','silentMs','heldMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];

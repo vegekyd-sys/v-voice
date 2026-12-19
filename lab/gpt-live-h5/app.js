@@ -1167,8 +1167,11 @@ async function startCall(options = {}) {
     document.body.dataset.avatarReactionApplied='0';
     document.body.dataset.avatarReactionResult='waiting';
     document.body.dataset.avatarReactionTimeline='[]';
+    // A lost relay clears active.voiceSessionId to skip hangup. Late
+    // telemetry still belongs to the original reservation.
+    const avatarCallId=reservation.voiceSessionId;
     active.avatarTelemetry = createAvatarTelemetry({snapshot:()=>presentation.snapshot(),
-      send:payload=>api('avatar-events',{voiceSessionId:active.voiceSessionId,...payload},{keepalive:true,signal:AbortSignal.timeout(5000)}),
+      send:payload=>api('avatar-events',{voiceSessionId:avatarCallId,...payload},{keepalive:true,signal:AbortSignal.timeout(5000)}),
     });
     document.body.dataset.avatarImageTimeline='[]';
     // The picture beside the conversation. Like the avatar it only follows the

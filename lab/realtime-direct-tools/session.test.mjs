@@ -5042,3 +5042,16 @@ test('Ultra reconnect is scoped to the authenticated caller and exact lost call,
   assert.equal(resumed().length,2,'consumed or intentionally closed calls cannot be resumed');
  }
 });
+
+test('Ultra releases the snapshot if hangup arrives after the socket close',async t=>{
+ const sessionKey='agent:makaron:explicit:hangup',resumeScope='visitor-fixture';
+ const f=await fixture(undefined,'ultra',{sessionKey,resumeScope,
+  ultra:{asrKey:'fixture',createAsr:()=>({connect:async()=>{},append(){},close(){}}),
+   async *chat(){},async speak(){}}});
+ t.after(()=>f.service.dispose());
+ const previousCall=f.reservation.voiceSessionId;
+ await f.service.close(previousCall,'client-closed:1005');
+ f.service.forgetContinuation(previousCall);
+ await f.service.reserve({sessionKey,resumeScope,model:'ultra',resumed:{previousCall}});
+ assert(!f.audit.some(e=>e.type==='call.continuation'));
+});

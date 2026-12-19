@@ -401,7 +401,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     // (A new dial while the last call was never hung up: that call is being connected again.)
     if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); forgetBoard(old.reservation.voiceSessionId); } }
     if (old?.reservation?.voiceSessionId) teach?.close(old.reservation.voiceSessionId);
-    if (old?.direct) await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : why);
+    if (old?.direct) {
+      await directVoice.close(old.reservation.voiceSessionId, redial ? 'redial' : why);
+      if (!redial) directVoice.forgetContinuation?.(old.reservation.voiceSessionId);
+    }
     else if (old) await (old.gateway??gateway).request("talk.client.close", { sessionKey: old.sessionKey, voiceSessionId: old.reservation.voiceSessionId });
     if(old)rememberClosedCall(context,old.reservation.voiceSessionId);
     if(old&&!old.direct)callControlAudit({type:'call.closed',voiceSessionId:old.reservation.voiceSessionId});
@@ -1345,7 +1348,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         catch{return json(res,503,{error:'头像记录暂未保存'});}
       }
       // (Hung up after its connection had already gone: nothing is kept for a redial.)
-      if(pathname==='/api/close'&&params.voiceSessionId!==context.active?.reservation.voiceSessionId&&isClosedCall(context,params.voiceSessionId)){letGo(context,params.voiceSessionId);return json(res,200,{ok:true});}
+      if(pathname==='/api/close'&&params.voiceSessionId!==context.active?.reservation.voiceSessionId&&isClosedCall(context,params.voiceSessionId)){
+        directVoice?.forgetContinuation?.(params.voiceSessionId);
+        letGo(context,params.voiceSessionId);
+        return json(res,200,{ok:true});
+      }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
       if(pathname==='/api/camera-off')return json(res,200,{handedBack:directVoice?.cameraOff?.(params.voiceSessionId)===true});

@@ -1459,8 +1459,8 @@ test("a picture being made keeps the way to the media CDN warm; other tools do n
 
 for (const provider of ['gemini-4-live','ultra']) test(provider+': a link that died without a close is dialled again once the phone is back online, and a redial that fails before it connects is tried again',async t=>{
  // Invented flow: airplane mode for a few seconds during a call on the phone.
- const relays=[],dials=[];let failNext=false;
- const f=await fixture(t,{api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider};}return result;},
+ const relays=[],dials=[],telemetry=[];let failNext=false;
+ const f=await fixture(t,{telemetry:v=>{telemetry.push(v);return {close(){},display(){},decision(){}};},api:(route,payload,result)=>{if(route==='session'){dials.push(payload);return {...result,transport:'gateway-relay',provider};}return result;},
   relayFactory:values=>{const failing=failNext;failNext=false;relays.push(values);return {start:async()=>{if(failing)throw Object.assign(Error('实时语音连接已关闭'));},dispose(){}};}});
  const settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
  const fire=delay=>{for(const [id,v] of [...f.timeouts])if(v.delay===delay){f.timeouts.delete(id);v.callback();}};
@@ -1468,6 +1468,8 @@ for (const provider of ['gemini-4-live','ultra']) test(provider+': a link that d
  // The page's own watchdog finds the link dead while the phone is offline: nothing is dialled yet.
  f.context.navigator.onLine=false;
  f.setNow(40000);relays[0].onClosed({code:null,clean:false,dead:true,offline:true,silentMs:7400});await settle();
+ await telemetry[0].send({captureId:'test',events:[]});
+ assert.equal(f.requests.findLast(r=>r.route==='avatar-events').payload.voiceSessionId,'voice-1');
  assert.equal(dials.length,1,'no dial while offline');assert(!f.requests.some(r=>r.route==='close'),'the lost call is not hung up');
  assert.equal(f.view.get().failureCode,'RELAY_REDIALING');
  // Back online: dialled again with what the page saw, and this redial's socket fails before it is ready.
