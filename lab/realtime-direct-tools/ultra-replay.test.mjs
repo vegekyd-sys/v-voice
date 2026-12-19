@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, chmodSync, readdirSync, readFileSync, rmSync, statSync, realpathSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, chmodSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {privateLab, readTake, streamTake} from './ultra-replay.mjs';
@@ -42,6 +42,35 @@ test('private replay requires a protected lab and an explicit start, keeps playb
   const fresh=privateLab(root,{clock:()=>now});
   fresh.dispose();
   assert.deepEqual(readdirSync(dir),[]);
+});
+
+test('a confirmed long-term recording survives restarts and cleanup of legacy and unfinished files',async t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'ultra-test-')));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const dir=join(root,'replay-lab');mkdirSync(dir,{mode:0o700});
+  let now=Date.now();
+  const lab=privateLab(root,{clock:()=>now,available:()=>true});
+  const states=[];
+  const rec=lab.start(state=>states.push(state),{keep:true});
+  assert.ok(readdirSync(dir).every(f=>f.endsWith('.part')));
+  rec.write('mic16',Buffer.from([1,2]));
+  rec.write('v24',Buffer.from([3,4]));
+  await lab.dispose();
+  assert.deepEqual(states,['saving','saved']);
+  const [name]=readdirSync(dir);
+  assert.ok(name.endsWith('.kept.vrec'));
+  const file=join(dir,name);
+  assert.equal(statSync(file).mode&0o777,0o600);
+  const take=readFileSync(file);
+  writeFileSync(join(dir,name.replace('.kept.vrec','.vrec.part')),take);
+  writeFileSync(join(dir,name.replace('.kept.vrec','.vrec')),take);
+  now+=365*86400000;
+  const fresh=privateLab(root,{clock:()=>now,available:()=>false});
+  assert.equal(fresh.start(()=>{},{keep:true}),null);
+  await fresh.dispose();
+  assert.deepEqual(readdirSync(dir),[name]);
+  assert.deepEqual(readFileSync(file),take);
+  assert.deepEqual([...readTake(take)].map(f=>f.type),['mic16','v24']);
 });
 
 test('full calls stream past the old time, frame and byte limits and save at hangup',async t=>{

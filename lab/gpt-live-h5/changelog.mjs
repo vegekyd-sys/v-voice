@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-room-focus.20261219.1',date:'2026-12-19',
+    title:'Ultra 多人通话，旁聊时少插话',status:'released',
+    items:[
+      '一起聊天时，V 会结合前后文判断大家在跟谁说话。旁人聊天、接话或请别人帮忙时，V 会尽量继续听，减少打断正在讲的内容。',
+      '刚才在旁聊的人也可以直接问 V，不用先说「只听我」。单人聊天沿用原来的接话方式。声音重叠时，V 仍可能听错或接慢。',
+      '私人网页的通话录音默认关闭。新页面中主动开启的录音会长期保存在服务器上，供复现和排查问题。请先征得在场人同意，每通电话单独开启。',
+    ],
+  },
+  {
     version:'voice-gpt-live-12.20261219.2',date:'2026-12-19',
     title:'GPT Live 1.2 能看镜头了',status:'released',
     items:[

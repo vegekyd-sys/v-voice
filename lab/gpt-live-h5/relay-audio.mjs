@@ -330,7 +330,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       awaitingRecorder=true;
       onEvent({type:'listening.state',voiceSessionId:reservation.voiceSessionId,kind:'lab',record:'requested'});
     }
-    send({type:'listening.record',start});
+    send({type:'listening.record',start,...(start ? {retention:'keep'} : {})});
   };
   const reportBusy=()=>{const next=stats.queuedOutputBytes>0||playbackActive;if(next!==busy){busy=next;send({type:'playback.state',speaking:busy});}};
   const yieldMessage=held=>yieldCommand==='duck'?{type:'duck',ducked:held,epoch}:{type:'pause',paused:held,epoch};

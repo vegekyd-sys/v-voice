@@ -351,7 +351,7 @@ function GrokPicker({state, actions}) {
 // Settings: the voice of the model chosen on the home page, and the way to the iPhone App.
 // A voice is fixed when a call is set up (both models take it in the session they open), so a
 // choice made here is for the next dial; during a call the list can be read, not changed.
-const recordingNote='录下麦克风、周围声音和 V 的回复，供排查通话问题。服务器保留约 24 小时，请先征得在场人同意。';
+const recordingNote='录音包含麦克风收音、周围声音和 V 的回复。服务器会长期保存，用于复现和排查问题。请先征得在场人同意。';
 function SettingsSheet({state, actions, onClose}) {
   const dialog = useRef(null), {model, voices, current} = voiceChoice(state);
   const label = state.models.find(item => item.id === model)?.label, busy = state.call !== 'idle';
@@ -715,7 +715,7 @@ function Listening({data, now, actions, muted, duration}) {
         : requested ? <><span role="status">等待服务器确认，显示“录音中”后才算开启。</span>
           <button type="button" className="ear-action" onClick={()=>actions.recordListening(false)}>停止录音请求</button></>
         : recording ? <button className="ear-action" type="button" onClick={()=>actions.recordListening(false)}><i className="record-stop"/>停止并保存<time>{clock(now-data.recordAt)}</time></button>
-        : <span role="status">{{saving:'录音保存中…',saved:'已保存 · 保留约 24 小时',empty:'没有录到声音',error:'录音未保存',unavailable:'录音暂不可用'}[data.record]}</span>}
+        : <span role="status">{{saving:'录音保存中…',saved:'已保存 · 长期保留',empty:'没有录到声音',error:'录音未保存',unavailable:'录音暂不可用'}[data.record]}</span>}
       </div>}
     </section>}
   </div>;

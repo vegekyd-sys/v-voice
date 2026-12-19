@@ -6,6 +6,9 @@ import {finished} from 'node:stream/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 
+// Old pages promise 24 hours. Their files and abandoned .part writes still
+// expire. A successful opt-in on a new page commits to *.kept.vrec, outside
+// the sweep pattern even if the service is rolled back.
 const lifetime = 86400000;
 const filePattern = /^(\d{13})-[a-f0-9-]{36}\.vrec(?:\.part)?$/;
 const magic = Buffer.from('VREC01\r\n');
@@ -41,9 +44,11 @@ export function privateLab(root,{clock=Date.now,elapsed=()=>performance.now(),av
   return {
     get busy(){return !!active;},
     dispose(){closed=true;clearInterval(cleanup);return active?.stop();},
-    start(notify) {
+    start(notify,{keep=false}={}) {
       if (closed || active || !sweep() || !available(dir)) return null;
-      const name=clock()+'-'+randomUUID()+'.vrec.part', path=join(dir,name);
+      const stem=clock()+'-'+randomUUID();
+      const name=stem+'.vrec.part', path=join(dir,name);
+      const saved=join(dir,stem+(keep===true?'.kept.vrec':'.vrec'));
       const file=createWriteStream(path,{mode:0o600,flags:'wx'});
       const start=elapsed();
       let done, sound=false, failed=false, opened=false;
@@ -60,7 +65,7 @@ export function privateLab(root,{clock=Date.now,elapsed=()=>performance.now(),av
           let status='error';
           try {
             if (!failed && sound) {
-              await rename(path,path.slice(0,-5));
+              await rename(path,saved);
               status='saved';
             } else if (!failed) status='empty';
           } catch { /* Never claim a partial file was saved. */ }
