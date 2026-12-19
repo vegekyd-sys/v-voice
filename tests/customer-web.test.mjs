@@ -196,3 +196,18 @@ test('no call before the installer admits this specific release, even after a re
   assert.equal((await call()).status,200);
   assert.equal(f.calls.length,1);
 });
+
+test('web retains the phone tool policy without installing TV controls',async()=>{
+  const phone=await import('../lab/realtime-direct-tools/tool-write-policy.mjs');
+  const fleet=await import('../lab/realtime-direct-tools/tv-control-policy.mjs');
+  const controls=[{id:'xiaomi-tv_tv_volume'}];
+  for(const mediaCliAvailable of [true,false]) {
+    const options={mediaCliAvailable};
+    const web=phone.writePolicy(controls,options);
+    assert.equal(web,fleet.writePolicy([],options));
+    assert.equal(fleet.writePolicy(controls,options),fleet.TV_CONTROL_POLICY+web);
+    assert.equal(web===phone.DEFAULT_WRITE_POLICY,!mediaCliAvailable);
+    assert.doesNotMatch(web,/电视/);
+    assert.match(web,/授权.*delegate_to_v/u);
+  }
+});
