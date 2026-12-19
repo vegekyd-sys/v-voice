@@ -236,7 +236,7 @@ async function sharedCall(t,{chat,speak,local,embed,verifyWindow,watchEnds,optio
     onToolCall:call=>actions.push(call),
     ...options
   },{
-    room:()=>({push(){},close(){},embed,verifyWindow,watchEnds,overlaps:local??(()=>[])}),
+    room:()=>({push(){},close(){},pin(){},embed,verifyWindow,watchEnds,overlaps:local??(()=>[])}),
     createAsr:o=>{assert.equal(stream,undefined);stream=o;return {connect:async()=>{},append(){},close(){}};},
     chat:o=>{requests.push(o);return chat?.(o,requests.length)??[{type:'text',text:'明白了。'}];},
     speak:speak??(async(_,{onPcm})=>onPcm(Buffer.alloc(960))),
@@ -2493,4 +2493,60 @@ test('only a recent exchange gets the room draft delay and late labels replace a
   assert(requests[0].signal.aborted);
   assert.equal(requests.length,2);
   assert.equal(audio.length,1);
+});
+
+test('Ultra does not learn a bystander from a receipt racing the latest final or a mixed join',()=>{
+ const pins=[],events=[];
+ const room=observeRoom({tracker:{pin:id=>pins.push(id),close(){},overlaps:(start,end)=>[
+  {ms:end-start,segment:{speakerId:start===2000?'asker':'other',id:start}}]},listening:e=>events.push(e)});
+ const line=start=>{room.hear({start,end:start+1500,final:true,playing:false});return room.accepted(String(start));};
+ room.answered(line(0));
+ const asker=line(2000),joined=line(4000);
+ room.joined(joined.id,asker);
+ room.answered(joined);
+ const background=line(6000);
+ room.waiting(background);
+ room.answered(background,{direct:false});
+ assert.ok(events.some(e=>e.kind==='used'&&e.turnId===background.id));
+ assert.deepEqual(pins,[]);
+ room.answered(line(8000));
+ assert.deepEqual(pins,['other']);
+ room.close();
+});
+
+test('Ultra carries the interrupted sentence, no tool or speaker state, and does not replay drained audio',async t=>{
+ const b=new UltraVoiceBridge({inputSampleRate:16000,tools:[],instructions:''},{
+  createAsr:()=>({connect:async()=>{},append(){},close(){}}),chat:async function*(){},
+  speak:async(text,{onPcm})=>onPcm(Buffer.alloc(640))});
+ t.after(()=>b.close());await b.connect();
+ b.recall([{role:'user',text:'讲个故事。'}]);
+ b.sayLine({text:'先说第一句。再说第二句。最后是结尾。'});
+ while(b.replyOpen())await new Promise(resolve=>setImmediate(resolve));
+ const position={responseId:b.lastSpokenId,playedMs:500,totalMs:1000,remainingMs:500};
+ assert.deepEqual(b.lastWords(position),{turns:[{role:'user',text:'讲个故事。'},{role:'assistant',text:'先说第一句。'}],remaining:'再说第二句。最后是结尾。'});
+ assert.equal(b.lastWords(null).remaining,'');
+ assert.equal(b.lastWords({...position,responseId:'retired'}).remaining,'');
+});
+
+for (const first of [true,false]) test('a tool receipt cannot pair the latest bystander, result first: '+first,async t=>{
+ const {send,b,events,audio,actions}=await sharedCall(t,{
+  local:(start,end)=>[{ms:end-start,segment:{speakerId:start===2000||start>=6000?'asker':'other',id:start}}],
+  chat:async function*(_,i){
+   if(i===2) yield {type:'tools',calls:[lookup]};
+   else yield {type:'text',text:'明天有比赛。'};
+  }});
+ send(asr('一起聊聊。',0,1));await settle();
+ send(asr('帮忙查一下赛程。',2000,2));await settle();
+ assert.equal(actions.length,1);
+ send(asr('旁边的声音',4000,null,false));
+ if(first)b.submitToolResult('lookup',{ok:true});
+ send(asr('旁边的声音又响起来。',4000,1));
+ if(!first)b.submitToolResult('lookup',{ok:true});
+ await settle();
+ assert.ok(audio.length>=2);
+ const matched=()=>events.filter(e=>e.reference==='matched');
+ assert.deepEqual(matched(),[]);
+ send(asr('请说一下比赛时间。',6000,2));await settle();
+ send(asr('明天几点开始？',8000,2));await settle();
+ assert.deepEqual(matched().map(e=>e.person),[2]);
 });

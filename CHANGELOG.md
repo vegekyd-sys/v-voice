@@ -1,5 +1,10 @@
 # Changelog
 
+## Candidate — Ultra reconnect (voice-ultra-reconnect.20261219.1)
+
+- Reuse link-loss redial and restore recent text for the same authenticated caller, entry and lost call. Continue interrupted speech from its estimated sentence boundary without replaying tools or recording consent.
+- Exclude ambiguous joins and tool-result turns from local voice reference learning. Preserve transcript delivery and direct replies.
+
 ## 2026-12-19 — Ultra speaker turns (voice-ultra-room-ends.20261219.2)
 
 - Keep standard draft timing outside a recent speaker exchange. Preserve caller questions while a separate background report is pending.

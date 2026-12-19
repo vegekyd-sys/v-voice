@@ -36,7 +36,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
+ const reservation=await service.reserve({model,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -4996,4 +4996,49 @@ for (const shape of ['aside','not yet decided','quiet','playing']) test('Ultra f
   assert(await until(delivered,500),'no need for an additional room-wide pause after a completed aside');
   assert(await until(()=>spoken.includes('已经完成三次练习。'),500));
   assert.equal(spoken.filter(v=>v==='已经完成三次练习。').length,1);
+});
+
+test('Ultra reconnect is scoped to the authenticated caller and exact lost call, including a failed retry',async t=>{
+ const sessionKey='agent:makaron:explicit:group-fixture',resumeScope='entry-visitor-A';
+ const speech=[],requests=[];
+ const f=await fixture(undefined,'ultra',{sessionKey,resumeScope,sessionBound:true,actorScoped:true,
+  ultra:{asrKey:'fixture',createAsr:()=>({connect:async()=>{},append(){},close(){}}),
+   async *chat({messages}){requests.push(messages);yield {type:'text',text:'第一段说海风。第二段说灯塔。'};},
+   async speak(text,{onPcm}){speech.push(text);onPcm(Buffer.alloc(48000,2));}}});
+ t.after(()=>f.service.dispose());
+ const wait=async check=>{for(let i=0;i<200&&!check();i++)await delay(5);assert.ok(check());};
+ const send=(c,value)=>c.emit('message',Buffer.from(JSON.stringify(value)),false);
+ send(f.client,{type:'text',text:'今天的暗号是纸船。'});
+ await wait(()=>f.client.sent.some(e=>e.type==='audio'));
+ const previousCall=f.reservation.voiceSessionId;
+ await f.service.close(previousCall,'client-closed:1006');
+ const args={model:'ultra',sessionKey,resumeScope,sessionBound:true,actorScoped:true,resumed:{previousCall}};
+ const resumed=()=>f.audit.filter(e=>e.type==='call.continuation');
+ for(const change of [{resumeScope:'entry-visitor-B'},{resumeScope:null},{sessionKey:sessionKey+'2'},{resumed:{previousCall:'other'}}]){
+  const r=await f.service.reserve({...args,...change});
+  await f.service.close(r.voiceSessionId,'requested');
+  assert.equal(resumed().length,0);
+ }
+ const cut=await f.service.reserve(args);
+ assert.equal(resumed().length,1);
+ await f.service.close(cut.voiceSessionId,'client-closed:1006');
+ const next=await f.service.reserve(args);
+ assert.equal(resumed().length,2);
+ assert.ok(resumed().at(-1).remainingChars>0);
+ const client=new EventEmitter();client.readyState=1;client.sent=[];
+ client.send=raw=>client.sent.push(JSON.parse(raw));client.close=()=>{client.readyState=3;client.emit('close');};
+ f.service.upgrade({},client,Buffer.alloc(0),next.voiceSessionId,next.relayTicket);
+ await wait(()=>client.sent.some(e=>e.type==='ready'));
+ send(client,{type:'greeting'});
+ await wait(()=>client.sent.some(e=>e.type==='audio'));
+ assert.equal(requests.length,1,'continue the spoken text without a fresh model or tool call');
+ send(client,{type:'text',text:'暗号是什么？'});
+ await wait(()=>requests.length===2);
+ assert.ok(requests[1].some(m=>m.role==='user'&&m.content.includes('纸船')));
+ await f.service.close(next.voiceSessionId,'requested');
+ for(const id of [previousCall,next.voiceSessionId]){
+  const r=await f.service.reserve({...args,resumed:{previousCall:id}});
+  await f.service.close(r.voiceSessionId,'requested');
+  assert.equal(resumed().length,2,'consumed or intentionally closed calls cannot be resumed');
+ }
 });

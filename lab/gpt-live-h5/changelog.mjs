@@ -227,6 +227,16 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
     '仅候选验证：真实手机收音、打断、锁屏和长时间通话还没验收，机器人和音箱暂未接入。',
   ],
 };
+export const ULTRA_RECONNECT_CANDIDATE_UPDATE = {
+  version:'voice-ultra-reconnect.20261219.1',date:'2026-12-19',
+  label:'Ultra B · 断线续接',title:'Ultra 断线续接与声线识别',status:'candidate-validation',
+  summary:'短暂掉线时自动尝试接回，减少把旁人的话当作你的声线参考。',
+  items:[
+    '通话中短暂掉线，页面会在 30 秒内尝试重连。接回后，V 可以从中断的那句话继续讲。主动挂断不会重拨。',
+    '查询结果和旁人的话撞在一起时，V 会暂缓确认声线。接回后重新识别声线，录音需要重新开启。',
+  ],
+};
+
 export const VOICE_UPDATES = [
   {
     version:'voice-ultra-room-ends.20261219.2',date:'2026-12-19',

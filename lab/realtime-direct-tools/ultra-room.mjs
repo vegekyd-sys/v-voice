@@ -679,8 +679,9 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
   }
   function learn(t) {
     const {local,segment,reliable}=t.who;
-    if (owner || t.handoff || t.streaming || t.mixed || t.parts || !t.answered || t.ignored || t.playing || !reliable || !local ||
+    if (owner || t.handoff || t.sections || t.overlap || t.streaming || t.mixed || t.parts || !t.answered || t.ignored || t.playing || !reliable || !local ||
         (t.person && t.person!==gallery.get(local)) || t.end-t.start<1200) return;
+    if (t.prefix?.some(p=>p.mixed || p.parts || p.sections || p.who.local!==local)) return;
     const previous=turns.find(p=>p!==t && p.anchor && p.who.reliable && p.who.local===local &&
       p.who.segment!==segment && Math.abs(p.end-t.end)<90000);
     t.anchor=true;
@@ -1500,9 +1501,12 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       notify({kind:'waiting',turnId:t.id});
     },
     used,
-    answered(t){
+    answered(t,{direct=true}={}){
       if (closed || !t?.id) return;
       used(t);
+      // A receipt can speak just after a bystander. Its line was used,
+      // but that is no evidence of who the reply was addressed to.
+      if (!direct) return;
       t.answered=true;
       learn(t);
     },
