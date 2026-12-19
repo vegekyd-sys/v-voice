@@ -229,6 +229,39 @@ test('a single show_app draws a placeholder, saves distinct versions, then reope
   await wait(()=>second.spoken.length);
 });
 
+test('an SDK file edit keeps one continuous cue through open(path), without sending source early',async t=>{
+  const box=await sandbox(t), sent=[], path='widgets/mixing.html';
+  const screen=workspaceDisplay(frame=>sent.push(frame));
+  const h=await phone(t,box,[
+    tool('write','write_file',{path,content:'<button>红</button>'}),
+    tool('edit','edit_file',{path,old:'红',new:'蓝'}),
+    tool('show','show_app',{action:'open',path}),reply('可以试了。'),
+  ],true,screen);
+  h.say('在讲解里改成蓝色。');
+  await wait(()=>sent.some(f=>f.action==='open'));
+  assert.deepEqual(sent.map(f=>f.action),['preparing','preparing','open']);
+  for (const f of sent.slice(0,-1)) assert.deepEqual(Object.keys(f).sort(),['action','id','type']);
+  assert.equal(sent.at(-1).html,'<button>蓝</button>');
+  screen.receive({id:sent.at(-1).id,shown:true});
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  assert.equal(sent.length,3);
+});
+
+test('ordinary files never draw a component and an unpublished widget restores the previous sheet',async t=>{
+  const box=await sandbox(t), sent=[];
+  const screen=workspaceDisplay(frame=>sent.push(frame));
+  const h=await phone(t,box,[
+    tool('sample','write_file',{path:'examples/demo.html',content:'<p>Test</p>'}),
+    tool('notes','write_file',{path:'widgets/notes.txt',content:'widgets/other.html'}),
+    tool('write','write_file',{path:'widgets/music.html',content:'<button>声音</button>'}),
+    reply('已写好。'),
+  ],true,screen);
+  h.say('先保存一份。');
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  assert.deepEqual(sent.map(f=>f.action),['preparing','discard']);
+  assert.equal(sent[0].id,sent[1].id);
+});
+
 test('a failed or superseded draft clears only its own cue and never executes a partial program',async t=>{
   const box=await sandbox(t), sent=[];
   const screen=workspaceDisplay(frame=>sent.push(frame));

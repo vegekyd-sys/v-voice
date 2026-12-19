@@ -1556,16 +1556,19 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
     const key = `${scene.serial}:${scene.rev}`, changed = lastScene.current !== key;
     lastScene.current = key;
     const last = selection.current;
-    if (app && !hidden && (last.id !== app.id || last.selected && last.serial === scene.serial)) {
-      if (last.id !== app.id || last.hidden || last.count !== pages.length || last.index !== appIndex) go(appIndex);
+    // The director can start the next page while the code is still being
+    // written. Keep the working sheet visible until its replacement arrives.
+    const requested = app && (last.id !== app.id || app.draft && last.draft !== app.draft);
+    if (app && !hidden && (requested || last.selected && (app.draft || last.serial === scene.serial))) {
+      if (requested || last.hidden || last.count !== pages.length || last.index !== appIndex) go(appIndex);
     } else if (liveId) {
       if (track.current && inView >= pages.length - 1) go(pages.length - 1);
     } else if (changed || inView >= pages.length) go(active);
-  }, [active, pages.length, scene.serial, scene.rev, app?.id, appIndex, hidden]);
+  }, [active, pages.length, scene.serial, scene.rev, app?.id, app?.draft, appIndex, hidden]);
   const onScroll = () => { const strip = track.current; if (strip?.clientWidth) setInView(Math.max(0, Math.min(pages.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)))); };
   const page = pages[Math.min(inView, pages.length - 1)];
   useLayoutEffect(() => {
-    selection.current = {id:app?.id, index:appIndex, selected:page === appPage, count:pages.length, serial:scene.serial, hidden};
+    selection.current = {id:app?.id, draft:app?.draft, index:appIndex, selected:page === appPage, count:pages.length, serial:scene.serial, hidden};
   });
   useEffect(() => {
     const current=track.current?.querySelector('.board-page[data-current]');
