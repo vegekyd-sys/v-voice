@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-iphone.20261220.1',date:'2026-12-20',
+    title:'在通话里让 V 操作自己的 iPhone',status:'released',
+    items:[
+      '已开通并连接 Poki 的本人账号，可在私人通话里让 V 打开 App、播放播客或记笔记。请保持手机解锁。',
+      '通话中可查看进度。手机离线、忙碌或需要你确认时，V 会告知当前状态。',
+    ],
+  },
+  {
     version:'voice-google-routes.20261220.1',date:'2026-12-20',
     title:'海外选店时直接看路线',status:'released',
     items:[

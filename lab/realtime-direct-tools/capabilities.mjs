@@ -167,7 +167,7 @@ export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
  * missing here is simply not mentioned to such a model; `UNBRIEFED` says which tools are left out on purpose.
  */
 export const TOOL_BRIEFS=Object.freeze([
-  {tools:['iphone_task'],line:'手机：把一件要在用户本人 iPhone 上做的事（打开 App 搜索、放歌、看屏幕回答、写消息）交给手机上的 Poki 去办，结果稍后自动回来；发消息、付款前 Poki 会请用户在手机上确认'},
+  {tools:['iphone_task'],line:'手机：仅限用户本人的 iPhone，V 专用机另由后台处理。把一件要在本人手机上做的事（打开 App 搜索、放歌、看屏幕回答、写消息）交给手机上的 Poki 去办，结果稍后自动回来；发消息、付款前 Poki 会请用户在手机上确认'},
   {tools:['web_search'],line:'搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来'},
   {tools:['web_fetch'],line:'网页：打开一个网址读原文'},
   {tools:['current_time'],line:'时间：现在的上海时间、日期、星期'},
