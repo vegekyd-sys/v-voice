@@ -121,3 +121,57 @@ test('iPhone progress crosses the native bridge without a spoken status string o
   assert.equal(frame('tool.result',{cancelled:true}).outcome,'error');
   assert.equal(frame('tool.result',{}).outcome,'success');
 });
+
+test('Ultra split, late match and recovered context update the original iOS rows only',()=>{
+  const runtime=createNativeRuntime({voiceSessionId:'room'});
+  const rows=new Map();
+  const apply=value=>{
+    const effects=runtime.project(value).effects;
+    assert(effects.length<=128);
+    for(const e of effects)if(e.row) {
+      assert(!('turnId' in e.row));
+      rows.set(e.row.id,e.row);
+    }
+    return effects;
+  };
+  const state=(kind,options={})=>apply({type:'listening.state',kind,...options});
+  const say=(turnId,text)=>apply({type:'transcript',role:'user',final:true,text,turnId});
+  state('room',{reference:'waiting'});
+  const id=say('first','好。行。')[0].row.id;
+  assert.equal(rows.get(id).speakerLabel,'未区分');
+  state('waiting',{turnId:'first'});
+  const split={person:2,turnId:'first',spans:[{person:2,end:2},{person:1,end:4}]};
+  state('participant',split);
+  state('participant',split);
+  assert.equal(rows.get(id).text,'好。');
+  assert.deepEqual([...rows.values()].map(r=>[r.speakerLabel,r.speakerTone,r.text,r.listenOnly]),
+    [['说话人 B',1,'好。',true],['说话人 A',0,'行。',true]]);
+  const next=say('second','行。')[0].row.id;
+  state('participant',{turnId:'second',person:1});
+  state('room',{reference:'matched',person:2});
+  assert.equal(rows.get(id).speakerLabel,'你');
+  assert.equal(rows.get(next).speakerLabel,'说话人 A');
+  state('turn',{turnId:'second',reason:'context'});
+  state('used',{turnId:'first'});
+  const late=state('turn',{turnId:'first',reason:'context'});
+  assert(!late.some(e=>e.op==='surface.phase'));
+  assert.deepEqual([...rows.values()].map(r=>r.listenOnly),[false,false,true]);
+  assert.equal(state('active',{person:1})[0].lastSpeakerId,'room:1');
+  assert.equal(state('active')[0].lastSpeakerId,null);
+  assert.deepEqual(state('lab',{record:'available'}),[]);
+});
+
+test('Ultra ambiguous, late and oversized splits cannot move words past later replies or exceed the native frame',()=>{
+  const runtime=createNativeRuntime();
+  const project=e=>runtime.project(e).effects;
+  project({type:'listening.state',kind:'room',reference:'waiting'});
+  for(const [i,extra] of [{mixed:[1,2],via:'mixed'},{spans:[{person:1,end:2},{person:2,end:4}]},
+    {spans:Array.from({length:129},(_,j)=>({person:j%2+1,end:j+1}))}].entries()){
+    const text=i===2?'好'.repeat(129):'嗯。好。';
+    const turnId=String(i);
+    const {id}=project({type:'transcript',role:'user',turnId,text,final:true})[0].row;
+    if(i===1)project({type:'transcript',role:'assistant',text:'好。',final:true});
+    const result=project({type:'listening.state',kind:'participant',person:1,turnId,...extra});
+    assert.deepEqual(result.filter(e=>e.row).map(e=>[e.row.id,e.row.speakerLabel,e.row.text]),[[id,'多人 · 未分句',text]]);
+  }
+});

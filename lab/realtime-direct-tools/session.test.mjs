@@ -5356,3 +5356,27 @@ test('Ultra iPhone standard route is private to the enabled owner call, even wit
   assert.equal(attempts[count],expected);
  }
 });
+
+test('Ultra group call projects ASR speaker IDs and a silent verdict over the iOS v1 transport',async t=>{
+  let asr;
+  const f=await fixture(undefined,'ultra',{nativeRuntimeVersion:1,inputPolicy:'native',sessionBound:true,
+    ultra:{asrKey:'fixture',speculateMs:0,
+      createAsr:o=>{asr=o;return {connect:async()=>{},append(){},close(){}};},
+      room:()=>({push(){},overlaps:()=>[],close(){}}),
+      async *chat(){yield {type:'text',text:'-'};},async speak(){},
+    }});
+  t.after(()=>f.service.dispose());
+  const effects=()=>f.client.sent.flatMap(v=>v.effects??[]);
+  const tone=Buffer.alloc(960);
+  for(let i=0;i<480;i++)tone.writeInt16LE(Math.round(6000*Math.sin(2*Math.PI*i/120)),i*2);
+  for(const [i,text] of ['把灯关一下。','窗户也关一下。'].entries()){
+    for(let k=0;k<60;k++)f.client.emit('message',tone,true);
+    asr.onResult({body:{result:{utterances:[{text,start_time:i*1200,end_time:(i+1)*1200,
+      definite:true,additions:{speaker_id:String(i+1)}}]}}});
+    assert(await until(()=>effects().some(e=>e.row?.text===text && e.row.listenOnly),800));
+  }
+  const ignored=effects().filter(e=>e.row?.listenOnly).map(e=>e.row);
+  assert.deepEqual(ignored.map(r=>r.speakerLabel),['说话人 A','说话人 B']);
+  assert.equal(effects().findLast(e=>e.people).people.length,2);
+  assert(!f.client.sent.some(v=>v.type==='listening.state'));
+});

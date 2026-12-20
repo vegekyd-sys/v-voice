@@ -112,7 +112,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-room'){
-        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable'].includes(event.kind))return false;
+        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable','end-recovered'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
         if(['participant','context','paired'].includes(event.kind)&&Number.isInteger(event.person)&&event.person>=1&&event.person<=10)safe.person=event.person;
         if(event.kind==='participant' && ['local','asr','window','split','mixed','timed'].includes(event.via))safe.via=event.via;

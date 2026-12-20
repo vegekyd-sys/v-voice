@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {speakerDisplay, TRANSIENT_MS, THINKING_MS, TASK_LABELS} from '../gpt-live-h5/call-view.mjs';
+import {validRoomSpans} from '../gpt-live-h5/transcript-presentation.mjs';
+import {roomSpeaker, speakerDisplay, TRANSIENT_MS, THINKING_MS, TASK_LABELS} from '../gpt-live-h5/call-view.mjs';
 import {UPLOAD_BACKPRESSURE} from '../gpt-live-h5/upload-backpressure.mjs';
 
 // Product policy belongs to the service, including calls whose WK page is asleep.
@@ -56,12 +57,95 @@ export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse
   const turnOf=new Map(), pendingListenOnly=[], words=value=>String(value??'').replace(/[\p{P}\s]+/gu,'');
   const markListenOnly=r=>{Object.assign(r,{speakerId:'caller',speakerLabel:'',speakerTone:0,listenOnly:true});return {row:{...r}};};
   const descriptor={...structuredClone(policy), playback:{replaceResponse, localPause:assisted, ...(assisted&&speechYield==='duck'?{speechYield:'duck'}:{})}};
-  const trim=()=>{while(rows.length>80||rows.reduce((n,row)=>n+row.text.length,0)>64000)rows.shift();};
+  const trim=()=>{
+    while(rows.length>80 || rows.reduce((n,row)=>n+row.text.length,0)>64000)turnOf.delete(rows.shift().id);
+  };
   const row=(role,key)=>{
     let r=key?rows.find(r=>r.key===key):rows.findLast(r=>r.role===role&&!r.complete&&!r.speakerId);
     if(!r){r={id:randomUUID(),key,role,text:'',complete:false};rows.push(r);}return r;
   };
   const label=id=>{const p=people.find(p=>p.id===id);return p?.name?`${p.certainty==='suggested'?'可能是 ':''}${p.name} · ${p.label}`:p?.label??'说话人';};
+  // Ultra annotations are projections of existing turns, never another
+  // transcript or a playback decision. v1 clients update rows by UUID.
+  const room={room:false}, known=new Set(), used=new WeakSet();
+  let roomRows=new WeakSet();
+  const voice=n=>roomSpeaker(room,n);
+  const identify=(r,n)=>{
+    roomRows.add(r);
+    const who=voice(n);
+    r.speakerId=who?'room:'+n:'room:unknown';
+    r.speakerLabel=who?.label??'未区分';
+    r.speakerTone=who?.tone??0;
+  };
+  function listening(event,push) {
+    const {kind,person,turnId,spans}=event;
+    const send=r=>push('conversation.row',{row:{...r}});
+    if(kind==='room'){
+      room.room=event.reference!=='off';
+      room.primary=event.reference==='matched'?person:undefined;
+      if(!room.room || event.reference==='waiting') {
+        known.clear();
+        roomRows=new WeakSet();
+        push('conversation.speakers',{people:[]});
+        push('conversation.mode',{lastSpeakerId:null,listenOnly:false});
+        return;
+      }
+      for(const r of rows) {
+        if(!roomRows.has(r))continue;
+        const n=Number(r.speakerId.slice(5));
+        const who=voice(n);
+        if(who && who.label!==r.speakerLabel){identify(r,n);send(r);}
+      }
+    } else if(!room.room)return;
+    if(kind==='active'){
+      push('conversation.mode',{lastSpeakerId:voice(person)?'room:'+person:null,listenOnly:false});
+      return;
+    }
+    if(kind==='participant' || kind==='room'){
+      const size=known.size;
+      for(const n of [person,...(event.mixed??[]),...(spans??[]).map(s=>s.person)])if(voice(n))known.add(n);
+      if(known.size!==size || kind==='room')push('conversation.speakers',{
+        people:[...known].sort((a,b)=>a-b).map(n=>({id:'room:'+n,label:voice(n).label})),
+      });
+    }
+    if(!turnId)return;
+    const target=rows.filter(r=>roomRows.has(r) && turnOf.get(r.id)===turnId);
+    if(!target.length)return;
+    if(kind==='participant' && voice(person) && target.length===1){
+      const r=target[0];
+      // v1 can append or update but cannot insert into history. Never
+      // move a delayed split past a later utterance or duplicate its text.
+      if(event.via!=='mixed' && !event.mixed && spans?.length<=80 && rows.at(-1)===r && validRoomSpans(spans,r.text)){
+        const original=r.text;
+        let from=0;
+        for(const {person:n,end} of spans){
+          const part=from?row('user'):r;
+          part.text=original.slice(from,end);
+          part.complete=true;
+          part.listenOnly=r.listenOnly;
+          if(used.has(r))used.add(part);
+          turnOf.set(part.id,turnId);
+          identify(part,n);
+          send(part);
+          from=end;
+        }
+      } else {
+        if(event.via==='mixed' || event.mixed || spans?.length>1)Object.assign(r,{speakerId:'room:mixed',speakerLabel:'多人 · 未分句',speakerTone:0});
+        else identify(r,person);
+        send(r);
+      }
+    } else if(kind==='used' || kind==='waiting' || kind==='turn' && event.reason==='context'){
+      for(const r of target){
+        if(kind==='used')used.add(r);
+        const only=!used.has(r);
+        if(Boolean(r.listenOnly)===only)continue;
+        r.listenOnly=only;
+        send(r);
+      }
+      if(kind==='turn' && target.at(-1)===rows.at(-1) && rows.at(-1).listenOnly)
+        push('surface.phase',{phase:'listening'});
+    }
+  }
   const notice=value=>{const n=speakerDisplay(value);return n===undefined?[]:[{op:'surface.notice',text:n?.text??'',kind:n?.kind??'notice',action:n?.action??'',actionLabel:n?.actionLabel??'',ttlMS:n?.transient?TRANSIENT_MS:0}];};
   return {
     descriptor,
@@ -111,10 +195,12 @@ export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse
         }
         break;
       }
+      case 'listening.state':if(!speakerRouted)listening(value,push);break;
       case 'transcript':{
         if(!['user','assistant'].includes(value.role)||!text(value.text)||speakerRouted&&value.role==='user')break;
         const r=row(value.role);r.text=value.role==='assistant'&&!value.final?text(r.text+value.text):text(value.text);r.complete=value.final===true;
-        if(r.role==='user'&&typeof value.turnId==='string'&&value.turnId){turnOf.set(r.id,value.turnId);if(turnOf.size>80)turnOf.delete(turnOf.keys().next().value);}
+        if(r.role==='user'&&typeof value.turnId==='string'&&value.turnId){turnOf.set(r.id,value.turnId);}
+        if(room.room && r.role==='user' && r.complete && !value.typed)identify(r);
         const waiting=r.role==='user'&&r.complete?pendingListenOnly.indexOf(turnOf.get(r.id)):-1;
         if(waiting>=0){pendingListenOnly.splice(waiting,1);push('conversation.row',markListenOnly(r));}
         else push('conversation.row',{row:{...r}});

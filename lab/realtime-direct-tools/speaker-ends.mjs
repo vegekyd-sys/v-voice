@@ -43,7 +43,7 @@ export function speakerExtent(at, extent) {
   return {at, stop:at-lag, onset:at-start};
 }
 
-export function watchSpeakerEnds({python, model, onEdge, onUnavailable, launch = spawn,
+export function watchSpeakerEnds({python, model, onEdge, onUnavailable, onReady, offsetMs = 0, launch = spawn,
   now = () => performance.now()}) {
   const child = launch(python, ['-u', path, model], {
     stdio: ['pipe','pipe','ignore'],
@@ -90,20 +90,32 @@ export function watchSpeakerEnds({python, model, onEdge, onUnavailable, launch =
         const elapsed = now() - observed;
         // Audio can arrive in a burst or stop while a worker is busy.
         if (bytes / 32 - at >= delayLimit || elapsed >= delayLimit) continue;
+        if (onReady) {
+          onReady();
+          onReady = null;
+        }
         span = single;
-        for (const edge of edges) onEdge(edge);
+        for (const edge of edges) {
+          edge.at += offsetMs;
+          edge.stop += offsetMs;
+          if (edge.onset != null) edge.onset += offsetMs;
+          onEdge(edge);
+        }
       }
       if (buffer.length > 128) unavailable();
     } catch { unavailable(); }
   });
   function covers(start, at) {
+    start -= offsetMs;
+    at -= offsetMs;
     return !closed && span > 0 && read <= at && at - read < delayLimit && now() - observed < delayLimit &&
       start >= read - span && start < read;
   }
   function beforeUpload(evidence) {
     const at = bytes / 32;
     if (closed || at - read >= delayLimit || observed == null || now() - observed >= delayLimit) return;
-    if (startsOverSpeech(evidence, at)) onEdge({at, stop:at, rise:true});
+    if (at >= BACKGROUND_MS && startsOverSpeech(evidence, at + offsetMs))
+      onEdge({at:at + offsetMs, stop:at + offsetMs, rise:true});
   }
   return {close, covers, beforeUpload, push(pcm) {
     if (closed || !pcm.length) return;

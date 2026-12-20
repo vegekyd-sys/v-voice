@@ -5,6 +5,7 @@ import {PassThrough} from 'node:stream';
 import {matchesSpeakerEnd, speakerExtent, startsOverSpeech, watchSpeakerEnds} from './speaker-ends.mjs';
 import {createSpeechEvidence} from './speech-evidence.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
+import {observeRoom} from './ultra-room.mjs';
 
 function worker() {
   let time = 0;
@@ -580,4 +581,87 @@ test('a new voiced interval can end before the previous speaker’s refractory p
   r.gap(3920);
   assert.deepEqual(r.gaps,[640,320]);
   assert.equal(r.transcripts.length+r.actions.length,0);
+});
+
+test('a 106 + 206 frame catch-up burst falls back without starving audio and recovers on the mic clock',()=>{
+  let time=0, frames=0;
+  const children=[], logs=[], pauses=[];
+  const room=observeRoom({
+    now:()=>time,report:e=>logs.push(e.kind),
+    pauseAsr:(at,stop)=>{pauses.push([at,stop]);return true;},
+    tracker:{push(){frames++;},close(){},watchEnds(options){
+      const child=new EventEmitter();
+      child.stdin=new PassThrough();child.stdout=new PassThrough();
+      child.kill=()=>child.emit('close');
+      children.push(child);
+      return watchSpeakerEnds({...options,launch:()=>child,now:()=>time});
+    }},
+  });
+  const send=(count,ms)=>{
+    const start=time;
+    for(let i=1;i<=count;i++){
+      time=start+i*ms/count;
+      room.push(Buffer.alloc(640));
+    }
+  };
+  send(106,120);
+  send(206,580);
+  assert.deepEqual(logs,['ready','end-unavailable']);
+  assert.equal(children.length,1);
+  send(30,600);
+  assert.equal(children.length,2);
+  assert(!logs.includes('end-recovered'),'a spawn is not proof of recovery');
+  children[0].stdout.write('[80,[]]\n');
+  children[0].emit('error',Error('late failure'));
+  const live=children[1];
+  let read=0;
+  const acknowledge=()=>{
+    while(live.stdin.readableLength>=80*32){
+      live.stdin.read(80*32);
+      read+=80;
+      live.stdout.write(JSON.stringify([read,read===1200?[320]:[]])+'\n');
+    }
+  };
+  acknowledge();
+  for(let i=0;i<60 && read<1200;i++){send(1,20);acknowledge();}
+  assert.deepEqual(logs,['ready','end-unavailable','end-recovered','endpoint']);
+  assert.deepEqual(pauses,[[frames*20,frames*20-320]]);
+  assert.equal(frames,392); // 312 burst frames + 20 during fallback + 60 observed.
+  room.close();
+  send(100,2000);
+  assert.equal(children.length,2);
+  assert(!logs.includes('bypass'));
+});
+
+test('a restarted observer reports absolute onset, stop, coverage and rise without claiming pre-restart speech',()=>{
+  const child=new EventEmitter(), edges=[];
+  child.stdin=new PassThrough();child.stdout=new PassThrough();child.kill=()=>{};
+  const base=7540;
+  const monitor=watchSpeakerEnds({offsetMs:base,launch:()=>child,now:()=>0,onEdge:e=>edges.push(e),onUnavailable:assert.fail});
+  for(let at=80;at<=2480;at+=80){
+    monitor.push(Buffer.alloc(80*32));
+    child.stdout.write(JSON.stringify([at,at===2480?[[480,1080]]:[],at])+'\n');
+  }
+  assert(!monitor.covers(base-20,base+2480));
+  assert(monitor.covers(base,base+2480));
+  monitor.beforeUpload({at:()=>base+2500,between:(a,b)=>({voice:true,voicedMs:b-a,peakDb:a===base+2480?-5:-20})});
+  assert.deepEqual(edges,[{at:base+2480,stop:base+2000,onset:base+1400},{at:base+2480,stop:base+2480,rise:true}]);
+  monitor.close();
+});
+
+test('a broken optional observer retries with backoff only on input and never revives a closed call',()=>{
+  let time=0, attempts=0, frames=0;
+  const room=observeRoom({now:()=>time,pauseAsr(){},tracker:{
+    watchEnds(){attempts++;throw Error('unavailable');},
+    push(){frames++;},close(){},
+  }});
+  const send=at=>{time=at;room.push(Buffer.alloc(640));};
+  send(990);send(1000);send(2500);send(2999);
+  assert.equal(attempts,2);
+  send(3000);
+  assert.equal(attempts,3);
+  assert.equal(frames,5);
+  room.close();
+  send(60000);
+  assert.equal(attempts,3);
 });

@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-room.20261220.1',date:'2026-12-20',
+    title:'Ultra 多人通话能在 iPhone 上看清谁在说话',status:'released',
+    items:[
+      'iPhone 通话中可以看到不同说话人的字幕，点通话时长旁的声线数量可查看收音详情。',
+      'V 暂时没接的话会标为「仅倾听」。如果后续回答用到了这句话，标记会自动消失。',
+      '网络卡顿导致声音集中传来时，Ultra 会继续收音，等传输平稳后自动恢复对每个人说话停顿的判断。',
+    ],
+  },
+  {
     version:'voice-iphone-groups.20261220.1',date:'2026-12-20',
     title:'从飞书群聊电话使用自己的 iPhone',status:'released',
     items:[

@@ -1,5 +1,12 @@
 import {transcriptEvent} from './events.mjs';
 
+// The ASR offsets are UTF-16 offsets into exactly one complete transcript.
+export function validRoomSpans(spans,text) {
+  return Array.isArray(spans) && spans.length>1 && spans.at(-1)?.end===text.length &&
+    spans.every((s,i)=>Number.isInteger(s.end) && s.end>(spans[i-1]?.end??0) &&
+      (s.person==null || Number.isInteger(s.person) && s.person>=1 && s.person<=10));
+}
+
 // Completion is a state, not chronology. Keep overlapping speech and late
 // finals in their original positions in UI, Reaction input and display receipts.
 export function orderedTranscriptRows(snapshot) {
@@ -95,9 +102,7 @@ export function createTranscriptPresentation() {
               row.sourceSpeakerId=id;
               row.mixed=event.via==='mixed';
               const spans=event.spans;
-              if (Array.isArray(spans) && spans.length>1 && spans.at(-1)?.end===row.text.length &&
-                  spans.every((s,i)=>Number.isInteger(s.end) && s.end>(spans[i-1]?.end??0) &&
-                    (s.person==null || Number.isInteger(s.person) && s.person>=1 && s.person<=10))) {
+              if (validRoomSpans(spans,row.text)) {
                 for (const s of spans) if(s.person && !speakers.has('room:'+s.person))
                   speakers.set('room:'+s.person,{label:'说话人 '+String.fromCharCode(64+s.person)});
                 row.spans=spans;

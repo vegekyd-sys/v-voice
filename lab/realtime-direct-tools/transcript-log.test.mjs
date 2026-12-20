@@ -541,6 +541,7 @@ test('room audit retains only anonymous recognition and admission evidence',asyn
  assert(hint('onset',0));
  assert(hint('SECRET',2001));
  assert(log('end-unavailable'));
+ assert(log('end-recovered'));
  assert(timing('continued','result',[10]));
  for(const via of ['split','joined','released','confirmed-only'])assert(timing('continued',via,[10]));
  assert(timing('continued','SECRET',[10]));

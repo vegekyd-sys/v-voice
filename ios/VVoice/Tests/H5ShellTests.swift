@@ -229,6 +229,58 @@ import VVoiceCore
         try await until { try await web.evaluateJavaScript("document.querySelector('#readerBody img') !== null") as? Bool == true }
         XCTAssertTrue(call.active)
     }
+    func testUltraRoom() async throws {
+        let call = try await client()
+        try await until { !call.modelOptions.isEmpty }
+        try await command("runtime-mode")
+        await call.refreshOptions()
+        call.model = try XCTUnwrap(call.modelOptions.first { $0.id == "ultra" }?.nativeModel)
+        try await call.startOrContinue()
+        let dial = try await stats()
+        XCTAssertEqual((dial["lastSessionRequest"] as? [String: Any])?["model"] as? String, "ultra")
+        XCTAssertEqual(call.nativeRuntimeVersion, 1)
+        let host = H5WebHost(call: call, onError: { XCTFail($0) })
+        host.latest = H5Snapshot.make(call, visible: true)
+        let web = host.makeWebView()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        window.rootViewController!.view.addSubview(web)
+        web.frame = window.rootViewController!.view.bounds
+        defer {
+            window.isHidden = true
+            previous?.makeKeyAndVisible()
+            host.dispose()
+            web.configuration.userContentController.removeScriptMessageHandler(forName: "voice", contentWorld: .page)
+        }
+        try await until { host.ready }
+        func state(_ kind: String, _ fields: [String:Any]) async throws {
+            try await command("event", event: fields.merging(["type":"listening.state","kind":kind]) { _, new in new })
+        }
+        try await state("room", ["reference":"waiting"])
+        try await command("event", event:["type":"transcript","role":"user","text":"一起散步吧。好呀。","turnId":"split","final":true])
+        try await state("participant", ["turnId":"split","person":1,"spans":[["person":1,"end":6],["person":2,"end":9]]])
+        try await state("room", ["reference":"matched","person":1])
+        try await command("event", event:["type":"transcript","role":"user","text":"把窗户关一下。","turnId":"aside","final":true])
+        try await state("participant", ["turnId":"aside","person":2])
+        try await state("turn", ["turnId":"aside","reason":"context"])
+        try await until { call.conversation.turns.last?.listenOnly == true }
+        XCTAssertEqual(call.conversation.turns.filter { $0.role == "user" }.map(\.text), ["一起散步吧。","好呀。","把窗户关一下。"])
+        host.update(H5Snapshot.make(call, visible: true), foreground: true)
+        let labels = "[...document.querySelectorAll('.turn.user .turn-who')].map(x=>x.textContent).join('|')"
+        try await until { try await web.evaluateJavaScript(labels) as? String == "你|说话人 B|说话人 B · 仅倾听" }
+        let status = try await web.evaluateJavaScript("document.querySelector('.ear-state')?.textContent") as? String
+        XCTAssertEqual(status, "2 条声线")
+        _ = try await web.evaluateJavaScript("document.querySelector('.ear-toggle').click()")
+        try await until { try await web.evaluateJavaScript("document.querySelector('.ear-panel')?.textContent.includes('当前记录中 1 句')") as? Bool == true }
+        try await state("used", ["turnId":"aside"])
+        try await until { call.conversation.turns.last?.listenOnly == false }
+        host.update(H5Snapshot.make(call, visible: true), foreground: true)
+        try await until { try await web.evaluateJavaScript(labels) as? String == "你|说话人 B|说话人 B" }
+        XCTAssertTrue(call.active)
+    }
     func testServiceProjectedH5RendersSpeakersAndReportWhileCaptureSurvivesReload() async throws {
         try await verifySpeakersReportAndReload(runtime: true)
     }

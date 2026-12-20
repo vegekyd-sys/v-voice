@@ -716,7 +716,9 @@ function Listening({data, now, actions, muted, duration}) {
       <header><h2>通话收音</h2><button type="button" aria-label="关闭收音详情" onClick={close}>×</button></header>
       {data.lane!=='absent' && <>{data.reference!=='off' && <div className="ear-line"><span>{data.room?'你的声线':'声线'}</span><strong>{muted?'已静音':absent?'暂不可用':matched?'已识别':data.room&&data.people?'正在确认':sample?'正在匹配':'等待识别'}</strong></div>}
       {data.room && <div className="ear-line"><span>说话人</span><strong>{absent?'普通收音':data.people?data.people+' 条声线':'正在区分'}</strong></div>}
-      <div className="ear-line"><span>旁话</span><strong>{data.filtered!=null && now-data.filtered<1800?'分离中':recent?'刚略过一句':data.count?'已略过 '+data.count+' 句':'暂无略过'}</strong></div>
+      {data.listeningRows!=null
+        ? <div className="ear-line"><span>仅倾听</span><strong>{data.listeningRows?'当前记录中 '+data.listeningRows+' 句':'暂无'}</strong></div>
+        : <div className="ear-line"><span>旁话</span><strong>{data.filtered!=null && now-data.filtered<1800?'分离中':recent?'刚略过一句':data.count?'已略过 '+data.count+' 句':'暂无略过'}</strong></div>}
       {rows.map(row=><button className="ear-row" key={row.id} type="button"
         aria-expanded={selected===row} onClick={()=>setPeek(selected===row?null:{id:row.id})}>
         <time>{row.time}</time><span>{roomSpeaker(data,row.person ?? null)?.label ?? skipLabels[row.reason]??'未接话'}</span><small>{selected===row?'收起':'查看'}</small>
