@@ -363,7 +363,7 @@ function voiceWindows(tracker,audio) {
   return {remember,match,returning,switched,enclosed,firstReturn,ready:()=>refs.size>=2,clear(){generation++;refs.clear();}};
 }
 
-export function observeRoom({tracker, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause}) {
+export function observeRoom({tracker, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause, now = () => performance.now()}) {
   let closed=false, at=0, active, latest, owner, consumed, lastPlayback=-Infinity, playbackEpoch=0, playbackId;
   const turns=[], gallery=new Map(), cloud=new Map();
   const notify=e=>{try{listening?.(e);}catch{}};
@@ -540,15 +540,56 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     // multi-voice final will still carry all original ASR speaker spans.
     return [{...next,pendingSplit:true,start_time:prefix[0].start_time,text:prefix.map(u=>u.text).join('')+next.text}];
   }
+  // Restart only on live mic input. During catch-up the existing ASR-only
+  // path owns pauses. A fresh worker starts at the next frame, never replays
+  // the backlog and takes over only on its first timely acknowledgement.
+  let worker, retryAt=Infinity, backoff=1000, paceAt=0, surplus=0, generation=0;
   function noEnds() {
-    observer=undefined;
+    generation++;
+    const failed=worker;
+    observer=worker=undefined;
+    failed?.close();
+    paceAt=now();
+    surplus=0;
+    retryAt=paceAt+backoff;
+    backoff=Math.min(30000,backoff*2);
     log({kind:'end-unavailable'});
     flushSplit();
   }
-  if (requestPause && tracker.watchEnds) {
+  function startEnds(offsetMs) {
+    const id=++generation;
+    const current=()=>!closed && generation===id;
     try {
-      observer=tracker.watchEnds({onEdge:earlyEnd,onUnavailable:noEnds});
-    } catch { noEnds(); }
+      const next=tracker.watchEnds({
+        offsetMs,
+        onEdge:edge=>{ if (current() && observer) earlyEnd(edge); },
+        onUnavailable:()=>{ if (current()) noEnds(); },
+        onReady:()=>{
+          if (!current() || !worker) return;
+          if (!observer) log({kind:'end-recovered'});
+          observer=worker;
+          backoff=1000;
+        },
+      });
+      if (!current()) return next?.close();
+      worker=next;
+      if (id===1) observer=worker;
+    } catch { if (current()) noEnds(); }
+  }
+  if (requestPause && tracker.watchEnds) startEnds(0);
+  function feedEnds(frame) {
+    if (!worker && retryAt!==Infinity) {
+      const time=now();
+      surplus=Math.max(0,surplus+frame.length/32-(time-paceAt));
+      paceAt=time;
+      if (surplus>=160) {
+        // Avoid spawning mid-burst, even if the retry deadline elapsed.
+        retryAt=Math.max(retryAt,time+320);
+        surplus=0;
+      }
+      if (time>=retryAt) startEnds(at-frame.length/32);
+    }
+    try { worker?.push(frame); } catch { noEnds(); }
   }
   // #32 final-window check. Only annotate a known voice, never reverse a
   // playback decision or use this short sample to train the caller reference.
@@ -1142,7 +1183,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     voices.clear();
     gallery.clear();
     cloud.clear();
-    observer?.close();
+    worker?.close();
     try {tracker.close();} catch {}
   }
   notify({kind:'room',reference:'waiting'});
@@ -1196,7 +1237,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     beforeUpload(evidence) {
       if (closed || active || split || !latest || at-latest.end<BACKGROUND_MS) return;
       try { observer?.beforeUpload?.(evidence); }
-      catch { observer?.close(); noEnds(); }
+      catch { noEnds(); }
     },
     push(pcm,held,playing) {
       if (closed) return;
@@ -1207,7 +1248,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
         audio.append(frame);
         tracker.push(frame);
         if (held) resetAt=at;
-        observer?.push(frame);
+        feedEnds(frame);
         if (active && !held) {
           sample(active,Math.min(at,active.end+650));
           checkVoice();
