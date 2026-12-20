@@ -53,6 +53,17 @@ export const clock = ms => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 };
 
+// A version-one iOS snapshot may still contain a stage from the first personal
+// candidate. Decode only its exact protocol, never the caller's words.
+export function phonePresentation(task) {
+  const legacy = task.activity === 'background' && /^手机：(已交给手机上的 Poki|有一步在等你在手机上确认，确认前 Poki 不会继续|那一步的确认已经处理了)(?:（已做 (\d{1,6}) 步）)?$/u.exec(task.stage ?? '');
+  if (task.activity !== 'phone' && !legacy) return null;
+  const needsApproval = task.stage === '等待本人确认' || Boolean(legacy && legacy[1].startsWith('有一步'));
+  const connecting = task.stage === '连接手机';
+  const step = legacy ? Number(legacy[2] ?? 0) : (Number.isSafeInteger(task.step) ? Math.max(0, task.step) : 0);
+  return {needsApproval, connecting, step, text: needsApproval ? '请在手机上确认' : connecting ? '正在连接手机' : '正在操作手机'};
+}
+
 const live = (item, now) => item && (!item.transient || now - item.at < TRANSIENT_MS);
 
 /**
@@ -76,7 +87,13 @@ export function resolveStatus(state, now = Date.now()) {
   if (notice) return {key: 'notice', tone: notice.tone ?? 'notice', ...notice};
   const tasks = state.tasks;
   if (tasks.length) {
-    const latest = tasks.at(-1);
+    const approval = tasks.find(item => phonePresentation(item)?.needsApproval);
+    const latest = approval ?? tasks.at(-1);
+    const phone = phonePresentation(latest);
+    if (phone && (tasks.length === 1 || approval)) {
+      const full = [phone.text, phone.step ? '收到 ' + phone.step + ' 次进度更新' : '', '点按查看详情'].filter(Boolean).join('，');
+      return {key:'task', tone:'task', phone:true, needsApproval:phone.needsApproval, text:phone.text, full, tappable:true};
+    }
     const label = latest.stage ?? TASK_LABELS[latest.activity] ?? TASK_LABELS.background;
     const time = clock(now - Math.min(...tasks.map(task => task.startedAt)));
     const text = tasks.length > 1 ? `${tasks.length} 个任务` : `${label}中`;

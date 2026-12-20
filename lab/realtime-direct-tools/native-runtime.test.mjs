@@ -106,3 +106,18 @@ test('web parity: V softens instead of pausing, live caption only when declared,
   const [notice]=old.project({type:'reply.sync',status:'failed',message:'这条主要回复暂未同步到飞书，语音聊天可以继续。'}).effects;
   assert.equal(notice.op,'surface.notice');assert.equal(notice.kind,'warn');assert.equal(notice.text,'这条主要回复暂未同步到飞书，语音聊天可以继续。');assert(notice.ttlMS>0);
 });
+
+test('iPhone progress crosses the native bridge without a spoken status string or false success', () => {
+  const r = createNativeRuntime({voiceSessionId:'phone-test'});
+  const frame = (type,data) => r.project({type,callId:'p',name:'iphone_task',...data}).effects[0];
+  const initial=frame('tool.call',{activity:'phone',stage:'连接手机'});
+  assert.equal(initial.activity,'phone');
+  assert.equal(initial.stage,'连接手机');
+  const update=frame('tool.progress',{activity:'phone',stage:'等待本人确认',step:3});
+  assert.equal(update.op,'task.upsert');
+  assert.equal(update.stage,'等待本人确认');
+  assert.equal(update.step,3);
+  assert.equal(frame('tool.result',{failed:true}).outcome,'error');
+  assert.equal(frame('tool.result',{cancelled:true}).outcome,'error');
+  assert.equal(frame('tool.result',{}).outcome,'success');
+});

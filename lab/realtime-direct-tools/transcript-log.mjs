@@ -238,6 +238,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // Causal metadata only: never persist tool arguments, results, PCM or raw
     // provider frames. A received utterance without a reply must be diagnosable.
+    if(event.type==='iphone.route'&&['dispatch','native','follow','clarify','other','unavailable'].includes(event.route)&&ms(event.decisionMs))
+      return enqueue({...owner,type:event.type,route:event.route,decisionMs:event.decisionMs});
+    if(event.type==='iphone.duplicate')return enqueue({...owner,type:event.type});
     if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-over-room','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){
       if(event.type==='provider.event'&&!['conversation.item.input_audio_transcription.started','response.created','response.output_audio.started','response.canceled','conversation.item.input_audio_transcription.failed','input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','client.response.cancel','client.response.cancel.rejected','native.listening-aside','conversation.item.input_audio_transcription.completed'].includes(event.providerEventType))return false;
       if(event.type==='tool.call'&&(typeof event.name!=='string'||typeof event.callId!=='string'))return false;
@@ -246,6 +249,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.type==='backend.started'&&typeof event.ack?.taskId==='string')safe.taskId=event.ack.taskId;
       if(event.type==='backend.started'&&typeof event.ack?.runId==='string')safe.runId=event.ack.runId;
       if(event.type==='tool.delivered')safe.status=event.result?.error||event.result?.isError?'error':event.result?.cancelled?'cancelled':'ok';
+      if(event.type==='tool.delivered'&&event.name==='iphone_task'){
+        safe.status=['done','busy','offline','unknown','lost','not_done','unavailable','failed','cancelled','still_working','refused'].includes(event.status)?event.status:'unknown';
+        for(const key of ['invokeToResultMs','resultToBridgeMs'])if(ms(event[key]))safe[key]=event[key];
+      }
       // The live tool's refusals are service-written reasons, kept so a failed start or direction can be explained.
       if(event.type==='tool.delivered'&&['improv_live','send_task_updates'].includes(event.name)&&typeof event.result?.error==='string')safe.error=event.result.error.slice(0,120);
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
@@ -330,7 +337,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
     // A tool call's own arguments, written only when the service was started to audit them (synthetic comparisons).
-    if(event.type==='tool.arguments'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name)&&typeof event.args==='string')return enqueue({...owner,type:event.type,name:event.name,args:event.args.slice(0,600),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
+    if(event.type==='tool.arguments'&&event.name!=='iphone_task'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name)&&typeof event.args==='string')return enqueue({...owner,type:event.type,name:event.name,args:event.args.slice(0,600),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // A creation the model asked for with no new words from the caller (主动说话): refused before it was submitted.
     if(event.type==='tool.refused'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name))return enqueue({...owner,type:event.type,name:event.name,reason:event.reason==='no-new-request'?'no-new-request':'other',...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // Whether a line of V's was judged a promise to make a picture or a video, and the nudge when one was not kept

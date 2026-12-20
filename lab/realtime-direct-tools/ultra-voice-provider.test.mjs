@@ -1916,3 +1916,18 @@ for (const room of [false,true]) for (const typed of [false,true]) {
     assert.deepEqual(wordsOf(h),['好，我去查。','八。',taskReply.spokenSummary]);
   });
 }
+
+test('Ultra standard transport changes only the Fireworks endpoint and keeps provider fallback disabled',async()=>{
+ const bodies=[];
+ for(const standard of [false,true]){
+  const route=ultraChatFromEnv({OPENROUTER_API_KEY:'test-router'},async(_url,init)=>{
+   bodies.push(JSON.parse(init.body));
+   return new Response('data: [DONE]\n\n');
+  },{standard});
+  for await(const _ of route.chat({messages:[]})){}
+ }
+ const [fast,standard]=bodies;
+ assert.deepEqual(fast.provider,{only:['fireworks/ultrafast'],allow_fallbacks:false});
+ assert.deepEqual(standard,{...fast,provider:{only:['fireworks'],allow_fallbacks:false}});
+ assert.deepEqual(standard.reasoning,{effort:'low'});
+});

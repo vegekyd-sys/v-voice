@@ -148,7 +148,7 @@ export function mountAvatar(document, window, {onDisplayed=()=>{},owner=()=>null
       fallback='listen-5';show('listen-5','attention');
     },
     show(activity){
-      const next=Object.hasOwn(AVATAR_POSES,activity)?activity:'idle';
+      const next=activity==='phone'?'background':Object.hasOwn(AVATAR_POSES,activity)?activity:'idle';
       if(next===task)return;task=next;fallback=task==='idle'?'listen-5':`${task}-0`;
       // Real work supplies a fallback until a contextual reaction arrives;
       // it cannot erase an empathic response to the person speaking.

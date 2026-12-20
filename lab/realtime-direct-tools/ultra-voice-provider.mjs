@@ -239,11 +239,11 @@ export function chatTools(tools = []) {
 }
 
 // Ultra is independent of the lesson writer. Never use its Gateway credential on OpenRouter.
-export function ultraChatFromEnv(env, fetchImpl) {
+export function ultraChatFromEnv(env, fetchImpl, {standard = false} = {}) {
   const level = env.VOICE_ULTRA_REASONING;
   const effort = ['low','medium','high'].includes(level) ? level : level === 'none' ? null : 'low';
   const model = env.VOICE_ULTRA_MODEL || ULTRA_MODEL;
-  const chat = createUltraChat({apiKey: env.OPENROUTER_API_KEY, model, effort, fetchImpl});
+  const chat = createUltraChat({apiKey: env.OPENROUTER_API_KEY, model, effort, fetchImpl, standard});
   return chat && {chat, model, effort};
 }
 
@@ -251,7 +251,7 @@ export function ultraChatFromEnv(env, fetchImpl) {
  * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
  * at the end when it called any, and {type:'usage', usage}.
  */
-export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', fetchImpl = fetch, timeoutMs = 30000, maxTokens} = {}) {
+export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', standard = false, fetchImpl = fetch, timeoutMs = 30000, maxTokens} = {}) {
   if (!apiKey) return null;
   return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, dispatcher}) {
     const controller = new AbortController(), abort = () => controller.abort();
@@ -261,7 +261,7 @@ export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_E
       const response = await fetchImpl(endpoint, {method: 'POST', ...(dispatcher && {dispatcher}), signal: controller.signal,
         headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
         body: JSON.stringify({model, messages, stream: true, temperature: 0.6, ...(budget > 0 ? {max_tokens: budget} : {}), stream_options: {include_usage: true},
-          provider: {only: ['fireworks/ultrafast'], allow_fallbacks: false},
+          provider: {only: [standard ? 'fireworks' : 'fireworks/ultrafast'], allow_fallbacks: false},
           ...(effort ? {reasoning: {effort}} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
       if (!response.ok || !response.body) {
         const error = Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());

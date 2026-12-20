@@ -127,7 +127,7 @@ export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse
       case 'tool.call':case 'tool.progress':
         push('task.upsert',{id:text(value.callId,160),activity:text(value.activity??'background',80),stage:value.stage?plain(value.stage,28):value.type==='tool.call'?(descriptor.taskLabels?.[value.activity]??descriptor.taskLabels?.background??TASK_LABELS.background):null,step:value.step});
         push('surface.phase',{phase:'thinking'});break;
-      case 'tool.result':case 'tool.error':push('task.remove',{id:text(value.callId,160),outcome:value.type==='tool.error'?'error':'success'});break;
+      case 'tool.result':case 'tool.error':push('task.remove',{id:text(value.callId,160),outcome:value.type==='tool.error'||(value.name==='iphone_task'&&(value.failed===true||value.cancelled===true))?'error':'success'});break;
       case 'backend.result':{
         if(!value.callId||!text(value.text)||value.error||value.cancelled)break;
         const d=documentPresentation(value.callId,value.text),previous=documents.get(d.id);
