@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-google-places-20261220",
-  "version": "voice-google-places.20261219.1",
-  "entryCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
-  "deviceEntryCommit": "4a00e462c5a960043fdbfd57fa676c6649f62b4e",
-  "filesSha256": "c896d3ae3cfcebb20e385759ac8ac8915e7829c6a03c9e933f86b0998ea34a30",
-  "registration": "voice-google-places-20261220/release.json",
-  "previousEntryCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
+  "release": "voice-iphone-20261220",
+  "version": "voice-iphone.20261220.1",
+  "entryCommit": "9165e5669bd657c432cf3105bb23d53373d7c3f9",
+  "deviceEntryCommit": "9165e5669bd657c432cf3105bb23d53373d7c3f9",
+  "filesSha256": "6ec8d5d05d609f5b9f5c006b234554bb8c42776ab2b2059e1e579e178e2b82a1",
+  "registration": "voice-iphone-20261220/release.json",
+  "previousEntryCommit": "35da87ae37a417bb247c009bee1e886c201d81be",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-20T00:48:28+08:00",
-  "runtimeDifference": "中国大陆以外的地点用 Google Maps。可点编号查看分店详情，继续问路线。中国大陆仍用高德。"
+  "validatedAt": "2026-12-20T17:00:12+08:00",
+  "runtimeDifference": "本人在私人通话中可以把任务交给已连接的个人 iPhone。同一私聊重新进入和 iOS 重新绑定后仍可使用。V 的专用机单独选择。"
 }
