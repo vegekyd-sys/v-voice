@@ -4,7 +4,7 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
-import {clock, resolveStatus, roomSpeaker, splitTurns, voiceChoice} from '../call-view.mjs';
+import {clock, phonePresentation, resolveStatus, roomSpeaker, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
 import {Board, ConversationPhotos} from './board.jsx';
 import {ReportReplay} from './board-replay.jsx';
@@ -29,7 +29,9 @@ const CAMERA_ICON = <Icon><path d="M3 8a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 
 const PHOTO_ICON = <Icon><path d="M3 8a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><circle cx="12" cy="12.5" r="3.5"/><circle cx="12" cy="12.5" r="1.2" fill="currentColor"/><path d="M17.5 9h1"/></Icon>;
 const PHOTO_LABEL = '拍一张给 V 看';
 const WAVE = 'M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4';
+const DeviceIcon = () => <Icon><rect x="5.4" y="2" width="13.2" height="20" rx="3.2" /><path d="M10 18.7h4" /></Icon>;
 const ACTIVITY_ICON = {
+  phone: <DeviceIcon />,
   web: <Icon><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" /></Icon>,
   memory: <Icon d="M12 4.5c-1.6-1.4-4.4-1.2-5.6.7-1.7.2-2.9 1.9-2.4 3.6-1.2 1.2-1.1 3.3.3 4.3-.3 1.9 1.3 3.6 3.2 3.4.9 1.7 3.1 2.3 4.5 1.2m0-13.2c1.6-1.4 4.4-1.2 5.6.7 1.7.2 2.9 1.9 2.4 3.6 1.2 1.2 1.1 3.3-.3 4.3.3 1.9-1.3 3.6-3.2 3.4-.9 1.7-3.1 2.3-4.5 1.2m0-13.2v13.2" />,
   calendar: <Icon><rect x="3.5" y="5" width="17" height="15" rx="3" /><path d="M8 3v4m8-4v4M3.5 10h17" /></Icon>,
@@ -97,6 +99,15 @@ function StatusLine({status, onTask, actions}) {
   // A task is a small card: a pulse while it works, what it is doing and for how long, and under it, when the task
   // goes on after the call, that it does (Tianyi 12/07: the one long line of words read as loose text).
   const task = status.key === 'task';
+  if (task && status.phone) return (
+    <div id="status" className="status phone-progress" data-tone="task" data-key="task" data-confirm={status.needsApproval || undefined} role="status">
+      <button type="button" className="status-open" onClick={onTask} aria-haspopup="dialog" aria-label={status.full}>
+        <span className="phone-progress-icon"><DeviceIcon /></span>
+        <span className="status-text">{status.text}</span>
+        <Icon d="m6 9 6 6 6-6" />
+      </button>
+    </div>
+  );
   const line = (
     <>
       {status.spinner && <span className="status-spinner" aria-hidden="true" />}
@@ -423,6 +434,7 @@ function EntryNotice({entry}) {
 
 function TaskSheet({state, now, actions, onClose}) {
   const ref = useRef(null);
+  const phoneOnly=state.tasks.length===1&&phonePresentation(state.tasks[0]);
   const foregroundOnly=state.tasks.length>0&&state.tasks.every(task=>task.execution==='foreground');
   useEffect(() => {
     ref.current?.focus();
@@ -435,17 +447,22 @@ function TaskSheet({state, now, actions, onClose}) {
     <>
       <div className="sheet-veil" onClick={onClose} />
       <section className="sheet" role="dialog" aria-modal="true" aria-labelledby="taskSheetTitle" tabIndex={-1} ref={ref}>
-        <h2 id="taskSheetTitle">{foregroundOnly?'当前任务':'后台任务'} <small>{foregroundOnly?'停止等待不会撤销已经提交的生成':'挂断后也会继续'}</small></h2>
-        {state.tasks.map(task => (
-          <div className="task-row" key={task.callId}>
-            <span className="task-icon">{ACTIVITY_ICON[task.activity] ?? ACTIVITY_ICON.background}</span>
+        <h2 id="taskSheetTitle">{phoneOnly?'我的 iPhone':foregroundOnly?'当前任务':'后台任务'}
+          {!phoneOnly && <small>{foregroundOnly?'停止等待不会撤销已经提交的生成':'挂断后也会继续'}</small>}
+          {phoneOnly && <button type="button" className="phone-sheet-close" aria-label="关闭手机任务详情" onClick={onClose}><Icon d="m6 6 12 12M6 18 18 6" /></button>}
+        </h2>
+        {state.tasks.map(task => {
+          const phone = phonePresentation(task);
+          return <div className="task-row" key={task.callId}>
+            <span className="task-icon">{phone ? ACTIVITY_ICON.phone : ACTIVITY_ICON[task.activity] ?? ACTIVITY_ICON.background}</span>
             <div className="task-copy">
-              <strong>{task.stage ?? ACTIVITY_NAME[task.activity] ?? ACTIVITY_NAME.background}</strong>
-              <small>{task.step > 0 ? `第 ${task.step} 步 · ` : ''}已进行 {clock(now - task.startedAt)}</small>
+              <strong>{phone?.text ?? task.stage ?? ACTIVITY_NAME[task.activity] ?? ACTIVITY_NAME.background}</strong>
+              <small>{phone ? (phone.step ? `${phone.step} 次进度更新 · ` : '') : task.step > 0 ? `第 ${task.step} 步 · ` : ''}已进行 {clock(now - task.startedAt)}</small>
             </div>
-          </div>
-        ))}
-        <button id="cancel" type="button" className="sheet-cancel" disabled={!state.cancelEnabled} onClick={async () => { await actions.cancelTasks(); onClose(); }}>{foregroundOnly?'停止等待':'取消后台任务'}</button>
+          </div>;
+        })}
+        {phoneOnly && <p className="phone-sheet-help">{phoneOnly.needsApproval ? '在 iPhone 上确认后，才能继续。' : phoneOnly.connecting ? '连接成功后，手机才会开始操作。' : '挂断不影响手机继续操作。已做的步骤无法撤销。'}</p>}
+        <button id="cancel" type="button" className="sheet-cancel" disabled={!state.cancelEnabled} onClick={async () => { await actions.cancelTasks(); onClose(); }}>{phoneOnly?'取消手机任务':foregroundOnly?'停止等待':'取消后台任务'}</button>
       </section>
     </>
   );

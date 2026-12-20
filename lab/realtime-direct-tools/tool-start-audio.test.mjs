@@ -7,7 +7,7 @@ test('native notice assets have validated provenance and match the actual select
   assert.equal(toolStartClip({name:'web_fetch'}).text,'我上网查一下。');
   assert.equal(toolStartClip({name:'feishu_calendar'}).text,'我查一下相关资料。');
   assert.equal(toolStartClip({name:'look',args:{question:'这是什么'}}),null,'no cached clip says "我看看"; never claim to be looking things up');
-  for(const name of ['process','delegate_to_v','cancel_task','end_call'])assert.equal(toolStartClip({name}),null);
+  for(const name of ['process','delegate_to_v','cancel_task','end_call','iphone_task'])assert.equal(toolStartClip({name}),null);
 });
 test('progress clips are optional until generated, and must match their provenance',async t=>{
  const {mkdtemp,writeFile,rm}=await import('node:fs/promises');const {tmpdir}=await import('node:os');const {createHash}=await import('node:crypto');

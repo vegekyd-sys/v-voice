@@ -585,3 +585,18 @@ test('reservation rehearsal minutes are scoped to the server call owner, not too
   assert.equal(saved.time,undefined);
   assert(!JSON.stringify(saved).includes('do-not-log'));
 });
+
+test('iPhone decision and delivery retain timings and real failure state, never arguments or output',async t=>{
+ const f=await fixture(t);f.created();
+ const event={voiceSessionId:'v1',args:'SECRET',result:{result:'SECRET'},name:'iphone_task'};
+ assert(f.log.audit({...event,type:'iphone.route',route:'follow',decisionMs:201}));
+ assert.equal(f.log.audit({...event,type:'tool.arguments'}),false);
+ assert(f.log.audit({...event,type:'tool.delivered',status:'not_done',invokeToResultMs:303,resultToBridgeMs:0}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows[1].decisionMs,201);
+ assert.equal(rows[2].status,'not_done');
+ assert.equal(rows[2].invokeToResultMs,303);
+ assert.equal(rows[2].resultToBridgeMs,0);
+});

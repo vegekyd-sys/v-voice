@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs,traitsWith} from './capabilities.mjs';
 import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
+import {IPHONE_TOOLS} from '../../lib/iphone/tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
 import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
 import {DIRECT_MODELS} from './session.mjs';
 import {gptLiveDelegationPolicy} from './gpt-live-provider.mjs';
 
-const offerable=[...TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,PLACES_TOOL,ROUTE_TOOL].map(tool=>tool.name);
+const offerable=[...TOOLS,...IPHONE_TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,PLACES_TOOL,ROUTE_TOOL].map(tool=>tool.name);
 const briefed=TOOL_BRIEFS.flatMap(brief=>brief.tools);
 
 test('every model a call can choose has its traits, and every trait has a known value',()=>{

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCallView, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
+import {createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
 import {createAvatarTasks} from './avatar-state.mjs';
 
 const connected = (patch = {}) => {
@@ -203,4 +203,35 @@ test('listening details use the same caller label as live captions even while an
   assert.equal(roomSpeaker(data,1).label,'你');
   assert.equal(roomSpeaker(data,null),null);
   assert.equal(roomSpeaker(data,11),null);
+});
+
+test('the iPhone summary remains one short action, independent of duration and poll count',()=>{
+ const a=createAvatarTasks(), id='ph';
+ a.consume({type:'tool.call',callId:id,name:'iphone_task',stage:'连接手机'},100);
+ const current=()=>resolveStatus(connected({tasks:a.list()}).get(),84100);
+ assert.equal(current().text,'正在连接手机');assert.equal(a.pose,'background');
+ for(const step of [0,1,3,3,2]){
+  a.consume({type:'tool.progress',callId:id,stage:'手机操作',step});
+  const s=current();
+  assert.equal(s.text,'正在操作手机');assert.equal(s.time,undefined);assert(s.phone);
+  assert(!s.text.includes('Poki'));
+ }
+ assert.equal(a.list()[0].step,3);assert.equal(a.list()[0].startedAt,100);
+ a.consume({type:'tool.progress',callId:id,stage:'等待本人确认',step:3});
+ assert.equal(current().text,'请在手机上确认');
+ const combined=connected({tasks:[...a.list(),task()]});
+ assert.equal(resolveStatus(combined.get()).needsApproval,true);
+ combined.message('声音播放被暂停了，点一下页面恢复声音。');
+ assert.equal(resolveStatus(combined.get()).action,'resume');
+ a.consume({type:'tool.progress',callId:id,stage:'手机操作',step:4});
+ assert(!current().needsApproval);
+ a.consume({type:'tool.result',callId:id,failed:true});
+ assert.equal(a.size,0);assert.equal(a.completion.ok,false);
+});
+test('the older bound shell snapshot is compacted only for the exact known handoff shape',()=>{
+ const before=task({activity:'background',stage:'手机：已交给手机上的 Poki（已做 3 步）',step:7});
+ assert.equal(phonePresentation(before).step,3);
+ assert.equal(resolveStatus(connected({tasks:[before]}).get(),84000).text,'正在操作手机');
+ assert.equal(phonePresentation({...before,stage:'手机：调查使用趋势'}),null);
+ assert.equal(phonePresentation({...before,stage:'手机：已交给手机上的 Poki（已做 3 步） other'}),null);
 });

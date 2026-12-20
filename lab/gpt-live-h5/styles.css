@@ -2981,3 +2981,23 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 26px;
 }
+
+/* The phone is already busy under the portrait. Keep a single quiet touch
+   target in the existing status slot; timing and step metadata live in its sheet. */
+.status[data-key="task"].phone-progress {
+  height: 34px; min-height: 34px; border: 0; box-shadow: none; background: transparent;
+  color: #665177; font-size: 14px; font-weight: 500; letter-spacing: .01em;
+}
+.status[data-key="task"].phone-progress .status-open { min-height: 44px; padding: 0 12px; gap: 6px; border-radius: 22px; }
+.phone-progress .status-open > svg { width: 13px; height: 13px; color: #887094; stroke-width: 2; }
+.phone-progress-icon { position: relative; display: inline-flex; }
+.phone-progress .phone-progress-icon svg { width: 17px; height: 17px; stroke-width: 1.8; }
+.phone-progress-icon::after {
+  content: ""; position: absolute; inset: -1px -1px auto auto; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--lav-strong); box-shadow: 0 0 0 1.5px var(--phone-dot-border,#f6f3f9);
+}
+.status[data-key="task"].phone-progress[data-confirm] { color: #8b4922; background: #fff5e6; --phone-dot-border: #fff5e6; }
+.phone-progress[data-confirm] .phone-progress-icon::after { background: #b3591d; }
+.phone-sheet-close { margin: -8px -8px -8px auto; display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink-soft); }
+.phone-sheet-close svg { width: 18px; height: 18px; }
+.phone-sheet-help { font-size: 13px; color: var(--ink-soft); line-height: 1.6; margin: 6px 0; }

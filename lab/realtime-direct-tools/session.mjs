@@ -37,6 +37,9 @@ import {PLACES_ROUTING,PLACES_TOOL,ROUTE_TOOL,recommendPlaces,showRoute} from '.
 import {GrokVoiceBridge,GROK_VOICE_MODEL,GROK_VOICES,grokVoice,grokVoiceModel,grokVoiceLabel,grokVoiceSpeed} from './grok-provider.mjs';
 import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_12_MODEL,GPT_LIVE_LABEL,GPT_LIVE_VOICE,GPT_LIVE_VOICE_CHOICES,GPT_LIVE_IDENTITY,gptLiveVoice} from './gpt-live-provider.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
+import {IPHONE_TOOLS,IPHONE_TOOL_NAMES,IPHONE_ROUTING,iphoneCall,shortIphoneTool} from '../../lib/iphone/tools.mjs';
+import {phoneTurns,phoneFact} from '../../lib/iphone/turns.mjs';
+import {gatewayInvoke} from '../../lib/iphone/worker.mjs';
 import {modelTraits,RELAY_MODELS} from './capabilities.mjs';
 import {createTaskDelivery} from './task-delivery.mjs';
 import {createConversationReplyDelivery} from '../../lib/conversation-replies.mjs';
@@ -89,8 +92,8 @@ export const SELF_START_NOTICE='\n语音查询接话规则：仅对明确向 V �
 // function-tool model reads it in its instructions; a delegation model's router, which makes that choice
 // for it, reads the same text (capabilities.mjs). One edit here reaches both.
 /** What a delegation model's router is told besides its own mechanics: the policy every model has. */
-export function routerNotes({sessionBound=false,publicVoice=false,lessons=false,places=false,media='',screen=''}={}){
-  return [toolChoicePolicy({sessionBound,publicVoice}),lessons?(typeof lessons==='string'?lessons:LESSON_ROUTING):'',places?PLACES_ROUTING:'',media,screen].filter(Boolean).join('\n');
+export function routerNotes({phone=false,sessionBound=false,publicVoice=false,lessons=false,places=false,media='',screen=''}={}){
+  return [toolChoicePolicy({sessionBound,publicVoice}),phone&&!publicVoice?IPHONE_ROUTING:'',lessons?(typeof lessons==='string'?lessons:LESSON_ROUTING):'',places?PLACES_ROUTING:'',media,screen].filter(Boolean).join('\n');
 }
 // Call 67f6f929 (12-12): asked twice for "今天" NBA games, the model searched "今天…" and a search engine has no idea which
 // day that is. The model is told to write the day out itself (as GPT Live's router already is), not rewritten by a word list.
@@ -162,7 +165,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,lessonGoal=null,onLessonEnd=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield=DEFAULT_SPEECH_YIELD,floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,lessonGoal=null,onLessonEnd=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield=DEFAULT_SPEECH_YIELD,floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -407,7 +410,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     audit({type:'speaker.end-played',voiceSessionId:s.id});
     void close(s.id,'end-played').catch(()=>{});
   };
-  const cancel=async(s,{includeBackend=true,hangup=false}={})=>{s.epoch++;for(const [id,c] of s.pending)if(includeBackend||id!==s.backgroundCallId)c.abort();clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();
+  const cancel=async(s,{includeBackend=true,hangup=false}={})=>{s.epoch++;s.phoneTurns?.retire();for(const [id,c] of s.pending)if(includeBackend||id!==s.backgroundCallId)c.abort();clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();
     // (A call that lost its connection and may be connected again: what it was making is made all the same.)
     // (Hung up: a picture or video the caller asked for is finished and sent to the conversation in Feishu.)
     await s.localExecutions?.cancelAll(metadata=>Boolean(s.lost&&metadata?.outlives||hangup&&metadata?.afterCall));
@@ -641,7 +644,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
   // Places recommended on the board (places-call.mjs): for models with the `places` trait, where there is a screen, to
   // the callers a lesson is for. Not tied to the lesson tool: GPT Live, which explains in its own words, has none.
   const placeTools=s=>places?.recommender?.available&&places.search?.available&&traitsOf(s).places&&s.display&&(lesson?.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[PLACES_TOOL,...(places.search.route?[ROUTE_TOOL]:[])]:[];
-  const sessionTools=s=>[...(s.improv?[IMPROV_TOOL]:[]),...(!s.teachLesson&&s.display&&playLesson&&s.openClass&&(goalMode(s)||s.transferClass&&traitsOf(s).tools==='function')?[PLAY_LESSON_TOOL]:[]),...lessonTools(s),...placeTools(s),...localTools.filter(t=>(s.display||t.name!=='show_content')&&(!['feishu_calendar','lark_read'].includes(t.name)||Boolean(s.actorReader)||!s.sessionBound&&Boolean(t.name==='feishu_calendar'?calendar:larkRead))).map(t=>s.actorReader&&t.name==='feishu_calendar'?{...t,description:t.description.replace('天懿本人','当前已验证来电账号本人')}:s.actorReader&&t.name==='lark_read'?{...t,description:t.description.replace('本人的飞书资料','当前已验证来电账号本人的飞书资料')}:s.sessionBound&&t.name==='memory_search'?{...t,description:'查询当前会话可用的记忆，权限沿用会话已有边界。'}:s.sessionBound&&t.name==='delegate_to_v'?{...t,description:t.description.replace('个人 V','当前会话的 V')}:t),...(s.speaker?.setVolume?[SPEAKER_VOLUME_TOOL]:[]),...(s.speaker?.look?[LOOK_TOOL]:[]),...(s.location?[LOCATION_TOOL]:[])].map(t=>s.location?({delegate_to_v:LOCATION_DELEGATE_TOOL,openclaw_agent_control:LOCATION_CONTROL_TOOL}[t.name]??t):t);
+  const sessionTools=s=>[...(s.iphone?IPHONE_TOOLS.map(tool=>traitsOf(s).shortToolCalls?shortIphoneTool(tool):tool):[]),...(s.improv?[IMPROV_TOOL]:[]),...(!s.teachLesson&&s.display&&playLesson&&s.openClass&&(goalMode(s)||s.transferClass&&traitsOf(s).tools==='function')?[PLAY_LESSON_TOOL]:[]),...lessonTools(s),...placeTools(s),...localTools.filter(t=>(s.display||t.name!=='show_content')&&(!['feishu_calendar','lark_read'].includes(t.name)||Boolean(s.actorReader)||!s.sessionBound&&Boolean(t.name==='feishu_calendar'?calendar:larkRead))).map(t=>s.actorReader&&t.name==='feishu_calendar'?{...t,description:t.description.replace('天懿本人','当前已验证来电账号本人')}:s.actorReader&&t.name==='lark_read'?{...t,description:t.description.replace('本人的飞书资料','当前已验证来电账号本人的飞书资料')}:s.sessionBound&&t.name==='memory_search'?{...t,description:'查询当前会话可用的记忆，权限沿用会话已有边界。'}:s.sessionBound&&t.name==='delegate_to_v'?{...t,description:t.description.replace('个人 V','当前会话的 V')}:t),...(s.speaker?.setVolume?[SPEAKER_VOLUME_TOOL]:[]),...(s.speaker?.look?[LOOK_TOOL]:[]),...(s.location?[LOCATION_TOOL]:[])].map(t=>s.location?({delegate_to_v:LOCATION_DELEGATE_TOOL,openclaw_agent_control:LOCATION_CONTROL_TOOL}[t.name]??t):t);
   // A successful native end_call can return no further speech at all. It is
   // already the model's semantic decision; never infer ending from keywords.
   const acceptEnding=(s,callId)=>{
@@ -747,6 +750,9 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     }
     const s={improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
+    // A dedicated owner session is checked again here, even on a forged function call.
+    s.iphone=ownerMedia&&surface==='phone'&&!unidentified&&!publicVoice&&!actorScoped&&!lessonGuest&&!teachLesson
+      &&iphone?.configured?.(sessionKey,agentId)===true?iphone:null;
     s.tailKey=traitsFor(model).resumePlayback
       ? resumeScope&&!unidentified&&!teachLesson ? JSON.stringify([model,sessionKey,resumeScope]) : null
       : sessionKey;
@@ -1243,6 +1249,22 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         } finally { s.openingLesson = false; }
         return;
       }
+      if(IPHONE_TOOL_NAMES.has(call.name)&&s.iphone&&s.phoneJob){
+        const job=s.phoneJob;
+        // One in-flight task across turns. Never replay a late native call,
+        // even if the host already observed a fast terminal result.
+        const same=job.turn===s.latestUserTurn || job.turn?.id&&job.turn.id===s.latestUserTurn?.id;
+        const repeat=job.task===call.args?.task?.trim?.() && performance.now()-job.ended<30000;
+        if(job.active||same||repeat){
+          if(call.hostStarted==='phone'&&s.phoneTurns){
+            const turn=s.latestUserTurn;
+            afterReply(s,()=>{if(current(s)&&s.latestUserTurn===turn&&!s.userSpeaking)s.bridge.speakProgress(phoneFact(job)+'没有重复提交。',{caption:true,source:'phone-receipt'});});
+          }
+          if(!call.hostStarted)s.bridge.submitToolResult(call.callId,{submitted:false,status:job.status,detail:phoneFact(job)});
+          audit({type:'iphone.duplicate',voiceSessionId:s.id,callId:call.callId});
+          return;
+        }
+      }
       if(!call.hostStarted)s.taskRecovery?.started(call.name,call.args);
       if(!call.hostStarted&&call.name!=='explain_on_board')s.discussion?.acted();
       // The host handed this turn's task on a moment ago and the model now asks for the same: it is the one running.
@@ -1267,7 +1289,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       const requestTurn=s.latestUserTurn,ownsToolTurns=voiceTraits(s).ownsToolTurns;
       // The model's own arguments, before anything here fills them in: for comparing models on synthetic calls only
       // (VOICE_AUDIT_TOOL_ARGUMENTS=1 on a Candidate). They may hold the caller's words: off by default.
-      if(auditToolArguments)audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
+      if(auditToolArguments&&!IPHONE_TOOL_NAMES.has(call.name))audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
       // With 主动说话 on the model speaks, and calls tools, without the caller asking. Something made or handed to the backend
       // needs words from the caller since the last such call (12/04: a second picture nobody asked for, 35 s after the first).
       // The answer says the earlier work stands (12-13, synthetic: told "本次没有提交", the model said the picture already
@@ -1343,10 +1365,10 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
-      audit({type:'tool.call',voiceSessionId:s.id,...call});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(foreground?{execution:'foreground',stage}:{}),...(call.name==='delegate_to_v'?{afterCall:true,...(resultsIn(s)?{resultsIn:resultsIn(s)}:{})}:{})});
+      audit({type:'tool.call',voiceSessionId:s.id,...(IPHONE_TOOL_NAMES.has(call.name)?{callId:call.callId,name:call.name,chars:String(call.args?.task??'').length}:call)});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(IPHONE_TOOL_NAMES.has(call.name)?{stage:'连接手机'}:{}),...(foreground?{execution:'foreground',stage}:{}),...(call.name==='delegate_to_v'?{afterCall:true,...(resultsIn(s)?{resultsIn:resultsIn(s)}:{})}:{})});
       const lookup=s.lookup;
       lookup?.started(call);
-      let result,backgroundAck=false,lessonHandled=false;
+      let result,backgroundAck=false,lessonHandled=false,phoneStatus=null,phoneJob;
       try {
         // A class opened from a lesson's link: the board, looking things up, and hanging up; none of the account's tools.
         if(s.lessonGuest&&!LESSON_GUEST_TOOLS.has(call.name)&&!s.goal?.tools?.some(tool=>tool.name===call.name))throw Error('上课的链接没有账号工具权限');
@@ -1354,7 +1376,52 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(s.sessionBound&&!s.actorReader&&['feishu_calendar','lark_read'].includes(call.name))throw Error('请使用当前会话的工具或委派给当前会话的 V');
         if(callError)throw Error(callError);
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
-        call={...call,args:validateTool(call.name,call.args)};
+        if(IPHONE_TOOL_NAMES.has(call.name)){
+          if(!s.iphone||!s.toolNames?.has(call.name)||s.goal||s.teachLesson||s.iphone.configured(s.sessionKey,s.agentId)!==true)throw Error('当前通话不能操作手机');
+          const args=iphoneCall(call.name,call.args);
+          const job=phoneJob=s.phoneJob={task:args.task,turn:requestTurn,active:true,status:'connecting'};
+          const started=performance.now();
+          const live=()=>current(s)&&s.epoch===epoch&&s.bridge===ownerBridge&&!controller.signal.aborted;
+          const grounded=Boolean(s.phoneTurns);
+          // A host call has no upstream function to acknowledge. Close its
+          // history pair even on refusal, without ever fabricating acceptance.
+          if(call.hostStarted==='phone'){
+            ownerBridge.beginBackgroundTool(call.callId,args.task,{host:true});
+            backgroundAck=true;
+          }
+          try {
+            const outcome=await s.iphone.run(args,{
+              invoke:gatewayInvoke({gateway:s.gateway,agentId:s.agentId,sessionKey:s.sessionKey}),
+              turnToInvokeMs:requestTurn?Math.max(0,Date.now()-Date.parse(requestTurn.receivedAt)):null,
+              signal:controller.signal,callEnded:()=>s.hungUp===true,onStage:(stage,options={})=>{
+                if(!live())return;
+                const accepted=job.status==='connecting';
+                job.status=stage==='等待本人确认'?'approval':'working';
+                if(accepted&&!backgroundAck){
+                  ownerBridge.beginBackgroundTool(call.callId,args.task);
+                  backgroundAck=true;
+                }
+                if(grounded&&accepted)afterReply(s,()=>{
+                  if(live()&&job.active&&!s.userSpeaking&&s.latestUserTurn===requestTurn)
+                    ownerBridge.speakProgress(phoneFact(job),{caption:true,source:'phone-receipt'});
+                });
+                emit(s,{type:'tool.progress',callId:call.callId,name:call.name,activity:'phone',stage,step:options.step});
+              }
+            });
+            phoneStatus=job.status=outcome.status;
+            job.line=phoneStatus==='done'?outcome.result:'手机任务未确认完成。'+(outcome.message??'还没拿到结果。');
+            result=phoneStatus==='cancelled'?{cancelled:true}:ownsToolTurns
+              ?{status:phoneStatus,detail:job.line}:{result:job.line,status:phoneStatus};
+          } catch {
+            phoneStatus=job.status='unknown';
+            job.line='没有收到手机的结果，先别重试。';
+            result=ownsToolTurns?{status:phoneStatus,detail:job.line}:{status:phoneStatus,result:job.line};
+          } finally {
+            job.active=false;
+            job.ended=performance.now();
+            job.elapsedMs=Math.round(job.ended-started);
+          }
+        }else call={...call,args:validateTool(call.name,call.args)};
         if(call.name===IMPROV_TOOL.name){
           if(!s.improv)throw Error('当前通话没有即兴直播');
           const turn=s.latestUserTurn;
@@ -1569,7 +1636,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           }
           }
         }
-        if(![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board',PLACES_TOOL.name,ROUTE_TOOL.name].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
+        if(!IPHONE_TOOL_NAMES.has(call.name)&&![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board',PLACES_TOOL.name,ROUTE_TOOL.name].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
         // Looked up on the web this turn: the subject is researched, not a missing private picture.
         if (['web_search','web_fetch'].includes(call.name) && requestTurn && requestTurn===s.latestUserTurn &&
             result && !result.error && !result.isError && !controller.signal.aborted) s.webPageTurn=requestTurn;
@@ -1594,7 +1661,17 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       // Explicit cancellation retires results, while ordinary conversational
       // interruption leaves background work alive. Never feed a late old fact.
       if(s.epoch!==epoch&&call.name!=='cancel_task'&&!(call.name==='openclaw_agent_control'&&call.args.mode==='cancel'))result={cancelled:true,instruction:'旧任务已取消，不继续，也不播报旧结果。'};
-      try {if(backgroundAck){
+      try {if(backgroundAck&&IPHONE_TOOL_NAMES.has(call.name)){
+        // Phone receipts are final already. Do not wait for report layout,
+        // screen acknowledgements or a second model to rewrite the verdict.
+        if(ownerBridge===s.bridge)ownerBridge.completeBackgroundTool(call.callId,result);
+      }else if(s.phoneTurns&&IPHONE_TOOL_NAMES.has(call.name)&&ownerBridge===s.bridge){
+        ownerBridge.submitToolResult(call.callId,result);
+        if(!result.cancelled)afterReply(s,()=>{
+          if(current(s)&&s.epoch===epoch&&s.latestUserTurn===requestTurn&&!s.userSpeaking)
+            ownerBridge.speakProgress(phoneJob?.line??'这次没有派单，请说清手机任务。',{caption:true,source:'phone-receipt'});
+        });
+      }else if(backgroundAck){
         const presentation=presentBackendResult(result);
         const displayFullResult=Boolean(presentation)&&(s.publicVoice||presentation.long||presentation.media);
         const requester=audienceOf(audienceKeys.get(ownerBridge));
@@ -1643,17 +1720,17 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
           target.completeBackgroundTool(call.callId,payload,options);
         }
       }else if(lessonHandled){/* already answered through the background hand-over */}
-      else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,!ownsToolTurns&&s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
+      else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,!IPHONE_TOOL_NAMES.has(call.name)&&!ownsToolTurns&&s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
       catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
       finally{if(s.resultPending===call.callId)s.resultPending=null;}
-      audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
+      audit({type:'tool.delivered',voiceSessionId:s.id,callId:call.callId,name:call.name,...(IPHONE_TOOL_NAMES.has(call.name)?{status:result?.cancelled?'cancelled':phoneStatus??'refused',...(phoneStatus?{invokeToResultMs:phoneJob.elapsedMs,resultToBridgeMs:Math.round(performance.now()-phoneJob.ended)}:{})}:call.name==='get_current_location'?{ok:result?.ok===true,reason:result?.reason}:{result})});
       // What V looked up is something V now knows, for the writer and the backend too.
       if(keepsLookup(call.name)&&result&&typeof result?.error!=='string'&&!result?.cancelled)try{s.dialogue?.looked({by:'V',name:call.name,query:lookupQuery(call.args),text:lookupText(result,1200)});}catch{}
       if(call.name!=='delegate_to_v')s.nativeResultAt=Date.now();
       const executionId=call.args?.sessionId??result?.sessionId,execution=s.localExecutions?.metadata(executionId);
       lookup?.finished(call,result,ownerBridge===s.bridge,execution?{line:executionFinishedLine(result,execution),quiet:s.localExecutions.announced(executionId)}:{});
       // All receivers observe the same tool completion.
-      emit(s,{type:'tool.result',callId:call.callId,name:call.name,...((typeof result?.error==='string'||result?.isError===true)||call.name==='get_current_location'&&result?.ok===false?{failed:true}:{}),...(result?.cancelled===true?{cancelled:true}:{})});
+      emit(s,{type:'tool.result',callId:call.callId,name:call.name,...((typeof result?.error==='string'||result?.isError===true)||(phoneStatus&&phoneStatus!=='done'&&phoneStatus!=='cancelled')||call.name==='get_current_location'&&result?.ok===false?{failed:true}:{}),...(result?.cancelled===true?{cancelled:true}:{})});
     };
     const routeOutput=(kind,value,deliver)=>{if(!current(s))return;if(!s.speakerRouting||!speakerRouting?.dispatch?.(s.id,kind,value,deliver))deliver();};
     const hostCallControl=!s.unidentified&&Boolean(speakerRouting?.controlsEnding?.(s.id));
@@ -1692,11 +1769,22 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
     const directOptions={liveCadence:traitsOf(s).liveCadence,surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool};
-    const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(entries,context,s.model,directOptions);
+    const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(entries,context,s.model,directOptions)+(s.iphone&&traitsOf(s).phoneTurn?'\n'+IPHONE_ROUTING:'');
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
-    const request=floor.bind(s,{providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
+    if(s.iphone?.judge&&traitsOf(s).phoneTurn&&!s.speakerRouting){
+      s.phoneTurns=phoneTurns({
+        judge:s.iphone.judge,job:()=>s.phoneJob,live:()=>current(s)&&!s.ending&&!s.goal&&!s.teachLesson,
+        admit:run=>floor.gate(s,'phone',null,run),
+        handled:()=>{s.taskRecovery?.started('iphone_task');s.discussion?.acted();s.mediaRecovery?.started();},
+        dispatch:task=>void onToolCall({name:'iphone_task',callId:'phone-'+randomUUID(),args:{task},hostStarted:'phone'}),
+        say:(line,valid)=>afterReply(s,()=>{if(valid()&&!s.userSpeaking)s.bridge.speakProgress(line,{caption:true,source:'phone-receipt'});}),
+        refuse:call=>{try{s.bridge.submitToolResult(call.callId,{submitted:false,instruction:'本次调用未执行。不要代报手机状态或重试。'});}catch{}},
+        audit:event=>audit({...event,voiceSessionId:s.id}),
+      });
+    }
+    const callbacks={providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
@@ -1785,7 +1873,8 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
         if(['reconnecting','recovered'].includes(e.stage))emit(s,{type:`provider.${e.stage}`});},
       onError:e=>{audit({type:'call.connection-error',voiceSessionId:s.id,model:s.model,message:e.message});emit(s,{type:'error',message:e.message});void close(s.id,'provider-error').catch(()=>{});},
       onClose:reason=>{if(current(s))void close(s.id,'provider-'+(reason||'closed')).catch(()=>{});},
-    },{traits, routeOutput, playbackEchoGuard, guardReply});
+    };
+    const request=floor.bind(s,s.phoneTurns?.bind(callbacks)??callbacks,{traits, routeOutput, playbackEchoGuard, guardReply});
     if(!current(s))return;
     // The first upstream connection may reuse the socket opened during admission.
     const createWebSocket=async(url,options)=>{const warm=s.preconnect?.take();s.preconnect=null;return warm??new wsModule.WebSocket(url,options);};
@@ -1912,7 +2001,7 @@ export function createDirectVoiceService({gateway,wsModule,apiKeys={},ultra=null
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
       if(isGptLive(s.model))return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:s.providerModel,video:s.liveVideo,videoApiKey:s.liveVideo?gptLive.videoApiKey:null,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
-        notes:routerNotes({sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?[mediaCliInstructions(entries,{surface:s.surface,visual:s.visualTool}),liveFramePolicy(s.frameUse)].filter(Boolean).join('\n'):'',screen:shelfFor(s)?screenPolicy():''}),
+        notes:routerNotes({phone:Boolean(s.iphone),sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?[mediaCliInstructions(entries,{surface:s.surface,visual:s.visualTool}),liveFramePolicy(s.frameUse)].filter(Boolean).join('\n'):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
         screen:shelfFor(s)||s.frameUse?()=>[shelfFor(s)?assets.context(s.id):'',s.frameUse?.create&&frames.latest(s.id)?'摄像头正在共享。镜头中的人或物写 camera，和 V 合影用 create_visual 并写 images: ["camera","v"]。':''].filter(Boolean).join('\n'):null,
         route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})})});
