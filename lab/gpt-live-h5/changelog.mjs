@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-conversation.20261220.1',date:'2026-12-20',
+    title:'多人通话时，旁话自动收起',status:'released',
+    items:[
+      '旁边的谈话会先淡淡地显示，再自动收起。点「已收起」可以回看，V 后来用到的话会回到对话里。',
+      '讲解、视频通话和课堂里的字幕更轻了，「V 来讲」和「我来讲」的切换也更简洁。',
+      '视频通话默认打开前置摄像头，拍照仍默认用后置摄像头。',
+    ],
+  },
+  {
     version:'voice-ultra-room.20261220.1',date:'2026-12-20',
     title:'Ultra 多人通话能在 iPhone 上看清谁在说话',status:'released',
     items:[

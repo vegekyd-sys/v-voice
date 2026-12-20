@@ -145,6 +145,34 @@ export function splitTurns(snapshot) {
   return {earlier: rows.slice(0, start), now: rows.slice(start)};
 }
 
+// Group only neighbouring, final, displayable lines. A private excerpt (skip)
+// still requires an explicit tap. Recompute from the snapshot so a late
+// listening.state/used puts the original line back in chronological order.
+export function conversationItems(rows) {
+  const items = [];
+  for (const row of rows) {
+    if (row.role === 'user' && row.complete && !row.skip && (row.listenOnly || row.notForV)) {
+      if (!Array.isArray(items.at(-1))) items.push([]);
+      items.at(-1).push(row);
+    } else items.push(row);
+  }
+  return items;
+}
+
+export function callCaption(state, rows, spoken, allowTranscript = false) {
+  if (state.callerCaption) return {
+    who: 'user', text: state.callerCaption,
+    label: roomSpeaker(state.listening)?.label ?? (state.listening?.room ? '听辨中' : '你'),
+  };
+  if (spoken?.who === 'v' && spoken.text) return { ...spoken, label: 'V' };
+  // Cameras and stored lessons can run without a playback cursor.
+  const last = rows.at(-1);
+  if (allowTranscript && last?.role === 'assistant') return {who:'v', text:last.text, label:'V'};
+  const row = rows.findLast(r => r.role === 'user');
+  if (!row) return null;
+  return {who: 'user', text: row.text, label: row.speaker || '你', ambient: Boolean(row.listenOnly || row.notForV)};
+}
+
 const speakerId = id => String(id).startsWith('speaker:') ? String(id) : 'speaker:' + id;
 
 // The models whose voice the caller chooses in Settings: where each choice is kept in the view and
