@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-iphone-groups.20261220.1',date:'2026-12-20',
+    title:'从飞书群聊电话使用自己的 iPhone',status:'released',
+    items:[
+      '手机已绑定的本人可在获准加入的飞书群聊电话中使用个人 iPhone，其他群成员不会获得控制权。',
+      '通话记录仍按原设置同步到群里。涉及私人信息时请使用私聊。',
+    ],
+  },
+  {
     version:'voice-iphone.20261220.1',date:'2026-12-20',
     title:'在通话里让 V 操作自己的 iPhone',status:'released',
     items:[
