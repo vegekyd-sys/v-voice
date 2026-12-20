@@ -1,0 +1,32 @@
+{
+  "version": "voice-ultra-room.20261220.1",
+  "verifiedAt": "2026-12-20T21:18:39+08:00",
+  "sourceCommit": "0227fcf89bbc466d8622564c800450dce29bcd1f",
+  "mergePRs": [
+    470
+  ],
+  "previousRunningCommit": "f3a2f326b095246c7c38d3e8e258175314314c62",
+  "filesSha256": "c97793c3300a8d600cc0fc75a77ae6df28eddb73b3f6a6b4ba1ddf99b3178f66",
+  "iosShellRevision": "8bb3bd0f1ffd738669e3b3494d06469a12b3922e97856ca7c48f628d8868b41b",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 21:17:28 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 21:17:53 CST"
+    }
+  },
+  "validation": [
+    "主分支 CI 通过。双节点产物和运行版本一致，通话准入已恢复，Gateway 身份保持不变。正式站点 iOS 页面包和逐文件校验通过。",
+    "iOS 模拟器使用本地测试服务，13 项页面测试通过。确认选择 Ultra、两条声线分句、仅倾听和后续采纳恢复。",
+    "故障注入回放验证了声学检测恢复及麦克风时钟，送至模拟 ASR 入口的原始音频逐帧一致。"
+  ],
+  "limits": [
+    "真实 iPhone 多人通话及现场接话速度待真机验收。未更新原生二进制或设备固件。"
+  ]
+}
