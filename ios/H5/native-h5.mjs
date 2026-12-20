@@ -220,7 +220,17 @@ function receive(snapshot){
   document.body.dataset.avatarState=snapshot.tasks.length>1?'very-busy':snapshot.tasks.length?'busy':'idle';
   let entry=null;
   if(!snapshot.bound)entry={kind:'link',title:'绑定一个会话',description:'从飞书或网页电话获取绑定链接，再到右上角设置绑定。'};
+  // The v1 native bridge already carries the room roster and row decisions.
+  // Rebuild the shared view on every snapshot, including after a WK reload.
   const people=snapshot.people;
+  const roster=people.filter(p=>p.id.startsWith('room:'));
+  const ordinal=id=>id?.startsWith('room:')?Number(id.slice(5)):undefined;
+  const primary=ordinal(roster.find(p=>p.label==='你')?.id);
+  const listening=snapshot.active && roster.length ? {
+    room:true,people:roster.length,primary,reference:primary?'matched':'waiting',
+    active:ordinal(snapshot.lastSpeakerID),missed:[],
+    listeningRows:snapshot.transcript.history.filter(r=>r.listenOnly && r.speakerId?.startsWith('room:')).length,
+  } : null;
   const notice=snapshot.notice?{...snapshot.notice,at:Date.now()}:null;
   view.set({nativeSettings:true,directVision:snapshot.capabilities?.photoUpload===1,nativeCamera:snapshot.capabilities?.cameraPreview===1, cameraForeground:snapshot.visible,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
     muted:snapshot.muted,models:snapshot.models,model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
@@ -230,7 +240,7 @@ function receive(snapshot){
     tasks:snapshot.tasks,cancelEnabled:snapshot.tasks.length>0,transcript:snapshot.transcript,
     // The caller's words while still speaking; an older App sends none and nothing shows.
     callerCaption:typeof snapshot.callerCaption==='string'&&snapshot.active?snapshot.callerCaption:'',
-    speaker:{multi:people.length>0,people,lastSpeakerId:snapshot.lastSpeakerID,listenOnly:snapshot.listenOnly,status:notice},
+    listening,speaker:{multi:people.length>0,people,lastSpeakerId:snapshot.lastSpeakerID,listenOnly:snapshot.listenOnly,status:notice},
     composer:{...view.get().composer,enabled:snapshot.canControl,open:snapshot.active&&view.get().composer.open},
   });
   if(snapshot.active&&call!=='dialing'&&!reactions)startVisuals(snapshot.callID);
