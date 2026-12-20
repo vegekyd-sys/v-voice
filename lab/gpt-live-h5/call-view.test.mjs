@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
+import {callCaption, conversationItems, createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
 import {createAvatarTasks} from './avatar-state.mjs';
 
 const connected = (patch = {}) => {
@@ -234,4 +234,29 @@ test('the older bound shell snapshot is compacted only for the exact known hando
  assert.equal(resolveStatus(connected({tasks:[before]}).get(),84000).text,'正在操作手机');
  assert.equal(phonePresentation({...before,stage:'手机：调查使用趋势'}),null);
  assert.equal(phonePresentation({...before,stage:'手机：已交给手机上的 Poki（已做 3 步） other'}),null);
+});
+
+test('collapse only adjacent final side speech and restore used lines in place', () => {
+  const side = key => ({key, role:'user', complete:true, listenOnly:true});
+  const rows = [side('a'), {...side('b'), listenOnly:false, notForV:true}, side('c')];
+  assert.deepEqual(conversationItems(rows), [rows]);
+  const used = {...rows[1],notForV:false};
+  assert.deepEqual(conversationItems([rows[0], used, rows[2]]), [[rows[0]], used, [rows[2]]]);
+  for (const patch of [{skip:true}, {complete:false}, {role:'assistant'}]) {
+    const keep = {...side('keep'), ...patch};
+    assert.deepEqual(conversationItems([rows[0],keep,rows[2]]), [[rows[0]], keep, [rows[2]]]);
+  }
+});
+
+test('short captions use the live participant, final speaker and the sentence under playback', () => {
+  const row = {role:'user',text:'好呀',speaker:'说话人 B',listenOnly:true};
+  const state = {listening:{room:true,active:2,primary:1}};
+  assert.equal(callCaption({...state,callerCaption:'你好'},[],null).label,'说话人 B');
+  assert.equal(callCaption({...state,callerCaption:'你好',listening:{room:true}},[],null).label,'听辨中');
+  assert.equal(callCaption(state,[row],null).ambient,true);
+  assert.equal(callCaption(state,[{...row,listenOnly:false}],null).ambient,false);
+  const rows = [row,{role:'assistant',text:'甲。乙。'}];
+  assert.equal(callCaption(state,rows,{who:'v',text:'甲。'},true).text,'甲。');
+  assert.equal(callCaption(state,rows,null,true).label,'V');
+  assert.equal(callCaption(state,rows,null).label,'说话人 B');
 });

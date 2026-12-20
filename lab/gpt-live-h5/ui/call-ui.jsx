@@ -4,7 +4,7 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
-import {clock, phonePresentation, resolveStatus, roomSpeaker, splitTurns, voiceChoice} from '../call-view.mjs';
+import {callCaption, clock, conversationItems, phonePresentation, resolveStatus, roomSpeaker, splitTurns, voiceChoice} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
 import {Board, ConversationPhotos} from './board.jsx';
 import {ReportReplay} from './board-replay.jsx';
@@ -129,7 +129,7 @@ function StatusLine({status, onTask, actions}) {
   );
 }
 
-function Turn({row, options, quiet}) {
+function Turn({row, options, settling, quiet}) {
   const text = useRef(null);
   const assistant = row.role === 'assistant';
   useLayoutEffect(() => {
@@ -142,7 +142,7 @@ function Turn({row, options, quiet}) {
   const listenOnly = row.listenOnly || row.notForV;
   const label = row.speaker + (listenOnly ? ' · 仅倾听' : '');
   return (
-    <article className={`turn ${row.role}`} data-key={row.key} data-streaming={String(!row.complete)}
+    <article className={`turn ${row.role}`} data-key={row.key} data-settling={settling || undefined} data-streaming={String(!row.complete)}
       data-tone={row.speakerId ? row.speakerTone : undefined} data-listen-only={listenOnly ? 'true' : undefined}
       data-document={row.document ? 'true' : undefined}>
       <span className="turn-who">{label}</span>
@@ -165,6 +165,35 @@ function Aside({row,actions}) {
   </article>;
 }
 
+// Give a newly heard line a moment on screen before it joins the disclosure.
+// The timer follows the first outstanding line, so continuous background speech
+// cannot keep resetting the wait. Opening history never replays the animation.
+function FoldedTurns({rows, options, animate, onToggle}) {
+  const [open, setOpen] = useState(false);
+  const [through, setThrough] = useState(() => animate ? null : rows.at(-1).key);
+  const count = open ? rows.length : rows.findIndex(row => row.key === through) + 1;
+  const next = rows[count]?.key;
+  const latest = useRef();
+  useLayoutEffect(() => { latest.current = rows.at(-1).key; });
+  useEffect(() => {
+    if (!next) return;
+    const timer = setTimeout(() => setThrough(latest.current), 1150);
+    return () => clearTimeout(timer);
+  }, [next]);
+  function toggle() {
+    onToggle(!open);
+    setThrough(rows.at(-1).key);
+    setOpen(!open);
+  }
+  return <>
+    {count > 0 && <button type="button" className="fold-label" aria-expanded={open} onClick={toggle}>
+      {open ? '收起这 ' : '已收起 '}{count} 句<Icon d="M6 9l6 6 6-6" />
+    </button>}
+    {rows.slice(open ? 0 : count).map(row =>
+      <Turn key={row.key} row={row} options={options} settling={!open} />)}
+  </>;
+}
+
 function Conversation({state, options, history, setHistory, onOverflow, wide, photos,now,actions}) {
   const caller=roomSpeaker(state.listening);
   const skipped=state.listening?.missed.filter(r=>r.person && r.reason==='voice' && now-r.at<30000)
@@ -173,7 +202,12 @@ function Conversation({state, options, history, setHistory, onOverflow, wide, ph
   const scroller = useRef(null), pinned = useRef(true);
   const all = [...turns.earlier, ...turns.now];
   const firstNow = turns.now[0]?.key;
-  const lastText = all.at(-1)?.text;
+  const previous = useRef();
+  const animate = previous.current === history;
+  useLayoutEffect(() => { previous.current = history; }, [history]);
+  function toggleGroup(open) {
+    pinned.current = !open && scroller.current?.querySelectorAll('.fold-label[aria-expanded=true]').length === 1;
+  }
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -196,11 +230,14 @@ function Conversation({state, options, history, setHistory, onOverflow, wide, ph
         : null}
       {!history && turns.earlier.length > 0 && (
         <div className="earlier" aria-label="之前的对话">
-          {turns.earlier.filter(row=>!row.skip).slice(-3).map(row => <Turn key={row.key} row={row} options={options} quiet />)}
+          {turns.earlier.filter(row => !row.skip && !row.listenOnly && !row.notForV).slice(-3).map(row => <Turn key={row.key} row={row} options={options} quiet />)}
         </div>
       )}
       <div ref={scroller} tabIndex={state.tvHost && state.tvLayout === 'full' ? 0 : undefined} onScroll={onScroll} className={history ? 'turns all' : 'turns now'} role="log" aria-live="polite" aria-label={history ? '全部对话' : '当前这一轮'}>
-        {(history ? all : turns.now).map(row => row.skip ? <Aside key={row.key} row={row} actions={actions}/> : <Turn key={row.key} row={row} options={options} />)}
+        {conversationItems(history ? all : turns.now).map(item => Array.isArray(item)
+          ? <FoldedTurns key={'fold-' + item[0].key} rows={item} options={options} animate={animate} onToggle={toggleGroup} />
+          : item.skip ? <Aside key={item.key} row={item} actions={actions}/>
+          : <Turn key={item.key} row={item} options={options} />)}
         {state.callerCaption && <article className="turn user" data-streaming="true" data-tone={caller?.tone}><span className="turn-who">{caller?.label ?? (state.listening?.room ? '听辨中' : '你')}</span><div className="turn-text">{state.callerCaption}</div></article>}
       </div>
     </div>
@@ -833,20 +870,16 @@ function CallPage({view, actions, options}) {
   useEffect(() => { if (state.improv?.id) setBoardHidden(null); }, [state.improv?.id, state.improv?.focus]);
   // What V is saying in answer to the caller's latest words: shown on a page that has nothing on it yet.
   const replyRows = [...state.transcript.history, ...state.transcript.current].filter(row => !row.document && row.text?.trim()).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-  const lastUser = replyRows.findLastIndex(row => row.role === 'user');
+  const lastUser = replyRows.findLastIndex(row => row.role === 'user' && !row.listenOnly && !row.notForV);
   const caption = replyRows.slice(lastUser + 1).filter(row => row.role === 'assistant').map(row => row.text.trim()).join(' ');
   // Where the voice last was in a reply (the line stays there once V stops speaking).
   const heard = useRef(null);
   if (state.boardSpoken?.reply && Number.isFinite(state.boardSpoken.said)) heard.current = {reply: state.boardSpoken.reply, said: state.boardSpoken.said};
-  const spokenLine = boardNowLine(replyRows, state.boardSpoken, heard.current);
-  const lastRow = replyRows.at(-1);
-  const cameraLine = state.callerCaption ? {who:'user',text:state.callerCaption}
-    : spokenLine?.text && (spokenLine.who === 'v' || lastRow?.role !== 'assistant') ? spokenLine
-    : lastRow ? {who:lastRow.role === 'user' ? 'user' : 'v',text:lastRow.text} : null;
-  // Stored lessons do not always have cue metadata. Use the sentence under
-  // playback rather than letting the full transcript compete with the board.
-  const lessonLine = !wide && lessonState && board && !cameraVisible && !history;
-  const nowLine = !wide && !history && (cameraVisible ? cameraLine : lessonLine ? (state.callerCaption || !spokenLine?.text ? cameraLine : spokenLine) : board?.cue ? spokenLine : null);
+  // Keep the sentence under playback when a bystander finishes mid-reply.
+  const captionRows = state.voice === 'speaking' ? replyRows.filter(row => !row.listenOnly && !row.notForV) : replyRows;
+  const spokenLine = boardNowLine(captionRows, state.boardSpoken, heard.current);
+  const line = callCaption(state, captionRows, spokenLine, cameraVisible || Boolean(lessonState) || !board?.cue);
+  const shortCaption = !wide && !history && (cameraVisible || Boolean(board));
   // The report's card is in the conversation; under a cue page on a phone the conversation is one line,
   // so it is opened first (11/15: the button did nothing).
   const openReport = () => {
@@ -866,7 +899,7 @@ function CallPage({view, actions, options}) {
   const openTasks = working ? () => setSheet(true) : undefined;
   const latchOverflow = useCallback(() => setOverflow(true), []);
   const voice = state.call === 'dialing' ? 'dialing' : status?.key === 'voice' ? (status.thinking ? 'thinking' : state.voice === 'speaking' ? 'speaking' : status.who ? 'hearing' : 'listening') : state.voice === 'speaking' ? 'speaking' : 'listening';
-  const showListening = Boolean(state.call==='connected' && state.listening && !state.tvHost && !cameraVisible && !state.reading);
+  const showListening = Boolean(state.call==='connected' && state.listening && !state.tvHost && (!cameraVisible || !wide) && !state.reading);
   const duration = state.callStartedAt ? clock(now-state.callStartedAt) : '0:00';
   const callInfo = showListening && <Listening data={state.listening} now={now} duration={duration} muted={state.muted} actions={actions} />;
   const dock = (
@@ -890,14 +923,14 @@ function CallPage({view, actions, options}) {
         data-alert={status && ['error', 'warn'].includes(status.key) ? status.key : undefined} data-history={String(!wide && history)} data-compact={String(compact)}
         data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined} data-lesson={lessonState ? 'true' : undefined}
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
-        {state.call==='connected' && state.listening?.record==='recording' && (cameraVisible || state.reading) &&
+        {state.call==='connected' && state.listening?.record==='recording' && ((cameraVisible && !showListening) || state.reading) &&
           <button type="button" className="ear-recording" aria-label="录音中，停止并保存" onClick={()=>actions.recordListening(false)}>● 录音中 · 停止</button>}
         <header className="topbar" data-footer={showListening || undefined} aria-live="off">
           {!showListening && (state.call==='connected' || state.call==='ending') && <time className="call-clock">{duration}</time>}
           {currentScene && !board && !cameraVisible && !history && <button type="button" className="board-open" onClick={() => setBoardHidden(null)}>{lessonState ? '看课件' : '看画面'}</button>}
         </header>
         {lessonState && wide && <LessonMode state={state} actions={actions} />}
-        {lessonState && wide && <LessonCaptions rows={replyRows} spoken={spokenLine} callerCaption={state.callerCaption} />}
+        {lessonState && wide && <div className="lesson-captions" aria-live="polite"><SpokenCaption line={line} /></div>}
         <section className="stage" aria-label="V">
           <Avatar key="portrait" onTap={openTasks} tone={voice === 'hearing' ? status.who.tone : null} label={working ? state.tasks.every(task=>task.execution==='foreground')?'查看当前任务':'查看后台任务' : 'V'} />
           {!inCall && (
@@ -938,11 +971,9 @@ function CallPage({view, actions, options}) {
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}
         {inCall && (
           <aside className="chat-panel" aria-label="聊天内容">
-            {nowLine
-              // A phone with a cue page: the page is the subject; under it only what V is saying now. Tap for the whole conversation.
-              ? <button type="button" className="board-now" data-who={nowLine.who} onClick={() => setHistory(true)} aria-label="查看全部对话">
-                  {lessonLine ? <><b>{nowLine.who === 'user' ? '你' : 'V'}</b><span>{nowLine.text}</span></>
-                    : <>{cameraVisible && <span className="camera-who">{nowLine.who === 'user' ? '你' : 'V'}</span>}{nowLine.text}</>}
+            {shortCaption
+              ? <button type="button" className="board-now" onClick={() => setHistory(true)} aria-label="查看全部对话">
+                  <SpokenCaption line={line} />
                 </button>
               : <Conversation now={now} actions={actions} photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
             {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight}>{callInfo}</Controls>}
@@ -955,23 +986,10 @@ function CallPage({view, actions, options}) {
   );
 }
 
-/**
- * In class on a wide screen the conversation is subtitles under the lesson: what V is saying now, and what the caller
- * said last while it is fresh (so they see they were heard) — not a chat beside the page, which pulled the eye away.
- */
-function LessonCaptions({rows, spoken, callerCaption}) {
-  const lastUser = rows.findLast(row => row.role === 'user'), lastV = rows.findLast(row => row.role === 'assistant');
-  const now = Date.now();
-  const heard = callerCaption || (lastUser && (!lastV || (lastUser.at ?? 0) >= (lastV.at ?? 0) || now - (lastUser.at ?? 0) < 6000) ? lastUser.text : '');
-  // V's line: the sentence the voice is on (boardNowLine), else the end of V's last reply.
-  // (Only while it is a sentence of V's latest reply: the voice's place could still be in a reply before it.)
-  const said = spoken?.who === 'v' && spoken.text && lastV?.text?.includes(spoken.text) ? spoken.text : lastV ? (String(lastV.text).match(/[^。！？!?]+[。！？!?]*\s*$/u)?.[0] ?? lastV.text) : '';
-  return (
-    <div className="lesson-captions" aria-live="polite">
-      {heard && <p className="lesson-caption" data-who="user"><b>你</b><span>{heard}</span></p>}
-      {said && <p className="lesson-caption" data-who="v"><b>V</b><span>{said}</span></p>}
-    </div>
-  );
+function SpokenCaption({line}) {
+  return line && <span className="spoken-caption" data-who={line.who} data-ambient={line.ambient || undefined}>
+    <b>{line.label}</b><span>{line.text}</span>
+  </span>;
 }
 
 /** Renders synchronously so the call engine can bind its elements right after. */

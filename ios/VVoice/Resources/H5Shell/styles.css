@@ -473,6 +473,22 @@ p, h1, h2, h3 { margin: 0; }
 }
 .turn.assistant .turn-text { max-width: 100%; overflow-wrap: anywhere; color: var(--ink); }
 .turns.now .turn.assistant .turn-text { font-size: 17.5px; line-height: 1.72; }
+.fold-label {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-end; flex: none;
+  min-height: 36px; padding: 0 2px 0 14px; background: none; border: 0;
+  cursor: pointer; color: #776b85; font: inherit; font-size: 14px;
+}
+.fold-label:hover, .fold-label:focus-visible { color: #543970; }
+.fold-label svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.8; transition: transform .2s; }
+.fold-label[aria-expanded="true"] svg { transform: rotate(180deg); }
+html[data-tv-layout="full"] .fold-label { font-size: 18px; min-height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .turn[data-settling] { transform-origin: top right; overflow: hidden; flex: none; animation: fold-turn .38s .76s ease-in-out forwards; }
+  @keyframes fold-turn {
+    from { max-height: 18em; }
+    to { opacity: 0; max-height: 0; transform: translateY(-5px) scale(.92); }
+  }
+}
 .turn[data-listen-only="true"] .turn-text { opacity: .6; }
 .room-aside { display: inline-flex; align-items: center; gap: 10px; padding: 5px 5px 5px 12px; min-height: 36px; color: var(--ink-soft); font-size: 12px; }
 .room-aside span:last-child { color: var(--tone-accent); font-weight: 600; }
@@ -2303,11 +2319,23 @@ button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offse
 /* Under a cue page on a phone: one line of what V is saying now (tap: the whole conversation).
    The page takes the rest of the screen. */
 .board-now { display: none; }
+.spoken-caption {
+  display: flex; align-items: baseline; gap: .55em; min-width: 0; max-width: 100%;
+  font-size: clamp(16px, 1.42vw, 32px); line-height: 1.5; color: var(--ink); text-align: left;
+  transition: color .22s;
+}
+.spoken-caption b { color: #765692; font-size: .8em; font-weight: 600; white-space: nowrap; overflow: hidden; max-width: 38%; text-overflow: ellipsis; flex: none; }
+.spoken-caption[data-who="v"] b { color: var(--accent); }
+.spoken-caption[data-ambient], .spoken-caption[data-ambient] b { color: #897f94; font-weight: 400; }
+.spoken-caption > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 @media (max-width: 700px) {
-  .call-page[data-board="true"] .board-now { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
-    flex: 0 0 auto; width: 100%; margin: 0; padding: 10px 22px calc(var(--controls-height, 76px) + 8px); border: 0; background: none;
-    font: inherit; font-size: 17px; line-height: 1.55; text-align: left; color: var(--ink); cursor: pointer; }
-  .call-page[data-board="true"] .board-now[data-who="user"] { color: var(--faint); }
+  .call-page[data-board="true"] .board-now {
+    display: flex; justify-content: center; align-items: center; flex: none;
+    width: 100%; height: 66px; padding: 6px 20px; margin: 0 0 calc(var(--controls-height, 76px) + 4px);
+    border: 0; background: none; font: inherit; cursor: pointer;
+  }
+  .call-page[data-board="true"] .stage { min-height: 60px; flex-shrink: 0; }
+  .call-page[data-board="true"] .stage .avatar { --avatar-size: 46px; }
 }
 
 /* The canvas (VOICE_BOARD_CANVAS): a pointer laid over the page's own blocks. */
@@ -2456,7 +2484,6 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .photo-camera button:disabled { opacity:.45; cursor:default; }
 .photo-camera .camera-message { padding:12px 16px; border-radius:16px; position:absolute; top:50%; left:12%; right:12%; transform:translateY(-50%); margin:0; text-align:center; }
 .camera-message button { display:block; margin:10px auto; padding:6px 15px; border-radius:16px; background:#ede4ed; }
-.camera-who { margin-right:8px; color:var(--muted); font-size:12px; font-weight:600; }
 /* The viewfinder's foot (12/04): 主动说话 as a quiet light in the left corner, what was made as a card in the right. */
 .camera-foot { position:absolute; left:14px; right:14px; bottom:14px; display:flex; align-items:flex-end; justify-content:space-between; gap:12px; pointer-events:none; }
 .camera-foot > * { pointer-events:auto; }
@@ -2487,7 +2514,6 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 }
 @media(max-width:700px) {
   /* Two lines, always: a caption that grew from one line to two moved the viewfinder up and down (12/04). */
-  .call-page[data-camera="true"] .board-now { box-sizing:border-box; padding:8px 22px; height:calc(3.1em + 16px); min-height:0; -webkit-line-clamp:2; margin-bottom:var(--controls-height,76px); }
   .call-page[data-camera="true"] .conversation:empty { min-height:calc(var(--controls-height,76px) + 12px); }
   .call-page[data-camera="true"][data-history="true"] .camera-slot { flex:0 1 30%; min-height:96px; }
   .call-page[data-camera="true"][data-history="true"] .conversation { flex:1 1 0; max-height:none; }
@@ -2668,14 +2694,27 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .lh-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
 .lh-meta span { padding: 5px 12px; border-radius: 999px; background: #ffffffc9; box-shadow: 0 0 0 1px #ece3f2; font-size: 13px; color: var(--soft); }
 /* Who teaches, chosen before the class: two cards side by side, the chosen one filled. */
-.lh-who { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 520px; margin-top: 26px; }
-.lh-who button { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 0; border-radius: 18px; background: #fff; color: #5d4f6d; font: inherit; text-align: left; cursor: pointer; box-shadow: 0 0 0 1.5px #ece3f2; transition: box-shadow .2s ease, background .2s ease, transform .15s ease; }
-.lh-who button:hover { transform: translateY(-1px); box-shadow: 0 0 0 1.5px #e2b5c6, 0 14px 26px -20px #c9375f; }
-.lh-who button[aria-checked="true"] { background: #fff4f7; box-shadow: 0 0 0 2px #d74970, 0 16px 30px -22px #c9375f; color: #2f2238; }
-.lh-who svg { width: 28px; height: 28px; flex: none; fill: none; stroke: #c9375f; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.lh-who b { display: block; font-size: 17px; font-weight: 800; letter-spacing: .02em; }
-.lh-who small { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: #8e819c; }
-@media (max-width: 520px) { .lh-who { grid-template-columns: 1fr; } }
+/* A single, quiet selection on the lesson cover and throughout the call. */
+.teacher-switch {
+  position: relative; display: inline-grid; grid-template-columns: 1fr 1fr;
+  isolation: isolate; padding: 3px; border-radius: 99px; background: #77628b14;
+}
+.teacher-switch::before {
+  content: ""; position: absolute; inset: 3px auto 3px 3px; width: calc(50% - 3px);
+  border-radius: inherit; background: white; box-shadow: 0 1px 4px #38214e1a;
+  transition: transform .22s ease; z-index: -1;
+}
+.teacher-switch[data-mode="silent"]::before { transform: translateX(100%); }
+.teacher-switch button {
+  border: 0; background: none; border-radius: inherit; cursor: pointer; color: #70647e;
+  min-height: 38px; padding: 0 14px; white-space: nowrap;
+  font-family: inherit; font-size: 14px; font-weight: 500;
+}
+.teacher-switch button[aria-checked="true"] { color: #362941; font-weight: 650; }
+.teacher-switch button:focus-visible { outline: 2px solid #af4166; outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .teacher-switch::before { transition: none; } }
+.lh .teacher-switch { margin-top: 24px; }
+.lh .teacher-switch button { font-size: 16px; padding-inline: 24px; min-height: 44px; }
 .lh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
 .lh-start { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 30px 0 24px; border: 0; border-radius: 28px; background: linear-gradient(135deg, #ec6a8d, #c9375f); color: #fff; font: inherit; font-size: 18px; font-weight: 800; letter-spacing: .06em; cursor: pointer; box-shadow: 0 18px 34px -18px #d74970; transition: transform .15s ease, box-shadow .15s ease; }
 .lh-start:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 22px 38px -18px #d74970; }
@@ -2717,16 +2756,9 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 }
 
 /* In class: who teaches, two big choices on the page (the teacher, with V listening; or V, as at home). */
-.lesson-mode { display: flex; gap: 6px; padding: 6px; border-radius: 22px; background: #ffffffeb; backdrop-filter: blur(14px); box-shadow: 0 0 0 1px #ece3f2, 0 24px 44px -30px #4d3560b3; }
-.lesson-mode button { display: flex; align-items: center; gap: 10px; padding: 10px 18px 10px 14px; border: 0; border-radius: 16px; background: transparent; color: #6d5e7d; font: inherit; cursor: pointer; text-align: left; transition: background .2s ease, color .2s ease, box-shadow .2s ease; }
-.lesson-mode svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.lesson-mode b { display: block; white-space: nowrap; font-size: 16px; font-weight: 800; letter-spacing: .02em; }
-.lesson-mode small { display: block; margin-top: 2px; font-size: 11.5px; color: #9a8ea7; }
-.lesson-mode button[aria-checked="true"] { background: linear-gradient(135deg, #ec6a8d, #c9375f); color: #fff; box-shadow: 0 12px 22px -14px #d74970; }
-.lesson-mode button[aria-checked="true"] small { color: #ffe3ec; }
-/* 我来讲: where the slides are (screen, step) and a step either way; the board itself steps on a click. */
+.lesson-mode { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .lesson-steps { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 4px 4px; color: #6d5e7d; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.lesson-mode .lesson-steps button { justify-content: center; width: 34px; height: 30px; padding: 0; border-radius: 10px; background: #f4eef8; color: #6d5e7d; font-size: 20px; line-height: 1; }
+.lesson-mode .lesson-steps button { border: 0; cursor: pointer; justify-content: center; width: 34px; height: 30px; padding: 0; border-radius: 10px; background: #f4eef8; color: #6d5e7d; font-size: 20px; line-height: 1; }
 .lesson-mode .lesson-steps button:hover { background: #ecdff3; }
 .call-page[data-lesson="true"] .lesson-mode[data-mode="silent"] ~ .board, .lesson-mode[data-mode="silent"] ~ * .board { cursor: pointer; }
 /* Phone: the switch is part of the header, never a floating layer over words. */
@@ -2738,22 +2770,12 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   }
   .call-page[data-lesson="true"] .avatar { --avatar-size: 44px; }
   .call-page[data-lesson="true"] .status { margin: 0; padding: 0 3px; font-size: 14px; }
-  .lesson-mode { margin-left: auto; flex: none; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; gap: 2px; border-radius: 18px; }
-  .lesson-mode button[role="radio"] { justify-content: center; gap: 5px; min-height: 42px; padding: 0 clamp(7px, 2.8vw, 14px); border-radius: 14px; }
-  .lesson-mode small { display: none; }
-  .lesson-mode svg { width: 18px; height: 18px; }
-  .lesson-mode b { font-size: 14px; }
-  .lesson-steps { grid-column: 1 / -1; grid-row: 2; padding: 1px; font-size: 12px; white-space: nowrap; }
+  .lesson-mode { margin-left: auto; flex: none; }
+  .lesson-mode .teacher-switch button { padding-inline: clamp(9px, 3vw, 14px); }
+  .lesson-mode:has(.lesson-steps) { align-items: flex-end; }
+  .lesson-steps { padding: 1px; font-size: 12px; white-space: nowrap; }
+  .call-page[data-lesson="true"] .stage .status { min-width: 0; overflow: hidden; }
   .lesson-mode .lesson-steps button { width: 36px; height: 36px; }
-  .call-page[data-lesson="true"][data-board="true"]:not([data-camera]) .board-now {
-    display: flex; align-items: center; gap: 9px; min-height: 68px;
-    margin: 6px 14px calc(var(--controls-height, 76px) + 6px); width: calc(100% - 28px);
-    padding: 10px 12px; border-radius: 17px; background: #ffffffde;
-    box-shadow: 0 0 0 1px #ece3f2; font-size: 16px; font-weight: 550; line-height: 1.5;
-  }
-  .call-page[data-lesson="true"] .board-now b { flex: none; min-width: 24px; padding: 0 5px; border-radius: 12px; text-align: center; color: white; background: var(--accent); font-size: 12px; line-height: 23px; }
-  .call-page[data-lesson="true"] .board-now[data-who="user"] b { background: #8c7aa3; }
-  .call-page[data-lesson="true"] .board-now span:not(.camera-who) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .call-page[data-lesson="true"] .board-page[data-lesson] .board-body { padding: 14px 18px 20px; gap: 18px; }
   .call-page[data-lesson="true"] .board-title { font-size: clamp(18px, 5.2vw, 22px); }
 }
@@ -2787,41 +2809,24 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-lesson="true"] .chat-panel { grid-column: 2; grid-row: 3; position: relative; display: block; overflow: visible; min-height: var(--controls-height, 72px); background: none; border: 0; border-radius: 0; box-shadow: none; }
   .call-page[data-lesson="true"] .chat-panel .conversation, .call-page[data-lesson="true"] .chat-panel .board-now { display: none; }
   .call-page[data-lesson="true"] .chat-panel > .controls { position: relative; padding: 0; }
-  .lesson-captions { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 64px; justify-content: flex-end; padding: 4px 0 2px; }
-  .lesson-caption { margin: 0; max-width: min(920px, 100%); display: flex; align-items: baseline; gap: 10px; padding: 8px 18px 9px 10px; border-radius: 18px; background: #ffffffd9; backdrop-filter: blur(12px); box-shadow: 0 0 0 1px #ece3f2, 0 14px 30px -24px #4d3560a0; animation: lesson-caption-in .25s ease-out; }
-  .lesson-caption b { flex: none; min-width: 26px; height: 22px; padding: 0 6px; display: grid; place-items: center; border-radius: 11px; font-size: 12px; font-weight: 800; color: #fff; background: #d74970; }
-  .lesson-caption span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 21px; font-weight: 600; line-height: 1.5; color: #2d2536; }
-  .lesson-caption[data-who="user"] { background: #f3edf8e6; }
-  .lesson-caption[data-who="user"] b { background: #8c7aa3; }
-  .lesson-caption[data-who="user"] span { font-size: 16px; font-weight: 500; color: #5c4d6b; -webkit-line-clamp: 1; }
-  @keyframes lesson-caption-in { from { opacity: 0; transform: translateY(6px); } }
-  /* Who teaches, beside the controls at the right: the same two choices, stacked. */
-  .call-page[data-lesson="true"] .lesson-mode { grid-column: 3; grid-row: 2 / 4; align-self: center; justify-self: stretch; flex-direction: column; gap: 4px; padding: 5px; border-radius: 20px; }
-  .call-page[data-lesson="true"] .lesson-mode button[role="radio"] { padding: 9px 12px; min-height: 48px; }
+  .lesson-captions { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 64px; min-width: 0; justify-content: center; padding: 4px 0 2px; }
+  .call-page[data-lesson="true"] .lesson-mode { grid-column: 3; grid-row: 2 / 4; align-self: center; justify-self: center; }
+  .lesson-mode .teacher-switch button { padding-inline: clamp(8px, 1.2vw, 24px); font-size: clamp(14px, 1.14vw, 20px); }
   .call-page[data-lesson="true"] .lesson-steps { font-size: 12px; white-space: nowrap; padding: 0; gap: 2px; }
   .call-page[data-lesson="true"] .lesson-steps button { width: 36px; height: 36px; }
   .call-page[data-lesson="true"] .board-top { padding: 18px 12px 0 clamp(20px, 3vw, 46px); align-items: center; }
   .call-page[data-lesson="true"] .board-title { font-size: clamp(24px, 2.65vw, 34px); max-width: calc(100% - 108px); }
   .call-page[data-lesson="true"] .board-close { width: 40px; height: 40px; background: #ffffffcc; color: var(--ink-soft); }
   .call-page[data-lesson="true"] .status { margin: 0; height: 22px; padding: 0; font-size: 14px; }
-  .lesson-captions, .lesson-caption, .lesson-caption span { min-width: 0; overflow-wrap: anywhere; }
-  .lesson-caption span { font-size: clamp(17px, 1.7vw, 22px); }
 }
 @media (min-width: 701px) and (max-width: 1100px), (min-width: 701px) and (max-height: 620px) {
-  .lesson-mode small { display: none; }
-  .call-page[data-lesson="true"] .lesson-mode button[role="radio"] { justify-content: center; gap: 8px; padding: 8px; }
-  .lesson-mode svg { width: 20px; height: 20px; }
   .lesson-mode .lesson-steps button { max-width: 30px; }
 }
 @media (min-width: 701px) and (max-height: 520px) {
   .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) { row-gap: 4px; padding-top: env(safe-area-inset-top); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
-  .call-page[data-lesson="true"] .lesson-mode button[role="radio"] { min-height: 40px; }
   .call-page[data-lesson="true"] .board-top { padding-top: 6px; }
   .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) .topbar { top: calc(env(safe-area-inset-top) + 6px); }
   .lesson-captions { min-height: 38px; padding: 0; }
-  .lesson-caption { padding: 5px 10px; }
-  .lesson-caption[data-who="user"]:has(+ .lesson-caption) { display: none; }
-  .lesson-caption span { font-size: 16px; }
 }
 /* Give lesson diagrams the space measured for them, rather than a fixed thumbnail. */
 @media (min-width: 701px) {
@@ -2855,14 +2860,12 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
   .call-page[data-lesson="true"] .topbar:not(:has(.board-open)) { position: absolute; top: env(safe-area-inset-top); left: 25%; height: 48px; }
   .call-page[data-lesson="true"] .stage { padding-block: 2px; }
   .call-page[data-lesson="true"] .board-top { padding-top: 4px; }
-  .call-page[data-lesson="true"][data-board="true"]:not([data-camera]) .board-now { min-height: 0; padding-block: 5px; }
-  .call-page[data-lesson="true"] .board-now span:not(.camera-who) { -webkit-line-clamp: 2; }
 }
 
 .topbar {position:relative;min-width:0}
 .topbar[data-footer]:empty {height:12px}
 @media(min-width:701px) {
-  .call-page[data-board=true]:has(.topbar[data-footer]:empty) {grid-template-rows:0 auto minmax(0,1fr)}
+  .call-page[data-board=true]:not([data-lesson]):has(.topbar[data-footer]:empty) {grid-template-rows:0 auto minmax(0,1fr)}
 }
 /* One quiet line directly below the controls. It shares the dock's measured
    height so captions and board content always clear both rows. */
@@ -2925,9 +2928,6 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
     padding-inline: 2vw;
   }
   .call-page[data-board="true"] .board-title { font-size: clamp(28px, 2.3vw, 72px); }
-  .call-page[data-lesson="true"] .lesson-caption span { font-size: clamp(19px, 1.45vw, 50px); }
-  .call-page[data-lesson="true"] .lesson-caption[data-who="user"] span { font-size: clamp(16px, 1.15vw, 38px); }
-  .call-page[data-lesson="true"] .lesson-caption { max-width: 100%; }
   .call-page[data-lesson="true"] .lesson-captions { min-height: 52px; }
   .call-page[data-lesson="true"] .board-top { padding-top: 8px; }
   .call-page[data-lesson="true"]:is([data-call="connected"], [data-call="ending"]) .topbar { top: max(20px, calc(env(safe-area-inset-top) + 8px)); }
@@ -2936,7 +2936,6 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 }
 @media (min-width: 1200px) and (max-height: 820px) {
   html[data-tv-layout="full"] .call-page[data-lesson="true"] .stage { --avatar-size: 100px !important; }
-  html[data-tv-layout="full"] .call-page[data-lesson="true"] .lesson-mode button[role="radio"] { min-height: 40px; padding-block: 5px; }
 }
 .board-body[data-cinema] {
   padding: 18px 30px 18px 42px;

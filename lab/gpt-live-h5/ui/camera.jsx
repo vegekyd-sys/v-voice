@@ -65,7 +65,7 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
   const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
   close.current = onClose;
-  const [lens,setLens] = useState({facing:'environment',deviceId:''});
+  const [lens,setLens] = useState(() => ({facing:onFrame ? 'user' : 'environment',deviceId:''}));
   const [ready,setReady] = useState(false), [canFlip,setCanFlip] = useState(false);
   const [mirrored,setMirrored] = useState(false), [error,setError] = useState('');
   const [delivered,setDelivered] = useState(false), [preview,setPreview] = useState('');

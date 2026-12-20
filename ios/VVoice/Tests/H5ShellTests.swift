@@ -271,6 +271,13 @@ import VVoiceCore
         host.update(H5Snapshot.make(call, visible: true), foreground: true)
         let labels = "[...document.querySelectorAll('.turn.user .turn-who')].map(x=>x.textContent).join('|')"
         try await until { try await web.evaluateJavaScript(labels) as? String == "你|说话人 B|说话人 B · 仅倾听" }
+        let group = "document.querySelector('.fold-label')"
+        try await until { try await web.evaluateJavaScript("\(group)?.textContent.trim()") as? String == "已收起 1 句" }
+        let folded = try await web.evaluateJavaScript(labels) as? String
+        XCTAssertEqual(folded, "你|说话人 B")
+        _ = try await web.evaluateJavaScript("\(group).click()")
+        try await until { try await web.evaluateJavaScript(labels) as? String == "你|说话人 B|说话人 B · 仅倾听" }
+        _ = try await web.evaluateJavaScript("\(group).click()")
         let status = try await web.evaluateJavaScript("document.querySelector('.ear-state')?.textContent") as? String
         XCTAssertEqual(status, "2 条声线")
         _ = try await web.evaluateJavaScript("document.querySelector('.ear-toggle').click()")
