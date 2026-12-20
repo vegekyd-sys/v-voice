@@ -1,0 +1,32 @@
+{
+  "version": "voice-conversation.20261220.1",
+  "verifiedAt": "2026-12-20T23:35:35+08:00",
+  "sourceCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
+  "mergePRs": [
+    472
+  ],
+  "previousRunningCommit": "0227fcf89bbc466d8622564c800450dce29bcd1f",
+  "filesSha256": "56696ba8177a82eb5aeedd24ee3da6c3abaf85e119f700b9b9143a13a2ec0ce4",
+  "iosShellRevision": "41377aa783848640111a4aa8c3a81452fe915040269112fe9989498179b83ba8",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 23:34:57 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 23:35:05 CST"
+    }
+  },
+  "validation": [
+    "主分支 CI 通过。双节点产物和运行版本一致，通话准入已恢复，Gateway 身份保持不变。正式站点 iOS 页面包和逐文件校验通过。",
+    "Candidate 页面验证覆盖旁话合并收起、展开与恢复，iOS 模拟器 13 项页面测试通过。用户已在私人 Candidate 通话验收 UI。",
+    "正式网页与电视入口引用的脚本和公共样式逐字节匹配发布包。"
+  ],
+  "limits": [
+    "未重新进行线上真机通话或电视实机测试。未更新原生二进制或设备固件。"
+  ]
+}

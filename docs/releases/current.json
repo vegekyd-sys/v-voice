@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-room-20261220",
-  "version": "voice-ultra-room.20261220.1",
-  "entryCommit": "0227fcf89bbc466d8622564c800450dce29bcd1f",
-  "deviceEntryCommit": "0227fcf89bbc466d8622564c800450dce29bcd1f",
-  "filesSha256": "c97793c3300a8d600cc0fc75a77ae6df28eddb73b3f6a6b4ba1ddf99b3178f66",
-  "registration": "voice-ultra-room-20261220/release.json",
-  "previousEntryCommit": "f3a2f326b095246c7c38d3e8e258175314314c62",
+  "release": "voice-conversation-20261220",
+  "version": "voice-conversation.20261220.1",
+  "entryCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
+  "deviceEntryCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
+  "filesSha256": "56696ba8177a82eb5aeedd24ee3da6c3abaf85e119f700b9b9143a13a2ec0ce4",
+  "registration": "voice-conversation-20261220/release.json",
+  "previousEntryCommit": "0227fcf89bbc466d8622564c800450dce29bcd1f",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-20T21:18:39+08:00",
-  "runtimeDifference": "Ultra 在 iOS 展示多人字幕和可恢复的仅倾听标记。音频积压后可自动恢复声学断句检测。"
+  "validatedAt": "2026-12-20T23:35:35+08:00",
+  "runtimeDifference": "共用通话页面合并收起旁话，优化讲解与视频字幕和讲解人切换，视频通话默认使用前置摄像头。"
 }
