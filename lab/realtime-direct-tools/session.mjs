@@ -730,7 +730,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
     return e.type==='device.result'?s.deviceRequests?.receive(e)??false:false;
   }
-  async function reserve({model,sessionKey,improv=null,ownerMedia=false,registeredPhone=false,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,resumeScope=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
+  async function reserve({model,sessionKey,improv=null,ownerMedia=false,registeredPhone=false,groupPhone=null,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,resumeScope=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
     if(nativeRuntimeVersion!==undefined&&(nativeRuntimeVersion!==1||surface!=='phone'))throw Error('Unsupported native runtime');
     const deviceActions=normalizeDeviceActions(terminalAdapter?{version:1,capabilities:terminalAdapter.capabilities()}:nativeDeviceActions??(nativeLocationVersion===1?{version:1,capabilities:{'location.current':{status:'prompt'}}}:undefined));
     if(nativeLocationVersion!==undefined&&(nativeLocationVersion!==1||surface!=='phone'||nativeRuntimeVersion!==1))throw Error('Unsupported native location');
@@ -750,10 +750,18 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
     const s={improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
-    // A dedicated owner session is checked again here, even on a forged function call.
+    // The call stays in its group. Only the phone invocation is bound to
+    // the authenticated owner's private device, never to a shared group RPC.
+    const groupGrant=groupPhone && sessionBound && agentId==='makaron' &&
+      groupPhone.groupKey===sessionKey && /^agent:makaron:feishu:group:oc_[A-Za-z0-9]+$/u.test(sessionKey) &&
+      typeof groupPhone.invoke==='function' && (actorScoped
+        ? toolIdentity?.openId && groupPhone.ownerKey==='agent:makaron:feishu:direct:'+toolIdentity.openId
+        : ownerMedia) ? groupPhone : null;
     const personalPhone=actorScoped ? registeredPhone===true&&sessionBound&&toolIdentity?.openId&&sessionKey==='agent:makaron:feishu:direct:'+toolIdentity.openId : ownerMedia;
-    s.iphone=personalPhone&&surface==='phone'&&!unidentified&&!publicVoice&&!lessonGuest&&!teachLesson
-      &&iphone?.configured?.(sessionKey,agentId)===true?iphone:null;
+    s.phoneOwnerKey=groupGrant?.ownerKey ?? sessionKey;
+    s.iphone=(groupGrant||personalPhone)&&surface==='phone'&&!unidentified&&!publicVoice&&!lessonGuest&&!teachLesson
+      &&iphone?.configured?.(s.phoneOwnerKey,agentId)===true?iphone:null;
+    s.groupPhoneInvoke=s.iphone && groupGrant?.invoke;
     s.tailKey=traitsFor(model).resumePlayback
       ? resumeScope&&!unidentified&&!teachLesson ? JSON.stringify([model,sessionKey,resumeScope]) : null
       : sessionKey;
@@ -1378,7 +1386,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(callError)throw Error(callError);
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
         if(IPHONE_TOOL_NAMES.has(call.name)){
-          if(!s.iphone||!s.toolNames?.has(call.name)||s.goal||s.teachLesson||s.iphone.configured(s.sessionKey,s.agentId)!==true)throw Error('当前通话不能操作手机');
+          if(!s.iphone||!s.toolNames?.has(call.name)||s.goal||s.teachLesson||s.iphone.configured(s.phoneOwnerKey,s.agentId)!==true)throw Error('当前通话不能操作手机');
           const args=iphoneCall(call.name,call.args);
           const job=phoneJob=s.phoneJob={task:args.task,turn:requestTurn,active:true,status:'connecting'};
           const started=performance.now();
@@ -1392,7 +1400,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           }
           try {
             const outcome=await s.iphone.run(args,{
-              invoke:gatewayInvoke({gateway:s.gateway,agentId:s.agentId,sessionKey:s.sessionKey}),
+              invoke:s.groupPhoneInvoke ?? gatewayInvoke({gateway:s.gateway,agentId:s.agentId,sessionKey:s.sessionKey}),
               turnToInvokeMs:requestTurn?Math.max(0,Date.now()-Date.parse(requestTurn.receivedAt)):null,
               signal:controller.signal,callEnded:()=>s.hungUp===true,onStage:(stage,options={})=>{
                 if(!live())return;

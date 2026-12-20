@@ -36,7 +36,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,iphone:options.iphone,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,registeredPhone:options.registeredPhone,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
+ const reservation=await service.reserve({model,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,registeredPhone:options.registeredPhone,groupPhone:options.groupPhone,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -5111,6 +5111,20 @@ test('iPhone task uses the pinned personal DM for the native iOS owner and keeps
  assert(declared(reentered));
  reentered.call('iphone_task',{task:'打开计算器'},'phone-2');
  assert(await until(()=>reentered.invocations.some(x=>x.name==='iphone_ask_poki'&&x.sessionKey===key)));
+ const groupKey='agent:makaron:feishu:group:oc_backup', sent=[];
+ const groupPhone={groupKey,ownerKey:key,invoke:async args=>{sent.push(args);return (await receive()).output.details.structuredContent;}};
+ const opts={...actor,registeredPhone:false,sessionKey:groupKey,groupPhone};
+ const group=await fixture(receive,'grok',opts);t.after(()=>group.service.dispose());
+ assert(declared(group));
+ group.call('iphone_task',{task:'播放示例歌'},'group-phone');
+ assert(await until(()=>sent.length===1));
+ assert.deepEqual(sent,[{task:'播放示例歌'}]);
+ assert.equal(group.invocations.filter(x=>x?.name==='iphone_ask_poki').length,0);
+ for(const diff of [{groupPhone:null},{toolIdentity:{openId:'ou_other'}},{sessionBound:false},
+   {unidentified:true},{sessionKey:groupKey+'2'},{groupPhone:{...groupPhone,ownerKey:key+'2'}}]){
+   const denied=await fixture(receive,'grok',{...opts,...diff});t.after(()=>denied.service.dispose());
+   assert.equal(declared(denied),false);
+ }
  for(const diff of [{toolIdentity:{openId:'ou_other'}},{registeredPhone:false},{sessionBound:false},{sessionKey:key+'2'},{unidentified:true}]){
   const other=await fixture(receive,'grok',{...actor,...diff});t.after(()=>other.service.dispose());
   assert(!declared(other));
