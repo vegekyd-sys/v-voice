@@ -5152,7 +5152,7 @@ test('an iPhone job stays quiet through all three Seed progress intervals and de
 
 const phoneReceipt=answer=>({ok:true,output:{details:{structuredContent:{taskId:'fixture',status:'ok',...answer}}}});
 const phoneTurn=(f,text,id)=>f.event({type:'conversation.item.input_audio_transcription.completed',transcript:text,item_id:id});
-const phoneFunction=(f,id,name='iphone_task')=>f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name,arguments:JSON.stringify(name==='iphone_task'?{task:'另一个示例任务'}:{question:'另一个示例任务'})}]});
+const phoneFunction=(f,id,name='iphone_task',task='另一个示例任务')=>f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name,arguments:JSON.stringify(name==='iphone_task'?{task}:{question:'另一个示例任务'})}]});
 
 for(const model of ['seedrealtime','seeduplex']){
  test(model+' iPhone dispatches on the first admitted turn without a model call and suppresses unsupported speech and duplicate actions',async t=>{
@@ -5188,7 +5188,7 @@ for(const model of ['seedrealtime','seeduplex']){
   finish.resolve(phoneReceipt({state:'done',text:'已显示模拟表盘',ms:40}));
   assert(await until(()=>spoken().includes('已显示模拟表盘')));
   phoneTurn(f,'怎么还没好','follow');
-  phoneFunction(f,'after-terminal');
+  phoneFunction(f,'after-terminal','iphone_task','在手机上打开示例时钟');
   await delay(10);
   assert.equal(starts().length,1);
   assert(!f.invocations.some(a=>a.question));
@@ -5209,8 +5209,10 @@ test('Seed iPhone turn gates recover ordinary conversation, ask only on ambiguit
  f.event({type:'response.output_text.done',response_id:'r',text:'普通回答'});
  first.resolve('dispatch');
  assert(await until(()=>f.client.sent.some(e=>e.text==='普通回答')));
- phoneTurn(f,'必要对象不明确','c');phoneFunction(f,'premature');
- assert(await until(()=>f.upstream.sent.some(e=>e.text?.includes('还没派单'))));
+ phoneTurn(f,'必要对象不明确','c');
+ f.event({type:'response.output_text.done',response_id:'question',text:'你指的是哪一个？'});
+ assert(await until(()=>f.client.sent.some(e=>e.text==='你指的是哪一个？')));
+ assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'));
  phoneTurn(f,'新请求','d');
  await f.service.close(f.reservation.voiceSessionId);
  assert(!f.audit.some(e=>e.type==='tool.call'&&e.name==='iphone_task'));
@@ -5275,5 +5277,59 @@ test('Seed simultaneous native and host paths submit once and never claim an off
   assert(!f.upstream.sent.some(e=>JSON.stringify(e).includes('working')));
   assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('没有连到')));
   assert(!f.client.sent.some(e=>e.stage==='手机操作'));
+ }
+});
+
+for(const model of ['seedrealtime','seeduplex']){
+ test(model+' iPhone native calls win before and after every decision without a premature receipt',async t=>{
+  const {createIphoneCaller}=await import('../../lib/iphone/worker.mjs');
+  const {phoneJudge}=await import('../../lib/iphone/turns.mjs');
+  for(const first of ['tool','decision'])for(const route of ['clarify','unavailable','other','native','dispatch','follow']){
+   const decision=Promise.withResolvers(),ack=Promise.withResolvers();
+   const iphone={configured:()=>true,...createIphoneCaller({checkEveryMs:1}),judge:phoneJudge({choose:()=>decision.promise})};
+   const f=await fixture(async a=>a.args.check?phoneReceipt({state:'done',text:'真实回执示例'}):ack.promise,model,
+     {iphone,ownerMedia:true,traitsFor:currentTraits,apiKeys:{[model]:'fixture'}});
+   t.after(()=>f.service.dispose());
+   const starts=()=>f.invocations.filter(a=>a.name==='iphone_ask_poki'&&a.args.task);
+   const decide=()=>decision.resolve(route==='unavailable'?null:{name:route,confidence:route==='clarify'?0.4:0.99});
+   phoneTurn(f,'在示例应用内打开第一个条目','one');
+   if(first==='decision'){decide();await delay(5);}
+   phoneFunction(f,'phone-native','iphone_task','原生模型补全的对象');
+   // Do not resolve the judge before verifying the actual service invocation.
+   assert.equal(starts()[0]?.args.task,'原生模型补全的对象',first+' '+route);
+   if(first==='tool')decide();
+   f.event({type:'response.output_text.done',text:'不可信接单提示',response_id:'r'});
+   f.event({type:'response.output_audio.delta',response_id:'r',delta:Buffer.alloc(960).toString('base64')});
+   phoneFunction(f,'duplicate');
+   await delay(3);
+   assert(!f.client.sent.some(e=>e.type==='audio'||e.text==='不可信接单提示'||e.stage==='手机操作'));
+   assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'||JSON.stringify(e).includes('working')));
+   ack.resolve(phoneReceipt({status:'working',state:'working'}));
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.status==='done')));
+   phoneFunction(f,'late');
+   assert.equal(starts().length,1);
+   assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='真实回执示例'));
+  }
+ });
+}
+
+test('Ultra iPhone standard route is private to the enabled owner call, even with both chat adapters installed',async t=>{
+ const {iphoneFromEnv}=await import('../../lib/iphone/from-env.mjs');
+ const key='agent:makaron:feishu:direct:ou_fixture';
+ const attempts=[];
+ const chat=route=>async function*(){attempts.push(route);yield {type:'text',text:'好。'};};
+ for(const [enabled,tool,options,expected] of [
+  ['1','1',{},'standard'],['0','1',{},'fast'],[undefined,'1',{},'fast'],['1','0',{},'fast'],
+  ['1','1',{ownerMedia:false},'fast'],['1','1',{actorScoped:true},'fast'],['1','1',{sessionKey:key+'other'},'fast']
+ ]){
+  const iphone=iphoneFromEnv({VOICE_IPHONE_TOOL:tool,VOICE_IPHONE_OWNER_SESSION:key,VOICE_IPHONE_ULTRA_STANDARD:enabled},{log:{}});
+  const f=await fixture(undefined,'ultra',{ownerMedia:true,sessionKey:key,sessionBound:true,iphone,...options,
+   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+    chat:chat('fast'),iphoneChat:chat('standard'),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}});
+  t.after(()=>f.service.dispose());
+  const count=attempts.length;
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'普通示例',standard:true})),false);
+  assert(await until(()=>attempts.length>count));
+  assert.equal(attempts[count],expected);
  }
 });

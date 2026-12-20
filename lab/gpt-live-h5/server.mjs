@@ -1944,6 +1944,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
     // Only Ultra uses OpenRouter. The independent script writer and live board keep their providers.
+    const iphone=iphoneFromEnv();
     const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
       const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=ultraChatFromEnv(process.env);
@@ -1959,8 +1960,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         try { room=await roomTracker(process.env); }
         catch { console.warn('Room observer unavailable, using ordinary Ultra'); }
       }
-      console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast');
-      return {room,recorder,chat:route.chat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
+      const iphoneChat=iphone?.ultraStandard?ultraChatFromEnv(process.env,undefined,{standard:true})?.chat:null;
+      console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast',...(iphoneChat?['owner phone only: fireworks']:[]));
+      return {room,recorder,chat:route.chat,iphoneChat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.
@@ -1968,7 +1970,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const teach = lessons ? createTeachService({log:event=>console.info(JSON.stringify(event))}) : null;
     // "讲某某那堂课": find the published lesson by what the caller said, open it on the call, and let the lesson mode start.
     const playLesson = query => resolvePublishedLesson(lessons.store, query);
-    const iphone=iphoneFromEnv();
     if(iphone){
       const {phoneJudge}=await import('../../lib/iphone/turns.mjs');
       iphone.judge=phoneJudge({choose:decisionsKey?createDecisionsChooser({apiKey:decisionsKey,model:process.env.VOICE_GPT_LIVE_DECISIONS_MODEL}):null,complete:routerCompletionFromEnv()});

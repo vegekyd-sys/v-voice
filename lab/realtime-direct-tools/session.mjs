@@ -1256,7 +1256,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         const same=job.turn===s.latestUserTurn || job.turn?.id&&job.turn.id===s.latestUserTurn?.id;
         const repeat=job.task===call.args?.task?.trim?.() && performance.now()-job.ended<30000;
         if(job.active||same||repeat){
-          if(call.hostStarted==='phone'&&s.phoneTurns){
+          if(s.phoneTurns){
             const turn=s.latestUserTurn;
             afterReply(s,()=>{if(current(s)&&s.latestUserTurn===turn&&!s.userSpeaking)s.bridge.speakProgress(phoneFact(job)+'没有重复提交。',{caption:true,source:'phone-receipt'});});
           }
@@ -1947,7 +1947,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           } catch { /* An optional display must never interrupt the audio. */ }
         }};
       }
+      // Only the server-admitted personal DM may select the alternate route.
       const voiceOptions={...ultra,room,resume:s.resume,
+        chat:s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;

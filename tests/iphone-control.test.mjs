@@ -215,3 +215,45 @@ test('a delayed floor verdict cannot activate an old, superseded or cancelled iP
  turns.retire();held[2]();
  assert.deepEqual(requests,['当前示例']);
 });
+
+test('native, ambiguous and unavailable judgements cannot invent tasks or override normal dialogue',async()=>{
+ const {phoneTurns}=await import('../lib/iphone/turns.mjs');
+ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ for(const verdict of ['native','clarify','other','unavailable',null]){
+  const lines=[],audio=[],calls=[],repairs=[],interjections=[];
+  const turns=phoneTurns({judge:async()=>verdict??new Promise(()=>{}),nativeGraceMs:1,outputWaitMs:10,
+   live:()=>true,admit:fn=>fn(),job:()=>null,dispatch:t=>repairs.push(t),say:t=>interjections.push(t),
+   handled(){},audit(){},refuse(){assert.fail('independent call was vetoed');}});
+  const callbacks=turns.bind({onTranscript:(role,text)=>lines.push(text),onAudio:b=>audio.push(b),onToolCall:c=>calls.push(c)});
+  callbacks.onTranscript('user','合成请求',true);
+  callbacks.onTranscript('assistant','请问你指的是哪一项？',true);
+  callbacks.onAudio('ordinary');
+  await sleep(20);
+  assert.deepEqual(lines,['合成请求','请问你指的是哪一项？']);
+  assert.deepEqual(audio,['ordinary']);
+  assert.deepEqual(interjections,[]);
+  assert.deepEqual(repairs,[]);
+  callbacks.onToolCall({callId:'native',name:'iphone_task',args:{task:'完整任务'}});
+  assert.equal(calls.length,1);
+  callbacks.onAudio('pending');
+  assert.deepEqual(audio,['ordinary']);
+  turns.retire();
+ }
+});
+
+test('a native tool or cancellation before the repair deadline prevents concurrent or delayed submission',async()=>{
+ const {phoneTurns}=await import('../lib/iphone/turns.mjs');
+ for(const name of ['end_call','cancel_task','delegate_to_v','web_search','iphone_task']){
+  const calls=[],repairs=[];
+  const turns=phoneTurns({judge:async()=>'dispatch',nativeGraceMs:15,live:()=>true,admit:fn=>fn(),job:()=>null,
+   dispatch:t=>repairs.push(t),handled(){},audit(){},refuse(){assert.fail('should not veto');}});
+  const callbacks=turns.bind({onTranscript(){},onToolCall:c=>calls.push(c.name)});
+  callbacks.onTranscript('user','模拟请求',true);
+  await new Promise(resolve=>setImmediate(resolve));
+  callbacks.onToolCall({callId:'native',name,args:{task:'模拟任务'}});
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.deepEqual(calls,[name]);
+  assert.deepEqual(repairs,[]);
+  turns.retire();
+ }
+});
