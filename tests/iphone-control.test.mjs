@@ -257,3 +257,13 @@ test('a native tool or cancellation before the repair deadline prevents concurre
   turns.retire();
  }
 });
+
+test('a new call from the verified owner DM requires the same registered phone and chat',async()=>{
+ const {registeredPhoneDm}=await import('../lib/iphone/from-env.mjs');
+ const owner={agentId:'makaron',sessionKey:'agent:makaron:feishu:direct:ou_test',kind:'dm',nativeChatId:'oc_test',permissionProfile:'personal-tianyi'};
+ const binding={...owner,permissionProfile:'feishu-current',actorPrincipal:{appId:'app',tenantKey:'tenant',openId:'ou_test'},legacyBindings:[owner],gateway:{}};
+ assert.equal(registeredPhoneDm(binding),true);
+ for(const diff of [{gateway:null},{legacyBindings:[]},{legacyBindings:[{...owner,disabled:true}]},{kind:'group'},{nativeChatId:'oc_other'},{agentId:'other'},{actorPrincipal:{...binding.actorPrincipal,openId:'ou_other'}},{actorPrincipal:null},{permissionProfile:'unidentified'}]){
+  assert.equal(registeredPhoneDm({...binding,...diff}),false);
+ }
+});
