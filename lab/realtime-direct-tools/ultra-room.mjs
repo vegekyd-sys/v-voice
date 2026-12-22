@@ -227,6 +227,10 @@ export function recoverInterval(final,latest,previous,canUse,parallel,observed) 
   }
 }
 
+function confirmedVoice(p) {
+  return p?.code!=null || p?.localReference===true;
+}
+
 // WeSpeaker's streaming segments can span an entire piece of music or
 // a TV programme. Use ASR's dated, confirmed turns as short references in
 // that same audio. A match only advances timing. It grants no identity,
@@ -242,7 +246,7 @@ function voiceWindows(tracker,audio) {
   async function remember(p) {
     const duration=(p.wordEnd??p.end)-p.start;
     const n=Math.min(3,Math.floor(duration/1200));
-    if (!n || !p.person || p.code==null || p.streaming || !tracker.embed || p.person>8) return;
+    if (!n || !p.person || !confirmedVoice(p) || p.streaming || !tracker.embed || p.person>8) return;
     const previous=refs.get(p.person);
     if (previous?.length>=2 || sampled.has(p)) return;
     sampled.add(p);
@@ -363,7 +367,7 @@ function voiceWindows(tracker,audio) {
   return {remember,match,returning,switched,enclosed,firstReturn,ready:()=>refs.size>=2,clear(){generation++;refs.clear();}};
 }
 
-export function observeRoom({tracker, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause, now = () => performance.now()}) {
+export function observeRoom({tracker, localSpeakers=false, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause, now = () => performance.now()}) {
   let closed=false, at=0, active, latest, owner, consumed, lastPlayback=-Infinity, playbackEpoch=0, playbackId;
   const turns=[], gallery=new Map(), cloud=new Map();
   const notify=e=>{try{listening?.(e);}catch{}};
@@ -390,15 +394,17 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
   // stay available when the observer is absent or cannot keep up.
   const pauseAsr=requestPause && ((...args)=>!observer && requestPause(...args));
   // An actual exchange can span two acoustic windows. Only recently
-  // accepted ASR speakers count. Zero is an unassigned cluster.
+  // accepted speaker evidence counts. Cloud zero is an unassigned cluster.
+  // With local-only attribution, never count an unconfirmed draft as a turn.
   function exchangeSince(since) {
     let first;
     for (const turn of turns) {
       if (turn.end<=since || tentativeSpeech(turn)) continue;
       for (const p of turn.parts??[turn]) {
-        if (!(p.code>0 && p.end>since)) continue;
-        first??=p.code;
-        if (p.code!==first) return true;
+        const id=localSpeakers ? p.localReference && p.person : p.code;
+        if (!(id>0 && p.end>since)) continue;
+        first??=id;
+        if (id!==first) return true;
       }
     }
     return false;
@@ -825,16 +831,57 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     // Keep a word that has already begun with its speaker.
     return words.findIndex(w=>w.start>=centre);
   }
+  // With no cloud labels, split a *final* only where both local voices
+  // have consecutive verified windows and a matching word boundary.
+  // Keep an ambiguous sentence intact. This never commits a draft.
+  function localParts(t,u) {
+    if (!localSpeakers || !t.mixed || t.streaming || t.handoff || !t.windows || u?.text?.trim()!==t.text) return;
+    const runs=windowRuns(t.windows);
+    if (runs.length<2 || runs.some(r=>r.last-r.first<500) || runs[0].first>t.start+1200) return;
+    const words=alignedWords(u);
+    if (!words.length || words.some((w,i)=>i && w.start<words[i-1].start)) return;
+    const parts=[];
+    let from=0, start=t.start;
+    for (let i=1;i<runs.length;i++) {
+      const prev=runs[i-1], next=runs[i];
+      const index=windowEdge(words,prev.last,next.first);
+      const cut=words[index];
+      if (index<1 || cut.from<=from || cut.start>next.first+650 || cut.start<=start) return;
+      parts.push({person:prev.person,start,end:cut.start,text:t.text.slice(from,cut.from)});
+      from=cut.from;
+      start=cut.start;
+    }
+    // A third voice can arrive before the last window is identifiable.
+    // Do not attach its words to the preceding speaker.
+    const last=runs.at(-1), centre=last.last+650;
+    const segments=tracker.overlaps(start,t.end);
+    const same=s=>!s.ambiguous && gallery.get(s.speakerId)===last.person;
+    const match=segments.find(({segment:s})=>same(s) && s.startMs<=centre && (s.endMs??t.end)>=centre);
+    const tail=segments.find(({segment:s,ms})=>s.startMs>centre && ms>=320 && !same(s));
+    const unknown=tail && words.find(w=>w.start>=tail.segment.startMs-80);
+    const until=unknown?.start??t.end;
+    const covered=match ? match.segment.endMs??t.end : last.last+1300;
+    if (until-covered>1200 || (unknown && unknown.from<=from)) return;
+    if (unknown) {
+      parts.push({person:last.person,start,end:until,text:t.text.slice(from,unknown.from)});
+      parts.push({start:until,end:t.end,text:t.text.slice(unknown.from)});
+    } else parts.push({person:last.person,start,end:t.end,text:t.text.slice(from)});
+    return parts;
+  }
+  function windowRuns(windows) {
+    const runs=[];
+    for (const {start,person} of windows) {
+      if (runs.at(-1)?.person!==person) runs.push({person,first:start});
+      runs.at(-1).last=start;
+    }
+    return runs;
+  }
   function checkWindows(t) {
     // These are verified local windows. A separate bank of clean ASR
     // samples need not be ready for two already accepted local voices.
     if (!t.mixed || t.boundary || !t.previous || !onBoundary || !multiple() ||
         t.text!==t.stream?.text?.trim()) return;
-    const runs=[];
-    for (const {start,person} of t.windows) {
-      if (runs.at(-1)?.person!==person) runs.push({person,first:start});
-      runs.at(-1).last=start;
-    }
+    const runs=windowRuns(t.windows);
     if (runs.length<2 || runs.some(r=>r.last-r.first<500) || runs[0].first>t.start+1200) return;
     const tail=runs.at(-1);
     const seen=t.reviewedWindow;
@@ -965,7 +1012,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       if (overlap && (!pair.lead || !pair.who)) return;
       // Nothing heard only over V may establish a voice that can cut V.
       if (overSpeech && !turns.some(p=>!p.overlap && !p.playing && !p.handoff && !p.mixed &&
-          (p.parts??[p]).some(span=>span.code!=null && span.person===pair.who))) return;
+          (p.parts??[p]).some(span=>confirmedVoice(span) && span.person===pair.who))) return;
       const parts=streamingParts(t,before,pair.lead,phrase,pair.who);
       t.boundary={text:prefix,parts,start:t.start,end:last.end,wordEnd:last.end,voiceStart:first.start,
         via:'audio',overlap,epoch};
@@ -1081,7 +1128,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     // Across a gap there is no reason to require the *last* ASR speaker
     // to be the one that comes back.
     const recent=turns.at(-1), previous=recent?.parts?.at(-1)??recent;
-    const confirmed=previous?.person && previous.code!=null && !previous.mixed && !previous.streaming;
+    const confirmed=previous?.person && confirmedVoice(previous) && !previous.mixed && !previous.streaming;
     const known=multiple();
     // When both sides are already verified within this draft, an
     // ambiguous *previous* packet cannot disqualify the current one.
@@ -1197,7 +1244,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       // A second partial can continue the most recent ASR speaker
       // without continuing the question whose reply is still in flight.
       if (origin && origin!==last && !last.mixed && !last.parts &&
-          last.code!=null && different(origin,last.person)) return true;
+          confirmedVoice(last) && different(origin,last.person)) return true;
       return Boolean(last.ignored || last.parts || last.sections || last.mixed || !active?.who?.reliable ||
         !person(last) || person(last)!==person(active));
     },
@@ -1215,7 +1262,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
     // rolling window. It need not wait for the next audio packet.
     checkVoice,
     changed(t,final=false){
-      const id=final ? (!latest?.mixed && !latest?.parts && latest?.code!=null && latest.person) :
+      const id=final ? (!latest?.mixed && !latest?.parts && confirmedVoice(latest) && latest.person) :
         (active && !active.mixed && at-active.verifiedAt<480 && active.liveVoice);
       return different(t,id);
     },
@@ -1402,7 +1449,13 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
         delete t.endEvidence;
         delete t.stream; delete t.previous; delete t.reviewed; delete t.reviewedWindow; delete t.boundary; delete t.returnWindows;
         t.who=identify(t,tracker);
-        if (utterance?.parts) {
+        const local=localParts(t,utterance);
+        if (local) {
+          t.parts=local;
+          t.person=local[0].person;
+          t.who={};
+          t.mixed=null;
+        } else if (utterance?.parts) {
           t.mixed=null;
           const split=!utterance.parts.some(p=>p.streaming);
           t.parts=utterance.parts.map(p=>p.streaming?p:{...p,person:assign(p.code,identify(p,tracker).local,split)});
@@ -1437,12 +1490,20 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       latest.id=id;
       turns.push(latest);
       if (turns.length>24) turns.shift();
+      // Without cloud diarization, use only a clean, accepted, reliable
+      // acoustic segment for timing. Its call-local number is never a
+      // provider speaker code or a source of identity or tool authority.
+      if (localSpeakers && latest.who?.reliable && latest.who.local && !latest.playing &&
+          !latest.overlap && !latest.parts && !latest.mixed && !tentativeSpeech(latest)) {
+        latest.person=number(latest.who.local);
+        latest.localReference=true;
+      }
       // Cluster zero can be an unlabelled fragment. Do not enrol it
       // by number alone. A pair of distinct, reliable local segments
       // backing two accepted ASR spans can still establish the pair.
       const other=latest.parts?undefined:turns.findLast(t=>!t.parts && !t.mixed &&
-        t.code!=null && t.person!==latest.person);
-      const localPair=latest.code!=null && other?.code!==latest.code && other?.who?.reliable &&
+        confirmedVoice(t) && t.person!==latest.person);
+      const localPair=confirmedVoice(latest) && (localSpeakers || other?.code!==latest.code) && other?.who?.reliable &&
         latest.who?.reliable && other.who.local!==latest.who.local;
       if ((cloud.size>=2 || localPair) && !latest.mixed && !latest.handoff) {
         const spans=latest.parts??[latest];

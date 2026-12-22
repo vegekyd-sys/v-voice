@@ -535,7 +535,8 @@ export class UltraVoiceBridge {
     if (this.makeRoom) {
       try {
         this.asrClock=recognitionClock();
-        this.room=observeRoom({tracker:this.makeRoom(),listening:this.request.onListening,report:this.request.onDiagnostic,
+        this.room=observeRoom({tracker:this.makeRoom(),localSpeakers:this.asr.speakerInfo===false,
+          listening:this.request.onListening,report:this.request.onDiagnostic,
           listeningForChange:()=>this.input?.competing && (this.input.releaseDraft && this.input.draft?.readOnly || this.deferredResult?.origin),
           // Limit how long a competing *partial* can hide a receipt.
           // The checkpoint is not permission to speak or to run a tool.

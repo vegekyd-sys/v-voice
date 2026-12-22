@@ -68,6 +68,7 @@ export class QwenAsrStream {
   constructor({host, apiKey, endWindowMs, hotwords, onResult, onError, onClose, onWithdraw,
     createWebSocket = (url, options) => new WebSocket(url, options), setupTimeoutMs = 10000}) {
     this.url = endpoint(host);
+    this.speakerInfo = false; // Streaming 3.1 supplies word times but no diarization.
     this.makeSocket = () => createWebSocket(this.url, {
       headers:{Authorization:'Bearer ' + apiKey}, followRedirects:false, perMessageDeflate:false,
       handshakeTimeout:setupTimeoutMs, maxPayload:1024*1024,

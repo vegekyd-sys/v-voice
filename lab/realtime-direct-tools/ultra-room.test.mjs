@@ -2541,3 +2541,78 @@ test('Ultra carries the interrupted sentence, no tool or speaker state, and does
  assert.equal(b.lastWords(null).remaining,'');
  assert.equal(b.lastWords({...position,responseId:'retired'}).remaining,'');
 });
+
+// Synthetic voice labels and timings only. Local tracking can supply
+// timing evidence for an ASR without diarization. It cannot create a new
+// cloud speaker ID, a new user turn, or change an existing provider path.
+for (const mode of ['local','volc','same','ambiguous','playback','short','draft']) {
+  test('room timing requires two confirmed local voices when ASR has no labels: '+mode,()=>{
+    const room=observeRoom({localSpeakers:mode!=='volc',tracker:{push(){},close(){},overlaps:(a,b)=>[
+      {ms:b-a,segment:{speakerId:a===0||mode==='same'?'one':'two',ambiguous:mode==='ambiguous'}},
+    ]}});
+    const duration=mode==='short'?700:1600;
+    for(const start of [0,2400]){
+      const text='发言';
+      room.push(Buffer.alloc(2400*32));
+      const final=!(start && mode==='draft');
+      room.hear({start,end:start+duration,text,final,playing:mode==='playback',
+        utterance:{start_time:start,end_time:start+duration,text,definite:final}});
+      if(final)assert.equal(room.accepted(String(start)).code,undefined);
+    }
+    assert.equal(room.recentExchange(),mode==='local');
+    room.reset();
+    assert.equal(room.recentExchange(),false);
+    room.close();
+  });
+}
+
+for (const mode of ['aligned','same','undated','misaligned','weak','other-asr','unknown-tail']) {
+  test('local word attribution preserves one final, punctuation and uncertainty: '+mode,async()=>{
+    const events=[];
+    const voices=['one','one','two',mode==='weak'?null:'two'];
+    const tracker={push(){},close(){},
+      overlaps:(start,end)=>{
+        if (start>=4000 && mode==='unknown-tail') return [
+          {ms:420,segment:{startMs:7570,endMs:null}},
+        ];
+        if (start>=4000) return [];
+        return [{ms:end-start,segment:{speakerId:start===0?'one':'two'}}];
+      },
+      verifyWindow:async()=>mode==='same'?'one':voices.shift(),
+    };
+    const room=observeRoom({localSpeakers:mode!=='other-asr',tracker,listening:e=>events.push(e)});
+    for (const start of [0,2000]) {
+      room.hear({start,end:start+1400,text:'一段声音',final:true});
+      room.accepted(String(start));
+    }
+    const tail=mode==='unknown-tail';
+    const text='你好，Bonjour !'+(tail?'再说。':'');
+    room.push(Buffer.alloc(8300*32));
+    for (const end of [5300,5900,6800,7400]) {
+      room.hear({start:4000,end,text,final:false});
+      await settle();
+    }
+    const words=mode==='undated'?[]:[
+      {text:'你好',start_time:4000,end_time:5590},
+      {text:mode==='misaligned'?'not-in-text':'Bonjour',start_time:5650,end_time:7490},
+      ...(tail?[{text:'再说',start_time:7580,end_time:7990}]:[]),
+    ];
+    room.hear({start:4000,end:tail?8000:7500,text,final:true,utterance:{text,words}});
+    const m={role:'user',content:text};
+    const turn=room.accepted('final');
+    room.remember(m,turn);
+    const parts=room.sections(m);
+    assert.equal(m.content,text);
+    if (mode==='aligned'||tail) {
+      assert.deepEqual(parts.map(p=>[p.text,p.person]),[
+        ['你好，',1],['Bonjour !',2],...(tail?[['再说。',undefined]]:[]),
+      ]);
+      assert.equal(parts.map(p=>p.text).join(''),text);
+      assert.ok(parts.every(p=>p.code===undefined));
+      const labeled=events.filter(e=>e.turnId==='final'&&e.kind==='participant');
+      assert.equal(labeled.length,1);
+      assert.equal(labeled[0].spans.at(-1).end,text.length);
+    } else assert.equal(turn.parts,undefined);
+    room.close();
+  });
+}
