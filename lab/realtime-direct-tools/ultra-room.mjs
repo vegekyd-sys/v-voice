@@ -1370,6 +1370,7 @@ export function observeRoom({tracker, listening, report, listeningForChange, wai
       log({kind:'first-pass'});
       return active.text;
     },
+    discardPreview:endPreview,
     hear({start,end,text,final,playing,wordEnd,utterance}) {
       if (closed) return;
       try {

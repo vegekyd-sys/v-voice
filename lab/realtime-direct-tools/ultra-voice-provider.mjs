@@ -480,8 +480,8 @@ export function ultraFloorNote(position, room = false) {
 
 export class UltraVoiceBridge {
   /**
-   * `chat`: createUltraChat(...); `speak`: createUltraSpeech(...); `createAsr(options)`: a VolcAsrStream (by default
-   * one on `asrKey`). `endWindowMs`: the quiet that ends the caller's utterance. `speculateMs`: how long the
+   * `chat`: createUltraChat(...); `speak`: createUltraSpeech(...); `createAsr(options)`: one streaming recognizer (default
+   * VolcAsrStream on `asrKey`). `endWindowMs`: the quiet that ends the caller's utterance. `speculateMs`: how long the
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
@@ -525,6 +525,7 @@ export class UltraVoiceBridge {
       // The application name is vocabulary for this ASR session only.
       ...(this.makeRoom ? {hotwords:['V Voice']} : {}),
       onResult: event => { try { this.heard(event); } catch (error) { this.fail(error); } },
+      onWithdraw: () => this.withdrawRecognition(),
       onError: () => this.fail(Error('语音识别连接失败')), onClose: () => { if (!this.closed) this.fail(Error('语音识别连接已关闭')); }});
     await this.asr.connect();
     if (this.closed) { this.asr.close(); throw Error('通话已结束'); }
@@ -926,6 +927,28 @@ export class UltraVoiceBridge {
         preview(outcome);
       }
     }
+  }
+
+  // A recognizer can retract all text at a sentence boundary. End the
+  // preview without inventing a caller turn, transcript, or tool request.
+  withdrawRecognition() {
+    if (this.closed || this.held) return;
+    this.room?.discardPreview();
+    this.echoOverV = false;
+    if (!this.input) return;
+    const input = this.input;
+    this.input = null;
+    this.floor = null;
+    input.releaseDraft?.();
+    const draft = this.speculation;
+    this.speculation = null;
+    clearTimeout(draft?.timer);
+    draft?.controller?.abort();
+    this.request.onInputCaption?.('');
+    this.request.onInputSpeech?.(false, {recognized:false});
+    this.request.onEvent?.({type:'input_audio_buffer.speech_stopped'});
+    if (this.afterTools?.due) this.answerWaitingCaller(this.afterTools);
+    this.flushQueue();
   }
 
   utteranceEnded(text, {start = null, end = null} = {}) {
