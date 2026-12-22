@@ -81,39 +81,64 @@ test('a service without the page feature, or with no default, changes nothing', 
   assert.deepEqual(none.chosen, []); assert.equal(none.f.state, 'done');
 });
 
-// 12/05 (Tianyi): the App, and so the island, starts on the default unless the person picked another model; then on the
-// one picked last. The page cannot keep it (its web view forgets on close), so the service does.
-function remembering({defaultModel = 'seedrealtime', chosen = null} = {}) {
-  const told = [], picked = [];
-  const f = createDefaultModelFollower({
-    fetchDefault: async () => ({defaultModel, chosen}),
-    choose: async id => { picked.push(id); },
-    remember: async (model, callID) => { told.push([model, callID]); },
-  });
-  return {f, told, picked};
-}
+// Native snapshots carry availability, not the relay transport used by the web catalog.
+const appModels = [...catalog, {id:'ultra', label:'Ultra', available:true, directVision:true}];
+const home = (over = {}) => idle({models:appModels, ...over});
 
-test('the model the caller picked last stands over the default; one no longer offered gives way to it', async () => {
-  const a = remembering({chosen: 'gpt-live-11'});
-  a.f.observe(idle({model: 'seeduplex'})); await settle();
-  assert.deepEqual(a.picked, ['gpt-live-11']);
-  const b = remembering({chosen: 'grok'});
-  b.f.observe(idle({model: 'seeduplex'})); await settle();
-  assert.deepEqual(b.picked, ['seedrealtime'], 'grok is not in this catalog: the default');
+test('the service default wins over stale saved choices without filtering native models a second time', async () => {
+  for (const model of ['seeduplex', 'ultra']) {
+    const picks = [];
+    const f = createDefaultModelFollower({
+      fetchDefault: async () => ({defaultModel:'ultra', chosen:'seeduplex'}),
+      choose: async id => picks.push(id),
+    });
+    f.observe(home({model})); await settle();
+    assert.deepEqual(picks, model === 'ultra' ? [] : ['ultra']);
+  }
 });
 
-test('a pick on the page or in the App\'s own menu is told to the service; the page\'s own move to the default is not', async () => {
-  const {f, told, picked} = remembering();
-  f.observe(idle({model: 'seeduplex'})); await settle();
-  assert.deepEqual(picked, ['seedrealtime']);
-  f.observe(idle({model: 'seedrealtime'})); await settle();
-  assert.deepEqual(told, [], 'the move to the default is the page\'s, not a pick');
-  f.chosen('gpt-live-11'); await settle();
-  f.observe(idle({model: 'gpt-live-11'})); await settle();
-  assert.deepEqual(told, [['gpt-live-11', 'page-1']]);
-  // Picked in the App's own menu: the App's model changes by itself.
-  f.observe(idle({model: 'seeduplex'})); await settle();
-  assert.deepEqual(told, [['gpt-live-11', 'page-1'], ['seeduplex', 'page-1']]);
+test('a manual choice lasts for one call; every return to idle follows the current default once', async () => {
+  const {f, asked, chosen} = follower('ultra');
+  f.observe(home({model:'ultra'})); await settle();
+  let previous = 'page-1';
+  for (const callID of ['call-1','call-2']) {
+    f.chosen();
+    f.observe(home({callID:previous})); await settle();
+    const before = asked.length;
+    for (const phase of ['connected','reconnecting','ending']) {
+      f.observe(home({callID, active:phase !== 'ending', phase})); await settle();
+    }
+    assert.equal(asked.length, before);
+    f.observe(home({callID, phase:'ended'})); await settle();
+    f.observe(home({callID, phase:'ended', model:'ultra'})); await settle();
+    assert.equal(asked.length, before + 1);
+    previous = callID;
+  }
+  assert.deepEqual(chosen, ['ultra','ultra']);
+});
+
+test('a background call may finish without an active snapshot; a late default cannot override a new pick', async () => {
+  const picks = [], pending = [];
+  const f = createDefaultModelFollower({
+    fetchDefault: () => new Promise(resolve => pending.push(resolve)),
+    choose: async id => picks.push(id),
+  });
+  f.observe(home()); await settle();
+  f.observe(home({callID:'other',phase:'ended'})); await settle();
+  pending[0]({defaultModel:'seedrealtime'}); await settle();
+  assert.deepEqual(picks, []);
+  f.chosen(); pending[1]({defaultModel:'ultra'}); await settle();
+  assert.deepEqual(picks, []);
+});
+
+test('no model switch during a cold call; a future default works without a client allowlist', async () => {
+  const {f,asked,chosen} = follower('future-relay');
+  f.observe(home({active:true,phase:'connected',model:'ultra'})); await settle();
+  assert.deepEqual(asked, []);
+  f.observe(home({phase:'ended',models:builtIn})); await settle();
+  assert.deepEqual(chosen, []);
+  f.observe(home({phase:'ended',models:[...catalog,{id:'future-relay',available:true}]})); await settle();
+  assert.deepEqual(chosen, ['future-relay']);
 });
 
 test('the service keeps each caller\'s pick in a private file, model ids only', async () => {

@@ -229,6 +229,13 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ios-default.20261222.1',date:'2026-12-22',
+    title:'iPhone 挂断后恢复默认模型',status:'released',
+    items:[
+      '修复 App 自动选择模型时跳过 Ultra 的问题。手动切换只影响下一通，挂断后回到服务默认模型。',
+    ],
+  },
+  {
     version:'voice-conversation.20261220.1',date:'2026-12-20',
     title:'多人通话时，旁话自动收起',status:'released',
     items:[
