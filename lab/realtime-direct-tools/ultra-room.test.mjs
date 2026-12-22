@@ -2566,6 +2566,28 @@ for (const mode of ['local','volc','same','ambiguous','playback','short','draft'
   });
 }
 
+test('a reliable final from a known local voice can confirm a change before acceptance without training on it',()=>{
+  for (const mode of ['known','new','same','short','ambiguous','playing','volc']){
+    let voice='a',ambiguous=false;
+    const room=observeRoom({localSpeakers:mode!=='volc',tracker:{
+      push(){},close(){},overlaps:(a,b)=>[{ms:b-a,segment:{speakerId:voice,ambiguous}}],
+    }});
+    const accept=(who,start)=>{
+      voice=who;
+      room.hear({start,end:start+1400,text:'一句',final:true});
+      return room.accepted(String(start));
+    };
+    accept('a',0);
+    const origin=accept('b',2000);
+    voice=mode==='new'?'c':mode==='same'?'b':'a';
+    ambiguous=mode==='ambiguous';
+    room.hear({start:4000,end:mode==='short'?4490:5400,text:'另一句',final:true,playing:mode==='playing'});
+    assert.equal(room.changed(origin,true),mode==='known',mode);
+    assert.equal(room.changed(origin),false,mode);
+    room.close();
+  }
+});
+
 for (const mode of ['aligned','same','undated','misaligned','weak','other-asr','unknown-tail']) {
   test('local word attribution preserves one final, punctuation and uncertainty: '+mode,async()=>{
     const events=[];

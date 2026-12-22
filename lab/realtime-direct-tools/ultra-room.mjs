@@ -637,6 +637,10 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     cloud.set(code,id);
     return id;
   }
+  function localReference(t) {
+    return localSpeakers && t?.who?.reliable && t.who.local && !t.playing &&
+      !t.overlap && !t.parts && !t.mixed && !tentativeSpeech(t);
+  }
   function person(t) {
     if (closed) return;
     if (t?.person) return t.person;
@@ -1262,7 +1266,11 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     // rolling window. It need not wait for the next audio packet.
     checkVoice,
     changed(t,final=false){
-      const id=final ? (!latest?.mixed && !latest?.parts && confirmedVoice(latest) && latest.person) :
+      // The correction check precedes accepted(). A known, reliable
+      // local final can confirm a change here without enrolling anyone,
+      // storing a voice sample or treating a partial as an accepted turn.
+      const id=final ? (!latest?.mixed && !latest?.parts && (confirmedVoice(latest) ? latest.person :
+        localReference(latest) && gallery.get(latest.who.local))) :
         (active && !active.mixed && at-active.verifiedAt<480 && active.liveVoice);
       return different(t,id);
     },
@@ -1493,8 +1501,7 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
       // Without cloud diarization, use only a clean, accepted, reliable
       // acoustic segment for timing. Its call-local number is never a
       // provider speaker code or a source of identity or tool authority.
-      if (localSpeakers && latest.who?.reliable && latest.who.local && !latest.playing &&
-          !latest.overlap && !latest.parts && !latest.mixed && !tentativeSpeech(latest)) {
+      if (localReference(latest)) {
         latest.person=number(latest.who.local);
         latest.localReference=true;
       }
