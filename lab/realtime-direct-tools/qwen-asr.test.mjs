@@ -5,6 +5,7 @@ import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as tick} from 'node:timers/promises';
+import {LIVE_TRANSLATE} from './qwen-live-transcript.mjs';
 import {QWEN_STREAMING, QwenAsrStream, qwenUtterance, ultraAsrFromEnv} from './qwen-asr.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
 import {recognitionClock} from './ultra-room.mjs';
@@ -23,7 +24,7 @@ function harness(extra={}) {
   socket.close = () => {socket.closed = true; socket.emit('close');};
   const stream = new QwenAsrStream({...workspace, hotwords:['V Voice'],
     createWebSocket:(url,opts) => {connection={url,opts};return socket;},
-    onResult:e => events.push(e.body.result.utterances[0]),
+    onResult:e => events.push(...e.body.result.utterances),
     onClose:() => updates.push('closed'), onWithdraw:() => updates.push('withdrawn'),
     onError:e => errors.push(e.message), ...extra});
   const receive = (event, sentence, header={}, usage) => socket.emit('message', Buffer.from(JSON.stringify({
@@ -59,6 +60,15 @@ test('Ultra remains Volc by default, explicit Qwen is server-side only, never a 
   assert.equal(JSON.stringify(selected),'{}');
   assert(selected.createAsr({}) instanceof QwenAsrStream);
   assert.notEqual(selected.createAsr({}).task,selected.createAsr({}).task);
+  assert.equal(selected.createAsr({}).estimateLanguage,undefined);
+  const live=await ultraAsrFromEnv({...env,VOICE_ULTRA_ASR:LIVE_TRANSLATE});
+  const {estimateLanguage}=live.createAsr({});
+  assert.equal(estimateLanguage('Hello! How are you today?'),'en');
+  assert.equal(estimateLanguage('Bonjour, comment allez-vous ?'),'fr');
+  assert.equal(estimateLanguage('明日は何時に会いますか？'),'ja');
+  assert.equal(estimateLanguage('안녕하세요. 오늘 기분이 어때요?'),'ko');
+  for (const text of ['上海闲话侬会讲伐？','普通话','OK','NBA','[lang:es]','x'.repeat(2049)])
+    assert.equal(estimateLanguage(text),undefined);
 });
 
 test('exact 3.1 streaming model on Singapore Workspace, no language lock, wait for task-started', async () => {
@@ -244,4 +254,176 @@ test('one Ultra session can revise French, withdraw a draft and switch to Japane
   bridge.close();
   assert.equal(trackers[0].closed,true);
   assert.equal(wire.socket.closed,true);
+});
+
+function live(options={}) {
+  const x=harness({...options,model:LIVE_TRANSLATE});
+  const send=(type,data={})=>x.socket.emit('message',Buffer.from(JSON.stringify({type,...data})));
+  const start=async()=>{
+    const ready=x.stream.connect();
+    x.socket.emit('open');
+    assert.equal(x.sent.length,0);
+    send('session.created',{session:{model:LIVE_TRANSLATE}});
+    const settings=x.sent[0].session;
+    assert.deepEqual(settings.output_modalities,['text']);
+    assert.equal(settings.audio.input.format.sample_rate,16000);
+    assert.equal(settings.audio.input.turn_detection.type,'speaker_detection');
+    send('session.updated',{session:{model:LIVE_TRANSLATE,...settings}});
+    await ready;
+  };
+  const begin=(item_id,audio_start_ms,speaker_id)=>send('input_audio_buffer.speech_started',{item_id,audio_start_ms,speaker_id});
+  const end=(item_id,audio_end_ms)=>send('input_audio_buffer.speech_stopped',{item_id,audio_end_ms});
+  const delta=(item_id,delta,event_id)=>send('conversation.item.input_audio_transcription.delta',{item_id,delta,event_id});
+  const done=(item_id,transcript)=>send('conversation.item.input_audio_transcription.completed',{item_id,transcript});
+  return {...x,send,start,begin,end,delta,done};
+}
+
+test('3.8 negotiates text-only SG realtime, streams one PCM source and ignores translations',async()=>{
+  const diagnostics=[];
+  const x=live({onDiagnostic:e=>diagnostics.push(e)});
+  await x.start();
+  assert.equal(x.connection().url,'wss://'+workspace.host+'/api-ws/v1/realtime?model='+LIVE_TRANSLATE);
+  assert.equal(x.connection().opts.followRedirects,false);
+  assert.deepEqual(diagnostics,[{stage:'ultra-asr-qwen',kind:'started',model:LIVE_TRANSLATE}]);
+  const pcm=Buffer.alloc(32002,3);
+  x.stream.append(pcm.subarray(0,600));
+  x.stream.append(pcm.subarray(600));
+  x.begin('a',120,2);
+  x.send('response.text.delta',{item_id:'a',delta:'English translation'});
+  x.send('conversation.item.created',{previous_item_id:'a',item:{id:'translation'}});
+  x.delta('translation','ignored');
+  x.delta('a','bon','token-a');
+  x.delta('a','bon','token-a');
+  x.delta('a','jour ');
+  x.end('a',840);
+  x.done('a','Bonjour !');
+  x.done('a','Duplicate');
+  x.send('response.done',{response:{usage:{input_tokens:13,output_tokens:8}}});
+  assert.deepEqual(diagnostics.at(-1),{stage:'ultra-asr-qwen',kind:'usage',inputTokens:13,outputTokens:8,seconds:1});
+  assert.deepEqual(x.events.map(r=>r.text),['bon','bonjour','Bonjour !']);
+  assert.deepEqual(x.events.at(-1),{definite:true,text:'Bonjour !',start_time:120,end_time:840,
+    additions:{source:'livetranslate',speaker_id:2}});
+  x.stream.finish();
+  assert.deepEqual(Buffer.concat(x.sent.filter(e=>e.type==='input_audio_buffer.append').map(e=>Buffer.from(e.audio,'base64'))),pcm);
+  assert.equal(x.sent.at(-1).type,'session.finish');
+  x.send('session.finished');
+  assert.deepEqual(x.updates,['closed']);
+  assert.deepEqual(x.errors,[]);
+});
+
+test('3.8 holds adjacent items in source order, including empty finals and reordered endpoints',async()=>{
+  const x=live();await x.start();x.stream.append(Buffer.alloc(32000*4));
+  x.begin('a',0,1);x.delta('a','侬');
+  x.begin('b',1200,4);x.delta('b','こんにちは');
+  x.end('b',1920);x.done('b','こんにちは。');
+  x.done('a','侬好呀。');
+  assert.deepEqual(x.events.map(e=>e.text),['侬']);
+  x.end('a',1200);
+  x.begin('c',2000,1);x.delta('c','stale');x.end('c',2900);x.done('c','');
+  x.begin('d',3000,'unsafe');x.end('d',3900);x.done('d','안녕하세요.');
+  assert.deepEqual(x.events.filter(e=>e.definite).map(e=>[e.text,e.additions.speaker_id]),
+    [['侬好呀。',1],['こんにちは。',4],['안녕하세요.',undefined]]);
+  assert.deepEqual(x.updates,['withdrawn']);
+  x.stream.close();
+  x.delta('d','late');
+  assert.equal(x.events.length,5);
+});
+
+test('a diarized input can begin with a bystander, and only Ultra chooses whether to answer',async t=>{
+  const audio=[],contexts=[];
+  let wire;
+  const bridge=new UltraVoiceBridge({tools:[],inputSampleRate:16000,wordless:'off',
+    onAudio:b=>audio.push(b.toString())},{
+    room:()=>({push(){},close(){},overlaps:()=>[]}),speculateMs:0,
+    createAsr:options=>{wire=live(options);return wire.stream;},
+    chat:async function*({messages}){
+      contexts.push(messages);
+      yield {type:'text',text:contexts.length===1?'-':'Bonjour !'};
+    },speak:async(text,{onPcm})=>onPcm(Buffer.from(text)),
+  });
+  t.after(()=>bridge.close());
+  const ready=bridge.connect();
+  await wire.start();
+  await ready;
+  bridge.sendAudio(Buffer.alloc(32000*3));
+  wire.begin('a',120,1);wire.end('a',1300);wire.done('a','旁白。');
+  await tick(80);
+  assert.deepEqual(audio,[]);
+  assert.match(contexts[0].at(-1).content,/免提现场/);
+  wire.begin('b',1600,1);wire.end('b',2600);wire.done('b','Bonjour !');
+  await tick(80);
+  assert.match(contexts[1].at(-1).content,/Bonjour/);
+  assert.match(audio.join(''),/Bonjour/);
+});
+
+test('3.8 keeps adjacent speakers together, preserves equal endings and ignores redelivered items',async()=>{
+  const packets=[];
+  const x=live({onResult:({body})=>packets.push(body.result.utterances)});
+  await x.start();
+  x.stream.append(Buffer.alloc(32000*5));
+  x.begin('a',80,1);x.end('a',800);x.done('a','Bonjour.');
+  x.begin('b',800,2);x.end('b',1800);x.done('b','Un café.');
+  assert.equal(packets.length,0);
+  x.begin('c',1400,3);x.end('c',1800);x.done('c','Et vous ?');
+  assert.equal(packets.length,1);
+  assert.deepEqual(packets[0].map(r=>[r.text,r.additions.speaker_id,r.start_time,r.end_time]),
+    [['Bonjour.',1,80,800],['Un café.',2,800,1800],['Et vous ?',3,1400,1800]]);
+  x.begin('c',1400,3);x.end('c',2100);x.done('c','duplicate');
+  x.begin('d',1700,1);x.end('d',4500);x.done('d','New ending');
+  assert.equal(packets.length,2);
+  assert.equal(packets.at(-1)[0].text,'New ending');
+  x.stream.close();
+});
+
+test('3.8 never publishes a hanging suffix, paused microphone or stale draft as a second answer',async t=>{
+  const x=live();await x.start();x.stream.append(Buffer.alloc(32000*6));
+  t.mock.timers.enable({apis:['setTimeout']});
+  x.begin('a',0,1);x.end('a',1200);x.done('a','First');
+  x.begin('b',1200,1);x.delta('b','unfinished');
+  assert.equal(x.events.length,0);
+  t.mock.timers.tick(3201);
+  assert.deepEqual(x.events.map(r=>[r.text,r.definite]),[['First',true],['unfinished',false]]);
+  x.end('b',4800);x.done('b','Done.');
+  x.begin('c',4900,1);x.end('c',5500);x.done('c','Cancelled');
+  x.stream.close();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(x.events.filter(e=>e.definite).map(e=>e.text),['First','Done.']);
+});
+
+test('3.8 coalesces continuous short segments with one label and never bridges a pause',async()=>{
+  const x=live();await x.start();x.stream.append(Buffer.alloc(32000*5));
+  x.begin('a',0,1);x.end('a',720);x.done('a','How');
+  x.begin('b',720,1);x.end('b',2000);x.done('b','are you?');
+  x.begin('c',2400,1);x.end('c',4000);x.done('c','Later.');
+  x.stream.finish();x.send('session.finished');
+  assert.deepEqual(x.events.filter(e=>e.definite).map(e=>[e.text,e.additions.speaker_id]),
+    [['How are you?',1],['Later.',1]]);
+});
+
+test('3.8 does not accept an unsolicited session acknowledgement',async()=>{
+  const x=live();const ready=x.stream.connect();
+  x.socket.emit('open');
+  x.send('session.updated',{session:{model:LIVE_TRANSLATE,output_modalities:['text'],
+    audio:{input:{format:{sample_rate:16000,type:'pcm'},turn_detection:{type:'speaker_detection'}}}}});
+  await assert.rejects(ready,/unexpected session/);
+  assert.equal(x.sent.length,0);
+});
+
+test('3.8 never sends microphone audio before config and fails closed on mismatched or broken sessions',async()=>{
+  const x=live();
+  const promise=x.stream.connect();
+  x.socket.emit('open');
+  x.send('session.created',{session:{model:LIVE_TRANSLATE}});
+  x.stream.append(Buffer.alloc(3200));
+  x.send('session.updated',{session:{...x.sent[0].session,model:LIVE_TRANSLATE,output_modalities:['text','audio']}});
+  await assert.rejects(promise,/unexpected session/);
+  assert.equal(x.sent.length,1);
+  const y=live();await y.start();
+  y.send('error',{error:{message:'sensitive'}});
+  assert.deepEqual(y.errors,['Qwen ASR session rejected']);
+  assert.equal(y.socket.closed,true);
+  const z=live();await z.start();
+  z.begin('a',200,1);
+  z.send('conversation.item.input_audio_transcription.failed',{item_id:'a',error:{message:'sensitive'}});
+  assert.deepEqual(z.errors,['Qwen ASR invalid result']);
 });

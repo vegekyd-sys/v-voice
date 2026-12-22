@@ -3,29 +3,44 @@
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {WebSocket} from 'ws';
+import {LIVE_TRANSLATE, LiveTranscript, liveSettings} from './qwen-live-transcript.mjs';
 
 export const QWEN_STREAMING = 'qwen-audio-3.1-asr-flash-streaming';
 
-function endpoint(host) {
+function endpoint(host, model) {
   // Only the Singapore Model Studio workspace endpoint may receive this key.
   if (typeof host !== 'string' || !/^ws-[a-z0-9-]{1,60}\.ap-southeast-1\.maas\.aliyuncs\.com$/.test(host))
     throw Error('Invalid Qwen ASR workspace');
-  return 'wss://' + host + '/api-ws/v1/inference';
+  return 'wss://' + host + '/api-ws/v1/' +
+    (model===LIVE_TRANSLATE ? 'realtime?model='+LIVE_TRANSLATE : 'inference');
 }
 
 export async function ultraAsrFromEnv(env) {
   const model = env.VOICE_ULTRA_ASR || 'volc';
   if (model === 'volc') return env.VOLCENGINE_ASR_API_KEY ? {asrKey:env.VOLCENGINE_ASR_API_KEY} : null;
-  if (model !== QWEN_STREAMING || !env.VOICE_QWEN_ASR_CONFIG) return null;
+  if (![QWEN_STREAMING,LIVE_TRANSLATE].includes(model) || !env.VOICE_QWEN_ASR_CONFIG) return null;
   try {
     const {host, apiKey} = JSON.parse(await readFile(env.VOICE_QWEN_ASR_CONFIG, 'utf8'));
     endpoint(host);
     if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{12,512}$/.test(apiKey)) return null;
-    return {createAsr:options => new QwenAsrStream({...options, host, apiKey})};
+    const estimateLanguage = model===LIVE_TRANSLATE ? await languageObserver() : undefined;
+    return {createAsr:options => new QwenAsrStream({...options, model, host, apiKey, estimateLanguage})};
   } catch {
     // Do not log JSON parse errors: the error may quote credential material.
     return null;
   }
+}
+
+// LiveTranslate's source transcript does not provide a reliable language
+// field. Give Ultra a local, fallible observation of the original text.
+// A Chinese script estimate says nothing about the spoken dialect.
+async function languageObserver() {
+  const {detectAll}=await import('tinyld');
+  return text=>{
+    if (typeof text!=='string' || text.length<4 || text.length>2048) return;
+    const [best]=detectAll(text);
+    if (best?.accuracy>=0.6 && best.lang!=='zh' && /^[a-z]{2}$/.test(best.lang)) return best.lang;
+  };
 }
 
 function parameters(endWindowMs, hotwords) {
@@ -65,17 +80,23 @@ const FRAME = 1280; // 40 ms of mono PCM16, independent of the client chunk size
 const MAX_QUEUE = 16000 * 2 * 5;
 
 export class QwenAsrStream {
-  constructor({host, apiKey, endWindowMs, hotwords, onResult, onError, onClose, onWithdraw, onDiagnostic,
+  constructor({host, apiKey, model=QWEN_STREAMING, endWindowMs, hotwords, estimateLanguage, onResult, onError, onClose, onWithdraw, onDiagnostic,
     createWebSocket = (url, options) => new WebSocket(url, options), setupTimeoutMs = 10000}) {
-    this.url = endpoint(host);
-    this.speakerInfo = false; // Streaming 3.1 supplies word times but no diarization.
+    this.model = model;
+    this.url = endpoint(host,model);
+    if (model===LIVE_TRANSLATE) {
+      this.estimateLanguage = estimateLanguage;
+      this.live = new LiveTranscript(row=>this.publish(row),onWithdraw);
+    }
+    this.speakerInfo = Boolean(this.live);
+    this.speakerTurns = Boolean(this.live);
     this.makeSocket = () => createWebSocket(this.url, {
       headers:{Authorization:'Bearer ' + apiKey}, followRedirects:false, perMessageDeflate:false,
       handshakeTimeout:setupTimeoutMs, maxPayload:1024*1024,
     });
     Object.assign(this, {onResult, onError, onClose, onWithdraw, onDiagnostic, setupTimeoutMs});
     this.task = randomUUID();
-    this.parameters = parameters(endWindowMs, hotwords);
+    if (!this.live) this.parameters = parameters(endWindowMs, hotwords);
     this.pending = Buffer.alloc(0);
     this.completed = 0;
     this.draft = 0;
@@ -97,10 +118,11 @@ export class QwenAsrStream {
         if (this.state === 'closed') return;
         if (this.state === 'opening') return this.fail('closed before setup');
         this.state = 'closed';
+        this.live?.close();
         this.onClose?.();
       });
       socket.on('open', () => {
-        if (this.state === 'opening') this.control('run-task', {
+        if (!this.live && this.state === 'opening') this.control('run-task', {
           task_group:'audio', task:'asr', function:'recognition',
           model:QWEN_STREAMING, parameters:this.parameters, input:{},
         });
@@ -108,15 +130,13 @@ export class QwenAsrStream {
       socket.on('message', data => {
         if (this.state === 'closed') return;
         try {
-          const {header, payload} = JSON.parse(data.toString());
+          const message = JSON.parse(data.toString());
+          if (this.live) return this.realtime(message,resolve);
+          const {header, payload} = message;
           if (header?.task_id !== this.task) return;
           switch (header.event) {
             case 'task-started':
-              if (this.state !== 'opening') return;
-              clearTimeout(this.timer);
-              this.state = 'running';
-              resolve(this);
-              this.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'started',model:QWEN_STREAMING});
+              this.started(resolve);
               break;
             case 'result-generated':
               if (this.state === 'running' || this.state === 'finishing') {
@@ -133,9 +153,7 @@ export class QwenAsrStream {
               }
               break;
             case 'task-finished':
-              if (this.state !== 'finishing') return this.fail('unexpected task end');
-              this.close();
-              this.onClose?.();
+              this.finished();
               break;
             case 'task-failed':
               this.fail('task rejected');
@@ -147,6 +165,57 @@ export class QwenAsrStream {
     return promise;
   }
 
+  started(resolve) {
+    if (this.state !== 'opening') return;
+    clearTimeout(this.timer);
+    this.state = 'running';
+    resolve(this);
+    this.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'started',model:this.model});
+  }
+
+  finished() {
+    if (this.state !== 'finishing') return this.fail('unexpected task end');
+    this.close();
+    this.onClose?.();
+  }
+
+  realtime(message,resolve) {
+    const {type,session,response} = message;
+    if (type==='error') return this.fail('session rejected');
+    if (type==='session.finished') {
+      if (this.state==='finishing') this.live.flush(true);
+      return this.finished();
+    }
+    if (this.state==='opening') {
+      if (type==='session.created') {
+        if (session?.model!==this.model || this.configured) return this.fail('unexpected model');
+        this.configured=true;
+        return this.send(this.liveFrame('session.update',{session:liveSettings()}));
+      }
+      if (type!=='session.updated') return;
+      const input=session?.audio?.input;
+      if (!this.configured || session?.model!==this.model || input?.format?.sample_rate!==16000 ||
+          input.format.type!=='pcm' || input.turn_detection?.type!=='speaker_detection' ||
+          session.output_modalities?.length!==1 || session.output_modalities[0]!=='text')
+        return this.fail('unexpected session');
+      return this.started(resolve);
+    }
+    if (type==='response.done') {
+      // Singapore reports cumulative counters including the translated text.
+      const {input_tokens,output_tokens}=response?.usage??{};
+      if ([input_tokens,output_tokens].every(n=>Number.isSafeInteger(n)&&n>=0))
+        this.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'usage',inputTokens:input_tokens,
+          outputTokens:output_tokens,seconds:Math.floor(this.live.sentBytes/32000)});
+      return;
+    }
+    this.live.accept(message);
+  }
+
+  publish(row) {
+    const utterances=Array.isArray(row)?row:[row];
+    if (this.state!=='closed') this.onResult?.({requestId:this.task, body:{result:{utterances}}});
+  }
+
   result(sentence) {
     const id = sentence?.sentence_id;
     if (!Number.isSafeInteger(id) || id <= this.completed || id < this.draft || sentence.heartbeat) return;
@@ -156,7 +225,7 @@ export class QwenAsrStream {
       if (!row && this.draft === id) this.onWithdraw?.();
       this.draft = 0;
     } else if (row) this.draft = id;
-    if (row) this.onResult?.({requestId:this.task, body:{result:{utterances:[row]}}});
+    if (row) this.publish(row);
   }
 
   send(data) {
@@ -164,6 +233,20 @@ export class QwenAsrStream {
     if (this.socket.bufferedAmount > MAX_QUEUE) return this.fail('audio backlog');
     try { this.socket.send(data); }
     catch { this.fail('send failed'); }
+  }
+
+  liveFrame(type, fields) {
+    return JSON.stringify({type,event_id:randomUUID(),...fields});
+  }
+
+  audio(bytes) {
+    if (!this.live) return this.send(bytes);
+    this.live.sentBytes+=bytes.length;
+    this.send(this.liveFrame('input_audio_buffer.append',{audio:bytes.toString('base64')}));
+  }
+
+  endFrame() {
+    return this.live ? this.liveFrame('session.finish') : this.controlFrame('finish-task',{input:{}});
   }
 
   controlFrame(action, payload) {
@@ -179,7 +262,7 @@ export class QwenAsrStream {
     const bytes = this.pending.length ? Buffer.concat([this.pending,pcm]) : pcm;
     let offset = 0;
     while (offset + FRAME <= bytes.length && this.state === 'running') {
-      this.send(bytes.subarray(offset, offset + FRAME));
+      this.audio(bytes.subarray(offset, offset + FRAME));
       offset += FRAME;
     }
     if (this.state === 'running') this.pending = Buffer.from(bytes.subarray(offset));
@@ -188,9 +271,9 @@ export class QwenAsrStream {
   finish() {
     if (this.state !== 'running') return;
     this.state = 'finishing';
-    if (this.pending.length) this.send(this.pending);
+    if (this.pending.length) this.audio(this.pending);
     this.pending = Buffer.alloc(0);
-    this.control('finish-task', {input:{}});
+    this.send(this.endFrame());
   }
 
   fail(reason) {
@@ -207,11 +290,12 @@ export class QwenAsrStream {
     if (this.state === 'opening') this.reject(error ?? Error('Qwen ASR closed'));
     const cancel = !error && this.state === 'running' && this.socket.readyState === WebSocket.OPEN;
     this.state = 'closed';
+    this.live?.close();
     this.pending = Buffer.alloc(0);
     // A hangup or hold has no consumer for late text. End the task
     // without flushing the partial microphone frame or waiting for results.
     if (cancel) {
-      try { this.socket.send(this.controlFrame('finish-task',{input:{}})); } catch { /* already closing */ }
+      try { this.socket.send(this.endFrame()); } catch { /* already closing */ }
     }
     this.socket?.close();
   }

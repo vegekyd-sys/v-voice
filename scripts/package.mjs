@@ -34,7 +34,7 @@ names.push('lab/pstn-bridge/phone-goal.mjs','lab/pstn-bridge/goal-voice.mjs','la
 // Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
 names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
 names.push(...['seed3-expression.mjs','seed3-ogg.mjs','seed3-speech.mjs'].map(n=>'lab/realtime-direct-tools/'+n));
-names.push('lab/realtime-direct-tools/ultra-room.mjs','lab/realtime-direct-tools/ultra-replay.mjs','lab/realtime-direct-tools/qwen-asr.mjs');
+names.push('lab/realtime-direct-tools/ultra-room.mjs','lab/realtime-direct-tools/ultra-replay.mjs','lab/realtime-direct-tools/qwen-asr.mjs','lab/realtime-direct-tools/qwen-live-transcript.mjs');
 names.push('lab/realtime-direct-tools/speaker-ends.mjs','lab/realtime-direct-tools/speaker-ends.py');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
 names.push('lab/realtime-direct-tools/camera-handover.mjs');

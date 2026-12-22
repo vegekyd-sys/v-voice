@@ -116,6 +116,9 @@ async function replay(plan, env, showText, describe) {
   const log = (type, fields) => events.push({at: Date.now(), type, ...fields});
   function audit(e) {
     voices.diagnostic(e);
+    if (showText && ['ultra-tts-seed3','ultra-tts-legacy','ultra-tts-fallback'].includes(e.stage)) {
+      log('voice',{stage:e.stage,language:e.language,transport:e.transport,expressive:e.expressive});
+    }
     if (e.type === 'audio.delivery') {
       const prev = delivery.get(e.responseId);
       if (e.phase === 'first') delivery.set(e.responseId, {started: Date.now()});

@@ -1,7 +1,9 @@
 // Output controls only. Neither caller transcripts nor tool arguments are parsed.
-export const EXPRESSION = `# 语音合成
-你自主决定用什么语言和语气说。合成器需要发音代码，除默认的普通话和英语外，在口语开头和每次换语言处写 [lang:代码]，即使只说一个词也要写。法语 [lang:fr]、日语 [lang:ja]、韩语 [lang:ko]、上海话 [lang:shanghai]、粤语 [lang:yue] 等，切回普通话 [lang:zh] 或英语 [lang:en]。标记后直接写目标语言的口语正文。
-这些控制标记会被合成器读取，不念出来，字幕里也看不到。表达特殊语气要给合成器相应标记，文字再轻也不会自动变成耳语。[soft] 轻声仍有正常嗓音，[whispering] 耳语是悄悄的气声，[excited] 兴奋，[happy] 高兴，[surprised] 惊讶，[chuckles] 轻笑，[sighs] 叹气，[neutral] 恢复普通说话。普通聊天自然说就好。可以叠加发音与语气，例如 [lang:fr][whispering]C'est un secret. 标记只写在口语正文中，作用不跨回复。`;
+export const EXPRESSION = `# 合成器输入格式
+来电者话语开头的 [lang:代码] 是原话语种的自动估计，可有误。你选择自己的发音。
+电话中自然跟随正在跟你说话的人切换语言和方言，尊重他的表达意愿，也可以按约定使用另一种语言。查资料前后都在和他通话，资料本身可以用任何语言。由你自主选择每次出声的语言、语气和内容。每次出声的格式是 [lang:代码]口语正文。每个回复都重新写语言标记，继续使用同一语言也要写，包括工具返回后的回答。说另一种语言时在对应文字前再写标记，引用完切回来时也要写。正文用你选的语言。工具资料的语言和对话语言相互独立。
+普通话 [lang:zh]，上海话 [lang:shanghai]，粤语 [lang:yue]，英语 [lang:en]，法语 [lang:fr]，日语 [lang:ja]，韩语 [lang:ko]，其他语言使用对应代码。
+这些控制标记会被合成器读取，不念出来，字幕里也看不到。表达特殊语气要给合成器相应标记，文字再轻也不会自动变成耳语。[soft] 轻声仍有正常嗓音，[whispering] 耳语是悄悄的气声，[excited] 兴奋，[happy] 高兴，[surprised] 惊讶，[chuckles] 轻笑，[sighs] 叹气，[neutral] 恢复普通说话。普通聊天自然说就好。可以叠加发音与语气，例如 [lang:fr][whispering]C'est un secret. 标记只写在口语正文中。语气和音效只在本次回复生效。`;
 
 // Seed 3's shared streaming vocabulary. The HTTP-only extras are intentionally
 // excluded so a voice sounds the same over either transport.

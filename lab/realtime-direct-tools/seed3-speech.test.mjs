@@ -1141,6 +1141,127 @@ test('tool arguments are never interpreted as expression controls',async()=>{
   assert.equal(r.history.at(-1).tool_calls[0].function.arguments,JSON.stringify(args));
 });
 
+test('Seed remembers only an emitted voice, projects it to Ultra, and never carries a whisper to the next turn',async t=>{
+  const requests=[],transcript=[],messages=[],outputs=[
+    '[lang:shanghai][whispering]侬好呀。','[lang:ko]-','明朝见。','[lang:zh]明天见。',
+    '[lang:en]One moment.','[lang:ja]こんにちは。','Check complete.','[lang:fr]Bonjour !',
+  ];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async (_,options)=>{
+    requests.push(json(options));return reply();
+  }});
+  const bridge=new UltraVoiceBridge({tools:[],onAudio(){},onTranscript:(role,text)=>transcript.push(text)},
+    {speech3,chat:async function*(args){
+      messages.push(args.messages);
+      yield {type:'text',text:outputs.shift()};
+    },speak:async()=>{throw Error('unexpected fallback')},createAsr:()=>({connect:async()=>{},close(){}})});
+  t.after(()=>bridge.close());
+  await bridge.connect();
+  const turn=async opts=>{
+    if (!opts) bridge.history.push({role:'user',content:'[lang:ko]'});
+    await bridge.runTurn({speechEnd:1,...opts});await tick();
+  };
+  await turn();
+  assert.equal(bridge.spokenLanguage,'zh-CN-x-shanghai');
+  assert.equal(bridge.nextPronunciation(),'zh-CN-x-shanghai');
+  await turn();
+  assert.equal(bridge.spokenLanguage,'zh-CN-x-shanghai');
+  await turn();
+  assert.ok(messages.at(-1).some(m=>m.role==='assistant' && m.content==='[lang:shanghai]侬好呀。'));
+  assert.equal(requests[1].language_code,'zh-CN-x-shanghai');
+  assert.equal(requests[1].text,'明朝见。');
+  await turn();
+  assert.equal(requests.at(-1).language_code,'zh');
+  await turn();
+  const previous=bridge.history.at(-1);
+  previous.tool_calls=[{id:'test',type:'function',function:{name:'search',arguments:'{}'}}];
+  bridge.history.push({role:'tool',tool_call_id:'test',content:'[lang:fr]'});
+  await turn();
+  assert.equal(bridge.spokenLanguage,'ja');
+  assert.equal(bridge.nextPronunciation(),'auto');
+  await turn({receiptId:'test'});
+  assert.equal(requests.at(-1).language_code,'en');
+  await turn({receiptId:'test'});
+  assert.equal(requests.at(-1).language_code,'fr');
+  for (const row of bridge.history.filter(m=>m.role==='assistant')) assert.doesNotMatch(row.content,/lang:|whispering/);
+  assert.doesNotMatch(transcript.join(''),/lang:|whispering/);
+});
+
+test('a silent search keeps the original language observation across another caller, without choosing the response language',async t=>{
+  const messages=[],audio=[],calls=[],caption=[];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async (_,options)=>{
+    audio.push(json(options));return reply();
+  }});
+  const bridge=new UltraVoiceBridge({onAudio(){},onToolCall:c=>calls.push(c),
+    onTranscript:(role,text)=>caption.push(text),
+    tools:[{type:'function',name:'web_search',parameters:{type:'object'}}]},
+    {speech3,chat:async function*(args){
+      messages.push(args.messages);
+      if (messages.length===1) yield {type:'text',text:'[lang:fr]Avec plaisir.'};
+      else if (messages.length===2)
+        yield {type:'tools',calls:[{id:'lookup',name:'web_search',arguments:'{"query":"Paris"}'}]};
+      else yield {type:'text',text:'[lang:ja]わかりました。'};
+    },speak:async()=>{throw Error('unexpected fallback');},
+      createAsr:()=>({connect:async()=>{},close(){},estimateLanguage:text=>text.startsWith('How')?'en':'fr'})});
+  t.after(()=>bridge.close());
+  await bridge.connect();
+  bridge.history.push({role:'user',content:'Merci.'});
+  await bridge.runTurn({speechEnd:1});await tick();
+  const question={role:'user',content:'How much does it cost?'};
+  bridge.history.push(question);
+  await bridge.runTurn({speechEnd:2});await tick();
+  assert.equal(calls.length,1);
+  assert.equal(messages[1].at(-1).content,'[lang:en]How much does it cost?');
+  assert.equal(bridge.toolLanguage('lookup'),undefined);
+  const result={role:'tool',tool_call_id:'lookup',content:'[lang:fr] Prix'};
+  const other={role:'user',content:'Merci encore.'};
+  bridge.history.push(other,result);
+  await bridge.runTurn({receiptId:'lookup'});await tick();
+  const received=messages.at(-1);
+  assert.match(received.at(-1).content,/\[lang:en\]/);
+  assert.deepEqual(received.filter(m=>m.role==='user').map(m=>m.content),
+    ['Merci.','[lang:en]How much does it cost?','Merci encore.']);
+  assert.deepEqual(received.find(m=>m.role==='tool'),result);
+  assert.equal(received.find(m=>m.tool_calls).tool_calls[0].function.arguments,'{"query":"Paris"}');
+  assert.equal(question.content,'How much does it cost?');
+  assert.equal(audio.at(-1).language_code,'ja');
+  assert.doesNotMatch(caption.join(''),/lang:/);
+});
+
+test('a multilingual background receipt goes to the original question without tools and a script remains verbatim',async t=>{
+  for (const script of [false,true]) {
+    const requests=[],words=[],answers=[];
+    const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async (_,options)=>{
+      words.push(json(options));return reply();
+    }});
+    const bridge=new UltraVoiceBridge({onToolCall(){},onAudio(){},onTranscript:(role,text,final)=>{
+      if (role==='assistant' && final) answers.push(text);
+    },tools:[{type:'function',name:'delegate_to_v',parameters:{type:'object'}}]},{
+      speech3,chat:async function*(args) {
+        requests.push(args);
+        if (requests.length===1) {
+          yield {type:'text',text:'[lang:en]Let me check.'};
+          yield {type:'tools',calls:[{id:'find',name:'delegate_to_v',arguments:'{"question":"prix"}'}]};
+        } else yield {type:'text',text:'[lang:en]It costs ten euros.'};
+      },speak:async(text,{onPcm})=>onPcm(Buffer.from(text)),
+      createAsr:()=>({connect:async()=>{},close(){},estimateLanguage:()=> 'en'})});
+    t.after(()=>bridge.close());
+    await bridge.connect();
+    bridge.history.push({role:'user',content:'How much is it?'});
+    await bridge.runTurn({speechEnd:1});await tick();
+    bridge.beginBackgroundTool('find','prix');await tick();
+    const original='Le prix est de dix euros.';
+    bridge.completeBackgroundTool('find',{result:original},{script,spokenText:original});await tick();
+    assert.equal(requests.length,script?1:2);
+    if (!script) {
+      assert.deepEqual(requests[1].tools,[]);
+      assert.equal(requests[1].messages[1].content,'[lang:en]How much is it?');
+      assert.equal(JSON.parse(requests[1].messages.at(-1).content).result,original);
+      assert.equal(words.at(-1).language_code,'en');
+    }
+    assert.equal(answers.at(-1),script?original:'It costs ten euros.');
+  }
+});
+
 test('prime overlaps only the empty init with a draft and keeps an unbound language alternative',async t=>{
   let now=0;
   t.mock.method(performance,'now',()=>now);

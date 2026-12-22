@@ -461,6 +461,7 @@ test('Ultra model receipts contain only model, timing and cumulative counts, nev
  assert.equal(f.log.audit({...row,kind:'usage',seconds:12,inputTokens:-1,outputTokens:24}),false);
  assert(f.log.audit({...row,stage:'ultra-tts-seed3',transport:'ws',firstPcmMs:239,language:'fr',expressive:true}));
  assert(f.log.audit({...row,stage:'ultra-tts-fallback',transport:'SECRET',reason:'SECRET',language:'SECRET'}));
+ assert(f.log.audit({...row,kind:'started',model:'qwen3.8-livetranslate-flash-realtime'}));
  await f.log.close();
  const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
@@ -469,6 +470,7 @@ test('Ultra model receipts contain only model, timing and cumulative counts, nev
  assert.equal(rows[3].firstPcmMs,239);
  assert.equal(rows[3].language,'fr');
  assert.equal(rows[4].stage,'ultra-tts-fallback');
+ assert.equal(rows[5].model,'qwen3.8-livetranslate-flash-realtime');
 });
 
 test('input costs include abandoned drafts, never the words or audio', async t => {

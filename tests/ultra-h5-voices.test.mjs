@@ -23,6 +23,10 @@ test('replay selects the same single recognizer as the service and reports only 
   const v=await replayVoices(cfg);
   assert.ok(v.createAsr({}) instanceof QwenAsrStream);
   assert.equal(typeof v.speech3.forVoice,'function');
+  const model='qwen3.8-livetranslate-flash-realtime';
+  const live=await replayVoices({...cfg,VOICE_ULTRA_ASR:model});
+  assert.equal(live.models.asrModel,model);
+  assert.equal(live.createAsr({}).model,model);
   assert.deepEqual(v.models,{asrModel:QWEN_STREAMING,ttsModel:'doubao-seed-tts-3.0'});
   for(const e of [{stage:'ultra-asr-qwen',kind:'started'},{stage:'ultra-asr-qwen',kind:'usage'},
     {stage:'ultra-tts-seed3',transport:'http'},{stage:'ultra-tts-seed3',transport:'ws'},
