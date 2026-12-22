@@ -26,8 +26,8 @@ function harness(extra={}) {
     onResult:e => events.push(e.body.result.utterances[0]),
     onClose:() => updates.push('closed'), onWithdraw:() => updates.push('withdrawn'),
     onError:e => errors.push(e.message), ...extra});
-  const receive = (event, sentence, header={}) => socket.emit('message', Buffer.from(JSON.stringify({
-    header:{task_id:sent[0]?.header.task_id, event, ...header}, payload:{output:{sentence}},
+  const receive = (event, sentence, header={}, usage) => socket.emit('message', Buffer.from(JSON.stringify({
+    header:{task_id:sent[0]?.header.task_id, event, ...header}, payload:{output:{sentence},usage},
   })));
   const say = row => receive('result-generated', row);
   const start = async () => {
@@ -95,6 +95,26 @@ test('exact 3.1 streaming model on Singapore Workspace, no language lock, wait f
   assert.deepEqual(h.updates,['closed']);
   assert.equal(h.socket.closed,true);
   assert.deepEqual(h.errors,[]);
+});
+
+test('hangup retires the live task once, drops the pending mic frame and only reports cumulative numeric usage',async()=>{
+  const log=[],h=harness({onDiagnostic:e=>log.push(e)});
+  h.socket.readyState=1;
+  await h.start();
+  h.receive('result-generated',sample(1,'Salut',0,220,true),{}, {input_tokens:23,output_tokens:5,duration:2,private:workspace.apiKey});
+  h.receive('result-generated',sample(2,'Oui',420,770,true),{}, {input_tokens:35,output_tokens:8,duration:3});
+  h.receive('result-generated',sample(3,'ok',800,990,true),{}, {input_tokens:-2,output_tokens:8,duration:4});
+  h.stream.append(Buffer.alloc(148));
+  h.stream.close();h.stream.close();
+  h.receive('result-generated',sample(4,'late',1000,1220,true),{}, {input_tokens:40,output_tokens:9,duration:5});
+  assert.deepEqual(h.sent.map(x=>x.header.action),['run-task','finish-task']);
+  assert.equal(h.events.length,3);
+  assert.deepEqual(h.updates,[]);
+  assert.deepEqual(log,[
+    {stage:'ultra-asr-qwen',kind:'started',model:QWEN_STREAMING},
+    {stage:'ultra-asr-qwen',kind:'usage',inputTokens:23,outputTokens:5,seconds:2},
+    {stage:'ultra-asr-qwen',kind:'usage',inputTokens:35,outputTokens:8,seconds:3},
+  ]);
 });
 
 test('word stability, heartbeat, corrections, stash and duplicate finals cannot create extra turns', async () => {

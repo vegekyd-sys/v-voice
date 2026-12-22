@@ -65,7 +65,7 @@ const FRAME = 1280; // 40 ms of mono PCM16, independent of the client chunk size
 const MAX_QUEUE = 16000 * 2 * 5;
 
 export class QwenAsrStream {
-  constructor({host, apiKey, endWindowMs, hotwords, onResult, onError, onClose, onWithdraw,
+  constructor({host, apiKey, endWindowMs, hotwords, onResult, onError, onClose, onWithdraw, onDiagnostic,
     createWebSocket = (url, options) => new WebSocket(url, options), setupTimeoutMs = 10000}) {
     this.url = endpoint(host);
     this.speakerInfo = false; // Streaming 3.1 supplies word times but no diarization.
@@ -73,7 +73,7 @@ export class QwenAsrStream {
       headers:{Authorization:'Bearer ' + apiKey}, followRedirects:false, perMessageDeflate:false,
       handshakeTimeout:setupTimeoutMs, maxPayload:1024*1024,
     });
-    Object.assign(this, {onResult, onError, onClose, onWithdraw, setupTimeoutMs});
+    Object.assign(this, {onResult, onError, onClose, onWithdraw, onDiagnostic, setupTimeoutMs});
     this.task = randomUUID();
     this.parameters = parameters(endWindowMs, hotwords);
     this.pending = Buffer.alloc(0);
@@ -116,9 +116,21 @@ export class QwenAsrStream {
               clearTimeout(this.timer);
               this.state = 'running';
               resolve(this);
+              this.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'started',model:QWEN_STREAMING});
               break;
             case 'result-generated':
-              if (this.state === 'running' || this.state === 'finishing') this.result(payload?.output?.sentence);
+              if (this.state === 'running' || this.state === 'finishing') {
+                const sentence=payload?.output?.sentence;
+                this.result(sentence);
+                // Each usage report is a running total. Never accumulate it across packets.
+                if (sentence?.sentence_end && !sentence.heartbeat && payload?.usage) {
+                  const {input_tokens,output_tokens,duration}=payload.usage;
+                  if ([input_tokens,output_tokens,duration].every(v=>Number.isSafeInteger(v)&&v>=0)) {
+                    this.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'usage',inputTokens:input_tokens,
+                      outputTokens:output_tokens,seconds:duration});
+                  }
+                }
+              }
               break;
             case 'task-finished':
               if (this.state !== 'finishing') return this.fail('unexpected task end');
@@ -154,8 +166,12 @@ export class QwenAsrStream {
     catch { this.fail('send failed'); }
   }
 
+  controlFrame(action, payload) {
+    return JSON.stringify({header:{action, task_id:this.task, streaming:'duplex'}, payload});
+  }
+
   control(action, payload) {
-    this.send(JSON.stringify({header:{action, task_id:this.task, streaming:'duplex'}, payload}));
+    this.send(this.controlFrame(action,payload));
   }
 
   append(pcm) {
@@ -185,12 +201,18 @@ export class QwenAsrStream {
     if (!opening) this.onError?.(error);
   }
 
-  close(error = Error('Qwen ASR closed')) {
+  close(error) {
     if (this.state === 'closed') return;
     clearTimeout(this.timer);
-    if (this.state === 'opening') this.reject(error);
+    if (this.state === 'opening') this.reject(error ?? Error('Qwen ASR closed'));
+    const cancel = !error && this.state === 'running' && this.socket.readyState === WebSocket.OPEN;
     this.state = 'closed';
     this.pending = Buffer.alloc(0);
+    // A hangup or hold has no consumer for late text. End the task
+    // without flushing the partial microphone frame or waiting for results.
+    if (cancel) {
+      try { this.socket.send(this.controlFrame('finish-task',{input:{}})); } catch { /* already closing */ }
+    }
     this.socket?.close();
   }
 }
