@@ -151,6 +151,26 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         }
         return enqueue({...owner,type:event.type,...safe});
       }
+      if(event.stage==='ultra-asr-qwen'){
+        if(owner.provider!=='ultra'||!['started','usage'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(event.kind==='started' && event.model==='qwen-audio-3.1-asr-flash-streaming')safe.model=event.model;
+        if(event.kind==='usage')for(const key of ['seconds','inputTokens','outputTokens']){
+          if(!Number.isSafeInteger(event[key])||event[key]<0)return false;
+          safe[key]=event[key];
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy'].includes(event.stage)){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
+        if(['denied','voice','setup-timeout','link-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
+        if(['http','ws'].includes(event.transport))safe.transport=event.transport;
+        if(typeof event.expressive==='boolean')safe.expressive=event.expressive;
+        if(['auto','zh','en','fr','ja','ko','yue','zh-CN-x-shanghai'].includes(event.language))safe.language=event.language;
+        return enqueue({...owner,type:event.type,...safe});
+      }
       if(event.stage==='ultra-input'){
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
         const safe={stage:event.stage,draftsStarted:event.draftsStarted};

@@ -453,6 +453,24 @@ test('discussion mode is kept as flags and numbers, never words',async t=>{
  assert.deepEqual([rows[3].type,rows[3].callId,rows[3].said],['discussion.started','host-lesson-1',true]);
 });
 
+test('Ultra model receipts contain only model, timing and cumulative counts, never client or provider payloads', async t=>{
+ const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-asr-qwen',text:'SECRET',raw:'SECRET',apiKey:'SECRET'};
+ assert(f.log.audit({...row,kind:'started',model:'qwen-audio-3.1-asr-flash-streaming'}));
+ assert(f.log.audit({...row,kind:'usage',seconds:12,inputTokens:125,outputTokens:24}));
+ assert.equal(f.log.audit({...row,kind:'usage',seconds:12,inputTokens:-1,outputTokens:24}),false);
+ assert(f.log.audit({...row,stage:'ultra-tts-seed3',transport:'ws',firstPcmMs:239,language:'fr',expressive:true}));
+ assert(f.log.audit({...row,stage:'ultra-tts-fallback',transport:'SECRET',reason:'SECRET',language:'SECRET'}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows[1].model,'qwen-audio-3.1-asr-flash-streaming');
+ assert.equal(rows[2].inputTokens,125);
+ assert.equal(rows[3].firstPcmMs,239);
+ assert.equal(rows[3].language,'fr');
+ assert.equal(rows[4].stage,'ultra-tts-fallback');
+});
+
 test('input costs include abandoned drafts, never the words or audio', async t => {
  const f=await fixture(t); f.created('v1','ultra');
  const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,asrTailMs:463,
