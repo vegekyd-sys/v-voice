@@ -2,9 +2,9 @@
 // No reservation, entry mapping, gateway, persisted history or callable tools.
 import {setTimeout as wait} from 'node:timers/promises';
 import {streamTake} from '../lab/realtime-direct-tools/ultra-replay.mjs';
-import {UltraVoiceBridge,ultraChatFromEnv,createUltraSpeech} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
+import {UltraVoiceBridge,ultraChatFromEnv} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {roomTracker} from '../lab/realtime-direct-tools/ultra-room.mjs';
-import {VolcAsrStream} from '../lab/volc-speaker/volc-asr.mjs';
+import {replayVoices} from './candidate/ultra-h5-voices.mjs';
 
 const [file,mode]=process.argv.slice(2);
 const room=mode==='room-single';
@@ -18,13 +18,14 @@ for await(const {type,data,ms} of streamTake(file)){
 }
 if(!summary.micMs)throw Error('No mic samples');
 const env=process.env;
-const speak=createUltraSpeech({apiKey:env.VOLCENGINE_REALTIME_API_KEY??env.DOUBAO_SPEECH_API_KEY});
+const voices=await replayVoices(env);
+Object.assign(summary,voices.models,{voiceCounts:voices.counts});
 const chat=ultraChatFromEnv(env)?.chat;
 const tracker=room?await roomTracker(env):undefined;
 const participants=new Map(),responses=new Set();
 let streams=0,playing=false;
 summary.firstAudioMs=[];
-if(!speak||!chat||!env.VOLCENGINE_ASR_API_KEY)throw Error('Missing test configuration');
+if(!chat)throw Error('Missing test configuration');
 const describe=text=>({chars:text.length,...(process.argv.includes('--show-text')?{text}:{})});
 let epoch,finalEnd=-1;
 const at=()=>Math.round(performance.now()-epoch);
@@ -59,6 +60,7 @@ const bridge=new UltraVoiceBridge({
     if(role==='assistant')summary.answers++;
   },
   onDiagnostic(e){
+    voices.diagnostic(e);
     if(room && e.stage==='ultra-room'){
       if(e.kind==='bypass')summary.errors++;
       if(e.kind==='final')summary.turns.push({at:at(),local:e.local,matched:e.matched,lag:e.recognitionLagMs});
@@ -66,10 +68,10 @@ const bridge=new UltraVoiceBridge({
     if(['ultra-failed','ultra-tts-failed'].includes(e.stage))summary.errors++;
   },
 },{
-  room:tracker,speak,chat:args=>chat({...args,tools:[]}),
+  room:tracker,speak:voices.speak,speech3:voices.speech3,chat:args=>chat({...args,tools:[]}),
   createAsr:options=>{
     if(++streams!==1)throw Error('Unexpected second ASR stream');
-    return new VolcAsrStream({...options,apiKey:env.VOLCENGINE_ASR_API_KEY,onResult(e){
+    return voices.createAsr({...options,onResult(e){
       for(const u of e.body?.result?.utterances??[]){
         if(u.definite&&u.end_time>finalEnd){
           summary.finals.push({at:at(),end:u.end_time,...describe(u.text??'')});

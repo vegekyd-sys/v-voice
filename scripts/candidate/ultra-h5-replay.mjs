@@ -15,9 +15,9 @@ import {ASSET_SCRIPT_NOTES, SELF_IMAGE, createAssetShelf} from '../../lab/gpt-li
 import {createDirectVoiceService} from '../../lab/realtime-direct-tools/session.mjs';
 import {traitsWith, traitsWithTrials} from '../../lab/realtime-direct-tools/capabilities.mjs';
 import {voiceConversationContext} from '../../lab/realtime-direct-tools/conversation-context.mjs';
-import {createUltraSpeech, ultraChatFromEnv} from '../../lab/realtime-direct-tools/ultra-voice-provider.mjs';
+import {ultraChatFromEnv} from '../../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {prepareInput} from './ultra-h5-input.mjs';
-import {VolcAsrStream} from '../../lab/volc-speaker/volc-asr.mjs';
+import {replayVoices} from './ultra-h5-voices.mjs';
 import {installAudioTap} from './ultra-h5-tap.mjs';
 import {assessReplay, decodedEvidence, preflight, traceReplayTools} from './ultra-h5-evidence.mjs';
 import {isolatedTools, replayBoard} from './ultra-h5-fixtures.mjs';
@@ -35,7 +35,7 @@ async function runtimeDigest(env) {
     if (!['.mjs','.js','.py','.html'].some(ext => file.endsWith(ext))) continue;
     hash.update(JSON.stringify([file, digest(await readFile(join(lab, file)))]));
   }
-  const settings = ['VOICE_ULTRA_END_WINDOW_MS','VOICE_ULTRA_SPECULATE_MS','VOICE_MODEL_TRAITS',
+  const settings = ['VOICE_ULTRA_ASR','VOICE_ULTRA_TTS','VOICE_ULTRA_END_WINDOW_MS','VOICE_ULTRA_SPECULATE_MS','VOICE_MODEL_TRAITS',
     'VOICE_TRAIT_TRIALS','VOICE_NATIVE_PLAYBACK_POLICY','VOICE_FLOOR_JUDGE','VOICE_PLAYBACK_ECHO_GUARD',
     'VOICE_SEARCH_ACK','VOICE_PHONE_INPUT_POLICY','VOICE_MEDIA_CLI','VOICE_BOARD','VOICE_BOARD_LESSON',
     'VOICE_BOARD_STREAM','VOICE_BOARD_ASSETS','VOICE_BOARD_CANVAS','VOICE_BOARD_LESSON_SOURCE',
@@ -93,7 +93,7 @@ async function replay(plan, env, showText, describe) {
   const {chromium} = await import(process.env.VOICE_TEST_PLAYWRIGHT_MODULE ?? 'playwright');
   const runtime = await runtimeDigest(env);
   const route = ultraChatFromEnv(env);
-  const speak = createUltraSpeech({apiKey: env.VOLCENGINE_REALTIME_API_KEY ?? env.DOUBAO_SPEECH_API_KEY});
+  const voices = await replayVoices(env);
   // Keep the single-speaker control runnable against an unmodified production
   // tree, including versions that predate the room tracker.
   let room = null;
@@ -101,7 +101,7 @@ async function replay(plan, env, showText, describe) {
     const {roomTracker} = await import('../../lab/realtime-direct-tools/ultra-room.mjs');
     room = await roomTracker(env);
   }
-  if (!route || !speak || !env.VOLCENGINE_ASR_API_KEY || Boolean(room) !== (plan.mode === 'room'))
+  if (!route || Boolean(room) !== (plan.mode === 'room'))
     throw Error('Missing voice provider configuration');
   const traitsFor = traitsWith(env.VOICE_MODEL_TRAITS, traitsWithTrials(String(env.VOICE_TRAIT_TRIALS ?? '').split(',')));
   const role = traitsFor('ultra');
@@ -115,6 +115,7 @@ async function replay(plan, env, showText, describe) {
   const board = boardFixtures(env, blocked);
   const log = (type, fields) => events.push({at: Date.now(), type, ...fields});
   function audit(e) {
+    voices.diagnostic(e);
     if (e.type === 'audio.delivery') {
       const prev = delivery.get(e.responseId);
       if (e.phase === 'first') delivery.set(e.responseId, {started: Date.now()});
@@ -143,7 +144,7 @@ async function replay(plan, env, showText, describe) {
   function createAsr(options) {
     streams++;
     if (options.speakerInfo !== Boolean(room) || !options.nonstream) errors.push('asr-configuration');
-    const stream = new VolcAsrStream({...options, apiKey: env.VOLCENGINE_ASR_API_KEY});
+    const stream = voices.createAsr(options);
     const send = stream.append.bind(stream);
     stream.append = (pcm, {pauseMs} = {}) => {
       // Synthetic endpoint hints have their own clock. They are not gaps in
@@ -159,7 +160,7 @@ async function replay(plan, env, showText, describe) {
     return stream;
   }
   const probe=plan.speakerEndProbe;
-  const ultra = {model: route.model, speak, room:probeSpeakerEnds(room,probe,log), createAsr, asrKey: env.VOLCENGINE_ASR_API_KEY,
+  const ultra = {model: route.model, speak:voices.speak, speech3:voices.speech3, room:probeSpeakerEnds(room,probe,log), createAsr, asrKey: env.VOLCENGINE_ASR_API_KEY,
     endWindowMs: Number(env.VOICE_ULTRA_END_WINDOW_MS) || 400,
     speculateMs: Number(env.VOICE_ULTRA_SPECULATE_MS) || 100,
     roomSpeculateMs: Number(env.VOICE_ULTRA_SPECULATE_MS) || 50,
@@ -229,7 +230,7 @@ async function replay(plan, env, showText, describe) {
     receivedMs: ms, activity, decodedMic});
   traceReplayTools(result, wire, epoch, events);
   return {run: randomUUID(), runtime, mode: plan.mode, model: route.model, effort: route.effort, streams, toolDigest,
-    ...inputPlan, input, ...result, decodedMic, ...(probe ? {speakerEndProbe:probe} : {})};
+    ...voices.models, voiceCounts:voices.counts, ...inputPlan, input, ...result, decodedMic, ...(probe ? {speakerEndProbe:probe} : {})};
 }
 
 const [file, flag, extra] = process.argv.slice(2);
