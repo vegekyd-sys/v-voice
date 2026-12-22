@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-conversation-20261220",
-  "version": "voice-conversation.20261220.1",
-  "entryCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
-  "deviceEntryCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
-  "filesSha256": "56696ba8177a82eb5aeedd24ee3da6c3abaf85e119f700b9b9143a13a2ec0ce4",
-  "registration": "voice-conversation-20261220/release.json",
-  "previousEntryCommit": "0227fcf89bbc466d8622564c800450dce29bcd1f",
+  "release": "voice-ios-default-20261222",
+  "version": "voice-ios-default.20261222.1",
+  "entryCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
+  "deviceEntryCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
+  "filesSha256": "4986730562d534d6d02196f3a167f7f9d1000fcb7607a458821411a81ef9e4fa",
+  "registration": "voice-ios-default-20261222/release.json",
+  "previousEntryCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-20T23:35:35+08:00",
-  "runtimeDifference": "共用通话页面合并收起旁话，优化讲解与视频字幕和讲解人切换，视频通话默认使用前置摄像头。"
+  "validatedAt": "2026-12-22T12:29:53+08:00",
+  "runtimeDifference": "iOS 通话页不再误过滤 Ultra。打开页面与挂断后跟随服务默认模型，手动选择仅用于下一通。"
 }
