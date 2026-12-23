@@ -490,10 +490,11 @@ async function liveCall(t) {
   const ready=call.connect();
   await sockets[0].start();
   await ready;
-  function push(ms,voiced=false,tail=0) {
+  function push(ms,voiced=false,tail=0,vowel=false) {
     now+=ms;
     if (voiced) lastVoice=now;
     const pcm=Buffer.alloc(ms*32+tail,chunks.length+1);
+    if (vowel) for (let i=0;i<ms*16;i++) pcm.writeInt16LE(9000*Math.sin(2*Math.PI*187*i/16000),i*2);
     chunks.push(pcm);
     call.append(pcm);
   }
@@ -546,6 +547,60 @@ test('3.8 renews at rest with one PCM consumer, a continuous clock and distinct 
   checkAudio();
 });
 
+test('3.8 retires an uncovered second voice in order even when its start arrives after the switch',async t=>{
+  for (const pause of [0,1280]) {
+    const {call,sockets,push,events,notices,checkAudio}=await liveCall(t);
+    const first=sockets[0];
+    if (pause) push(pause);
+    push(11800,true);
+    first.begin('A',7800+pause,1);
+    first.end('A',11800+pause);
+    push(300);
+    push(460,true,0,true);
+    push(140);
+    first.done('A','前一句。');
+    push(600);
+    await sockets[1].start();
+    assert.equal(first.stream.state,'finishing');
+    assert.equal(first.sent.at(-1).type,'session.finish');
+    push(3600,true);
+    sockets[1].begin('C',100,1);sockets[1].end('C',3400);sockets[1].done('C','后一句。');
+    assert.deepEqual(events.map(r=>r.text),['前一句。']);
+    first.begin('B',12100+pause,2);
+    first.end('B',12560+pause);
+    first.done('B','还有。');
+    first.send('session.finished');
+    assert.deepEqual(events.map(r=>r.text),['前一句。','还有。','后一句。']);
+    assert.equal(events[1].end_time,12560+pause);
+    assert.equal(events[2].start_time,13380+pause);
+    assert.deepEqual(notices,['started','renewed']);
+    call.finish();
+    checkAudio();
+  }
+});
+
+test('a retiring stream with unannounced speech cannot hold the next turn indefinitely',async t=>{
+  const {sockets,push,events,notices,phrase}=await liveCall(t);
+  const first=sockets[0];
+  push(11800,true);
+  push(480,true,0,true);
+  phrase(first,'A',6800,11800);
+  t.mock.timers.enable({apis:['setTimeout']});
+  push(800);
+  await sockets[1].start();
+  assert.equal(first.stream.state,'finishing');
+  push(4000);
+  phrase(sockets[1],'B');
+  assert.equal(events.length,1);
+  t.mock.timers.tick(3601);
+  assert.equal(first.socket.closed,true);
+  assert.equal(events.length,2);
+  assert.deepEqual(notices,['started','renewed','drain-failed']);
+  first.begin('late',11800,1);
+  first.end('late',12280);first.done('late','late');
+  assert.equal(events.length,2);
+});
+
 test('3.8 can shed the old mix once, only in a real pause after isolation',async t=>{
   const {call,sockets,push,phrase,notices}=await liveCall(t);
   let focus=false;
@@ -566,7 +621,14 @@ test('3.8 can shed the old mix once, only in a real pause after isolation',async
   push(1000,true);
   assert.equal(sockets.length,2);
   await sockets[1].start();
+  // The voiced sample on the old ASR clock still has no item. It must
+  // complete on that socket, including the 1.28 s of endpoint padding.
+  assert.equal(sockets[0].stream.state,'finishing');
+  assert.equal(call.active,sockets[1].stream);
+  phrase(sockets[0],'isolated',7600,8600);
+  sockets[0].send('session.finished');
   assert.equal(sockets[0].socket.closed,true);
+  assert.deepEqual(notices,['started','renewed']);
   push(5000,true);phrase(sockets[1]);
   push(2400,true);
   assert.equal(sockets.length,2);

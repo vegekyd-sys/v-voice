@@ -151,8 +151,15 @@ export class LiveCall {
     prev.pending=Buffer.alloc(0);
     this.active=this.next;
     this.next=null;
-    if (prev.live.items.size) {
+    // A late final for A can arrive after B has spoken but before the
+    // provider announces B. An empty item queue is then insufficient.
+    // Both timestamps refer to audio actually sent on the old socket,
+    // including ASR-only pauses and excluding the pending PCM fragment.
+    const {signal,lastEnd}=prev.live;
+    const uncovered=signal.between(lastEnd,signal.at()).voice;
+    if (prev.live.items.size || uncovered) {
       this.drain={stream:prev,offset,waiting:[],ids:[...prev.live.items.keys()],
+        uncovered:uncovered ? lastEnd : null,
         timer:setTimeout(()=>this.release(),DRAIN_MS)};
       prev.finish();
     } else prev.close();
@@ -160,12 +167,13 @@ export class LiveCall {
   }
 
   release() {
-    const {stream,timer,waiting,ids}=this.drain;
+    const {stream,timer,waiting,ids,uncovered}=this.drain;
     this.drain=null;
     clearTimeout(timer);
     stream.close();
     if (this.closed) return;
-    if (ids.some(id=>!stream.live.completed.has(id))) {
+    if (ids.some(id=>!stream.live.completed.has(id)) ||
+        (uncovered!=null && stream.live.lastEnd<=uncovered)) {
       this.options.onWithdraw?.();
       this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'drain-failed'});
     }
