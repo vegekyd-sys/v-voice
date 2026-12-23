@@ -42,7 +42,12 @@ export class LiveCall {
       if (this.closed) return;
       if (this.drain?.stream===stream) return this.release();
       if (this.next===stream) return this.failedStandby();
-      this.forward(stream,()=>error ? this.options.onError?.(error) : this.options.onClose?.());
+      // Active transport termination is call-wide. Never queue it with
+      // transcripts that can be discarded when the camera hands back.
+      if (this.active===stream) {
+        if (error) this.options.onError?.(error);
+        else this.options.onClose?.();
+      }
     };
     const stream=this.create({
       onResult:event=>this.forward(stream,offset=>{

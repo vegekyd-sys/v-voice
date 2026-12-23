@@ -610,7 +610,7 @@ async function liveCall(t) {
     w.end(id,end);
     w.done(id,'原声');
   }
-  return {call,sockets,events,notices,push,phrase,checkAudio};
+  return {call,sockets,events,notices,errors,push,phrase,checkAudio};
 }
 
 test('3.8 renews at rest with one PCM consumer, a continuous clock and distinct speaker namespaces',async t=>{
@@ -849,6 +849,23 @@ test('a quiet local endpoint can precede a late final without losing or reorderi
   assert.deepEqual(notices,['started','renewed']);
   call.finish();
   checkAudio();
+});
+
+test('a failed active connection cannot be discarded with old camera transcripts during drain',async t=>{
+  for (const failure of ['error','close']) {
+    const {call,sockets,push,notices,errors,phrase}=await liveCall(t);
+    push(11800,true);
+    push(760,true,0,true);
+    phrase(sockets[0],'pre',7800,11800);
+    push(760);
+    await sockets[1].start();
+    assert.equal(sockets[0].stream.state,'finishing');
+    sockets[1].socket.emit(failure,Error('link lost'));
+    call.discardInput();
+    assert.equal(errors.length,failure==='error'?1:0);
+    assert.equal(notices.filter(n=>n==='closed').length,failure==='close'?1:0);
+    assert(sockets[0].socket.closed);
+  }
 });
 
 test('camera handback also clears a retiring socket and the callbacks queued behind it',async t=>{
