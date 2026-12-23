@@ -25,6 +25,9 @@ export async function replayVoices(env) {
   const counts={qwenStarted:0, seed3:0, seed3Http:0, legacy:0};
   const diagnostic=e=>{
     if(e.stage==='ultra-asr-qwen' && e.kind==='started')counts.qwenStarted++;
+    if(e.stage==='ultra-asr-qwen' && e.kind==='renewed')counts.qwenRenewed=(counts.qwenRenewed??0)+1;
+    if(e.stage==='ultra-asr-qwen' && e.kind==='renewal-failed')counts.qwenRenewFailed=(counts.qwenRenewFailed??0)+1;
+    if(e.stage==='ultra-asr-qwen' && e.kind==='drain-failed')counts.qwenDrainFailed=(counts.qwenDrainFailed??0)+1;
     if(e.stage==='ultra-tts-seed3'){
       counts.seed3++;
       if(e.transport==='http')counts.seed3Http++;

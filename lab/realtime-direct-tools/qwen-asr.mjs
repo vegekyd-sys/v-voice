@@ -1,8 +1,8 @@
-// One DashScope task per Ultra call. This transport never opens a second
-// recognizer or decides what to say. Only the phone service selects it.
+// One recognition path per call. Only the phone service selects it.
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {WebSocket} from 'ws';
+import {LiveCall} from './qwen-live-session.mjs';
 import {LIVE_TRANSLATE, LiveTranscript, liveSettings} from './qwen-live-transcript.mjs';
 
 export const QWEN_STREAMING = 'qwen-audio-3.1-asr-flash-streaming';
@@ -24,7 +24,10 @@ export async function ultraAsrFromEnv(env) {
     endpoint(host);
     if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{12,512}$/.test(apiKey)) return null;
     const estimateLanguage = model===LIVE_TRANSLATE ? await languageObserver() : undefined;
-    return {createAsr:options => new QwenAsrStream({...options, model, host, apiKey, estimateLanguage})};
+    return {createAsr:options => {
+      const create=callbacks=>new QwenAsrStream({...options, ...callbacks, model, host, apiKey, estimateLanguage});
+      return model===LIVE_TRANSLATE && options.speechEvidence ? new LiveCall(create,options) : create();
+    }};
   } catch {
     // Do not log JSON parse errors: the error may quote credential material.
     return null;

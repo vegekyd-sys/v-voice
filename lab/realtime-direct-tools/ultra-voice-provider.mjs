@@ -605,7 +605,7 @@ export class UltraVoiceBridge {
 
   async open() {
     if (!this.chat || !this.speak) throw Error('Ultra 语音还没有配置好');
-    this.asr = this.createAsr({speakerInfo: Boolean(this.makeRoom), nonstream: true, endWindowMs: this.endWindowMs,
+    this.asr = this.createAsr({speechEvidence:this.evidence, speakerInfo: Boolean(this.makeRoom), nonstream: true, endWindowMs: this.endWindowMs,
       // The application name is vocabulary for this ASR session only.
       ...(this.makeRoom ? {hotwords:['V Voice']} : {}),
       onResult: event => { try { this.heard(event); } catch (error) { this.fail(error); } },

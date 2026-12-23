@@ -2638,3 +2638,28 @@ for (const mode of ['aligned','same','undated','misaligned','weak','other-asr','
     room.close();
   });
 }
+
+test('a renewed 3.8 stream can reuse speaker numbers without changing the local speakers',t=>{
+  let speakerId;
+  const room=observeRoom({tracker:{push(){},close(){},overlaps:(a,b)=>[
+    {ms:b-a,segment:{speakerId,id:a}}
+  ]}});
+  t.after(()=>room.close());
+  const hear=(start,local,epoch,code)=>{
+    speakerId=local;
+    room.push(Buffer.alloc(1600*32));
+    const end=start+1400,text='发言';
+    room.hear({start,end,text,final:true,utterance:{start_time:start,end_time:end,text,definite:true,
+      additions:{source:'livetranslate',speaker_id:code,speaker_epoch:epoch}}});
+    return room.accepted(String(start));
+  };
+  const a=hear(0,'caller',0,1), b=hear(1600,'other',0,2);
+  assert.ok(a.person && b.person && a.person!==b.person);
+  const unknown=hear(3200,undefined,1,1);
+  assert.equal(unknown.person,undefined);
+  const second=hear(4800,'other',1,1);
+  assert.equal(second.person,b.person);
+  assert.notEqual(second.code,a.code);
+  assert.equal(hear(6400,'caller',1,2).person,a.person);
+  assert.equal(hear(8000,'caller',2,1).person,a.person);
+});

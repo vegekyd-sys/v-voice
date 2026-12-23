@@ -152,7 +152,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-asr-qwen'){
-        if(owner.provider!=='ultra'||!['started','usage'].includes(event.kind))return false;
+        if(owner.provider!=='ultra'||!['started','usage','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
         if(event.kind==='started' && ['qwen-audio-3.1-asr-flash-streaming','qwen3.8-livetranslate-flash-realtime'].includes(event.model))safe.model=event.model;
         if(event.kind==='usage')for(const key of ['seconds','inputTokens','outputTokens']){

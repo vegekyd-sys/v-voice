@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as tick} from 'node:timers/promises';
 import {LIVE_TRANSLATE} from './qwen-live-transcript.mjs';
+import {LiveCall} from './qwen-live-session.mjs';
 import {QWEN_STREAMING, QwenAsrStream, qwenUtterance, ultraAsrFromEnv} from './qwen-asr.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
 import {recognitionClock} from './ultra-room.mjs';
@@ -426,4 +427,190 @@ test('3.8 never sends microphone audio before config and fails closed on mismatc
   z.begin('a',200,1);
   z.send('conversation.item.input_audio_transcription.failed',{item_id:'a',error:{message:'sensitive'}});
   assert.deepEqual(z.errors,['Qwen ASR invalid result']);
+});
+
+// Exercise the actual LiveTranslate transport with a deterministic microphone
+// clock. Only a completed provider handshake can become the active consumer.
+async function liveCall(t) {
+  const sockets=[], events=[], notices=[], errors=[], chunks=[];
+  let now=0, lastVoice=-Infinity;
+  const call=new LiveCall(callbacks=>{
+    const wire=live(callbacks);
+    wire.socket.readyState=1;
+    sockets.push(wire);
+    return wire.stream;
+  },{
+    speechEvidence:{at:()=>now,between:(a,b)=>({frames:(b-a)/20,
+      voicedMs:lastVoice>a && lastVoice<=b ? 20 : 0})},
+    onResult:e=>events.push(...e.body.result.utterances),
+    onError:e=>errors.push(e.message),onClose:()=>notices.push('closed'),
+    onDiagnostic:e=>notices.push(e.kind),
+  });
+  t.after(()=>call.close());
+  const ready=call.connect();
+  await sockets[0].start();
+  await ready;
+  function push(ms,voiced=false,tail=0) {
+    now+=ms;
+    if (voiced) lastVoice=now;
+    const pcm=Buffer.alloc(ms*32+tail,chunks.length+1);
+    chunks.push(pcm);
+    call.append(pcm);
+  }
+  function checkAudio() {
+    const actual=sockets.flatMap(w=>w.sent.filter(e=>e.type==='input_audio_buffer.append')
+      .map(e=>Buffer.from(e.audio,'base64')));
+    assert.deepEqual(Buffer.concat(actual),Buffer.concat(chunks));
+    assert.deepEqual(errors,[]);
+  }
+  function phrase(w,id='a',start=100,end=4000) {
+    w.begin(id,start,1);
+    w.end(id,end);
+    w.done(id,'原声');
+  }
+  return {call,sockets,events,notices,push,phrase,checkAudio};
+}
+
+test('3.8 renews at rest with one PCM consumer, a continuous clock and distinct speaker namespaces',async t=>{
+  const {call,sockets,events,notices,push,phrase,checkAudio}=await liveCall(t);
+  const first=sockets[0];
+  push(5000,true);
+  phrase(first);
+  push(6960);
+  assert.equal(sockets.length,1);
+  push(40,false,376);
+  const second=sockets[1];
+  push(100);
+  assert.equal(second.sent.length,0);
+  assert.ok(!first.socket.closed);
+  await second.start();
+  assert.equal(first.socket.closed,true);
+  assert.equal(first.sent.at(-1).type,'session.finish');
+  phrase(first,'stale',5000,10000);
+  push(6000,true,22);
+  second.begin('a',200,1);
+  second.delta('a','日');
+  second.end('a',4200);
+  second.done('a','日本語');
+  assert.deepEqual(events.map(e=>[e.start_time,e.end_time,e.definite,e.additions.speaker_epoch]),[
+    [100,4000,true,undefined],[12280,18080,false,undefined],[12280,16280,true,1]]);
+  push(14000);
+  await sockets[2].start();
+  push(5000);
+  phrase(sockets[2]);
+  assert.equal(events.at(-1).start_time,32180);
+  assert.equal(events.at(-1).additions.speaker_epoch,2);
+  call.finish();
+  sockets[2].send('session.finished');
+  assert.deepEqual(notices,['started','renewed','renewed','closed']);
+  checkAudio();
+});
+
+test('3.8 keeps the live source during a partial, a resumed voice or a delayed onset',async t=>{
+  const {call,sockets,notices,push,phrase,checkAudio}=await liveCall(t);
+  const first=sockets[0];
+  push(18000,true);
+  phrase(first,'a',8000,15000);
+  first.begin('b',15100,2);
+  push(3000);
+  assert.equal(sockets.length,1);
+  first.end('b',19300);
+  push(1000);
+  assert.equal(sockets.length,1);
+  first.done('b','A');
+  push(40);
+  assert.equal(sockets.length,2);
+  push(120,true);
+  assert.equal(sockets[1].socket.closed,true);
+  // Even after quiet has returned, the first speaker's old final is
+  // insufficient evidence that the new speaker's turn is complete.
+  push(1800);
+  assert.equal(sockets.length,2);
+  phrase(first,'c',19900,23200);
+  push(100);
+  assert.equal(sockets.length,3);
+  first.begin('d',23400,1);
+  await sockets[2].start();
+  assert.equal(sockets[2].socket.closed,true);
+  assert.ok(!first.socket.closed);
+  call.finish();
+  assert.deepEqual(notices,['started']);
+  checkAudio();
+});
+
+test('3.8 ignores a failed or abandoned handshake and backs off without losing audio',async t=>{
+  for (const stop of ['finish','close']) {
+    const {call,sockets,notices,push,phrase,checkAudio}=await liveCall(t);
+    push(16000,true);
+    phrase(sockets[0]);
+    push(4100);
+    sockets[1].socket.emit('error',Error('transient'));
+    await tick(0);
+    push(9900);
+    assert.equal(sockets.length,2);
+    push(100);
+    assert.equal(sockets.length,3);
+    call[stop]();
+    assert.equal(sockets[2].socket.closed,true);
+    await tick(0);
+    assert.deepEqual(notices,['started','renewal-failed']);
+    if (stop==='finish') checkAudio();
+    else assert.equal(sockets[0].socket.closed,true);
+  }
+});
+
+test('a quiet local endpoint can precede a late final without losing or reordering speech',async t=>{
+  const {call,sockets,events,notices,push,phrase,checkAudio}=await liveCall(t);
+  const first=sockets[0];
+  push(8000,true);
+  phrase(first);
+  first.begin('old',7000,1);
+  push(4100,true);
+  const observe=call.evidence.between;
+  let peakDb=-41;
+  call.evidence.between=(a,b)=>({...observe(a,b),peakDb});
+  push(1000);
+  assert.equal(sockets.length,1); // Unvoiced sound alone is not a safe boundary.
+  push(300,true);
+  peakDb=-80;
+  push(440,false,64);
+  const second=sockets[1];
+  await second.start();
+  assert.equal(first.stream.state,'running'); // Handshake only.
+  push(200);
+  assert.equal(first.stream.state,'finishing');
+  assert.equal(first.sent.at(-1).type,'session.finish');
+  assert.ok(!first.socket.closed);
+  push(5000,true);
+  phrase(second,'new');
+  assert.equal(events.length,1); // New text is queued behind the old final.
+  first.end('old',13200);
+  first.done('old','前一句');
+  first.send('session.finished');
+  assert.deepEqual(events.map(e=>[e.text,e.start_time,e.additions.speaker_epoch]),[
+    ['原声',100,undefined],['前一句',7000,undefined],['原声',14140,1]]);
+  assert.deepEqual(notices,['started','renewed']);
+  call.finish();
+  checkAudio();
+});
+
+test('a retiring 3.8 source cannot close the successor or leave a stale draft',async t=>{
+  const {call,sockets,events,notices,push,phrase,checkAudio}=await liveCall(t);
+  const first=sockets[0];
+  call.options.onWithdraw=()=>notices.push('withdraw');
+  const observe=call.evidence.between;
+  call.evidence.between=(a,b)=>({...observe(a,b),peakDb:-85});
+  push(10000,true);
+  phrase(first);
+  first.begin('draft',7000,2);
+  first.delta('draft','临时');
+  push(4000);
+  await sockets[1].start();
+  push(5000,true);
+  phrase(sockets[1]);
+  first.socket.emit('error',Error('old stream disconnected'));
+  assert.deepEqual(notices,['started','renewed','withdraw','drain-failed']);
+  assert.equal(events.at(-1).additions.speaker_epoch,1);
+  call.finish();
+  checkAudio();
 });

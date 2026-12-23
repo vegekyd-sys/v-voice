@@ -62,7 +62,11 @@ function speakerCode(u) {
   const id=u.additions?.speaker_id ?? u.speaker_id;
   if (typeof id!=='number' && typeof id!=='string') return;
   const n=Number(id);
-  if (Number.isInteger(n) && n>=0 && n<=99 && String(n)===String(id)) return n;
+  if (!Number.isInteger(n) || n<0 || n>99 || String(n)!==String(id)) return;
+  // Provider labels are 0..99 within one session. A replacement can assign
+  // the same number to someone else. Keep old turns in their own namespace.
+  const epoch=u.additions?.source==='livetranslate' && u.additions.speaker_epoch;
+  return Number.isSafeInteger(epoch) && epoch>0 ? epoch*100+n : n;
 }
 export function roomUtterances(utterances,finalEnd) {
   const fresh=utterances.filter(u=>u.definite===true && Number.isFinite(u.end_time) &&
@@ -622,8 +626,16 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     if (!local || gallery.has(local) || !gallery.delete('asr:'+code)) return;
     gallery.set(local,cloud.get(code));
   }
+  let cloudEpoch=0;
   function assign(code,local,split=false) {
     if (code==null) return local ? number(local) : undefined;
+    const epoch=Math.floor(code/100);
+    if (epoch!==cloudEpoch) {
+      // The call-local gallery survives. Only the provider's bindings expire.
+      cloud.clear();
+      cloudEpoch=epoch;
+    }
+    if (epoch && !local && !split && !cloud.has(code)) return;
     if (cloud.has(code)) {
       if (!split) bindLocal(code,local);
       return cloud.get(code);
