@@ -391,7 +391,9 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
     log({kind:'bypass'});
   }
   function number(local) {
-    if (!gallery.has(local)) gallery.set(local,gallery.size+1);
+    // Session and transcript presentation accept A through J. Never reuse
+    // an existing label for a stranger, even after a long call.
+    if (!gallery.has(local) && gallery.size<10) gallery.set(local,gallery.size+1);
     return gallery.get(local);
   }
   // Keep the speaker labels in this call only. A late identification may
@@ -706,7 +708,9 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
       cloud.clear();
       cloudEpoch=epoch;
     }
-    if (epoch && !local && !split && !cloud.has(code)) return;
+    // A fresh connection can assign the same provider numbers to different
+    // voices. This also applies when two short spans share a single packet.
+    if (epoch && !local && !cloud.has(code)) return;
     if (cloud.has(code)) {
       if (!split) bindLocal(code,local);
       return cloud.get(code);
@@ -715,9 +719,10 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
     if (!split && code===0 && local && gallery.has(local)) return gallery.get(local);
     let id=local && gallery.get(local);
     if (!id || [...cloud.values()].includes(id)) {
+      if (epoch && id) return;
       id=number(local && !gallery.has(local) ? local : 'asr:'+code);
     }
-    cloud.set(code,id);
+    if (id) cloud.set(code,id);
     return id;
   }
   function localReference(t) {

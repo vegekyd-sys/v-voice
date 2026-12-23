@@ -2639,6 +2639,59 @@ for (const mode of ['aligned','same','undated','misaligned','weak','other-asr','
   });
 }
 
+test('speaker numbers survive many renewals without assigning a permanent name to every unknown split',t=>{
+  const events=[];
+  let known=false;
+  const room=observeRoom({speakerTurns:true,listening:e=>events.push(e),tracker:{
+    push(){},close(){},overlaps:(a,b)=>known?[{ms:b-a,segment:{id:a,speakerId:a%5000?'guest':'owner'}}]:[],
+  }});
+  t.after(()=>room.close());
+  function split(epoch) {
+    const start=epoch*5000;
+    room.push(Buffer.alloc(5000*32));
+    const parts=['one','two'].map((text,i)=>({start:start+700*i,end:start+700*(i+1),
+      wordEnd:start+700*(i+1),code:epoch*100+i+1,text}));
+    const message={role:'user',content:'onetwo'};
+    room.hear({start,end:start+1400,text:message.content,final:true,utterance:{parts}});
+    const turn=room.accepted('t'+epoch);
+    room.remember(message,turn);
+    const lines=room.content(message);
+    assert.deepEqual(phrases(lines),['one','two']);
+    return {people:turn.parts.map(p=>p.person),lines};
+  }
+  assert.deepEqual(split(0).people,[1,2]);
+  for(let i=1;i<=18;i++){
+    const {people,lines}=split(i);
+    assert.deepEqual(people,[undefined,undefined]);
+    assert.equal(lines,'说话人 未区分：one\n说话人 未区分：two');
+  }
+  known=true;
+  const names=split(19).people;
+  assert(names[0] && names[1] && names[0]!==names[1]);
+  assert.deepEqual(split(20).people,names);
+  assert(events.filter(e=>e.kind==='participant').every(e=>e.person>0 && e.person<=10));
+});
+
+test('a full speaker gallery never wraps, invents punctuation labels or relabels a previous voice',t=>{
+  let who;
+  const room=observeRoom({speakerTurns:true,tracker:{push(){},close(){},overlaps:(a,b)=>[
+    {ms:b-a,segment:{id:a,speakerId:who}}
+  ]}});
+  t.after(()=>room.close());
+  for (let i=0;i<32;i++) {
+    who='voice-'+(i===31?0:i);
+    const start=i*1500, end=start+1300;
+    room.push(Buffer.alloc(1500*32));
+    room.hear({start,end,text:'words',final:true,utterance:{additions:{source:'livetranslate',
+      speaker_epoch:i,speaker_id:1}}});
+    const turn=room.accepted('t'+i);
+    const message={role:'user',content:'words'};
+    room.remember(message,turn);
+    assert.equal(turn.person,i===31?1:i<10?i+1:undefined);
+    if (i>=10 && i<31) assert.equal(room.content(message),'words');
+  }
+});
+
 test('a renewed 3.8 stream can reuse speaker numbers without changing the local speakers',t=>{
   let speakerId;
   const room=observeRoom({tracker:{push(){},close(){},overlaps:(a,b)=>[
