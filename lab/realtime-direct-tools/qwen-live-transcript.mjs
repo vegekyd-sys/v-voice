@@ -15,6 +15,8 @@ export function liveSettings() {
 
 const validMs = n => Number.isSafeInteger(n) && n >= 0;
 const original = 'conversation.item.input_audio_transcription.';
+const otherVoice=(a,b)=>Boolean(a?.speaker && b?.speaker && a.speaker!==b.speaker);
+const JOIN_OTHER_MS=120;
 
 function remember(keys,key) {
   keys.add(key);
@@ -56,6 +58,7 @@ export class LiveTranscript {
     this.signal = createSpeechEvidence();
     this.sentBytes = 0;
     this.lastEnd = -1;
+    this.speakerEnds = new Map();
   }
 
   sent(pcm) {
@@ -132,6 +135,30 @@ export class LiveTranscript {
     clearTimeout(this.timer);
   }
 
+  // Item ids prevent redelivery. An end time alone cannot do so: a
+  // different speaker can finish entirely inside the last delivered span.
+  parallel(item) {
+    return item.end<=this.lastEnd && otherVoice(item,this.latest) &&
+      item.start<this.lastEnd && item.end>this.latest.start &&
+      item.end>(this.speakerEnds.get(item.speaker)??-1);
+  }
+
+  publish(items) {
+    const rows=packet(items);
+    if (items.some(i=>this.parallel(i))) {
+      for (const row of [rows].flat()) row.additions.parallel=true;
+    }
+    for (const item of items) {
+      this.remove(item);
+      if (item.speaker) this.speakerEnds.set(item.speaker,Math.max(item.end,this.speakerEnds.get(item.speaker)??-1));
+      if (item.end>this.lastEnd) {
+        this.lastEnd=item.end;
+        this.latest={start:item.start,speaker:item.speaker};
+      }
+    }
+    this.emit(rows);
+  }
+
   // Source deltas append, the final replaces them. Use only the sent
   // PCM cursor for a preview with no end. Never invent word timestamps.
   // There can be only one draft on the floor at any given time.
@@ -140,6 +167,23 @@ export class LiveTranscript {
       const [a,...rest] = this.items.values();
       const text = a.text.trim();
       if (!a.done || a.end==null) {
+        // If a second voice completes first over continuous audio, give
+        // both finals a short chance to form a single turn, then release
+        // the completed question even if the first voice is still active.
+        const b=rest[0];
+        if (otherVoice(a,b) && b.done && b.text.trim() && b.start>=a.start &&
+            b.start<(a.end??Infinity) && b.end>b.start && (b.end>this.lastEnd || this.parallel(b))) {
+          if (release) {
+            if (a.preview) this.withdraw?.();
+            this.publish([b]);
+            release=false;
+            continue;
+          }
+          if (a.pending!==b) {
+            a.pending=b;
+            this.waitFor(JOIN_OTHER_MS);
+          }
+        }
         const end = a.end ?? Math.floor(this.sentBytes/32);
         if (text && !a.done && text!==a.preview && end>Math.max(a.start,this.lastEnd)) {
           a.preview = text;
@@ -147,7 +191,7 @@ export class LiveTranscript {
         }
         return;
       }
-      if (!text || a.end<=Math.max(a.start,this.lastEnd)) {
+      if (!text || a.end<=a.start || (a.end<=this.lastEnd && !this.parallel(a))) {
         this.remove(a);
         if (a.preview) this.withdraw?.();
         release=false;
@@ -163,7 +207,8 @@ export class LiveTranscript {
         if (next && (next.start<tail.start || next.start>tail.end)) break;
         const short=tail.end-a.start<=2400 && this.sentBytes/32>=tail.end+400;
         if (!next || !next.done || next.end==null) {
-          if (!short || release) break;
+          const changing=otherVoice(tail,next);
+          if (release || (!short && !(changing && next.start<tail.end))) break;
           a.deadline ??= performance.now()+3200;
           if (a.waiting!==items.length || a.neighbour!==next) {
             a.waiting=items.length;
@@ -171,18 +216,16 @@ export class LiveTranscript {
             // Give simultaneous finals a chance to arrive together. An
             // open item from a different voice must not hold the one
             // that finished for the duration of that speaker's sentence.
-            const changing=next?.speaker && tail.speaker && next.speaker!==tail.speaker;
-            const wait=!next ? this.joinMs(tail.end) : changing ? 120 : 3200;
+            const wait=!next ? this.joinMs(tail.end) : changing ? JOIN_OTHER_MS : 3200;
             this.waitFor(Math.min(wait,a.deadline-performance.now()));
           }
           return;
         }
-        if (!next.text.trim() || next.end<=next.start) break;
+        if (!next.text.trim() || next.end<=next.start ||
+            (next.end<=this.lastEnd && !this.parallel(next))) break;
         items.push(next);
       }
-      for (const item of items) this.remove(item);
-      this.lastEnd = Math.max(...items.map(i=>i.end));
-      this.emit(packet(items));
+      this.publish(items);
       release=false;
     }
   }

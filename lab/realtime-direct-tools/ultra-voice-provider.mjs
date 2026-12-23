@@ -711,27 +711,34 @@ export class UltraVoiceBridge {
   heard(event) {
     // (Held while another voice has the call, camera-handover.mjs: the line is still heard, so the recognizer stays open.)
     const raw=event.body?.result?.utterances ?? [];
-    const packet=this.asrClock?.restore(raw,this.finalEnd) ?? raw;
+    // Only a previously unseen, overlapping speaker final from the
+    // item-based recognizer can land before the last accepted endpoint.
+    // Cumulative recognition and all drafts retain the ordinary cursor.
+    const parallel=this.asr?.speakerTurns && raw.some(u=>u.definite===true &&
+      u.additions?.source==='livetranslate' && u.additions.parallel===true);
+    const after=parallel ? -1 : this.finalEnd;
+    const packet=this.asrClock?.restore(raw,after) ?? raw;
     if (this.closed || this.held) { this.finalEnd = Math.max(this.finalEnd, ...packet.filter(u => u.definite === true && Number.isFinite(u.end_time)).map(u => u.end_time)); return; }
-    const fresh=this.room?.remaining(packet,this.finalEnd,words) ?? packet;
-    this.acceptUtterances(this.room?.assemble(fresh,this.finalEnd,
-      (from,to)=>this.voiced(from,to,true)?.voice===true) ?? fresh);
+    const fresh=this.room?.remaining(packet,after,words) ?? packet;
+    this.acceptUtterances(this.room?.assemble(fresh,after,
+      (from,to)=>this.voiced(from,to,true)?.voice===true) ?? fresh,parallel);
   }
 
-  acceptUtterances(fresh) {
-    for (const u of this.room ? roomUtterances(fresh,this.finalEnd) : fresh) {
+  acceptUtterances(fresh,parallel=false) {
+    const grouped=this.room || this.asr?.speakerTurns;
+    for (const u of grouped ? roomUtterances(fresh,parallel ? -1 : this.finalEnd) : fresh) {
       const utterance = this.room && u.definite && u.end_time>this.finalEnd ?
         this.room.recover(u,(start,end)=>this.voiced(start,end,true)?.voice===true,this.request.isPlaybackEcho) ?? u : u;
       const end=utterance.end_time;
       const text = clean(utterance.text) || this.room?.firstPass(utterance,
         (start,stop)=>this.voiced(start,stop,true)?.voice===true);
-      if (!text || !Number.isFinite(end) || end <= this.finalEnd) continue;
+      if (!text || !Number.isFinite(end) || (parallel ? end<=utterance.start_time : end<=this.finalEnd)) continue;
       // (A first utterance at the stream's start comes without start_time: a zero is left out. Taking it as 0 only ever
       // looks at more of the line, so a missing time can keep words, never drop them.)
       const start = Number.isFinite(utterance.start_time) ? utterance.start_time : 0;
       this.room?.hear({utterance,start,end,text,final:utterance.definite===true,wordEnd:utterance.words?.at(-1)?.end_time,
         playing:this.clientPlaying || (this.response?.live && this.response.firstAudioAt!=null)});
-      if (utterance.definite === true) { this.finalEnd = end; this.utteranceEnded(text, {start, end}); }
+      if (utterance.definite === true) { this.finalEnd = Math.max(this.finalEnd,end); this.utteranceEnded(text, {start, end}); }
       else this.partial(text, {start, end});
     }
   }

@@ -378,6 +378,62 @@ test('3.8 keeps adjacent speakers together, preserves equal endings and ignores 
   x.stream.close();
 });
 
+test('a long voice cannot consume another speaker at an earlier or equal end, in either completion order',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const room of [true,false]) for (const end of [3550,4000])
+    for (const order of ['outer','inner','late text','late start','continuous']) {
+      const turns=[],contexts=[];
+      let wire;
+      const bridge=new UltraVoiceBridge({
+        tools:[],inputSampleRate:16000,wordless:'drop',
+        onTranscript:(role,text,final)=>{if(role==='user' && final) turns.push(text);},
+      },{
+        ...(room && {room:()=>({push(){},close(){},overlaps:()=>[]})}),
+        speculateMs:0,createAsr:o=>{wire=live(o);return wire.stream;},
+        chat:async function*({messages}){contexts.push(messages);yield {type:'text',text:'-'};},
+        speak:async()=>{},
+      });
+      const ready=bridge.connect();await wire.start();await ready;
+      const pcm=Buffer.alloc(5000*32);
+      for (let i=0;i<pcm.length/2;i++) pcm.writeInt16LE(9200*Math.sin(i*Math.PI/45),i*2);
+      bridge.sendAudio(pcm);
+      // Exercise the mapped microphone clock as well as the direct one.
+      const offset=room ? 320 : 0;
+      if (room) bridge.asrClock.pause(2000,offset);
+      try {
+        wire.begin('A',0,1);
+        const inner=()=>{wire.begin('B',2300+offset,2);wire.end('B',end+offset);};
+        if (order!=='late start') inner();
+        if (order==='continuous') {
+          wire.delta('A','long');
+          wire.done('B','Short reply.');
+          t.mock.timers.tick(125);
+          assert.deepEqual(turns,['Short reply.']);
+          wire.end('A',4000+offset);wire.done('A','Long phrase.');
+        } else {
+          wire.end('A',4000+offset);
+          if (order==='inner') wire.done('B','Short reply.');
+          wire.done('A','Long phrase.');
+          if (order==='late start') inner();
+          if (order.startsWith('late')) t.mock.timers.tick(300);
+          if (order!=='inner') wire.done('B','Short reply.');
+        }
+        wire.done('B','Duplicate');
+        t.mock.timers.tick(3400);
+        await new Promise(resolve=>setImmediate(resolve));
+        const msg=JSON.stringify({room,end,order,turns});
+        for (const text of ['Short reply.','Long phrase.'])
+          assert.equal(turns.join('').split(text).length,2,msg);
+        assert.equal(bridge.finalEnd,4000,msg);
+        assert(contexts.some(messages=>messages.some(m=>m.role==='user' && m.content.includes('Short reply.'))),msg);
+        if (order==='outer'||order==='inner') assert.equal(turns.length,1,msg);
+        wire.begin('new-id',2300+offset,2);wire.end('new-id',end+offset);wire.done('new-id','Duplicate');
+        t.mock.timers.tick(3400);
+        assert(!turns.join('').includes('Duplicate'),msg);
+      } finally {bridge.close();}
+    }
+});
+
 test('3.8 waits for a late continuation only when speech already follows a short clause',async t=>{
   const x=live();await x.start();
   t.mock.timers.enable({apis:['setTimeout']});
