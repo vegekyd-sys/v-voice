@@ -495,6 +495,7 @@ function createOrderedSpeech({speak, opening, openSpeech, canContinue, speaker, 
       }
       pieces[index] = null;
     }
+    closed = true;
     pieces.length = 0;
     session?.close();
     finished(!signal.aborted);

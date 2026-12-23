@@ -506,7 +506,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, opus = 
           previous = null;
         }
 
-        let old = !voice || denied, httpOnly = false, started = false, activeLanguage, activeSoft=false, switching = false, legacyPieces = 0;
+        let closed = false, old = !voice || denied, httpOnly = false, started = false, activeLanguage, activeSoft=false, switching = false, legacyPieces = 0;
         const pool = take().filter(socket => {
           if (!speechRate || !socket.config) return true;
           socket.stop();
@@ -582,7 +582,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, opus = 
           // A pronunciation hint can start init while Ultra is thinking.
           // It never selects the actual voice language or submits text.
           anticipate(language) {
-            if (denied || activeLanguage || signal.aborted) return;
+            if (closed || denied || activeLanguage || signal.aborted) return;
             // The writer can choose a third pronunciation or leave a
             // foreign-language reply on auto. Do not leave both connections
             // pinned to different explicit languages until the first word.
@@ -621,12 +621,13 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, opus = 
             stream.prepare(settings(id,language,true));
           },
           prepare(language,soft=false) {
-            if (old || signal.aborted || denied || !stream) return;
+            if (closed || old || signal.aborted || denied || !stream) return;
             if (activeLanguage && (language !== activeLanguage || soft!==activeSoft)) warmSwitch();
             else select(language,true,soft);
           },
           async speak(text, {render, language = 'auto', soft=false, onPcm, takeNext}) {
             signal.throwIfAborted();
+            if (closed) throw Error('Seed3 session closed');
             const start = performance.now();
             let expressive = soft || (render != null && render !== text), joined = false;
             const fallback = async () => {
@@ -777,6 +778,10 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, opus = 
             } finally { sink.close?.(); }
           },
           close() {
+            // The model can keep writing after an audible stream fails.
+            // No later delta may open an unowned standby for this reply.
+            if (closed) return;
+            closed = true;
             signal.removeEventListener('abort', interrupt);
             if (started && !activeSoft && !speechRate && !old && !denied && !signal.aborted && stream?.reusable && canContinue?.()) {
               release();

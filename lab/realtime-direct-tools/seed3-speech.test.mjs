@@ -554,6 +554,47 @@ test('negotiates the first language before a clause is complete, with no speech 
   assert.equal(t.sockets[1].readyState,3);
 });
 
+test('a late language or tone switch after a failed audible clause cannot reopen a closed Seed session',async()=>{
+  const page=audio(...Buffer.concat(opusFixture().slice(0,3)));
+  for (const suffix of ['[lang:fr]Bonjour.', '[soft]第二句。']) {
+    const {sockets,createWebSocket}=socketHarness();
+    const played=[],failures=[];
+    const speech3=createSeed3Speech({apiKey:'example',transport:'ws',retryHttp:true,
+      createWebSocket:(...args)=>{
+        const ws=createWebSocket(...args),send=ws.send.bind(ws);
+        queueMicrotask(()=>{if (ws.readyState===0) ws.open();});
+        ws.send=data=>{
+          send(data);
+          const {event}=ws.sent.at(-1);
+          queueMicrotask(()=>{
+            if (ws.readyState!==1) return;
+            if (event==='init') ws.message(ready);
+            if (event==='flush') { ws.message(page); ws.message({event:'error'}); }
+          });
+        };
+        return ws;
+      }});
+    const bridge=new UltraVoiceBridge({tools:[],onAudio:b=>played.push(b),
+      onDiagnostic:e=>{if (e.stage==='ultra-tts-failed') failures.push(e);}},{
+      speech3,createAsr:()=>({async connect(){},close(){}}),
+      speak:async()=>assert.fail('No replay after the first sample'),
+      chat:async function*(){
+        yield {type:'text',text:'[lang:zh]第一句。'};
+        await tick();
+        yield {type:'text',text:suffix};
+      },
+    });
+    try {
+      await bridge.connect();
+      await bridge.runTurn({speechEnd:2});
+    } finally { bridge.close(); }
+    await tick();
+    assert(Buffer.concat(played).length>0);
+    assert.equal(failures.length,1);
+    assert(sockets.every(ws=>ws.readyState===3),'all sockets closed after '+suffix);
+  }
+});
+
 test('a cold greeting can start a voice handshake while Ultra writes, without committing its language or text',async()=>{
   for (const language of ['auto','fr','hangup','no greeting']) {
     const {sockets,createWebSocket}=socketHarness();
