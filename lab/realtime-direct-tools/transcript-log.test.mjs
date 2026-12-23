@@ -475,6 +475,24 @@ test('Ultra model receipts contain only model, timing and cumulative counts, nev
  assert.deepEqual(rows.slice(6).map(e=>e.kind),['renewed','renewal-failed','drain-failed']);
 });
 
+test('room isolation and dialect receipts retain only bounded labels',async t=>{
+ const f=await fixture(t); f.created('v1','ultra');
+ const event={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-room',kind:'activity',
+   text:'SECRET',raw:'SECRET',sample:'SECRET',voice:'SECRET',score:.92,vector:['SECRET'],reason:'SECRET'};
+ for(const via of ['ready','isolate','reference','other','overlap','catchup','unavailable','SECRET'])
+   assert(f.log.audit({...event,via}));
+ for(const language of ['zh-CN-x-sichuan','yue','zh-CN-x-constructor','zh-CN-x-SECRET','SECRET',42])
+   assert(f.log.audit({...event,stage:'ultra-tts-seed3',transport:'ws',language}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert(!rows.some(r=>'score'in r||'vector'in r||'sample'in r));
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-room').map(r=>r.via),
+   ['ready','isolate','reference','other','overlap','catchup','unavailable',undefined]);
+ assert.deepEqual(rows.filter(r=>r.stage==='ultra-tts-seed3').map(r=>r.language),
+   ['zh-CN-x-sichuan','yue',undefined,undefined,undefined,undefined]);
+});
+
 test('input costs include abandoned drafts, never the words or audio', async t => {
  const f=await fixture(t); f.created('v1','ultra');
  const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-input',draftsStarted:4,asrTailMs:463,

@@ -1,5 +1,7 @@
 // LiveTranslate emits independent source and translation items. Only the
 // microphone's original transcription is a possible turn for Ultra.
+import {createSpeechEvidence} from './speech-evidence.mjs';
+
 export const LIVE_TRANSLATE = 'qwen3.8-livetranslate-flash-realtime';
 
 export function liveSettings() {
@@ -48,8 +50,27 @@ export class LiveTranscript {
     this.items = new Map();
     this.seen = new Set();
     this.completed = new Set();
+    // This clock includes ASR-only pause frames and may carry separated
+    // audio. The original microphone clock cannot answer "still speaking"
+    // for these samples. Only frame measurements are kept here.
+    this.signal = createSpeechEvidence();
     this.sentBytes = 0;
     this.lastEnd = -1;
+  }
+
+  sent(pcm) {
+    this.signal.push(pcm);
+    this.sentBytes+=pcm.length;
+  }
+
+  joinMs(end) {
+    const now=this.sentBytes/32;
+    // The next exact continuation can be announced several frames after
+    // a short final. Only wait for it if speech is already on the wire.
+    // Never bridge a real gap or wait past the usual caption deadline.
+    if (now-end>1600) return 40;
+    const after=this.signal.between(end+120,now);
+    return after.voice && after.voicedMs>=160 ? 440 : 40;
   }
 
   accept(event) {
@@ -122,7 +143,7 @@ export class LiveTranscript {
         const end = a.end ?? Math.floor(this.sentBytes/32);
         if (text && !a.done && text!==a.preview && end>Math.max(a.start,this.lastEnd)) {
           a.preview = text;
-          this.emit({text,start_time:a.start,end_time:end,definite:false,additions:{source:'stream'}});
+          this.emit({text,start_time:a.start,end_time:end,definite:false,additions:{source:'stream',...(a.speaker && {speaker_id:a.speaker})}});
         }
         return;
       }
@@ -134,7 +155,7 @@ export class LiveTranscript {
       }
       // The server can send the next start immediately AFTER completing
       // a short prefix, e.g. a greeting in the middle of a single breath.
-      // Wait one audio frame for an exact continuation. Preserve every
+      // Normally wait one frame for an exact continuation. Preserve every
       // speaker span. Do not let a continuous room renew the deadline.
       const items=[a];
       for (let tail=a; items.length<3; tail=items.at(-1)) {
@@ -147,7 +168,12 @@ export class LiveTranscript {
           if (a.waiting!==items.length || a.neighbour!==next) {
             a.waiting=items.length;
             a.neighbour=next;
-            this.waitFor(Math.min(next?3200:40, a.deadline-performance.now()));
+            // Give simultaneous finals a chance to arrive together. An
+            // open item from a different voice must not hold the one
+            // that finished for the duration of that speaker's sentence.
+            const changing=next?.speaker && tail.speaker && next.speaker!==tail.speaker;
+            const wait=!next ? this.joinMs(tail.end) : changing ? 120 : 3200;
+            this.waitFor(Math.min(wait,a.deadline-performance.now()));
           }
           return;
         }

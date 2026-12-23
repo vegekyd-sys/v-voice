@@ -40,7 +40,7 @@ async function runtimeDigest(env) {
     'VOICE_SEARCH_ACK','VOICE_PHONE_INPUT_POLICY','VOICE_MEDIA_CLI','VOICE_BOARD','VOICE_BOARD_LESSON',
     'VOICE_BOARD_STREAM','VOICE_BOARD_ASSETS','VOICE_BOARD_CANVAS','VOICE_BOARD_LESSON_SOURCE',
     'VOICE_BOARD_AUDIENCE','VOICE_BOARD_RESULT_LESSON','VOICE_SELF_IMAGE','VOICE_LESSON_THINK',
-    'VOICE_ULTRA_SEGMENTATION','VOICE_ULTRA_SEGMENTATION_PYTHON',
+    'VOICE_ULTRA_SEGMENTATION','VOICE_ULTRA_SEGMENTATION_PYTHON','VOICE_ULTRA_ACTIVITY_DIR',
     'VOICE_LESSON_THINK_OPENING','VOICE_BOARD_EARLY','VOICE_BOARD_FOLLOW','VOICE_BOARD_REROUTE'];
   return hash.update(JSON.stringify(settings.map(key => [key, env[key]]))).digest('hex');
 }
@@ -109,6 +109,8 @@ async function replay(plan, env, showText, describe) {
       env.VOICE_NATIVE_PLAYBACK_POLICY !== 'assisted' || env.VOICE_FLOOR_JUDGE === '0')
     throw Error('Expected assisted Ultra with its own interruption policy');
   const errors = [], events = [], received = [], clock = [];
+  const mic = [], micClock = [];
+  let micMs=0, maxPendingMs=0, isolating=false;
   const delivery = new Map(), finals = new Map();
   let streams = 0, ms = 0, epoch, toolDigest, activeRoom = false;
   const {blocked, gateway, places} = isolatedTools(plan.fixtures ?? {}, () => errors.push('unhandled-fixture'));
@@ -135,6 +137,10 @@ async function replay(plan, env, showText, describe) {
       log('result.selected', {callId:e.callId, responseId:e.responseId});
     if (e.stage === 'ultra-room') {
       if (e.kind === 'ready') activeRoom = true;
+      if (showText && ['paired','sent','wait','activity'].includes(e.kind))
+        log(e.kind,{via:e.via,ms:e.ms,person:e.person,people:e.people,reason:e.reason});
+      if (e.kind==='activity' && e.via==='isolate') isolating=true;
+      if (e.kind==='activity' && e.via==='unavailable') errors.push('activity-unavailable');
       if (e.kind === 'bypass') errors.push('speaker-unavailable');
       if (e.kind === 'end-unavailable') errors.push('speaker-end-unavailable');
       if (['final','handoff','endpoint','preview','continued'].includes(e.kind))
@@ -147,6 +153,19 @@ async function replay(plan, env, showText, describe) {
   function createAsr(options) {
     streams++;
     if (options.speakerInfo !== Boolean(room) || !options.nonstream) errors.push('asr-configuration');
+    // An effective separator intentionally removes part of the test
+    // waveform. Check the codec at its original 16 kHz tap and independently
+    // account for every microphone sample delivered to the recognizer.
+    if (env.VOICE_ULTRA_ACTIVITY_DIR && options.speechEvidence) {
+      const observe=options.speechEvidence.push.bind(options.speechEvidence);
+      options.speechEvidence.push=pcm=>{
+        if (!micClock.length || micMs>=micClock.at(-1)[1]+100) micClock.push([Date.now(), micMs]);
+        mic.push(Buffer.from(pcm));
+        micMs+=pcm.length/32;
+        maxPendingMs=Math.max(maxPendingMs,micMs-ms);
+        return observe(pcm);
+      };
+    }
     const stream = voices.createAsr(options);
     const send = stream.append.bind(stream);
     stream.append = (pcm, {pauseMs} = {}) => {
@@ -158,7 +177,7 @@ async function replay(plan, env, showText, describe) {
         received.push(Buffer.from(pcm));
         ms += pcm.length / 32;
       }
-      return send(pcm);
+      return send(pcm,{pauseMs});
     };
     return stream;
   }
@@ -215,7 +234,13 @@ async function replay(plan, env, showText, describe) {
   }
 
   for (const ref of wire.refs) ref.doneMs = delivery.get(ref.id)?.ms ?? ref.ms;
-  const uplink = Buffer.concat(received);
+  const sent=Buffer.concat(received);
+  const uplink=mic.length ? Buffer.concat(mic) : sent;
+  if (mic.length) {
+    if (ms>micMs || micMs-ms>220 || maxPendingMs>240) errors.push('asr-clock');
+    if (!isolating && !sent.equals(uplink)) errors.push('unrequested-audio-change');
+    if (isolating && sent.equals(uplink)) errors.push('ineffective-isolation');
+  }
   const decodedMic=plan.decodedMic ? decodedEvidence(source,uplink,wire) : undefined;
   if (micLeadMs!==undefined) {
     decodedMic.leadMs=micLeadMs;
@@ -224,7 +249,7 @@ async function replay(plan, env, showText, describe) {
   const child = spawnSync(process.env.VOICE_TEST_PYTHON ?? 'python3',
     [fileURLToPath(new URL('ultra-h5-correlate.py', import.meta.url))],
     {env: {...publicEnv(), OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1'}, encoding: 'utf8',
-      input: JSON.stringify({tap: wire, epoch, source: levels(source), received: levels(uplink), clock,
+      input: JSON.stringify({tap: wire, epoch, source: levels(source), received: levels(uplink), clock: mic.length ? micClock : clock,
         original:source.toString('base64'), uplink:uplink.toString('base64')})});
   if (child.status !== 0) throw Error('Waveform verification failed. Check python3, numpy and scipy.');
   const {input, answers: stats, activity} = JSON.parse(child.stdout);
@@ -233,7 +258,8 @@ async function replay(plan, env, showText, describe) {
     receivedMs: ms, activity, decodedMic});
   traceReplayTools(result, wire, epoch, events);
   return {run: randomUUID(), runtime, mode: plan.mode, model: route.model, effort: route.effort, streams, toolDigest,
-    ...voices.models, voiceCounts:voices.counts, ...inputPlan, input, ...result, decodedMic, ...(probe ? {speakerEndProbe:probe} : {})};
+    ...voices.models, voiceCounts:voices.counts, ...inputPlan, input, ...result, decodedMic,
+    ...(mic.length ? {separation:{micMs, sentMs:ms, maxPendingMs, isolating}} : {}), ...(probe ? {speakerEndProbe:probe} : {})};
 }
 
 const [file, flag, extra] = process.argv.slice(2);

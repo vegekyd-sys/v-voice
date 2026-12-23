@@ -464,9 +464,15 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, opus = 
         expiry = setTimeout(release, Math.max(timeoutMs,tail));
         expiry.unref?.();
       };
+      // Japanese and Chinese can have identical written forms. Seed 3
+      // sometimes reads even explicitly Japanese Kanji as Mandarin.
+      // Use only the voice language selected by Ultra, never user text.
+      const settingsFor = language => language==='ja'
+        ? {voice_settings:{instructions:['日本語の発音で自然に話してください。']}}
+        : dialectSettings(language);
       const baseSettings = (id, language, inline) => ({model_id:'doubao-seed-tts-3.0', session_id:id, language_code:language,
         output_format:opus ? {format:'ogg_opus',sample_rate:48000,bit_rate:64000} : {format:'pcm',sample_rate:24000},
-        enable_inline_tag:inline, ...dialectSettings(language)});
+        enable_inline_tag:inline, ...settingsFor(language)});
       // A speculative answer can already be waiting when ASR confirms the
       // turn. Prepare auto during the draft. Reserve one unbound socket for
       // a different language. The draft itself must never reach the vendor.

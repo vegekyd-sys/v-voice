@@ -268,7 +268,7 @@ function live(options={}) {
     const settings=x.sent[0].session;
     assert.deepEqual(settings.output_modalities,['text']);
     assert.equal(settings.audio.input.format.sample_rate,16000);
-    assert.equal(settings.audio.input.turn_detection.type,'speaker_detection');
+    assert.deepEqual(settings.audio.input.turn_detection,{type:'speaker_detection',threshold:.5,silence_duration_ms:240});
     send('session.updated',{session:{model:LIVE_TRANSLATE,...settings}});
     await ready;
   };
@@ -302,6 +302,8 @@ test('3.8 negotiates text-only SG realtime, streams one PCM source and ignores t
   x.send('response.done',{response:{usage:{input_tokens:13,output_tokens:8}}});
   assert.deepEqual(diagnostics.at(-1),{stage:'ultra-asr-qwen',kind:'usage',inputTokens:13,outputTokens:8,seconds:1});
   assert.deepEqual(x.events.map(r=>r.text),['bon','bonjour','Bonjour !']);
+  assert.equal(x.events[0].additions.speaker_id,2);
+  assert.equal(x.events[0].words,undefined);
   assert.deepEqual(x.events.at(-1),{definite:true,text:'Bonjour !',start_time:120,end_time:840,
     additions:{source:'livetranslate',speaker_id:2}});
   x.stream.finish();
@@ -373,6 +375,44 @@ test('3.8 keeps adjacent speakers together, preserves equal endings and ignores 
   x.begin('d',1700,1);x.end('d',4500);x.done('d','New ending');
   assert.equal(packets.length,2);
   assert.equal(packets.at(-1)[0].text,'New ending');
+  x.stream.close();
+});
+
+test('3.8 waits for a late continuation only when speech already follows a short clause',async t=>{
+  const x=live();await x.start();
+  t.mock.timers.enable({apis:['setTimeout']});
+  x.stream.append(Buffer.alloc(32000*2));
+  const vowel=Buffer.alloc(32000);
+  for (let i=0;i<16000;i++) vowel.writeInt16LE(8000*Math.sin(2*Math.PI*170/16000*i),2*i);
+  x.stream.append(vowel);
+  x.begin('a',0,1);x.end('a',2000);x.done('a','Combien ?');
+  t.mock.timers.tick(320);
+  assert.deepEqual(x.events,[]);
+  x.begin('b',2000,1);
+  x.stream.append(Buffer.alloc(32000*2));
+  x.end('b',3200);x.done('b','En anglais.');
+  assert.deepEqual(x.events.map(e=>e.text),['Combien ? En anglais.']);
+  x.begin('c',3400,1);x.end('c',4200);x.done('c','Again.');
+  t.mock.timers.tick(40);
+  assert.equal(x.events.at(-1).text,'Again.');
+  x.stream.append(vowel);
+  x.begin('d',4600,1);x.end('d',5200);x.done('d','Once more.');
+  t.mock.timers.tick(450);
+  assert.equal(x.events.at(-1).text,'Once more.');
+  x.stream.close();
+});
+
+test('3.8 a different speaker still talking cannot keep a completed question in the join queue',async t=>{
+  const x=live();await x.start();x.stream.append(Buffer.alloc(32000*6));
+  t.mock.timers.enable({apis:['setTimeout']});
+  x.begin('a',20,1);x.end('a',1800);x.done('a','Le prochain ?');
+  x.begin('b',1800,2);x.delta('b','別の話');
+  assert.deepEqual(x.events,[]);
+  t.mock.timers.tick(125);
+  assert.deepEqual(x.events.map(r=>[r.text,r.definite,r.additions.speaker_id]),
+    [['Le prochain ?',true,1],['別の話',false,2]]);
+  x.end('b',5860);x.done('b','別の話です。');
+  assert.equal(x.events.filter(r=>r.definite).length,2);
   x.stream.close();
 });
 
@@ -493,7 +533,7 @@ test('3.8 renews at rest with one PCM consumer, a continuous clock and distinct 
   second.end('a',4200);
   second.done('a','日本語');
   assert.deepEqual(events.map(e=>[e.start_time,e.end_time,e.definite,e.additions.speaker_epoch]),[
-    [100,4000,true,undefined],[12280,18080,false,undefined],[12280,16280,true,1]]);
+    [100,4000,true,undefined],[12280,18080,false,1],[12280,16280,true,1]]);
   push(14000);
   await sockets[2].start();
   push(5000);
@@ -503,6 +543,60 @@ test('3.8 renews at rest with one PCM consumer, a continuous clock and distinct 
   call.finish();
   sockets[2].send('session.finished');
   assert.deepEqual(notices,['started','renewed','renewed','closed']);
+  checkAudio();
+});
+
+test('3.8 can shed the old mix once, only in a real pause after isolation',async t=>{
+  const {call,sockets,push,phrase,notices}=await liveCall(t);
+  let focus=false;
+  call.options.separating=()=>focus;
+  push(5000,true);
+  phrase(sockets[0]);
+  focus=true;
+  push(20,true);
+  // The speaker-end hint must not count as 1.28 s of voice absence.
+  call.append(Buffer.alloc(1280*32),{pauseMs:1280});
+  push(1300,true);
+  assert.equal(sockets.length,1);
+  const sample=Buffer.alloc(1000*32);
+  for(let i=0;i<16000;i++)sample.writeInt16LE(10000*Math.sin(i*Math.PI/40),i*2);
+  call.append(sample);
+  push(200,true);
+  assert.equal(sockets.length,1);
+  push(1000,true);
+  assert.equal(sockets.length,2);
+  await sockets[1].start();
+  assert.equal(sockets[0].socket.closed,true);
+  push(5000,true);phrase(sockets[1]);
+  push(2400,true);
+  assert.equal(sockets.length,2);
+  assert.equal(notices.filter(x=>x==='renewed').length,1);
+  focus=false;
+  push(2400,true);
+  assert.equal(sockets.length,2);
+});
+
+test('3.8 can clear language context after a short complete turn and a sustained real silence',async t=>{
+  const {call,sockets,notices,push,phrase,checkAudio}=await liveCall(t);
+  const observe=call.evidence.between;
+  let peakDb=-23;
+  call.evidence.between=(a,b)=>({...observe(a,b),peakDb});
+  push(4200,true);
+  phrase(sockets[0]);
+  push(1600);
+  assert.equal(sockets.length,1); // Ongoing sound.
+  peakDb=-75;
+  push(20,true);
+  phrase(sockets[0],'again',4090,5740);
+  push(1380);
+  assert.equal(sockets.length,1);
+  push(20);
+  assert.equal(sockets.length,2);
+  await sockets[1].start();
+  assert.deepEqual(notices,['started','renewed']);
+  push(6000);
+  assert.equal(sockets.length,2); // An unused socket cannot keep refreshing.
+  call.finish();
   checkAudio();
 });
 

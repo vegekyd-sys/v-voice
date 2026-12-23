@@ -244,7 +244,7 @@ export class QwenAsrStream {
 
   audio(bytes) {
     if (!this.live) return this.send(bytes);
-    this.live.sentBytes+=bytes.length;
+    this.live.sent(bytes);
     this.send(this.liveFrame('input_audio_buffer.append',{audio:bytes.toString('base64')}));
   }
 

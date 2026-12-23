@@ -1,5 +1,6 @@
 // Private, call-scoped observer. The production recognizer is the clock
 // and the only source of words. Neither system can grant caller privileges.
+import {speakerActivity} from './speaker-activity.mjs';
 import {OnlineSpeakerTracker, createEmbeddingWorker} from '../speaker-native/online-speaker.mjs';
 import {AudioWindow} from '../speaker-native/service.mjs';
 import {createHash} from 'node:crypto';
@@ -16,6 +17,9 @@ export async function roomTracker(env) {
     const tracker=new OnlineSpeakerTracker({embed:pcm=>worker.compute(pcm)});
     if (env.VOICE_ULTRA_SEGMENTATION) tracker.watchEnds=callbacks=>watchSpeakerEnds({
       model:env.VOICE_ULTRA_SEGMENTATION, python:env.VOICE_ULTRA_SEGMENTATION_PYTHON || python, ...callbacks,
+    });
+    if (env.VOICE_ULTRA_ACTIVITY_DIR) tracker.watchActivity=callbacks=>speakerActivity({
+      models:env.VOICE_ULTRA_ACTIVITY_DIR,python:env.VOICE_ULTRA_SEGMENTATION_PYTHON || python,...callbacks
     });
     const close=tracker.close.bind(tracker);
     tracker.close=()=>{close();worker.close();};
@@ -371,14 +375,18 @@ function voiceWindows(tracker,audio) {
   return {remember,match,returning,switched,enclosed,firstReturn,ready:()=>refs.size>=2,clear(){generation++;refs.clear();}};
 }
 
-export function observeRoom({tracker, localSpeakers=false, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause, now = () => performance.now()}) {
+export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, evidence, upload, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause, now = () => performance.now()}) {
   let closed=false, at=0, active, latest, owner, consumed, lastPlayback=-Infinity, playbackEpoch=0, playbackId;
   const turns=[], gallery=new Map(), cloud=new Map();
   const notify=e=>{try{listening?.(e);}catch{}};
   const log=e=>{try{report?.({stage:'ultra-room',...e});}catch{}};
   function unavailable() {
     if (closed) return;
+    // A tracker failure is not a hang-up. A final partial packet may
+    // already be in the filter when the next tracker.push throws.
+    const pending=activity?.drain?.();
     close();
+    if (pending?.length) upload?.(pending);
     notify({kind:'room',reference:'off',hint:'unavailable'});
     log({kind:'bypass'});
   }
@@ -394,6 +402,52 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
   const audio=new AudioWindow(24000);
   const voices=voiceWindows(tracker,audio);
   let lastHint=-Infinity, resetAt=0, observer;
+  const activity=speakerTurns && tracker.watchActivity?.({log,upload,onChange:activityChanged}) || null;
+  const referenceClips=new Map();
+  let referenceLocal, checking=false;
+  // An early, long, answered turn can provide two independent checks
+  // before the conversation has two clean turns. This starts the meter
+  // only. It cannot promote the speaker into the room's paired reference.
+  async function verifyReference(t,clip) {
+    if (checking || referenceLocal || !tracker.verifyWindow || !clip || clip.length<3000*32 ||
+        t.overlap || t.parts || t.mixed || !t.who.reliable) return;
+    const local=t.who.local, epoch=resetAt;
+    checking=true;
+    try {
+      const first=await tracker.verifyWindow(clip.subarray(0,1500*32));
+      if (!first || first!==local || closed || resetAt!==epoch || referenceLocal) return;
+      const last=await tracker.verifyWindow(clip.subarray(-1500*32));
+      if (last!==local || closed || resetAt!==epoch || referenceLocal || t.mixed ||
+          t.ignored || !turns.includes(t) || (owner && owner!==local)) return;
+      referenceLocal=local;
+      referenceClips.clear();
+      activity.enroll(clip);
+    } catch { /* Waiting for two clean turns still works. */ }
+    finally {checking=false;}
+  }
+  function currentVoice(start) {
+    const voice=activity?.current(start,at);
+    // Silence also gives a low reference score. It cannot confirm that a
+    // second speaker took over, or release an answer during a correction.
+    if (voice==='other' && evidence && evidence.between(Math.max(start,at-480),at).voicedMs<80) return;
+    return voice;
+  }
+  function activityChanged() {
+    if (!closed && active && currentVoice(active.start)) onVoice?.();
+  }
+  function reference(t) {
+    if (!activity || !t || t.parts || t.mixed || tentativeSpeech(t)) return;
+    t.activity=activity.relation(t.start,t.end);
+    if (t.activity) log({kind:'activity',via:t.activity});
+  }
+  // A definite transition away from the caller can release a read-only
+  // reply. Unknown or conflicting evidence must still allow corrections.
+  function crossed(t,final) {
+    if (!activity || !owner || !t || t.parts || t.sections || t.mixed || tentativeSpeech(t)) return;
+    const relation=final ? latest?.activity : active && currentVoice(active.start);
+    if (t.activity==='reference' && (relation==='other' || relation==='reference'))
+      return relation==='other';
+  }
   // A single source of ASR pause requests per call. The older checks
   // stay available when the observer is absent or cannot keep up.
   const pauseAsr=requestPause && ((...args)=>!observer && requestPause(...args));
@@ -421,6 +475,17 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
   function earlyEnd(edge) {
     const t=active;
     if (closed || edge.stop<=resetAt || edge.at>at || at-edge.at>80 || t?.boundary) return;
+    // Require the existing segmentation worker to have observed speech
+    // ending inside continuing sound. A normal quiet gap, a new speaker ID
+    // or a fall in target probability alone cannot start isolation.
+    if (activity && !edge.gap && !edge.rise && edge.at-edge.stop>=640 &&
+        activity.relation(edge.stop-1440,edge.stop)==='reference' &&
+        activity.ended(edge.stop,at)) {
+      const ongoing=activity.isolating(at);
+      activity.overlap(at);
+      // Once isolated, the original speaker's silence is audible to ASR.
+      if (ongoing) return;
+    }
     if (edge.rise) {
       // Only the still untranscribed background can be closed here.
       // A live draft, a held prefix or a normal quiet start stays intact.
@@ -449,26 +514,31 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     // can flush it. A conflicting draft must not take this path.
     const unreported=!t && latest && !edge.gap && edge.at-edge.stop>=640 &&
       edge.stop-Math.max(after,latest.end)>=480;
+    // A LiveTranslate draft advances with the uploaded PCM cursor, not a
+    // word boundary. Only a measured, sustained stop over ongoing sound
+    // can request a pause here. It can never turn a draft into a final.
+    const measured=speakerTurns && !edge.gap && t?.stream && !t.stream.words?.length &&
+      edge.at-edge.stop>=640 && edge.stop-Math.max(t.start,after,latest?.end??0)>=480;
     if (edge.gap) {
       // After overlapping speech the ASR may go several seconds without
       // publishing a draft. A real gap can flush that pending audio. It
       // must follow new speech, and grants no evidence to unrelated words.
       if (edge.stop-after<480) return;
     } else {
-      if (!matched && !unreported) return;
+      if (!matched && !unreported && !measured) return;
       // The recognizer can decline a pause. Re-arm only after new words
       // and a distinct stop, never because an old partial was reissued.
       if (t?.pauseSent && !(t.endEvidence && edge.stop>lastHint &&
           t.stream.words.at(-1)?.start_time>lastHint)) return;
     }
-    if (!requestPause(at,edge.stop,'speaker-end',{gap:edge.gap,unreported,after})) return;
+    if (!requestPause(at,edge.stop,'speaker-end',{gap:edge.gap,unreported,measured,after})) return;
     lastHint=at;
     if (matched) {
       t.pauseSent=true;
       t.endEvidence=edge;
     }
     log({kind:'endpoint',via:'speaker-end', ms:Math.round(at-edge.stop),
-      basis:edge.brief ? 'exchange' : edge.gap ? 'gap' : unreported ? 'unreported' : 'word'});
+      basis:edge.brief ? 'exchange' : edge.gap ? 'gap' : unreported ? 'unreported' : measured ? 'measured' : 'word'});
   }
   // The recognizer sometimes delivers several final voices and the start
   // of its next sentence in the same packet. Its last speaker can already
@@ -747,8 +817,31 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     const previous=turns.find(p=>p!==t && p.anchor && p.who.reliable && p.who.local===local &&
       p.who.segment!==segment && Math.abs(p.end-t.end)<90000);
     t.anchor=true;
+    if (activity && !referenceLocal) {
+      try {
+        for (const prior of referenceClips.keys())
+          if (!turns.includes(prior) || at-prior.end>90000) referenceClips.delete(prior);
+        const clip=audio.slice(Math.max(t.start,t.end-6000),t.end);
+        if (clip.length>=1200*32) {
+          const first=previous && referenceClips.get(previous);
+          if (first) {
+            referenceLocal=local;
+            activity.enroll(Buffer.concat([first,clip]));
+          } else {
+            if (!previous) referenceClips.set(t,clip);
+            void verifyReference(t,clip);
+          }
+        }
+      } catch { /* An expired sample never stops normal room pairing. */ }
+    }
     if (!previous) return;
     owner=local;
+    referenceClips.clear();
+    if (referenceLocal && owner!==referenceLocal) {
+      const pending=activity.drain();
+      activity.close();
+      if (pending.length) upload(pending);
+    }
     try { tracker.pin(local); } catch { unavailable(); return; }
     notify({kind:'room',reference:'matched',person:number(local)});
     log({kind:'paired',person:number(local)});
@@ -789,7 +882,7 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     if (closed) return false;
     let first=withDraft ? person(active) : undefined;
     return turns.some(t=>{
-      if (t.mixed || t.parts) return true;
+      if (t.mixed || t.parts || t.activity==='other' || t.activity==='overlap') return true;
       const id=person(t);
       first??=id;
       return id && id!==first;
@@ -1247,6 +1340,8 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     gallery.clear();
     cloud.clear();
     worker?.close();
+    activity?.close();
+    referenceClips.clear();
     try {tracker.close();} catch {}
   }
   notify({kind:'room',reference:'waiting'});
@@ -1255,6 +1350,8 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     // A new draft may be an entirely different voice. Only an
     // unambiguous continuation can take back the preceding speaker's pause.
     competing(origin){
+      const change=crossed(origin??turns.at(-1),false);
+      if (change!==undefined) return change;
       if (!multiple()) return false;
       const last=turns.at(-1);
       // A second partial can continue the most recent ASR speaker
@@ -1278,6 +1375,8 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     // rolling window. It need not wait for the next audio packet.
     checkVoice,
     changed(t,final=false){
+      const change=crossed(t,final);
+      if (change!==undefined) return change;
       // The correction check precedes accepted(). A known, reliable
       // local final can confirm a change here without enrolling anyone,
       // storing a voice sample or treating a partial as an accepted turn.
@@ -1301,8 +1400,20 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
       lastPlayback=at;
       if (active) active.overlap=true;
     },
+    focused(pcm) {
+      if (!activity || closed) return pcm;
+      const recent=activity.isolating(at) && evidence?.between(at-800,at);
+      const quiet=recent && !recent.voicedMs && recent.peakDb!=null && recent.peakDb<=-47;
+      return activity.frame(pcm,at,quiet);
+    },
+    isolating() {return Boolean(!closed && activity?.isolating(at));},
+    drain() {return activity?.drain();},
     beforeUpload(evidence) {
-      if (closed || active || split || !latest || at-latest.end<BACKGROUND_MS) return;
+      // This is a level rise in the *raw mix*. With the other voice
+      // removed, ASR may already have heard silence and the start of a
+      // quiet interruption. A second synthetic gap can split that word.
+      if (closed || active || split || !latest || at-latest.end<BACKGROUND_MS ||
+          activity?.isolating(at)) return;
       try { observer?.beforeUpload?.(evidence); }
       catch { noEnds(); }
     },
@@ -1495,6 +1606,8 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
             t.person=number(timed);
           } else if (!t.mixed && t.code!=null) t.person=assign(t.code,t.who.local);
         }
+        reference(t);
+        if (owner && !t.parts && !t.mixed && t.activity==='reference') t.person=number(owner);
         latest=t;
         const timed=t.parts?.length && t.parts.every(p=>Number.isFinite(p.end));
         const last=timed ? Math.max(...t.parts.map(p=>p.wordEnd??p.end)) :
@@ -1552,6 +1665,12 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
       if (!items || items.map(p=>p.text).join('')!==message.content) return;
       return items;
     },
+    activityCue(draft,t) {
+      if (draft) t=active;
+      if (closed || !t || !activity || t.mixed || t.parts || t.sections || tentativeSpeech(t)) return;
+      const cue=draft ? activity.relation(t.start,t.end) : t.activity;
+      if (cue!=='reference' || multiple(true)) return cue;
+    },
     microphoneTurn(message,draft=false){
       const t=draft ? active : messages.get(message);
       if (t && !closed) return t.overlap ? 'overlap' : 'turn';
@@ -1565,13 +1684,17 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
       if (t?.streaming && !multiple()) return message.content;
       const parts=this.sections(message);
       const single=this.speaker(message,draft);
-      if (!parts && !single) return message.content;
+      const cue=this.activityCue(draft,t);
+      if (!parts && !single && !cue) return message.content;
       const label=id=>String.fromCharCode(64+id);
       const line=(name,text,streaming=false)=>{
-        const info=[t?.overlap && '与 V 同时',streaming && '转写中'].filter(Boolean);
+        const note=cue==='reference' ? '与通话前段的参考声线相符' : cue==='other' ?
+          '与通话前段的参考声线不同' : cue==='overlap' ? '包含多种声音' : '';
+        const info=[note,t?.overlap && '与 V 同时',streaming && '转写中'].filter(Boolean);
         return '说话人 '+name+(info.length ? '（'+info.join('，')+'）' : '')+'：'+text;
       };
-      if (!parts) return line(single,message.content,t?.streaming);
+      if (!parts) return line(cue==='other' && referenceLocal && person(t)===gallery.get(referenceLocal) ? '未区分' :
+        single??'未区分',message.content,t?.streaming);
       return parts.map(({text,person,mixed,streaming})=>
         line(mixed ? mixed.map(label).join('、') : person ? label(person) : '未区分',text,streaming)
       ).join('\n');
@@ -1641,6 +1764,8 @@ export function observeRoom({tracker, localSpeakers=false, listening, report, li
     reset(){
       clearSplit();
       resetAt=at;
+      referenceClips.clear();
+      activity?.close();
       endPreview();
       // A camera handover borrows this call. Drop its pending input and
       // audio, but preserve the speaker labels of the accepted history.

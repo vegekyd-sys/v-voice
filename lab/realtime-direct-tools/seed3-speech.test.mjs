@@ -972,6 +972,23 @@ test('a denied handshake uses only clean text and disables further attempts for 
   assert.deepEqual(t.old,[['你好。','zh-CN-x-shanghai'],['続けて。','ja']]);
 });
 
+test('an explicit Japanese voice gets a native pronunciation instruction only on its own audio', async()=>{
+  const requests=[];
+  const t=trial({transport:'http',fetchImpl:async(url,opts)=>{
+    requests.push(json(opts));
+    return body(ready,audio(1,2),final('CLOSED'));
+  }});
+  const r=t.start();
+  await r.send('四十八。',{language:'ja'});
+  await r.send('四十八。',{language:'zh'});
+  r.close();
+  assert.deepEqual(requests.map(req=>req.language_code),['ja','zh']);
+  assert.deepEqual(requests[0].voice_settings.instructions,['日本語の発音で自然に話してください。']);
+  assert.equal(requests[0].voice_settings.dialect_boost,undefined);
+  assert.equal(requests[1].voice_settings.instructions,undefined);
+  assert.equal(requests[0].text,requests[1].text);
+});
+
 test('HTTP parses fragmented JSONL, shares context within this reply and checks completion', async()=>{
   const requests = [];
   const t = trial({transport:'http',speaker:SEEDUPLEX_VOICES.yunzhou,fetchImpl:async (url,opts)=>{

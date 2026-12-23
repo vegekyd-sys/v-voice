@@ -606,6 +606,7 @@ export class UltraVoiceBridge {
   async open() {
     if (!this.chat || !this.speak) throw Error('Ultra 语音还没有配置好');
     this.asr = this.createAsr({speechEvidence:this.evidence, speakerInfo: Boolean(this.makeRoom), nonstream: true, endWindowMs: this.endWindowMs,
+      separating:()=>this.room?.isolating?.()===true,
       // The application name is vocabulary for this ASR session only.
       ...(this.makeRoom ? {hotwords:['V Voice']} : {}),
       onResult: event => { try { this.heard(event); } catch (error) { this.fail(error); } },
@@ -622,6 +623,7 @@ export class UltraVoiceBridge {
       try {
         this.asrClock=recognitionClock();
         this.room=observeRoom({tracker:this.makeRoom(),localSpeakers:this.asr.speakerInfo===false,
+          speakerTurns:this.asr.speakerTurns===true,evidence:this.evidence,
           listening:this.request.onListening,report:this.request.onDiagnostic,
           listeningForChange:()=>this.input?.competing && (this.input.releaseDraft && this.input.draft?.readOnly || this.deferredResult?.origin),
           // Limit how long a competing *partial* can hide a receipt.
@@ -632,6 +634,10 @@ export class UltraVoiceBridge {
             if (this.closed || this.held) return;
             try { this.acceptUtterances(packet); } catch (err) { this.fail(err); }
           } : undefined,
+          upload:pcm=>{
+            if (this.closed || this.held) return;
+            try {this.asr.append(pcm);} catch (error) {this.fail(error);}
+          },
           onVoice:()=>this.resumeRoom(),
           onBoundary:()=>this.offerRoomTurn(),
           pauseAsr:(at,last,checkpoint,edge)=>{
@@ -642,10 +648,9 @@ export class UltraVoiceBridge {
             if (checkpoint==='speaker-end') {
               const from=independent ? Math.max(this.finalEnd,edge.after,last-1200) : last-1200;
               if (last<=this.finalEnd || last-from<400 || this.voiced(from,last,true)?.voice!==true) return false;
-              // The stream reports drafts in roughly 320 ms intervals. Use
-              // one interval if the mic is already silent, two if it isn't.
-              // Leave the microphone frames and normal 100 ms batching alone.
-              pauseMs=edge.gap ? 320 : 640;
+              // A real gap needs one 320 ms hint. LiveTranslate can
+              // stay open across two such intervals of overlapping speech.
+              pauseMs=edge.gap ? 320 : this.asr.speakerTurns ? 1280 : 640;
             } else if (checkpoint==='receipt') {
               if (!input.competing || !this.deferredResult || this.floor) return false;
             } else if (checkpoint==='overlap') {
@@ -656,6 +661,8 @@ export class UltraVoiceBridge {
                   this.voiced(at-240,at,true)?.voicedMs!==0 || this.voiced(at-1440,at-240,true)?.voice!==true) return false;
             } else if (this.voiced(last-1200,last,true)?.voice!==true ||
                 this.voiced(last+300,last+1500,true)?.voice!==true) return false;
+            const remaining=this.room?.drain?.();
+            if (remaining?.length) this.asr.append(remaining);
             this.asr.append(this.asrClock.pause(at,pauseMs),{pauseMs});
             return true;
           }});
@@ -673,7 +680,8 @@ export class UltraVoiceBridge {
     this.evidence?.push(audio);
     if (this.input?.releaseDraft && audio.length) this.input.lastPacketAt = this.now();
     if (!this.held && audio.length) this.room?.beforeUpload?.(this.evidence);
-    this.asr.append(audio);
+    const focused=!this.held && audio.length ? this.room?.focused?.(audio) ?? audio : audio;
+    if (focused.length) this.asr.append(focused);
     this.speculation?.onQuiet?.();
     this.room?.push(audio,this.held,this.clientPlaying);
     if (this.room) this.offerRoomTurn();
@@ -937,6 +945,7 @@ export class UltraVoiceBridge {
       speculation.startedAt = this.now();
       if (this.input) this.input.draftsStarted = (this.input.draftsStarted ?? 0) + 1;
       speculation.person=this.room?.speaker(null,true);
+      speculation.cue=this.room?.activityCue?.(true);
       speculation.roomPrompt=this.roomPrompt(true);
       const preview=this.room?.recentExchange() && !this.goal ? prepareOpening(speculation,this.speak,this.speaker,this.openSpeech,this.nextPronunciation()) : null;
       speculation.stream = this.buffered(this.chat({messages, tools: this.tools, signal: speculation.controller.signal}),
@@ -1190,7 +1199,8 @@ export class UltraVoiceBridge {
     const resumed=speculation?.stream && this.room && this.evidence && !handoff && !input.competing &&
       this.voiced(end,this.evidence.at(),true)?.voice;
     const adopt = speculation?.stream && speculation.roomPrompt===this.roomPrompt() && !resumed && !observation?.streaming && (aligned || !observation?.parts && !observation?.mixed &&
-      (!this.room || speculation.person===this.room.speaker(null,false,observation))) &&
+      (!this.room || speculation.person===this.room.speaker(null,false,observation) &&
+        speculation.cue===this.room.activityCue?.(false,observation))) &&
       words(speculation.text) === words(text) && !this.calls.size &&
       (!this.floor || aligned && input.overSpeech) &&
       (speculation.context ? this.sameContinuation(speculation.context,merged) : merged===text);
@@ -2473,7 +2483,11 @@ export class UltraVoiceBridge {
   /** Another voice has the call (`on`): what is heard is not answered here until it is given back. */
   hold(on) {
     this.held = on === true;
-    if (this.held) { this.room?.reset(); this.roomTurn=null; this.openSpeech?.release(); }
+    if (this.held) {
+      const remaining=this.room?.drain?.();
+      if (remaining?.length) this.asr.append(remaining);
+      this.room?.reset(); this.roomTurn=null; this.openSpeech?.release();
+    }
     if (!this.held) return;
     // A fast camera close can resume Ultra before a previous playback
     // waiter runs. It belongs to the old turn even after we resume.

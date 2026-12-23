@@ -5,6 +5,7 @@ import {FRAME_MS} from './speech-evidence.mjs';
 
 const WINDOW_MS = 12000;
 const PREPARE_MS = 400;
+const RESET_GAP_MS = 1400;
 const QUIET_MS = 640;
 const BACKOFF_MS = 10000;
 const DRAIN_MS = 3600;
@@ -71,11 +72,29 @@ export class LiveCall {
   quiet(windowMs) {
     const {live,state}=this.active;
     if (this.closed || this.ending || this.drain || state!=='running' ||
-        live.lastEnd<0 || live.sentBytes/32<WINDOW_MS) return false;
+        live.lastEnd<0) return false;
     const now=this.evidence.at();
-    if (now<this.retryAt || now<windowMs) return false;
-    const recent=this.evidence.between(now-windowMs,now);
-    if (recent.frames!==windowMs/FRAME_MS || recent.voicedMs) return false;
+    // After a verified overlap the microphone can stay loud for minutes.
+    // Once, at a real pause in the separated stream, let the new stream
+    // hear that voice without carrying over the preceding background.
+    // Measure both clocks. Injected ASR padding is never a reason to renew.
+    if (this.focusedAt!=null && now>=this.retryAt && now-this.focusedAt>=RESET_GAP_MS &&
+        this.options.separating?.()) {
+      const end=live.signal.at();
+      const tail=live.signal.between(end-1000,end);
+      if (tail.frames===1000/FRAME_MS && !tail.voicedMs && tail.peakDb!=null &&
+          tail.peakDb<=-47) return true;
+    }
+    // A short, complete turn can already bias the next language. During
+    // a longer low-energy gap, do not wait for the usual twelve seconds.
+    // A short pause or an unfinished thought stays on its existing socket.
+    const early=live.sentBytes/32<WINDOW_MS;
+    if (early && (live.items.size || live.sentBytes/32<4800)) return false;
+    const span=early ? RESET_GAP_MS : windowMs;
+    if (now<this.retryAt || now<span) return false;
+    const recent=this.evidence.between(now-span,now);
+    if (recent.frames!==span/FRAME_MS || recent.voicedMs) return false;
+    if (early && !(Number.isFinite(recent.peakDb) && recent.peakDb<=QUIET_PEAK_DB)) return false;
     // Server endpoints can trail speech by over a second. Drain an open
     // item only in a low-energy gap, never on unvoiced audio alone. If a
     // new voice hasn't even received a start yet, wait for that as well.
@@ -84,10 +103,14 @@ export class LiveCall {
     return Number.isFinite(peakDb) && peakDb<=QUIET_PEAK_DB;
   }
 
-  append(pcm) {
+  append(pcm,{pauseMs}={}) {
     if (this.closed || this.ending || !pcm?.length) return;
     this.active.append(pcm);
     const now=this.evidence.at();
+    const focused=Boolean(this.options.separating?.());
+    if (!focused) this.focusedAt=undefined;
+    else if (!this.focused || (this.focusedAt!=null && pauseMs)) this.focusedAt=now;
+    this.focused=focused;
     if (now>this.checkedAt && this.evidence.between(this.checkedAt,now).voicedMs)
       this.awaitingEnd=this.active.live.lastEnd;
     this.checkedAt=now;
@@ -121,6 +144,7 @@ export class LiveCall {
     const prev=this.active, offset=this.offset;
     this.offset+=prev.live.sentBytes/32;
     this.epoch++;
+    this.focusedAt=undefined;
     this.awaitingEnd=undefined;
     // A short tail has not gone on the wire yet. Keep it exactly once.
     this.next.pending=prev.pending;
