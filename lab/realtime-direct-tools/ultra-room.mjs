@@ -402,28 +402,29 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
   const audio=new AudioWindow(24000);
   const voices=voiceWindows(tracker,audio);
   let lastHint=-Infinity, resetAt=0, observer;
-  const activity=speakerTurns && tracker.watchActivity?.({log,upload,onChange:activityChanged}) || null;
+  const watchActivity=()=>speakerTurns && tracker.watchActivity?.({log,upload,onChange:activityChanged}) || null;
+  let activity=watchActivity();
   const referenceClips=new Map();
-  let referenceLocal, checking=false;
+  let referenceLocal, checking;
   // An early, long, answered turn can provide two independent checks
   // before the conversation has two clean turns. This starts the meter
   // only. It cannot promote the speaker into the room's paired reference.
   async function verifyReference(t,clip) {
-    if (checking || referenceLocal || !tracker.verifyWindow || !clip || clip.length<3000*32 ||
+    if (checking===activity || referenceLocal || !tracker.verifyWindow || !clip || clip.length<3000*32 ||
         t.overlap || t.parts || t.mixed || !t.who.reliable) return;
-    const local=t.who.local, epoch=resetAt;
-    checking=true;
+    const local=t.who.local, epoch=resetAt, meter=activity;
+    checking=meter;
     try {
       const first=await tracker.verifyWindow(clip.subarray(0,1500*32));
-      if (!first || first!==local || closed || resetAt!==epoch || referenceLocal) return;
+      if (!first || first!==local || closed || resetAt!==epoch || meter!==activity || referenceLocal) return;
       const last=await tracker.verifyWindow(clip.subarray(-1500*32));
-      if (last!==local || closed || resetAt!==epoch || referenceLocal || t.mixed ||
+      if (last!==local || closed || resetAt!==epoch || meter!==activity || referenceLocal || t.mixed ||
           t.ignored || !turns.includes(t) || (owner && owner!==local)) return;
       referenceLocal=local;
       referenceClips.clear();
       activity.enroll(clip);
     } catch { /* Waiting for two clean turns still works. */ }
-    finally {checking=false;}
+    finally {if (checking===meter) checking=undefined;}
   }
   function currentVoice(start) {
     const voice=activity?.current(start,at);
@@ -812,9 +813,13 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
   }
   function learn(t) {
     const {local,segment,reliable}=t.who;
-    if (owner || t.handoff || t.streaming || t.mixed || t.parts || !t.answered || t.ignored || t.playing || !reliable || !local ||
+    // A paired label survives a camera exchange. Its audio does not.
+    // Only fresh samples of that same local voice may re-arm isolation.
+    if (owner && (!activity || referenceLocal || local!==owner)) return;
+    if (activity && t.start<resetAt) return;
+    if (t.handoff || t.streaming || t.mixed || t.parts || !t.answered || t.ignored || t.playing || !reliable || !local ||
         (t.person && t.person!==gallery.get(local)) || t.end-t.start<1200) return;
-    const previous=turns.find(p=>p!==t && p.anchor && p.who.reliable && p.who.local===local &&
+    const previous=turns.find(p=>p!==t && p.anchor && (!activity || p.start>=resetAt) && p.who.reliable && p.who.local===local &&
       p.who.segment!==segment && Math.abs(p.end-t.end)<90000);
     t.anchor=true;
     if (activity && !referenceLocal) {
@@ -827,6 +832,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
           if (first) {
             referenceLocal=local;
             activity.enroll(Buffer.concat([first,clip]));
+            referenceClips.clear();
           } else {
             if (!previous) referenceClips.set(t,clip);
             void verifyReference(t,clip);
@@ -834,7 +840,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
         }
       } catch { /* An expired sample never stops normal room pairing. */ }
     }
-    if (!previous) return;
+    if (owner || !previous) return;
     owner=local;
     referenceClips.clear();
     if (referenceLocal && owner!==referenceLocal) {
@@ -1762,10 +1768,15 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
       notify({kind:'turn',turnId:t.id,reason:'context',reference:owner?'matched':'waiting',via:'reply',excerpt:t.text});
     },
     reset(){
+      if (closed) return;
       clearSplit();
       resetAt=at;
       referenceClips.clear();
       activity?.close();
+      referenceLocal=checking=undefined;
+      // This creates a cold observer. Its worker only starts on enroll().
+      try { activity=watchActivity(); }
+      catch { activity=null;log({kind:'activity',via:'unavailable'}); }
       endPreview();
       // A camera handover borrows this call. Drop its pending input and
       // audio, but preserve the speaker labels of the accepted history.

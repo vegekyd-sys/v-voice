@@ -2490,6 +2490,7 @@ export class UltraVoiceBridge {
 
   /** Another voice has the call (`on`): what is heard is not answered here until it is given back. */
   hold(on) {
+    if (this.held && on!==true) this.asr?.discardInput?.();
     this.held = on === true;
     if (this.held) {
       const remaining=this.room?.drain?.();

@@ -271,6 +271,10 @@ export class QwenAsrStream {
     if (this.state === 'running') this.pending = Buffer.from(bytes.subarray(offset));
   }
 
+  discardInput() {
+    this.live?.discardInput(this.pending.length);
+  }
+
   finish() {
     if (this.state !== 'running') return;
     this.state = 'finishing';

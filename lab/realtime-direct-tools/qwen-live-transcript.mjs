@@ -58,6 +58,7 @@ export class LiveTranscript {
     this.signal = createSpeechEvidence();
     this.sentBytes = 0;
     this.lastEnd = -1;
+    this.acceptFrom = 0;
     this.speakerEnds = new Map();
   }
 
@@ -87,7 +88,7 @@ export class LiveTranscript {
     }
     const item = this.items.get(id);
     if (type === 'input_audio_buffer.speech_started') {
-      if (item || !validMs(event.audio_start_ms)) return;
+      if (item || !validMs(event.audio_start_ms) || event.audio_start_ms<this.acceptFrom) return;
       if (this.items.size>=16) throw Error('Missing source endpoint');
       const speaker = event.speaker_id;
       this.items.set(id,{id,start:event.audio_start_ms,text:'',
@@ -116,6 +117,16 @@ export class LiveTranscript {
     }
     if (item.text.length>65536) throw Error('Unbounded source item');
     this.flush();
+  }
+
+  discardInput(pendingBytes) {
+    // Vision already owns these samples. A source item may arrive after
+    // handback, even without an earlier draft. Without word times there
+    // is no safe way to attribute a phrase that spans the boundary.
+    this.acceptFrom=(this.sentBytes+pendingBytes)/32;
+    for (const item of this.items.values()) this.remove(item);
+    this.latest=undefined;
+    clearTimeout(this.timer);
   }
 
   close() {

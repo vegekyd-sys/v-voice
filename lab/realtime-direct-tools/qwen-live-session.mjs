@@ -156,7 +156,7 @@ export class LiveCall {
     // Both timestamps refer to audio actually sent on the old socket,
     // including ASR-only pauses and excluding the pending PCM fragment.
     const {signal,lastEnd}=prev.live;
-    const uncovered=signal.between(lastEnd,signal.at()).voice;
+    const uncovered=signal.between(Math.max(lastEnd,prev.live.acceptFrom),signal.at()).voice;
     if (prev.live.items.size || uncovered) {
       this.drain={stream:prev,offset,waiting:[],ids:[...prev.live.items.keys()],
         uncovered:uncovered ? lastEnd : null,
@@ -166,12 +166,19 @@ export class LiveCall {
     this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'renewed',model:this.model});
   }
 
-  release() {
+  discardInput() {
+    // Drop both old results and active-stream callbacks waiting behind
+    // them. The active stream keeps the same PCM clock and pending bytes.
+    if (this.drain) this.release(true);
+    this.active.discardInput();
+  }
+
+  release(discard=false) {
     const {stream,timer,waiting,ids,uncovered}=this.drain;
     this.drain=null;
     clearTimeout(timer);
     stream.close();
-    if (this.closed) return;
+    if (this.closed || discard) return;
     if (ids.some(id=>!stream.live.completed.has(id)) ||
         (uncovered!=null && stream.live.lastEnd<=uncovered)) {
       this.options.onWithdraw?.();

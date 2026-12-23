@@ -233,6 +233,69 @@ test('only confirmed, distinct and answered turns supply a reference, never a cl
   assert.equal(enrolled.length,1);
 });
 
+test('after a camera handoff fresh caller audio can enroll again, never old samples or camera speech',t=>{
+  for (const paired of [false,true]) {
+    const enrolled=[],closed=[],pinned=[];
+    let id=0,at=0,local='caller';
+    const tracker={push(){},pin:l=>pinned.push(l),close(){},
+      overlaps:(a,b)=>[{ms:b-a,segment:{id:a,speakerId:local}}],
+      watchActivity(){
+        const generation=++id;
+        return {enroll:pcm=>enrolled.push([generation,...new Set(pcm)]),
+          relation(){},current(){},close:()=>closed.push(generation)};
+      }};
+    const room=observeRoom({tracker,speakerTurns:true});
+    t.after(()=>room.close());
+    const say=value=>{
+      room.push(Buffer.alloc(1600*32,value),false,false);
+      room.hear({start:at,end:at+1600,text:'spoken',final:true,
+        utterance:{additions:{source:'livetranslate',speaker_id:local==='caller'?1:2}}});
+      room.answered(room.accepted('turn-'+at));
+      at+=1600;
+    };
+    say(1);
+    if (paired) say(2);
+    assert.equal(enrolled.length,paired?1:0);
+    room.reset();
+    room.push(Buffer.alloc(2400*32,9),true,false);at+=2400;
+    if (paired) {
+      local='guest';say(3);say(4);local='caller';
+      assert.equal(enrolled.length,1);
+    }
+    say(5);
+    assert.equal(enrolled.length,paired?1:0);
+    say(6);
+    assert.deepEqual(enrolled.at(-1),[2,5,6]);
+    assert.deepEqual(pinned,['caller']);
+    assert.deepEqual(closed,[1]);
+    room.close();
+    assert.deepEqual(closed,[1,2]);
+  }
+});
+
+test('an old pending verification cannot enroll the replacement camera generation',async t=>{
+  const enrolled=[],checks=[];
+  const tracker={push(){},close(){},pin(){},
+    overlaps:(a,b)=>[{ms:b-a,segment:{id:a,speakerId:'caller'}}],
+    verifyWindow(){const check=Promise.withResolvers();checks.push(check);return check.promise;},
+    watchActivity:()=>({enroll:b=>enrolled.push(b[0]),current(){},relation(){},close(){}})};
+  const r=observeRoom({tracker,speakerTurns:true});
+  t.after(()=>r.close());
+  for (const start of [0,3500]) {
+    if (start) r.reset();
+    r.push(Buffer.alloc(3500*32,start?2:1),false,false);
+    r.hear({start,end:start+3400,text:'spoken',final:true,utterance:{additions:{speaker_id:1}}});
+    r.answered(r.accepted(String(start)));
+  }
+  assert.equal(checks.length,2);
+  checks[0].resolve('caller');checks[1].resolve('caller');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(checks.length,3);
+  checks[2].resolve('caller');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(enrolled,[2]);
+});
+
 test('a room failure with audio in flight flushes raw exactly once before direct passthrough',()=>{
   const raw=Buffer.alloc(32*40,7), uploads=[];
   const room=observeRoom({speakerTurns:true,upload:pcm=>uploads.push(pcm),tracker:{

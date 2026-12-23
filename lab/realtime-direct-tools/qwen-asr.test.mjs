@@ -359,6 +359,51 @@ test('a diarized input can begin with a bystander, and only Ultra chooses whethe
   assert.match(audio.join(''),/Bonjour/);
 });
 
+test('camera handback retires queued and late camera speech without losing the first new turn',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const mode of ['frame','voiced','suffix','delayed','mixed','no-evidence']) {
+    const turns=[],contexts=[];
+    let wire;
+    const bridge=new UltraVoiceBridge({
+      tools:[],inputSampleRate:16000,wordless:mode==='no-evidence'?'off':'drop',
+      onTranscript:(role,text,final)=>{if (role==='user' && final) turns.push(text);},
+    },{
+      room:()=>({push(){},close(){},overlaps:()=>[]}),
+      speculateMs:0,createAsr:o=>{wire=live(o);return wire.stream;},
+      chat:async function*({messages}){contexts.push(messages);yield {type:'text',text:'-'};},
+      speak:async()=>{},
+    });
+    const ready=bridge.connect();await wire.start();await ready;
+    const voice=Buffer.alloc(2400*32);
+    for (let i=0;i<voice.length/2;i++) voice.writeInt16LE(9200*Math.sin(i*Math.PI/45),i*2);
+    try {
+      bridge.hold(true);
+      bridge.sendAudio(voice);
+      bridge.sendAudio(mode==='voiced'?voice.subarray(0,620*32):Buffer.alloc(620*32));
+      if (mode!=='delayed') {
+        wire.begin('a',150,1);wire.end('a',2050);wire.done('a','Camera question');
+        if (mode==='suffix') {wire.begin('b',2050,1);wire.delta('b','unfinished');}
+      }
+      bridge.hold(false);
+      if (mode==='delayed') {
+        wire.begin('a',150,1);wire.end('a',2050);wire.done('a','Camera question');
+      }
+      if (mode==='suffix') {wire.end('b',2800);wire.done('b','Camera tail');}
+      if (mode==='mixed') {wire.begin('b',2600,2);wire.end('b',3100);wire.done('b','Mixed ownership');}
+      t.mock.timers.tick(4000);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(turns,[],mode);
+      assert.equal(contexts.length,0,mode);
+      bridge.sendAudio(voice);
+      wire.begin('c',3020,1);wire.end('c',5070);wire.done('c','New question');
+      t.mock.timers.tick(450);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(turns,['New question'],mode);
+      assert.equal(contexts.length,1,mode);
+    } finally {bridge.close();}
+  }
+});
+
 test('3.8 keeps adjacent speakers together, preserves equal endings and ignores redelivered items',async()=>{
   const packets=[];
   const x=live({onResult:({body})=>packets.push(body.result.utterances)});
@@ -804,6 +849,32 @@ test('a quiet local endpoint can precede a late final without losing or reorderi
   assert.deepEqual(notices,['started','renewed']);
   call.finish();
   checkAudio();
+});
+
+test('camera handback also clears a retiring socket and the callbacks queued behind it',async t=>{
+  const {call,sockets,events,push,phrase,notices}=await liveCall(t);
+  const first=sockets[0];
+  const observe=call.evidence.between;
+  call.evidence.between=(a,b)=>({...observe(a,b),peakDb:-85});
+  push(10000,true);phrase(first);
+  first.begin('old',7000,2);
+  push(4000);
+  await sockets[1].start();
+  const second=sockets[1];
+  push(5000,true,320);
+  phrase(second,'held');
+  assert.equal(first.stream.state,'finishing');
+  call.discardInput();
+  first.end('old',12700);first.done('old','old');
+  first.send('session.finished');
+  phrase(second,'late',4150,5000);
+  assert.equal(events.length,1);
+  assert(first.socket.closed);
+  push(4000,true);
+  phrase(second,'next',5010,8800);
+  assert.equal(events.length,2);
+  assert.equal(events[1].start_time,19010);
+  assert.deepEqual(notices,['started','renewed']);
 });
 
 test('a retiring 3.8 source cannot close the successor or leave a stale draft',async t=>{
