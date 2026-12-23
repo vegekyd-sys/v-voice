@@ -1952,8 +1952,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=ultraChatFromEnv(process.env);
       const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
-      const asrKey=process.env.VOLCENGINE_ASR_API_KEY;
-      if(!route||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
+      const {ultraAsrFromEnv}=await import('../realtime-direct-tools/qwen-asr.mjs');
+      const asr=await ultraAsrFromEnv(process.env);
+      if(!route||!speak||!asr){console.warn('Ultra unavailable: check the gateway, speech key and selected ASR configuration');return null;}
       const number=(name,fallback)=>Number.isFinite(Number(process.env[name]))&&process.env[name]!==''?Number(process.env[name]):fallback;
       const {privateLab}=await import('../realtime-direct-tools/ultra-replay.mjs');
       const recorder=privateLab(process.env.VOICE_ULTRA_RECORDING_DIR);
@@ -1965,7 +1966,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       }
       const iphoneChat=iphone?.ultraStandard?ultraChatFromEnv(process.env,undefined,{standard:true})?.chat:null;
       console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast',...(iphoneChat?['owner phone only: fireworks']:[]));
-      return {room,recorder,chat:route.chat,iphoneChat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
+      console.info('Ultra ASR',process.env.VOICE_ULTRA_ASR||'volc',room?'room-single':'standard');
+      let speech3;
+      if (process.env.VOICE_ULTRA_TTS==='doubao-seed-tts-3.0') {
+        const {createSeed3Speech}=await import('../realtime-direct-tools/seed3-speech.mjs');
+        speech3=createSeed3Speech({apiKey:process.env.VOLCENGINE_TTS_API_KEY||process.env.VOLCENGINE_REALTIME_API_KEY,
+          transport:'ws',retryHttp:true});
+        console.info('Ultra TTS',speech3?'doubao-seed-tts-3.0':'Seed 3 unavailable');
+      }
+      return {room,recorder,chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.

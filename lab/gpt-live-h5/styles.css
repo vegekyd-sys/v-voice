@@ -2887,6 +2887,14 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .ear-toggle .ear-chevron {width:11px;height:11px;stroke-width:1.5;margin-left:-4px}
 .ear-toggle[aria-expanded=false] .ear-chevron {transform:rotate(180deg)}
 .ear-panel {position:absolute;bottom:calc(100% + 2px);left:50%;z-index:2;transform:translateX(-50%);width:min(290px,calc(100% - 28px));max-height:max(88px,calc(var(--voice-height) - var(--controls-height,120px) - 60px - env(safe-area-inset-top,0px)));overflow:auto;overscroll-behavior:contain;padding:5px 16px 10px;background:#fffafd;color:var(--ink);font-size:13px;text-align:left;border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 32px #39234d18}
+.session-dialog.recording-consent {width:min(368px,calc(100vw - 32px));padding:24px;overflow:auto;overscroll-behavior:contain;text-align:left}
+.recording-consent h2 {margin:0;font-size:20px;font-weight:600;line-height:1.4}
+.recording-consent p {font-size:15px;margin:12px 0 0;line-height:1.65;color:var(--ink)}
+.recording-consent .record-hint {font-size:13px;color:var(--ink-soft)}
+.record-choices {display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+.record-choices button {min-height:46px;border-radius:15px;padding:10px 12px;flex:1 0 68px;background:var(--lav);color:var(--ink);font-size:15px}
+.record-choices .record-start {flex:2 0 154px;background:#a82d53;color:white;font-weight:600}
+.record-choices button:focus-visible {outline:2px solid var(--ink-soft);outline-offset:3px}
 .ear-action time {margin-left:auto;font-variant-numeric:tabular-nums}
 .ear-panel header,.ear-line,.record-next {display:flex;align-items:center;justify-content:space-between}
 .ear-panel h2 {font-size:15px;margin:0;font-weight:600}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {observeRoom,recoverInterval,recognitionClock} from './ultra-room.mjs';
+import {OnlineSpeakerTracker} from '../speaker-native/online-speaker.mjs';
 import {UltraVoiceBridge, ultraFloorNote, ULTRA_SPEECH_RULES} from './ultra-voice-provider.mjs';
 import {TOOLS} from './tools.mjs';
 import {readOnly} from './conversation-tools.mjs';
@@ -2540,4 +2541,208 @@ test('Ultra carries the interrupted sentence, no tool or speaker state, and does
  assert.deepEqual(b.lastWords(position),{turns:[{role:'user',text:'讲个故事。'},{role:'assistant',text:'先说第一句。'}],remaining:'再说第二句。最后是结尾。'});
  assert.equal(b.lastWords(null).remaining,'');
  assert.equal(b.lastWords({...position,responseId:'retired'}).remaining,'');
+});
+
+// Synthetic voice labels and timings only. Local tracking can supply
+// timing evidence for an ASR without diarization. It cannot create a new
+// cloud speaker ID, a new user turn, or change an existing provider path.
+for (const mode of ['local','volc','same','ambiguous','playback','short','draft']) {
+  test('room timing requires two confirmed local voices when ASR has no labels: '+mode,()=>{
+    const room=observeRoom({localSpeakers:mode!=='volc',tracker:{push(){},close(){},overlaps:(a,b)=>[
+      {ms:b-a,segment:{speakerId:a===0||mode==='same'?'one':'two',ambiguous:mode==='ambiguous'}},
+    ]}});
+    const duration=mode==='short'?700:1600;
+    for(const start of [0,2400]){
+      const text='发言';
+      room.push(Buffer.alloc(2400*32));
+      const final=!(start && mode==='draft');
+      room.hear({start,end:start+duration,text,final,playing:mode==='playback',
+        utterance:{start_time:start,end_time:start+duration,text,definite:final}});
+      if(final)assert.equal(room.accepted(String(start)).code,undefined);
+    }
+    assert.equal(room.recentExchange(),mode==='local');
+    room.reset();
+    assert.equal(room.recentExchange(),false);
+    room.close();
+  });
+}
+
+test('a reliable final from a known local voice can confirm a change before acceptance without training on it',()=>{
+  for (const mode of ['known','new','same','short','ambiguous','playing','volc']){
+    let voice='a',ambiguous=false;
+    const room=observeRoom({localSpeakers:mode!=='volc',tracker:{
+      push(){},close(){},overlaps:(a,b)=>[{ms:b-a,segment:{speakerId:voice,ambiguous}}],
+    }});
+    const accept=(who,start)=>{
+      voice=who;
+      room.hear({start,end:start+1400,text:'一句',final:true});
+      return room.accepted(String(start));
+    };
+    accept('a',0);
+    const origin=accept('b',2000);
+    voice=mode==='new'?'c':mode==='same'?'b':'a';
+    ambiguous=mode==='ambiguous';
+    room.hear({start:4000,end:mode==='short'?4490:5400,text:'另一句',final:true,playing:mode==='playing'});
+    assert.equal(room.changed(origin,true),mode==='known',mode);
+    assert.equal(room.changed(origin),false,mode);
+    room.close();
+  }
+});
+
+for (const mode of ['aligned','same','undated','misaligned','weak','other-asr','unknown-tail']) {
+  test('local word attribution preserves one final, punctuation and uncertainty: '+mode,async()=>{
+    const events=[];
+    const voices=['one','one','two',mode==='weak'?null:'two'];
+    const tracker={push(){},close(){},
+      overlaps:(start,end)=>{
+        if (start>=4000 && mode==='unknown-tail') return [
+          {ms:420,segment:{startMs:7570,endMs:null}},
+        ];
+        if (start>=4000) return [];
+        return [{ms:end-start,segment:{speakerId:start===0?'one':'two'}}];
+      },
+      verifyWindow:async()=>mode==='same'?'one':voices.shift(),
+    };
+    const room=observeRoom({localSpeakers:mode!=='other-asr',tracker,listening:e=>events.push(e)});
+    for (const start of [0,2000]) {
+      room.hear({start,end:start+1400,text:'一段声音',final:true});
+      room.accepted(String(start));
+    }
+    const tail=mode==='unknown-tail';
+    const text='你好，Bonjour !'+(tail?'再说。':'');
+    room.push(Buffer.alloc(8300*32));
+    for (const end of [5300,5900,6800,7400]) {
+      room.hear({start:4000,end,text,final:false});
+      await settle();
+    }
+    const words=mode==='undated'?[]:[
+      {text:'你好',start_time:4000,end_time:5590},
+      {text:mode==='misaligned'?'not-in-text':'Bonjour',start_time:5650,end_time:7490},
+      ...(tail?[{text:'再说',start_time:7580,end_time:7990}]:[]),
+    ];
+    room.hear({start:4000,end:tail?8000:7500,text,final:true,utterance:{text,words}});
+    const m={role:'user',content:text};
+    const turn=room.accepted('final');
+    room.remember(m,turn);
+    const parts=room.sections(m);
+    assert.equal(m.content,text);
+    if (mode==='aligned'||tail) {
+      assert.deepEqual(parts.map(p=>[p.text,p.person]),[
+        ['你好，',1],['Bonjour !',2],...(tail?[['再说。',undefined]]:[]),
+      ]);
+      assert.equal(parts.map(p=>p.text).join(''),text);
+      assert.ok(parts.every(p=>p.code===undefined));
+      const labeled=events.filter(e=>e.turnId==='final'&&e.kind==='participant');
+      assert.equal(labeled.length,1);
+      assert.equal(labeled[0].spans.at(-1).end,text.length);
+    } else assert.equal(turn.parts,undefined);
+    room.close();
+  });
+}
+
+test('speaker numbers survive many renewals without assigning a permanent name to every unknown split',t=>{
+  const events=[];
+  let known=false;
+  const room=observeRoom({speakerTurns:true,listening:e=>events.push(e),tracker:{
+    push(){},close(){},overlaps:(a,b)=>known?[{ms:b-a,segment:{id:a,speakerId:a%5000?'guest':'owner'}}]:[],
+  }});
+  t.after(()=>room.close());
+  function split(epoch) {
+    const start=epoch*5000;
+    room.push(Buffer.alloc(5000*32));
+    const parts=['one','two'].map((text,i)=>({start:start+700*i,end:start+700*(i+1),
+      wordEnd:start+700*(i+1),code:epoch*100+i+1,text}));
+    const message={role:'user',content:'onetwo'};
+    room.hear({start,end:start+1400,text:message.content,final:true,utterance:{parts}});
+    const turn=room.accepted('t'+epoch);
+    room.remember(message,turn);
+    const lines=room.content(message);
+    assert.deepEqual(phrases(lines),['one','two']);
+    return {people:turn.parts.map(p=>p.person),lines};
+  }
+  assert.deepEqual(split(0).people,[1,2]);
+  for(let i=1;i<=18;i++){
+    const {people,lines}=split(i);
+    assert.deepEqual(people,[undefined,undefined]);
+    assert.equal(lines,'说话人 未区分：one\n说话人 未区分：two');
+  }
+  known=true;
+  const names=split(19).people;
+  assert(names[0] && names[1] && names[0]!==names[1]);
+  assert.deepEqual(split(20).people,names);
+  assert(events.filter(e=>e.kind==='participant').every(e=>e.person>0 && e.person<=10));
+});
+
+test('a full speaker gallery never wraps, invents punctuation labels or relabels a previous voice',t=>{
+  let who;
+  const room=observeRoom({speakerTurns:true,tracker:{push(){},close(){},overlaps:(a,b)=>[
+    {ms:b-a,segment:{id:a,speakerId:who}}
+  ]}});
+  t.after(()=>room.close());
+  for (let i=0;i<32;i++) {
+    who='voice-'+(i===31?0:i);
+    const start=i*1500, end=start+1300;
+    room.push(Buffer.alloc(1500*32));
+    room.hear({start,end,text:'words',final:true,utterance:{additions:{source:'livetranslate',
+      speaker_epoch:i,speaker_id:1}}});
+    const turn=room.accepted('t'+i);
+    const message={role:'user',content:'words'};
+    room.remember(message,turn);
+    assert.equal(turn.person,i===31?1:i<10?i+1:undefined);
+    if (i>=10 && i<31) assert.equal(room.content(message),'words');
+  }
+});
+
+test('a local match delayed past a renewal keeps the original reserved speaker number',async t=>{
+  let identify;
+  const embedding=new Promise(resolve=>{identify=resolve;});
+  const tracker=new OnlineSpeakerTracker({embed:()=>embedding});
+  const room=observeRoom({tracker,listening:()=>{}});
+  t.after(()=>room.close());
+  const hear=(start,end,epoch,code)=>{
+    const text='发言';
+    room.hear({start,end,text,final:true,utterance:{start_time:start,end_time:end,text,definite:true,
+      additions:{source:'livetranslate',speaker_id:code,speaker_epoch:epoch}}});
+    return room.accepted(String(start));
+  };
+  const voice=Buffer.alloc(1200*32,12);
+  room.push(voice);
+  const first=hear(0,1100,0,1);
+  assert.equal(first.person,1);
+  assert.equal(first.who.local,undefined);
+  room.push(Buffer.alloc(900*32));
+  assert.equal(hear(1600,1900,1,1).person,undefined);
+  identify({embedding:[1,0]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(first.who.local,'local0');
+  room.push(voice);
+  await new Promise(resolve=>setImmediate(resolve));
+  const again=hear(2100,3200,1,2);
+  assert.equal(again.who.local,first.who.local);
+  assert.equal(again.person,first.person);
+});
+
+test('a renewed 3.8 stream can reuse speaker numbers without changing the local speakers',t=>{
+  let speakerId;
+  const room=observeRoom({tracker:{push(){},close(){},overlaps:(a,b)=>[
+    {ms:b-a,segment:{speakerId,id:a}}
+  ]}});
+  t.after(()=>room.close());
+  const hear=(start,local,epoch,code)=>{
+    speakerId=local;
+    room.push(Buffer.alloc(1600*32));
+    const end=start+1400,text='发言';
+    room.hear({start,end,text,final:true,utterance:{start_time:start,end_time:end,text,definite:true,
+      additions:{source:'livetranslate',speaker_id:code,speaker_epoch:epoch}}});
+    return room.accepted(String(start));
+  };
+  const a=hear(0,'caller',0,1), b=hear(1600,'other',0,2);
+  assert.ok(a.person && b.person && a.person!==b.person);
+  const unknown=hear(3200,undefined,1,1);
+  assert.equal(unknown.person,undefined);
+  const second=hear(4800,'other',1,1);
+  assert.equal(second.person,b.person);
+  assert.notEqual(second.code,a.code);
+  assert.equal(hear(6400,'caller',1,2).person,a.person);
+  assert.equal(hear(8000,'caller',2,1).person,a.person);
 });

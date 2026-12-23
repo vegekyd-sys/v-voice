@@ -164,6 +164,41 @@ test('the caller speaking over V stops V; a short backchannel and V\'s own echo 
   assert.ok(h.bridge.history.some(m => m.role === 'assistant' && m.content.includes('被打断')) || h.bridge.mergeNext === '讲讲计划');
 });
 
+test('Ultra decides a room interruption between streaming clauses, even with an empty playout buffer', async t=>{
+  for(const addressed of [false,true]){
+    const gate=Promise.withResolvers(), waiting=Promise.withResolvers(), verdicts=[];
+    const voice=Object.assign(({signal})=>({serial:true,close(){},async speak(text,{onPcm}){
+      if(text==='第二句。'){waiting.resolve();await gate.promise;}
+      if(!signal.aborted)onPcm(Buffer.from(text));
+    }}),{warm(){},release(){}});
+    const h=harness({replies:[
+      [{type:'text',text:'[lang:fr]Bonjour ![lang:zh]第二句。'}],
+      [{type:'text',text:addressed?'好，停下。':'-'}],
+      [{type:'text',text:'-'}],
+    ],options:{room:()=>({push(){},close(){},overlaps:()=>[]}),speech3:{forVoice:()=>voice},
+      floorAnswer:answer=>{verdicts.push(answer);return false;}}});
+    t.after(()=>{gate.resolve();h.bridge.close();});
+    await h.bridge.connect();
+    h.say('讲两句');
+    await waiting.promise;
+    await tick();
+    assert.equal(h.audio.length,1);
+    const first=h.bridge.response;
+    h.say('有人说话了',{final:false});
+    assert.equal(h.clears.length,0);
+    assert.equal(first.live,true);
+    h.say('有人说话了。');
+    await settle();
+    assert.deepEqual(verdicts,[addressed]);
+    if(!addressed)assert.equal(h.bridge.response,first);
+    gate.resolve();await settle();
+    assert.deepEqual(h.audio.map(e=>e.pcm.toString()),['Bonjour !',addressed?'好，停下。':'第二句。']);
+    assert.equal(h.clears.length,Number(addressed));
+    if(addressed)assert.equal(h.clears[0].reason,'addressed');
+    h.bridge.close();
+  }
+});
+
 test('a short word over V is never dropped: over V\'s speech Ultra weighs it, V going on meanwhile', async () => {
   const h = harness({scripted: () => true, replies: [[{type: 'text', text: '先说第一件事。'}, {wait: 150}, {type: 'text', text: '然后第二件。'}], [{type: 'text', text: '好，那就这么定。'}]]});
   await h.bridge.connect();

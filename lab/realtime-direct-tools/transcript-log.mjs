@@ -2,6 +2,7 @@ import {mkdir,open} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {dialectSettings} from './seed3-expression.mjs';
 import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
 
@@ -112,8 +113,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-room'){
-        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable','end-recovered'].includes(event.kind))return false;
+        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable','end-recovered','activity'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
+        if(event.kind==='activity' && ['ready','unavailable','reference','other','overlap','isolate','catchup'].includes(event.via))safe.via=event.via;
         if(['participant','context','paired'].includes(event.kind)&&Number.isInteger(event.person)&&event.person>=1&&event.person<=10)safe.person=event.person;
         if(event.kind==='participant' && ['local','asr','window','split','mixed','timed'].includes(event.via))safe.via=event.via;
         if(event.kind==='sent'){
@@ -130,7 +132,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(event.kind==='continued' && ['search','result','final','split','joined','released','confirmed-only'].includes(event.via))safe.via=event.via;
         if(event.kind==='endpoint' && ['pause','switch','contrast','receipt','overlap','speaker-end'].includes(event.via))safe.via=event.via;
         if(event.kind==='endpoint' && safe.via==='speaker-end'){
-          if(['word','gap','exchange','unreported','onset'].includes(event.basis))safe.basis=event.basis;
+          if(['word','gap','exchange','unreported','onset','measured'].includes(event.basis))safe.basis=event.basis;
           if(Number.isSafeInteger(event.ms)&&event.ms>=0&&event.ms<=2000)safe.ms=event.ms;
         }
         if(event.kind==='wait'){
@@ -149,6 +151,27 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
           if(Number.isSafeInteger(event.recognitionLagMs)&&event.recognitionLagMs>=0&&event.recognitionLagMs<=180000)
             safe.recognitionLagMs=event.recognitionLagMs;
         }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-asr-qwen'){
+        if(owner.provider!=='ultra'||!['started','usage','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(event.kind==='started' && ['qwen-audio-3.1-asr-flash-streaming','qwen3.8-livetranslate-flash-realtime'].includes(event.model))safe.model=event.model;
+        if(event.kind==='usage')for(const key of ['seconds','inputTokens','outputTokens']){
+          if(!Number.isSafeInteger(event[key])||event[key]<0)return false;
+          safe[key]=event[key];
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy'].includes(event.stage)){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
+        if(['denied','voice','setup-timeout','link-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
+        if(['http','ws'].includes(event.transport))safe.transport=event.transport;
+        if(typeof event.expressive==='boolean')safe.expressive=event.expressive;
+        if(typeof event.language==='string' && (['auto','zh','en','fr','ja','ko'].includes(event.language) ||
+            dialectSettings(event.language).voice_settings))safe.language=event.language;
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-input'){

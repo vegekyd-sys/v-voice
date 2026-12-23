@@ -697,6 +697,28 @@ function ImprovStage({show, actions}) {
 }
 
 const skipLabels = {context:'疑似旁话', voice:'其他声线', aside:'连续旁话', unconfirmed:'未确认', unavailable:'未能判断'};
+// The transcript and the list of recently heard phrases reflow during a
+// call. Keep the consent buttons outside the moving list, and never treat
+// a tap on the conversation as a recording decision.
+function RecordingConsent({onCancel, onStart}) {
+  const dialog=useRef(null);
+  useLayoutEffect(()=>{
+    const node=dialog.current;
+    node.showModal();
+    return ()=>node.close();
+  },[]);
+  return createPortal(<dialog ref={dialog} className="session-dialog recording-consent"
+      aria-labelledby="recordTitle" aria-describedby="recordTerms" onCancel={onCancel}>
+    <h2 id="recordTitle">开始录制本次通话？</h2>
+    <p id="recordTerms">{recordingNote}</p>
+    <p className="record-hint">当前未录音。确认后，看到「录音中」才算开启。挂断或断线时自动保存。</p>
+    <div className="record-choices">
+      <button type="button" onClick={onCancel}>取消</button>
+      <button type="button" className="record-start" onClick={onStart}>同意并开始录音</button>
+    </div>
+  </dialog>,document.body);
+}
+
 function Listening({data, now, actions, muted, duration}) {
   const [open,setOpen]=useState(false);
   const [peek,setPeek]=useState(null);
@@ -709,14 +731,14 @@ function Listening({data, now, actions, muted, duration}) {
   const [confirm,setConfirm]=useState(false);
   const recording=data.record==='recording', requested=data.record==='requested';
   const recordingLabel=recording?'录音中':requested?(now-data.recordAt<4000?'正在开启录音':'录音未确认'):
-    ({unavailable:'录音不可用',error:'录音未保存',empty:'未录到声音'})[data.record];
+    ({saving:'正在保存录音',saved:'录音已保存',unavailable:'录音不可用',error:'录音未保存',empty:'未录到声音'})[data.record];
   const recent=data.ignored!=null && now-data.ignored<3200;
   const status=muted?'已静音':absent?'普通收音':recent?'略过一句':
     data.room && data.people>1 ? data.people+' 条声线' :
     matched?'声线已识别':data.room?'识别声线中':sample?'正在匹配':'收音';
   const title=(recordingLabel?recordingLabel+'，':'')+status;
   const close=()=>{setOpen(false);trigger.current?.focus();};
-  useEffect(()=>{if(!open || data.record!=='available')setConfirm(false);},[open,data.record]);
+  useEffect(()=>{if(data.record!=='available')setConfirm(false);},[data.record]);
   useEffect(()=>{
     if(!open)return;
     function away(e){if(!host.current?.contains(e.target))setOpen(false);}
@@ -749,6 +771,9 @@ function Listening({data, now, actions, muted, duration}) {
       <span className="ear-state"><Icon d={WAVE}/>{status}</span>
       <svg viewBox="0 0 12 12" aria-hidden="true" className="ear-chevron" fill="none"><path d="m2 4 4 4 4-4"/></svg>
     </button>
+    {confirm && data.record==='available' && <RecordingConsent
+      onCancel={()=>setConfirm(false)}
+      onStart={()=>{setConfirm(false);actions.recordListening(true);}}/>}
     {open && <section id="ear-details" className="ear-panel" aria-label="本次通话的收音详情">
       <header><h2>通话收音</h2><button type="button" aria-label="关闭收音详情" onClick={close}>×</button></header>
       {data.lane!=='absent' && <>{data.reference!=='off' && <div className="ear-line"><span>{data.room?'你的声线':'声线'}</span><strong>{muted?'已静音':absent?'暂不可用':matched?'已识别':data.room&&data.people?'正在确认':sample?'正在匹配':'等待识别'}</strong></div>}
@@ -763,11 +788,8 @@ function Listening({data, now, actions, muted, duration}) {
       </button>)}
       {rows.length>0 && <p>仅展示最近 30 秒内的三句。</p>}</>}
       {data.record && <div className="ear-record">
-        {data.record==='available' ? confirm ? <>
-          <p id="recordTerms">{recordingNote}可随时停止，挂断或断线即保存。</p>
-          <div className="ear-line"><button type="button" onClick={()=>setConfirm(false)}>取消</button>
-            <button className="record-start" type="button" aria-describedby="recordTerms" onClick={()=>{setConfirm(false);actions.recordListening(true);}}>同意并开始录音</button></div>
-        </> : <button className="ear-action" type="button" onClick={()=>setConfirm(true)}><i className="record-dot"/>录制本次通话…</button>
+        {data.record==='available' ? <button className="ear-action" type="button" aria-haspopup="dialog"
+          onClick={()=>{close();setConfirm(true);}}><i className="record-dot"/>录制本次通话…</button>
         : requested ? <><span role="status">等待服务器确认，显示“录音中”后才算开启。</span>
           <button type="button" className="ear-action" onClick={()=>actions.recordListening(false)}>停止录音请求</button></>
         : recording ? <button className="ear-action" type="button" onClick={()=>actions.recordListening(false)}><i className="record-stop"/>停止并保存<time>{clock(now-data.recordAt)}</time></button>
