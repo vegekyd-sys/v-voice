@@ -479,6 +479,23 @@ test('a long voice cannot consume another speaker at an earlier or equal end, in
     }
 });
 
+test('redelivery under a new id inside the join window is unique per speaker and interval',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const [start,who,expected] of [[0,1,['Oui.']],[0,2,['Oui.','Oui.']],[1200,1,['Oui. Oui.']]]) {
+    const x=live();await x.start();
+    const vowel=Buffer.alloc(32000*2);
+    for (let i=0;i<32000;i++) vowel.writeInt16LE(8000*Math.sin(2*Math.PI*170/16000*i),2*i);
+    x.stream.append(vowel);
+    x.begin('a',0,1);x.end('a',1200);x.done('a','Oui.');
+    t.mock.timers.tick(80);
+    assert.deepEqual(x.events,[]);
+    x.begin('b',start,who);x.end('b',start+1200);x.done('b','Oui.');
+    t.mock.timers.tick(500);
+    assert.deepEqual(x.events.map(e=>e.text),expected);
+    x.stream.close();
+  }
+});
+
 test('3.8 waits for a late continuation only when speech already follows a short clause',async t=>{
   const x=live();await x.start();
   t.mock.timers.enable({apis:['setTimeout']});

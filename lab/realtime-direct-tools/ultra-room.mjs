@@ -696,8 +696,14 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, e
   // embedding. Move that reservation to the matching voice without
   // consuming another letter or rewriting any previously paired voice.
   function bindLocal(code,local) {
-    if (!local || gallery.has(local) || !gallery.delete('asr:'+code)) return;
-    gallery.set(local,cloud.get(code));
+    // The embedding may arrive after renewal cleared the old cloud map.
+    // Transfer the original reservation from the call-local gallery.
+    if (!local || gallery.has(local)) return;
+    const key='asr:'+code;
+    const reserved=gallery.get(key);
+    if (!reserved) return;
+    gallery.delete(key);
+    gallery.set(local,reserved);
   }
   let cloudEpoch=0;
   function assign(code,local,split=false) {

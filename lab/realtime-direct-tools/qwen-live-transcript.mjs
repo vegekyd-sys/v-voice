@@ -155,7 +155,11 @@ export class LiveTranscript {
   }
 
   publish(items) {
-    const rows=packet(items);
+    // A provider retry may give the same span a new id before the batch
+    // has advanced speakerEnds. Retire both ids but deliver it only once.
+    const spans=items.filter((item,index)=>!item.speaker || items.findIndex(other=>
+      other.speaker===item.speaker && other.start===item.start && other.end===item.end)===index);
+    const rows=packet(spans);
     if (items.some(i=>this.parallel(i))) {
       for (const row of [rows].flat()) row.additions.parallel=true;
     }

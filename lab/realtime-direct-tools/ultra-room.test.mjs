@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {observeRoom,recoverInterval,recognitionClock} from './ultra-room.mjs';
+import {OnlineSpeakerTracker} from '../speaker-native/online-speaker.mjs';
 import {UltraVoiceBridge, ultraFloorNote, ULTRA_SPEECH_RULES} from './ultra-voice-provider.mjs';
 import {TOOLS} from './tools.mjs';
 import {readOnly} from './conversation-tools.mjs';
@@ -2690,6 +2691,35 @@ test('a full speaker gallery never wraps, invents punctuation labels or relabels
     assert.equal(turn.person,i===31?1:i<10?i+1:undefined);
     if (i>=10 && i<31) assert.equal(room.content(message),'words');
   }
+});
+
+test('a local match delayed past a renewal keeps the original reserved speaker number',async t=>{
+  let identify;
+  const embedding=new Promise(resolve=>{identify=resolve;});
+  const tracker=new OnlineSpeakerTracker({embed:()=>embedding});
+  const room=observeRoom({tracker,listening:()=>{}});
+  t.after(()=>room.close());
+  const hear=(start,end,epoch,code)=>{
+    const text='发言';
+    room.hear({start,end,text,final:true,utterance:{start_time:start,end_time:end,text,definite:true,
+      additions:{source:'livetranslate',speaker_id:code,speaker_epoch:epoch}}});
+    return room.accepted(String(start));
+  };
+  const voice=Buffer.alloc(1200*32,12);
+  room.push(voice);
+  const first=hear(0,1100,0,1);
+  assert.equal(first.person,1);
+  assert.equal(first.who.local,undefined);
+  room.push(Buffer.alloc(900*32));
+  assert.equal(hear(1600,1900,1,1).person,undefined);
+  identify({embedding:[1,0]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(first.who.local,'local0');
+  room.push(voice);
+  await new Promise(resolve=>setImmediate(resolve));
+  const again=hear(2100,3200,1,2);
+  assert.equal(again.who.local,first.who.local);
+  assert.equal(again.person,first.person);
 });
 
 test('a renewed 3.8 stream can reuse speaker numbers without changing the local speakers',t=>{
