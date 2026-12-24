@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ios-default-20261222",
-  "version": "voice-ios-default.20261222.1",
-  "entryCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
-  "deviceEntryCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
-  "filesSha256": "4986730562d534d6d02196f3a167f7f9d1000fcb7607a458821411a81ef9e4fa",
-  "registration": "voice-ios-default-20261222/release.json",
-  "previousEntryCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
+  "release": "voice-ultra-multilingual-20261224",
+  "version": "voice-ultra-multilingual.20261224.1",
+  "entryCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
+  "deviceEntryCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
+  "filesSha256": "13fdf38f371f7289139bce3c63fadf55f67bdf77e9c263c88059445f85d81bb1",
+  "registration": "voice-ultra-multilingual-20261224/release.json",
+  "previousEntryCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-22T12:29:53+08:00",
-  "runtimeDifference": "iOS 通话页不再误过滤 Ultra。打开页面与挂断后跟随服务默认模型，手动选择仅用于下一通。"
+  "validatedAt": "2026-12-24T22:39:32+08:00",
+  "runtimeDifference": "Ultra 多语言、多方言对话与多人换人接话；插话时可暂停、继续或转答，减少背景解说干扰。网页录音确认与滚动字幕分开。"
 }
