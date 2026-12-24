@@ -229,8 +229,8 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
-    version:'voice-ultra-8.2.20261224.1',date:'2026-12-24',
-    title:'Ultra 8.2｜换种语言，换个人，接着聊',status:'released',
+    version:'voice-ultra-multilingual.20261224.1',date:'2026-12-24',
+    title:'Ultra｜换种语言，换个人，接着聊',status:'released',
     items:[
       '一通电话，多种语言。用中文问路线，用法语追问要走多久，再换英语聊下一站。V 会跟着你切换，查到外语资料后，也会尽量用你正在说的语言回答。无需重拨。',
       '用家乡话聊。上海话、四川话、粤语和普通话可以换着说。你也可以直接说“接下来用普通话讲”，不用从头解释刚才在聊什么。',
