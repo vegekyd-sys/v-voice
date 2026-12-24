@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-continuity.20261224.1',date:'2026-12-24',
+    title:'Ultra｜长回答，少一点说说停停',status:'released',
+    items:[
+      '听 V 讲故事、介绍行程或复盘比赛时，如果语音连接变慢，V 可以趁前一句还在说，先准备好下一句，减少两句之间的空等。',
+      '换到备用连接时，语音也能压缩传输。网速有限时，减少说几个字就停一下的情况，不用每次都多等一会儿才听到第一声。',
+      '想插话，照常开口。打断后，提前准备好但还没说的内容会一起撤掉。如果当前这句话的声音迟迟没传过来，仍可能有停顿。',
+    ],
+  },
+  {
     version:'voice-ultra-multilingual.20261224.1',date:'2026-12-24',
     title:'Ultra｜换种语言，换个人，接着聊',status:'released',
     items:[
