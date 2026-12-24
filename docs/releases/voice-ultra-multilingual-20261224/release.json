@@ -1,0 +1,35 @@
+{
+  "version": "voice-ultra-multilingual.20261224.1",
+  "verifiedAt": "2026-12-24T22:39:32+08:00",
+  "sourceCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
+  "mergePRs": [
+    477,
+    478
+  ],
+  "previousRunningCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
+  "filesSha256": "13fdf38f371f7289139bce3c63fadf55f67bdf77e9c263c88059445f85d81bb1",
+  "iosShellRevision": "891ff8646423328f1f77ca18710845fdeba5840c771395200180212ed52af4e2",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Thu 2026-12-24 22:38:51 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Thu 2026-12-24 22:39:02 CST"
+    }
+  },
+  "validation": [
+    "主分支 Voice 与 Android TV 检查通过。双节点运行提交和文件摘要一致，恢复接入，Gateway 未重启。",
+    "电话服务已核对千问实时原声转写、多人模式、火山辅助词时序、Seed TTS 3.0 与对话让话配置。",
+    "正式 HTTPS 入口的网页、电视与 iOS 共用资源和发布包一致。手机与桌面尺寸浏览器打开首页更新日志，首条为「Ultra｜换种语言，换个人，接着聊」，六条内容均可查看。",
+    "上线前网页个人通话试用覆盖跨语言追问、方言切换、背景解说与工具查询。受控换人与插话回放见 docs/acceptance/ultra-multilingual.md。"
+  ],
+  "limits": [
+    "未发布原生 App 或固件，未在本次生产切换后拨打真机电话。服务器与页面验证不替代真实设备的收音、外放与打断验收。",
+    "快速换人和语言切换仍可能出现漏答、回答语言未跟随或合成迟到。"
+  ]
+}
