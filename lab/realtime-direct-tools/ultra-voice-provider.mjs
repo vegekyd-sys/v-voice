@@ -451,6 +451,10 @@ function createOrderedSpeech({speak, opening, openSpeech, canContinue, speaker, 
       piece.requestedAt=now();
       submitted();
       void synthesize(piece.text, {speaker, speechRate, signal,
+        // Offer only the next complete clause of a reply already going out.
+        // Do not claim it here: a cut can still discard it before playback.
+        peekNext:()=>!waiting && !signal.aborted && at===index && piece.audio[0]===null &&
+          next===index+1 && next<=last ? pieces[next] : undefined,
         render:piece.render,language:piece.language,soft:piece.soft,onPcm: pcm => {
         if (!signal.aborted && index <= last) {
           if (pcm.length) received();
@@ -510,6 +514,7 @@ function createOrderedSpeech({speak, opening, openSpeech, canContinue, speaker, 
     add(text) {
       if (closed || controller.signal.aborted) return;
       pieces.push({...(typeof text==='string'?{text}:text),audio:[],done:false});
+      if (next===pieces.length-1) session?.queued?.();
       startNext();
       poke();
     },
@@ -520,7 +525,12 @@ function createOrderedSpeech({speak, opening, openSpeech, canContinue, speaker, 
     /** Sentences not yet begun (the one playing is not counted). */
     get ahead() { return Math.max(0, pieces.length - at - 1); },
     /** Ends with the sentence playing now: the rest is not said. */
-    endAfterCurrent() { last = at; for (const piece of pieces.slice(at + 1)) piece.audio.length = 0; poke(); },
+    endAfterCurrent() {
+      last = at;
+      session?.cancelNext?.();
+      for (const piece of pieces.slice(at + 1)) piece.audio.length = 0;
+      poke();
+    },
     done,
   };
 }

@@ -68,6 +68,77 @@ function pcmSink(onPcm) {
   };
 }
 
+// Measure provider audio events *before* parsing Ogg and playable PCM after.
+// This is clause-local supply, not an estimate of what the phone heard: a
+// previous clause may still be queued. At most one summary per slow clause.
+function speechSink({transport,opus,report},emit) {
+  let lastPacket, lastPcm, until, maxProbeMs, bytes=0, packets=0, payloadBytes=0, maxDecodeMs=0;
+  let maxPacketGapMs=0, maxPcmGapMs=0, maxDeficitMs=0, completed=false;
+  const decoder=(opus ? seed3OpusSink : pcmSink)(pcm=>{
+    const at=performance.now();
+    maxDecodeMs=Math.max(maxDecodeMs,at-lastPacket);
+    if (lastPcm!=null) {
+      maxPcmGapMs=Math.max(maxPcmGapMs,at-lastPcm);
+      maxDeficitMs=Math.max(maxDeficitMs,at-until);
+    }
+    until=Math.max(at,until??at)+pcm.length/48;
+    lastPcm=at;
+    bytes+=pcm.length;
+    emit(pcm);
+  });
+  return {
+    probe(ms) {maxProbeMs=Math.max(maxProbeMs??0,ms);},
+    write(audio) {
+      if (typeof audio==='string' && audio) {
+        payloadBytes+=Buffer.byteLength(audio,'base64');
+        const at=performance.now();
+        if (lastPacket!=null) maxPacketGapMs=Math.max(maxPacketGapMs,at-lastPacket);
+        lastPacket=at;
+        packets++;
+      }
+      decoder.write(audio);
+    },
+    finish() {decoder.finish(); completed=true;},
+    close() {
+      decoder.close?.();
+      if (!packets) return;
+      const finalWaitMs=performance.now()-lastPacket;
+      if (Math.max(maxPacketGapMs,maxPcmGapMs,finalWaitMs,maxDecodeMs)<STANDBY_CHECK_MS) return;
+      report({stage:'ultra-tts-flow',transport,codec:opus?'opus':'pcm',packets,completed,
+        payloadBytes,maxDecodeMs:Math.round(maxDecodeMs),...(maxProbeMs!=null?{maxProbeMs:Math.round(maxProbeMs)}:{}),
+        audioMs:Math.round(bytes/48),maxPacketGapMs:Math.round(maxPacketGapMs),
+        maxPcmGapMs:Math.round(maxPcmGapMs),maxDeficitMs:Math.round(maxDeficitMs),
+        finalWaitMs:Math.round(finalWaitMs)});
+    },
+  };
+}
+
+// The standby was going to take this clause anyway. Pull its start forward
+// without racing the same words, switching mid-clause or delaying first PCM.
+// Only the ordered queue can adopt the result. Never send an unclaimed prefix.
+function prepareClause(socket,piece,report) {
+  const pending=[], timing={};
+  let receiver, failure, bytes=0;
+  const sink=speechSink({transport:'ws',opus:true,report},pcm=>{
+    if (receiver) return receiver(pcm);
+    bytes+=pcm.length;
+    if (bytes>30*48000) throw Error('Seed3 standby limit');
+    pending.push(pcm);
+  });
+  const done=socket.speak(socket.config,piece.render,sink,{mayFallback:false,timing,onSlow(){}})
+    .catch(error=>{failure=error;}).finally(()=>sink.close());
+  return {
+    matches(text,render) {return !failure && text===piece.text && render===piece.render;},
+    async deliver(onPcm) {
+      receiver=onPcm;
+      for (const pcm of pending) receiver(pcm);
+      pending.length=0;
+      await done;
+      if (failure) throw failure;
+    },
+  };
+}
+
 // JSONL can split a UTF-8 character or PCM sample between packets.
 async function httpSpeech({voice, headers, config, content, sink, fetchImpl, signal, timeoutMs}) {
   const idle = new AbortController();
@@ -144,16 +215,19 @@ export function seed3Routes(resolve = lookup, now = () => performance.now()) {
 // A gap can be slow synthesis or a broken transport. Probe only a silent
 // batch. Any new audio, or the pong for this exact ping, rules out a dead
 // link. A responsive server keeps its normal synthesis deadline.
-function watchLink(socket, onLost) {
+function watchLink(socket, onLost, onProbe) {
   if (!socket.ping) return;
-  let tag, deadline;
+  let tag, deadline, sentAt;
   function answered() {
     clearTimeout(deadline);
     socket.off('pong', pong);
     tag = null;
   }
   function pong(data) {
-    if (tag && data?.toString() === tag) answered();
+    if (tag && data?.toString() === tag) {
+      onProbe(performance.now()-sentAt);
+      answered();
+    }
   }
   let idle = setTimeout(check, STALL_CHECK_MS);
   function check() {
@@ -162,6 +236,7 @@ function watchLink(socket, onLost) {
     tag = randomUUID();
     socket.on('pong', pong);
     deadline = setTimeout(onLost, PONG_GRACE_MS);
+    sentAt=performance.now();
     socket.ping(tag);
   }
   return {
@@ -237,7 +312,8 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, openingSetupM
       // Start the empty handshake during a gap. A returning packet may
       // already be the last one before the next clause is ready to send.
       pending.watch = setTimeout(pending.slow, STANDBY_CHECK_MS);
-      pending.link = watchLink(socket, () => stop(Object.assign(Error('Seed3 link timeout'), {code:'SEED3_LINK_TIMEOUT'})));
+      pending.link = watchLink(socket, () => stop(Object.assign(Error('Seed3 link timeout'),
+        {code:'SEED3_LINK_TIMEOUT'})), pending.sink.probe);
       submitted = true;
       send({event:'text', content:pending.content});
       const more = pending.continueText?.();
@@ -303,12 +379,18 @@ function socketSpeech({voice, headers, createWebSocket, timeoutMs, openingSetupM
     probe,
     get initialized() { return state === 'ready'; },
     get config() { return init; },
-    canHandOff(standby) {
-      if (!standby?.initialized || largestGap <= STANDBY_CHECK_MS) return false;
-      // Setup cost has already been paid. After a long stall a confirmed
-      // faster path can help even when both cold handshakes were slow.
-      if (standby.latency > FIRST_CLAUSE_SETUP_MS && standby.latency >= latency()) return false;
-      return standby.latency <= Math.max(WARM_RTT_MS, largestGap / 4);
+    handoffDelay(standby) {
+      if (!standby?.initialized) return Infinity;
+      // Keep the existing route score: a cold path must be faster than
+      // the current one; a warm path can cover a gap of four RTTs.
+      const rtt=standby.latency;
+      if (rtt > FIRST_CLAUSE_SETUP_MS && rtt >= latency()) return Infinity;
+      const threshold=rtt<=WARM_RTT_MS ? 0 : 4*rtt;
+      if (largestGap>STANDBY_CHECK_MS && largestGap>=threshold) return 0;
+      // During a drought the next packet cannot tell us when to switch.
+      if (!pending?.sent) return Infinity;
+      const gap=performance.now()-pending.lastPacket;
+      return Math.max(0,Math.ceil(Math.max(STANDBY_CHECK_MS+1,threshold)-gap));
     },
     ready:ready.promise,
     get reusable() {
@@ -550,8 +632,13 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
         let reserve = stream ? pool.shift() : null;
         for (const s of pool) s.stop();
         let id = previous?.id ?? stream?.config?.session_id ?? randomUUID();
-        let anticipated = previous?.language ?? stream?.config?.language_code, competing, otherId, backupId;
-        const stop = error => { competing?.stop(); reserve?.stop(); stream?.stop(error); };
+        let anticipated = previous?.language ?? stream?.config?.language_code, competing, otherId, backupId, prepared, reconsider;
+        function cancelNext() {
+          if (!prepared) return;
+          reserve.stop(Error('Seed3 standby cancelled'));
+          prepared=reserve=backupId=null;
+        }
+        const stop = error => { cancelNext(); competing?.stop(); reserve?.stop(); stream?.stop(error); };
         const interrupt = () => {
           // A second voice can replace a draft while its new warm pool
           // is still connecting. Keep a *transport* ready, never a prior
@@ -619,13 +706,14 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
           // switch as soon as its loser has closed. Keep init and text on
           // the ordered path after the previous flush.
           switching = true;
-          if (competing) return;
+          if (competing || prepared) return;
           if (backupId) { reserve.stop(); reserve = null; backupId = null; }
           if (!reserve || reserve.closed) reserve = connect();
         }
         signal.addEventListener('abort', interrupt, {once:true});
         return {
-          serial:!old,
+          serial:!old, cancelNext,
+          queued() {reconsider?.();},
           // A pronunciation hint can start init while Ultra is thinking.
           // It never selects the actual voice language or submits text.
           // During an overlap the ordered queue is created first, but
@@ -688,7 +776,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
             if (activeLanguage && (language !== activeLanguage || soft!==activeSoft)) warmSwitch();
             else select(language,true,soft);
           },
-          async speak(text, {render, language = 'auto', soft=false, onPcm, takeNext}) {
+          async speak(text, {render, language = 'auto', soft=false, onPcm, takeNext, peekNext}) {
             signal.throwIfAborted();
             if (closed) throw Error('Seed3 session closed');
             const start = performance.now();
@@ -701,7 +789,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
                 if (!sent) {
                   const length = pcm.length;
                   if (opening) pcm = legacyOpening(pcm);
-                  report({stage:'ultra-tts-legacy', reason:denied ? 'denied' : !voice ? 'voice' : 'before-audio',
+                  report({stage:'ultra-tts-legacy', codec:'pcm', reason:denied ? 'denied' : !voice ? 'voice' : 'before-audio',
                     language, expressive:false, firstPcmMs:Math.round(performance.now()-start), padRemovedMs:(length-pcm.length)/48});
                 }
                 sent = true;
@@ -727,16 +815,18 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
               const limit = first && openingRetryMs>0 && openingRetryMs<timeoutMs ?
                 setTimeout(()=>retryDeadline.abort(),openingRetryMs) : undefined;
               const retrySignal = limit ? AbortSignal.any([signal,retryDeadline.signal]) : signal;
-              const sink=pcmSink(pcm=>{
+              // The recovery path is most likely to run on a congested link.
+              // Use the same format and decoder as direct HTTP and WS. Each
+              // request owns its own Ogg sequence, pre-skip and final trim.
+              const sink=speechSink({transport:'http',opus,report},pcm=>{
                 if (retrySignal.aborted) return;
                 if (!emitted) clearTimeout(limit);
-                if (!emitted) report({stage:'ultra-tts-seed3',transport:'http',language,expressive,
+                if (!emitted) report({stage:'ultra-tts-seed3',transport:'http',codec:opus?'opus':'pcm',language,expressive,
                   firstPcmMs:Math.round(performance.now()-start)});
                 emitted = started = true;
                 onPcm(pcm);
               });
               const config=settings(randomUUID(),language,render!=null,soft);
-              config.output_format={format:'pcm',sample_rate:24000};
               try {
                 await httpSpeech({voice,headers:headers(),config,content:render??text,sink,fetchImpl,signal:retrySignal,timeoutMs});
                 retrySignal.throwIfAborted();
@@ -746,7 +836,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
                 if (retryDeadline.signal.aborted) report({stage:'ultra-tts-silent-retry',
                   language, ms:Math.round(performance.now()-start)});
                 return fallback();
-              } finally { clearTimeout(limit); }
+              } finally { clearTimeout(limit); sink.close(); }
             };
             if (httpOnly) return retry();
             if (old) return fallback();
@@ -760,17 +850,48 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
               ...(timing.sentAt == null ? {} : {setupMs:Math.round(timing.sentAt - start)}),
               ...(timing.audioAt == null ? {} : {textToAudioMs:Math.round(timing.audioAt - timing.sentAt)}),
             });
-            const sink = (opus ? seed3OpusSink : pcmSink)(pcm => {
+            let sink, recheck, prefetched=false, active=true;
+            // At ready the caller may still be deciding, or a slow spare
+            // may not yet be worth using. Re-evaluate as the gap grows and
+            // the queue releases text; never poll or hold up the main path.
+            const tryPrepareNext = () => {
+              clearTimeout(recheck);
+              if (!active || !backupId || prepared || closed || denied || signal.aborted || first || switching) return;
+              const piece=peekNext();
+              if (!piece?.render || piece.language!==language || Boolean(piece.soft)!==soft) return;
+              const delay=stream.handoffDelay(reserve);
+              if (delay===0) prepared=prepareClause(reserve,piece,report);
+              else if (delay<timeoutMs) recheck=setTimeout(tryPrepareNext,delay);
+            };
+            const mayPrepare=shareStandby && opus && peekNext && !preview && render!=null && !takeNext;
+            const receive = pcm => {
               if (signal.aborted) return;
               started = true;
               if (first) {
                 first = false;
-                report({stage:'ultra-tts-seed3', transport, language, expressive, joined, ...elapsed(),
+                report({stage:'ultra-tts-seed3', transport, codec:opus?'opus':'pcm', language, expressive, joined,
+                  ...(prefetched?{prefetched:true}:elapsed()),
                   firstPcmMs:Math.round(performance.now()-start)});
               }
               onPcm(pcm);
-            });
+              if (mayPrepare && backupId && !prepared) queueMicrotask(tryPrepareNext);
+            };
             try {
+              if (prepared) {
+                const ready=prepared;
+                if (language===activeLanguage && soft===activeSoft && ready.matches(text,render)) {
+                  prepared=null;
+                  stream.stop();
+                  stream=reserve;
+                  id=backupId;
+                  reserve=backupId=null;
+                  if (switching) warmSwitch();
+                  prefetched=true;
+                  return await ready.deliver(receive);
+                }
+                cancelNext();
+              }
+              sink=speechSink({transport,opus,report},receive);
               if (competing) {
                 const winner = await firstReady(stream,competing);
                 signal.throwIfAborted();
@@ -783,7 +904,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
                 const changing = activeLanguage !== language || soft!==activeSoft;
                 activeSoft = soft;
                 if (changing) switching = false;
-                if (changing || stream.closed || stream.canHandOff(reserve)) {
+                if (changing || stream.closed || stream.handoffDelay(reserve)===0) {
                   // Never retire a working stream in favour of an unconfirmed
                   // backup. Switching pronunciation requires a fresh init.
                   if (changing && backupId) { reserve.stop(); reserve = null; }
@@ -815,11 +936,16 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
                 const onSlow = () => {
                   if (denied || signal.aborted || backupId || switching) return;
                   // The provider can reject concurrent init on one context.
-                  // Validate an independent session without submitting words.
-                  // Only a later clause, after FLUSHED, can use this backup.
+                  // Validate an independent session. A stalled *audible*
+                  // clause may overlap one already-written successor, but
+                  // only after a positive ready on a better route.
                   backupId = randomUUID();
                   if (!reserve || reserve.closed) reserve = connect(stream);
                   reserve.prepare({...config, session_id:backupId});
+                  if (mayPrepare) {
+                    reconsider=tryPrepareNext;
+                    void reserve.ready.then(tryPrepareNext);
+                  }
                 };
                 await stream.speak(config, content, sink, {mayFallback:!started, onSlow, continueText, timing});
               } else {
@@ -838,7 +964,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
               }
               denied ||= /^Seed3 HTTP (401|403)$/u.test(error.message);
               const canRetry = retryHttp && transport==='ws' && !joined && !denied &&
-                (started || language!=='auto' || expressive);
+                (opus || started || language!=='auto' || expressive);
               if (started && !canRetry) throw error;
               old = true;
               const reason = denied ? 'denied' : lost ? 'link-timeout' :
@@ -850,7 +976,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
                 return retry();
               }
               return fallback();
-            } finally { sink.close?.(); }
+            } finally { active=false; reconsider=null; clearTimeout(recheck); sink?.close(); }
           },
           close() {
             // The model can keep writing after an audible stream fails.

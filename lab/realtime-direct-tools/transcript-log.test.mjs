@@ -670,3 +670,24 @@ test('Ultra overlap decisions store timing but never speech, prompts or plans',a
  assert.equal(rows[1].ms,512);
  assert(!JSON.stringify(rows).includes('SECRET'));
 });
+
+test('Ultra clause flow admits only bounded timings, counts and codec, never audio, host or text',async t=>{
+ const f=await fixture(t);f.created('v1','ultra');f.created('other');
+ const event={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-tts-flow',transport:'http',codec:'opus',
+  packets:8,completed:true,payloadBytes:21543,maxDecodeMs:2,maxProbeMs:93,audioMs:2900,maxPacketGapMs:540,maxPcmGapMs:1210,maxDeficitMs:810,finalWaitMs:17,
+  address:'SECRET',text:'SECRET',audio:'SECRET',url:'SECRET'};
+ assert(f.log.audit(event));
+ for(const invalid of [{voiceSessionId:'other'},{transport:'SECRET'},{codec:'SECRET'},{packets:0},{packets:1e9},
+   {maxPcmGapMs:-2},{maxPacketGapMs:1.5},{audioMs:700000},{maxDeficitMs:NaN},{finalWaitMs:'SECRET'}])
+   assert.equal(f.log.audit({...event,...invalid}),false);
+ assert(f.log.audit({...event,stage:'ultra-tts-seed3',transport:'ws',prefetched:true}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.equal(rows.length,4);
+ for(const k of ['stage','transport','codec','packets','completed','payloadBytes','maxDecodeMs','maxProbeMs','audioMs','maxPacketGapMs','maxPcmGapMs','maxDeficitMs','finalWaitMs'])
+   assert.equal(rows[2][k],event[k]);
+ assert.equal(rows[3].codec,'opus');
+ assert.equal(rows[3].prefetched,true);
+ assert.equal(rows[3].packets,undefined);
+});

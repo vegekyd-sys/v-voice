@@ -1927,3 +1927,266 @@ test('revised turn does not lose its open, unbound reserve to two pending handsh
     assert.ok(a.sockets.every(s=>s.readyState===3),mode);
   }
 });
+
+test('a WS setup failure must not expand the rest of a compressed reply to raw PCM',async()=>{
+  for (const language of ['zh','fr','auto']) {
+    const requests=[];
+    const a=trial({opus:true,retryHttp:true,fetchImpl:async(_,req)=>{
+      requests.push(json(req));
+      const ogg=Buffer.concat(opusFixture());
+      return body(audio(...ogg.subarray(0,31)),audio(...ogg.subarray(31)),final('CLOSED'));
+    }});
+    const r=a.start();
+    const first=r.send('Hello.',{language});
+    a.sockets[0].emit('error',Error('unavailable'));
+    await first;
+    await r.send('Again.',{language});
+    r.close();a.release();
+    assert.equal(requests.length,2);
+    for (const req of requests) {
+      assert.deepEqual(req.output_format,{format:'ogg_opus',sample_rate:48000,bit_rate:64000});
+      assert.equal(req.language_code,language);
+    }
+    assert.deepEqual(a.old,[]);
+    assert.deepEqual(a.pcm.map(p=>p.length),[2328,2328]);
+  }
+});
+
+test('the compressed HTTP rescue must not repeat an audible prefix when its last page is lost',async()=>{
+  const pages=opusFixture();
+  const a=trial({opus:true,retryHttp:true,fetchImpl:async()=>body(
+    audio(...Buffer.concat(pages.slice(0,3))),final('CLOSED'))});
+  const r=a.start();
+  const first=r.send('Bonjour.',{language:'fr'});
+  a.sockets[0].emit('error',Error('unavailable'));
+  await assert.rejects(first,/incomplete Opus/);
+  assert.deepEqual(a.pcm.map(p=>p.length),[648]);
+  assert.deepEqual(a.old,[]);
+  r.close();a.release();
+});
+
+function queuedVoice() {
+  const {sockets,createWebSocket}=socketHarness();
+  const pcm=[],reports=[],captions=[];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'ws',shareStandby:true,createWebSocket});
+  const bridge=new UltraVoiceBridge({tools:[],onAudio:b=>pcm.push(b),onDiagnostic:e=>reports.push(e),
+    onTranscript:(_role,text)=>captions.push(text)},{
+    speech3,chat:async function*(){},speak:async()=>assert.fail('No legacy replay'),
+    createAsr:()=>({async connect(){},close(){}}),
+  });
+  const {speech}=bridge.beginResponse({openSpeech:bridge.openSpeech,replace:true});
+  return {speech,bridge,pcm,reports,captions,sockets};
+}
+
+test('only a live, ordered next clause can use a proven standby during a gap; captions and PCM wait for flush',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const [head,tags,first,end]=opusFixture();
+  const page=audio(...head,...tags,...first),tail=audio(...end);
+  const phrase=(text,opts={})=>({text,render:text,language:'fr',...opts});
+  for(const mode of ['done','streaming','interrupt','cut','failed','new language','soft','held','previous failed','unhealthy','normal']){
+    now=0;
+    const {speech,bridge,pcm,reports,captions,sockets}=queuedVoice();
+    try{
+      const [ws]=sockets;
+      let gate;
+      if(mode==='held') {
+        gate=Promise.withResolvers();
+        bridge.response.inputWait=gate.promise;
+      }
+      speech.add(phrase('Un.'));
+      speech.add(phrase('Deux.',mode==='new language'?{language:'en'}:mode==='soft'?{soft:true}:{}));
+      ws.open();ws.message(ready);
+      now=50;ws.message(page);await tick();
+      assert.deepEqual(captions,gate?[]:['Un.']);
+      if(mode==='normal'){
+        now=250;ws.message(tail);ws.message(final('FLUSHED'));await tick();
+        assert.equal(sockets.length,1);
+        assert.equal(ws.sent.at(-2).content,'Deux.');
+        ws.message(page);ws.message(tail);ws.message(final('FLUSHED'));
+        await speech.close();
+        assert.deepEqual(captions,['Un.','Deux.']);
+        continue;
+      }
+      now=700;t.mock.timers.tick(650);
+      assert.equal(sockets.length,2);
+      const spare=sockets[1];
+      now+=40;spare.open();
+      now+=mode==='unhealthy'?800:35;
+      spare.message(ready);await tick();
+      if(['new language','soft','held','unhealthy'].includes(mode)){
+        assert.deepEqual(spare.sent.map(e=>e.event),['init'],mode);
+        if(gate){bridge.response.inputWait=null;gate.resolve();}
+        await speech.abort();
+        continue;
+      }
+      assert.deepEqual(spare.sent.map(e=>e.event),['init','text','flush'],mode);
+      assert.equal(spare.sent[1].content,'Deux.');
+      spare.message(page);
+      if(mode==='failed')spare.emit('error',Error('lost'));
+      else if(mode!=='streaming') {spare.message(tail);spare.message(final('FLUSHED'));}
+      await tick();
+      assert.deepEqual(pcm.map(b=>b.length),[648]);
+      assert.deepEqual(captions,['Un.']);
+      if(mode==='interrupt'){
+        await speech.abort();
+        assert(sockets.every(ws=>ws.readyState===3));
+        assert.deepEqual(pcm.map(b=>b.length),[648]);continue;
+      }
+      if(mode==='cut')speech.endAfterCurrent();
+      if(mode==='previous failed')ws.emit('error',Error('lost'));
+      else {now+=1000;ws.message(tail);ws.message(final('FLUSHED'));}
+      await tick();
+      if(mode==='cut'||mode==='previous failed'){
+        await speech.close();
+        assert.deepEqual(captions,['Un.']);
+        assert.deepEqual(pcm.map(b=>b.length),mode==='cut'?[648,1680]:[648]);
+        continue;
+      }
+      if(mode==='failed'){
+        assert.equal(ws.sent.at(-2).content,'Deux.');
+        assert.deepEqual(pcm.map(b=>b.length),[648,1680]);
+        ws.message(page);ws.message(tail);ws.message(final('FLUSHED'));
+      }else {
+        assert.equal(ws.readyState,3);
+        assert.equal(sockets.length,2);
+        assert.equal(spare.sent.filter(f=>f.event==='text').length,1);
+        if(mode==='streaming'){
+          assert.deepEqual(pcm.map(b=>b.length),[648,1680,648]);
+          spare.message(tail);spare.message(final('FLUSHED'));
+        }
+      }
+      await speech.close();
+      assert.deepEqual(captions,['Un.','Deux.']);
+      assert.deepEqual(pcm.map(b=>b.length),[648,1680,648,1680]);
+      assert.equal(reports.filter(e=>e.stage==='ultra-tts-seed3' && e.prefetched).length,mode==='failed'?0:1);
+    }finally {await speech.abort();bridge.close();}
+  }
+});
+
+test('slow provider frames log timing and format only, separate packet gaps from missing playable audio',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const a=trial({opus:true}), r=a.start(), [ws]=a.sockets;
+  const [head,tags,first,end]=opusFixture();
+  const p=r.send('Example.');
+  ws.open();ws.message(ready);
+  now=10;ws.message(audio(...head,...tags,...first));
+  now=410;ws.message(audio(...end.subarray(0,2)));
+  now=1010;ws.message(audio(...end.subarray(2)));
+  ws.message(final('FLUSHED'));await p;r.close();
+  const flow=a.reports.filter(e=>e.stage==='ultra-tts-flow');
+  assert.equal(flow.length,1);
+  assert.deepEqual(flow[0],{stage:'ultra-tts-flow',transport:'ws',codec:'opus',packets:3,completed:true,
+    payloadBytes:head.length+tags.length+first.length+end.length,maxDecodeMs:0,
+    audioMs:49,maxPacketGapMs:600,maxPcmGapMs:1000,maxDeficitMs:987,finalWaitMs:0});
+});
+
+test('recheck a proven but higher-latency standby during silence, without waiting for the missing packet',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {speech,bridge,sockets,pcm,captions}=queuedVoice();
+  const [head,tags,first,end]=opusFixture();
+  try{
+    speech.add({text:'Alpha.',render:'Alpha.',language:'en'});
+    speech.add({text:'Bravo.',render:'Bravo.',language:'en'});
+    const [ws]=sockets;
+    ws.open();ws.message(ready);
+    ws.message(audio(...head,...tags,...first));await tick();
+    now=520;t.mock.timers.tick(520);
+    const backup=sockets[1];backup.open();
+    now=760;t.mock.timers.tick(240);backup.message(ready);await tick();
+    assert.deepEqual(backup.sent.map(e=>e.event),['init']);
+    now=1000;t.mock.timers.tick(240);await tick();
+    assert.equal(backup.sent.at(-2)?.content,'Bravo.');
+    backup.message(audio(...head,...tags,...first));
+    speech.endAfterCurrent();
+    assert.equal(backup.sent.at(-1).event,'interrupt');
+    assert.equal(backup.readyState,3);
+    ws.message(audio(...end));ws.message(final('FLUSHED'));
+    await speech.close();
+    assert.deepEqual(captions,['Alpha.']);
+    assert.deepEqual(pcm.map(b=>b.length),[648,1680]);
+  }finally{await speech.abort();bridge.close();}
+});
+
+test('a clause arriving during a long stall still gets the warm route; the exact pong only measures the stalled path',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {speech,bridge,sockets,pcm,captions,reports}=queuedVoice();
+  const [head,tags,first,end]=opusFixture();
+  try{
+    speech.add({text:'A.',render:'A.',language:'en'});
+    const [ws]=sockets;
+    let tag;
+    ws.ping=value=>{tag=value;};
+    ws.open();ws.message(ready);ws.message(audio(...head,...tags,...first));await tick();
+    now=520;t.mock.timers.tick(520);
+    const backup=sockets[1];backup.open();
+    now=600;t.mock.timers.tick(80);backup.message(ready);await tick();
+    assert.deepEqual(backup.sent.map(e=>e.event),['init']);
+    now=1800;t.mock.timers.tick(1200);
+    speech.add({text:'B.',render:'B.',language:'en'});
+    assert.equal(backup.sent.at(-2).content,'B.');
+    backup.message(audio(...head,...tags,...first,...end));backup.message(final('FLUSHED'));
+    now=2000;t.mock.timers.tick(200);
+    assert(tag);
+    ws.emit('pong',Buffer.from('not this ping'));
+    now=2093;ws.emit('pong',Buffer.from(tag));
+    now=2400;ws.message(audio(...end));ws.message(final('FLUSHED'));
+    await speech.close();
+    assert.deepEqual(captions,['A.','B.']);
+    assert.deepEqual(pcm.map(b=>b.length),[648,1680,2328]);
+    assert.equal(reports.find(e=>e.stage==='ultra-tts-flow').maxProbeMs,93);
+    assert(!JSON.stringify(reports).includes(tag));
+  }finally{await speech.abort();bridge.close();}
+});
+
+test('after a spoken WS clause, HTTP preserves compressed rendering and language across the rest of the reply',async()=>{
+  const ogg=Buffer.concat(opusFixture());
+  const requests=[];
+  const h=trial({retryHttp:true,opus:true,shareStandby:true,fetchImpl:async(_,request)=>{
+    requests.push(json(request));
+    return body(audio(...ogg),final('CLOSED'));
+  }});
+  const r=h.start(), [ws]=h.sockets;
+  const p=r.send('Good morning.',{language:'en'});
+  ws.open();ws.message(ready);ws.message(audio(...ogg));ws.message(final('FLUSHED'));await p;
+  const q=r.send('The garden.',{language:'en',render:'[happy]The garden.'});
+  ws.emit('error',Error('unavailable'));await q;
+  await r.send('おはよう。',{language:'ja',soft:true});
+  r.close();h.release();
+  assert.deepEqual(h.old,[]);
+  assert.deepEqual(requests.map(e=>[e.language_code,e.text,e.output_format.format]),
+    [['en','[happy]The garden.','ogg_opus'],['ja','おはよう。','ogg_opus']]);
+  assert.equal(requests[1].voice_settings.volume,0.78);
+  assert.deepEqual(h.pcm.map(b=>b.length),[2328,2328,2328]);
+  assert.deepEqual(h.reports.filter(e=>e.stage==='ultra-tts-seed3').map(e=>[e.transport,e.codec]),
+    [['ws','opus'],['http','opus'],['http','opus']]);
+});
+
+test('an adopted partial standby is not replayed on failure or followed by a queued third clause',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {speech,bridge,sockets,pcm,captions,reports}=queuedVoice();
+  const [head,tags,first,end]=opusFixture();
+  try{
+    for(const text of ['A.','B.','C.'])speech.add({text,render:text,language:'en'});
+    const [ws]=sockets;
+    ws.open();ws.message(ready);ws.message(audio(...head,...tags,...first));await tick();
+    now=550;t.mock.timers.tick(550);
+    const backup=sockets[1];backup.open();now=630;backup.message(ready);await tick();
+    backup.message(audio(...head,...tags,...first));
+    ws.message(audio(...end));ws.message(final('FLUSHED'));await tick();
+    assert.deepEqual(captions,['A.','B.']);
+    backup.emit('error',Error('test'));
+    await speech.close();
+    assert.deepEqual(pcm.map(b=>b.length),[648,1680,648]);
+    assert.deepEqual(sockets.flatMap(ws=>ws.sent.filter(e=>e.event==='text').map(e=>e.content)),['A.','B.']);
+    assert.equal(reports.filter(e=>e.stage==='ultra-tts-failed').length,1);
+  }finally{await speech.abort();bridge.close();}
+});
