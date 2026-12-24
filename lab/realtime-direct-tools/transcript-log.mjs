@@ -168,12 +168,32 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         }
         return enqueue({...owner,type:event.type,...safe});
       }
+      if(event.stage==='ultra-tts-flow'){
+        if(owner.provider!=='ultra'||!['ws','http'].includes(event.transport)||!['pcm','opus'].includes(event.codec)||
+           !Number.isSafeInteger(event.packets)||event.packets<1||event.packets>100000)return false;
+        const safe={stage:event.stage,transport:event.transport,codec:event.codec,packets:event.packets};
+        if(typeof event.completed==='boolean')safe.completed=event.completed;
+        if(Number.isSafeInteger(event.payloadBytes)&&event.payloadBytes>=0&&event.payloadBytes<=64*1024*1024)
+          safe.payloadBytes=event.payloadBytes;
+        if(event.transport==='http'&&Number.isSafeInteger(event.bodyChunks)&&event.bodyChunks>0&&event.bodyChunks<=1000000){
+          safe.bodyChunks=event.bodyChunks;
+          for(const key of ['maxBodyGapMs','maxJsonlSpanMs'])if(ms(event[key]))safe[key]=event[key];
+        }
+        for(const key of ['maxDecodeMs','maxProbeMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['audioMs','maxPacketGapMs','maxPcmGapMs','maxDeficitMs','finalWaitMs']){
+          if(!ms(event[key]))return false;
+          safe[key]=event[key];
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
       if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy'].includes(event.stage)){
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
         for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
         if(['denied','voice','setup-timeout','link-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
         if(['http','ws'].includes(event.transport))safe.transport=event.transport;
+        if(['opus','pcm'].includes(event.codec))safe.codec=event.codec;
+        if(event.prefetched===true)safe.prefetched=true;
         if(typeof event.expressive==='boolean')safe.expressive=event.expressive;
         if(typeof event.language==='string' && (['auto','zh','en','fr','ja','ko'].includes(event.language) ||
             dialectSettings(event.language).voice_settings))safe.language=event.language;
