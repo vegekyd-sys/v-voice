@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-multilingual-20261224",
-  "version": "voice-ultra-multilingual.20261224.1",
-  "entryCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
-  "deviceEntryCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
-  "filesSha256": "13fdf38f371f7289139bce3c63fadf55f67bdf77e9c263c88059445f85d81bb1",
-  "registration": "voice-ultra-multilingual-20261224/release.json",
-  "previousEntryCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
+  "release": "voice-ultra-continuity-20261224",
+  "version": "voice-ultra-continuity.20261224.1",
+  "entryCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
+  "deviceEntryCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
+  "filesSha256": "ce5c8b2a9a87af1de8743c0964d829351597851c051779acce8f5ecbe6aa34df",
+  "registration": "voice-ultra-continuity-20261224/release.json",
+  "previousEntryCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-24T22:39:32+08:00",
-  "runtimeDifference": "Ultra 多语言、多方言对话与多人换人接话；插话时可暂停、继续或转答，减少背景解说干扰。网页录音确认与滚动字幕分开。"
+  "validatedAt": "2026-12-25T00:02:39+08:00",
+  "runtimeDifference": "Ultra 在启用 Opus 时保持备用 HTTP 压缩；连接变慢时可按序提前准备下一分句，取消时丢弃未播放内容。新增慢分句的供音、传输与解码耗时诊断。"
 }
