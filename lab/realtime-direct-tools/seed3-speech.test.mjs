@@ -2190,3 +2190,40 @@ test('an adopted partial standby is not replayed on failure or followed by a que
     assert.equal(reports.filter(e=>e.stage==='ultra-tts-failed').length,1);
   }finally{await speech.abort();bridge.close();}
 });
+
+test('HTTP rescue distinguishes a fragmented line from an idle response with the same audio gap',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const [head,tags,first,end]=opusFixture();
+  const opening=JSON.stringify(audio(...head,...tags,...first))+'\n';
+  const rest=JSON.stringify(audio(...end))+'\n'+JSON.stringify(final('CLOSED'))+'\n';
+  for(const mode of ['drip','idle','fast']){
+    now=0;
+    let controller;
+    const response=new Response(new ReadableStream({start(c){controller=c;}}));
+    const a=trial({opus:true,retryHttp:true,fetchImpl:async()=>response});
+    const r=a.start();
+    const done=r.send('Example.',{language:'en'});
+    a.sockets[0].emit('error',Error('unavailable'));
+    await tick();
+    const feed=async (time,line)=>{now=time;controller.enqueue(Buffer.from(line));await tick();};
+    await feed(0,opening+(mode==='drip'?rest.slice(0,12):''));
+    assert.deepEqual(a.pcm.map(b=>b.length),[648]);
+    if(mode==='drip'){
+      await feed(200,rest.slice(12,40));
+      await feed(400,rest.slice(40,70));
+      await feed(600,rest.slice(70));
+    }else await feed(mode==='fast'?140:600,rest);
+    await done;r.close();a.release();
+    assert.deepEqual(a.pcm.map(b=>b.length),[648,1680]);
+    const events=a.reports.filter(e=>e.stage==='ultra-tts-flow');
+    if(mode==='fast'){assert.equal(events.length,0);continue;}
+    assert.equal(events.length,1);
+    const [flow]=events;
+    assert.equal(flow.maxPacketGapMs,600);
+    assert.equal(flow.bodyChunks,mode==='drip'?4:2);
+    assert.equal(flow.maxBodyGapMs,mode==='drip'?200:600);
+    assert.equal(flow.maxJsonlSpanMs,mode==='drip'?600:0);
+    assert(!JSON.stringify(flow).includes('Example'));
+  }
+});

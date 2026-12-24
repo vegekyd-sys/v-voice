@@ -74,6 +74,7 @@ function pcmSink(onPcm) {
 function speechSink({transport,opus,report},emit) {
   let lastPacket, lastPcm, until, maxProbeMs, bytes=0, packets=0, payloadBytes=0, maxDecodeMs=0;
   let maxPacketGapMs=0, maxPcmGapMs=0, maxDeficitMs=0, completed=false;
+  let lastBody, lineStart, bodyChunks=0, maxBodyGapMs=0, maxJsonlSpanMs=0;
   const decoder=(opus ? seed3OpusSink : pcmSink)(pcm=>{
     const at=performance.now();
     maxDecodeMs=Math.max(maxDecodeMs,at-lastPacket);
@@ -88,6 +89,20 @@ function speechSink({transport,opus,report},emit) {
   });
   return {
     probe(ms) {maxProbeMs=Math.max(maxProbeMs??0,ms);},
+    // A 2s interval between parsed events may be 2s of no body data or
+    // continuous delivery of one large line. Observe before readline, not
+    // TCP: a proxy, fetch and the scheduler can all coalesce body chunks.
+    bodyChunk(chunk) {
+      if (!chunk.length) return;
+      const at=performance.now();
+      if (lastBody!=null) maxBodyGapMs=Math.max(maxBodyGapMs,at-lastBody);
+      lastBody=at;
+      bodyChunks++;
+      if (lineStart!=null) maxJsonlSpanMs=Math.max(maxJsonlSpanMs,at-lineStart);
+      const lf=chunk.lastIndexOf('\n');
+      if (lf>=0) lineStart=lf===chunk.length-1 ? undefined : at;
+      else lineStart??=at;
+    },
     write(audio) {
       if (typeof audio==='string' && audio) {
         payloadBytes+=Buffer.byteLength(audio,'base64');
@@ -103,8 +118,9 @@ function speechSink({transport,opus,report},emit) {
       decoder.close?.();
       if (!packets) return;
       const finalWaitMs=performance.now()-lastPacket;
-      if (Math.max(maxPacketGapMs,maxPcmGapMs,finalWaitMs,maxDecodeMs)<STANDBY_CHECK_MS) return;
+      if (Math.max(maxPacketGapMs,maxPcmGapMs,finalWaitMs,maxDecodeMs,maxBodyGapMs,maxJsonlSpanMs)<STANDBY_CHECK_MS) return;
       report({stage:'ultra-tts-flow',transport,codec:opus?'opus':'pcm',packets,completed,
+        ...(bodyChunks ? {bodyChunks,maxBodyGapMs:Math.round(maxBodyGapMs),maxJsonlSpanMs:Math.round(maxJsonlSpanMs)} : {}),
         payloadBytes,maxDecodeMs:Math.round(maxDecodeMs),...(maxProbeMs!=null?{maxProbeMs:Math.round(maxProbeMs)}:{}),
         audioMs:Math.round(bytes/48),maxPacketGapMs:Math.round(maxPacketGapMs),
         maxPcmGapMs:Math.round(maxPcmGapMs),maxDeficitMs:Math.round(maxDeficitMs),
@@ -160,6 +176,7 @@ async function httpStream({voice, headers, config, content, sink, fetchImpl, sig
   }
   const input = Readable.fromWeb(response.body);
   const lines = createInterface({input, crlfDelay: Infinity});
+  input.prependListener('data',sink.bodyChunk);
   try {
     for await (const line of lines) {
       if (!line.trim()) continue;
@@ -172,7 +189,7 @@ async function httpStream({voice, headers, config, content, sink, fetchImpl, sig
       if (frame.event === 'final' && frame.is_final === true && frame.reason === CLOSED) return sink.finish();
     }
     throw Error('Seed3 missing final');
-  } finally { lines.close(); input.destroy(); }
+  } finally { input.off('data',sink.bodyChunk); lines.close(); input.destroy(); }
 }
 
 // The same hostname can return many edges. Remember only recent transfer

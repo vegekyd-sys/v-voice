@@ -34,9 +34,10 @@ node --test lab/realtime-direct-tools/audio-delivery-metrics.test.mjs lab/realti
 先把同一段的三个观测点对齐，再判断停顿发生在哪里：
 
 1. `ultra-tts-seed3` 的 `transport`（ws/http）和 `codec`（opus/pcm）标明当前分句真正解出第一帧的路径。`ultra-tts-fallback` 只是一次转路决定，不等于备用路径已经有声。标有 `prefetched` 的 `firstPcmMs` 是排到该句后交出缓存的耗时，不代表上游生成速度。
-2. Seed 3 的 `ultra-tts-flow` 在音频事件、可播 PCM、解码或末包到结束间隔达到 500 ms 时，每个分句最多报一次。只记格式、计数、时长和结束状态。并行准备的分句也会有统计，不能把所有统计累加成用户听到的音频。
+2. Seed 3 的 `ultra-tts-flow` 在音频事件、可播 PCM、解码、HTTP 收包/拆行或末包到结束间隔达到 500 ms 时，每个分句最多报一次。只记格式、计数、时长和结束状态。并行准备的分句也会有统计，不能把所有统计累加成用户听到的音频。
    - `payloadBytes` 不含 base64、JSON 和传输开销。`maxPacketGapMs` 是完整音频事件之间的最大间隔，不是 TCP 包。对照 `maxPcmGapMs` 和 `maxDecodeMs`，能区分等待上游、Ogg 分页不完整和本地解码耗时。
    - `maxDeficitMs` 按 24 kHz 单声道 PCM16 从首帧开始抵扣已到音频，取最大一次供音缺口；不含前一句、客户端预缓冲、主动暂停或自然静音。`finalWaitMs` 是末包到收尾的时间；只有 `completed` 为真才收到并通过完整性校验，取消和失败不能算正常结束。
+   - HTTP 的 `bodyChunks` 是读到的响应体块数；`maxBodyGapMs` 是相邻块最大间隔；`maxJsonlSpanMs` 是一行从首块到末块的最大跨度。若整行耗时长而块间隔短，说明数据陆续到达；块间隔也很长则存在可见停发。这些最大值未必来自同一行。观测点在 fetch 之后、拆行之前，不能单独区分供应商、网络、代理缓冲或本地事件循环。
    - `maxProbeMs` 只取停发期间现有 WS 保活探针匹配到的往返时间。不发额外探针；缺值不代表网络正常，及时回包也不能排除大包丢失。
 3. 对照 `audio.delivery` 和播放游标：有供音缺口不等于实际断流，判定用户听感还需要播放器证据。只有供音稳定而播放游标停滞时，才优先检查下行、暂停或设备。
 

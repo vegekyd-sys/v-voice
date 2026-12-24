@@ -674,20 +674,31 @@ test('Ultra overlap decisions store timing but never speech, prompts or plans',a
 test('Ultra clause flow admits only bounded timings, counts and codec, never audio, host or text',async t=>{
  const f=await fixture(t);f.created('v1','ultra');f.created('other');
  const event={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-tts-flow',transport:'http',codec:'opus',
-  packets:8,completed:true,payloadBytes:21543,maxDecodeMs:2,maxProbeMs:93,audioMs:2900,maxPacketGapMs:540,maxPcmGapMs:1210,maxDeficitMs:810,finalWaitMs:17,
+  packets:8,completed:true,payloadBytes:21543,bodyChunks:42,maxBodyGapMs:210,maxJsonlSpanMs:517,maxDecodeMs:2,maxProbeMs:93,audioMs:2900,maxPacketGapMs:540,maxPcmGapMs:1210,maxDeficitMs:810,finalWaitMs:17,
   address:'SECRET',text:'SECRET',audio:'SECRET',url:'SECRET'};
  assert(f.log.audit(event));
  for(const invalid of [{voiceSessionId:'other'},{transport:'SECRET'},{codec:'SECRET'},{packets:0},{packets:1e9},
    {maxPcmGapMs:-2},{maxPacketGapMs:1.5},{audioMs:700000},{maxDeficitMs:NaN},{finalWaitMs:'SECRET'}])
    assert.equal(f.log.audit({...event,...invalid}),false);
  assert(f.log.audit({...event,stage:'ultra-tts-seed3',transport:'ws',prefetched:true}));
+ assert(f.log.audit({...event,bodyChunks:1000001,maxBodyGapMs:'SECRET'}));
+ assert(f.log.audit({...event,transport:'ws'}));
+ assert(f.log.audit({...event,maxBodyGapMs:-5,maxJsonlSpanMs:Infinity}));
  await f.log.close();
  const rows=await f.rows();
  assert(!JSON.stringify(rows).includes('SECRET'));
- assert.equal(rows.length,4);
- for(const k of ['stage','transport','codec','packets','completed','payloadBytes','maxDecodeMs','maxProbeMs','audioMs','maxPacketGapMs','maxPcmGapMs','maxDeficitMs','finalWaitMs'])
+ assert.equal(rows.length,7);
+ for(const k of ['stage','transport','codec','packets','completed','payloadBytes','bodyChunks','maxBodyGapMs','maxJsonlSpanMs','maxDecodeMs','maxProbeMs','audioMs','maxPacketGapMs','maxPcmGapMs','maxDeficitMs','finalWaitMs'])
    assert.equal(rows[2][k],event[k]);
  assert.equal(rows[3].codec,'opus');
  assert.equal(rows[3].prefetched,true);
  assert.equal(rows[3].packets,undefined);
+ for(const row of rows.slice(4,6)){
+   assert.equal(row.bodyChunks,undefined);
+   assert.equal(row.maxBodyGapMs,undefined);
+   assert.equal(row.maxJsonlSpanMs,undefined);
+ }
+ assert.equal(rows[6].bodyChunks,42);
+ assert.equal(rows[6].maxBodyGapMs,undefined);
+ assert.equal(rows[6].maxJsonlSpanMs,undefined);
 });

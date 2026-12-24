@@ -175,6 +175,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(typeof event.completed==='boolean')safe.completed=event.completed;
         if(Number.isSafeInteger(event.payloadBytes)&&event.payloadBytes>=0&&event.payloadBytes<=64*1024*1024)
           safe.payloadBytes=event.payloadBytes;
+        if(event.transport==='http'&&Number.isSafeInteger(event.bodyChunks)&&event.bodyChunks>0&&event.bodyChunks<=1000000){
+          safe.bodyChunks=event.bodyChunks;
+          for(const key of ['maxBodyGapMs','maxJsonlSpanMs'])if(ms(event[key]))safe[key]=event[key];
+        }
         for(const key of ['maxDecodeMs','maxProbeMs'])if(ms(event[key]))safe[key]=event[key];
         for(const key of ['audioMs','maxPacketGapMs','maxPcmGapMs','maxDeficitMs','finalWaitMs']){
           if(!ms(event[key]))return false;
