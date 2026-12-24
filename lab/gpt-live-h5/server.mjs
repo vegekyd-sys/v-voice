@@ -1052,8 +1052,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         ["/duplex-playback.mjs", [join(here, "duplex-playback.mjs"), "text/javascript; charset=utf-8"]],
         ["/speaker-routing.mjs", [join(here, "../speaker-native/client.mjs"), "text/javascript; charset=utf-8"]],
         // Model traits are one file for the service and the page (model-traits.mjs re-exports it for Node).
+        ["/speech-evidence.mjs", [join(here, "../realtime-direct-tools/speech-evidence.mjs"), "text/javascript; charset=utf-8"]],
         ["/model-traits.mjs", [join(here, "../realtime-direct-tools/capabilities.mjs"), "text/javascript; charset=utf-8"]],
-        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
+        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
         ["/styles.css", [join(here, "styles.css"), "text/css; charset=utf-8"]],
         ["/changelog.mjs", [join(here, "changelog.mjs"), "text/javascript; charset=utf-8"]],
         ["/assets/v-voice-icon.svg", [join(here, "assets/v-voice-icon.svg"), "image/svg+xml"]],
@@ -1952,8 +1953,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=ultraChatFromEnv(process.env);
       const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
-      const asrKey=process.env.VOLCENGINE_ASR_API_KEY;
-      if(!route||!speak||!asrKey){console.warn('VOICE_ULTRA=1 needs a gateway key (VOICE_ULTRA_GATEWAY_API_KEY or VOICE_LESSON_THINK_GATEWAY_API_KEY), VOLCENGINE_REALTIME_API_KEY and VOLCENGINE_ASR_API_KEY: Ultra is not offered');return null;}
+      const {ultraAsrFromEnv}=await import('../realtime-direct-tools/qwen-asr.mjs');
+      const asr=await ultraAsrFromEnv(process.env);
+      if(!route||!speak||!asr){console.warn('Ultra unavailable: check the gateway, speech key and selected ASR configuration');return null;}
       const number=(name,fallback)=>Number.isFinite(Number(process.env[name]))&&process.env[name]!==''?Number(process.env[name]):fallback;
       const {privateLab}=await import('../realtime-direct-tools/ultra-replay.mjs');
       const recorder=privateLab(process.env.VOICE_ULTRA_RECORDING_DIR);
@@ -1965,7 +1967,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       }
       const iphoneChat=iphone?.ultraStandard?ultraChatFromEnv(process.env,undefined,{standard:true})?.chat:null;
       console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast',...(iphoneChat?['owner phone only: fireworks']:[]));
-      return {room,recorder,chat:route.chat,iphoneChat,model:route.model,speak,asrKey,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
+      console.info('Ultra ASR',process.env.VOICE_ULTRA_ASR||'volc',room?'room-single':'standard');
+      if (asr.timing) console.info('Ultra ASR timing-active');
+      let speech3;
+      if (process.env.VOICE_ULTRA_TTS==='doubao-seed-tts-3.0') {
+        const {createSeed3Speech}=await import('../realtime-direct-tools/seed3-speech.mjs');
+        speech3=createSeed3Speech({apiKey:process.env.VOLCENGINE_TTS_API_KEY||process.env.VOLCENGINE_REALTIME_API_KEY,
+          transport:'ws',retryHttp:true,...(asr.timing?{openingRetryMs:3000,...(process.env.VOICE_ULTRA_TTS_SETUP==='shared'?{openingSetupMs:600,shareStandby:true}:{})}:{})});
+        console.info('Ultra TTS',speech3?'doubao-seed-tts-3.0':'Seed 3 unavailable');
+      }
+      return {room,recorder,agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.

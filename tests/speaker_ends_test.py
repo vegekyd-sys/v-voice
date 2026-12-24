@@ -25,6 +25,35 @@ def scene():
 
 
 class SpeakerEnds(unittest.TestCase):
+    def test_simultaneous_requires_joint_not_alternating_speech(self):
+        probs = np.zeros((353, 7))
+        probs[::2, 1] = probs[1::2, 2] = 1
+        self.assertFalse(ends.simultaneous(probs))
+        probs[-11:] = [0, 0, 0, 0, .4, .3, .3]
+        self.assertFalse(ends.simultaneous(probs))
+        probs[-12] = [0, 0, 0, 0, 0, 1, 0]
+        self.assertTrue(ends.simultaneous(probs))
+        self.assertTrue(ends.simultaneous(probs[:, [0, 2, 3, 1, 6, 4, 5]]))
+        probs[-18:] = [.6, 0, 0, 0, .4, 0, 0]
+        self.assertFalse(ends.simultaneous(probs))
+
+    def test_overlap_marks_only_a_repeat_at_the_live_edge(self):
+        class MockNet:
+            tick = 0
+
+            def run(self, *_):
+                self.tick += 1
+                scores = np.full((1, 353, 7), -100.)
+                scores[:, :, 4 if self.tick == 1 else 5 if self.tick == 2 else 2] = 0
+                return [scores]
+
+        data = io.BytesIO(np.full(17 * ends.STEP, 4500, dtype='<i2').tobytes())
+        result = io.StringIO()
+        ends.stream(MockNet(), data, result)
+        rows = [json.loads(s) for s in result.getvalue().splitlines()]
+        self.assertEqual([row[0] for row in rows if len(row) == 4], [1280])
+        self.assertEqual(rows[-2][2:], [0, True])
+
     def test_recent_exchange_is_confirmed_on_the_same_physical_clock(self):
         previous = {}
         for n, frames in enumerate([30, 35, 40, 44]):

@@ -357,7 +357,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   const liveVideo=id=>modelTraits(id).videoInput==='h264'&&gptLive?.video12===true;
   const liveConfigured=id=>typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function'&&
     (id==='gpt-live-12'?gptLive.enabled12===true:gptLive.enabled11!==false);
-  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&ultra?.asrKey):id==='grok'&&Boolean(apiKeys.grok);
+  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
   const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...((m.id==='ultra'&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
     ...(liveVideo(m.id)&&gptLive.videoApiKey?{billing:'hybrid',videoBilling:'api',audioBilling:'subscription',videoVoice:'selected'}:{}),nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
@@ -795,19 +795,28 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       }
     }
     // Receivers choose microphone routing explicitly; conversation policy is shared.
-    const providerTurns=traitsFor(model).providerTurnEvents===true;
+    const traits=traitsFor(model);
+    const providerTurns=traits.providerTurnEvents===true;
+    // Both existing clients support reversible pause. Only the agent commits
+    // a cut. Keep the ordinary policy on every other model and transport.
+    s.agentFloor=Boolean(ultra?.agentFloor && providerTurns && traits.floorOverSpeech && surface==='phone' &&
+      !s.unidentified && nativePlaybackPolicy==='assisted' && floorJudge && speechYield);
+    const duck=speechYield && !s.agentFloor;
+    const localSpeechYield=s.agentFloor && !nativeRuntimeVersion && !s.teachLesson ? 'pause' :
+      surface==='phone'&&s.liveVideo&&gptLive.videoApiKey ? 'duck' : null;
     const route=!providerTurns&&!s.unidentified&&inputPolicy!=='native'?speakerRouting?.reserve(s.id,{model,policy:inputPolicy??'speaker',surface,inputSampleRate}):null;
     // A running background task counts as V being busy for repeat prompts.
     if(route)speakerRouting.setBusyProbe?.(s.id,()=>Boolean(s.backend?.snapshot?.()));
     s.speakerRouting=Boolean(route);
-    s.nativeDuplex=traitsFor(model).nativeDuplex&&!route;
+    s.nativeDuplex=traits.nativeDuplex&&!route;
     audit({type:'call.media',voiceSessionId:s.id,surface:s.surface,nativeDuplex:s.nativeDuplex,
+      ...(s.agentFloor && {agentFloor:true,localProbe:localSpeechYield==='pause'}),
       playbackPolicy:s.nativeDuplex?nativePlaybackPolicy:'standard',inputSampleRate});
     // App media (docs/terminal-media.md): the service picks the codec per model. Opus and shedding a late
     // uplink for `appMediaModels` (every relay model unless VOICE_APP_MEDIA_MODELS narrows it); a model left
     // out keeps PCM, and every App that asks still measures its uplink and playback.
     if(nativeMediaVersion===1){const opus=appMediaModels.includes(model);s.nativeMedia={version:1,input:opus?'opus24-v1':'pcm16',output:opus?'opus24-v1':'pcm16',markMS:1000,statsMS:2000,shed:opus};if(opus){s.micDecoder=createMicDecoder();s.outputEncoder=createOpusDownlink();}}
-    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null,speechYield:speechYield?'duck':null,features:parseNativeFeatures(nativeFeatures)});
+    if(nativeRuntimeVersion===1)s.nativeRuntime=createNativeRuntime({voiceSessionId:s.id,duplex:s.nativeDuplex||providerTurns,replaceResponse:s.nativeDuplex,assisted:(s.nativeDuplex||providerTurns)&&nativePlaybackPolicy==='assisted',speakerRouted:Boolean(route),policy:nativeRuntimePolicy,media:s.nativeMedia??null,speechYield:duck?'duck':null,features:parseNativeFeatures(nativeFeatures)});
     // An admitted call can load its environment while the HTTP response and
     // authenticated relay handshake travel. No provider or microphone is opened.
     if(s.actorScoped&&s.sessionBound&&!s.unidentified){
@@ -818,7 +827,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       s.preparation=prepareConnectionEnvironment(s,adopted);
       if(adopted)recordConnectionStage(s,'admitted');
     }
-    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(surface==='phone'&&s.liveVideo&&gptLive.videoApiKey?{localSpeechYield:'duck'}:{}),...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeMedia?{nativeMedia:s.nativeMedia}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(speechYield?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{},...(s.teachLesson||s.openClass&&playLesson&&goalMode(s)&&s.display?{lessonFeed:true}:{})};
+    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(localSpeechYield?{localSpeechYield}:{}),...(localSpeechYield==='pause' && ultra?.pairedVoiceProbe===true && {pairedVoiceProbe:true}),...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeMedia?{nativeMedia:s.nativeMedia}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(duck?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(duck?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{},...(s.teachLesson||s.openClass&&playLesson&&goalMode(s)&&s.display?{lessonFeed:true}:{})};
   }
   function attachClient(s,client){
     client.on('error',()=>void close(s.id,'client-error').catch(()=>{}));
@@ -1957,7 +1966,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         }};
       }
       // Only the server-admitted personal DM may select the alternate route.
-      const voiceOptions={...ultra,room,resume:s.resume,
+      const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,
         chat:s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
@@ -2112,8 +2121,14 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       else if(e.type==='listening.record'&&typeof e.start==='boolean'&&client===s.client&&(!e.start||!s.seeing))s.listening?.control?.(e.start,e.retention);
       else if(e.type==='listening.inspect'&&Number.isSafeInteger(e.id)&&client===s.client&&!s.seeing)s.listening?.inspect(e.id);
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}if(s.playing!==e.speaking)s.listening?.capture?.write(e.speaking?'playing':'quiet');floor.playbackState(s,e.speaking);audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
+      else if(e.type==='playback.cursor'&&s.bridge?.agentFloor&&client===s.client&&!s.nativeRuntime){
+        if(s.playback.cursor(e.responseId,e.playedMs,e.paused)){
+          s.bridge.playbackCursor?.(e.responseId,e.paused,e.playedMs);
+          audit({type:'client.playback-cursor',voiceSessionId:s.id,responseId:e.responseId,playedMs:e.playedMs,paused:e.paused});
+        }
+      }
       else if(e.type==='playback.stats'){
-        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
+        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','voiceProbes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);
         for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof e[key]==='boolean')stats[key]=e[key];
         if(['running','suspended','interrupted','closed'].includes(e.contextState))stats.contextState=e.contextState;

@@ -1,3 +1,5 @@
+import {createVoiceProbe} from './voice-probe.mjs';
+import {vowel} from '../../scripts/candidate/noise-sounds.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -726,4 +728,294 @@ test('an in-call recording that fails to start is never shown as recording',asyn
   assert.deepEqual(request,{type:'listening.record',start:true,retention:'keep'});
   f.event({type:'listening.state',kind:'lab',record:'unavailable'});
   assert.deepEqual(f.events.filter(e=>e.kind==='lab').map(e=>e.record),['requested','unavailable']);
+});
+
+// A phone's local foreground pause is a reversible hint only. No keywords,
+// ticket changes, early retirements or call actions are allowed here.
+const probeReservation={nativeDuplex:true,nativePlaybackPolicy:'assisted',providerTurnEvents:true,localSpeechYield:'pause'};
+const softFrames=(seconds=.6)=>{
+ const v=vowel(seconds,-33,180);
+ return Array.from({length:Math.floor(v.length/320)},(_,frame)=>Int16Array.from({length:480},(_,i)=>Math.round(v[frame*320+Math.floor(i*2/3)])).buffer);
+};
+function feedLocal(f,frames=softFrames()) {
+ const mic=f.nodes.find(n=>n.name==='v-direct-mic');
+ for(const frame of frames)mic.port.onmessage({data:frame});
+}
+const sampleLine=(f,id,n,sequence)=>f.event({type:'audio',responseId:id,sequence,sampleRate:24000,audio:Buffer.from(pcm(n,8192).buffer).toString('base64')});
+const cursors=f=>f.sent.filter(x=>typeof x==='string').map(x=>JSON.parse(x)).filter(x=>x.type==='playback.cursor');
+
+test('an acoustic release keeps the exact audio and cannot overrule a subsequent real onset',async t=>{
+ const f=await fixture(t,'ultra',false,{reservation:probeReservation});
+ sampleLine(f,'line',48000,1);f.pump(9600);feedLocal(f);
+ assert.equal(cursors(f).at(-1).paused,true);
+ const release={type:'input.playback-probe',responseId:'line',playedMs:cursors(f).at(-1).playedMs,foreground:false};
+ f.event({...release,responseId:'old'});
+ f.event({...release,playedMs:release.playedMs-40});
+ assert(f.pump(1280).every(x=>x===0));
+ f.event(release);
+ assert.equal(cursors(f).at(-1).paused,false);
+ assert(f.pump(1280).every(x=>x===.25));
+ f.event({type:'input.speech.started'});
+ assert.equal(cursors(f).at(-1).paused,true);
+ f.event(release);
+ assert(f.pump(1280).every(x=>x===0));
+ f.event({type:'input.speech.ignored',preservedResponseId:'line'});
+ assert(f.pump(1280).every(x=>x===.25));
+ assert.equal(f.relay.stats.clears,0);
+});
+
+test('a current caller extends only the matching probe and it remains bounded if ASR never arrives',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ // Advance the timer and its monotonic deadline together. Otherwise
+ // the second timeout is scheduled from an arbitrary fractional real
+ // clock, and can miss the test's exact boundary under load.
+ let ms=0;
+ t.mock.method(performance,'now',()=>ms);
+ const advance=delta=>{ms+=delta;t.mock.timers.tick(delta);};
+ const f=await fixture(t,'ultra',false,{reservation:probeReservation});
+ sampleLine(f,'line',48000,1);f.pump(9600);feedLocal(f);
+ const {responseId,playedMs}=cursors(f).at(-1);
+ f.event({type:'input.playback-probe',responseId,playedMs,foreground:true});
+ advance(1050);
+ f.event({type:'input.playback-probe',responseId,playedMs,foreground:false});
+ assert(f.pump(1280).every(x=>x===0));
+ advance(1349);
+ assert(f.pump(1280).every(x=>x===0));
+ advance(1);
+ assert(f.pump(1280).every(x=>x===.25));
+ assert.equal(f.relay.stats.nativeResumes,1);
+});
+
+test('Ultra local voice pauses an already playing second line, reports its exact cursor and keeps the original samples',async t=>{
+ const f=await fixture(t,'ultra',false,{reservation:probeReservation});
+ sampleLine(f,'earlier',4800,1);f.event({type:'audio.done',responseId:'earlier'});
+ f.pump(9600);sampleLine(f,'story',48000,2);f.pump(9600);
+ feedLocal(f);
+ assert.deepEqual(cursors(f),[{type:'playback.cursor',responseId:'story',paused:true,playedMs:200}]);
+ assert.equal(f.relay.stats.voiceProbes,1);
+ const before=f.speaker.processor.queue.frames;
+ assert(f.pump(9600).every(x=>x===0));assert.equal(f.speaker.processor.queue.frames,before);
+ f.event({type:'input.speech.started'});f.event({type:'input.speech.stopped',recognized:true});
+ f.event({type:'input.speech.ignored',preservedResponseId:'earlier'});assert(f.pump(1280).every(x=>x===0));
+ f.event({type:'input.speech.ignored',preservedResponseId:'story'});
+ assert.deepEqual(cursors(f).at(-1),{type:'playback.cursor',responseId:'story',paused:false,playedMs:200});
+ assert(f.pump(9600).every(x=>x===.25));assert.equal(f.relay.stats.clears,0);
+ assert(!f.sent.some(x=>typeof x==='string'&&JSON.parse(x).type==='barge-in'));
+ assert.deepEqual(f.errors,[]);
+});
+
+test('an abandoned Ultra probe releases with a stalled microphone, but a delayed ASR onset is still respected',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=await fixture(t,'ultra',false,{reservation:probeReservation});
+ sampleLine(f,'story',48000,1);f.pump(9600);feedLocal(f);
+ assert.equal(f.relay.stats.nativePauses,1);t.mock.timers.tick(1001);
+ assert.equal(f.relay.stats.nativeResumes,1);assert(f.pump(1280).some(x=>x===.25));
+ f.event({type:'input.speech.started'});assert.equal(f.relay.stats.nativePauses,2);
+ assert(f.pump(1280).every(x=>x===0));f.event({type:'audio.clear',retiredResponseId:'story'});
+ sampleLine(f,'answer',48000,2);f.event({type:'audio.done',responseId:'answer'});
+ assert(f.pump(9600).every(x=>x===.25));assert.deepEqual(f.errors,[]);
+});
+
+test('an Ultra ASR confirmation owns the pause even after the local deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=await fixture(t,'ultra',false,{reservation:probeReservation});
+ sampleLine(f,'story',48000,1);f.pump(9600);feedLocal(f);
+ f.event({type:'input.speech.started'});f.event({type:'input.speech.stopped',recognized:true});
+ t.mock.timers.tick(1500);assert(f.pump(1280).every(x=>x===0));
+ assert.equal(f.relay.stats.nativeResumes,0);
+ f.event({type:'audio.clear',retiredResponseId:'story'});
+ sampleLine(f,'new',24000,2);f.event({type:'audio.done',responseId:'new'});
+ assert(f.pump(9600).every(x=>x===.25));
+});
+
+test('a new response, disabled output and a retired probe cannot leak a hold across epochs',()=>{
+ const pause=new NativeSpeechPause({probe:createVoiceProbe(),minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true});
+ const frames=softFrames();let now=0;
+ for(const x of frames)assert(!pause.observe(x,false,now+=20));
+ assert(!pause.observe(frames[0],true,now+=20));
+ for(const x of frames)pause.observe(x,true,now+=20);
+ assert(pause.held);pause.nativeStopped(now,false);assert(!pause.held);
+ pause.reset();assert(!pause.held);pause.nativeStarted(now);assert(!pause.held);
+ for(const x of frames)pause.observe(x,true,now+=20);
+ assert(pause.held&&pause.native&&!pause.probing);
+});
+
+test('a service ignore cannot repeatedly pause the rest of a quiet sustained utterance',()=>{
+ const pause=new NativeSpeechPause({probe:createVoiceProbe(),minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true});
+ let at=0;const frames=softFrames(3);
+ for(const x of frames.slice(0,20))pause.observe(x,true,at+=20);
+ assert(pause.held);pause.nativeStarted(at);pause.ignored();
+ for(const x of frames.slice(20))assert(!pause.observe(x,true,at+=20));
+ for(let i=0;i<25;i++)pause.observe(new ArrayBuffer(960),true,at+=20);
+ for(const x of frames.slice(0,20))pause.observe(x,true,at+=20);
+ assert(pause.held);
+});
+
+function localPause(){
+ return new NativeSpeechPause({probe:createVoiceProbe(),minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true});
+}
+
+test('continuing speech bridges a late ASR onset, a short sound still releases on time',()=>{
+ const frames=softFrames(1.3);
+ for(const [length,stillHeld] of [[16,false],[42,true],[65,true]]){
+  const p=localPause();let at=0,first;
+  for(const x of frames.slice(0,length))if(p.observe(x,true,at+=20))first??=at;
+  assert.equal(first,160);
+  const arrival=length===65?2060:1340;
+  while(at<first+arrival)p.observe(new ArrayBuffer(960),true,at+=20);
+  assert.equal(p.held,stillHeld);
+  if(stillHeld){
+   p.nativeStarted(at);assert(p.held&&!p.probing);
+   p.nativeStopped(at,true);assert(p.held);p.ignored();assert(!p.held);
+  }
+ }
+});
+
+test('a continuous background does not borrow each reply, a new voice or confirmed speech still can',()=>{
+ const p=localPause(),q=localPause();let at=0;
+ for(const frame of softFrames(4)){
+  at+=20;
+  for(const state of [p,q])assert(!state.observe(frame,at>2200,at));
+ }
+ p.nativeStarted(at);assert(p.held&&!p.probing);
+ for(const frame of softFrames(.4)){
+  const louder=Int16Array.from(new Int16Array(frame),x=>x*4);
+  q.observe(louder.buffer,true,at+=20);
+ }
+ assert(q.probing);
+});
+
+test('an extended local pause has a wall-clock timeout even if microphone delivery stops',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=await fixture(t,'ultra',false,{reservation:probeReservation});
+ sampleLine(f,'story',48000,1);f.pump(9600);
+ const origin=performance.now();
+ let at=0;
+ t.mock.method(performance,'now',()=>origin+at);
+ for(const frame of softFrames(1.2)){at+=20;t.mock.timers.tick(20);feedLocal(f,[frame]);}
+ assert.equal(f.relay.stats.nativePauses,1);assert.equal(f.relay.stats.nativeResumes,0);
+ at+=1500;t.mock.timers.tick(1500);
+ assert.equal(f.relay.stats.nativeResumes,1);assert(f.pump(1280).some(x=>x===.25));
+});
+
+test('an articulated interruption can bridge a late first word only after a quiet onset',()=>{
+ const frames=softFrames(4), quiet=new ArrayBuffer(960);
+ for(const mode of ['late','absent','room','vowel','gap','consonant','reset']){
+  const p=localPause();let at=0,first,released;
+  for(const x of frames.slice(0,100))p.observe(mode==='room'?x:quiet,false,at+=20);
+  for(const [i,x] of frames.entries()){
+   const mic=mode==='room'?Int16Array.from(new Int16Array(x),v=>v*4).buffer:x;
+   const silent=(mode!=='vowel'&&i%25>=19)||(mode==='gap'&&i>=41&&i<82);
+   const hiss=mode==='consonant'&&i>=68&&i<95;
+   const unvoiced=hiss?Int16Array.from({length:480},(_,j)=>j%2?900:-900).buffer:undefined;
+   const held=p.observe(unvoiced??(silent?quiet:mic),true,at+=20);
+   if(held)first??=at;
+   if(first&&!held){released=at-first;break;}
+   if(first&&at-first===2900&&mode==='late'){
+    assert(p.probing&&held);
+    p.nativeStarted(at);
+    assert(p.native&&!p.probing);
+   }
+   if(first&&at-first===2700&&mode==='reset'){
+    assert(held);
+    p.reset();
+    assert(!p.held&&!p.probing);
+    assert.equal(p.probe.continuingPhrase(),false);
+    break;
+   }
+  }
+  assert(first,mode);
+  if(mode==='absent'||mode==='consonant')assert.equal(released,3300);
+  else if(mode==='late')assert(p.native&&p.held&&!released);
+  else if(mode!=='reset')assert(released<=2400,mode);
+ }
+});
+
+test('a long unrecognized vowel gets one bounded probe, and late service speech can still take over',()=>{
+ const pause=new NativeSpeechPause({probe:createVoiceProbe(),minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true});
+ let at=0, holds=0;
+ for(const x of softFrames(3)){
+  const was=pause.held;
+  if(pause.observe(x,true,at+=20)&&!was)holds++;
+ }
+ assert.equal(holds,1);assert.equal(pause.held,false);
+ pause.nativeStarted(at);assert.equal(pause.held,true);
+ pause.nativeStopped(at,false);assert.equal(pause.held,false);
+});
+
+test('an independently measured guest phrase protects only a matching unconfirmed probe from its original onset',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=await fixture(t,'ultra',false,{reservation:probeReservation});
+ sampleLine(f,'guest',48000,1);f.pump(9600);feedLocal(f);
+ const {responseId,playedMs}=cursors(f).at(-1);
+ t.mock.timers.tick(700);
+ const confirm={type:'input.playback-probe',responseId,playedMs,foreground:true,sustained:true};
+ f.event(confirm);
+ t.mock.timers.tick(300);
+ t.mock.timers.tick(1550);
+ assert(f.pump(1280).every(x=>x===0));
+ f.event(confirm);
+ t.mock.timers.tick(800);
+ assert(f.pump(1280).every(x=>x===.25));
+ assert.equal(f.relay.stats.nativeResumes,1);
+ assert.equal(f.relay.stats.clears,0);
+});
+
+test('an expired room probe leaves one bounded chance for a louder entrant, never after a service ignore',()=>{
+  for(const mode of ['new','flat','blip','ignored','disabled','rendered']){
+    let at=0;
+    const probe=createVoiceProbe({pairedRise:mode!=='disabled'});
+    const pause=new NativeSpeechPause({probe,minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true});
+    const frames=softFrames(5);
+    function feed(count,gain,enabled=true){
+      let held=0;
+      for(let n=0;n<count;n++){
+        const x=Int16Array.from(new Int16Array(frames[at/20]),v=>v*gain);
+        if (mode==='rendered'&&gain>1) probe.render(Float32Array.from(x,v=>v/32768).buffer);
+        if(pause.observe(x,enabled,at+=20))held++;
+      }
+      return held;
+    }
+    assert(feed(20,1)>0);
+    if(mode==='ignored'){pause.nativeStarted(at);pause.ignored();}
+    else pause.expireProbe();
+    assert(!pause.held);
+    assert.equal(feed(100,1),0);
+    const hits=mode==='blip'?feed(2,5)+feed(18,1):feed(20,mode==='flat'?1:5);
+    assert.equal(hits>0,mode==='new',mode);
+    if(mode==='new'){
+      assert(pause.probing&&!pause.native);
+      pause.expireProbe();
+      assert.equal(feed(50,2)+feed(20,14),0);
+      pause.nativeStarted(at);
+      assert(pause.held&&pause.native);
+    }
+  }
+});
+
+test('a voice during a live paired synthesis gap protects the next packet of that line only',async t=>{
+  const original=globalThis.performance;let now=3000;
+  globalThis.performance={now:()=>now};t.after(()=>{globalThis.performance=original;});
+  for(const mode of ['same','probe','stale probe','ignore','expired','legacy','done','new line','no voice','clear']){
+    const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:mode!=='legacy'}});
+    sampleLine(f,'line',9600,1);
+    if(mode==='done')f.event({type:'audio.done',responseId:'line'});
+    f.pump(48000);assert.equal(f.relay.stats.queuedOutputBytes,0);
+    now+=800;
+    for(const frame of softFrames()){now+=20;feedLocal(f,[mode==='no voice'?new ArrayBuffer(frame.byteLength):frame]);}
+    if(mode!=='probe'&&mode!=='stale probe')f.event({type:'input.speech.started'});
+    if(mode==='ignore')f.event({type:'input.speech.ignored',preservedResponseId:'line'});
+    if(mode==='clear')f.event({type:'audio.clear',retiredResponseId:'line'});
+    assert.equal(cursors(f).length,0,'no cursor or synthetic playback for an empty queue');
+    now+=mode==='expired'?4000:mode==='stale probe'?1300:60;
+    sampleLine(f,mode==='new line'||mode==='clear'?'second':'line',24000,2);
+    const hold=mode==='same'||mode==='probe';
+    assert.equal(f.pump(14400).some(x=>x!==0),!hold,mode);
+    if (hold){
+      assert.deepEqual(cursors(f).at(-1),{type:'playback.cursor',responseId:'line',paused:true,playedMs:400});
+      f.event({type:'input.speech.ignored',preservedResponseId:'line'});
+      assert(f.pump(14400).some(x=>x===.25));
+    }
+    f.relay.dispose();
+  }
 });

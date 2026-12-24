@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {observeRoom,recoverInterval,recognitionClock} from './ultra-room.mjs';
+import {OnlineSpeakerTracker} from '../speaker-native/online-speaker.mjs';
 import {UltraVoiceBridge, ultraFloorNote, ULTRA_SPEECH_RULES} from './ultra-voice-provider.mjs';
 import {TOOLS} from './tools.mjs';
 import {readOnly} from './conversation-tools.mjs';
@@ -226,7 +227,7 @@ const asr=(text,start_time,speaker,definite=true)=>({
   text,start_time,end_time:start_time+1200,definite,
   ...(speaker==null?{}:{additions:{speaker_id:String(speaker)}}),
 });
-async function sharedCall(t,{chat,speak,local,embed,verifyWindow,watchEnds,options}={}) {
+async function sharedCall(t,{chat,speak,local,embed,verifyWindow,watchEnds,options,speakerTurns=false}={}) {
   const audio=[],requests=[],clears=[],diagnostics=[],events=[],actions=[];
   let stream;
   const b=new UltraVoiceBridge({
@@ -239,7 +240,8 @@ async function sharedCall(t,{chat,speak,local,embed,verifyWindow,watchEnds,optio
     ...options
   },{
     room:()=>({push(){},close(){},embed,verifyWindow,watchEnds,overlaps:local??(()=>[])}),
-    createAsr:o=>{assert.equal(stream,undefined);stream=o;return {connect:async()=>{},append(){},close(){}};},
+    agentFloor:speakerTurns,
+    createAsr:o=>{assert.equal(stream,undefined);stream=o;return {speakerTurns,connect:async()=>{},append(){},close(){}};},
     chat:o=>{requests.push(o);return chat?.(o,requests.length)??[{type:'text',text:'明白了。'}];},
     speak:speak??(async(_,{onPcm})=>onPcm(Buffer.alloc(960))),
     speculateMs:0
@@ -771,6 +773,39 @@ test('a recently played echo never offers a speaker handoff draft',async t=>{
 const track=(ms,id)=>Buffer.alloc(ms*32,id);
 const embed=async pcm=>({embedding:pcm[pcm.length/2]===1?[1,0]:pcm[pcm.length/2]===2?[0,1]:[0,0]});
 const lookup={id:'lookup',name:'web_search',arguments:'{}'};
+
+test('a return to the preceding aside may release speech, never a tool or a same-voice correction',async t=>{
+  const wave=(ms,loud)=>{
+    const pcm=Buffer.alloc(ms*32);
+    for (let i=0;i<pcm.length/2;i++)pcm.writeInt16LE(Math.round((loud?9000:1300)*Math.sin(i*.07)),2*i);
+    return pcm;
+  };
+  const embedding=async pcm=>({embedding:pcm.readInt16LE(20)>2000?[0,1]:[1,0]});
+  for(const mode of ['answer','correction','operation']){
+    const {b,send,actions,requests,audio,diagnostics}=await sharedCall(t,{
+      options:{wordless:'log',onFloorAnswer(){}},speakerTurns:true,embed:embedding,
+      local:(a,b)=>[{ms:b-a,segment:{speakerId:'mix',id:1}}],
+      chat:(_,i)=>i===1?[{type:'text',text:'-'}]:mode==='operation'?
+        [{type:'tools',calls:[{...lookup,name:'exec'}]}]:[{type:'text',text:'听得清。'}]});
+    b.sendAudio(wave(6000,false));
+    send({...asr('持续讲话',0,1),end_time:6000});
+    await settle();
+    b.sendAudio(wave(3000,true));
+    send({...asr('你听得见吗',6000,2),end_time:9000});
+    assert.equal(b.roomTurn.contrast,true);
+    send(asr('还有',9000,null,false));
+    await settle();
+    assert.equal(audio.length,0);
+    assert.equal(actions.length,0);
+    b.sendAudio(wave(1200,mode==='correction'));
+    await settle();await settle();
+    assert.equal(actions.length,0);
+    assert.equal(audio.length,Number(mode==='answer'),mode);
+    if(mode==='answer')assert(diagnostics.some(x=>x.kind==='continued'&&x.via==='voice'));
+    assert(requests.length>=2);
+    b.close();
+  }
+});
 
 test('an independently matched voice does not hold a confirmed search or its result hostage',async t=>{
   const {b,send,actions,requests,audio,diagnostics}=await sharedCall(t,{embed,
@@ -2540,4 +2575,1128 @@ test('Ultra carries the interrupted sentence, no tool or speaker state, and does
  assert.deepEqual(b.lastWords(position),{turns:[{role:'user',text:'讲个故事。'},{role:'assistant',text:'先说第一句。'}],remaining:'再说第二句。最后是结尾。'});
  assert.equal(b.lastWords(null).remaining,'');
  assert.equal(b.lastWords({...position,responseId:'retired'}).remaining,'');
+});
+
+// Synthetic voice labels and timings only. Local tracking can supply
+// timing evidence for an ASR without diarization. It cannot create a new
+// cloud speaker ID, a new user turn, or change an existing provider path.
+for (const mode of ['local','volc','same','ambiguous','playback','short','draft']) {
+  test('room timing requires two confirmed local voices when ASR has no labels: '+mode,()=>{
+    const room=observeRoom({localSpeakers:mode!=='volc',tracker:{push(){},close(){},overlaps:(a,b)=>[
+      {ms:b-a,segment:{speakerId:a===0||mode==='same'?'one':'two',ambiguous:mode==='ambiguous'}},
+    ]}});
+    const duration=mode==='short'?700:1600;
+    for(const start of [0,2400]){
+      const text='发言';
+      room.push(Buffer.alloc(2400*32));
+      const final=!(start && mode==='draft');
+      room.hear({start,end:start+duration,text,final,playing:mode==='playback',
+        utterance:{start_time:start,end_time:start+duration,text,definite:final}});
+      if(final)assert.equal(room.accepted(String(start)).code,undefined);
+    }
+    assert.equal(room.recentExchange(),mode==='local');
+    room.reset();
+    assert.equal(room.recentExchange(),false);
+    room.close();
+  });
+}
+
+test('a reliable final from a known local voice can confirm a change before acceptance without training on it',()=>{
+  for (const mode of ['known','new','same','short','ambiguous','playing','volc']){
+    let voice='a',ambiguous=false;
+    const room=observeRoom({localSpeakers:mode!=='volc',tracker:{
+      push(){},close(){},overlaps:(a,b)=>[{ms:b-a,segment:{speakerId:voice,ambiguous}}],
+    }});
+    const accept=(who,start)=>{
+      voice=who;
+      room.hear({start,end:start+1400,text:'一句',final:true});
+      return room.accepted(String(start));
+    };
+    accept('a',0);
+    const origin=accept('b',2000);
+    voice=mode==='new'?'c':mode==='same'?'b':'a';
+    ambiguous=mode==='ambiguous';
+    room.hear({start:4000,end:mode==='short'?4490:5400,text:'另一句',final:true,playing:mode==='playing'});
+    assert.equal(room.changed(origin,true),mode==='known',mode);
+    assert.equal(room.changed(origin),false,mode);
+    room.close();
+  }
+});
+
+for (const mode of ['aligned','same','undated','misaligned','weak','other-asr','unknown-tail']) {
+  test('local word attribution preserves one final, punctuation and uncertainty: '+mode,async()=>{
+    const events=[];
+    const voices=['one','one','two',mode==='weak'?null:'two'];
+    const tracker={push(){},close(){},
+      overlaps:(start,end)=>{
+        if (start>=4000 && mode==='unknown-tail') return [
+          {ms:420,segment:{startMs:7570,endMs:null}},
+        ];
+        if (start>=4000) return [];
+        return [{ms:end-start,segment:{speakerId:start===0?'one':'two'}}];
+      },
+      verifyWindow:async()=>mode==='same'?'one':voices.shift(),
+    };
+    const room=observeRoom({localSpeakers:mode!=='other-asr',tracker,listening:e=>events.push(e)});
+    for (const start of [0,2000]) {
+      room.hear({start,end:start+1400,text:'一段声音',final:true});
+      room.accepted(String(start));
+    }
+    const tail=mode==='unknown-tail';
+    const text='你好，Bonjour !'+(tail?'再说。':'');
+    room.push(Buffer.alloc(8300*32));
+    for (const end of [5300,5900,6800,7400]) {
+      room.hear({start:4000,end,text,final:false});
+      await settle();
+    }
+    const words=mode==='undated'?[]:[
+      {text:'你好',start_time:4000,end_time:5590},
+      {text:mode==='misaligned'?'not-in-text':'Bonjour',start_time:5650,end_time:7490},
+      ...(tail?[{text:'再说',start_time:7580,end_time:7990}]:[]),
+    ];
+    room.hear({start:4000,end:tail?8000:7500,text,final:true,utterance:{text,words}});
+    const m={role:'user',content:text};
+    const turn=room.accepted('final');
+    room.remember(m,turn);
+    const parts=room.sections(m);
+    assert.equal(m.content,text);
+    if (mode==='aligned'||tail) {
+      assert.deepEqual(parts.map(p=>[p.text,p.person]),[
+        ['你好，',1],['Bonjour !',2],...(tail?[['再说。',undefined]]:[]),
+      ]);
+      assert.equal(parts.map(p=>p.text).join(''),text);
+      assert.ok(parts.every(p=>p.code===undefined));
+      const labeled=events.filter(e=>e.turnId==='final'&&e.kind==='participant');
+      assert.equal(labeled.length,1);
+      assert.equal(labeled[0].spans.at(-1).end,text.length);
+    } else assert.equal(turn.parts,undefined);
+    room.close();
+  });
+}
+
+test('speaker numbers survive many renewals without assigning a permanent name to every unknown split',t=>{
+  const events=[];
+  let known=false;
+  const room=observeRoom({speakerTurns:true,listening:e=>events.push(e),tracker:{
+    push(){},close(){},overlaps:(a,b)=>known?[{ms:b-a,segment:{id:a,speakerId:a%5000?'guest':'owner'}}]:[],
+  }});
+  t.after(()=>room.close());
+  function split(epoch) {
+    const start=epoch*5000;
+    room.push(Buffer.alloc(5000*32));
+    const parts=['one','two'].map((text,i)=>({start:start+700*i,end:start+700*(i+1),
+      wordEnd:start+700*(i+1),code:epoch*100+i+1,text}));
+    const message={role:'user',content:'onetwo'};
+    room.hear({start,end:start+1400,text:message.content,final:true,utterance:{parts}});
+    const turn=room.accepted('t'+epoch);
+    room.remember(message,turn);
+    const lines=room.content(message);
+    assert.deepEqual(phrases(lines),['one','two']);
+    return {people:turn.parts.map(p=>p.person),lines};
+  }
+  assert.deepEqual(split(0).people,[1,2]);
+  for(let i=1;i<=18;i++){
+    const {people,lines}=split(i);
+    assert.deepEqual(people,[undefined,undefined]);
+    assert.equal(lines,'说话人 未区分：one\n说话人 未区分：two');
+  }
+  known=true;
+  const names=split(19).people;
+  assert(names[0] && names[1] && names[0]!==names[1]);
+  assert.deepEqual(split(20).people,names);
+  assert(events.filter(e=>e.kind==='participant').every(e=>e.person>0 && e.person<=10));
+});
+
+test('a full speaker gallery never wraps, invents punctuation labels or relabels a previous voice',t=>{
+  let who;
+  const room=observeRoom({speakerTurns:true,tracker:{push(){},close(){},overlaps:(a,b)=>[
+    {ms:b-a,segment:{id:a,speakerId:who}}
+  ]}});
+  t.after(()=>room.close());
+  for (let i=0;i<32;i++) {
+    who='voice-'+(i===31?0:i);
+    const start=i*1500, end=start+1300;
+    room.push(Buffer.alloc(1500*32));
+    room.hear({start,end,text:'words',final:true,utterance:{additions:{source:'livetranslate',
+      speaker_epoch:i,speaker_id:1}}});
+    const turn=room.accepted('t'+i);
+    const message={role:'user',content:'words'};
+    room.remember(message,turn);
+    assert.equal(turn.person,i===31?1:i<10?i+1:undefined);
+    if (i>=10 && i<31) assert.equal(room.content(message),'words');
+  }
+});
+
+test('a local match delayed past a renewal keeps the original reserved speaker number',async t=>{
+  let identify;
+  const embedding=new Promise(resolve=>{identify=resolve;});
+  const tracker=new OnlineSpeakerTracker({embed:()=>embedding});
+  const room=observeRoom({tracker,listening:()=>{}});
+  t.after(()=>room.close());
+  const hear=(start,end,epoch,code)=>{
+    const text='发言';
+    room.hear({start,end,text,final:true,utterance:{start_time:start,end_time:end,text,definite:true,
+      additions:{source:'livetranslate',speaker_id:code,speaker_epoch:epoch}}});
+    return room.accepted(String(start));
+  };
+  const voice=Buffer.alloc(1200*32,12);
+  room.push(voice);
+  const first=hear(0,1100,0,1);
+  assert.equal(first.person,1);
+  assert.equal(first.who.local,undefined);
+  room.push(Buffer.alloc(900*32));
+  assert.equal(hear(1600,1900,1,1).person,undefined);
+  identify({embedding:[1,0]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(first.who.local,'local0');
+  room.push(voice);
+  await new Promise(resolve=>setImmediate(resolve));
+  const again=hear(2100,3200,1,2);
+  assert.equal(again.who.local,first.who.local);
+  assert.equal(again.person,first.person);
+});
+
+test('before pairing a sustained acoustic contrast can inform Ultra without changing the transcript or speaker',t=>{
+  for(const mode of ['rise','click','quiet','overlap','same','unmeasured']){
+    const evidence={between(a,b){
+      const before=a<4000;
+      const loud=!before && mode!=='same' && (mode!=='click'||a===4000);
+      return {peakDb:loud?-21:-30,voicedMs:before && mode==='quiet'?0:b-a};
+    }};
+    const room=observeRoom({speakerTurns:true,evidence:mode==='unmeasured'?undefined:evidence,
+      tracker:{push(){},close(){},overlaps:()=>[],pin(){assert.fail('unanswered');}}});
+    t.after(()=>room.close());
+    room.push(Buffer.alloc(6000*32));
+    const text='Nous voilà.';
+    room.hear({start:4000,end:5700,final:true,text,playing:mode==='overlap'});
+    const observed=room.accepted('t'), msg={role:'user',content:text};
+    room.remember(msg,observed);
+    if (mode==='rise')assert.match(room.content(msg),/响约9分贝.*Nous voilà/);
+    else assert.equal(room.content(msg),text,mode);
+    assert.equal(msg.content,text);
+    assert.equal(room.speaker(msg),undefined);
+  }
+});
+
+test('a louder onset can interrupt continuous asides before speaker pairing without committing text',t=>{
+  for (const mode of ['asides','unknown','waiting','gap','reset','new','short','abandoned']) {
+    let edge;
+    const pauses=[];
+    const room=observeRoom({speakerTurns:true,pauseAsr:(...args)=>pauses.push(args),
+      tracker:{push(){},close(){},overlaps:(a,b)=>[{ms:b-a,segment:{speakerId:'mix',id:'same'}}],
+        watchEnds:cb=>({close(){},push(){},beforeUpload(){cb.onEdge({at:edge,stop:edge,rise:true});}})}});
+    t.after(()=>room.close());
+    let at=0;
+    function add(ms,how) {
+      const start=at;
+      room.push(Buffer.alloc(ms*32));at+=ms;
+      room.hear({start,end:at,text:'line',final:true,
+        utterance:{additions:{speaker_id:1,source:'livetranslate'}}});
+      const t=room.accepted('s'+start);
+      if(how)room[how](t);
+    }
+    add(mode==='short'?1800:3400,mode==='unknown'?null:'aside');
+    if (mode==='gap') {room.push(Buffer.alloc(1500*32));at+=1500;}
+    if (mode==='reset')room.reset();
+    add(3200,mode==='waiting'?'waiting':'aside');
+    const start=at,ms=mode==='new'?1000:mode==='abandoned'?17000:5200;
+    room.push(Buffer.alloc(ms*32));edge=at+=ms;
+    room.hear({start,end:at,text:'draft',final:false,
+      utterance:{start_time:start,end_time:at,text:'draft',additions:{source:'stream'}}});
+    room.beforeUpload();
+    assert.equal(pauses.length,Number(mode==='asides'),mode);
+    assert(!room.multiple());
+  }
+});
+
+test('a new acoustic onset can close an untimed background draft without committing it',t=>{
+  for (const mode of ['louder','short','no-contrast','word-times','reset','already-isolated','caller','stale','unvoiced']){
+    const pauses=[],signals=[];
+    const evidence={between(a,b){return {voicedMs:mode==='unvoiced'?0:b-a,peakDb:a<5000||a>=7200?-33:-19};}};
+    const room=observeRoom({speakerTurns:true,evidence,report:e=>signals.push(e),
+      pauseAsr:(at,last,kind,extra)=>pauses.push({at,last,kind,extra}),
+      tracker:{push(){},close(){},overlaps:(a,b)=>[{ms:b-a,segment:{id:'x',speakerId:'mix'}}],
+        watchActivity(){return {isolating:()=>mode==='already-isolated',relation(){},
+          current:()=>mode==='caller'?'reference':undefined,close(){}};},
+        watchEnds(cb){return {push(){},close(){},beforeUpload(){
+          const at=mode==='stale'?9600:10000;
+          cb.onEdge({rise:true,stop:at,at});
+        }};}}});
+    t.after(()=>room.close());
+    const add=(start,end,person)=>{
+      room.push(Buffer.alloc((end-start)*32));
+      room.hear({start,end,text:'line',final:true,utterance:{additions:{source:'livetranslate',speaker_id:person}}});
+      return room.accepted('t'+start);
+    };
+    const one=add(0,5000,1);
+    if (mode!=='no-contrast')room.aside(one);
+    const two=add(5000,7200,2);
+    const msg={role:'user',content:'line'};
+    room.remember(msg,two);
+    if(mode==='louder'){
+      assert.equal(room.content(msg),'前景人声（说话人 B，比此前四秒响约14分贝）：line');
+      const prior={role:'user',content:'line'};
+      room.remember(prior,one);
+      assert.equal(room.content(prior),'此前持续的背景人声（说话人 A）：line');
+      assert.equal(prior.content,'line');
+    }
+    if(mode==='reset')room.reset();
+    room.push(Buffer.alloc(2800*32));
+    room.hear({start:mode==='short'?7900:7200,end:9990,text:'unfinished',final:false,utterance:{
+      start_time:7200,end_time:9990,text:'unfinished',additions:{source:'stream'},
+      words:mode==='word-times'?[asrWord('unfinished',8000)]:[]}});
+    room.beforeUpload(evidence);
+    room.beforeUpload(evidence);
+    assert.equal(pauses.length,Number(mode==='louder'),mode);
+    assert.equal(signals.filter(e=>e.kind==='participant').length,2);
+    if(pauses.length)assert.deepEqual(pauses[0],{at:10000,last:10000,kind:'speaker-end',extra:{unreported:false,after:7200}});
+    assert.equal(msg.content,'line');
+    assert(!two.used);
+  }
+});
+
+test('a continuous room segment cannot collapse confirmed A-B-A on a renewed socket',t=>{
+  const room=observeRoom({speakerTurns:true,tracker:{push(){},close(){},overlaps:(a,b)=>[
+    {ms:b-a,segment:{speakerId:'continuous',id:'same'}}
+  ]}});
+  t.after(()=>room.close());
+  function hear(i,epoch,id){
+    const start=i*1600,end=start+1400,text='utterance';
+    room.push(Buffer.alloc(1600*32));
+    room.hear({start,end,text,final:true,utterance:{additions:{
+      source:'livetranslate',speaker_id:id,speaker_epoch:epoch}}});
+    return room.accepted(String(i));
+  }
+  const a=hear(0,0,1);
+  assert.equal(hear(1,1,1).person,a.person);
+  const b=hear(2,1,2);
+  assert(b.person && b.person!==a.person);
+  assert.equal(hear(3,1,1).person,a.person);
+  assert.equal(hear(4,1,2).person,b.person);
+  assert.equal(hear(5,1,0).person,a.person);
+  assert.equal(hear(6,2,2).person,a.person);
+});
+
+test('a renewed 3.8 stream can reuse speaker numbers without changing the local speakers',t=>{
+  let speakerId;
+  const room=observeRoom({tracker:{push(){},close(){},overlaps:(a,b)=>[
+    {ms:b-a,segment:{speakerId,id:a}}
+  ]}});
+  t.after(()=>room.close());
+  const hear=(start,local,epoch,code)=>{
+    speakerId=local;
+    room.push(Buffer.alloc(1600*32));
+    const end=start+1400,text='发言';
+    room.hear({start,end,text,final:true,utterance:{start_time:start,end_time:end,text,definite:true,
+      additions:{source:'livetranslate',speaker_id:code,speaker_epoch:epoch}}});
+    return room.accepted(String(start));
+  };
+  const a=hear(0,'caller',0,1), b=hear(1600,'other',0,2);
+  assert.ok(a.person && b.person && a.person!==b.person);
+  const unknown=hear(3200,undefined,1,1);
+  assert.equal(unknown.person,undefined);
+  const second=hear(4800,'other',1,1);
+  assert.equal(second.person,b.person);
+  assert.notEqual(second.code,a.code);
+  assert.equal(hear(6400,'caller',1,2).person,a.person);
+  assert.equal(hear(8000,'caller',2,1).person,a.person);
+});
+
+test('a response to ongoing speech alone does not train the optional reference; real acoustic gaps remain eligible',async()=>{
+  for (const mode of ['off','continuous','level-drop','not-yet','stale','quiet','very-short']) {
+    const logs=[],assignments=[];
+    const tracker={overlaps:(a,b)=>[{ms:b-a,segment:{speakerId:'a'}}],close(){},push(){},
+      verifyWindow:async pcm=>{assignments.push(pcm.length);return 'a';},watchActivity:()=>({
+        enroll(){},drain(){},close(){},push(){},current(){},relation(){},isolating(){return false;}
+      })};
+    const end=mode==='very-short'?700:4000;
+    const evidence={between:(a,b)=>{
+      const past=a>=end;
+      const voice=!(past && mode==='quiet');
+      return {peakDb:past && mode==='level-drop'?-33:-17,voice,voicedMs:voice?b-a:0,runMs:voice?b-a:0};
+    }};
+    const room=observeRoom({tracker,report:e=>logs.push(e),evidence,speakerTurns:true,guardEnrollment:mode!=='off'});
+    room.push(Buffer.alloc((end+(mode==='not-yet'?200:mode==='stale'?5000:800))*32),false,false);
+    room.hear({start:0,end,text:'我们刚才聊到了花园。',final:true,playing:false});
+    const t=room.accepted('one');
+    assert.equal(!!t?.openEdge,mode==='continuous',mode);
+    room.answered(t,'reply');
+    await again();
+    assert.equal(!!logs.find(e=>e.kind==='reference' && e.via==='defer'),mode==='continuous',mode);
+    if (mode==='continuous') {
+      assert.equal(t.anchor,undefined);
+      assert.equal(assignments.length,0);
+    } else if (mode!=='very-short') assert.equal(t.anchor,true,mode);
+    room.close();
+  }
+});
+
+test('an audible lookup under a returning aside checks separate foreground clips but never pairs an old turn',async()=>{
+  for(const mode of ['contrast','off','same-voice','ambiguous','uncertain','wait','overlap','late','paired','reset','new']) {
+    const enrollments=[];
+    const tracker={close(){},push(){},pin(){assert.fail('no pairing');},
+      overlaps:(a,b)=>[{ms:b-a,segment:{id:a,speakerId:a===6000?'b':'a'}}],
+      embed:async pcm=>({embedding:pcm[0]===2 || mode==='same-voice' ? [1,0] : [0,1]}),
+      watchActivity:()=>({enroll(buf){enrollments.push([buf.length,buf[0],buf.at(-1)]);},
+        drain(){},close(){},push(){},current(){},relation(){},isolating(){return false;}})};
+    const evidence={between:(a,b)=>({voice:true,voicedMs:b-a,peakDb:a>=6000 && a<9300 ? -17 : -28})};
+    const room=observeRoom({tracker,evidence,speakerTurns:true,guardEnrollment:mode!=='off'});
+    const hear=(a,b,who,text)=>{
+      room.push(Buffer.alloc((b-a)*32,who),false,false);
+      room.hear({start:a,end:b,text,final:true,playing:false,
+        utterance:{start_time:a,end_time:b,text,speaker_id:who}});
+      return room.accepted('u'+a);
+    };
+    const before=hear(0,6000,1,'We were already talking.');
+    room.aside(before);
+    const question=hear(6000,9300,2,'Can you check the train times?');
+    assert.equal(question.contrast,true);
+    room.used(question);
+    const tail=hear(9300,10100,mode==='uncertain'?3:1,'A moment later.');
+    if (mode==='ambiguous') question.parts=[{}];
+    if (mode==='wait') tail.waiting=true;
+    if (mode==='overlap') tail.overlap=true;
+    if (mode==='paired') room.used(tail);
+    if (mode==='late') room.push(Buffer.alloc(9000*32),false,false);
+    if (mode==='reset') room.reset();
+    if (mode==='new') hear(10100,11500,3,'A new caller.');
+    room.renderedUnderAside(question);
+    await again();
+    assert.deepEqual(enrollments,mode==='contrast'?[[2400*32,2,2]]:[],mode);
+    assert.equal(question.answered,undefined);
+    assert.equal(question.anchor,undefined);
+    assert.equal(before.ignored,true);
+    room.close();
+  }
+});
+
+test('playback timing distinguishes delayed incoming speech from a new interruption without moving the floor',()=>{
+  for(const mode of ['early','timed','late','quiet','replay','reset','off','unrelated','stale','same-id']) {
+    const room=observeRoom({speakerTurns:true,guardEnrollment:mode!=='off',
+      tracker:{overlaps:()=>[],push(){},close(){}},
+      evidence:{between:(a,b)=>({voice:mode!=='quiet',voicedMs:b-a,peakDb:-20})}});
+    room.push(Buffer.alloc(4400*32),false,false);
+    room.playbackStarted('q');
+    room.push(Buffer.alloc(1200*32),false,true);
+    const text='We need more time.';
+    const start=mode==='late'?4500:3000;
+    const utterance={text,start_time:start,end_time:5400,additions:{source:'stream'}};
+    if (mode==='timed') utterance.anchor={start_time:3200,end_time:4010,lastStart:3700,
+      from:0,to:12,chars:10,total:14,tokens:3};
+    room.hear({start,end:5400,playing:true,text,utterance,final:false});
+    if (mode==='replay') room.playbackStarted('q2');
+    if (mode==='same-id') room.playbackStarted('q');
+    if (mode==='reset') room.reset();
+    if (mode==='stale') room.push(Buffer.alloc(21000*32),false,false);
+    const note=room.priorSpeech({content:mode==='unrelated'?'Something else.':text},true);
+    if (mode==='timed') assert.match(note,/已对齐/);
+    else if (mode==='early' || mode==='same-id') assert.match(note,/麦克风/);
+    else assert.equal(note,undefined,mode);
+    assert.equal(utterance.text,text);
+    room.close();
+  }
+});
+
+test('only a sustained, timed local level shift is projected on the microphone text; never a speaker or a detour',()=>{
+  for (const mode of ['rise','off','too-short','weak','fragment','click','silent-lead','different','stale']) {
+    const evidence={between(a,b){
+      const prior=a<5000;
+      return {voice:true,voicedMs:prior && mode==='silent-lead'?0:b-a,
+        peakDb:prior || mode==='click' && a!==5000 ? -24 : mode==='weak'?-22:-15};
+    }};
+    const room=observeRoom({tracker:{push(){},close(){},overlaps:()=>[]},speakerTurns:true,
+      guardEnrollment:mode!=='off',evidence});
+    room.push(Buffer.alloc((mode==='stale'?30000:7300)*32));
+    const text='There are a number of familiar shapes. What is this? Look.';
+    const from=text.indexOf('What'),to=text.indexOf(' Look');
+    const anchor={from,to,tokens:3,chars:10,total:mode==='fragment'?16:42,
+      start_time:5000,lastStart:5250,end_time:mode==='too-short'?5450:6300};
+    room.hear({text,start:0,end:7000,playing:false,final:true,
+      utterance:{text:mode==='different'?'new':text,start_time:0,end_time:7000,anchor}});
+    const t=room.accepted('a'), m={role:'user',content:text};room.remember(m,t);
+    const projected=room.content(m);
+    if(mode==='rise'){
+      assert.match(projected,/响约9分贝】What is this\?【响度标注结束】/);
+      assert.doesNotMatch(room.content({...m}),/响度标注/);
+      assert.equal(t.person,undefined); assert.equal(t.used,undefined);
+    } else assert.doesNotMatch(projected,/响度标注/,mode);
+    assert.equal(m.content,text);
+    assert.equal(t.text,text);
+    room.close();
+  }
+});
+
+for (const review of ['ignore','confirm','ordinary','greeting','established']) test('reconsider a joined, still-open lookup on an already arrived turn: '+review, async t=>{
+  const go=Promise.withResolvers();
+  const {send,b,actions,requests}=await sharedCall(t,{
+    chat:async function*(_,i) {
+      if (i===1) { await go.promise; yield {type:'tools',calls:[lookup]}; }
+      else if (review==='confirm') yield {type:'tools',calls:[{...lookup,id:'verified'}]};
+      else yield {type:'text',text:'-'};
+    },
+  });
+  if (review==='established') b.history.push({role:'user',content:'检查列车时间。'});
+  if (review==='greeting' || review==='established')
+    b.history.push({role:'assistant',content:'下午好。',playoutId:'welcome'});
+  const reviewNeeded=review!=='ordinary' && review!=='established';
+  // Stub only acoustic facts, not the speaker-change or tool paths.
+  b.asr.contextualListening=true;
+  const run=b.runTurn.bind(b);
+  b.runTurn=(...args)=>{
+    if (b.roomTurn && !requests.length) {
+      b.roomTurn.openEdge=review!=='ordinary';
+      b.roomTurn.combined=b.roomTurn.text;
+    }
+    return run(...args);
+  };
+  send(asr('车站访谈',0,1),asr('哪天发车？',1200,2));
+  send(asr('我来回答。',2400,1));
+  go.resolve(); await settle();
+  assert.equal(requests.length,reviewNeeded?2:1);
+  if (reviewNeeded) {
+    assert.ok(requests[1].messages.at(-1).content.includes('我来回答。'));
+    assert.ok(requests[0].signal.aborted);
+    assert.ok(!requests[1].messages.some(m=>m.tool_calls));
+  }
+  assert.equal(actions.length,review==='ignore'||review==='greeting'?0:1);
+});
+
+test('a committed acoustic contrast survives one revision only in its own outgoing span',()=>{
+  for(const mode of ['joined','unknown','off','stream','same']){
+    const evidence={between:(a,b)=>({voice:true,voicedMs:b-a,peakDb:a>=6000 && a<9000 ? -19 : -28})};
+    const room=observeRoom({evidence,speakerTurns:true,guardEnrollment:mode!=='off',followingSpeech:()=>480,
+      tracker:{push(){},close(){},overlaps:()=>[]}});
+    const hear=(a,b,who,text)=>{
+      room.push(Buffer.alloc((b-a)*32,who),false,false);
+      room.hear({start:a,end:b,text,final:true,playing:false,
+        utterance:{start_time:a,end_time:b,text,speaker_id:who}});
+      return room.accepted('u'+a);
+    };
+    const first=hear(0,6000,1,'Un programme du soir.');
+    room.aside(first);
+    const second=hear(6000,9000,2,'Can I ask you a question?');
+    assert.ok(second.contrast);
+    if(mode==='stream')second.streaming=true;
+    const end=hear(9000,10400,mode==='same'?2:1,'Voici la suite.');
+    const content=room.joined(end.id,second,mode==='unknown'?'x':second.text,(a,b)=>a+' '+b);
+    const message={content};
+    room.remember(message,end);
+    const rendered=room.content(message);
+    if(mode==='joined'){
+      assert.match(rendered,/前景人声.*9分贝.*Can I ask/u);
+      assert.equal(rendered.split('前景人声').length,2);
+      assert.doesNotMatch(rendered.split('\n').at(-1),/前景人声/u);
+      assert.equal(room.scene(message),undefined);
+    }else assert.doesNotMatch(rendered,/前景人声/u,mode);
+    assert.equal(message.content,content);
+    room.close();
+  }
+});
+
+test('confirmation after a return to the earlier voice leaves a guard band at the speaker change',async()=>{
+  for (const mode of ['normal','stale','ambiguous']){
+    const seen=[];
+    const tracker={close(){},push(){},pin(){assert.fail('no pairing');},
+      overlaps:(a,b)=>[{ms:b-a,segment:{id:a,speakerId:a===6000?'b':'a'}}],
+      embed:async pcm=>({embedding:pcm[0]===2 && mode!=='ambiguous'?[0,1]:[1,0]}),
+      watchActivity:()=>({enroll(buf){seen.push([buf.length,buf[0],buf.at(-1)]);},
+        drain(){},close(){},push(){},current(){},relation(){},isolating(){return false;}})};
+    const evidence={between:(a,b)=>({voice:true,voicedMs:b-a,peakDb:a>=6000 && a<10000 ? -16 : -27})};
+    const room=observeRoom({tracker,evidence,speakerTurns:true,guardEnrollment:true});
+    const hear=(a,b,who,text)=>{
+      const input=Buffer.alloc((b-a)*32,who);
+      if(who===2) input.fill(1,0,880*32);
+      room.push(input,false,false);
+      room.hear({start:a,end:b,text,final:true,playing:false,
+        utterance:{start_time:a,end_time:b,text,speaker_id:who}});
+      return room.accepted('u'+a);
+    };
+    room.aside(hear(0,6000,1,'The previous discussion.'));
+    const t=hear(6000,10000,2,'Tell me about this picture, please.');
+    room.used(t);hear(10000,10800,1,'More discussion.');
+    room.renderedUnderAside(t);
+    if (mode==='stale') room.reset();
+    await again();
+    assert.deepEqual(seen,mode==='normal'?[[2400*32,2,2]]:[],mode);
+    assert.equal(t.answered,undefined);
+    room.close();
+  }
+});
+
+test('a foreground lookup can establish a meter under pending speech only with independent contrast',async()=>{
+  for(const mode of ['clean','phase','soft','spike','same','late','replaced','new epoch','off','not used','no lookup','not ignored']){
+    const enrolled=[];
+    const tracker={close(){},push(){},pin(){assert.fail('never pair');},
+      overlaps:(a,b)=>[{ms:b-a,segment:{id:a,speakerId:a===7000?'b':'a'}}],
+      embed:async buf=>({embedding:buf[0]===2||mode==='same'?[1,0]:[0,1]}),
+      watchActivity:()=>({enroll(buf){enrolled.push([buf.length,buf[0],buf.at(-1)]);},drain(){},close(){},push(){},current(){},relation(){},isolating(){return false;}})};
+    const evidence={between:(a,b)=>{
+      let db=-27;
+      if (a>=7000 && b<=10400) {
+        db=mode==='phase'?a%100===0?-23:-19:
+          mode==='soft'?-23:mode==='spike'?(a===7660?-6:-24):-18;
+      }
+      return {peakDb:db,voice:true,voicedMs:b-a};
+    }};
+    const room=observeRoom({tracker,evidence,speakerTurns:true,guardEnrollment:mode!=='off'});
+    const hear=(a,b,person,text)=>{
+      room.push(Buffer.alloc((b-a)*32,person),false,false);
+      room.hear({start:a,end:b,text,final:true,playing:false,utterance:{start_time:a,end_time:b,text,speaker_id:person}});
+      return room.accepted('v'+a);
+    };
+    const prior=hear(0,7000,1,'The rain kept falling.');
+    if(mode!=='not ignored') room.aside(prior);
+    const t=hear(7000,10400,2,'Which platform goes to Oxford?');
+    if(mode!=='not used') room.used(t);
+    if(mode==='new epoch')room.reset();
+    if(mode==='late')room.push(Buffer.alloc(8300*32),false,false);
+    if(mode==='replaced')hear(10400,12300,3,'On another line.');
+    room.renderedInMix?.(t,mode!=='no lookup');
+    await again();
+    assert.deepEqual(enrolled,['clean','phase'].includes(mode)?[[2400*32,2,2]]:[],mode);
+    assert.equal(t.answered,undefined);
+    assert.equal(t.anchor,undefined);
+    room.close();
+  }
+});
+
+test('a delivered answer is evidence to let another voice through, not a transfer of identity',()=>{
+  for(const mode of ['other','reference','overlap','draft','ignored','off','old','changed']){
+    const calls=[];
+    const tracker={push(){},close(){},overlaps:()=>[],watchActivity(){return {
+      relation(){return mode==='overlap'||mode==='reference'?mode:'other';},
+      exchange:(at,who)=>calls.push([at,who]),isolating:()=>false,
+      drain(){},close(){},current(){},push(){}};
+    }};
+    const room=observeRoom({tracker,speakerTurns:true,preserveMix:mode!=='off',guardEnrollment:true});
+    room.push(Buffer.alloc(2300*32));
+    const hear=()=>{
+      const text='Which colour is it?';
+      room.hear({text,start:0,end:1980,playing:false,final:true,utterance:{text,start_time:0,end_time:1980}});
+      return room.accepted('id');
+    };
+    const t=hear(),before=t.person;
+    if(mode==='old')room.push(Buffer.alloc(13000*32));
+    if(mode==='changed')hear();
+    if(mode==='ignored')room.aside(t);
+    if(mode!=='draft')room.answered(t,'reply');
+    assert.deepEqual(calls,['reference','other'].includes(mode)?[[2300,mode]]:[],mode);
+    assert.equal(t.person,before);
+    room.close();
+  }
+});
+
+test('adjacent, unbroken exchanges can show their speaker clocks to Ultra without assigning an addressee',()=>{
+  for (const mode of ['pair','joined','one','prior','off','gap','broken','no-edge','rise','single-edge','stale','quiet']){
+    const logs=[];
+    const room=observeRoom({tracker:{push(){},close(){},overlaps:()=>[]},guardEnrollment:mode!=='off',
+      speakerTurns:true,followingSpeech(){},report:e=>logs.push(e),evidence:{between(a,b){
+        return {voice:mode!=='quiet',voicedMs:mode==='quiet'?0:b-a};
+      }}});
+    const say=(id,voice,text,start)=>{
+      room.push(Buffer.alloc((id===2&&mode==='gap'?2600:1200)*32));
+      room.hear({text,start,end:start+1200,utterance:asr(text,start,voice),playing:false,final:true});
+      return room.accepted(String(id));
+    };
+    const a=say(1,1,'Is the train here?',0);
+    if(mode==='prior')room.answered(a,'voice');
+    if(mode!=='no-edge')a.openEdge=true;
+    const shift=mode==='gap'?1400:0;
+    const b=say(2,mode==='one'?1:2,'Not yet.',1200+shift);
+    if(mode!=='single-edge'&&mode!=='no-edge')b.openEdge=true;
+    if(mode==='broken')b.handoff=true;
+    const c=say(3,1,'Then I will wait.',2400+shift);
+    if(mode==='rise')c.contrast=true;
+    const original=mode==='joined'?room.joined(c.id,b,b.text,(x,y)=>x+' '+y):c.text;
+    const m={content:original};room.remember(m,c);
+    const bare=room.content(m);
+    if(mode==='stale')say(4,2,'Next.',3600);
+    const cue=room.scene(m);
+    if (mode==='pair'||mode==='joined') {
+      assert.match(cue,/A 0–1.2秒、B 1.2–2.4秒、A 2.4–3.6秒/);
+      assert.doesNotMatch(cue,/train|wait|Not|旁白|拒绝|必须/);
+      assert.deepEqual(room.pickup(c),[
+        {声线:1,起:0,止:1200,拾音:'Is the train here?'},
+        {声线:2,起:1200,止:2400,拾音:'Not yet.'},
+        {声线:1,起:2400,止:3600,拾音:'Then I will wait.'},
+      ]);
+    } else {
+      assert.doesNotMatch(cue??'',/段时序/,mode);
+      assert.equal(room.pickup(c),undefined,mode);
+    }
+    assert.equal(room.content(m),bare);
+    assert.equal(m.content,original);assert.equal(c.used,undefined);
+    room.close();
+  }
+});
+
+test('two uninterrupted voices carry immediate microphone time, not the third voice’s words',()=>{
+  for(const mode of ['live','quiet','early','same','gap','short','prior','no-change','disabled']){
+    const room=observeRoom({speakerTurns:true,guardEnrollment:mode!=='disabled',followingSpeech(){},
+      tracker:{push(){},close(){},overlaps:()=>[]},
+      evidence:{between(a,b){return {voice:true,voicedMs:mode==='quiet'&&a>=3600?80:b-a};}}});
+    const say=(id,start,end,voice,text)=>{
+      room.push(Buffer.alloc((end-(id===1?0:1800))*32));
+      room.hear({start,end,utterance:asr(text,start,voice),text,playing:false,final:true});
+      const t=room.accepted(String(id));
+      t.openEdge=id===1||mode!=='no-change';
+      return t;
+    };
+    const a=say(1,0,1800,1,'Is it time?');
+    if(mode==='prior')room.answered(a,'ans');
+    const b=say(2,mode==='gap'?2300:1800,mode==='short'?2600:3600,mode==='same'?1:2,'It is early.');
+    const m={content:b.text};room.remember(m,b);
+    room.push(Buffer.alloc((mode==='early'?200:800)*32));
+    const cue=room.scene(m)??'';
+    assert.equal(cue.includes('0.8秒人声'),mode==='live',mode);
+    assert.doesNotMatch(cue,/time|early|第三人/);
+    assert.equal(b.used,undefined);
+    room.close();
+  }
+});
+
+for (const verdict of ['L','R','U','err','bad','abort','established','speech','follow']) test('Ultra assesses a cold pickup independently of an operation: '+verdict, async t=>{
+  const go=Promise.withResolvers(), source=[];
+  const {send,b,actions,requests}=await sharedCall(t,{
+    chat:async function*(req) {
+      if (req.disposition) {
+        source.push(req);
+        if (verdict==='err') throw Error('no assessment');
+        if (['abort','follow','speech'].includes(verdict)) await go.promise;
+        yield {type:'text',text:verdict==='bad'?'L?':'RU'.includes(verdict)?verdict:'L'};
+      } else if (verdict==='speech'||verdict==='follow'&&req.messages.at(-1).content.includes('Anyone?'))
+        yield {type:'text',text:verdict==='speech'?'Welcome!':'-'};
+      else yield {type:'tools',calls:[lookup]};
+    }
+  });
+  if (verdict==='established') b.history.push({role:'user',content:'Hello.'});
+  b.history.push({role:'assistant',content:'Hi!',playoutId:'welcome'});
+  b.asr.contextualListening=true;
+  b.room.pickup=()=>[{声线:1,起:0,止:1300,拾音:'Is it raining?'},{声线:2,起:1300,止:3000,拾音:'Check the forecast.'}];
+  send(asr('Check the forecast.',0,1)); await settle();
+  if(verdict==='abort'||verdict==='follow'||verdict==='speech'){
+    assert.equal(actions.length,0);
+    if(verdict==='abort') b.close();
+    if(verdict==='follow') send(asr('Anyone?',1200,2));
+    if(verdict==='speech') assert.ok(b.history.some(x=>x.role==='assistant' && x.content.includes('Welcome')));
+    go.resolve();await settle();
+  }
+  assert.equal(source.length,verdict==='established'?0:verdict==='follow'?2:1);
+  if(source.length) {
+    assert.deepEqual(source[0].tools,[]);
+    assert.equal(source[0].messages.length,2);
+    assert.doesNotMatch(source[0].messages[1].content,/Hi!/);
+    assert.equal(source[0].temperature,0);
+    assert.notEqual(requests.find(x=>!x.disposition).messages,source[0].messages);
+  }
+  assert.equal(actions.length,['L','abort','follow','speech'].includes(verdict)?0:1);
+});
+
+test('a packet cut in one ignored voice cannot hide a measured rise by a second speaker',()=>{
+  for (const mode of ['steady','different','space','overlap','active','similar','noise','off','reset']) {
+    const evidence={between:(a,b)=>({voice:true,voicedMs:b-a,peakDb:a>=5400&&mode!=='similar'?-19:-27})};
+    const room=observeRoom({evidence,speakerTurns:true,guardEnrollment:mode!=='off',followingSpeech:()=>480,
+      tracker:{push(){},close(){},overlaps:()=>[]}});
+    function hear(start,end,who,text) {
+      room.push(Buffer.alloc((end-start)*32));
+      room.hear({start,end,text,final:true,playing:false,utterance:{start_time:start,end_time:end,text,speaker_id:who}});
+      return room.accepted('u'+start);
+    }
+    const a=hear(0,3000,mode==='different'?2:1,'Encore une gare.');
+    if(mode!=='active') room.aside(a);
+    if(mode==='reset') room.reset();
+    if(mode==='overlap') a.overlap=true;
+    if(mode==='space') room.push(Buffer.alloc(480*32));
+    const b=hear(mode==='space'?3480:3000,5400,1,'Et la suivante.');
+    room.aside(b);
+    const c=hear(5400,mode==='noise'?6400:8000,2,'Can I ask you something?');
+    assert.equal(Boolean(c.contrast),mode==='steady',mode);
+    assert.equal(c.text,'Can I ask you something?');
+    assert.equal(Boolean(a.quieter),false);
+    assert.equal(Boolean(b.quieter),mode==='steady');
+    room.close();
+  }
+});
+
+test('a sustained change can use two settled foreground windows without trying alternative identities',async()=>{
+  for(const mode of ['steady','soft','drop','inactive','no-voice','same','early','false-lead','loud-bed']) {
+    const samples=[],learned=[],marks=[];
+    const tracker={close(){},push(){},pin(){assert.fail('no pairing');},
+      overlaps:(a,b)=>[{ms:b-a,segment:{id:a,speakerId:a===6000?'b':'a'}}],
+      embed:async pcm=>{
+        samples.push(pcm[0]);
+        return {embedding:pcm[0]===3||mode==='same'||mode==='false-lead'?[1,0]:[0,1]};
+      },
+      watchActivity:()=>({enroll(buf){learned.push(buf[0]);},
+        drain(){},close(){},push(){},current(){},relation(){},isolating:()=>false})};
+    const evidence={between:(a,b)=>({voice:mode!=='no-voice',voicedMs:b-a,peakDb:a>=6000 && a<9600?-17:-28})};
+    const room=observeRoom({tracker,evidence,speakerTurns:true,guardEnrollment:true,preserveMix:true,report:e=>marks.push(e.via)});
+    function hear(a,b,who,text) {
+      room.hear({start:a,end:b,text,final:true,playing:false,utterance:{start_time:a,end_time:b,text,speaker_id:who}});
+      return room.accepted('u'+a);
+    }
+    room.push(Buffer.alloc(3800*32,mode==='loud-bed'?2:1));
+    room.push(Buffer.alloc(2200*32,1));
+    const before=hear(0,6000,1,'A story in the distance.');
+    room.aside(before);
+    const front=['early','false-lead','loud-bed'].includes(mode);
+    room.push(Buffer.alloc(1200*32,front?3:1));
+    room.push(Buffer.alloc(1200*32,mode==='soft'?1:3));
+    room.push(Buffer.alloc(1200*32,mode==='drop'||(front&&mode!=='loud-bed')?1:3));
+    const q=hear(6000,9600,2,'Can you check the forecast?');room.used(q);
+    room.push(Buffer.alloc(800*32,1));
+    hear(9600,10400,1,'The story continues.');
+    if (mode==='inactive') room.reset();
+    await again();samples.length=0;
+    room.renderedUnderAside(q);
+    await again();
+    assert.equal(marks.includes('settled'),mode==='steady'||mode==='same'||mode==='loud-bed',mode);
+    assert.equal(marks.includes('prominent'),mode==='early'||mode==='false-lead',mode);
+    assert.deepEqual(learned,mode==='steady'||mode==='early'||mode==='loud-bed'?[3]:[],mode);
+    assert.ok(samples.length<=3,mode);
+    assert.equal(q.anchor,undefined);
+    room.close();
+  }
+});
+
+for (const decision of ['L','R','U','late']) test('opening speech honors an already available listening choice only before the first word: '+decision,async t=>{
+  const go=Promise.withResolvers(),next=Promise.withResolvers();
+  const {send,b,actions}=await sharedCall(t,{
+    chat:async function*(req){
+      if(req.disposition) {
+        if(decision==='late') await go.promise;
+        yield {type:'text',text:decision==='late'?'L':decision};
+        return;
+      }
+      if(decision!=='late') await go.promise;
+      yield {type:'text',text:'Welcome.'};
+      await next.promise;
+      yield {type:'text',text:' Have a nice day.'};
+    }
+  });
+  b.asr.contextualListening=true;
+  b.room.pickup=()=>[{声线:1,起:0,止:2100,拾音:'Is that the music room?'},{声线:2,起:2100,止:4400,拾音:'It is.'}];
+  send(asr('It is.',0,1));await settle();go.resolve();await settle();next.resolve();await settle();
+  assert.equal(actions.length,0);
+  assert.equal(b.history.some(m=>m.role==='assistant' && m.content.includes('Have a nice day.')),decision!=='L');
+  assert.equal(b.history.some(m=>m.role==='assistant' && m.content.includes('Welcome.')),decision!=='L');
+});
+
+test('an early voice-only release cannot consume the later final along with an unconfirmed read',async t=>{
+  for(const later of [true,false]){
+    const go=Promise.withResolvers();
+    const {b,send,requests,actions,diagnostics}=await sharedCall(t,{options:{onFloorAnswer:()=>false},speakerTurns:true,embed,chat:async function*(_,i){
+      if(i===1){await go.promise;yield {type:'tools',calls:[lookup]};}
+      else yield {type:'text',text:'好。'};
+    }});
+    b.asr.contextualListening=true;
+    b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+    send(asr('一段广播。',0,1),asr('明天有雨吗？',1200,2));await settle();
+    b.room.returningAside=()=>true;
+    send(asr('还有',2400,null,false));
+    b.resumeRoom();await settle();
+    assert.equal(requests.length,1);
+    assert.ok(diagnostics.some(d=>d.kind==='continued' && d.via==='voice'),'speech only was released');
+    if(later){
+      b.sendAudio(track(1200,1));
+      send(asr('先不要查啦。',2400,1));await settle();
+      assert.ok(diagnostics.some(d=>d.kind==='continued' && d.via==='final'),'final was retained');
+      assert.equal(requests.length,1);
+    }
+    go.resolve();await settle();
+    assert.equal(actions.length,0,'never run the original operation');
+    assert.equal(requests.length,later?2:1,'review an independently finalized follow-up once');
+    if(later){
+      const user=requests[1].messages.filter(m=>m.role==='user').map(m=>m.content).join(' ');
+      assert.ok(user.includes('明天有雨吗') && user.includes('先不要查啦'));
+    }
+  }
+});
+
+test('two independent long bed intervals require separation both ways before a meter can begin',async()=>{
+  for (const mode of ['ok','same','varied','unstable','reset','disabled','near','lookup-only']) {
+    const learned=[],marks=[];let room,bed=0;
+    // Unit embeddings with a marginal contrast on a short bed, two
+    // corroborating longer observations only in the positive case.
+    const a=[1,0,0,0],b=[.65,Math.sqrt(1-.65**2),0,0];
+    const unit=(x,y,z=0)=>[x,y,z,Math.sqrt(1-x*x-y*y-z*z)];
+    const short=unit(.58,.22),anchor=unit(.55,.19),other=unit(.54,.18,.37);
+    const tracker={close(){},push(){},pin(){assert.fail('no pairing');},
+      overlaps:(p,q)=>[{ms:q-p,segment:{id:p,speakerId:p===6000?'b':'a'}}],
+      embed:async pcm=>{
+        const duration=pcm.length/32;
+        if(duration===1200)return {embedding:pcm[0]===4?b:a};
+        if(duration===1500)return {embedding:mode==='same'?a:short};
+        assert.equal(duration,2600);
+        if(mode==='reset')room.reset();
+        return {embedding:mode==='near'?unit(.63,.29):!bed++?anchor:
+          mode==='unstable'?a:mode==='varied'?[0,0,1,0]:other};
+      },
+      watchActivity:()=>({enroll(buf){learned.push(buf.length/32);},
+        drain(){},close(){},push(){},current(){},relation(){},isolating:()=>false})};
+    const evidence={between:(p,q)=>({voice:true,voicedMs:q-p,peakDb:p>=6000&&p<9600?-17:-28})};
+    room=observeRoom({tracker,evidence,speakerTurns:true,guardEnrollment:true,
+      preserveMix:mode!=='disabled',report:e=>marks.push(e.via)});
+    function hear(p,q,who,text){
+      room.hear({start:p,end:q,text,final:true,playing:false,
+        utterance:{start_time:p,end_time:q,text,speaker_id:who}});
+      return room.accepted('u'+p);
+    }
+    room.push(Buffer.alloc(6000*32,1));
+    const prev=hear(0,6000,1,'An account of a forest.');room.aside(prev);
+    room.push(Buffer.alloc(2400*32,3));
+    room.push(Buffer.alloc(1200*32,4));
+    const q=hear(6000,9600,2,'How far away is that?');room.used(q);
+    if(mode==='lookup-only')room.lookup(q); else room.renderedInMix(q,true);
+    await again();await again();
+    assert.equal(marks.includes('paired-bed'),mode==='ok',mode);
+    assert.deepEqual(learned,mode==='ok'?[2400]:[],mode);
+    assert.equal(q.anchor,undefined);
+    room.close();
+  }
+});
+
+test('a new louder voice can break an undecided continuous pickup without becoming the reference',()=>{
+  for (const mode of ['rise','joined','stale','relabelled','no-rise','short','background','overlap','already-aside','same','handoff']) {
+    const priorEnd=mode==='short'?5200:7800;
+    const start=3000;
+    const evidence={between:(a,b)=>({voice:true,voicedMs:b-a,peakDb:a>=priorEnd && mode!=='no-rise'?-17:-25})};
+    const room=observeRoom({evidence,speakerTurns:true,guardEnrollment:true,followingSpeech:()=>800,
+      tracker:{push(){},close(){},overlaps:()=>[]}});
+    function part(start,end,who,text) {
+      room.push(Buffer.alloc((end-start)*32));
+      room.hear({start,end,text,final:true,playing:false,utterance:{start_time:start,end_time:end,text,speaker_id:who}});
+      const t=room.accepted('u'+start);
+      t.openEdge=true;
+      return t;
+    }
+    part(0,start,mode==='same'?3:1,'Le train numéro dix.');
+    const a=part(start,priorEnd,1,'Il est en retard.');
+    if (mode==='already-aside') room.aside(a);
+    if (mode==='overlap') a.overlap=true;
+    if (mode==='handoff') a.handoff=true;
+    const b=part(priorEnd,priorEnd+(mode==='background'?600:3000),mode==='same'?1:2,'How long is the journey?');
+    const m={content:b.text};
+    if (['joined','stale','relabelled'].includes(mode)) {
+      m.content=room.joined('u'+priorEnd,a,a.text,(x,y)=>x+' '+y);
+      assert.equal(b.sections.length,2);
+      if (mode==='stale') b.sections[1].text+='!';
+      if (mode==='relabelled') b.sections[0].person=b.person;
+    }
+    room.remember(m,b);
+    const clock=room.scene(m);
+    if (mode==='rise' || mode==='joined') {
+      assert.equal(room.pickup(b),undefined);
+      assert.match(clock,/8分贝/);
+      assert.equal(Boolean(a.quieter),false);
+      assert.equal(Boolean(b.contrast),false);
+      assert.doesNotMatch(room.content(m),/前景人声/);
+    } else if(['short','no-rise','same','background','stale','relabelled'].includes(mode)) {
+      assert.equal(room.pickup(b)?.length,3,mode);
+      assert.doesNotMatch(clock,/8分贝/);
+    } else assert.equal(room.pickup(b),undefined);
+    assert.equal(Boolean(b.contrast),mode==='already-aside');
+    room.close();
+  }
+});
+
+test('an interrupted read receipt stays paired through review without teaching the returning voice as the caller',async t=>{
+  for(const mode of ['different','same','old']) {
+    const {b,send,requests,actions,audio}=await sharedCall(t,{options:{onFloorAnswer:()=>false},speakerTurns:true,embed,chat:(_,i)=>
+      i===1?[{type:'tools',calls:[lookup]}]:i===2?[{type:'tools',calls:[memoryRead]}]:[{type:'text',text:'查到了。'}]});
+    b.asr.contextualListening=mode!=='old';
+    b.sendAudio(track(1200,1));b.sendAudio(track(1200,2));
+    send(asr('一段旁白。',0,1),asr('查一下赛程。',1200,2));await settle();send(asr('接着',2400,null,false));await settle();
+    b.sendAudio(track(1200,1));await settle();
+    b.submitToolResult('lookup',{results:[]});await settle();
+    b.sendAudio(track(1200,1));await settle();
+    assert.equal(requests.length,2,mode);
+    assert.equal(audio.length,0);
+    send(asr('接着讲下一期。',2400,mode==='same'?2:1));await settle();
+    assert.equal(requests.length,3,mode);
+    const messages=requests[2].messages;
+    assert.ok(messages.some(m=>m.role==='user'&&m.content.includes('接着讲下一期')),mode);
+    assert.deepEqual(messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),['lookup']);
+    assert.equal(messages.at(-1).role,mode==='different'?'tool':'user',mode);
+    assert.equal(b.history.filter(m=>m.role==='user').at(-1).content,'接着讲下一期。');
+    assert.equal(audio.length,1);
+    if(mode==='different')assert.ok(!b.roomTurn.answered);
+    assert.deepEqual(actions.map(a=>a.name),['web_search']);
+  }
+});
+
+test('an ASR hole inside an observed exchange is not silence, but a break in voicing stays separate',()=>{
+  for (const mode of ['continuous','quiet','first','second','stale','edge','rise','long','disabled','unknown']) {
+    const gap=mode==='long'?1000:500;
+    const evidence={between(a,b) {
+      if(a>=3400 && b<=3400+gap) {
+        if(mode==='unknown') throw Error('expired');
+        const heard=mode==='quiet'?0:mode==='first'?Math.min(b,3750)-Math.min(a,3750):
+          mode==='second'?Math.max(3550,b)-Math.max(3550,a):.70*(b-a);
+        return {voice:heard>=100,voicedMs:heard};
+      }
+      return {voice:true,voicedMs:b-a};
+    }};
+    const room=observeRoom({tracker:{push(){},close(){},overlaps:()=>[]},guardEnrollment:mode!=='disabled',speakerTurns:true,followingSpeech(){},evidence});
+    function add(id,speaker,text,start,len){
+      room.push(Buffer.alloc((len+(id===3?gap:0))*32));
+      room.hear({text,start,end:start+len,utterance:asr(text,start,speaker),playing:false,final:true});
+      return room.accepted(String(id));
+    }
+    const a=add(1,1,'How far is the summit?',0,1800);
+    const b=add(2,2,'Only a mile.',1800,1600);
+    a.openEdge=true;b.openEdge=mode!=='edge';
+    const c=add(3,1,'Why stop now?',3400+gap,1600);
+    c.openEdge=true;
+    if(mode==='rise')c.rise=9;
+    if(mode==='stale')add(4,2,'After lunch.',5000+gap,1200);
+    const projection=room.pickup(c);
+    if(mode==='continuous'){
+      assert.equal(projection?.length,3);
+      assert.equal(projection[1].止,3400);
+      assert.equal(projection[2].起,3900);
+    }else assert.equal(projection,undefined,mode);
+    assert.equal(c.text,'Why stop now?');
+    assert.equal(c.used,undefined);
+    room.close();
+  }
+});
+
+test('a revised pair keeps each language observation scoped to its unanswered pickup',()=>{
+  for (const mode of ['first','last','aside','off','played','different-text','one','stale','failed','stream','same']) {
+    const room=observeRoom({speakerTurns:true,guardEnrollment:mode!=='off',
+      evidence:{between:(a,b)=>({voice:true,voicedMs:b-a,peakDb:-22})},
+      tracker:{push(){},close(){},overlaps:()=>[]}});
+    const b=new UltraVoiceBridge({inputSampleRate:16000,tools:[],instructions:''},{
+      chat:async function*(){},createAsr:()=>({}),speak:async()=>{}});
+    const foreign='Pourquoi le ciel est bleu ?';
+    const other='接下来是海洋探索。';
+    b.room=room;b.openSpeech=()=>{};
+    b.asr={speakerTurns:true,contextualListening:true,estimateLanguage(text){
+      if(mode==='failed')throw Error('not available');
+      return text.trim()===foreign?'fr':undefined;
+    }};
+    const hear=(start,end,speaker_id,text)=>{
+      room.push(Buffer.alloc((end-start)*32),false,false);
+      room.hear({start,end,text,final:true,playing:false,utterance:{text,speaker_id,start_time:start,end_time:end}});
+      return room.accepted('p'+start);
+    };
+    const a=hear(0,2400,1,mode==='last'?other:foreign);
+    if(mode==='aside')room.aside(a);
+    if(mode==='played')a.answered=true;
+    if(mode==='stream')a.streaming=true;
+    const z=hear(2400,4340,mode==='same'?1:2,mode==='last'?foreign:other);
+    const m={role:'user',content:mode==='one'?z.text:room.joined(z.id,a,mode==='different-text'?'Unrelated':a.text,(x,y)=>x+' '+y)};
+    const before=m.content;
+    room.remember(m,z);b.history.push(m);
+    if(mode==='stale')hear(4340,5700,3,'Bonsoir.');
+    const body=b.messagesWith().at(-1).content;
+    if(['first','last'].includes(mode)){
+      assert.match(body,mode==='first'?/第1段语种估计 fr/:/第2段语种估计 fr/);
+      assert.match(body,/尚未回应/);
+      z.overlap=true;
+      b.enableAgentFloor=true;
+      assert.match(b.messagesWith().at(-1).content,/尚未回应/);
+      assert.match(b.overlapWords(m.content),/尚未回应/);
+      assert.doesNotMatch(b.overlapWords(m.content,true),/尚未回应/);
+      assert.doesNotMatch(body,/\[lang:fr\]/);
+      assert.equal(body.split(foreign).length,2);
+      assert.equal(body.split(other).length,2);
+    }else assert.doesNotMatch(body,/第[12]段语种估计/);
+    assert.equal(m.content,before);assert.equal(b.history.length,1);
+    room.close();
+  }
+});
+
+test('voiced frames preserve a sustained handover if syllable peaks and a late speaker cut pollute the comparison',()=>{
+  for (const mode of ['shift','same','new-source','off','sparse','click','intermittent','active','weak','unvoiced','reset']) {
+    // The earlier voice has a short stressed peak in most 100 ms bins.
+    // A new, steady voice began just before a delayed ASR label.
+    const evidence={between(a,b){
+      let peakDb=-100,voicedMs=0;
+      for (let i=a;i<b;i+=20) {
+        const old=i%160===0 ? -24 : -28;
+        const louder=mode==='weak' ? -23 : -20;
+        const level=i<5600 ? old : mode==='intermittent' && i>7200 ? -28 :
+          mode==='click' ? (i===7200 ? -7 : -28) : louder;
+        peakDb=Math.max(peakDb,level);
+        if((mode!=='sparse'||i<6000||i<6380) && (mode!=='unvoiced'||i<5600))voicedMs+=20;
+      }
+      return {peakDb,voicedMs,voice:voicedMs>=100};
+    }};
+    const room=observeRoom({evidence,speakerTurns:true,guardEnrollment:mode!=='off',followingSpeech:()=>440,
+      tracker:{push(){},close(){},overlaps:()=>[]}});
+    function hear(start,end,who,text) {
+      room.push(Buffer.alloc((end-start)*32));
+      room.hear({start,end,text,final:true,playing:false,utterance:{start_time:start,end_time:end,text,speaker_id:who}});
+      return room.accepted('t'+start);
+    }
+    const a=hear(0,6000,1,'Closing announcements.');
+    if(mode!=='active')room.aside(a);
+    if(mode==='reset')room.reset();
+    const b=hear(6000,mode==='new-source'?7680:9000,mode==='same'?1:2,'Could we discuss the schedule?');
+    assert.equal(Boolean(b.contrast),mode==='shift',mode);
+    assert.equal(Boolean(a.quieter),mode==='shift',mode);
+    if(mode==='shift')assert.ok(b.rise>=6);
+    room.close();
+  }
+});
+
+test('a stronger new final goes to Ultra with both sources before an unsent answer, not after it',async t=>{
+  for (const mode of ['switch','steady','legacy','search','previous answer']){
+    const go=Promise.withResolvers();
+    const {send,b,requests,audio}=await sharedCall(t,{
+      speakerTurns:true,options:{onFloorAnswer(){return false;}},
+      chat:async function*(_,i){
+        if(i===1) await go.promise;
+        yield {type:'text',text:i===1?'The park.':'The river.'};
+      }
+    });
+    b.asr.preserveMix=mode!=='legacy';
+    b.asr.contextualListening=true;
+    send(asr('A distant voice.',0,1),asr('Where is the park?',1200,2));
+    assert.equal(requests.length,1);
+    const prior=b.response;
+    b.room.renewedForeground=origin=>origin===prior.origin && mode!=='steady';
+    if(mode==='search') prior.lookup=true;
+    if(mode==='previous answer') prior.following={turn:0};
+    send(asr('Where is the river?',2400,1,false));
+    assert.equal(requests[0].signal.aborted,false);
+    assert.equal(b.input.draft,prior);
+    send(asr('Where is the river?',2400,1));
+    assert.equal(requests[0].signal.aborted,mode==='switch',mode);
+    go.resolve();await settle();await settle();
+    if(mode==='switch'){
+      assert.equal(requests.length,2);
+      const message=requests[1].messages.findLast(m=>m.role==='user').content;
+      assert.match(message,/Where is the park/);
+      assert.match(message,/Where is the river/);
+      assert.deepEqual(speakers(message),['A','B','A']);
+      assert.equal(audio.length,1);
+      assert.notEqual(audio[0],prior.id);
+    }
+  }
+});
+
+test('only a sustained new foreground over a weaker adjacent source warrants a draft review',()=>{
+  for(const mode of ['new','flat','click','early','old','already answered','overlap','reverse','legacy','reset']){
+    const evidence={between(a,z){
+      const start=mode==='early'?4200:5600;
+      const loud=mode!=='flat' && a>=start && a<start+(mode==='click'?80:1200);
+      return {frames:(z-a)/20,voicedMs:z-a,voice:true,peakDb:loud?-13:-25};
+    }};
+    const r=observeRoom({preserveMix:mode!=='legacy',speakerTurns:true,evidence,
+      tracker:{push(){},close(){},overlaps:()=>[]}});
+    r.push(Buffer.alloc((mode==='old'?10600:8400)*32));
+    r.hear({start:3000,end:5000,text:'A garden',final:true});
+    const origin=r.accepted('one');
+    origin.activity=mode==='reverse'?'reference':'other';
+    if (mode==='already answered') origin.answered=true;
+    if (mode==='reset') r.reset();
+    r.hear({start:5020,end:7900,text:'A castle',final:true,playing:mode==='overlap'});
+    assert.equal(r.renewedForeground(origin),mode==='new',mode);
+    r.accepted('two');
+    assert.equal(r.renewedForeground(origin),false);
+    r.close();
+  }
 });

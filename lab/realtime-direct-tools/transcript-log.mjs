@@ -2,6 +2,7 @@ import {mkdir,open} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {dialectSettings} from './seed3-expression.mjs';
 import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
 
@@ -56,6 +57,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(!['phone','speaker'].includes(event.surface)||!['standard','courtesy','provider','assisted'].includes(event.playbackPolicy)||
         typeof event.nativeDuplex!=='boolean'||![16000,24000].includes(event.inputSampleRate))return false;
       return enqueue({...owner,type:event.type,surface:event.surface,nativeDuplex:event.nativeDuplex,
+        ...(owner.provider==='ultra' && event.agentFloor===true && {agentFloor:true,localProbe:event.localProbe===true}),
         playbackPolicy:event.playbackPolicy,inputSampleRate:event.inputSampleRate});
     }
     if(event.type==='audio.delivery'){
@@ -66,6 +68,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['packets','bytes','audioMs','elapsedMs','maxGapMs','gaps','gapMs'])
         if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
+    }
+    if(event.type==='client.playback-cursor'){
+      if(typeof event.paused!=='boolean'||typeof event.responseId!=='string'||!Number.isSafeInteger(event.playedMs)||event.playedMs<0)return false;
+      return enqueue({...owner,type:event.type,responseId:event.responseId.slice(0,160),playedMs:event.playedMs,paused:event.paused});
     }
     if(event.type==='client.playback-state'){
       if(typeof event.speaking!=='boolean')return false;
@@ -112,8 +118,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-room'){
-        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable','end-recovered'].includes(event.kind))return false;
+        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable','end-recovered','activity'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
+        if(event.kind==='activity' && ['ready','unavailable','reference','other','overlap','isolate','catchup'].includes(event.via))safe.via=event.via;
         if(['participant','context','paired'].includes(event.kind)&&Number.isInteger(event.person)&&event.person>=1&&event.person<=10)safe.person=event.person;
         if(event.kind==='participant' && ['local','asr','window','split','mixed','timed'].includes(event.via))safe.via=event.via;
         if(event.kind==='sent'){
@@ -130,7 +137,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         if(event.kind==='continued' && ['search','result','final','split','joined','released','confirmed-only'].includes(event.via))safe.via=event.via;
         if(event.kind==='endpoint' && ['pause','switch','contrast','receipt','overlap','speaker-end'].includes(event.via))safe.via=event.via;
         if(event.kind==='endpoint' && safe.via==='speaker-end'){
-          if(['word','gap','exchange','unreported','onset'].includes(event.basis))safe.basis=event.basis;
+          if(['word','gap','exchange','unreported','onset','measured'].includes(event.basis))safe.basis=event.basis;
           if(Number.isSafeInteger(event.ms)&&event.ms>=0&&event.ms<=2000)safe.ms=event.ms;
         }
         if(event.kind==='wait'){
@@ -150,6 +157,31 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
             safe.recognitionLagMs=event.recognitionLagMs;
         }
         return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-asr-qwen'){
+        if(owner.provider!=='ultra'||!['started','usage','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(event.kind==='started' && ['qwen-audio-3.1-asr-flash-streaming','qwen3.8-livetranslate-flash-realtime'].includes(event.model))safe.model=event.model;
+        if(event.kind==='usage')for(const key of ['seconds','inputTokens','outputTokens']){
+          if(!Number.isSafeInteger(event[key])||event[key]<0)return false;
+          safe[key]=event[key];
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy'].includes(event.stage)){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
+        if(['denied','voice','setup-timeout','link-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
+        if(['http','ws'].includes(event.transport))safe.transport=event.transport;
+        if(typeof event.expressive==='boolean')safe.expressive=event.expressive;
+        if(typeof event.language==='string' && (['auto','zh','en','fr','ja','ko'].includes(event.language) ||
+            dialectSettings(event.language).voice_settings))safe.language=event.language;
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-listen'){
+        if(owner.provider!=='ultra'||!['keep','listen','reply','resume','pending'].includes(event.kind)||!ms(event.ms))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind,ms:event.ms,final:event.final===true});
       }
       if(event.stage==='ultra-input'){
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
@@ -316,7 +348,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     if(event.type==='client.playback-stats'){
       const stats={};
-      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
+      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','voiceProbes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
       for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0&&event.stats[key]<=120000)stats[key]=Math.round(event.stats[key]);
       for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof event.stats?.[key]==='boolean')stats[key]=event.stats[key];
       if(['running','suspended','interrupted','closed'].includes(event.stats?.contextState))stats.contextState=event.stats.contextState;

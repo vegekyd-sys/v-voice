@@ -1,3 +1,4 @@
+import {createVoiceProbe} from './voice-probe.mjs';
 import {modelTraits} from './model-traits.mjs';
 import {iphoneBrowserEcho,openPhoneEcho} from './phone-echo.mjs';
 import {createTvMicEncoder, createTvOpusDecoder, warmTvOpus} from './tv-opus.mjs';
@@ -99,7 +100,10 @@ class Speaker extends AudioWorkletProcessor {
  else if(e.type==='duck'&&e.epoch===this.epoch)this.gainTarget=e.ducked===true?DUCK_GAIN:1;
  else if(e.type==='output-mute')this.outputMuted=e.muted===true;
  else if(e.type==='hold'&&e.epoch===this.epoch)this.queue.hold();
- else if(e.type==='pause'&&e.epoch===this.epoch)this.queue.paused=e.paused===true;
+ else if(e.type==='pause'&&e.epoch===this.epoch){
+   this.queue.paused=e.paused===true;
+   if(e.responseId)this.port.postMessage({type:'cursor',epoch:this.epoch,responseId:e.responseId,paused:this.queue.paused,frames:Math.max(0,this.queue.consumed-e.offset)});
+ }
  else if(e.type==='done'&&e.epoch===this.epoch)this.queue.end();
  else if(e.type==='audio'&&e.epoch===this.epoch){try{this.queue.push(new Int16Array(e.buffer));}catch{this.port.postMessage({type:'error',epoch:this.epoch});}}};}
  process(inputs,outputs){const out=outputs[0]?.[0];if(!out)return true;
@@ -206,13 +210,48 @@ export class BackendSpeechOnset {
 // This is a reversible listening courtesy, never a turn/identity decision.
 // Native recognition and the next response identity decide whether old speech
 // is discarded. A rejected/noisy probe resumes the exact unconsumed samples.
+const PROBE_MS=1000, MAX_PROBE_MS=2400, MAX_PHRASE_MS=3300;
 export class NativeSpeechPause {
-  constructor({minRms=.018,consecutiveOnset=false,trustNativeOnset=true,requireConfirmation=false,confirmationMS=2000}={}){this.requireConfirmation=requireConfirmation;this.confirmationMS=confirmationMS;this.minRms=minRms;this.consecutiveOnset=consecutiveOnset;this.trustNativeOnset=trustNativeOnset;this.reset();this.floor=.004;}
-  reset(){this.pendingNativeStartAt=null;this.lastVoicedAt=null;this.voicedMs=0;this.quietMs=0;this.inUtterance=false;this.held=false;this.yielded=false;this.expires=0;this.hardExpires=0;this.locked=false;this.native=false;this.awaitingDecision=false;}
-  nativeStarted(at){if(!this.trustNativeOnset&&!this.held){if(this.locked)return;if(this.lastVoicedAt===null||at<this.lastVoicedAt||at-this.lastVoicedAt>this.confirmationMS){this.pendingNativeStartAt=at;return;}}this.pendingNativeStartAt=null;this.held=true;this.yielded=true;this.native=true;this.expires=this.hardExpires=at+15000;}
-  ignored(){this.pendingNativeStartAt=null;this.awaitingDecision=false;this.held=false;this.native=false;this.locked=true;this.yielded=false;}
-  nativeStopped(at,recognized=true){this.pendingNativeStartAt=null;if(this.held){this.native=false;this.awaitingDecision||=recognized;this.expires=at+1800;}}
-  generationDone(at){if(this.held&&!this.native)this.expires=Math.max(this.expires,Math.min(this.hardExpires,at+250));}
+  constructor({minRms=.018,consecutiveOnset=false,trustNativeOnset=true,requireConfirmation=false,confirmationMS=2000,probe=null}={}) {
+    Object.assign(this,{probe,requireConfirmation,confirmationMS,minRms,consecutiveOnset,trustNativeOnset});
+    this.reset();this.floor=.004;
+  }
+  reset(){
+    this.probe?.reset();
+    this.probing=this.probeSpent=this.rearmed=false;
+    this.pendingNativeStartAt=this.lastVoicedAt=null;
+    this.voicedMs=this.quietMs=this.expires=this.hardExpires=0;
+    this.inUtterance=this.held=this.yielded=this.locked=this.native=this.awaitingDecision=false;
+  }
+  nativeStarted(at){
+    if(!this.trustNativeOnset&&!this.held){
+      if(this.locked)return;
+      if(this.lastVoicedAt===null||at<this.lastVoicedAt||at-this.lastVoicedAt>this.confirmationMS){
+        this.pendingNativeStartAt=at;return;
+      }
+    }
+    this.pendingNativeStartAt=null;this.probing=false;
+    this.held=this.yielded=this.native=true;this.expires=this.hardExpires=at+15000;
+  }
+  ignored(){
+    if(this.probe){this.probe.reset();this.lastVoicedAt=null;this.quietMs=0;}
+    this.pendingNativeStartAt=null;this.locked=true;
+    this.probing=this.awaitingDecision=this.held=this.native=this.yielded=false;
+  }
+  expireProbe(){
+    if(!this.probing)return;
+    // A delayed, confirmed onset must still be able to pause the same line.
+    this.probing=this.held=this.yielded=false;
+    this.probeSpent=true;this.quietMs=0;
+    this.probe.reset();
+  }
+  nativeStopped(at,recognized=true){
+    this.pendingNativeStartAt=null;
+    if(this.probe&&this.held&&!recognized&&!this.awaitingDecision)return this.ignored();
+    this.probing=false;
+    if(this.held){this.native=false;this.awaitingDecision||=recognized;this.expires=at+1800;}
+  }
+  generationDone(at){if(this.held&&!this.native&&!this.probing)this.expires=Math.max(this.expires,Math.min(this.hardExpires,at+250));}
   observe(frame,enabled,at,generationComplete=true){
     const pcm=new Int16Array(frame);let sum=0,crossings=0;
     for(let i=0;i<pcm.length;i++){sum+=(pcm[i]/32768)**2;if(i&&((pcm[i]<0)!==(pcm[i-1]<0)))crossings++;}
@@ -220,19 +259,49 @@ export class NativeSpeechPause {
     // Post-AEC/NS audio only: reject DC, high-frequency broadband noise and
     // isolated clicks. The adaptive floor is bounded so quiet speech recovers.
     const voiced=rms>=Math.max(this.minRms,this.floor*3)&&zcr>.004&&zcr<.32;
+    const speech=enabled&&!this.held&&this.probe?.observe(pcm);
+    if(this.probe&&(!enabled||this.held&&!this.probing))this.probe.track(pcm);
+    const continued=enabled&&this.probing&&this.probe.follow(pcm);
     if(voiced){this.quietMs=0;this.voicedMs+=ms;if(this.voicedMs>=140)this.inUtterance=true;}
-    else{this.quietMs+=ms;if(this.consecutiveOnset&&!this.inUtterance)this.voicedMs=0;if(this.quietMs>=400){this.voicedMs=0;this.inUtterance=false;this.locked=false;}}
+    else if(speech)this.quietMs=0;
+    else{this.quietMs+=ms;if(this.consecutiveOnset&&!this.inUtterance)this.voicedMs=0;if(this.quietMs>=400){this.voicedMs=0;this.inUtterance=false;this.locked=this.probeSpent=this.rearmed=false;}}
     if(!enabled){
       // Track an ongoing utterance even before output arrives: otherwise an
       // early endpoint reply gets a fresh 140ms of playback over the caller.
+      if(this.probe){this.probe.reset();this.probing=this.probeSpent=this.rearmed=false;this.lastVoicedAt=null;}
       this.pendingNativeStartAt=null;this.held=false;this.yielded=false;this.expires=0;this.hardExpires=0;this.locked=false;this.native=false;this.awaitingDecision=false;return false;
     }
-    if(this.inUtterance&&voiced)this.lastVoicedAt=at;
+    if(speech||continued||this.inUtterance&&voiced)this.lastVoicedAt=at;
     if(this.pendingNativeStartAt!==null){
       if(at-this.pendingNativeStartAt>this.confirmationMS)this.pendingNativeStartAt=null;
-      else if(at>=this.pendingNativeStartAt&&this.inUtterance&&voiced)this.nativeStarted(at);
+      else if(at>=this.pendingNativeStartAt&&(speech||this.inUtterance&&voiced))this.nativeStarted(at);
     }
-    // Assisted playback requires the service onset as well as local evidence.
+    // A verified local voice can borrow a short hold. Only a service
+    // onset can promote it. Unconfirmed sound cannot renew it indefinitely.
+    // A continuous bed never trips the usual silence reset. Permit
+    // just one stronger attack after an unconfirmed probe expired,
+    // never after an explicit ignore or while an ASR vote is pending.
+    const retry=speech&&!this.held&&!this.locked&&this.probeSpent&&!this.rearmed&&
+      at-this.probeAt>=PROBE_MS&&this.probe.strongerOnset?.();
+    if(speech&&!this.held&&!this.locked&&(!this.probeSpent||retry)&&this.probe.foreground()) {
+      if(retry)this.rearmed=true;
+      this.probing=this.held=this.yielded=true;
+      this.probeVoiceMs=0;this.probeAt=at;
+      this.expires=at+PROBE_MS;this.hardExpires=at+MAX_PROBE_MS;
+    }
+    if(this.probing){
+      // Leave short noises on the ordinary timeout. A caller still speaking
+      // can bridge a late service onset, but cannot renew the hold forever.
+      if(continued&&at<=this.expires){
+        this.probeVoiceMs+=continued;
+        if(at-this.probeAt>=1800 && this.hardExpires===this.probeAt+MAX_PROBE_MS &&
+            this.probe.continuingPhrase?.()) this.hardExpires=this.probeAt+MAX_PHRASE_MS;
+        if(this.probeVoiceMs>=320&&at-this.probeAt>=480)this.expires=Math.max(this.expires,Math.min(this.hardExpires,at+1200));
+      }
+      if(at>=this.expires)this.expireProbe();
+      return this.held;
+    }
+    // Other assisted playback waits for the service as before.
     if(!this.requireConfirmation&&this.inUtterance&&!this.held&&!this.locked){this.held=true;this.yielded=true;this.hardExpires=at+12000;}
     if(this.held&&!this.native&&voiced)this.expires=Math.min(this.hardExpires,at+1800);
     // Output can begin in a gap between syllables of an already known turn.
@@ -282,10 +351,13 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   // network gap. Hold only that first response to its native completion;
   // later answers keep streaming with their normal lead, and the mic stays on.
   const backendOnset=new BackendSpeechOnset();let backendPlayback=false, backendResponseId=null;const retiredResponses=new Set();
-  // A local probe can soften playback while the server confirms a real
-  // interruption. It must never retire a reply or hold the next answer.
+  // The service opts in each call. Neither softening nor a temporary local
+  // pause can retire a reply, run an action or carry into the next answer.
   const localDuck=reservation.localSpeechYield==='duck'&&!reservation.nativeDuplex&&!inputGated;
-  const nativeDuplex=reservation.nativeDuplex===true,assisted=reservation.nativePlaybackPolicy==='assisted',nativeCourtesy=nativeDuplex&&reservation.nativePlaybackPolicy!=='provider',nativePause=new NativeSpeechPause(assisted?{minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true}:localDuck?{minRms:.025,consecutiveOnset:true}:{});let nativePaused=false,currentResponseId=null;
+  const nativeDuplex=reservation.nativeDuplex===true,assisted=reservation.nativePlaybackPolicy==='assisted',nativeCourtesy=nativeDuplex&&reservation.nativePlaybackPolicy!=='provider';
+  const probe=reservation.localSpeechYield==='pause'&&nativeCourtesy&&assisted&&!inputGated&&!bufferedOutput?createVoiceProbe({pairedRise:reservation.pairedVoiceProbe===true}):null;
+  const nativePause=new NativeSpeechPause(assisted?{minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true,probe}:localDuck?{minRms:.025,consecutiveOnset:true}:{});
+  let nativePaused=false,currentResponseId=null,responseOffset=0,probeTimer,probeCursor;
   // The service says whether V's speech is softened rather than stopped while someone speaks.
   const yieldCommand=localDuck||nativeDuplex&&reservation.nativeSpeechYield==='duck'?'duck':'pause';
   let greetingHeld=reservation.provider==='grok';
@@ -333,9 +405,39 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     send({type:'listening.record',start,...(start ? {retention:'keep'} : {})});
   };
   const reportBusy=()=>{const next=stats.queuedOutputBytes>0||playbackActive;if(next!==busy){busy=next;send({type:'playback.state',speaking:busy});}};
-  const yieldMessage=held=>yieldCommand==='duck'?{type:'duck',ducked:held,epoch}:{type:'pause',paused:held,epoch};
-  const pause=paused=>{if(nativePaused===paused)return;nativePaused=paused;speaker?.port.postMessage(yieldMessage(paused));stats[paused?'nativePauses':'nativeResumes']++;onEvent({type:paused?'playback.duplex-paused':'playback.duplex-resumed',mode:yieldCommand});};
-  const flush=(replacing=false)=>{backendPlayback=false;backendOnset.reset();nativePause.reset();nativePaused=false;epoch++;written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
+  const yieldMessage=held=>yieldCommand==='duck'?{type:'duck',ducked:held,epoch}:{
+    type:'pause',paused:held,epoch,...(probe&&{responseId:currentResponseId,offset:responseOffset})
+  };
+  // A paired stream can temporarily run dry between two synthesized
+  // phrases. Listen through a bounded underrun but do not announce
+  // playback or a fictitious pause until the *same* line really returns.
+  let gapAt=null;
+  const liveGap=at=>gapAt!==null&&!outputComplete&&at>=gapAt&&at-gapAt<=MAX_PHRASE_MS;
+  const pause=(paused,returning=false)=>{
+    if(paused&&gapAt!==null)return;
+    if(nativePaused===paused)return;
+    probeCursor=undefined;
+    nativePaused=paused;speaker?.port.postMessage(yieldMessage(paused));
+    stats[paused?'nativePauses':'nativeResumes']++;
+    if(probe){
+      clearTimeout(probeTimer);
+      if(nativePause.probing){
+        stats.voiceProbes=(stats.voiceProbes??0)+1;
+        // The microphone can stop producing frames while the output runs.
+        const expire=deadline=>{
+          if(!nativePause.probing)return;
+          const next=nativePause.expires;
+          const left=next-Math.max(deadline,performance.now());
+          if(left>0)probeTimer=setTimeout(()=>expire(next),left);
+          else {nativePause.expireProbe();pause(false);}
+        };
+        const deadline=nativePause.expires;
+        probeTimer=setTimeout(()=>expire(deadline),returning?Math.max(0,deadline-performance.now()):PROBE_MS);
+      }
+    }
+    onEvent({type:paused?'playback.duplex-paused':'playback.duplex-resumed',mode:yieldCommand});
+  };
+  const flush=(replacing=false)=>{gapAt=null;backendPlayback=false;backendOnset.reset();clearTimeout(probeTimer);nativePause.reset();nativePaused=false;epoch++;responseOffset=written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
   const checkEnd=()=>{if(closed||!ending)return;
     if(context.state==='running'&&lastPlayedAt!==null&&stats.queuedOutputBytes===0&&context.currentTime>=lastPlayedAt+.75){stats.playbackDrained=true;send({type:'playback.drained',callId:ending});ending=null;}
     else tailTimer=setTimeout(checkEnd,100);
@@ -387,12 +489,21 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(stats.queuedOutputBytes+bytes.length>maxQueuedOutputBytes)throw Error('语音缓存过大，请重新拨号');
     const receivedAt=performance.now();if(lastReceiveAt!==null&&stats.queuedOutputBytes>0)stats.maxReceiveGapMs=Math.max(stats.maxReceiveGapMs,receivedAt-lastReceiveAt);lastReceiveAt=receivedAt;
     if(e.responseId&&retiredResponses.has(e.responseId))return;
+    if(gapAt!==null){
+      const same=e.responseId===currentResponseId&&liveGap(receivedAt);
+      gapAt=null;
+      if(!same)nativePause.reset();
+      else if(nativePause.probing&&receivedAt>=nativePause.expires)nativePause.expireProbe();
+      // Pause before posting the resumed PCM. Do not grant the probe a
+      // new deadline, even if no more mic frames came in during the gap.
+      pause(nativePause.held,true);
+    }
     if(nativeDuplex&&!reservation.providerTurnEvents&&e.responseId&&currentResponseId&&e.responseId!==currentResponseId&&(reservation.nativePlaybackPolicy!=='courtesy'&&reservation.nativePlaybackPolicy!==undefined||nativePause.yielded)){
       retiredResponses.add(currentResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);
       flush(true);
     }
     if(localDuck&&e.responseId&&currentResponseId!==e.responseId){nativePause.reset();pause(false);}
-    if(e.responseId)currentResponseId=e.responseId;
+    if(e.responseId&&currentResponseId!==e.responseId){responseOffset=written;currentResponseId=e.responseId;}
     if(e.source==='injected-speech'){backendPlayback=true;backendResponseId=e.responseId??null;}
     outputComplete=false;written+=bytes.length/2;stats.queuedOutputBytes+=bytes.length;stats.peakQueuedOutputBytes=Math.max(stats.peakQueuedOutputBytes,stats.queuedOutputBytes);stats.outputBytes+=bytes.length;stats.playbackDrained=false;
     reportBusy();if(speaker)transfer(bytes.buffer);else pendingOutput.push(bytes.buffer);
@@ -418,9 +529,23 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
         if(typeof value.retiredResponseId==='string'){retiredResponses.add(value.retiredResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);if(nativeDuplex&&currentResponseId&&currentResponseId!==value.retiredResponseId)return;if(nativeDuplex)currentResponseId=null;}
         flush(value.reason==='response-replaced');
       }
-      if(nativeCourtesy&&value.type==='input.speech.started'&&stats.queuedOutputBytes>0){nativePause.nativeStarted(performance.now());pause(nativePause.held);}
-      if(nativeCourtesy&&value.type==='input.speech.stopped')nativePause.nativeStopped(performance.now(),value.recognized!==false);
+      if(nativeCourtesy&&value.type==='input.speech.started'&&(stats.queuedOutputBytes>0||liveGap(performance.now()))){nativePause.nativeStarted(performance.now());pause(nativePause.held);}
+      if(nativeCourtesy&&value.type==='input.speech.stopped'){nativePause.nativeStopped(performance.now(),value.recognized!==false);pause(nativePause.held);}
       if(nativeCourtesy&&value.type==='input.speech.ignored'&&value.preservedResponseId===currentResponseId){nativePause.ignored();pause(false);}
+      if(probe&&value.type==='input.playback-probe'&&value.responseId===currentResponseId&&
+          probeCursor!==undefined&&value.playedMs===probeCursor&&nativePause.probing){
+        // This message can neither create a pause nor touch a confirmed
+        // ASR hold. A matched caller can use the existing bounded window.
+        if(value.foreground===true){
+          // The room independently observed sustained post-pause speech
+          // hidden by separation. Use at most the existing phrase budget,
+          // counted from local onset, NOT from receipt of this message.
+          if(value.sustained===true)nativePause.hardExpires=nativePause.probeAt+MAX_PHRASE_MS;
+          nativePause.expires=nativePause.hardExpires;
+        }
+        else if(value.foreground===false){nativePause.expireProbe();pause(false);}
+        probeCursor=undefined;
+      }
       if(value.type==='audio.done'&&(!value.responseId||value.responseId===currentResponseId)){outputComplete=true;if(nativeCourtesy)nativePause.generationDone(performance.now());greetingHeld=false;speaker?.port.postMessage({type:'done',epoch});}
       if(value.type==='end.cancelled'){ending=null;clearTimeout(tailTimer);}
       if(value.type==='end.after-playback'){clearTimeout(tailTimer);ending=value.callId;checkEnd();}
@@ -477,7 +602,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       // Buffer the greeting until the microphone filter can see its very first rendered frame.
       await phoneEcho?.initialized;
       if(closed)return;
-      speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{burstStartMs:modelTraits(reservation.provider).burstStartMs,prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:typeof renderReference==='function'}});
+      speaker=new AudioWorkletNode(context,'v-direct-speaker',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{burstStartMs:modelTraits(reservation.provider).burstStartMs,prefillMs:startBufferMs,prefillGrowMs:bufferGrowMs,prefillMaxMs:bufferMaxMs,renderReference:Boolean(probe)||typeof renderReference==='function'}});
     }
     speaker.port.postMessage({type:'output-mute',muted:outputMuted});speaker.port.postMessage({type:'clear',epoch});if(nativePaused)speaker.port.postMessage(yieldMessage(true));if(greetingHeld)speaker.port.postMessage({type:'hold',epoch});speaker.connect(context.destination);
     speaker.port.onmessage=({data:e})=>{
@@ -488,7 +613,14 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
         if(buffered)console.info('VTVAudio stats '+JSON.stringify({firstVoiceRenderMs:stats.dialToFirstRenderObservedMs,readyMs:stats.dialToReadyMs,firstPcmMs:stats.dialToFirstPcmMs,preconnected:connection?.preconnected===true}));
         reportStats();return;}
       if(e.epoch!==epoch)return;
-      if(e.type==='render-reference'){renderReference?.(e.buffer,e.sampleRate);return;}
+      if(probe&&e.type==='cursor'&&e.responseId===currentResponseId){
+        // 24 kHz source frames consumed at the audio-thread pause boundary.
+        const playedMs=Math.round(e.frames/24);
+        probeCursor=e.paused&&nativePause.probing?playedMs:undefined;
+        send({type:'playback.cursor',responseId:e.responseId,paused:e.paused,playedMs});
+        return;
+      }
+      if(e.type==='render-reference'){probe?.render(e.buffer);renderReference?.(e.buffer,e.sampleRate);return;}
       if(e.type==='error'){onError(Error('语音缓存过大，请重新拨号'));return;}
       if(e.type!=='playback')return;
       // Cumulative per call. A clear cannot erase a fast start followed by a gap.
@@ -496,6 +628,8 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
         stats.burstStarts=e.burstStarts;
         stats.burstUnderflows=e.burstUnderflows;
       }
+      if(probe&&reservation.pairedVoiceProbe===true&&currentResponseId&&!nativePaused&&
+          !outputComplete&&stats.queuedOutputBytes>0&&e.consumed===written)gapAt=performance.now();
       stats.queuedOutputBytes=Math.max(0,written-e.consumed)*2;stats.underflows=e.underflows;if(Number.isFinite(e.stretchedMs))stats.stretchedMs=e.stretchedMs;lastPlayedAt=e.lastPlayedAt;
       if(stats.queuedOutputBytes===0&&!e.playing)backendPlayback=false;
       activity(e.playing&&context.state==='running');reportBusy();
@@ -512,7 +646,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       pcmLevel=Math.sqrt(energy/Math.max(1,samples.length));pcmLevelAt=at;
       if(pcmLevel>=.02)stats.inputActiveFrames++;
       if(ready&&socket.readyState===WebSocket.OPEN){
-        if(nativeCourtesy)pause(nativePause.observe(frame,stats.queuedOutputBytes>0,at,outputComplete));
+        if(nativeCourtesy)pause(nativePause.observe(frame,stats.queuedOutputBytes>0||liveGap(at),at,outputComplete));
         if(localDuck)pause(nativePause.observe(frame,!backendPlayback&&stats.queuedOutputBytes>0,at)&&nativePause.quietMs<320);
         if(!nativeDuplex&&!inputGated&&backendOnset.observe(frame,backendPlayback&&stats.queuedOutputBytes>0)){
           if(backendResponseId){retiredResponses.add(backendResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);}
