@@ -228,9 +228,17 @@ def single_voice_ms(p):
     return round(count * 12 * FRAME_MS)
 
 
+def simultaneous(probs):
+    # The last three powerset classes explicitly represent pairs of
+    # simultaneous voices. Alternating solo speakers cannot add up to a
+    # pair, even if the model swaps its channel numbers between windows.
+    pair = probs[-18:, 4:].sum(axis=1)
+    return bool(pair.mean() >= .55 and np.count_nonzero(pair >= .50) >= 12)
+
+
 def stream(net, source, dest):
     ring = np.zeros(WINDOW, dtype=np.float32)
-    elapsed, previous = 0, {}
+    elapsed, previous, prior_pair = 0, {}, False
     while True:
         chunk = source.read(STEP * 2)
         if len(chunk) < STEP * 2:
@@ -240,9 +248,12 @@ def stream(net, source, dest):
         elapsed += STEP_MS
         edges = []
         span = 0
+        pair = False
         if elapsed >= 1200 and np.max(np.abs(ring[-18000:])) > .001:
             log_probs = net.run(None, {"x": ring[None, None, :]})[0][0]
-            p = np.exp(log_probs) @ POWERSET
+            probs = np.exp(log_probs)
+            pair = simultaneous(probs)
+            p = probs @ POWERSET
             span = min(elapsed, single_voice_ms(p))
             previous, mature = confirmed_endings(previous, elapsed, p, ring)
             if at_floor(p, ring):
@@ -257,8 +268,11 @@ def stream(net, source, dest):
             previous = {}
         # Acknowledge every block so the caller can discard a stale result.
         row = [elapsed, edges]
-        if span:
+        if pair and prior_pair:
+            row.extend((0, True))
+        elif span:
             row.append(span)
+        prior_pair = pair
         dest.write(json.dumps(row, separators=(",", ":")) + "\n")
         dest.flush()
 

@@ -22,6 +22,7 @@ export function installAudioTap({decodedMic=false, micLeadMs}={}) {
   // diagnosis only, pace it with the H5 binary fallback. [a,b,b] at
   // 24 kHz becomes [a,b] in Pcm24To16Resampler, with no rounding error.
   let original, sent=0, packets=0, first, last, gaps=0, primed=0;
+  let pairedVoiceProbe;
   window.WebSocket = class extends WebSocket {
     send(data) {
       if (!decodedMic || typeof data==='string') return super.send(data);
@@ -54,6 +55,7 @@ export function installAudioTap({decodedMic=false, micLeadMs}={}) {
         let e;
         try { e = JSON.parse(data); } catch { return; }
         const {type, responseId, codec} = e;
+        if (type==='reservation') pairedVoiceProbe=e.pairedVoiceProbe===true;
         if (decodedMic && type==='input.codec.ready') {
           // Keep this loopback socket on its PCM uplink. No change to
           // the downlink decoder, audio clock or playback observations.
@@ -105,6 +107,7 @@ export function installAudioTap({decodedMic=false, micLeadMs}={}) {
   };
 
   window.replay = {
+    pairedVoiceProbe: () => pairedVoiceProbe,
     ready: () => Boolean(mic && sounded && !playing && now() - sounded > 380),
     ended: () => ended,
     feed(base64) {

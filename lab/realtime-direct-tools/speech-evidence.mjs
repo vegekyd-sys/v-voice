@@ -97,6 +97,8 @@ export function createSpeechEvidence({sampleRate = 16_000} = {}) {
     window.copyWithin(0, frame); filled = frame;
   }
   return {
+    // The browser supplies complete 24 kHz frames as signed samples.
+    pushSamples(samples) { for (let i=0; i<samples.length; i++) sample(samples[i]); },
     push(pcm) {
       let bytes = pcm;
       if (odd !== null) { bytes = Buffer.concat([Buffer.from([odd]), pcm]); odd = null; }
@@ -105,6 +107,25 @@ export function createSpeechEvidence({sampleRate = 16_000} = {}) {
       if (whole < bytes.length) odd = bytes[whole];
     },
     at: () => frames * FRAME_MS,
+    // Only for deciding whether to wait for *another* ASR item. A quiet
+    // periodic bed can pass the ordinary vowel check indefinitely. Look
+    // for a voiced rise or a syllable's worth of new energy above the
+    // recent quiet floor. Never apply this test to recognized words.
+    aboveAmbient(startMs) {
+      const base=Math.max(0,frames-4000/FRAME_MS);
+      if (frames-base<2000/FRAME_MS) return true;
+      const recent=[];
+      for (let i=base;i<frames;i++) recent.push(Math.round(levels[i%KEEP_FRAMES]));
+      recent.sort((a,b)=>a-b);
+      const ambient=recent[Math.floor(recent.length*.2)];
+      let raised=0;
+      for(let i=Math.max(base,Math.floor(startMs/FRAME_MS));i<frames;i++) {
+        const slot=i%KEEP_FRAMES, db=Math.round(levels[slot]);
+        if (voiced[slot] && db>=Math.min(-50,ambient+6)) return true;
+        if (db>=ambient+6 && ++raised*FRAME_MS>=VOICE_RUN_MS) return true;
+      }
+      return false;
+    },
     between(startMs, endMs) {
       const first = Math.max(0, frames - KEEP_FRAMES, Math.floor(startMs / FRAME_MS)), last = Math.min(frames, Math.ceil(endMs / FRAME_MS));
       let count = 0, run = 0, longest = 0, peak = -Infinity;

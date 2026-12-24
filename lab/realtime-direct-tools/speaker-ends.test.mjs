@@ -7,14 +7,14 @@ import {createSpeechEvidence} from './speech-evidence.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
 import {observeRoom} from './ultra-room.mjs';
 
-function worker() {
+function worker(onOverlap) {
   let time = 0;
   const edges = [], failures = [], child = new EventEmitter();
   child.stdin = new PassThrough();
   child.stdout = new PassThrough();
   child.kill = () => child.emit('close');
   const monitor = watchSpeakerEnds({
-    launch: () => child, now: () => time, onEdge: e => edges.push(e),
+    launch: () => child, now: () => time, onEdge: e => edges.push(e), onOverlap,
     onUnavailable: () => failures.push(time),
   });
   const ack = (at, lags = []) => child.stdout.write(JSON.stringify([at, lags])+'\n');
@@ -24,6 +24,22 @@ function worker() {
   };
   return {child, monitor, edges, failures, ack, send, advance(ms) { time += ms; }};
 }
+
+test('a fresh pair is neither an endpoint nor a single voice, late pairs are ignored',()=>{
+  const pairs=[],w=worker(t=>pairs.push(t));
+  for(let ms=80;ms<1280;ms+=80)w.send(ms);
+  w.monitor.push(Buffer.alloc(160*32));
+  w.child.stdout.write('[1280,[],0,true]\n');
+  assert(!w.monitor.covers(1220,1280));
+  w.advance(180);
+  w.child.stdout.write('[1360,[],0,true]\n');
+  assert.deepEqual(pairs,[1280]);
+  assert.deepEqual(w.edges,[]);
+  assert.deepEqual(w.failures,[]);
+  w.monitor.push(Buffer.alloc(80*32));
+  w.child.stdout.write('[1440,[],400,true]\n');
+  assert.equal(w.failures.length,1);
+});
 
 test('an acoustic worker handles arbitrary PCM and pipe boundaries, without a transcript', () => {
   const {child, monitor, edges, failures, send} = worker();
@@ -125,7 +141,7 @@ function speech(ms,amplitude=5000) {
   return buf;
 }
 
-async function bridge(t, {endWindowMs=400, silent=false, unavailable=false, covers}={}) {
+async function bridge(t, {endWindowMs=400, silent=false, unavailable=false, covers,speakerTurns=false,focused=false}={}) {
   const streams=[], uploads=[], local=[], logs=[], actions=[], transcripts=[], gaps=[];
   let receiver;
   const b=new UltraVoiceBridge({
@@ -135,12 +151,14 @@ async function bridge(t, {endWindowMs=400, silent=false, unavailable=false, cove
     endWindowMs, speculateMs:0,
     createAsr(options) {
       streams.push(options);
-      return {connect:async()=>{},append(x,extra){
+      return {speakerTurns,connect:async()=>{},append(x,extra){
         uploads.push(x);
         if (extra?.pauseMs) gaps.push(extra.pauseMs);
       },close(){}};
     },
     room:()=>({push:x=>local.push(x),overlaps:()=>[],close(){},
+      watchActivity:()=>({isolating:()=>focused,frame:pcm=>pcm,drain:()=>Buffer.alloc(0),
+        relation(){},current(){},ended(){return false;},close(){}}),
       watchEnds(cb) {
         if (unavailable) throw Error('unavailable');
         receiver=cb;
@@ -167,6 +185,22 @@ async function bridge(t, {endWindowMs=400, silent=false, unavailable=false, cove
     brief:at=>receiver?.onEdge(speakerExtent(at,240)),
     gap:at=>receiver?.onEdge(speakerExtent(at,320))};
 }
+
+test('wordless LiveTranslate drafts can use a sustained measured speaker stop without committing text or tools',async t=>{
+  for (const speakerTurns of [false,true]) {
+    const {b,draft,receive,signal,gaps,actions,transcripts}=await bridge(t,{speakerTurns});
+    const preview={...draft,words:undefined,end_time:2400,text:'en cours'};
+    receive(preview);
+    signal(2400,1880);
+    assert.deepEqual(gaps,[]);
+    signal(2400,1680);
+    signal(2400,1680);
+    assert.deepEqual(gaps,speakerTurns?[1280]:[]);
+    assert.deepEqual(actions,[]);
+    assert.deepEqual(transcripts,[]);
+    b.close();
+  }
+});
 
 function splitPhrase() {
   const span=(code,start,end,last,text)=>({
@@ -468,6 +502,20 @@ test('an onset can flush undrafted speech before the new frame with no change to
       r.receive({start_time:5600+640,end_time:6300+640,text:'下一位。',definite:true,additions:{speaker_id:'1'}});
       assert.equal(r.b.finalEnd,6300);
     }
+  }
+});
+
+test('a rise in the raw mix cannot split a new word when ASR hears separated audio',async t=>{
+  for(const focused of [false,true]){
+    const r=await bridge(t,{speakerTurns:true,focused});
+    r.b.sendAudio(speech(600));
+    r.packet(splitPhrase().prefix);
+    r.b.sendAudio(speech(2600,400));
+    const next=speech(20);
+    r.b.sendAudio(next);
+    assert.deepEqual(r.gaps,focused ? []:[1280]);
+    assert.deepEqual(r.uploads.at(-1),next);
+    assert.equal(r.streams.length,1);
   }
 });
 

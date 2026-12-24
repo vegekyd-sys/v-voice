@@ -5380,3 +5380,36 @@ test('Ultra group call projects ASR speaker IDs and a silent verdict over the iO
   assert.equal(effects().findLast(e=>e.people).people.length,2);
   assert(!f.client.sent.some(v=>v.type==='listening.state'));
 });
+
+test('Ultra candidate negotiates reversible playback only on opted-in calls',async t=>{
+ for (const agentFloor of [false,true]) {
+  const f=await fixture(undefined,'ultra',{nativeRuntimeVersion:1,nativePlaybackPolicy:'assisted',
+   floorJudge:async()=>({toV:true}),ultra:{agentFloor,asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};}, async *chat(){},async speak(){}}});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.reservation.nativeRuntime.playback.localPause,true);
+  assert.equal(f.reservation.nativeRuntime.playback.speechYield,agentFloor?undefined:'duck');
+  assert.equal(f.reservation.nativeSpeechYield,agentFloor?undefined:'duck');
+ }
+});
+
+test('the acoustic pause is a personal web Ultra opt-in only',async t=>{
+ for(const [agentFloor,nativeRuntimeVersion,unidentified,expected,floorOverSpeech=true] of [
+   [true,undefined,false,'pause'],[false,undefined,false,undefined],
+   [true,1,false,undefined],[true,undefined,true,undefined],[true,undefined,false,undefined,false]
+ ]){
+  const f=await fixture(undefined,'ultra',{nativeRuntimeVersion,unidentified,nativePlaybackPolicy:'assisted',
+    traitsFor:model=>({...currentTraits(model),floorOverSpeech}),
+    floorJudge:async()=>({toV:true}),ultra:{agentFloor,pairedVoiceProbe:true,asrKey:'fixture',speculateMs:0,
+    createAsr(){return {connect:async()=>{},append(){},close(){}};}, async *chat(){},async speak(){}}});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.reservation.localSpeechYield,expected);
+  assert.equal(f.reservation.pairedVoiceProbe,expected==='pause'?true:undefined);
+  const media=f.audit.find(e=>e.type==='call.media');
+  const active=agentFloor&&!unidentified&&floorOverSpeech;
+  assert.equal(media.agentFloor,active?true:undefined);
+  assert.equal(media.localProbe,active?expected==='pause':undefined);
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.cursor',responseId:'foreign',paused:true,playedMs:10})),false);
+  assert(!f.audit.some(e=>e.type==='client.playback-cursor'));assert.equal(f.client.readyState,1);
+ }
+});

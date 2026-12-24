@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createUltraSpeech, ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {observeRoom} from './ultra-room.mjs';
 import {TOOLS} from './tools.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
@@ -162,6 +163,41 @@ test('the caller speaking over V stops V; a short backchannel and V\'s own echo 
   await settle();
   assert.equal(h.done[0].status, 'cancelled');
   assert.ok(h.bridge.history.some(m => m.role === 'assistant' && m.content.includes('被打断')) || h.bridge.mergeNext === '讲讲计划');
+});
+
+test('Ultra decides a room interruption between streaming clauses, even with an empty playout buffer', async t=>{
+  for(const addressed of [false,true]){
+    const gate=Promise.withResolvers(), waiting=Promise.withResolvers(), verdicts=[];
+    const voice=Object.assign(({signal})=>({serial:true,close(){},async speak(text,{onPcm}){
+      if(text==='第二句。'){waiting.resolve();await gate.promise;}
+      if(!signal.aborted)onPcm(Buffer.from(text));
+    }}),{warm(){},release(){}});
+    const h=harness({replies:[
+      [{type:'text',text:'[lang:fr]Bonjour ![lang:zh]第二句。'}],
+      [{type:'text',text:addressed?'好，停下。':'-'}],
+      [{type:'text',text:'-'}],
+    ],options:{room:()=>({push(){},close(){},overlaps:()=>[]}),speech3:{forVoice:()=>voice},
+      floorAnswer:answer=>{verdicts.push(answer);return false;}}});
+    t.after(()=>{gate.resolve();h.bridge.close();});
+    await h.bridge.connect();
+    h.say('讲两句');
+    await waiting.promise;
+    await tick();
+    assert.equal(h.audio.length,1);
+    const first=h.bridge.response;
+    h.say('有人说话了',{final:false});
+    assert.equal(h.clears.length,0);
+    assert.equal(first.live,true);
+    h.say('有人说话了。');
+    await settle();
+    assert.deepEqual(verdicts,[addressed]);
+    if(!addressed)assert.equal(h.bridge.response,first);
+    gate.resolve();await settle();
+    assert.deepEqual(h.audio.map(e=>e.pcm.toString()),['Bonjour !',addressed?'好，停下。':'第二句。']);
+    assert.equal(h.clears.length,Number(addressed));
+    if(addressed)assert.equal(h.clears[0].reason,'addressed');
+    h.bridge.close();
+  }
 });
 
 test('a short word over V is never dropped: over V\'s speech Ultra weighs it, V going on meanwhile', async () => {
@@ -376,6 +412,28 @@ const advance = async (t, ms = 0) => {
   t.mock.timers.tick(ms);
   await new Promise(resolve => setImmediate(resolve));
 };
+
+test('a silent lookup learns only on its own audible receipt, and never after a turn change',async t=>{
+  for (const stale of [false,true]) {
+    const h=harness({options:{agentFloor:true,floorAnswer(){},room:()=>({push(){},close(){},overlaps:()=>[]})},
+      replies:[searchRound,[{type:'text',text:'周五有雨。'}]]});
+    const b=h.bridge;
+    t.after(()=>b.close());
+    await b.connect();
+    b.sendAudio(pcm(vowel(1.6,-24,160)));
+    b.heard({body:{result:{utterances:[{text:'查查周五天气',definite:true,start_time:0,end_time:1600}]}}});
+    await settle();
+    const origin=b.roomTurn;
+    assert.ok(origin?.used);
+    assert(!origin.answered);
+    assert.equal(h.audio.length,0);
+    if(stale)b.roomTurn={id:'another'};
+    b.submitToolResult('pending',{result:'周五有雨'});
+    await settle();
+    assert.ok(h.audio.length>0);
+    assert.equal(Boolean(origin.answered),!stale);
+  }
+});
 
 test('acoustic pauses start one draft; neither active speech nor a lagging fragment starts a request', async t => {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
@@ -1930,4 +1988,315 @@ test('Ultra standard transport changes only the Fireworks endpoint and keeps pro
  assert.deepEqual(fast.provider,{only:['fireworks/ultrafast'],allow_fallbacks:false});
  assert.deepEqual(standard,{...fast,provider:{only:['fireworks'],allow_fallbacks:false}});
  assert.deepEqual(standard.reasoning,{effort:'low'});
+});
+
+test('agent holds an unrelated report while another voice continues across the end of playback',async t=>{
+  const h=harness({tools:[DELEGATE],options:{agentFloor:true,floorAnswer:()=>false},
+    replies:[accepted,[{type:'text',text:'八。'}],[{type:'text',text:taskReply.spokenSummary}]]});
+  const b=h.bridge;
+  t.after(()=>b.close());
+  await b.connect();
+  h.say('请核对评审记录');await settle();
+  b.beginBackgroundTool('task1','核对评审记录');
+  b.playbackState(true);
+  b.completeBackgroundTool('task1',taskReply,{whole:true});
+  b.partial('三加');
+  b.input.competing=true;
+  b.room={changed:()=>true,reset(){},close(){}};
+  b.playbackState(false);
+  await settle();
+  b.room=null;
+  assert.equal(h.requests.length,1);
+  b.utteranceEnded('三加五呢？');
+  await settle();
+  assert.deepEqual(wordsOf(h),['好，我去查。','八。',taskReply.spokenSummary]);
+  assert.equal(h.calls.length,1);
+});
+
+test('a provisional speaker change cannot publish a draft over the same caller finishing a question',async t=>{
+  const h=harness({options:{agentFloor:true,floorAnswer:()=>false},
+    replies:[[{wait:6},{type:'text',text:'这是一座城市。'}],[{type:'text',text:'这里的人通常骑车。'}]]});
+  const b=h.bridge;
+  t.after(()=>b.close());
+  await b.connect();
+  b.utteranceEnded('说说这座城');
+  b.room={competing:()=>true,close(){}};
+  b.partial('这里的居民');
+  b.room=null;
+  await settle();
+  assert.deepEqual(h.audio,[]);
+  b.utteranceEnded('这里的居民怎么通勤？');
+  await settle();
+  assert.equal(h.requests.at(-1).messages.at(-1).content,'说说这座城，这里的居民怎么通勤？');
+  assert.deepEqual(wordsOf(h),['这里的人通常骑车。']);
+});
+
+test('only the first confirmed foreground turn can leave a wholly declined opening out of the request',t=>{
+  for (const mode of ['opening','same voice','no rise','older voice','waiting','overlap','draft','mixed',
+    'changed','answered','played','lookup','tool','reset','provider','floor','closed']) {
+    const b=harness({options:{agentFloor:mode!=='floor',floorAnswer(){}}}).bridge;
+    const evidence={between(a,c){return {voicedMs:c-a,peakDb:a<10000||mode==='no rise'?-34:-19};}};
+    const room=b.room=observeRoom({speakerTurns:mode!=='provider',evidence,
+      tracker:{push(){},close(){},overlaps:(a,c)=>[{ms:c-a,segment:{id:'x',speakerId:'mix'}}]}});
+    t.after(()=>b.close());
+    b.asr={speakerTurns:true,close(){}};
+    b.history.push({role:'assistant',content:'早安。'});
+    const add=(start,end,person,text,playing=false)=>{
+      room.push(Buffer.alloc((end-start)*32));
+      room.hear({start,end,text,playing,final:true,utterance:{additions:{source:'livetranslate',speaker_id:person}}});
+      const turn=room.accepted('t'+start),m={role:'user',content:text};
+      b.history.push(m);
+      room.remember(m,turn);
+      return turn;
+    };
+    const a=add(0,5000,mode==='older voice'?3:1,'first');
+    if (mode==='answered') room.answered(a,'x');
+    else if(mode!=='waiting')room.aside(a);
+    if(mode==='mixed')a.mixed=[1,2];
+    if(mode==='changed')b.history.at(-1).content+=' changed';
+    if(mode==='played')b.history.push({role:'assistant',content:'yes'});
+    if(mode==='tool')b.history.push({role:'assistant',content:'',tool_calls:[{id:'q',type:'function',function:{name:'web_search',arguments:'{}'}}]},
+      {role:'tool',tool_call_id:'q',content:'value'});
+    const muted=add(5000,10000,1,'second');
+    room.aside(muted);
+    const front=add(10000,12500,mode==='same voice'?1:2,'bonjour',mode==='overlap');
+    if (mode==='reset')room.reset();
+    if (mode==='closed')room.close();
+    const initial=structuredClone(b.history);
+    const request=b.messagesWith(mode==='draft'?{role:'user',content:'next'}:null,mode==='lookup'?'lookup':undefined);
+    assert.deepEqual(b.history,initial,mode);
+    assert.ok(request.some(m=>m.content==='早安。'),mode);
+    const users=request.filter(m=>m.role==='user').map(m=>m.content);
+    assert.ok(users.some(x=>x.includes('bonjour')),mode);
+    assert.equal(users.some(x=>x.includes('first')),mode!=='opening',mode);
+    assert.equal(users.some(x=>x.includes('second')),mode!=='opening',mode);
+    if(mode==='tool')assert.ok(request.some(m=>m.role==='tool'&&m.content==='value'));
+    if(mode==='opening'){
+      assert.equal(users.length,1);
+      assert.match(users[0],/前景人声.*bonjour/);
+      room.answered(front,'play');
+      const later=b.messagesWith().filter(m=>m.role==='user');
+      assert.equal(later.length,3);
+      assert.match(later[0].content,/first/);
+      assert.match(later[1].content,/second/);
+    }
+  }
+});
+
+test('a late final in a busy room does not start another entire correction window', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const b=Object.create(UltraVoiceBridge.prototype);
+  b.asr={contextualListening:true};
+  b.evidence={at:()=>5200};
+  b.room={multiple:()=>true,referenceSpeaking:()=>false};
+  const fresh=()=>({controller:new AbortController()});
+  let r=fresh();
+  const stale=b.nextRecognition(r,3200);
+  assert.equal(r.nextWords,undefined);
+  await stale;
+  r=fresh();
+  const middle=b.nextRecognition(r,4000);
+  t.mock.timers.tick(399);
+  assert.equal(typeof r.nextWords,'function');
+  t.mock.timers.tick(1);
+  assert.equal(r.nextWords,undefined);
+  await middle;
+  // A genuine reference continuing, a single voice and the old path
+  // retain the full correction opportunity, including across an epoch.
+  for(const reason of ['reference','single','disabled','invalid','absent']) {
+    b.asr.contextualListening=reason!=='disabled';
+    b.room.multiple=()=>reason!=='single';
+    b.room.referenceSpeaking=()=>reason==='reference';
+    r=fresh();
+    const p=b.nextRecognition(r,reason==='invalid'?6400:reason==='absent'?null:3200);
+    t.mock.timers.tick(1599);
+    assert.equal(typeof r.nextWords,'function',reason);
+    r.controller.abort();
+    assert.equal(r.nextWords,undefined);
+    await p;
+  }
+});
+
+test('a raw provider onset only warms a spare transport before the delayed first word',()=>{
+  const b=Object.create(UltraVoiceBridge.prototype),opens=[];
+  let pending=false;
+  const mic=x=>x-100;
+  b.ready=true; b.asrClock={mic}; b.finalEnd=240;
+  b.asr={contextualListening:true,append(){},pendingAfter(t,clock){
+    assert.equal(t,240);assert.equal(clock,mic);return pending;
+  }};
+  b.openSpeech={warm:e=>opens.push(e)};
+  const send=()=>b.sendAudio(Buffer.alloc(640));
+  send();
+  pending=true;
+  send();send();
+  assert.deepEqual(opens,[{speaking:true}]);
+  pending=false;send();
+  pending=true;send();
+  assert.equal(opens.length,2);
+  for(const reason of ['held','closed','input','disabled','speaking']){
+    pending=false;send();
+    b.held=reason==='held';b.closed=reason==='closed';
+    b.clientPlaying=reason==='speaking';
+    b.asr.contextualListening=reason!=='disabled';
+    b.input=reason==='input'?{}:null;
+    pending=true;send();
+    b.held=b.closed=b.clientPlaying=false;b.input=null;b.asr.contextualListening=true;
+  }
+  assert.equal(opens.length,2);
+  assert.equal(b.response,undefined);
+  assert.equal(b.floor,undefined);
+  // A probe failure is not a media failure and never retries every frame.
+  pending=false;send();
+  b.openSpeech.warm=()=>{opens.push(false);throw Error('unavailable')};
+  pending=true;send();send();
+  assert.equal(opens.length,3);
+});
+
+test('an isolated arrival is not talked over on a stale fast keep; a second keep or a final remains authoritative',async()=>{
+  // The first draft is all that the recognizer has emitted at 1520ms.
+  // Someone new can be speaking loudly without matching the last caller.
+  for (const mode of ['new','extended','other activity','floor ended','quiet read','old path','no device pause','prior in progress','no recent voice','late']) {
+    const resumed=[],answers=['K',mode==='extended'?'K':'R'];
+    let at=2230;
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{history:[],input:{start:450,end:1520},clientPlaying:mode!=='floor ended',
+      asr:{contextualListening:mode!=='old path',speakerTurns:true,preserveMix:true},
+      chat:async function*(){yield {type:'text',text:answers.shift()};},now:()=>at,
+      request:{pausedOnDevice:()=>mode!=='no device pause',resumePlaying:id=>{resumed.push(id);return true;}},
+      room:{multiple:()=>true,backgroundTail:()=>mode==='other activity',referenceSpeaking:()=>false},
+      evidence:{at:()=>mode==='late'?7000:at,aboveAmbient:()=>true,
+        between:(lo,hi)=>{
+          const active=hi<=450 ? mode==='prior in progress' : mode!=='no recent voice'||lo<=500;
+          return {frames:Math.floor((hi-lo)/20),voice:active,voicedMs:active?200:0,peakDb:active?-18:-63};
+        }}});
+    const x=b.beginOverlap({responseId:'line',said:'Some background',ahead:'More follows'});
+    await x.observe('One idea',mode==='quiet read');
+    const wait=['new','extended','old path'].includes(mode);
+    assert.deepEqual(resumed,wait?[]:['line'],mode);
+    if (!wait) continue;
+    x.retryKeep();
+    assert.deepEqual(resumed,[],mode);
+    if (mode==='extended') {
+      at+=360;
+      await x.observe('One idea is to return');
+      assert.deepEqual(resumed,['line']);
+    } else {
+      x.close('Can I ask something else?');
+      assert.equal(await x.decide('Can I ask something else?',new AbortController().signal),'reply');
+      assert.deepEqual(resumed,[]);
+    }
+  }
+});
+
+test('a fast keep for a bed cannot restart over a new voice straddling this cursor',async()=>{
+  for (const mode of ['arrival','second keep','earlier line','stale','flat','impulse','went quiet',
+    'no cursor','already playing','closed','old path','final','took floor']) {
+    const calls=[];
+    let at=5200;
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{enableAgentFloor:true,history:[],clientPlaying:true,playbackWaiters:new Set(),flushResult(){},
+      input:{start:3210,end:5140},asr:{contextualListening:true,speakerTurns:true,preserveMix:mode!=='old path'},
+      chat:async function*(){yield {type:'text',text:'K'};},now:()=>at,
+      request:{pausedOnDevice:()=>mode!=='already playing',resumePlaying:id=>{calls.push(id);return true;}},
+      room:{multiple:()=>true,backgroundTail:()=>true,referenceSpeaking:()=>false},
+      evidence:{at:()=>at,aboveAmbient:()=>true,between(a,z){
+        const quiet=mode==='went quiet' && a>=5220;
+        const strong=a>=4740 && mode!=='flat' && (mode!=='impulse'||a<4840);
+        return {frames:Math.floor((z-a)/20),voice:!quiet,voicedMs:quiet?0:z-a,peakDb:quiet?-70:strong?-14:-30};
+      }}});
+    if(mode!=='no cursor') b.playbackCursor(mode==='earlier line'?'old':'line',true,520);
+    if(mode==='closed') b.playbackCursor('line',false,520);
+    if(mode==='took floor') { b.playbackState(false);b.clientPlaying=true; }
+    // A pending ASR input retires a courtesy probe, not the cursor.
+    if (b.courtesy) b.checkCourtesy();
+    at+=mode==='stale'?1800:600;
+    const x=b.beginOverlap({responseId:'line',said:'A garden',ahead:'There is a stream.'});
+    await x.observe('The forecast',mode==='final');
+    const pending=['arrival','second keep'].includes(mode);
+    assert.deepEqual(calls,pending?[]:['line'],mode);
+    x.retryKeep();
+    assert.deepEqual(calls,pending?[]:['line'],mode);
+    if(mode==='second keep') {
+      await x.observe('The forecast is out');
+      assert.deepEqual(calls,['line']);
+    }
+    if(mode==='arrival') {
+      x.close('The forecast');
+      assert.equal(await x.decide('The forecast',new AbortController().signal),'keep');
+    }
+  }
+});
+
+test('a late first draft covering an independent paused voice waits for a full read, not a stale pause',async()=>{
+  for (const mode of ['bed','quiet start','second read','later stress','short vowel','scattered','one click','quiet review','no longer paused','wrong line',
+    'flat bed','no intervening speech','too early','expired','stale end','ongoing bed','disabled']) {
+    const calls=[], s=5200;
+    let at=s;
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{enableAgentFloor:true,history:[],clientPlaying:true,playbackWaiters:new Set(),flushResult(){},
+      input:{start:3100,end:s+(mode==='too early'?-80:mode==='expired'?4000:2600)},
+      asr:{contextualListening:true,speakerTurns:true,preserveMix:mode!=='disabled'},
+      chat:async function*(){yield {type:'text',text:'K'};},now:()=>at,
+      request:{pausedOnDevice:()=>mode!=='no longer paused',resumePlaying:id=>{calls.push(id);return true;}},
+      room:{multiple:()=>true,backgroundTail:()=>true,referenceSpeaking:()=>false},
+      evidence:{at:()=>at,aboveAmbient:()=>true,between(a,z){
+        const rest=mode==='quiet start' && z<=s-340;
+        const quiet=rest || (mode==='no intervening speech' && a>=s+900);
+        const strong=a>=s-340 && mode!=='flat bed' && (mode==='ongoing bed'||a<s+2600);
+        const later=mode==='later stress'||mode==='one click';
+        const stressed=a<s+(mode==='one click'?960:1120) && z>s+880;
+        const peakDb=quiet?-70:!later?(strong?-14:-29):
+          stressed?-13:strong?-20:a>=s+2600?-24:-29;
+        if ((mode==='short vowel'||mode==='scattered') && a===s+2000 && z===s+2600)
+          return {frames:30,voice:mode==='short vowel',voicedMs:120,runMs:mode==='short vowel'?80:20,peakDb};
+        return {frames:Math.floor((z-a)/20),voice:!quiet,voicedMs:quiet?0:z-a,peakDb};
+      }}});
+    b.playbackCursor(mode==='wrong line'?'old':'line',true,520);
+    if(b.courtesy) b.checkCourtesy();
+    at+=mode==='expired'||mode==='stale end'?4600:3200;
+    const x=b.beginOverlap({responseId:'line',said:'A garden',ahead:'There is a stream.'});
+    await x.observe('The forecast',mode==='quiet review');
+    const wait=['bed','quiet start','second read','later stress','short vowel'].includes(mode);
+    assert.deepEqual(calls,wait?[]:['line'],mode);
+    x.retryKeep();
+    assert.deepEqual(calls,wait?[]:['line'],mode);
+    if(mode==='second read'){
+      await x.observe('The forecast continues');
+      assert.deepEqual(calls,['line']);
+    } else if(wait) {
+      x.close('The forecast');
+      assert.equal(await x.decide('The forecast',new AbortController().signal),'keep');
+    }
+  }
+});
+
+test('a late verdict predating an independent paused arrival leaves a bounded chance for the pending words',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const scenario of ['partial','expiry','abort','same bed','before only','no item','played','earlier','covered','stale','not a keep','disabled']) {
+    const start=5600, at=start+(scenario==='stale'?4800:3000);
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{
+      enableAgentFloor:true,clientPlaying:true,
+      asr:{contextualListening:true,speakerTurns:true,preserveMix:scenario!=='disabled',
+        pendingAfter:()=>scenario!=='no item'},
+      room:{multiple:()=>true,referenceSpeaking:()=>false},
+      request:{pausedOnDevice:()=>scenario!=='played'},
+      pauseCursor:{id:scenario==='earlier'?'other':'line',start},
+      evidence:{at:()=>at,between(a,z){
+        const strong=scenario!=='same bed' && a>=start-240 && z<=start+(scenario==='before only'?0:800);
+        return {voice:true,voicedMs:z-a,peakDb:strong?-15:-29};
+      }},
+    });
+    const r={controller:new AbortController()};
+    const p=b.nextRecognition(r,scenario==='covered'?start+500:start-240,scenario==='not a keep'?undefined:'line');
+    if(['partial','expiry','abort'].includes(scenario)) {
+      assert.equal(typeof r.nextWords,'function',scenario);
+      if(scenario==='partial')r.nextWords();
+      if(scenario==='abort')r.controller.abort();
+      if(scenario==='expiry')t.mock.timers.tick(1600);
+    }
+    assert.equal(r.nextWords,undefined,scenario);
+    await p;
+  }
 });

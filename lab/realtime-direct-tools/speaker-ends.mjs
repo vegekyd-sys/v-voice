@@ -43,7 +43,7 @@ export function speakerExtent(at, extent) {
   return {at, stop:at-lag, onset:at-start};
 }
 
-export function watchSpeakerEnds({python, model, onEdge, onUnavailable, onReady, offsetMs = 0, launch = spawn,
+export function watchSpeakerEnds({python, model, onEdge, onOverlap, onUnavailable, onReady, offsetMs = 0, launch = spawn,
   now = () => performance.now()}) {
   const child = launch(python, ['-u', path, model], {
     stdio: ['pipe','pipe','ignore'],
@@ -77,8 +77,9 @@ export function watchSpeakerEnds({python, model, onEdge, onUnavailable, onReady,
       while (!closed && (end = buffer.indexOf('\n')) >= 0) {
         const row = JSON.parse(buffer.slice(0, end));
         buffer = buffer.slice(end + 1);
-        if (!Array.isArray(row) || (row.length !== 2 && row.length !== 3)) return unavailable();
+        if (!Array.isArray(row) || row.length<2 || row.length>4) return unavailable();
         const [at, lags, single = 0] = row;
+        if (row.length===4 && (row[3]!==true || single!==0 || at<1280)) return unavailable();
         if (!Number.isInteger(single) || single < 0 || single > Math.min(6000, at)) return unavailable();
         if (!pending.length || at !== read + step || !Array.isArray(lags) || lags.length > 3)
           return unavailable();
@@ -95,6 +96,7 @@ export function watchSpeakerEnds({python, model, onEdge, onUnavailable, onReady,
           onReady = null;
         }
         span = single;
+        if (row[3]) onOverlap?.(at+offsetMs);
         for (const edge of edges) {
           edge.at += offsetMs;
           edge.stop += offsetMs;
