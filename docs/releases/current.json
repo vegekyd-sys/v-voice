@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-continuity-20261224",
-  "version": "voice-ultra-continuity.20261224.1",
-  "entryCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
-  "deviceEntryCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
-  "filesSha256": "ce5c8b2a9a87af1de8743c0964d829351597851c051779acce8f5ecbe6aa34df",
-  "registration": "voice-ultra-continuity-20261224/release.json",
-  "previousEntryCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
+  "release": "voice-ultra-speak-act-20261225",
+  "version": "voice-ultra-speak-act.20261225.1",
+  "entryCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
+  "deviceEntryCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
+  "filesSha256": "8412c718ab9d0d3ce341f604b02340dcf69bee021361b1c0ef6e2280eaeb9b0d",
+  "registration": "voice-ultra-speak-act-20261225/release.json",
+  "previousEntryCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-25T00:02:39+08:00",
-  "runtimeDifference": "Ultra 在启用 Opus 时保持备用 HTTP 压缩；连接变慢时可按序提前准备下一分句，取消时丢弃未播放内容。新增慢分句的供音、传输与解码耗时诊断。"
+  "validatedAt": "2026-12-25T20:58:34+08:00",
+  "runtimeDifference": "Ultra 允许模型在调用工具时同时选择简短接话或沉默，接话与工具并行；同轮避免重复，快速结果可撤销尚未发声的接话。接话字段不传给执行端。"
 }

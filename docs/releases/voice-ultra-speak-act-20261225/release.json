@@ -1,0 +1,33 @@
+{
+  "version": "voice-ultra-speak-act.20261225.1",
+  "verifiedAt": "2026-12-25T20:58:34+08:00",
+  "sourceCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
+  "mergePRs": [
+    482
+  ],
+  "previousRunningCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
+  "filesSha256": "8412c718ab9d0d3ce341f604b02340dcf69bee021361b1c0ef6e2280eaeb9b0d",
+  "iosShellRevision": "d043c1b93489d3f41d73817e8fb682f546b3a78a609074a572665a6e8a211461",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2026-12-25 20:57:47 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2026-12-25 20:57:52 CST"
+    }
+  },
+  "validation": [
+    "主分支 Voice、Android TV 检查通过。正式包 388 个文件对比验收包，仅设备包的源提交元数据不同。网页和设备节点恢复接入；提交、文件摘要及 iOS 共用页面修订一致。Gateway 身份与私有配置保持不变。",
+    "网页、电视、iOS 共用资源与发布包比对通过。手机与桌面尺寸浏览器可以展开、滚动及关闭「Ultra｜边说边做」，上一条更新仍可查阅。",
+    "独立回归包含多工具去重、接话字段与执行参数隔离、工具先返回时撤销尚未输出的接话、首个音频包之后收到结果仍保留接话，以及取消后不再输出旧音频。候选实拨的三次查询都有接话记录。"
+  ],
+  "limits": [
+    "接话由模型自主决定；快速返回时可直接回答。服务端输出首包不等于客户端听到声音。切换后未发起生产真机实拨。",
+    "本次不改打断策略、多人过滤、后台任务取消语义或权限；未发布原生 App 或固件。"
+  ]
+}
