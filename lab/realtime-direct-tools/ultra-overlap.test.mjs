@@ -160,3 +160,17 @@ test('a reversible fast keep is not a final instruction to discard the utterance
     assert.equal(resumed.length,mode==='pending'?0:1);
   }
 });
+test('only a live matching positive preview can ask to yield; keep and uncertain leave transport alone',async()=>{
+ for(const answer of ['K','U','R','L','stale','closed']){
+  const gate=Promise.withResolvers(),yielded=[];
+  const overlap=createOverlap({agentYield:true,openRoom:true,now:()=>0,recent:[],position:{responseId:'line'},choices:[],
+   chat:async function*(){yield {type:'text',text:await gate.promise};},normalize:v=>v,
+   previewYield:id=>yielded.push(id),resume:()=>true,report:()=>{}});
+  const pending=overlap.observe('a');
+  if(answer==='stale')overlap.partial('ab');
+  if(answer==='closed')overlap.close();
+  gate.resolve(['stale','closed'].includes(answer)?'R':answer);
+  await pending;overlap.close();
+  assert.deepEqual(yielded,['R','L'].includes(answer)?['line']:[]);
+ }
+});

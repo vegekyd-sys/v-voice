@@ -1,6 +1,6 @@
 import {EXPRESSION, createExpressionReader} from './seed3-expression.mjs';
 import {measuredCharacters} from './playback-position.mjs';
-import {createOverlap, interruptedContinuation, overlapContext} from './ultra-overlap.mjs';
+import {createOverlap, readInterruption, interruptedContinuation, overlapContext} from './ultra-overlap.mjs';
 import {observeRoom,roomUtterances,recognitionClock,tentativeSpeech,riseAcrossPause,sustainedFade} from './ultra-room.mjs';
 // Ultra as the voice model (model id 'ultra'): no speech-to-speech model in the call. The caller's speech is
 // recognised as it comes (Volcengine streaming ASR), DeepSeek Flash answers each turn with the
@@ -631,7 +631,7 @@ export class UltraVoiceBridge {
     // Words with no voice under them (the phone rubbing on clothes, 12-12 call 1b2f4566): checked against the sound
     // itself (speech-evidence.mjs). 'drop': they neither stop V nor are answered; 'log': only recorded; 'off'.
     this.wordless = ['drop', 'log', 'off'].includes(request.wordless) ? request.wordless : 'log';
-    this.evidence = this.wordless === 'off' ? null : createSpeechEvidence({sampleRate: 16000});
+    this.evidence = this.wordless === 'off' ? null : createSpeechEvidence({sampleRate: 16000,harmonics:request.agentYield===true});
     this.tools = voiceTools(request.tools);
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
@@ -732,9 +732,56 @@ export class UltraVoiceBridge {
       sustainedFade(e,start-240,end,at);
   }
 
+  cancelRead() {
+    this.reading?.controller.abort();
+    this.reading=null;
+  }
+
+  playbackDraft(text,from,to) {
+    if (!this.request.agentYield || this.closed || this.held || !this.agentFloor || !this.clientPlaying || !this.evidence || !this.asrClock) return;
+    const start=this.asrClock.mic(from), end=this.asrClock.mic(to), at=this.evidence.at();
+    const key=words(text);
+    if (!key || end-start!==to-from || end<=this.finalEnd || at<end || at-end>1200 ||
+        start<this.playingSince-120 || this.request.isPlaybackEcho?.(text,{after:true})) return;
+    const position=this.request.spokenSoFar?.(), id=position?.responseId;
+    if (!id || this.earlyHold===id) return;
+    let job=this.reading;
+    if (!job || job.id!==id || start>job.end+300) {
+      this.cancelRead();
+      job=this.reading={id,controller:new AbortController(),count:0,pending:0};
+    }
+    job.end=end;
+    job.latest=key;
+    // Do not queue a correction behind an unfinished syllable. At most
+    // two simultaneous reads; only the newest draft may cause a hold.
+    if (job.pending>=2){job.next=[text,from,to];return;}
+    job.next=null;
+    if (job.last===key || job.count>=3 ||
+        !this.evidence.between(start,end).voice) return;
+    job.count++;job.last=key;job.pending++;
+    const {recent}=overlapContext(this.history,position,this.room);
+    const signal=AbortSignal.any([job.controller.signal,AbortSignal.timeout(1200)]);
+    const began=this.now();
+    void readInterruption(this.chat,recent,text,signal).then(yes=>{
+      if (signal.aborted || this.reading!==job || this.held || !this.clientPlaying || !this.agentFloor) return;
+      this.request.onDiagnostic?.({stage:'ultra-listen',kind:yes?'listen':'pending',ms:Math.round(this.now()-began),final:false,early:true});
+      if (yes && job.latest===key && this.request.previewYield?.(id)) this.earlyHold=id;
+    }).catch(()=>{}).finally(()=>{
+      job.pending--;
+      if(this.reading===job && job.next){
+        const next=job.next;job.next=null;
+        this.playbackDraft(...next);
+      }
+    });
+  }
+
   beginOverlap(position) {
     return createOverlap({chat:this.chat, position, ...overlapContext(this.history,position,this.room),
-      normalize:words, now:this.now,
+      normalize:words, now:this.now,agentYield:this.request.agentYield===true,
+      previewYield:id=>{
+        if(this.agentFloor && this.input?.position===position && (this.earlyHold!==id || !this.request.pausedOnDevice?.()) &&
+            this.request.previewYield?.(id))this.earlyHold=id;
+      },
       openRoom:Boolean(this.asr?.contextualListening),
       paused:()=>this.request.pausedOnDevice?.()===true,
       resume:(id,extendedKeep,quickRead) => {
@@ -770,6 +817,7 @@ export class UltraVoiceBridge {
     if (!this.chat || !this.speak) throw Error('Ultra 语音还没有配置好');
     this.asr = this.createAsr({speechEvidence:this.evidence, speakerInfo: Boolean(this.makeRoom), nonstream: true, endWindowMs: this.endWindowMs,
       separating:()=>this.room?.isolating?.()===true,
+      ...(this.request.agentYield && {onPlaybackDraft:(...a)=>this.playbackDraft(...a)}),
       // The application name is vocabulary for this ASR session only.
       ...(this.makeRoom ? {hotwords:['V Voice']} : {}),
       onResult: event => { try { this.heard(event); } catch (error) { this.fail(error); } },
@@ -1358,6 +1406,8 @@ export class UltraVoiceBridge {
   utteranceEnded(text, {start = null, end = null} = {}) {
     this.response?.nextWords?.();
     const input = this.input ?? {id: randomUUID()};
+    this.cancelRead();
+    this.earlyHold=null;
     input.overlap?.close(this.overlapWords(text,true));
     const pausedDraft = Boolean(input.releaseDraft);
     input.releaseDraft?.();
@@ -3008,7 +3058,11 @@ export class UltraVoiceBridge {
   }
 
   playbackState(speaking) {
-    if (speaking && !this.clientPlaying) this.room?.playbackStarted(this.lastSpokenId);
+    if (speaking && !this.clientPlaying) {
+      this.playingSince=this.evidence?.at();
+      this.room?.playbackStarted(this.lastSpokenId);
+    }
+    if (!speaking) {this.cancelRead();this.earlyHold=null;}
     if (this.clientPlaying && speaking !== true) this.stoppedAt = this.now();
     this.clientPlaying = speaking === true;
     if (!this.clientPlaying) {
@@ -3072,6 +3126,7 @@ export class UltraVoiceBridge {
 
   /** Another voice has the call (`on`): what is heard is not answered here until it is given back. */
   hold(on) {
+    if (on) {this.cancelRead();this.earlyHold=null;}
     if (this.held && on!==true) this.asr?.discardInput?.();
     this.held = on === true;
     if (this.held) {
@@ -3227,6 +3282,7 @@ export class UltraVoiceBridge {
   }
 
   close() {
+    this.cancelRead();
     if (this.closed) return;
     this.input?.overlap?.close();
     this.closed = true; this.ready = false;

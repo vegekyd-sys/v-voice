@@ -359,6 +359,15 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const nativePause=new NativeSpeechPause(assisted?{minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true,probe}:localDuck?{minRms:.025,consecutiveOnset:true}:{});
   let nativePaused=false,currentResponseId=null,responseOffset=0,probeTimer,probeCursor;
   // The service says whether V's speech is softened rather than stopped while someone speaks.
+  // Agent mode: the only action before a final cut is a reversible
+  // same-line hold on an explicit semantic decision. VAD never changes gain.
+  const agentYield=Boolean(probe && reservation.provider==='ultra' && reservation.agentYield===true);
+  let heldId, holdTimer;
+  const releaseHold=()=>{clearTimeout(holdTimer);heldId=undefined;};
+  const guardHold=(awaitingOnset=false)=>{
+    clearTimeout(holdTimer);
+    holdTimer=setTimeout(()=>{releaseHold();pause(false);},awaitingOnset?2500:15000);
+  };
   const yieldCommand=localDuck||nativeDuplex&&reservation.nativeSpeechYield==='duck'?'duck':'pause';
   let greetingHeld=reservation.provider==='grok';
   const endpoint=new URL('./api/relay',globalThis.document?.baseURI??location.href);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
@@ -414,6 +423,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   let gapAt=null;
   const liveGap=at=>gapAt!==null&&!outputComplete&&at>=gapAt&&at-gapAt<=MAX_PHRASE_MS;
   const pause=(paused,returning=false)=>{
+    if(agentYield)paused=!!heldId && heldId===currentResponseId;
     if(paused&&gapAt!==null)return;
     if(nativePaused===paused)return;
     probeCursor=undefined;
@@ -437,7 +447,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     }
     onEvent({type:paused?'playback.duplex-paused':'playback.duplex-resumed',mode:yieldCommand});
   };
-  const flush=(replacing=false)=>{gapAt=null;backendPlayback=false;backendOnset.reset();clearTimeout(probeTimer);nativePause.reset();nativePaused=false;epoch++;responseOffset=written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
+  const flush=(replacing=false)=>{releaseHold();gapAt=null;backendPlayback=false;backendOnset.reset();clearTimeout(probeTimer);nativePause.reset();nativePaused=false;epoch++;responseOffset=written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
   const checkEnd=()=>{if(closed||!ending)return;
     if(context.state==='running'&&lastPlayedAt!==null&&stats.queuedOutputBytes===0&&context.currentTime>=lastPlayedAt+.75){stats.playbackDrained=true;send({type:'playback.drained',callId:ending});ending=null;}
     else tailTimer=setTimeout(checkEnd,100);
@@ -489,6 +499,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(stats.queuedOutputBytes+bytes.length>maxQueuedOutputBytes)throw Error('语音缓存过大，请重新拨号');
     const receivedAt=performance.now();if(lastReceiveAt!==null&&stats.queuedOutputBytes>0)stats.maxReceiveGapMs=Math.max(stats.maxReceiveGapMs,receivedAt-lastReceiveAt);lastReceiveAt=receivedAt;
     if(e.responseId&&retiredResponses.has(e.responseId))return;
+    if(agentYield&&heldId&&e.responseId&&e.responseId!==heldId){releaseHold();pause(false);}
     if(gapAt!==null){
       const same=e.responseId===currentResponseId&&liveGap(receivedAt);
       gapAt=null;
@@ -529,9 +540,17 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
         if(typeof value.retiredResponseId==='string'){retiredResponses.add(value.retiredResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);if(nativeDuplex&&currentResponseId&&currentResponseId!==value.retiredResponseId)return;if(nativeDuplex)currentResponseId=null;}
         flush(value.reason==='response-replaced');
       }
-      if(nativeCourtesy&&value.type==='input.speech.started'&&(stats.queuedOutputBytes>0||liveGap(performance.now()))){nativePause.nativeStarted(performance.now());pause(nativePause.held);}
-      if(nativeCourtesy&&value.type==='input.speech.stopped'){nativePause.nativeStopped(performance.now(),value.recognized!==false);pause(nativePause.held);}
-      if(nativeCourtesy&&value.type==='input.speech.ignored'&&value.preservedResponseId===currentResponseId){nativePause.ignored();pause(false);}
+      if(agentYield){
+        if(value.type==='input.speech.yield'&&value.responseId&&value.responseId===currentResponseId&&
+            (stats.queuedOutputBytes>0||liveGap(performance.now()))){
+          heldId=currentResponseId;guardHold(value.awaitingOnset===true);pause(true);
+        }else if(heldId&&value.type==='input.speech.started')guardHold();
+        else if(heldId&&(value.type==='input.speech.ignored'&&value.preservedResponseId===heldId||
+            value.type==='input.speech.stopped'&&value.recognized===false)){releaseHold();pause(false);}
+      }
+      if(!agentYield&&nativeCourtesy&&value.type==='input.speech.started'&&(stats.queuedOutputBytes>0||liveGap(performance.now()))){nativePause.nativeStarted(performance.now());pause(nativePause.held);}
+      if(!agentYield&&nativeCourtesy&&value.type==='input.speech.stopped'){nativePause.nativeStopped(performance.now(),value.recognized!==false);pause(nativePause.held);}
+      if(!agentYield&&nativeCourtesy&&value.type==='input.speech.ignored'&&value.preservedResponseId===currentResponseId){nativePause.ignored();pause(false);}
       if(probe&&value.type==='input.playback-probe'&&value.responseId===currentResponseId&&
           probeCursor!==undefined&&value.playedMs===probeCursor&&nativePause.probing){
         // This message can neither create a pause nor touch a confirmed
@@ -646,7 +665,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       pcmLevel=Math.sqrt(energy/Math.max(1,samples.length));pcmLevelAt=at;
       if(pcmLevel>=.02)stats.inputActiveFrames++;
       if(ready&&socket.readyState===WebSocket.OPEN){
-        if(nativeCourtesy)pause(nativePause.observe(frame,stats.queuedOutputBytes>0||liveGap(at),at,outputComplete));
+        if(nativeCourtesy&&!agentYield)pause(nativePause.observe(frame,stats.queuedOutputBytes>0||liveGap(at),at,outputComplete));
         if(localDuck)pause(nativePause.observe(frame,!backendPlayback&&stats.queuedOutputBytes>0,at)&&nativePause.quietMs<320);
         if(!nativeDuplex&&!inputGated&&backendOnset.observe(frame,backendPlayback&&stats.queuedOutputBytes>0)){
           if(backendResponseId){retiredResponses.add(backendResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);}
@@ -698,5 +717,5 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(!closed)await capture();if(!closed)await startCapture?.();
     },recordListening,inspectListening:id=>send({type:'listening.inspect',id}),
     sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
-    dispose(){if(closed)return;phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
+    dispose(){if(closed)return;releaseHold();phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
 }

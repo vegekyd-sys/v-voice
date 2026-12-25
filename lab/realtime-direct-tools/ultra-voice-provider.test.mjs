@@ -2398,3 +2398,30 @@ test('a receipt between two opening audio packets preserves both before the answ
   assert.deepEqual(h.audio.map(x=>x.pcm[0]),[1,2,3]);
   assert.deepEqual(finalSpeech(h),['我查一下。','晴天。']);
 });
+
+test('playback hints: only a current voiced, non-echo, unequivocal decision can affect its own reply',async()=>{
+  for(const mode of ['L','K','U','malformed','retired','revised','echo','ambiguous','unvoiced','cancelled','disabled','old']){
+    const b=Object.create(UltraVoiceBridge.prototype), gate=Promise.withResolvers(), held=[], probes=[];
+    let id='r1';
+    Object.assign(b,{enableAgentFloor:true,clientPlaying:true,history:[],finalEnd:0,playingSince:10,
+      asrClock:{mic:t=>t},now:Date.now,evidence:{at:()=>2400,between:()=>({voice:mode!=='unvoiced'})},
+      request:{agentYield:mode!=='disabled',isPlaybackEcho:()=>mode==='echo',
+        spokenSoFar:()=>({responseId:id,said:'A',ahead:'B'}),
+        previewYield:target=>target===id && held.push(target)},
+      chat:async function*(req){
+        const index=probes.push(req);await gate.promise;
+        yield {type:'text',text:index>1?'K':['K','U'].includes(mode)?mode:'L'};
+        if(mode==='malformed')yield {type:'text',text:' and more'};
+        if(mode==='ambiguous')yield {type:'tools',calls:[]};
+      }});
+    b.playbackDraft('hold on',500,mode==='old'?850:1900);
+    if(mode==='retired')id='r2';
+    if(mode==='cancelled')b.cancelRead();
+    if(mode==='revised'){b.playbackDraft('keep going',500,2050);assert.equal(probes.length,2);}
+    gate.resolve();await tick();
+    for(const p of probes){assert.deepEqual(p.tools,[]);assert.equal(p.disposition,true);}
+    if(['disabled','old','echo','unvoiced'].includes(mode))assert.equal(probes.length,0,mode);
+    assert.deepEqual(held,mode==='L'?['r1']:[],mode);
+    assert.deepEqual(b.history,[]);
+  }
+});
