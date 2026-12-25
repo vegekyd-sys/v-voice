@@ -5241,7 +5241,7 @@ test('Seed iPhone turn gates recover ordinary conversation, ask only on ambiguit
  assert(!f.audit.some(e=>e.type==='tool.call'&&e.name==='iphone_task'));
 });
 
-test('Ultra receives the full iPhone schema, owns invocation and observes real acknowledgement and final state',async t=>{
+for (const opening of ['', '我看看书签。']) test('Ultra preserves iPhone schema and final state '+(opening?'with speech':'without speech'),async t=>{
  const {createIphoneCaller}=await import('../../lib/iphone/worker.mjs');
  const {IPHONE_TOOLS,IPHONE_ROUTING}=await import('../../lib/iphone/tools.mjs');
  const ack=Promise.withResolvers(),finish=Promise.withResolvers(),requests=[],schemas=[];
@@ -5253,7 +5253,7 @@ test('Ultra receives the full iPhone schema, owns invocation and observes real a
    ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
      async *chat({messages,tools}){
        schemas.push(tools.map(t=>t.function));requests.push(structuredClone(messages));
-       if(requests.length===1)yield {type:'tools',calls:[{id:'owner-tool',name:'iphone_task',arguments:JSON.stringify({task})}]};
+       if(requests.length===1)yield {type:'tools',calls:[{id:'owner-tool',name:'iphone_task',arguments:JSON.stringify({task,voice:opening})}]};
        else yield {type:'text',text:'收到。'};
      },async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
  });
@@ -5262,14 +5262,23 @@ test('Ultra receives the full iPhone schema, owns invocation and observes real a
  assert(await until(()=>f.invocations.some(a=>a.name==='iphone_ask_poki')));
  assert.equal(requests.length,1);
  const {type,...schema}=IPHONE_TOOLS[0];
- assert.deepEqual(schemas[0].find(tool=>tool.name==='iphone_task'),schema);
+ const modelSchema=schemas[0].find(tool=>tool.name==='iphone_task');
+ const {voice,...properties}=modelSchema.parameters.properties;
+ assert.equal(voice.type,'string');
+ assert.deepEqual(modelSchema.parameters.required,['voice',...schema.parameters.required]);
+ assert.deepEqual({...modelSchema,parameters:{...modelSchema.parameters,properties,
+   required:modelSchema.parameters.required.slice(1)}},schema);
+ assert(!Object.hasOwn(f.invocations.find(a=>a.name==='iphone_ask_poki').args,'voice'));
  assert(!requests[0][0].content.includes(IPHONE_ROUTING));
  assert.equal(f.invocations.find(a=>a.name==='iphone_ask_poki').args.task,task);
  ack.resolve(phoneReceipt({state:'working',status:'working'}));
  const results=()=>requests.map(messages=>messages.find(m=>m.role==='tool'&&m.tool_call_id==='owner-tool')?.content).filter(Boolean).map(JSON.parse);
- assert(await until(()=>results().some(e=>e.accepted===true)));
+ if (!opening) assert(await until(()=>results().some(e=>e.accepted===true)));
  finish.resolve(phoneReceipt({state:'not_done',text:'模拟设备未打开'}));
  assert(await until(()=>results().some(e=>e.status==='not_done'&&e.detail.includes('模拟设备未打开'))));
+ if(opening) assert.equal(requests.length,2,'acceptance should not elicit a second preface');
+ const invocation=requests.flat().flatMap(m=>m.tool_calls??[]).find(c=>c.id==='owner-tool');
+ assert.deepEqual(JSON.parse(invocation.function.arguments),{task});
  assert.equal(decisions,0);
  assert.equal(f.invocations.filter(a=>a.args?.task).length,1);
 });
