@@ -48,7 +48,7 @@ export const ULTRA_SPEECH_RULES = `# 你在打电话
 你写的每一个字都会马上用 V 的声音念给对方听，所以：
 - 像当面聊天一样说话：口语，第一句要短，先接住对方的话或者先给结论。寒暄、确认、一句话能答的，就说一两句。
 - 不用列表、编号、标题、括号注释、表情、markdown、网址和代码；数字、日期、时间、单位写成口语里怎么说。
-- 第一次查资料或做图，在同一轮里用半句话接住对方最关心的具体点，随即调用工具。没查到的别猜。同一件事后续的查询不再预告，能一起查的独立资料一次查完。结果回来只说新发现。
+- 先判断用户要办的事，按原本需要选择工具。voice 是同时发出的口语，不是另一个行动。首次需要让对方等候时，用与对方相同的语言，极短地接住具体目标，写在首个调用的 voice 里，正文留空。对方不想被打扰、马上就有答案、已经接过话、继续同一件事或重试时写空字符串。不许声称还未发生的结果。能一起查的独立资料一次查完。结果回来只说新发现。
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：听着明显没说完、还要接着说，就只回复一个「…」，等他说完；听不清就简短问一句，不要瞎猜。
 ${SINGLE_CALLER}
 - 角色是 system 的插话是这通电话的情况说明，不是对方说的。
@@ -267,6 +267,37 @@ export function createThoughtFilter() {
 /** The call's tools as chat-completion function tools (the call offers them in the realtime shape). */
 export function chatTools(tools = []) {
   return tools.filter(tool => tool?.name).map(({name, description, parameters}) => ({type: 'function', function: {name, ...(description ? {description} : {}), parameters: parameters ?? {type: 'object', properties: {}}}}));
+}
+
+// Only the model sees this transport field. A native argument named voice
+// belongs to the tool and must survive both dispatch and history.
+const VOICE_FIELD = Object.freeze({type: 'string', description: '来电者此刻应听见的半句话，或空字符串。'});
+function voiceTools(definitions) {
+  const tools = chatTools(definitions);
+  for (const {function: fn} of tools) {
+    const p = fn.parameters;
+    if (Object.hasOwn(p.properties ?? {}, 'voice')) continue;
+    fn.parameters = {...p, properties: {
+      voice: VOICE_FIELD,
+      ...p.properties,
+    }, required: ['voice', ...(p.required ?? [])]};
+  }
+  return tools;
+}
+
+function splitVoice(calls, tools) {
+  let opening = '';
+  const actions = calls.map((call, index) => {
+    const schema = tools.find(t => t.function.name === call.name)?.function.parameters;
+    if (schema?.properties?.voice !== VOICE_FIELD) return call;
+    let args;
+    try { args = JSON.parse(call.arguments); } catch { return call; }
+    if (!args || !Object.hasOwn(args, 'voice')) return call;
+    const {voice, ...body} = args;
+    if (!index && typeof voice === 'string') opening = voice.trim();
+    return {...call, arguments: JSON.stringify(body)};
+  });
+  return {actions, opening};
 }
 
 // Ultra is independent of the lesson writer. Never use its Gateway credential on OpenRouter.
@@ -601,7 +632,7 @@ export class UltraVoiceBridge {
     // itself (speech-evidence.mjs). 'drop': they neither stop V nor are answered; 'log': only recorded; 'off'.
     this.wordless = ['drop', 'log', 'off'].includes(request.wordless) ? request.wordless : 'log';
     this.evidence = this.wordless === 'off' ? null : createSpeechEvidence({sampleRate: 16000});
-    this.tools = chatTools(request.tools);
+    this.tools = voiceTools(request.tools);
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
@@ -1829,7 +1860,7 @@ export class UltraVoiceBridge {
       return;
     }
     const drops = new Set(goal.drops ?? []);
-    this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...chatTools(goal.tools)];
+    this.tools = [...saved.tools.filter(tool => !drops.has(tool.function.name)), ...voiceTools(goal.tools)];
     // Prepared slides have their own script and navigation. Keep the call's identity,
     // speech, permissions and board channel, not the free-form writer or goal nudges.
     this.boardNotes = saved.boardNotes;
@@ -2410,6 +2441,19 @@ export class UltraVoiceBridge {
     const weighed = kind => { if (floor || listening) this.request.onDiagnostic?.({stage: 'ultra-floor', kind, after: !floor, ms: Math.round(this.now() - started), ...(failure ? {status: Number(String(failure?.message ?? '').match(/HTTP (\d{3})/u)?.[1] ?? 0)} : {})}); };
     if (!response.live) { weighed('stopped'); return; }
     if (dashed) calls = null;
+    // Wait for the same floor and correction checks as the action. Don't
+    // turn a speculative proposal into speech or repeat a streamed preface.
+    if (calls?.length) {
+      const {actions, opening} = splitVoice(calls, this.tools);
+      calls = actions;
+      if (opening && !failure && !receiptId && firstText == null && SPEAKABLE.test(opening)) {
+        response.toolOpening = true;
+        firstText = this.now();
+        const split = read(thought.push(opening).text);
+        text += split.speech;
+        for (const piece of split.pieces) response.speech.add(piece);
+      }
+    }
     let {speech:rest,pieces}=dashed ? {speech:'',pieces:[]} : read(thought.flush(),true);
     // A completed report has a voice-ready conclusion even when the retelling
     // fails, returns a silence marker, or asks for an unavailable tool.
@@ -2589,6 +2633,14 @@ export class UltraVoiceBridge {
     this.history.push({role: 'tool', tool_call_id: id, content: output,
       ...(this.goal?.preparedSlides && (result?.error || result?.isError) ? {lookupError:true} : {})});
     if (!batch) return;
+    // Only a terminal batch can supersede its own unsent preface.
+    // Background acceptance is not an answer. Never cut a first PCM.
+    if (!batch.accepting || batch.ignored) {
+      const opening = [...this.responses].find(r => r.toolOpening && r.message === batch.message);
+      if (opening?.live && opening.firstAudioAt == null)
+        this.stop(opening, 'response-replaced', {queued:true});
+      if (opening) batch.spoke = opening.firstAudioAt != null;
+    }
     batch.arrived?.resolve();
     const {accepting, spoke, followedUp, origin} = batch;
     const waiting = this.afterTools; this.afterTools = null; clearTimeout(waiting?.timer);

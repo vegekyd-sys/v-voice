@@ -2300,3 +2300,101 @@ test('a late verdict predating an independent paused arrival leaves a bounded ch
     await p;
   }
 });
+
+const lookupWithVoice = (id, voice) => ({id, name:'web_search', arguments:JSON.stringify({voice,query:id})});
+const finalSpeech = h => h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text);
+
+test('parallel actions share one voice; action schema, dispatch and history stay native', async () => {
+  const h = harness({replies:[[{type:'tools',calls:[lookupWithVoice('a','我看看。'),lookupWithVoice('b','重复。')]}]]});
+  await h.bridge.connect();
+  h.say('查两地的天气');
+  await settle();
+  assert.deepEqual(h.calls.map(c => c.args), [{query:'a'},{query:'b'}]);
+  assert.equal(SEARCH.parameters.properties.voice, undefined);
+  assert.ok(h.requests[0].tools[0].function.parameters.required.includes('voice'));
+  assert.deepEqual(finalSpeech(h), ['我看看。']);
+  const message = h.bridge.history.find(m => m.tool_calls);
+  assert.deepEqual(message.tool_calls.map(c => JSON.parse(c.function.arguments)), [{query:'a'},{query:'b'}]);
+  h.bridge.close();
+});
+
+test('last receipt wins over an unsent preface, never leaves phantom text', async () => {
+  const h = harness({ttsMs:90,replies:[[{type:'tools',calls:[lookupWithVoice('a','我看看。'),lookupWithVoice('b','')]}],
+    [{type:'text',text:'都晴。'}]]});
+  await h.bridge.connect();
+  h.say('查两地的天气');
+  await settle();
+  h.bridge.submitToolResult('a',{result:'晴'});
+  assert.equal(h.requests.length,1);
+  assert.equal(h.bridge.history.find(m=>m.tool_calls).content,'我看看。');
+  h.bridge.submitToolResult('b',{result:'晴'});
+  await tick(130);
+  assert.deepEqual(finalSpeech(h),['都晴。']);
+  assert.equal(h.requests[1].messages.find(m=>m.tool_calls).content,'');
+  h.bridge.close();
+});
+
+test('no duplicate preface after ordinary speech or on subsequent search', async () => {
+  const h = harness({replies:[[{type:'text',text:'我查一下。'},{type:'tools',calls:[lookupWithVoice('a','重复。')]}],
+    [{type:'tools',calls:[lookupWithVoice('b','再查。')]}]]});
+  await h.bridge.connect();
+  h.say('查天气');
+  await settle();
+  h.bridge.submitToolResult('a',{error:'retry'});
+  await settle();
+  assert.deepEqual(finalSpeech(h),['我查一下。']);
+  assert.equal(h.calls.length,2);
+  h.bridge.close();
+});
+
+test('silent and cancelled actions produce no leaked reply', async () => {
+  for (const voice of ['', '我来看看。']) {
+    const h = harness({ttsMs:90,replies:[[{type:'tools',calls:[lookupWithVoice('x',voice)]}]]});
+    await h.bridge.connect();
+    h.say('查天气');
+    await settle();
+    h.bridge.submitToolResult('x',{cancelled:true});
+    await tick(110);
+    assert.deepEqual(finalSpeech(h),[]);
+    assert.equal(h.audio.length,0);
+    assert.equal(h.requests.length,1);
+    h.bridge.close();
+  }
+});
+
+test('voice as a native tool parameter is not a preface', async () => {
+  const h = harness({tools:[{name:'set_voice',parameters:{type:'object',properties:{voice:{type:'string'}}}}],
+    replies:[[{type:'tools',calls:[{id:'x',name:'set_voice',arguments:'{"voice":"alto"}'}]}]]});
+  await h.bridge.connect();
+  h.say('换音色');
+  await settle();
+  assert.deepEqual(h.calls[0].args,{voice:'alto'});
+  assert.equal(h.audio.length,0);
+  h.bridge.close();
+});
+
+test('a receipt between two opening audio packets preserves both before the answer', async t => {
+  const release = Promise.withResolvers();
+  const h = harness({replies:[
+    [{type:'tools',calls:[lookupWithVoice('a','我查一下。')]}],
+    [{type:'text',text:'晴天。'}],
+  ],options:{async speak(text,{onPcm,signal}) {
+    if (text==='我查一下。') {
+      onPcm(Buffer.alloc(4800,1));
+      await release.promise;
+      if (!signal.aborted) onPcm(Buffer.alloc(4800,2));
+    } else onPcm(Buffer.alloc(4800,3));
+  }}});
+  t.after(()=>{release.resolve();h.bridge.close();});
+  await h.bridge.connect();
+  h.say('查天气');
+  await settle();
+  assert.equal(h.calls.length,1);
+  assert.deepEqual(h.audio.map(x=>x.pcm[0]),[1]);
+  h.bridge.submitToolResult('a',{result:'晴'});
+  await settle();
+  release.resolve();
+  await settle();
+  assert.deepEqual(h.audio.map(x=>x.pcm[0]),[1,2,3]);
+  assert.deepEqual(finalSpeech(h),['我查一下。','晴天。']);
+});
