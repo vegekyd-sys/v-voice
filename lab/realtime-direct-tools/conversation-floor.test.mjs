@@ -1173,3 +1173,24 @@ test('a guest speaks between two audio pieces: a late listen cuts the same reply
     assert.equal(decisions[0][0],mode==='keep'?'dropped':'cut',mode);
   }
 });
+
+test('semantic preview is scoped to an active opted-in playback, not a final cut', t => {
+  const {s, floor, request, events} = fixture(t);
+  assert.equal(request.previewYield, undefined);
+  s.agentYield = true;
+  s.bridge = {agentFloor:true};
+  const {previewYield} = floor.callbacks(s);
+  assert.equal(previewYield('old'), false);
+  assert.equal(previewYield('first'), true);
+  s.yieldWait = {responseId:'first'};
+  assert.equal(previewYield('first'), true);
+  s.floor = {state:'judging',responseId:'first',held:[]};
+  assert.equal(previewYield('first'), false);
+  s.floor = null;
+  s.playing = false;
+  assert.equal(previewYield('first'), false);
+  assert.deepEqual(events, [
+    {type:'input.speech.yield',responseId:'first',awaitingOnset:true},
+    {type:'input.speech.yield',responseId:'first'},
+  ]);
+});

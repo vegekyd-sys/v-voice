@@ -1,5 +1,5 @@
-// Optional, call-local measurements. The auxiliary transcript never leaves
-// this adapter. A match is a range on the primary text, NOT a replacement
+// Optional, call-local measurements. Only the opted-in playback judge
+// may inspect a live draft. Never inject auxiliary text into ASR history. A match is a range on the primary text, NOT a replacement
 // word list. In particular a timed prefix says nothing about the rest.
 const rows = event => event?.body?.result?.utterances ?? [];
 const punctuation = /[\s\p{P}]/u;
@@ -237,6 +237,12 @@ export function withTiming({primary,secondary,options,stats={}}) {
           try {
             boundary=undefined;
             const recent=rows(event).at(-1);
+            if (ready && options.onPlaybackDraft && recent && recent.start_time>=after &&
+                typeof recent.text==='string' && recent.text.length<=256) {
+              const end=recent.end_time>recent.start_time ? recent.end_time : recent.words?.at(-1)?.end_time;
+              if(Number.isSafeInteger(end) && end>recent.start_time && end<=stats.samples/16)
+                options.onPlaybackDraft(recent.text,recent.start_time,end);
+            }
             if (recent?.definite===true && Array.isArray(recent.words)) {
               const timed=clockWords(recent.words).slice(-6);
               let head, end, n=0;

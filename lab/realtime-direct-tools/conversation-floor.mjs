@@ -76,7 +76,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     const position = stillPlaying(s);
     if (position && speechYield) {
       s.yieldWait = {responseId: position.responseId, timer: null};
-      if (nativePlaybackPolicy === 'assisted') s.playback.paused(true);
+      if (nativePlaybackPolicy === 'assisted' && !s.agentYield) s.playback.paused(true);
     }
     if (!floorJudge || s.speakerRouting || s.floor && s.floor.state !== 'dropped') return;
     s.floor = position ? {state: 'heard', responseId: position.responseId, position, held: []} : null;
@@ -279,6 +279,14 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
     return {
       awaitingFloorAnswer,
+      ...(s.agentYield && {agentYield:true, previewYield(id) {
+        if (!id || !current(s) || !s.bridge?.agentFloor || !s.playing ||
+            s.playback.snapshot()?.responseId!==id || s.floor?.state==='judging' ||
+            s.floor?.state==='heard' && s.floor.responseId!==id) return false;
+        // One advisory hold, never a new user turn or an irreversible clear.
+        emit(s,{type:'input.speech.yield',responseId:id,...(!s.yieldWait && {awaitingOnset:true})});
+        return true;
+      }}),
       pausedOnDevice:()=>current(s) && Boolean(s.yieldWait && s.playback.pausedOnDevice?.()),
       onFloorInputProgress() { if (awaitingFloorAnswer()) s.floor.extend(); },
       // Releasing a reversible pause never settles the floor. The caller

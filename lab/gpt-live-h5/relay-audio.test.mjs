@@ -1019,3 +1019,89 @@ test('a voice during a live paired synthesis gap protects the next packet of tha
     f.relay.dispose();
   }
 });
+test('agent yield keeps full level through local and service noise; only a matching decision can stop this line',async t=>{
+ const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+ sampleLine(f,'line',48000,1);f.pump(9600);
+ feedLocal(f);
+ const full=()=>assert(f.pump(4096).every(v=>v===.25));
+ full();
+ f.event({type:'input.speech.started'});full();
+ f.event({type:'input.speech.yield',responseId:'old'});full();
+ f.event({type:'input.speech.ignored',preservedResponseId:'line'});full();
+ assert.equal(cursors(f).length,0);
+ f.event({type:'input.speech.started'});
+ f.event({type:'input.speech.yield',responseId:'line'});
+ assert(f.pump(128).every(v=>v===0));
+ const pos=cursors(f).at(-1).playedMs;
+ f.event({type:'input.speech.ignored',preservedResponseId:'other'});
+ assert(f.pump(512).every(v=>v===0));
+ f.event({type:'input.speech.ignored',preservedResponseId:'line'});
+ full();assert.equal(cursors(f).at(-1).playedMs,pos);
+ f.event({type:'input.speech.yield',responseId:'line'});
+ f.event({type:'audio.clear',retiredResponseId:'line'});
+ sampleLine(f,'line',48000,2);assert(f.pump(1280).every(v=>v===0));
+ sampleLine(f,'next',48000,3);f.event({type:'audio.done',responseId:'next'});full();
+ assert.equal(f.relay.stats.underflows,0);
+});
+test('agent decision during a live paired synthesis gap protects the next packet of that line only',async t=>{
+  const original=globalThis.performance;let now=3000;
+  globalThis.performance={now:()=>now};t.after(()=>{globalThis.performance=original;});
+  for(const mode of ['same','probe','ignore','done','new line','clear']){
+    const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+    sampleLine(f,'line',9600,1);
+    if(mode==='done')f.event({type:'audio.done',responseId:'line'});
+    f.pump(48000);assert.equal(f.relay.stats.queuedOutputBytes,0);
+    now+=800;
+    for(const frame of softFrames()){now+=20;feedLocal(f,[mode==='no voice'?new ArrayBuffer(frame.byteLength):frame]);}
+    if(mode!=='probe'){
+      f.event({type:'input.speech.started'});
+      f.event({type:'input.speech.yield',responseId:'line'});
+    }
+    if(mode==='ignore')f.event({type:'input.speech.ignored',preservedResponseId:'line'});
+    if(mode==='clear')f.event({type:'audio.clear',retiredResponseId:'line'});
+    assert.equal(cursors(f).length,0,'no cursor or synthetic playback for an empty queue');
+    now+=60;
+    sampleLine(f,mode==='new line'||mode==='clear'?'second':'line',24000,2);
+    const hold=mode==='same';
+    assert.equal(f.pump(14400).some(x=>x!==0),!hold,mode);
+    if (hold){
+      assert.deepEqual(cursors(f).at(-1),{type:'playback.cursor',responseId:'line',paused:true,playedMs:400});
+      f.event({type:'input.speech.ignored',preservedResponseId:'line'});
+      assert(f.pump(14400).some(x=>x===.25));
+    }
+    f.relay.dispose();
+  }
+});
+
+test('agent yield: three long ignored utterances do not move gain or cursor; no automatic restart at 3.3s',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+  sampleLine(f,'story',48000,1); f.pump(9600);
+  for (const ms of [3400,3600,2200]){
+    feedLocal(f);
+    f.event({type:'input.speech.started'});
+    f.event({type:'input.speech.match',responseId:'story'});
+    t.mock.timers.tick(ms);
+    assert(f.pump(2048).every(v=>v===.25));
+    f.event({type:'input.speech.ignored',preservedResponseId:'story'});
+  }
+  assert.equal(cursors(f).length,0);
+  f.event({type:'input.speech.yield',responseId:'story'});
+  t.mock.timers.tick(4440);
+  assert(f.pump(2048).every(v=>v===0));
+  f.event({type:'audio.clear',retiredResponseId:'story'});
+  assert(f.pump(2048).every(v=>v===0));
+});
+
+test('an orphaned hint releases, while an acknowledged long interruption stays silent',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+  sampleLine(f,'a',48000,1); f.pump(9600);
+  for (const acknowledged of [false,true]) {
+    f.event({type:'input.speech.yield',responseId:'a',awaitingOnset:true});
+    assert(f.pump(256).every(x=>x===0));
+    if (acknowledged) f.event({type:'input.speech.started'});
+    t.mock.timers.tick(4400);
+    assert(f.pump(1024).every(x=>x===(acknowledged?0:.25)));
+  }
+});

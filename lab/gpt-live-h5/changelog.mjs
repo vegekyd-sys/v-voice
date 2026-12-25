@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-listen-through.20261225.1',date:'2026-12-25',
+    title:'Ultra｜边说边听',status:'released',
+    items:[
+      '网页版 Ultra 讲到一半，旁边有人聊天，V 不再一听见人声就停一下。判断是旁聊时，原来的话照常往下讲。',
+      '你想插话时，V 可以边听边判断，不必每次都等你说完整句。确认该让话后，旧回答就停下。',
+      '短句和轻声插话更容易被听见。多人同时说话时，V 仍可能慢几秒才停，或把纠正听成旁聊。',
+    ],
+  },
+  {
     version:'voice-ultra-speak-act.20261225.1',date:'2026-12-25',
     title:'Ultra｜边说边做',status:'released',
     items:[

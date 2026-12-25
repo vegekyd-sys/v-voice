@@ -7,10 +7,10 @@ const heard = (samples, options) => { const evidence = createSpeechEvidence(opti
 const join = (...parts) => { const out = new Float64Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
 
 test('sounds that are not speech carry no voice, however loud: a phone rubbing on cloth, knocks, a bang, crackle, a quiet line', () => {
-  for (const seed of [1, 2, 3]) {
+  for (const harmonics of [false,true]) for (const seed of [1, 2, 3]) {
     reseed(seed);
     for (const [name, sound] of Object.entries({quiet: floor(4), rubSoft: rub(5, -30), rub: rub(5, -20), rubLoud: rub(5, -10), knocks: knocks(5, -8), bang: bang(5, -3), crinkle: crinkle(5, -12)})) {
-      const result = heard(sound);
+      const result = heard(sound,{harmonics});
       assert.equal(result.voice, false, `${name} (seed ${seed}): ${JSON.stringify(result)}`);
       assert.ok(result.voicedMs < 100, `${name} (seed ${seed}) voiced ${result.voicedMs} ms`);
     }

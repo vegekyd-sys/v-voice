@@ -804,6 +804,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const duck=speechYield && !s.agentFloor;
     const localSpeechYield=s.agentFloor && !nativeRuntimeVersion && !s.teachLesson ? 'pause' :
       surface==='phone'&&s.liveVideo&&gptLive.videoApiKey ? 'duck' : null;
+    s.agentYield=Boolean(localSpeechYield==='pause' && ultra?.agentYield);
     const route=!providerTurns&&!s.unidentified&&inputPolicy!=='native'?speakerRouting?.reserve(s.id,{model,policy:inputPolicy??'speaker',surface,inputSampleRate}):null;
     // A running background task counts as V being busy for repeat prompts.
     if(route)speakerRouting.setBusyProbe?.(s.id,()=>Boolean(s.backend?.snapshot?.()));
@@ -827,7 +828,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       s.preparation=prepareConnectionEnvironment(s,adopted);
       if(adopted)recordConnectionStage(s,'admitted');
     }
-    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(localSpeechYield?{localSpeechYield}:{}),...(localSpeechYield==='pause' && ultra?.pairedVoiceProbe===true && {pairedVoiceProbe:true}),...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeMedia?{nativeMedia:s.nativeMedia}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(duck?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(duck?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{},...(s.teachLesson||s.openClass&&playLesson&&goalMode(s)&&s.display?{lessonFeed:true}:{})};
+    return {voiceSessionId:s.id,model:spec.model,provider:model,voice:s.voice,transport:'gateway-relay',relayTicket:s.ticket,...(localSpeechYield?{localSpeechYield}:{}),...(s.agentYield && {agentYield:true}),...(localSpeechYield==='pause' && ultra?.pairedVoiceProbe===true && {pairedVoiceProbe:true}),...(deviceActions?{nativeDeviceActions:{version:1,capabilities:s.terminalContext().capabilities},terminalContext:s.terminalContext()}:{}),...(nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(s.nativeRuntime?{nativeRuntime:s.nativeRuntime.descriptor}:{}),...(s.nativeMedia?{nativeMedia:s.nativeMedia}:{}),...(s.nativeDuplex?{nativeDuplex:true,nativePlaybackPolicy,...(duck?{nativeSpeechYield:'duck'}:{})}:{}),...(providerTurns?{nativeDuplex:true,nativePlaybackPolicy,...(duck?{nativeSpeechYield:'duck'}:{}),providerTurnEvents:true}:{}),...route?{speakerRouting:route}:{},...(s.teachLesson||s.openClass&&playLesson&&goalMode(s)&&s.display?{lessonFeed:true}:{})};
   }
   function attachClient(s,client){
     client.on('error',()=>void close(s.id,'client-error').catch(()=>{}));
@@ -2123,7 +2124,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}if(s.playing!==e.speaking)s.listening?.capture?.write(e.speaking?'playing':'quiet');floor.playbackState(s,e.speaking);audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.cursor'&&s.bridge?.agentFloor&&client===s.client&&!s.nativeRuntime){
         if(s.playback.cursor(e.responseId,e.playedMs,e.paused)){
-          s.bridge.playbackCursor?.(e.responseId,e.paused,e.playedMs);
+          if(s.agentYield)s.playback.paused(e.paused);
+          else s.bridge.playbackCursor?.(e.responseId,e.paused,e.playedMs);
           audit({type:'client.playback-cursor',voiceSessionId:s.id,responseId:e.responseId,playedMs:e.playedMs,paused:e.paused});
         }
       }

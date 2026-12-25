@@ -201,7 +201,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       }
       if(event.stage==='ultra-listen'){
         if(owner.provider!=='ultra'||!['keep','listen','reply','resume','pending'].includes(event.kind)||!ms(event.ms))return false;
-        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind,ms:event.ms,final:event.final===true});
+        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind,ms:event.ms,final:event.final===true,...(event.early===true&&{early:true})});
       }
       if(event.stage==='ultra-input'){
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;

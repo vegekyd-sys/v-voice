@@ -41,14 +41,15 @@ const KEEP_FRAMES = Math.round(120_000 / FRAME_MS);
 // BAND_SHARE of its energy is above it: a vowel's energy is mostly in its formants (300 Hz and up), a thud's is almost
 // all in its own low ring (a knock on the phone rings at 70–130 Hz, as periodic as a voice).
 const BAND_HZ = 200, BAND_SHARE = 0.3;
-const HIGH_PASS = (() => {
-  const w = Math.tan(Math.PI * BAND_HZ / ANALYSIS_RATE), q = Math.SQRT1_2, n = 1 / (1 + w / q + w * w);
+function highPass(hz) {
+  const w = Math.tan(Math.PI * hz / ANALYSIS_RATE), q = Math.SQRT1_2, n = 1 / (1 + w / q + w * w);
   return {b0: n, b1: -2 * n, b2: n, a1: 2 * (w * w - 1) * n, a2: (1 - w / q + w * w) * n};
-})();
+}
+const HIGH_PASS=highPass(BAND_HZ), UPPER=highPass(370);
 
 /** One frame (Int16 samples at 8 kHz, FRAME_MS*2 of them, the newest half being the frame): level (dBFS) and voicing. */
-export function analyseFrame(samples) {
-  const n = samples.length, d = new Float64Array(n), {b0, b1, b2, a1, a2} = HIGH_PASS;
+export function analyseFrame(samples, upper=false) {
+  const n = samples.length, d = new Float64Array(n), {b0, b1, b2, a1, a2} = upper ? UPPER : HIGH_PASS;
   let raw = 0, energy = 0, mean = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   for (let i = 0; i < n; i++) mean += samples[i] / n;
   for (let i = 0; i < n; i++) {
@@ -56,7 +57,7 @@ export function analyseFrame(samples) {
     x2 = x1; x1 = x; y2 = y1; y1 = y; d[i] = y; raw += x * x; energy += y * y;
   }
   const level = 10 * Math.log10(energy / n / 32768 ** 2 + 1e-12);
-  if (level < MIN_LEVEL_DB || energy < BAND_SHARE * raw) return {level, voiced: false, peak: 0};
+  if (level < MIN_LEVEL_DB || energy < (upper ? .025 : BAND_SHARE) * raw) return {level, voiced: false, peak: 0};
   const minLag = Math.floor(ANALYSIS_RATE / MAX_F0), maxLag = Math.ceil(ANALYSIS_RATE / MIN_F0);
   const span = d.length - maxLag;
   if (span < minLag * 2) return {level, voiced: false, peak: 0};
@@ -80,7 +81,7 @@ export function analyseFrame(samples) {
  * `between(startMs, endMs)`: {voicedMs, runMs, frames, peakDb, voice} over that stretch of the stream, where `voice`
  * is whether a voice was there (VOICE_MIN_MS voiced in all with a run of VOICE_RUN_MS). `at()`: the stream's length in ms.
  */
-export function createSpeechEvidence({sampleRate = 16_000} = {}) {
+export function createSpeechEvidence({sampleRate = 16_000, harmonics=false} = {}) {
   if (![8_000, 16_000, 24_000, 48_000].includes(sampleRate)) throw Error('Unsupported sample rate: ' + sampleRate);
   const step = sampleRate / ANALYSIS_RATE, frame = ANALYSIS_RATE * FRAME_MS / 1000;
   const window = new Int16Array(frame * 2);
@@ -91,7 +92,13 @@ export function createSpeechEvidence({sampleRate = 16_000} = {}) {
     if (pending < step) return;
     window[filled++] = Math.round(pendingSum / step); pending = 0; pendingSum = 0;
     if (filled < window.length) return;
-    const result = analyseFrame(window);
+    let result = analyseFrame(window);
+    // A low fundamental can dominate the broadband level. Look for
+    // periodic upper harmonics separately, never count level alone.
+    if (harmonics && !result.voiced && result.level>-54) {
+      const upper=analyseFrame(window,true);
+      if(upper.voiced && upper.level>-54) result={...result,voiced:true};
+    }
     voiced[frames % KEEP_FRAMES] = result.voiced ? 1 : 0; levels[frames % KEEP_FRAMES] = result.level;
     frames += 1;
     window.copyWithin(0, frame); filled = frame;
