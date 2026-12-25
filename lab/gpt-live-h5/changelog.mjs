@@ -229,6 +229,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-speak-act.20261225.1',date:'2026-12-25',
+    title:'Ultra｜边说边做',status:'released',
+    items:[
+      '问天气、查路线，需要等一会儿时，V 可以用你正在说的语言先应一声，同时开始查。',
+      '同一件事要查好几处，V 不用每查一处都说一遍。你也可以说“查到再告诉我”。',
+      '如果结果回来得快，开场白还没出声，V 就直接说答案。',
+    ],
+  },
+  {
     version:'voice-ultra-continuity.20261224.1',date:'2026-12-24',
     title:'Ultra｜长回答，少一点说说停停',status:'released',
     items:[

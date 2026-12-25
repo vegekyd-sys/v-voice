@@ -2372,3 +2372,29 @@ test('voice as a native tool parameter is not a preface', async () => {
   assert.equal(h.audio.length,0);
   h.bridge.close();
 });
+
+test('a receipt between two opening audio packets preserves both before the answer', async t => {
+  const release = Promise.withResolvers();
+  const h = harness({replies:[
+    [{type:'tools',calls:[lookupWithVoice('a','我查一下。')]}],
+    [{type:'text',text:'晴天。'}],
+  ],options:{async speak(text,{onPcm,signal}) {
+    if (text==='我查一下。') {
+      onPcm(Buffer.alloc(4800,1));
+      await release.promise;
+      if (!signal.aborted) onPcm(Buffer.alloc(4800,2));
+    } else onPcm(Buffer.alloc(4800,3));
+  }}});
+  t.after(()=>{release.resolve();h.bridge.close();});
+  await h.bridge.connect();
+  h.say('查天气');
+  await settle();
+  assert.equal(h.calls.length,1);
+  assert.deepEqual(h.audio.map(x=>x.pcm[0]),[1]);
+  h.bridge.submitToolResult('a',{result:'晴'});
+  await settle();
+  release.resolve();
+  await settle();
+  assert.deepEqual(h.audio.map(x=>x.pcm[0]),[1,2,3]);
+  assert.deepEqual(finalSpeech(h),['我查一下。','晴天。']);
+});
