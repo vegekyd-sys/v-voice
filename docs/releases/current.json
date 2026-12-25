@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-speak-act-20261225",
-  "version": "voice-ultra-speak-act.20261225.1",
-  "entryCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
-  "deviceEntryCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
-  "filesSha256": "8412c718ab9d0d3ce341f604b02340dcf69bee021361b1c0ef6e2280eaeb9b0d",
-  "registration": "voice-ultra-speak-act-20261225/release.json",
-  "previousEntryCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
+  "release": "voice-ultra-listen-through-20261225",
+  "version": "voice-ultra-listen-through.20261225.1",
+  "entryCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
+  "deviceEntryCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
+  "filesSha256": "3844eb76fa0a285fa4ca584d6b29fb6106f9f1da575949ffedc6f9dc85a4f3d5",
+  "registration": "voice-ultra-listen-through-20261225/release.json",
+  "previousEntryCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-25T20:58:34+08:00",
-  "runtimeDifference": "Ultra 允许模型在调用工具时同时选择简短接话或沉默，接话与工具并行；同轮避免重复，快速结果可撤销尚未发声的接话。接话字段不传给执行端。"
+  "validatedAt": "2026-12-25T23:38:55+08:00",
+  "runtimeDifference": "Ultra 网页电话由语义判断让话，不再因本地人声或转写开始直接暂停。流式判断可暂时停住当前回答，最终确认后清除或续播。"
 }
