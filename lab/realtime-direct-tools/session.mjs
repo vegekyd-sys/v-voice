@@ -549,7 +549,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
   const traitsOf=s=>{
     const base=traitsFor(s.model);
-    if(s.model==='ultra' && ultra?.bridge)return {...base,directVision:false,seeingVoice:null,proactiveSpeech:false};
+    if(ultra?.bridge)return {...base,directVision:false,seeingVoice:null,proactiveSpeech:false};
     if(!isGptLive(s.model))return base;
     return {...base,...(gptLive?.scriptedLessons?{explains:'lesson'}:{}),...(s.liveVideo?{directVision:true,sharpFrames:true,visualSubjects:'judged'}:{})};
   };
