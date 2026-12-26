@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+// Verify the two immutable artifacts, including the installed phone's own
+// authentication, catalog and media path against the test-only engine doubles.
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {copyFile,cp,mkdir,mkdtemp,readFile,rm,symlink} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {resolve,join} from 'node:path';
+import assert from 'node:assert/strict';
+
+const root=resolve(import.meta.dirname,'..');
+const digest=b=>createHash('sha256').update(b).digest('hex');
+async function verify(dir,schema){
+  const m=JSON.parse(await readFile(join(dir,'manifest.json')));
+  assert.equal(m.schema,schema);
+  assert.equal(digest(JSON.stringify(m.files)),m.filesSha256);
+  for(const f of m.files){
+    const path=resolve(dir,f.path);
+    assert.ok(path.startsWith(dir+'/'));
+    const data=await readFile(path);
+    assert.equal(data.length,f.bytes);
+    assert.equal(digest(data),f.sha256);
+  }
+  return m;
+}
+if(process.argv.length!==4)throw Error('Specify the cloud service and connector artifact directories');
+const engine=resolve(process.argv[2]),site=resolve(process.argv[3]);
+const service=await verify(engine,'v-voice-cloud-v1');
+const connector=await verify(site,'v-voice-web-v1');
+assert.equal(connector.commit,service.commit);
+assert.equal(connector.version,service.version);
+assert.match(connector.version,/^voice-cloud\./);
+assert.ok(!connector.files.some(f=>/^(cloud\/|lab\/realtime-direct-tools\/(ultra-|qwen-|seed3-speech))/.test(f.path)));
+const browser=await readFile(join(site,'lab/gpt-live-h5/app-bundle.mjs'),'utf8');
+assert.ok(browser.includes(connector.version));
+assert.doesNotMatch(browser,/VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET/i);
+for(const name of ['main.mjs','nexus-broker.mjs'])execFileSync(process.execPath,['--check',join(engine,name)]);
+const temp=await mkdtemp(join(tmpdir(),'voice-web-'));
+try{
+  const copy=join(temp,'phone');
+  await cp(site,copy,{recursive:true});
+  await symlink(join(root,'node_modules'),join(copy,'node_modules'),'dir');
+  await symlink(join(root,'cloud'),join(copy,'cloud'),'dir');
+  await mkdir(join(copy,'tests'));
+  const tests=['tests/voice-cloud.test.mjs','tests/customer-web.test.mjs'];
+  for(const test of tests)await copyFile(join(root,test),join(copy,test));
+  // Exclude fleet-only imports. These tests assert the actual installed
+  // session, authorization, TLS and board paths without any provider calls.
+  execFileSync(process.execPath,['--test','--test-name-pattern=TLS|OAuth|hosted Ultra|installed region|unambiguous locator|verified phone|in a group|no account can be inferred|private hosted phones',...tests],
+    {cwd:copy,env:{PATH:process.env.PATH,HOME:temp,TMPDIR:temp,VOICE_AGENT_NAME:'示例助手'},stdio:'inherit'});
+} finally {await rm(temp,{recursive:true,force:true});}
+console.log(JSON.stringify({verified:true,version:service.version,commit:service.commit}));

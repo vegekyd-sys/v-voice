@@ -153,7 +153,7 @@ const urlsIn = value => { const seen = new Set(); for (const [, url] of JSON.str
  * `search(query)` is V's web search (any shape that carries result "url"s);
  * without it only Wikipedia is used. `observe` receives one line per lookup.
  */
-export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = '', braveGapMs = 1100, braveSettleMs = 300, pictureTimeoutMs = 3500, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), lookup = dnsLookup, now = Date.now, observe = () => {}, maxBytes = 1500000, timeoutMs = 9000, ttlMs = 30 * 60000, maxEntries = 96, directory = '',
+export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = '', searchImages = null, braveGapMs = 1100, braveSettleMs = 300, pictureTimeoutMs = 3500, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), lookup = dnsLookup, now = Date.now, observe = () => {}, maxBytes = 1500000, timeoutMs = 9000, ttlMs = 30 * 60000, maxEntries = 96, directory = '',
   // Two weeks on disk (it was a year): only pictures that were looked at and found to be the thing are kept now
   // (`confirm`), and a wrong one that was kept a year came back on every call for a year (11/29). Two weeks still
   // serves the same characters asked for call after call; after that the search, its ranking and what was learnt
@@ -164,6 +164,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   keepUnchecked = false,
   // Wikimedia refuses data-centre clients whose agent names no contact page.
   languages = ['zh', 'en'], userAgent = 'VVoiceBoard/0.1 (https://github.com/vegekyd-sys/v-voice)'} = {}) {
+  const imageSearchEnabled = Boolean(braveKey || searchImages);
   const cache = new Map(), flights = new Map(), prints = new Map(), pinned = new Map();
   // Pictures already found are kept on disk when a directory is given: the
   // same few characters are asked for call after call, and a lookup from the
@@ -306,7 +307,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   }
   // One image search, through the queue.
   async function braveSearch(words, signal, begin) {
-    const ask = () => fetchImpl(`https://api.search.brave.com/res/v1/images/search?q=${encodeURIComponent(words)}&count=10&safesearch=strict`,
+    const ask = () => searchImages ? searchImages(words, signal) : fetchImpl(`https://api.search.brave.com/res/v1/images/search?q=${encodeURIComponent(words)}&count=10&safesearch=strict`,
       {signal, headers: {'x-subscription-token': braveKey, accept: 'application/json'}});
     begin.stop?.();
     let response = await braveRequest(ask, begin);
@@ -336,7 +337,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   // picture of 珠江夜景 came back "none" after 5 s, the page took that as final and left the item
   // without its picture, and the same search found it in a second afterwards.
   async function brave(query, signal, begin = () => {}) {
-    if (!braveKey) return {value: null, why: 'no-search'};
+    if (!imageSearchEnabled) return {value: null, why: 'no-search'};
     let why = 'no-results', transient = false;
     // A search that finds nothing worth fetching is tried plainer, twice at most.
     for (const words of [query, ...plainerSearches(query)]) {
@@ -444,7 +445,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     // second (the last ones used to time out waiting). With a queue ahead,
     // the encyclopedia, which needs no turn, is asked first.
     const encyclopedia = async () => { try { value = await wikipedia(key, signal); } catch { failed = true; } };
-    const crowded = Boolean(braveKey) && bravePerSecond < 5 && braveQueue.length + (bravePumping ? 1 : 0) >= 2;
+    const crowded = imageSearchEnabled && bravePerSecond < 5 && braveQueue.length + (bravePumping ? 1 : 0) >= 2;
     if (crowded) { begin(); await encyclopedia(); }
     if (!value) {
       try { const got = await brave(key, signal, begin); value = got.value; if (!value) { why = got.why; if (got.transient) failed = true; } }
@@ -454,7 +455,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     if (!value && !crowded) await encyclopedia();
     // Scraping the pages V's search finds is the last resort of a service without an image search:
     // it is slow, and it is where site logos and unrelated pictures came from.
-    if (!value && !braveKey) { try { value = await web(key, signal, searchNow); } catch { failed = true; } }
+    if (!value && !imageSearchEnabled) { try { value = await web(key, signal, searchNow); } catch { failed = true; } }
     // (`why` and `settled`: why there is none, and whether that is the answer or only "not just now".)
     if (!value && failed && !why) why = signal.aborted ? 'timeout' : 'unavailable';
     observe({type: 'board.photo', query: key, found: Boolean(value), ...(!value ? {why: why || 'none', settled: !failed} : {}), source: value?.source ?? null, bytes: value?.bytes.length ?? 0, durationMs: now() - started});
