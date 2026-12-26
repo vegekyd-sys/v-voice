@@ -3,7 +3,8 @@
 import {request} from 'node:http';
 import {createUltraChat} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 
-export const nexusModel = 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast';
+import {nexusModel} from '../lab/realtime-direct-tools/cloud-wire.mjs';
+export {nexusModel};
 export const nexusEndpoint = 'https://api.fireworks.ai/inference/v1/chat/completions';
 
 export function nexusRoute(env) {

@@ -1823,6 +1823,10 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
   return { server, emit, sessionBusy, serviceReady: transportReady, releaseReadiness, releaseGate,
     ...(web ? {gatewayFeatures:()=>({
       admitting:web.admitsCalls(),
+      ...(directVoice?.cloudUltra?{voiceCloud:{
+        models:phoneModels().filter(m=>m.available).map(m=>m.id),
+        board:Boolean(board?.available),images:directVoice.cloudImages?.()===true,
+      }}:{}),
       tasks:gateway?.supportsMethod?.('voice.product.task.start')===true,
       // voice.feishu.resolve is middleware and never appears in hello.methods.
       // Admission is checked per verified actor, independently of this socket.
@@ -1992,11 +1996,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
-    // Only Ultra uses OpenRouter. The independent script writer and live board keep their providers.
+    // The independent script writer and live board keep their local providers.
     const iphone=iphoneFromEnv();
     const cloud=Boolean(web && process.env.VOICE_CLOUD_URL);
     if (cloud && (web.publicCalls || !web.login || lessons)) throw Error('Voice Cloud requires a private signed-in phone');
-    const ultraVoice=cloud ? (await import('../realtime-direct-tools/cloud-connector.mjs')).cloudUltra(process.env)
+    const ultraVoice=cloud ? await (await import('../realtime-direct-tools/cloud-connector.mjs')).hostedVoice(process.env)
       : process.env.VOICE_ULTRA==='1'?await (async()=>{
       const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=ultraChatFromEnv(process.env);
@@ -2037,6 +2041,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       iphone.judge=phoneJudge({choose:decisionsKey?createDecisionsChooser({apiKey:decisionsKey,model:process.env.VOICE_GPT_LIVE_DECISIONS_MODEL}):null,complete:routerCompletionFromEnv()});
       if(!iphone.judge)console.warn('Voice iPhone: no turn router configured, native calls only');
     }
+    let liveAccount=gptLiveFromEnv(process.env,{gatewayRequest:(method,params,options)=>gateway.request(method,params,options)});
+    // A locally licensed subscription stays with the site's own Gateway.
+    // Never advertise it solely because the flag was set by the installer.
+    if(cloud&&liveAccount){
+      const {localSubscription}=await import('../realtime-direct-tools/cloud-connector.mjs');
+      liveAccount=await localSubscription(liveAccount);
+    }
     const directVoice=createDirectVoiceService({gateway,iphone,wsModule,...conversation,lesson,ultra:ultraVoice,
       ...(teach?{lessonGoal:id=>teach.goalOf(id),onLessonEnd:id=>teach.close(id)}:{}),places,assets,visualSubjects,mediaPromise,taskPromise,discussionJudge,taskReply,geminiThinking:process.env.VOICE_GEMINI_THINKING_LEVEL,auditToolArguments:process.env.VOICE_AUDIT_TOOL_ARGUMENTS==='1',onSessionEvent:(id,event)=>teach?.voiceEvent(id,event),playLesson:lessons&&ultraVoice?playLesson:null,
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
@@ -2046,7 +2057,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         join(homedir(),'.makaron','chat-keys.json'),web ? null : join(homedir(),'.openclaw','secrets','store','MAKARON_API_KEY'),
         web ? {ownerKey:process.env.MAKARON_API_KEY} : {})}):null,
       calendar:personalLark.calendar,larkRead:personalLark.read,larkForActor:lark.forActor,
-      gptLive:gptLiveFromEnv(process.env,{gatewayRequest:(method,params,options)=>gateway.request(method,params,options)}),
+      gptLive:liveAccount,
       grokModel:process.env.XAI_VOICE_MODEL,
       grokSpeed:Number(process.env.XAI_VOICE_SPEED ?? 1),
       grokExpressiveTags:process.env.XAI_VOICE_EXPRESSIVE_TAGS === '1',
@@ -2092,9 +2103,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     bridge = createLiveH5Server({ web, gateway, deviceEndpoint,lessons,teach,backendDeviceEndpoint:process.env.VOICE_BACKEND_DEVICE_ENDPOINT??'',
       candidateRelease:process.env.VOICE_CANDIDATE_RELEASE_FILE?JSON.parse(await readFile(process.env.VOICE_CANDIDATE_RELEASE_FILE,'utf8')):undefined,
       listening:process.env.VOICE_LISTENING_DIR ? await (await import('./listening.mjs')).loadVoiceListening(process.env.VOICE_LISTENING_DIR) : undefined,
-      directVoice, speakerRouting, avatarLog,board,boardAssets:assets,boardAudience:process.env.VOICE_BOARD_AUDIENCE==='all'?'all':'owner',boardPhotos:board?photos=createPhotoFinder({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??'',directory:process.env.VOICE_BOARD_PHOTO_DIR??(process.env.RTC_H5_TRANSCRIPT_DIR?join(process.env.RTC_H5_TRANSCRIPT_DIR,'board-photos'):''),keepUnchecked:!assets?.canLook,observe:event=>board.log?.(event)}):null,callControlAudit:transcriptLog.audit,
+      directVoice, speakerRouting, avatarLog,board,boardAssets:assets,boardAudience:process.env.VOICE_BOARD_AUDIENCE==='all'?'all':'owner',boardPhotos:board?photos=createPhotoFinder({...(cloud?{searchImages:ultraVoice.searchImages}:{braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),directory:process.env.VOICE_BOARD_PHOTO_DIR??(process.env.RTC_H5_TRANSCRIPT_DIR?join(process.env.RTC_H5_TRANSCRIPT_DIR,'board-photos'):''),keepUnchecked:!assets?.canLook,observe:event=>board.log?.(event)}):null,callControlAudit:transcriptLog.audit,
       phoneInputPolicy:process.env.VOICE_PHONE_INPUT_POLICY ?? 'speaker',
-      enableGrok: process.env.VOICE_ENABLE_GROK === '1',
+      enableGrok: cloud || process.env.VOICE_ENABLE_GROK === '1',
       // Keep the old switch intact for rollback. Only the new profile is offered after the upgrade.
       enableGptLive11: process.env.VOICE_ENABLE_GPT_LIVE_11 === '1' && process.env.VOICE_ENABLE_GPT_LIVE_12 !== '1',
       enableGptLive12: process.env.VOICE_ENABLE_GPT_LIVE_12 === '1',

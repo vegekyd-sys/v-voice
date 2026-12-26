@@ -1,13 +1,14 @@
 // A socket owns one call. Never serialize the session, providerConfig or the Gateway.
+export const nexusModel='accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast';
 export const commands = new Set([
   'triggerGreeting','sendUserMessage','handleBargeIn','submitToolResult','beginBackgroundTool',
   'adoptBackgroundTool','completeBackgroundTool','speakProgress','boardOpening','updateTerminalContext',
-  'playbackState','playbackCursor','floorVerdict'
+  'playbackState','playbackCursor','floorVerdict','repeatImage','retireReply','cancelPendingResponse'
 ]);
 export const events = new Set([
   'onReady','onTranscript','onEvent','onInputCaption','onResponseDone','onClearAudio',
   'onReplyClosed','onInputSpeech','onFloorAnswer','onFloorInputProgress','onFloorRevision',
-  'previewYield','resumePlaying','playbackProbe','onBoardNotes','onDiagnostic','onToolCall'
+  'previewYield','resumePlaying','playbackProbe','onBoardNotes','onDiagnostic','onToolCall','onAudioSegmentDone','onProtocolEvent'
 ]);
 export const limit = 2 * 1024 * 1024;
 export function write(ws, data) {

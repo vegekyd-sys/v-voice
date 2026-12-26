@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {dirname,join,posix,relative} from 'node:path';
-import {WEB_FEISHU_UPDATES} from '../lab/gpt-live-h5/web-feishu/changelog.mjs';
+import {CLOUD_UPDATES,WEB_FEISHU_UPDATES} from '../lab/gpt-live-h5/web-feishu/changelog.mjs';
 import {buildUi} from './build-ui.mjs';
 import {buildBrowser,buildEntryBootstrap} from './build-browser.mjs';
 
@@ -70,7 +70,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
   const notes=await source(h5+'changelog.mjs');
   const start=notes.indexOf('export function mountChangelog('),end=notes.indexOf('export const ',start);
   if(start<0 || end<start) throw Error('Review the web changelog renderer');
-  const changelog='export const VOICE_UPDATES = '+JSON.stringify(WEB_FEISHU_UPDATES,null,2)+';\n'+notes.slice(start,end);
+  const changelog='export const VOICE_UPDATES = '+JSON.stringify(connector?[...CLOUD_UPDATES,...WEB_FEISHU_UPDATES]:WEB_FEISHU_UPDATES,null,2)+';\n'+notes.slice(start,end);
   // The native shells hash the shared JSX, application and changelog sources.
   // Keep those sources byte-identical. Derive the installed UI at build time,
   // before minification, and reject drift instead of silently shipping controls.
@@ -157,7 +157,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     if(start<0||end<0)throw Error('Review cloud boundary');
     overrides.set(h5+'server.mjs',server.slice(0,start)+`    const cloud=true;
     if (!web?.login || web.publicCalls || lessons) throw Error('Private phone required');
-    const ultraVoice=(await import('../realtime-direct-tools/cloud-connector.mjs')).cloudUltra(process.env);
+    const ultraVoice=await (await import('../realtime-direct-tools/cloud-connector.mjs')).hostedVoice(process.env);
 `+server.slice(end));
     const path='lab/realtime-direct-tools/session.mjs';
     const code=overrides.get(path).replace("import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';",
@@ -200,7 +200,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     await writeFile(file,bytes,{flag:'wx'});await chmod(file,name.startsWith('bin/')?0o755:0o644);
     files.push({path:name,sha256:digest(bytes),bytes:bytes.length});
   }
-  const manifest={schema:'v-voice-web-v1',version:WEB_FEISHU_UPDATES[0].version,commit,clients:{web:true,feishu:true},gatewayProtocol:4,
+  const manifest={schema:'v-voice-web-v1',version:(connector?CLOUD_UPDATES:WEB_FEISHU_UPDATES)[0].version,commit,clients:{web:true,feishu:true},gatewayProtocol:4,
     entrypoint:h5+'server.mjs',files,filesSha256:digest(JSON.stringify(files))};
   await writeFile(join(target,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
   console.log(JSON.stringify({artifact:target,commit,files:files.length,bytes:files.reduce((sum,f)=>sum+f.bytes,0),filesSha256:manifest.filesSha256}));

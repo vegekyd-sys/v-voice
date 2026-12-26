@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>V Voice · 租户与计费</title>
+<link rel="stylesheet" href="/admin.css">
+<script type="module" src="/admin.mjs"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#3146cd"/><path d="M8 14v8m6-13v18m6-10v14m6-21v16m6-13v7" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round"/></svg>V Voice</div>
+  <span class="context">租户与计费</span>
+  <span class="trial">试用积分 · 不扣款</span>
+  <button id="refresh" aria-label="刷新数据"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg><span>刷新</span></button>
+</header>
+<div class="app">
+  <aside>
+    <div class="aside-title"><h2>租户 <span id="count"></span></h2><button id="new" class="accent">＋ 新建租户</button></div>
+    <input type="search" id="filter" placeholder="搜索租户名称或 ID" aria-label="搜索租户">
+    <nav aria-label="租户列表" id="tenants"></nav>
+  </aside>
+  <main>
+    <div id="error" role="alert" hidden></div>
+    <div id="empty">正在载入租户…</div>
+    <section id="customer" hidden>
+      <div class="heading">
+        <div><div class="line"><h1 id="name"></h1><span id="enabled"></span></div><p id="sub"></p></div>
+        <div class="actions"><button id="settings">租户配置</button><button id="credit" class="accent">充值与调整</button></div>
+      </div>
+      <div class="overview">
+        <section class="balance"><div>可用积分</div><strong id="balance"></strong><small id="frozen"></small></section>
+        <section class="service-summary"><h3>已开通服务</h3><div id="services"></div><p id="meter"></p></section>
+      </div>
+      <div class="tabs" role="group" aria-label="选择明细">
+        <button data-tab="ledger" aria-pressed="true">账单流水</button>
+        <button data-tab="rates" aria-pressed="false">计费单价</button>
+        <button data-tab="audit" aria-pressed="false">配置记录</button>
+      </div>
+      <section id="ledger">
+        <div class="toolbar">
+          <label>日期 <input type="date" id="from" aria-label="起始日期"> 至 <input type="date" id="to" aria-label="结束日期"></label>
+          <button id="clear">全部日期</button><button id="csv">导出 CSV ↓</button>
+        </div>
+        <div id="totals"></div>
+        <div class="scroll">
+          <table><thead><tr><th>时间 (UTC)</th><th>服务 / 类型</th><th>用量</th><th>积分变动</th><th>状态</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+        </div>
+        <p class="pagination"><button id="more" hidden>加载更早的记录</button></p>
+      </section>
+      <section id="rates" hidden></section>
+      <section id="audit" hidden></section>
+    </section>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="title"><div class="modal-title"><h2 id="title"></h2><button aria-label="关闭" id="dismiss">×</button></div><div id="body"></div><p id="problem" role="alert" hidden></p></dialog>
+<div role="status" id="toast" hidden></div>
+</body>
+</html>

@@ -1,4 +1,13 @@
 // The standalone build displays only updates relevant to installed customers.
+export const CLOUD_UPDATES = [{
+  version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
+  items:[
+    '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',
+    '讲解板能按主题搜索和显示照片。搜图暂不可用时，通话和文字讲解可以继续。',
+    '语音用量按本站的试用积分记录。会话身份、记忆查询和后台任务仍由本站管理。',
+  ],
+}];
+
 export const WEB_FEISHU_UPDATES = [{
   version:'voice-web-feishu.20261220.1', date:'2026-12-20', title:'用自己的助手打电话',
   items:[

@@ -1,18 +1,102 @@
+import {request as httpsRequest} from 'node:https';
 import {readFileSync} from 'node:fs';
 import {WebSocket} from 'ws';
-import {commands,events,limit,readAudio,write} from './cloud-wire.mjs';
+import {commands,events,limit,readAudio,write,nexusModel} from './cloud-wire.mjs';
 import {readOnly,statusProbe} from './conversation-tools.mjs';
 
-export function cloudConnection(env) {
+function credentials(env) {
+  // Cloud installations must never inherit an alternative inference route.
+  if(env.OPENROUTER_API_KEY||[env.VOICE_BOARD_ENDPOINT,env.VOICE_GPT_LIVE_ROUTER_ENDPOINT].some(v=>v&&/(^|\.)openrouter\.ai$/i.test(new URL(v).hostname)))
+    throw Error('Voice Cloud does not use OpenRouter');
   const url = new URL(env.VOICE_CLOUD_URL);
   const token = env.VOICE_CLOUD_TOKEN;
   if (url.protocol!=='wss:' || url.pathname!=='/v1/ultra' || url.search || url.hash ||
       url.username || url.password || !/^[a-f0-9]{64}$/.test(token??'')) throw Error('Invalid Voice Cloud settings');
   const ca = env.VOICE_CLOUD_CA ? readFileSync(env.VOICE_CLOUD_CA) : undefined;
-  return (probe=false)=>new WebSocket(probe ? new URL('/v1/probe',url) : url,{
-    ca, servername:env.VOICE_CLOUD_SERVER_NAME || undefined, rejectUnauthorized:true, headers:{authorization:'Bearer '+token}, handshakeTimeout:6000,
+  return {url,options:{ca,servername:env.VOICE_CLOUD_SERVER_NAME || undefined,
+    rejectUnauthorized:true,headers:{authorization:'Bearer '+token}}};
+}
+
+export function cloudConnection(env) {
+  const {url,options}=credentials(env);
+  return (probe=false,model='ultra')=>new WebSocket(probe ? new URL('/v1/probe',url)
+    :model==='ultra'?url:new URL('/v1/call/'+encodeURIComponent(model),url),{
+    ...options,handshakeTimeout:6000,
     maxPayload:limit, perMessageDeflate:false, followRedirects:false
   });
+}
+
+export function siteRequest(env) {
+  const {url,options}=credentials(env);
+  const endpoint=new URL(url);
+  endpoint.protocol='https:';
+  return (path,data,signal)=>new Promise((resolve,reject)=>{
+    if(!['/v1/catalog','/v1/images'].includes(path))throw Error('Unknown API');
+    const req=httpsRequest(new URL(path,endpoint),{...options,method:data?'POST':'GET',
+      headers:{...options.headers,'content-type':'application/json'},
+      signal:AbortSignal.any([AbortSignal.timeout(data?9000:4000),...(signal?[signal]:[])])},res=>{
+      const pieces=[];
+      let length=0;
+      res.on('error',reject);
+      res.on('data',b=>{if((length+=b.length)>limit)res.destroy(Error('Cloud response too large'));else pieces.push(b);});
+      res.on('end',()=>{
+        try{resolve({status:res.statusCode,data:JSON.parse(Buffer.concat(pieces))});}
+        catch{reject(Error('Cloud response invalid'));}
+      });
+    });
+    req.on('error',reject);
+    req.end(data?JSON.stringify(data):undefined);
+  });
+}
+
+// Keep local logins on the site's own Gateway. The catalog receives a boolean
+// only. A temporarily missing login can recover without restarting the phone.
+export async function localSubscription(account,now=Date.now){
+  if(!account)return null;
+  let ready=false,checked,loading;
+  const refresh=()=>loading??=Promise.resolve().then(()=>account.resolveAuth())
+    .then(()=>{ready=true;},()=>{ready=false;})
+    .finally(()=>{checked=now();loading=null;});
+  await refresh();
+  return {...account,available(){
+    if(now()-checked>=60000)void refresh();
+    return ready;
+  }};
+}
+
+export async function hostedVoice(env){
+  const request=siteRequest(env),voice=cloudUltra(env);
+  let catalog,loading,last=0;
+  const refresh=async()=>{
+    try{
+      const {status,data}=await request('/v1/catalog');
+      if(status!==200||!Array.isArray(data.models))throw Error('未开通语音服务');
+      // An older, unverified Ultra service must not silently receive calls.
+      if(data.ultraModel!==nexusModel)data.models=data.models.filter(id=>id!=='ultra');
+      catalog=data;
+    }catch{catalog=null;}
+    last=Date.now();
+  };
+  await refresh();
+  const update=()=>{
+    if(Date.now()-last>5000&&!loading)loading=refresh().finally(()=>{loading=null;});
+    return loading;
+  };
+  return {...voice,
+    model:nexusModel,
+    supports(id){update();return Boolean(catalog?.enabled&&catalog.models.includes(id));},
+    async check(id){
+      await update();
+      if(!catalog)throw Error('暂时无法连接语音服务，请检查站点配置');
+      if(!catalog.enabled)throw Error('语音服务已暂停，请联系管理员');
+      if(!catalog.funded)throw Error('语音积分不足，请联系管理员充值');
+      if(!catalog.models.includes(id))throw Error('该模型未开通，请刷新后重选');
+    },
+    async searchImages(query,signal){
+      const {status,data}=await request('/v1/images',{query},signal);
+      return {status,ok:status===200,headers:new Headers({'x-ratelimit-limit':String(data.perSecond??1)}),json:async()=>data};
+    },
+  };
 }
 
 export function cloudUltra(env) {
@@ -20,8 +104,8 @@ export function cloudUltra(env) {
   return {agentFloor:true,agentYield:true,
     // Run TLS alongside the admitted site's context read and browser handshake.
     // Send no instructions and start no provider before the browser actually joins.
-    preconnect(){
-      let ws=dial();
+    preconnect(model='ultra'){
+      let ws=dial(false,model);
       ws.on('error',()=>{}); // a failed warmup is discarded at take()
       const close=()=>{ws?.close();ws=null;};
       const timer=setTimeout(close,8000);
@@ -36,11 +120,11 @@ export function cloudUltra(env) {
         }
       };
     },
-    bridge:(request,options)=>new CloudBridge(request,options,()=>options.warm?.take()??dial())};
+    bridge:(request,options)=>new CloudBridge(request,options,()=>options.warm?.take()??dial(false,options.modelId))};
 }
 
 export class CloudBridge {
-  constructor(request,{speaker,agentFloor,resume},dial) {
+  constructor(request,{speaker,agentFloor,resume,modelId='ultra',voice},dial) {
     this.request=request;
     this.dial=dial;
     this.answersFloor=typeof request.onFloorAnswer==='function';
@@ -52,14 +136,37 @@ export class CloudBridge {
     this.names=new Set(tools.map(t=>t.name));
     const {inputSampleRate=24000,wordless,instructions,boardHintRules,agentYield}=request;
     this.start={op:'open',version:1,speaker,inputSampleRate,wordless,instructions,tools,
+      ...(modelId==='ultra'?{}:{voice,nativeDuplex:request.nativeDuplex,yieldToModel:request.yieldToModel,
+        greetingText:request.greetingText,contextFree:request.withoutContext?.(instructions)}),
       boardHintRules,board:!!request.onBoardNotes,agentYield,agentFloor:this.agentFloor,
-      floor:this.answersFloor,resume:resume && {turns:resume.turns,remaining:resume.remaining}};
+      floor:this.answersFloor,resume:modelId==='ultra' && resume && {turns:resume.turns,remaining:resume.remaining}};
+    this.sequence=0;
+    if(['seedrealtime','seeduplex'].includes(modelId))this.sendTypedSpeech=text=>this.action('typed',text);
+    if(['seedrealtime','gemini-4-live'].includes(modelId)){
+      this.setProactive=on=>this.action('setProactive',on);
+      this.sendImage=(jpeg,{still=false,hold=false}={})=>this.ready&&Buffer.isBuffer(jpeg)&&
+        jpeg.length<limit*0.74&&write(this.ws,{op:'picture',jpeg:jpeg.toString('base64'),still,hold});
+      this.holdFrame=jpeg=>this.sendImage(jpeg,{hold:true});
+    }
     for (const op of commands) this[op]=(...args)=>{
       if (this.ready) {
         write(this.ws,{op,args});
         if (op.startsWith('playback') || op==='floorVerdict') this.sync();
       }
     };
+  }
+  action(op,value){
+    if(!this.ready||this.pending)return Promise.reject(Error('上一条请求尚未完成'));
+    return new Promise((resolve,reject)=>{
+      const id=++this.sequence;
+      const timer=setTimeout(()=>this.pending?.finish(false,true),20000);
+      this.pending={id,finish:(result,error)=>{
+        clearTimeout(timer);
+        this.pending=null;
+        if(error)reject(Error('语音操作未完成'));else resolve(result);
+      }};
+      if(!write(this.ws,{op,id,value}))this.pending.finish(false,true);
+    });
   }
   replyOpen(){return !!this.active;}
   sync(){
@@ -75,7 +182,7 @@ export class CloudBridge {
       const failure=()=>this.fail();
       this.reject=reject;
       this.timer=setTimeout(failure,18000);
-      ws.on('error',failure).on('close',failure);
+      ws.on('error',failure).on('close',code=>this.fail(code));
       const begin=()=>{if(!this.closed) write(ws,this.start);};
       if (ws.readyState===WebSocket.OPEN) begin();
       else ws.once('open',begin);
@@ -88,7 +195,11 @@ export class CloudBridge {
             this.request.onAudio?.(...readAudio(data));
             return;
           }
-          const {op,args,active,responseId}=JSON.parse(data);
+          const {op,args,active,responseId,id,value,error}=JSON.parse(data);
+          if(op==='result'){
+            if(this.pending?.id===id)this.pending.finish(value===true,error);
+            return;
+          }
           if (!events.has(op)||!Array.isArray(args)) throw Error();
           if (op==='onReady') {
             if (this.ready) throw Error();
@@ -115,6 +226,8 @@ export class CloudBridge {
             }
             this.request.onToolCall({name,callId,args:input});
           } else {
+            // Optional trailing arguments become null when JSON encodes an array.
+            if(op==='onTranscript'&&args[4]===null)args[4]=undefined;
             const result=this.request[op]?.(...args);
             if (op==='onFloorAnswer' && result===false && args[0]) this.floorVerdict('cut');
             if (op==='onInputSpeech'||op==='onFloorAnswer') this.sync();
@@ -124,15 +237,16 @@ export class CloudBridge {
     });
   }
   sendAudio(pcm){if (this.ready) write(this.ws,Buffer.from(pcm));}
-  fail(){
+  fail(code){
     if (this.closed) return;
     const active=this.ready;
     this.close();
-    if (active) this.request.onError?.(Error('语音云连接已中断，请重新拨号'));
+    if (active) this.request.onError?.(Error(code===4002?'语音积分已用完，请联系管理员充值':code===4003?'站点已停用或密钥已更新':'语音云连接已中断，请重新拨号'));
   }
   close(){
     if (this.closed) return;
     this.closed=true;
+    this.pending?.finish(false,true);
     this.ready=false;
     clearInterval(this.timer);
     this.reject?.(Error('语音云暂时不可用'));
