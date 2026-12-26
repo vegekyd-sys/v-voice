@@ -31,6 +31,10 @@ export function voiceService({tls,accounts,providers,ledger}) {
         });
         return;
       }
+      // ws writes in a burst may coalesce into a 16 KiB TLS record. Keep
+      // records small too, so the first PCM message can actually be read
+      // before the rest of a cold TCP window arrives.
+      socket.setMaxSendFragment(2048);
       active.add(tenant);
       let bridge,call,mark,alive=true,started=false;
       const heartbeat=setInterval(()=>{
