@@ -90,3 +90,83 @@ test('a cancel without a reason is the caller cancelling',async()=>{
  const f=fixture();const c=f.service.cancel({taskId:f.id},'host');await new Promise(r=>setImmediate(r));f.done.resolve({text:'late'});await f.pending;
  assert.equal((await c).reason,'user');assert.equal(f.service.read({taskId:f.id},'host').error,'任务已取消');
 });
+
+function sessionFixture({resume=run=>run}={}){
+ const calls=[],reads=[];
+ let current;
+ const agentRuntime={
+  session:{getSessionEntry:q=>{reads.push(q);return current;}},
+  runEmbeddedAgent:async p=>calls.push(p),
+ };
+ const service=createVoiceTasks({agentRuntime,getConfig:()=>({talk:{consultThinkingLevel:'medium'}}),
+  resolveSessionModelRef:(_,entry,agentId)=>{
+   assert.equal(agentId,'makaron');
+   return {provider:entry.providerOverride,model:entry.modelOverride};
+  },
+  consult:async p=>{
+   const sessionTarget={sessionKey:p.sessionKey,sessionId:'s1',agentId:p.agentId,storePath:'store'};
+   p.onRunStarted({runId:'initial'});
+   const run={sessionTarget,sessionKey:p.sessionKey,sessionId:'s1',thinkLevel:p.thinkLevel};
+   await p.agentRuntime.runEmbeddedAgent(run);
+   current=undefined;
+   await p.agentRuntime.runEmbeddedAgent({...resume(run),runId:'resume'});
+   return {text:'done'};
+  }});
+ const start=(callId,entry)=>{
+  current=entry;
+  return service.start({...request,callId,model:'forged',provider:'other',thinkLevel:'high',agentHarnessRuntimeOverride:'other'},'host');
+ };
+ return {start,calls,reads};
+}
+test('a fresh task follows the bound session; resume and duplicate admission keep the original selection',async()=>{
+ const {calls,reads,start}=sessionFixture();
+ const first={sessionId:'s1',providerOverride:'one',modelOverride:'alpha',thinkingLevel:'low',fastMode:false,agentRuntimeOverride:'custom'};
+ await start('first',first);
+ await start('first',undefined);
+ await start('second',{sessionId:'s1',providerOverride:'two',modelOverride:'beta',agentHarnessId:'historical'});
+ assert.deepEqual(calls.map(r=>[r.provider,r.model,r.thinkLevel,r.fastMode,r.agentHarnessRuntimeOverride]),[
+  ['one','alpha','low',false,'custom'],['one','alpha','low',false,'custom'],
+  ['two','beta','medium',undefined,undefined],['two','beta','medium',undefined,undefined],
+ ]);
+ assert.deepEqual(reads,Array(2).fill({agentId:'makaron',sessionKey:request.sessionKey,storePath:'store',readConsistency:'latest'}));
+});
+test('no pin leaves model and runtime defaults alone even after fallback; never trust RPC preferences',async()=>{
+ const {calls,start}=sessionFixture();
+ await start('missing',undefined);
+ await start('default',{sessionId:'s1',modelProvider:'last',model:'old',agentHarnessId:'old',thinkingLevel:'off'});
+ for(const run of calls){
+  assert.equal(run.model,undefined);assert.equal(run.provider,undefined);assert.equal(run.agentHarnessRuntimeOverride,undefined);
+ }
+ assert.equal(calls[2].thinkLevel,'off');
+});
+test('a replaced session cannot supply options to an admitted task',async()=>{
+ const {calls,start}=sessionFixture();
+ assert.equal((await start('race',{sessionId:'s2',modelOverride:'foreign'})).status,'error');
+ assert.equal(calls.length,0);
+});
+
+test('a retry cannot reuse a pinned profile after session rotation or a store change',async()=>{
+ for(const resume of [
+  run=>({...run,sessionId:'s2',sessionTarget:{...run.sessionTarget,sessionId:'s2'}}),
+  run=>({...run,sessionTarget:{...run.sessionTarget,sessionId:'s2'}}),
+  run=>({...run,sessionTarget:{...run.sessionTarget,storePath:'another-store'}}),
+ ]){
+  const {calls,start}=sessionFixture({resume});
+  const result=await start('rotate',{sessionId:'s1',providerOverride:'one',modelOverride:'alpha'});
+  assert.equal(result.status,'error');
+  assert.equal(calls.length,1);
+ }
+});
+
+test('a child keeps its own execution options and does not read the parent session',async()=>{
+ const {calls,reads,start}=sessionFixture({resume:run=>({
+  ...run,sessionKey:'agent:makaron:subagent:child',sessionId:'child',
+  sessionTarget:{...run.sessionTarget,sessionKey:'agent:makaron:subagent:child',sessionId:'child'},
+  provider:'two',model:'beta',thinkLevel:'high',fastMode:true,agentHarnessRuntimeOverride:'child',
+ })});
+ await start('child',{sessionId:'s1',providerOverride:'one',modelOverride:'alpha',thinkingLevel:'low',fastMode:false,agentRuntimeOverride:'parent'});
+ assert.equal(reads.length,1);
+ const child=calls[1];
+ assert.deepEqual([child.provider,child.model,child.thinkLevel,child.fastMode,child.agentHarnessRuntimeOverride],
+  ['two','beta','high',true,'child']);
+});

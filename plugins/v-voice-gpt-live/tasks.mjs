@@ -1,9 +1,28 @@
 import {validateVoiceTaskControl} from '../../lib/voice-task-control.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 
+// Resolve only persisted choices, not the provider/model/harness that happened
+// to finish the previous turn. The SDK owns aliases and per-model runtime defaults.
+function sessionRunOptions({agentRuntime,resolveSessionModelRef,cfg,agentId,sessionKey,run}) {
+ const {storePath}=run.sessionTarget;
+ const entry=agentRuntime.session.getSessionEntry({agentId,sessionKey,storePath,readConsistency:'latest'});
+ if(!entry)return {};
+ if(entry.sessionId!==run.sessionId)throw Error('Voice task session changed after admission');
+ const options={};
+ if(entry.modelOverride){
+  const {provider,model}=resolveSessionModelRef(cfg,entry,agentId);
+  options.provider=provider;
+  options.model=model;
+ }
+ if(entry.thinkingLevel)options.thinkLevel=entry.thinkingLevel;
+ if(typeof entry.fastMode==='boolean')options.fastMode=entry.fastMode;
+ if(entry.agentRuntimeOverride)options.agentHarnessRuntimeOverride=entry.agentRuntimeOverride;
+ return options;
+}
+
 // The authenticated telephone connection owns the task, independently of media.
 // Public OpenClaw SDK admission owns execution, child lineage and continuation.
-export function createVoiceTasks({consult,control,agentRuntime,getConfig,logger,subscribe}){
+export function createVoiceTasks({resolveSessionModelRef,consult,control,agentRuntime,getConfig,logger,subscribe}){
  const tasks=new Map(),requests=new Map();
  const requestKey=(p,conn)=>JSON.stringify([conn,p?.voiceSessionId,p?.callId]);
  const owned=(p,conn)=>{
@@ -37,7 +56,24 @@ export function createVoiceTasks({consult,control,agentRuntime,getConfig,logger,
    // and never change toolsAllow, sender identity, or configured permissions.
    const authority=createHash('sha256').update(JSON.stringify([connId,taskId,randomUUID()])).digest('hex');
    const ownedRuntime=Object.create(agentRuntime);
-   Object.defineProperty(ownedRuntime,'runEmbeddedAgent',{value:params=>agentRuntime.runEmbeddedAgent({...params,toolAuthorityFingerprint:params.toolAuthorityFingerprint??authority})});
+   // The SDK has checked admission and model locks by this point. Pin one
+   // snapshot per logical task; never apply it to a different session or child.
+   let selection;
+   Object.defineProperty(ownedRuntime,'runEmbeddedAgent',{value:async run=>{
+    const target=run.sessionTarget;
+    const bound=target?.sessionKey===row.sessionKey&&target.agentId===match[1]&&run.sessionKey===row.sessionKey;
+    if(bound){
+     // A reset can keep the same Feishu key. Never carry an earlier task's
+     // settings into a replacement session, even when the SDK retries.
+     if(!run.sessionId||target.sessionId!==run.sessionId||
+        (selection&&(selection.sessionId!==run.sessionId||selection.storePath!==target.storePath))){
+      throw Error('Voice task session changed after admission');
+     }
+     selection??={sessionId:run.sessionId,storePath:target.storePath,
+      options:sessionRunOptions({agentRuntime,resolveSessionModelRef,cfg,agentId:match[1],sessionKey:row.sessionKey,run})};
+    }
+    return agentRuntime.runEmbeddedAgent({...run,...(bound?selection.options:{}),toolAuthorityFingerprint:run.toolAuthorityFingerprint??authority});
+   }});
 
    const toolResults=new Set(),unsubscribe=subscribe?.(event=>{if(event.stream==='tool'&&event.data?.phase==='result')toolResults.add(event.runId);});
    const started=value=>{
