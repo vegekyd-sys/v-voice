@@ -28,6 +28,7 @@ export function webCss(css) {
   css=omit(css,'/* TV: the shared page','/* ---------- call board:');
   css=omit(css,'/* Keep small print legible on the software-rendered TV','/* The live picture sits');
   css=omit(css,'/* Home already enlarges the portrait','/* The camera occupies the same stage');
+  css=css.replace(/^ *html\[data-tv-layout="full"\] [^{}\n]+\{[^{}\n]*\}$/gmu,'');
   if (/data-tv-|\.tv-(island|avatar|return)/u.test(css)) throw Error('Review remaining TV styles');
   return css+'\n.avatar-name { max-width: min(84vw, 460px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n'+
     '.report-transcript article>span, .camera-who, .session-eyebrow { overflow-wrap: anywhere; }\n';
