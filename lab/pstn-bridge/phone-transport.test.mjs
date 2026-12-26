@@ -42,7 +42,7 @@ async function fixture(t, {h2 = true, chat = true} = {}) {
     for (const session of sessions) session.destroy();
     server.close();
   });
-  const stream = (name,signal) => createUltraChat({apiKey:'fixture',endpoint:origin+'/'+name})({messages:[],signal,dispatcher});
+  const stream = (name,signal) => createUltraChat({fetchImpl:(_url,init)=>fetch(origin+'/'+name,init)})({messages:[],signal,dispatcher});
   return {stream,sessions,requests,received:pending.promise};
 }
 

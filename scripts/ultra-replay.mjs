@@ -2,7 +2,7 @@
 // No reservation, entry mapping, gateway, persisted history or callable tools.
 import {setTimeout as wait} from 'node:timers/promises';
 import {streamTake} from '../lab/realtime-direct-tools/ultra-replay.mjs';
-import {UltraVoiceBridge,ultraChatFromEnv} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
+import {UltraVoiceBridge,ultraChatFromNexus} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {roomTracker} from '../lab/realtime-direct-tools/ultra-room.mjs';
 import {replayVoices} from './candidate/ultra-h5-voices.mjs';
 
@@ -20,7 +20,7 @@ if(!summary.micMs)throw Error('No mic samples');
 const env=process.env;
 const voices=await replayVoices(env);
 Object.assign(summary,voices.models,{voiceCounts:voices.counts});
-const chat=ultraChatFromEnv(env)?.chat;
+const chat=(await ultraChatFromNexus()).chat;
 const tracker=room?await roomTracker(env):undefined;
 const participants=new Map(),responses=new Set();
 let streams=0,playing=false;

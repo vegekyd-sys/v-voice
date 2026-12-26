@@ -15,7 +15,7 @@ import {ASSET_SCRIPT_NOTES, SELF_IMAGE, createAssetShelf} from '../../lab/gpt-li
 import {createDirectVoiceService} from '../../lab/realtime-direct-tools/session.mjs';
 import {traitsWith, traitsWithTrials} from '../../lab/realtime-direct-tools/capabilities.mjs';
 import {voiceConversationContext} from '../../lab/realtime-direct-tools/conversation-context.mjs';
-import {ultraChatFromEnv} from '../../lab/realtime-direct-tools/ultra-voice-provider.mjs';
+import {ultraChatFromNexus} from '../../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {prepareInput} from './ultra-h5-input.mjs';
 import {replayVoices,verifyProbe,sessionResponse} from './ultra-h5-voices.mjs';
 import {installAudioTap} from './ultra-h5-tap.mjs';
@@ -92,7 +92,7 @@ async function replay(plan, env, showText, describe) {
   if (describe) return {key:inputKey(inputPlan)};
   const {chromium} = await import(process.env.VOICE_TEST_PLAYWRIGHT_MODULE ?? 'playwright');
   const runtime = await runtimeDigest(env);
-  const route = ultraChatFromEnv(env);
+  const route = await ultraChatFromNexus();
   const voices = await replayVoices(env);
   // Keep the single-speaker control runnable against an unmodified production
   // tree, including versions that predate the room tracker.
