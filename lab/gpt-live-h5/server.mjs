@@ -1994,7 +1994,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
     // Only Ultra uses OpenRouter. The independent script writer and live board keep their providers.
     const iphone=iphoneFromEnv();
-    const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
+    const cloud=Boolean(web && process.env.VOICE_CLOUD_URL);
+    if (cloud && (web.publicCalls || !web.login || lessons)) throw Error('Voice Cloud requires a private signed-in phone');
+    const ultraVoice=cloud ? (await import('../realtime-direct-tools/cloud-connector.mjs')).cloudUltra(process.env)
+      : process.env.VOICE_ULTRA==='1'?await (async()=>{
       const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=ultraChatFromEnv(process.env);
       const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
@@ -2049,7 +2052,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       grokExpressiveTags:process.env.XAI_VOICE_EXPRESSIVE_TAGS === '1',
       audit:board?event=>{board.observe(event);assets?.observe(event);voiceAudit(event);}:voiceAudit,
       toolEnvironment:Object.fromEntries(["LARKSUITE_CLI_CONFIG_DIR","LARKSUITE_CLI_DATA_DIR"].filter(key=>process.env[key]).map(key=>[key,process.env[key]])),
-      apiKeys:{
+      apiKeys:cloud?{}:{
       geminiLive:process.env.VOICE_GEMINI_LIVE==='1'?process.env.GOOGLE_API_KEY:undefined,
       seedrealtime:process.env.VOICE_SEED_REALTIME==='1'?(process.env.VOICE_SEED_REALTIME_API_KEY??process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY):undefined,
       seeduplex:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY,
@@ -2097,7 +2100,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       enableGptLive12: process.env.VOICE_ENABLE_GPT_LIVE_12 === '1',
       // Offline unless asked for: the relay models are what the phone is offered.
       enableGptLiveOne: process.env.VOICE_ENABLE_GPT_LIVE_ONE === '1',
-      defaultModel: process.env.VOICE_DEFAULT_MODEL ?? "gpt-live",
+      defaultModel: cloud ? "ultra" : process.env.VOICE_DEFAULT_MODEL ?? "gpt-live",
       feishuAccounts:process.env.VOICE_FEISHU_ACCOUNTS_FILE?JSON.parse(await readFile(process.env.VOICE_FEISHU_ACCOUNTS_FILE,'utf8')):config.channels?.feishu??{},
       personalReply: {groupChatId:process.env.VOICE_PERSONAL_GROUP_CHAT_ID,replySync:!!process.env.VOICE_PERSONAL_REPLY_ACCOUNT_ID,accountId:process.env.VOICE_PERSONAL_REPLY_ACCOUNT_ID},
       conversationEntries: process.env.VOICE_ENTRIES_FILE ? JSON.parse(await readFile(process.env.VOICE_ENTRIES_FILE,"utf8")) : [],

@@ -357,8 +357,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   const liveVideo=id=>modelTraits(id).videoInput==='h264'&&gptLive?.video12===true;
   const liveConfigured=id=>typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function'&&
     (id==='gpt-live-12'?gptLive.enabled12===true:gptLive.enabled11!==false);
-  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
-  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...((m.id==='ultra'&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
+  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):id==='ultra'?Boolean(ultra?.bridge || ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
+  const models=()=>DIRECT_MODELS.filter(m=>!ultra?.bridge||m.id==='ultra').filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...((m.id==='ultra'&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
     ...(liveVideo(m.id)&&gptLive.videoApiKey?{billing:'hybrid',videoBilling:'api',audioBilling:'subscription',videoVoice:'selected'}:{}),nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   // Every stored lesson uses the same goal engine.
@@ -731,6 +731,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     return e.type==='device.result'?s.deviceRequests?.receive(e)??false:false;
   }
   async function reserve({model,sessionKey,improv=null,ownerMedia=false,registeredPhone=false,groupPhone=null,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,resumeScope=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
+    if(ultra?.bridge && (unidentified || !sessionBound || !actorScoped || !toolIdentity || surface!=='phone'))
+      throw Error('云端电话需要已验证的飞书会话');
     if(nativeRuntimeVersion!==undefined&&(nativeRuntimeVersion!==1||surface!=='phone'))throw Error('Unsupported native runtime');
     const deviceActions=normalizeDeviceActions(terminalAdapter?{version:1,capabilities:terminalAdapter.capabilities()}:nativeDeviceActions??(nativeLocationVersion===1?{version:1,capabilities:{'location.current':{status:'prompt'}}}:undefined));
     if(nativeLocationVersion!==undefined&&(nativeLocationVersion!==1||surface!=='phone'||nativeRuntimeVersion!==1))throw Error('Unsupported native location');
@@ -1973,6 +1975,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,
         chat:s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
+      if(ultra.bridge)return ultra.bridge(owned,voiceOptions);
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;
       const primary=new UltraVoiceBridge({...owned,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);

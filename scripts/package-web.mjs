@@ -65,7 +65,7 @@ export function standaloneText(text) {
     .replaceAll('Tianyi','the owner').replaceAll('tianyi','legacy-owner');
 }
 
-export async function packageWeb({root,commit,names,target}) {
+export async function packageWeb({connector=false,root,commit,names,target}) {
   const source=async name=>readFile(join(root,name),'utf8');
   const notes=await source(h5+'changelog.mjs');
   const start=notes.indexOf('export function mountChangelog('),end=notes.indexOf('export const ',start);
@@ -149,6 +149,25 @@ export async function packageWeb({root,commit,names,target}) {
     [h5+'phone-codec.mjs',await source(h5+'tv-opus.mjs')],
     [h5+'server.mjs',singlePortraitServer(await source(h5+'server.mjs')).replaceAll('tv-opus.mjs','phone-codec.mjs').replaceAll('assets/tv-aec/','assets/phone-aec/')],
   ]);
+  if (connector) {
+    // No engine or local fallback in the hosted distribution.
+    const server=overrides.get(h5+'server.mjs');
+    const start=server.indexOf('    const cloud=Boolean(web && process.env.VOICE_CLOUD_URL)');
+    const end=server.indexOf('    const conversation={traitsFor,floorJudge',start);
+    if(start<0||end<0)throw Error('Review cloud boundary');
+    overrides.set(h5+'server.mjs',server.slice(0,start)+`    const cloud=true;
+    if (!web?.login || web.publicCalls || lessons) throw Error('Private phone required');
+    const ultraVoice=(await import('../realtime-direct-tools/cloud-connector.mjs')).cloudUltra(process.env);
+`+server.slice(end));
+    const path='lab/realtime-direct-tools/session.mjs';
+    const code=overrides.get(path).replace("import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';",
+      "const ULTRA_MODEL='ultra-cloud';");
+    const from=code.indexOf('      if(ultra.bridge)return ultra.bridge(owned,voiceOptions);');
+    const to=code.indexOf('    const makeBridge=',from);
+    if(from<0||to<0)throw Error('Review cloud bridge boundary');
+    overrides.set(path,code.slice(0,from)+'      return ultra.bridge(owned,voiceOptions);\n    };\n'+code.slice(to));
+    names=names.filter(name=>!/^lab\/(?:pstn-bridge\/|realtime-direct-tools\/(?:ultra-|seed3-|qwen-))/u.test(name));
+  }
   // Mobile browsers use AEC3 for models with selfInterrupts. Include its
   // runtime and license independently of the excluded TV microphone array.
   for(const name of ['webrtcaec3-0.3.0.js','webrtcaec3-0.3.0.wasm','license.js','source.json'])
