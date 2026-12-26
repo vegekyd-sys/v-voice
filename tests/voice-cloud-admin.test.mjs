@@ -188,7 +188,7 @@ test('a configured GPT Live login is checked locally, throttled and can recover'
   assert.equal(account.available(),true);
   assert.equal(calls,2);
   assert.equal(JSON.stringify(account).includes('hidden'),false);
-  for(const env of [{OPENROUTER_API_KEY:'key'},{VOICE_BOARD_ENDPOINT:'https://openrouter.ai/api/v1/chat/completions'}])
+  for(const env of [{OPENROUTER_API_KEY:'key'},{VOICE_JEV_API_KEY:'key'},{VOICE_CALL_CONTROL_API_KEY:'key'},{VOICE_BOARD_ENDPOINT:'https://openrouter.ai/api/v1/chat/completions'}])
     await assert.rejects(hostedVoice(env),/OpenRouter/);
 });
 

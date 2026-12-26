@@ -6,7 +6,9 @@ import {readOnly,statusProbe} from './conversation-tools.mjs';
 
 function credentials(env) {
   // Cloud installations must never inherit an alternative inference route.
-  if(env.OPENROUTER_API_KEY||[env.VOICE_BOARD_ENDPOINT,env.VOICE_GPT_LIVE_ROUTER_ENDPOINT].some(v=>v&&/(^|\.)openrouter\.ai$/i.test(new URL(v).hostname)))
+  const endpoints=[env.VOICE_BOARD_ENDPOINT,env.VOICE_GPT_LIVE_ROUTER_ENDPOINT,env.VOICE_JEV_ENDPOINT];
+  if(env.OPENROUTER_API_KEY||env.VOICE_JEV_API_KEY||env.VOICE_CALL_CONTROL_API_KEY||
+      endpoints.some(v=>v&&/(^|\.)openrouter\.ai\.?$/i.test(new URL(v).hostname)))
     throw Error('Voice Cloud does not use OpenRouter');
   const url = new URL(env.VOICE_CLOUD_URL);
   const token = env.VOICE_CLOUD_TOKEN;
