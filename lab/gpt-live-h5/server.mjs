@@ -1538,6 +1538,12 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
         if (pathname === '/api/steer') {
           if(!['steer','cancel'].includes(params.mode)||typeof params.text!=='string'||!params.text.trim()||params.text.length>2000)return json(res,400,{error:'补充内容无效'});
           const result=await directVoice.steer(params.voiceSessionId,params);
+          // The web client reads error on HTTP conflicts. Keep the original
+          // receipt so callers can distinguish completion from cancellation.
+          if(result?.ok===false&&params.mode==='cancel'&&result.completed===true&&result.processCleanupFailures===0)
+            return json(res,409,{...result,error:result.message});
+          if(result?.ok===false&&params.mode==='steer'&&result.reason==='owner_changed')
+            return json(res,409,{...result,error:'原任务已结束，未能追加这条要求。'});
           return json(res,result?.ok===true?200:409,result);
         }
         return json(res,400,{error:'当前模型使用实时音频通道'});
@@ -2002,8 +2008,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (cloud && (web.publicCalls || !web.login || lessons)) throw Error('Voice Cloud requires a private signed-in phone');
     const ultraVoice=cloud ? await (await import('../realtime-direct-tools/cloud-connector.mjs')).hostedVoice(process.env)
       : process.env.VOICE_ULTRA==='1'?await (async()=>{
-      const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
-      const route=ultraChatFromEnv(process.env);
+      const {ultraChatFromNexus,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
+      const route=await ultraChatFromNexus();
       const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
       const {ultraAsrFromEnv}=await import('../realtime-direct-tools/qwen-asr.mjs');
       const asr=await ultraAsrFromEnv(process.env);
@@ -2017,8 +2023,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         try { room=await roomTracker(process.env); }
         catch { console.warn('Room observer unavailable, using ordinary Ultra'); }
       }
-      const iphoneChat=iphone?.ultraStandard?ultraChatFromEnv(process.env,undefined,{standard:true})?.chat:null;
-      console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast',...(iphoneChat?['owner phone only: fireworks']:[]));
+      const iphoneChat=iphone?.ultraStandard?(await ultraChatFromNexus({standard:true})).chat:null;
+      console.info('Ultra route',route.model,route.effort??'none','fireworks-nexus/ultrafast',...(iphoneChat?['owner phone only: fireworks']:[]));
       console.info('Ultra ASR',process.env.VOICE_ULTRA_ASR||'volc',room?'room-single':'standard');
       if (asr.timing) console.info('Ultra ASR timing-active');
       let speech3;

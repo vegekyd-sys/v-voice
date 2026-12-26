@@ -22,14 +22,14 @@ export function broker({modelId, endpoint, nexusFetch}) {
         if ((size+=bytes.length)>4*1024*1024) return res.writeHead(413).end();
         chunks.push(bytes);
       }
-      const {model,messages,tools,temperature,max_tokens,reasoning}=JSON.parse(Buffer.concat(chunks));
+      const {model,messages,tools,temperature,max_tokens,reasoning_effort}=JSON.parse(Buffer.concat(chunks));
       if (model!==modelId || !Array.isArray(messages) || !messages.length ||
           (tools && (!Array.isArray(tools) || !tools.every(t=>t?.type==='function'))) ||
-          !['none','low'].includes(reasoning?.effort)) return res.writeHead(400).end();
+          !['none','low'].includes(reasoning_effort)) return res.writeHead(400).end();
       const body={model,messages,stream:true,stream_options:{include_usage:true},temperature,
         ...(Number.isSafeInteger(max_tokens)&&max_tokens>0?{max_tokens}:{}),
-        reasoning:{effort:reasoning.effort},...(tools?.length?{tools,tool_choice:'auto'}:{})};
-      const result=await nexusFetch(endpoint,{method:'POST',signal:stop.signal,body:JSON.stringify(body)});
+        reasoning_effort,...(tools?.length?{tools,tool_choice:'auto'}:{})};
+      const result=await nexusFetch(endpoint,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},signal:stop.signal,body:JSON.stringify(body)});
       if(!result.ok || !result.body){
         await result.body?.cancel();
         return res.writeHead(result.status===429?429:502).end();

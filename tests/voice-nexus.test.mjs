@@ -31,11 +31,12 @@ test('Cloud uses the pinned subscription adapter, no key or alternative provider
     assert.equal(out[1].usage.prompt_tokens,32);
     const request=calls.at(-1);
     assert.equal(request.url,nexusEndpoint);
-    assert.equal(request.headers,undefined);
+    assert.deepEqual(request.headers,{'content-type':'application/json'});
+    assert.equal(request.redirect,'error');
     const body=JSON.parse(request.body);
     assert.equal(body.model,nexusModel);
     assert.equal(body.provider,undefined);
-    assert.equal(body.reasoning.effort,disposition?'none':'low');
+    assert.equal(body.reasoning_effort,disposition?'none':'low');
   }
   assert.equal(calls.length,2);
 });

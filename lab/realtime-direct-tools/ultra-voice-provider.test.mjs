@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createUltraSpeech, ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {createUltraSpeech, ultraChatFromNexus, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
 import {observeRoom} from './ultra-room.mjs';
 import {TOOLS} from './tools.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
@@ -1279,17 +1279,17 @@ test('Ultra streams text and gathers tool calls from the gateway\'s chunks', asy
     {usage: {prompt_tokens: 9, completion_tokens: 3}, choices: []},
   ].map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n';
   let sent = null;
-  const chat = createUltraChat({apiKey: 'test-key', effort: 'low', fetchImpl: async (url, init) => { sent = {url, body: JSON.parse(init.body), auth: init.headers.authorization}; return new Response(lines); }});
+  const chat = createUltraChat({effort: 'low', fetchImpl: async (url, init) => { sent = {url, body: JSON.parse(init.body), auth: init.headers.authorization}; return new Response(lines); }});
   const items = [];
   for await (const item of chat({messages: [{role: 'user', content: '嗨'}], tools: chatTools([{name: 'web_search'}])})) items.push(item);
-  assert.equal(sent.url, 'https://openrouter.ai/api/v1/chat/completions');
-  assert.equal(sent.body.model, 'deepseek/deepseek-v4.1-flash-1214');
-  assert.deepEqual(sent.body.reasoning, {effort: 'low'});
-  assert.deepEqual(sent.body.provider, {only: ['fireworks/ultrafast'], allow_fallbacks: false});
-  assert.ok(!('reasoning_effort' in sent.body));
+  assert.equal(sent.url, 'https://api.fireworks.ai/inference/v1/chat/completions');
+  assert.equal(sent.body.model, 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast');
+  assert.equal(sent.body.reasoning_effort, 'low');
+  assert.ok(!('reasoning' in sent.body));
+  assert.ok(!('provider' in sent.body));
   assert.ok(!('max_tokens' in sent.body));
   assert.equal(sent.body.stream, true);
-  assert.equal(sent.auth, 'Bearer test-key');
+  assert.equal(sent.auth, undefined);
   assert.deepEqual(items.map(i => i.type), ['reasoning', 'text', 'usage', 'tools']);
   assert.deepEqual(items.at(-1).calls, [{id: 'x1', name: 'web_search', arguments: '{"q":1}'}]);
   assert.equal(createUltraChat({}), null);
@@ -1568,22 +1568,50 @@ test('typed question and returning tool share a single model round without a tra
   h.bridge.close();
 });
 
-test('Ultra only authenticates with the OpenRouter credential, independently of the script writer', async () => {
-  const env = {VOICE_LESSON_THINK_GATEWAY_API_KEY:'lesson', VOICE_ULTRA_GATEWAY_API_KEY:'legacy'};
-  assert.equal(ultraChatFromEnv(env), null);
-  const seen = [];
-  const route = ultraChatFromEnv({...env, OPENROUTER_API_KEY:'test-router'}, async (url, init) => {
-    seen.push([new URL(url).hostname, init.headers.authorization, JSON.parse(init.body)]);
+// Mirror the interface of the host module, without a credential or network.
+function managedNexus(nexusFetch, overrides = {}) {
+  return {
+    nexusFetch,
+    voiceRoute(create, standard) {
+      const model = standard ? 'deepseek-v4p1-flash-1214' : 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast';
+      const options = {apiKey:'managed', model, effort:'low', endpoint:'https://api.fireworks.ai/inference/v1/chat/completions', fetchImpl:nexusFetch, ...overrides};
+      return {model, effort:'low', chat:create(options)};
+    },
+  };
+}
+
+test('Ultra requires the host-managed Nexus route even if a legacy key is available', async () => {
+  const attempts = [];
+  const transport = async (url, init) => {
+    attempts.push({url, init});
     return new Response('data: [DONE]\n\n');
-  });
-  for await (const _ of route.chat({messages:[]})) {}
-  assert.equal(seen.length, 1);
-  const [[host, auth, body]] = seen;
-  assert.equal(host, 'openrouter.ai');
-  assert.equal(auth, 'Bearer test-router');
-  assert.equal(body.model, route.model);
-  assert.equal(body.reasoning.effort, 'low');
-  assert.equal(body.max_tokens, undefined);
+  };
+  assert.equal(createUltraChat({apiKey:'legacy'}), null);
+  await assert.rejects(ultraChatFromNexus({load:async()=>{throw Error('Nexus unavailable');}}), /Nexus unavailable/);
+  for (const wrong of [{endpoint:'https://openrouter.ai/api/v1/chat/completions'}, {model:'legacy'}, {effort:'high'}, {fetchImpl:fetch}]) {
+    await assert.rejects(ultraChatFromNexus({load:()=>managedNexus(transport, wrong)}),/Unexpected Ultra Nexus/);
+  }
+  assert.equal(attempts.length, 0);
+  const route = await ultraChatFromNexus({load:()=>managedNexus(transport)});
+  for await (const _ of route.chat({messages:[], disposition:true})) {}
+  assert.equal(attempts.length, 1);
+  const [{url,init}] = attempts;
+  assert.equal(url, 'https://api.fireworks.ai/inference/v1/chat/completions');
+  assert.equal(init.redirect, 'error');
+  assert.equal(init.headers.authorization, undefined);
+  assert.equal(JSON.parse(init.body).reasoning_effort, 'none');
+});
+
+test('Ultra propagates subscription errors without changing provider or retrying through a router', async () => {
+  for (const status of [401, 429, 503]) {
+    const sent = [];
+    const route = await ultraChatFromNexus({load:()=>managedNexus(async url=>{
+      sent.push(url);
+      return new Response('fixture',{status});
+    })});
+    await assert.rejects(route.chat({messages:[]}).next(), {status});
+    assert.deepEqual(sent,['https://api.fireworks.ai/inference/v1/chat/completions']);
+  }
 });
 
 test('a goal on the call: its rules and tools join the call\'s own, its state ends every request, and the words are ours unless it owns them', async () => {
@@ -1934,7 +1962,7 @@ test('marked internal spans are filtered regardless of stream boundaries', () =>
 });
 
 test('an audible fallback to an overloaded model is never a successful turn in latency data',async t=>{
-  const chat=createUltraChat({apiKey:'test',fetchImpl:async()=>new Response('fixture only',{status:503})});
+  const chat=createUltraChat({fetchImpl:async()=>new Response('fixture only',{status:503})});
   const h=harness({options:{chat}});
   t.after(()=>h.bridge.close());
   await h.bridge.connect();
@@ -1975,19 +2003,21 @@ for (const room of [false,true]) for (const typed of [false,true]) {
   });
 }
 
-test('Ultra standard transport changes only the Fireworks endpoint and keeps provider fallback disabled',async()=>{
- const bodies=[];
- for(const standard of [false,true]){
-  const route=ultraChatFromEnv({OPENROUTER_API_KEY:'test-router'},async(_url,init)=>{
-   bodies.push(JSON.parse(init.body));
-   return new Response('data: [DONE]\n\n');
-  },{standard});
-  for await(const _ of route.chat({messages:[]})){}
- }
- const [fast,standard]=bodies;
- assert.deepEqual(fast.provider,{only:['fireworks/ultrafast'],allow_fallbacks:false});
- assert.deepEqual(standard,{...fast,provider:{only:['fireworks'],allow_fallbacks:false}});
- assert.deepEqual(standard.reasoning,{effort:'low'});
+test('owner iPhone selects standard on the same Nexus subscription and retains Low effort',async()=>{
+  const bodies=[];
+  for(const standard of [false,true]){
+    const route=await ultraChatFromNexus({standard,load:()=>managedNexus(async(url,init)=>{
+      assert.equal(url,'https://api.fireworks.ai/inference/v1/chat/completions');
+      bodies.push(JSON.parse(init.body));
+      return new Response('data: [DONE]\n\n');
+    })});
+    for await(const _ of route.chat({messages:[]})){}
+  }
+  const [fast,standard]=bodies;
+  assert.equal(fast.model,'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast');
+  assert.deepEqual(standard,{...fast,model:'deepseek-v4p1-flash-1214'});
+  assert.equal(standard.reasoning_effort,'low');
+  assert.equal(standard.provider,undefined);
 });
 
 test('agent holds an unrelated report while another voice continues across the end of playback',async t=>{

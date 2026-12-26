@@ -4,7 +4,7 @@ import {createOverlap, readInterruption, interruptedContinuation, overlapContext
 import {observeRoom,roomUtterances,recognitionClock,tentativeSpeech,riseAcrossPause,sustainedFade} from './ultra-room.mjs';
 // Ultra as the voice model (model id 'ultra'): no speech-to-speech model in the call. The caller's speech is
 // recognised as it comes (Volcengine streaming ASR), DeepSeek Flash answers each turn with the
-// call's own tools (OpenRouter, Fireworks Ultrafast), and what it writes is said sentence by
+// call's own tools (Fireworks Nexus, Ultrafast), and what it writes is said sentence by
 // sentence in V's own voice (Volcengine TTS 2.0, the same speakers the Doubao models use).
 //
 // It is tried a second time on purpose. The first attempt (11-12, Candidate ds-ultra-20261113) ran each turn as a
@@ -30,8 +30,9 @@ import {GOAL_RULES, goalNote} from './call-goal.mjs';
 
 // Input target, not a completion cap. The selected DeepSeek route supports 1,048,576 tokens.
 export const ULTRA_CONTEXT_TOKENS = 700_000;
-export const ULTRA_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
-export const ULTRA_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+export const ULTRA_MODEL = 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast';
+const ULTRA_STANDARD_MODEL = 'deepseek-v4p1-flash-1214';
+export const ULTRA_ENDPOINT = 'https://api.fireworks.ai/inference/v1/chat/completions';
 const TTS_ENDPOINT = 'https://openspeech.bytedance.com/api/v3/tts/unidirectional';
 // The speech model the Doubao realtime key also serves, with the same speakers (typed-speech.mjs).
 const TTS_RESOURCE = 'seed-tts-2.0';
@@ -300,31 +301,36 @@ function splitVoice(calls, tools) {
   return {actions, opening};
 }
 
-// Ultra is independent of the lesson writer. Never use its Gateway credential on OpenRouter.
-export function ultraChatFromEnv(env, fetchImpl, {standard = false} = {}) {
-  const level = env.VOICE_ULTRA_REASONING;
-  const effort = ['low','medium','high'].includes(level) ? level : level === 'none' ? null : 'low';
-  const model = env.VOICE_ULTRA_MODEL || ULTRA_MODEL;
-  const chat = createUltraChat({apiKey: env.OPENROUTER_API_KEY, model, effort, fetchImpl, standard});
-  return chat && {chat, model, effort};
+// Same host-managed transport for the service and every replay. Only the host
+// module resolves the protected subscription credential and signs the request.
+// Load lazily: installations without Ultra do not need the Nexus runtime.
+export async function ultraChatFromNexus({standard = false, load = () => import('/opt/openclaw-voice-h5/nexus-1226/nexus.mjs')} = {}) {
+  const nexus = await load();
+  const model = standard ? ULTRA_STANDARD_MODEL : ULTRA_MODEL;
+  const route = nexus.voiceRoute(options => {
+    if (options.endpoint !== ULTRA_ENDPOINT || options.model !== model || options.effort !== 'low' ||
+        !nexus.nexusFetch || options.fetchImpl !== nexus.nexusFetch) throw Error('Unexpected Ultra Nexus transport');
+    return createUltraChat(options);
+  }, standard);
+  if (typeof route?.chat !== 'function' || route.model !== model || route.effort !== 'low') throw Error('Invalid Ultra Nexus route');
+  return route;
 }
 
 /**
  * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
  * at the end when it called any, and {type:'usage', usage}.
  */
-export function createUltraChat({apiKey, model = ULTRA_MODEL, endpoint = ULTRA_ENDPOINT, effort = 'low', standard = false, fetchImpl = fetch, timeoutMs = 30000, maxTokens} = {}) {
-  if (!apiKey) return null;
+export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl, timeoutMs = 30000, maxTokens} = {}) {
+  if (typeof fetchImpl !== 'function') return null;
   return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, temperature = 0.6, dispatcher, disposition=false}) {
     const controller = new AbortController(), abort = () => controller.abort();
     if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
     const timer = setTimeout(abort, timeoutMs);
     try {
-      const response = await fetchImpl(endpoint, {method: 'POST', ...(dispatcher && {dispatcher}), signal: controller.signal,
-        headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
+      const response = await fetchImpl(ULTRA_ENDPOINT, {method: 'POST', redirect: 'error', ...(dispatcher && {dispatcher}), signal: controller.signal,
+        headers: {'content-type': 'application/json'},
         body: JSON.stringify({model, messages, stream: true, temperature, ...(budget > 0 ? {max_tokens: budget} : {}), stream_options: {include_usage: true},
-          provider: {only: [standard ? 'fireworks' : 'fireworks/ultrafast'], allow_fallbacks: false},
-          ...(disposition ? {reasoning:{effort:'none'}} : effort ? {reasoning: {effort}} : {}), ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
+          reasoning_effort: disposition ? 'none' : effort, ...(tools.length ? {tools, tool_choice: 'auto'} : {})})});
       if (!response.ok || !response.body) {
         const error = Error(`Ultra HTTP ${response.status} ${clean(await Promise.resolve(response.text?.()).catch(() => '')).slice(0, 200)}`.trim());
         error.status = response.status;
