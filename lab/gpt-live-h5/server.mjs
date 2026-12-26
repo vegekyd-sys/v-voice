@@ -337,7 +337,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
   // SeedRealtime and its live camera: the owner's entry and every Feishu group or DM phone (a caller Gateway admitted).
   // Unidentified guests and Public do not get it. Making pictures and keeping reference images stay with the owner (ownerMedia, referenceAllowed).
   // Some profiles offer a video track only on nodes explicitly testing it.
-  const directVision = id => modelTraits(id).directVision === true ||
+  const directVision = id => modelTraits(id).directVision === true && !(id==='ultra' && directVoice?.cloudUltra) ||
     (modelTraits(id).videoInput==='h264' && phoneModels().some(m=>m.id===id&&m.available&&m.directVision));
   const visionAllowed = binding => ['personal-tianyi','feishu-current'].includes(binding.permissionProfile) && phoneModels().some(m => m.directVision && m.available);
   const entryModels = binding => phoneModels().flatMap(m => {

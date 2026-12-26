@@ -70,7 +70,7 @@ async function fixture(t,options={}) {
     assert.equal(method,'voice.feishu.resolve');
     return {accountId:'default',agentId:'makaron',kind,sessionKey:'agent:makaron:feishu:'+(kind==='group'?'group:'+chat:'direct:'+actor)};
   }};
-  const directVoice={ultraRecording:true,models:()=>[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
+  const directVoice={cloudUltra:options.cloud,ultraRecording:true,models:()=>options.cloud?[{id:"ultra",available:true}]:[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
     reserve:async params=>{calls.push(params);return {voiceSessionId:'test-'+calls.length,provider:'seeduplex',relayTicket:'fixture'};},
     close:async()=>{},dispose:async()=>{}};
   const bridge=createLiveH5Server({web,basePath:'/voice',publicOrigin:web.origin,directVoice,gateway,defaultModel:'seeduplex',
@@ -210,4 +210,15 @@ test('web retains the phone tool policy without installing TV controls',async()=
     assert.doesNotMatch(web,/电视/);
     assert.match(web,/授权.*delegate_to_v/u);
   }
+});
+
+test('hosted Ultra without a camera is dialable only in the resolved Feishu session',async t=>{
+  const f=await fixture(t,{cloud:true});
+  assert.equal((await f.login()).status,200);
+  const call=await f.send('/api/session?phone='+phone,{model:'ultra'});
+  assert.equal(call.status,200,call.text);
+  assert.equal(f.calls[0].actorScoped,true);
+  assert.equal(f.calls[0].sessionBound,true);
+  assert.equal(f.calls[0].toolIdentity.openId,owner);
+  assert.equal(f.calls[0].sessionKey,'agent:makaron:feishu:direct:'+owner);
 });

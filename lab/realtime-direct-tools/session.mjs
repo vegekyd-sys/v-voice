@@ -549,6 +549,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
   const traitsOf=s=>{
     const base=traitsFor(s.model);
+    if(s.model==='ultra' && ultra?.bridge)return {...base,directVision:false,seeingVoice:null,proactiveSpeech:false};
     if(!isGptLive(s.model))return base;
     return {...base,...(gptLive?.scriptedLessons?{explains:'lesson'}:{}),...(s.liveVideo?{directVision:true,sharpFrames:true,visualSubjects:'judged'}:{})};
   };
@@ -2255,6 +2256,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       for(const [key,tail] of lostTails)if(tail.snapshot&&tail.id===id)lostTails.delete(key);
     },
     // A disconnected client is not proof its cleanup or final reply delivery finished.
+    cloudUltra:Boolean(ultra?.bridge),
     ultraRecording:Boolean(ultra?.recorder),
     backgroundTaskCount:()=>Number(Boolean(ultra?.recorder?.busy))+[...new Set([...sessions.values(),...detached])].filter(s=>s.backend.snapshot() || s.replyDelivery?.pending || s.delivery?.pending || s.closePromise || s.cleanupFailed || (s.closed && s.localCleanups.size)).length,
     // A live camera frame waits while the caller's audio is arriving late: the phone's uplink is full and
