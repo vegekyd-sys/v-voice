@@ -1,0 +1,22 @@
+{
+  "release": "voice-ios-music-20261220",
+  "version": "voice-ios-music.20261220.1",
+  "platform": "iOS",
+  "marketingVersion": "1.0.0",
+  "build": 63,
+  "sourceCommit": "ad7032e12dd5dc2a7155477470e4eafffcbee65d",
+  "pullRequest": 461,
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/50518775334",
+  "serverDeployment": false,
+  "stableAudioBaselineBuild": 32,
+  "archiveVerified": true,
+  "processingState": "VALID",
+  "internalBuildState": "IN_BETA_TESTING",
+  "internalGroupVerified": true,
+  "zhHansNotesVerified": true,
+  "externalSubmitted": false,
+  "uploadedAt": "2026-12-19T09:50:49-08:00",
+  "acceptance": "真机覆盖安装的开发签名候选中，用户确认音乐没有打断通话。TestFlight 构建使用相同原生实现，更新了内置日志和对应资源。未另行安装 TestFlight 包。",
+  "remaining": "未分别测量耳机、外放、物理回声和插话延迟。",
+  "symbols": "App 与扩展已归档调试符号。预编译 WebRTC 缺少 dSYM，与 62 相同。"
+}

@@ -781,6 +781,10 @@
     "deviceFeedback": "Music playback did not interrupt the call during the user trial.",
     "remainingChecks": "Separate route, echo, volume and physical interruption timing comparisons",
     "distributionTarget": "internal TestFlight",
+    "sourceCommit": "ad7032e12dd5dc2a7155477470e4eafffcbee65d",
+    "record": "../releases/voice-ios-music-20261220/release.json",
+    "internalTestFlightAvailable": true,
+    "externalTestFlightSubmitted": false,
     "stableAudioBaselineBuild": 32
   },
   "previousNativeReleaseBeforeWidget": {
