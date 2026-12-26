@@ -32,7 +32,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   invocations.push(args);
   if(method==='voice.product.task.start'){sdkTask={taskId:'sdk-fixture-task',runId:'sdk-fixture-run',runs:['sdk-fixture-run'],status:'running',progress:[]};return {taskId:sdkTask.taskId,runId:sdkTask.runId};}
   if(method==='voice.product.task.read'){await delay(1);return {...sdkTask,progress:[...sdkTask.progress]};}
-  if(method==='voice.product.task.cancel'){sdkTask.status='cancelled';return {taskId:sdkTask.taskId,cancelled:true};}
+  if(method==='voice.product.task.cancel'){if(sdkTask.status==='ok')return {taskId:sdkTask.taskId,cancelled:false,completed:true};sdkTask.status='cancelled';return {taskId:sdkTask.taskId,cancelled:true};}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,iphone:options.iphone,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
@@ -5421,4 +5421,17 @@ test('the acoustic pause is a personal web Ultra opt-in only',async t=>{
   f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.cursor',responseId:'foreign',paused:true,playedMs:10})),false);
   assert(!f.audit.some(e=>e.type==='client.playback-cursor'));assert.equal(f.client.readyState,1);
  }
+});
+
+test('call control reports a task that finished just before Stop as completed, never cancelled',async t=>{
+ const f=await fixture();t.after(()=>f.service.dispose());
+ f.call('delegate_to_v',{question:'后台查询'});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ f.completeBackend('刚刚完成的结果');
+ const receipt=await f.service.steer(f.reservation.voiceSessionId,{mode:'cancel',text:'取消后台'});
+ assert.equal(receipt.cancelled,false);
+ assert.equal(receipt.completed,true);
+ assert.equal(receipt.ok,false);
+ assert.equal(receipt.processCleanupFailures,0);
+ assert(f.audit.some(e=>e.type==='backend.completed'&&e.result==='刚刚完成的结果'));
 });

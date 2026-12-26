@@ -411,16 +411,20 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     void close(s.id,'end-played').catch(()=>{});
   };
   const cancel=async(s,{includeBackend=true,hangup=false}={})=>{s.epoch++;s.phoneTurns?.retire();for(const [id,c] of s.pending)if(includeBackend||id!==s.backgroundCallId)c.abort();clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();
+    // Keep the exact task's receipt, even if it settles during local cleanup.
+    const stopping=Promise.allSettled([includeBackend?s.backend?.cancel():undefined]);
     // (A call that lost its connection and may be connected again: what it was making is made all the same.)
     // (Hung up: a picture or video the caller asked for is finished and sent to the conversation in Feishu.)
     await s.localExecutions?.cancelAll(metadata=>Boolean(s.lost&&metadata?.outlives||hangup&&metadata?.afterCall));
     s.progress=null;s.backendResult?.resolve();s.backendResult=null;
-    const backend=await Promise.allSettled([includeBackend?s.backend?.cancel():undefined]);
+    const backend=await stopping;
     const local=await Promise.allSettled([...s.localCleanups].filter(work=>!(s.lost&&work.outlives||hangup&&work.afterCall)));
     const results=[...backend,...local,...await Promise.allSettled([...s.processes].map(id=>killOwned(s,id)))];
     const failures=results.filter(r=>r.status==='rejected').length;
     s.cancelCleanupFailed=failures>0;
-    return {cancelled:failures===0,cancelRequested:true,processCleanupFailures:failures};};
+    const completed=backend[0].value?.completed===true;
+    return {cancelled:failures===0&&!completed,cancelRequested:true,processCleanupFailures:failures,
+      ...(completed?{completed:true,message:'原后台任务在取消前已完成。'}:{})};};
   // A picture or video V makes goes to the call's conversation in Feishu, the way the backend's results do
   // (Tianyi 12/08: 「做的图片、视频都可以默认传到群里面去。哪怕是语音V做的也传到对应的群或者私聊。」).
   // `to-chat`: made while the call is on (the caller also sees it on the screen); `after-call`: made after a hang-up
