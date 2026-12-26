@@ -18,6 +18,11 @@ public final class DesktopPage extends BroadcastReceiver {
     static final class Page extends WebView {
         final String entry;
         final TvArrayCapture capture;
+        final EntryRecovery boot;
+        @Override public void destroy() {
+            boot.ready();
+            super.destroy();
+        }
         Runnable resized, finishCue;
         PortraitFlight flight;
         String launchId;
@@ -27,6 +32,7 @@ public final class DesktopPage extends BroadcastReceiver {
         Page(Context context, String entry) {
             super(context.getApplicationContext());
             this.entry = entry;
+            boot = new EntryRecovery(this, entry);
             capture = new TvArrayCapture(getContext(), this);
             addJavascriptInterface(capture, "VTVArray");
             addJavascriptInterface(new Object() {
@@ -60,7 +66,7 @@ public final class DesktopPage extends BroadcastReceiver {
             File file = new File(context.getFilesDir(), "entry.json");
             String url = new JSONObject(new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8)).getString("personalUrl");
             if (EntryPolicy.trusted(url) && url.startsWith("https://"))
-                return android.net.Uri.parse(url).buildUpon().appendQueryParameter("tv","1").appendQueryParameter("tvShell","1")
+                return android.net.Uri.parse(url).buildUpon().appendQueryParameter("tv","1").appendQueryParameter("tvShell","1").appendQueryParameter("tvBoot","native")
                     .appendQueryParameter("tvSurface","1").appendQueryParameter("tvOverlay","1").build().toString();
         } catch (Exception ignored) {}
         return null;
@@ -85,17 +91,27 @@ public final class DesktopPage extends BroadcastReceiver {
                 return !EntryPolicy.trusted(request.getUrl().toString());
             }
             @Override public void onPageFinished(WebView view, String url) {
-                if (idle == page && EntryPolicy.trusted(url)) state = "loaded";
+                if (idle != page || !EntryPolicy.trusted(url)) return;
+                page.evaluateJavascript("Boolean(window.vVoiceTV)", result -> {
+                    if (idle == page && "true".equals(result)) {
+                        state = "loaded";
+                        page.boot.ready();
+                    }
+                });
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (idle == page) discard();
                 return true;
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (idle == page && request.isForMainFrame()) discard();
+                if (idle == page) page.boot.error(request, error.getErrorCode(), false);
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (idle == page) page.boot.error(request, response.getStatusCode(), true);
             }
         });
-        page.loadUrl(entry);
+        page.boot.onFailure(() -> { if (idle == page) discard(); });
+        page.boot.load();
     }
     static String userDial(Context context) {
         Page page=idle;
