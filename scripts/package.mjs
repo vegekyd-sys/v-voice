@@ -7,12 +7,14 @@ import {AVATAR_FILES} from '../lab/gpt-live-h5/avatar-state.mjs';
 const root=resolve(import.meta.dirname,'..');
 const run=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
 if(run('status','--porcelain'))throw Error('Commit and test the exact source before packaging');
-if(!Buffer.from(await buildTvEntry()).equals(await readFile(TV_ENTRY_BUNDLE)))throw Error('Rebuild and commit TV entry before packaging');
-if(!Buffer.from(await buildTvStartup()).equals(await readFile(TV_STARTUP_BUNDLE)))throw Error('Rebuild and commit TV startup before packaging');
+const web=process.argv[2]==='--web';
+if(!web&&!Buffer.from(await buildTvEntry()).equals(await readFile(TV_ENTRY_BUNDLE)))throw Error('Rebuild and commit TV entry before packaging');
+if(!web&&!Buffer.from(await buildTvStartup()).equals(await readFile(TV_STARTUP_BUNDLE)))throw Error('Rebuild and commit TV startup before packaging');
 const commit=run('rev-parse','HEAD');
 const baseline=JSON.parse(await readFile(join(root,'docs/migration-baseline.json'),'utf8'));
 const names=[...new Set([...baseline.files.map(f=>f.path),...['v-voice-icon.svg','v-voice-icon-32.png','v-voice-apple-touch.png'].map(n=>'lab/gpt-live-h5/assets/'+n),...AVATAR_FILES.map(n=>'lab/gpt-live-h5/assets/'+n),'plugins/v-voice-gpt-live/package.json','plugins/v-voice-gpt-live/index.mjs','plugins/v-voice-gpt-live/provider.mjs','plugins/v-voice-gpt-live/delivery.mjs','plugins/v-voice-gpt-live/openclaw.plugin.json','lib/voice-task-control.mjs','plugins/v-voice-gpt-live/task-control.mjs','lib/gateway-client.mjs','lib/conversation-entries.mjs','lab/gpt-live-h5/call-control.mjs','lab/speaker-native/client.mjs','lab/gpt-live-h5/capability-policy.mjs','lab/gpt-live-h5/instructions.mjs','lab/gpt-live-h5/media-references.mjs','lab/gpt-live-h5/content-view.mjs','lab/gpt-live-h5/entry-startup.mjs','lab/gpt-live-h5/changelog.mjs','lab/gpt-live-h5/ui-bundle.mjs','lab/gpt-live-h5/call-view.mjs','lab/gpt-live-h5/screen-wake-lock.mjs','lab/gpt-live-h5/avatar-approved-reactions.mjs','lab/realtime-direct-tools/conversation-context.mjs','lab/realtime-direct-tools/lark-readonly.mjs','lab/realtime-direct-tools/task-delivery.mjs','lab/gpt-live-h5/listening.mjs','lab/gpt-live-h5/comparison.html','lab/gpt-live-h5/comparison.mjs','lab/gpt-live-h5/comparison.css','package.json','package-lock.json'])];
 names.push(...['worker','tools','from-env','turns','group'].map(n=>'lib/iphone/'+n+'.mjs'));
+names.push('lib/customer-web.mjs','lib/fleet-adapters.mjs','lib/verify-phone-session.mjs');
 names.push('lib/voice-operation-policy.mjs','lib/release-control.mjs','plugins/v-voice-gpt-live/tasks.mjs','plugins/v-voice-gpt-live/auth.mjs',
  ...['production.mjs','diagnostics.mjs','stream-service.mjs','service.mjs','online-speaker.mjs','embedding-worker.py','requirements-stream.txt','decision.mjs'].map(n=>'lab/speaker-native/'+n),
  ...['volc-asr.mjs','utterances.mjs','tts.mjs'].map(n=>'lab/volc-speaker/'+n),
@@ -26,7 +28,7 @@ names.push('lab/realtime-direct-tools/native-interrupt.mjs','lab/realtime-direct
 names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/model-choices.mjs');
 names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player.mjs','lab/realtime-direct-tools/improv-live.mjs');
 names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.mjs','lab/gpt-live-h5/entry-bootstrap.js');
-names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
+names.push('lab/realtime-direct-tools/tool-write-policy.mjs','lab/realtime-direct-tools/tv-control-policy.mjs');
 names.push('lab/noise-storm-gate.mjs');
 names.push('lab/pstn-bridge/owner-tools.mjs','lab/pstn-bridge/owner-order.mjs','lab/pstn-bridge/order-stream.mjs','lab/pstn-bridge/dial-permit.mjs','lab/pstn-bridge/call-policy.mjs');
 names.push('lab/pstn-bridge/report-order.mjs','lab/pstn-bridge/after-call.mjs','lab/pstn-bridge/call-report.mjs');
@@ -82,6 +84,11 @@ names.push('lab/realtime-direct-tools/places.mjs','lab/realtime-direct-tools/pla
 names.push('lab/gpt-live-h5/board-history.mjs','lab/gpt-live-h5/board-replay.mjs');
 // Lessons (the teaching edition): the store, its HTTP, the preview page. The authoring CLI stays outside the fleet artifact.
 names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs','lab/gpt-live-h5/lesson-teach.mjs','lab/gpt-live-h5/lesson-admin.mjs','lab/gpt-live-h5/lesson-routes.mjs','lab/gpt-live-h5/lesson-trial.mjs','lab/gpt-live-h5/lesson-bundle.mjs','lab/gpt-live-h5/lesson.css');
+if(web){
+ const {packageWeb}=await import('./package-web.mjs');
+ await packageWeb({root,commit,names,target:resolve(process.argv[3]??join(root,'artifacts',commit+'-web'))});
+ process.exitCode=0;
+} else {
 // Every relative import of a packaged module must itself be packaged, so a
 // new file can never ship as a release that fails to start.
 // Browser URL aliases served by server.mjs: /voice/speaker-routing.mjs is
@@ -123,3 +130,4 @@ for(const name of ['manifest.json',...files.map(f=>f.path)]){
 }
 await chmod(target,0o755);
 console.log(JSON.stringify({artifact:target,commit,files:files.length,bytes:files.reduce((a,f)=>a+f.bytes,0),filesSha256:manifest.filesSha256}));
+}
