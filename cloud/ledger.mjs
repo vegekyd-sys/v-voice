@@ -134,7 +134,12 @@ export function ledger(file) {
     const entries=db.prepare('SELECT rowid AS seq,*'+where+' AND rowid<? ORDER BY rowid DESC LIMIT ?').all(...range,before,limit+1);
     const more=entries.length>limit;
     if(more)entries.pop();
-    const summary=db.prepare('SELECT kind,count(*) AS count,sum(delta) AS delta'+where+' GROUP BY kind').all(...range);
+    const summary=db.prepare(`SELECT kind,count(*) AS count,sum(delta) AS delta,
+      sum(coalesce(json_extract(detail,'$.cost'),0)) AS cost,
+      sum(coalesce(json_extract(detail,'$.shortfall'),0)) AS shortfall,
+      sum(CASE WHEN json_extract(detail,'$.unconfirmed')>0 OR json_extract(detail,'$.usage.ttsFailed')>0
+        OR json_array_length(detail,'$.missing')>0 OR json_extract(detail,'$.status')='interrupted'
+        OR json_extract(detail,'$.shortfall')>0 THEN 1 ELSE 0 END) AS review`+where+' GROUP BY kind').all(...range);
     return {summary,entries:entries.map(r=>({...r,detail:JSON.parse(r.detail)})),next:more?entries.at(-1).seq:null};
   }
   return {

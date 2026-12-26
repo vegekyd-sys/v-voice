@@ -84,6 +84,7 @@ export async function hostedVoice(env){
   };
   return {...voice,
     model:nexusModel,
+    refresh:update,
     supports(id){update();return Boolean(catalog?.enabled&&catalog.models.includes(id));},
     async check(id){
       await update();

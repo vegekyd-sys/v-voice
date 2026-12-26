@@ -3,7 +3,7 @@
 import {readFileSync} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
-import {cloudUltra} from '../lab/realtime-direct-tools/cloud-connector.mjs';
+import {hostedVoice} from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
 
 const [mode,path,consent]=process.argv.slice(2);
@@ -42,7 +42,11 @@ const request={
   onResponseDone(){done=true;}
 };
 let bridge;
-if(mode==='remote')bridge=cloudUltra(process.env).bridge(request,options);
+if(mode==='remote'){
+  const voice=await hostedVoice(process.env);
+  await voice.check('ultra');
+  bridge=voice.bridge(request,options);
+}
 else {
   const {UltraVoiceBridge,createUltraSpeech}=await import('../lab/realtime-direct-tools/ultra-voice-provider.mjs');
   const {chat}=(await import('./nexus.mjs')).nexusRoute(process.env);

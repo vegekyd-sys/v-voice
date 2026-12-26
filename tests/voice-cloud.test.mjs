@@ -148,3 +148,104 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
   assert.equal(db.recent('test').length,3);
   db.close();
 });
+
+test('site catalog, native media, scoped image search, live repricing and key revocation share a single TLS boundary',{timeout:12000},async t=>{
+  const {hostedVoice,siteRequest}=await import('../lab/realtime-direct-tools/cloud-connector.mjs');
+  const {nexusModel}=await import('../lab/realtime-direct-tools/cloud-wire.mjs');
+  const {prices}=await import('../cloud/catalog.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'cloud-site-'));
+  execFileSync('openssl',['req','-x509','-nodes','-newkey','rsa:2048','-subj','/CN=localhost',
+    '-addext','subjectAltName=IP:127.0.0.1','-keyout','key','-out','cert','-days','1'],{cwd:dir,stdio:'ignore'});
+  const db=ledger(':memory:');
+  const tariff=Object.fromEntries(Object.keys(prices).map(k=>[k,3]));
+  const account={tenant:'alpha',name:'Alpha',enabled:true,models:['ultra','seedrealtime','images'],rates:tariff,concurrency:1};
+  const {token}=db.create(account);
+  const other=db.create({...account,tenant:'beta',models:['grok']});
+  let searched=0,spoken='',media=[],failed=false,disabled,received=[];
+  const errors=[];
+  const mock=(request,open)=>{
+    assert.equal(open.voice,'test-voice');
+    assert.equal(open.providerConfig,undefined);
+    return {connect(){request.onReady();},close(){},sendAudio(pcm){
+      request.onTranscript('user','sample',true,undefined,undefined);
+      request.onAudio(pcm);
+    },sendImage(pcm,{still}){media.push([pcm.length,still]);},holdFrame(pcm){media.push([pcm.length,'hold']);},
+    typed(text){spoken=text;return true;},setProactive(on){return on;}};
+  };
+  const providers={chat:()=>{},speak:()=>{},createAsr:()=>{},ultraModel:nexusModel,
+    native:{seedrealtime:mock,grok:mock},search:async query=>{
+      searched++;
+      if(failed)throw Error('never expose this text');
+      return {results:[{title:query}],perSecond:2};
+    }};
+  const server=voiceService({ledger:db,providers,tls:{cert:readFileSync(join(dir,'cert')),key:readFileSync(join(dir,'key'))}});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();db.close();rmSync(dir,{recursive:true,force:true});});
+  const env={VOICE_CLOUD_URL:'wss://127.0.0.1:'+server.address().port+'/v1/ultra',VOICE_CLOUD_TOKEN:token,VOICE_CLOUD_CA:join(dir,'cert')};
+  const api=siteRequest(env),beta=siteRequest({...env,VOICE_CLOUD_TOKEN:other.token});
+  await assert.rejects(api('/api/overview'),/Unknown API/);
+  assert.equal((await api('/v1/catalog')).data.funded,false);
+  assert.deepEqual((await beta('/v1/catalog')).data.models,['grok']);
+  assert.equal((await beta('/v1/images',{query:'test',tenant:'alpha'})).status,403);
+  assert.equal((await api('/v1/images',{query:'test'})).status,402);
+  db.credit('alpha','trial',5);
+  assert.equal((await api('/v1/images',{query:'test'})).status,402);
+  assert.equal(searched,0);
+  db.credit('alpha','topup',1000);
+  const voice=await hostedVoice(env);
+  assert.equal(voice.supports('ultra'),true);
+  assert.equal(voice.supports('grok'),false);
+  providers.ultraModel='unknown';
+  assert.equal((await hostedVoice(env)).supports('ultra'),false);
+  providers.ultraModel=nexusModel;
+  assert.equal((await api('/v1/images',{query:'  '})).status,400);
+  const search=await voice.searchImages('fixture');
+  assert.equal((await search.json()).results[0].title,'fixture');
+  assert.equal(db.balance('alpha'),999);
+  failed=true;
+  const unavailable=await api('/v1/images',{query:'fixture'});
+  assert.equal(unavailable.status,502);
+  assert.doesNotMatch(JSON.stringify(unavailable),/never expose/);
+  assert.equal(db.balance('alpha'),999);
+  assert.equal(db.balance('beta'),0);
+  assert.doesNotMatch(JSON.stringify(db.statement('alpha')),/fixture/);
+  const warm=voice.preconnect('seedrealtime');
+  const options={modelId:'seedrealtime',voice:'test-voice',warm};
+  const ended=new Promise(resolve=>{disabled=resolve;});
+  const bridge=voice.bridge({instructions:'fixture',inputSampleRate:16000,
+    providerConfig:{apiKey:'local-only'},onAudio:pcm=>received.push(pcm),
+    onTranscript:(_r,_t,_f,_s,meta={})=>assert.equal(meta.turnId,undefined),
+    onError:error=>{errors.push(error.message);disabled();}},options);
+  t.after(()=>bridge.close());
+  const socket=warm.take();
+  if(socket.readyState!==1)await once(socket,'open');
+  options.warm={take:()=>socket};
+  db.update({...db.profile('alpha'),rates:{...tariff,seedrealtimeIn:50}});
+  await bridge.connect();
+  assert.equal(db.pending('alpha').length,1);
+  bridge.sendAudio(Buffer.alloc(3200,1));
+  assert.equal(bridge.sendImage(Buffer.from([255,216,255,217]),{still:true}),true);
+  assert.equal(bridge.holdFrame(Buffer.from([255,216,255,217])),true);
+  assert.equal(await bridge.sendTypedSpeech('fixture'),true);
+  assert.equal(await bridge.setProactive(false),false);
+  assert.equal(await bridge.setProactive(true),true);
+  assert.equal(spoken,'fixture');
+  assert.deepEqual(media,[[4,true],[4,'hold']]);
+  assert.deepEqual(Buffer.concat(received),Buffer.alloc(3200,1));
+  assert.equal((await api('/v1/catalog')).data.revision,2);
+  db.rotate(db.profile('alpha'));
+  assert.equal((await api('/v1/catalog')).status,401);
+  await ended;
+  assert.match(errors[0],/密钥/);
+  for(let i=0;i<50&&db.pending('alpha').length;i++)await wait(10);
+  const [row]=db.statement('alpha').entries;
+  assert.equal(row.kind,'seedrealtime');
+  assert.equal(row.detail.usage.frames,2);
+  assert.equal(row.detail.revision,2);
+  assert.equal(row.detail.qty.seedrealtimeIn,0.1);
+  assert.equal(row.delta,-12);
+  assert.equal(row.detail.status,'revoked');
+  assert.equal(db.balance('alpha'),987);
+  assert.equal(db.balance('beta'),0);
+  assert.deepEqual(db.pending('alpha'),[]);
+});

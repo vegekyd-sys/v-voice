@@ -1131,6 +1131,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
           const visitor = hosted ? entryVisitor ?? readVisitor(req,binding) : null;
           const canCheckEntry = visitor && (contexts.has(`${entry}:${visitor.id}`) || contexts.size < 512);
           if (!hosted || canCheckEntry) {
+            if(directVoice?.refreshCloud)await directVoice.refreshCloud();
             const initial = JSON.stringify(entrySnapshot(binding,req)).replaceAll("<", "\\u003c");
             html = html.replace('<script type="module" src="./app.js"></script>', `<script type="application/json" id="voiceEntryStatus">${initial}</script><script type="module" src="./app.js"></script>`);
           }
@@ -1237,7 +1238,10 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
         const params=await readBody();const revoked=await iosBindings.revoke(binding,principal,params.deviceId);
         return json(res,revoked?200:404,revoked?{ok:true}:{error:'没有这个 App 绑定。'});
       }
-      if (hosted && req.method === "GET" && pathname === "/api/status") entryAccess(binding)?.renew?.(req, res);
+      if (hosted && req.method === "GET" && pathname === "/api/status") {
+        entryAccess(binding)?.renew?.(req, res);
+        if(directVoice?.refreshCloud)await directVoice.refreshCloud();
+      }
       if (req.method === "GET" && pathname === "/api/status") return json(res, 200, {
         ready: backendReady(), preview, defaultModel, ...(directVoice?.attach?{...(!web?{nativeDialVersion:1,nativeMediaVersion:1,nativeFeatures:NATIVE_FEATURES,tvDialStandby:hosted}:{}),webDialVersion:2,dialGreeting:true}:{}), conversation:conversationPresentation(binding),iosBindingAvailable:hosted&&!web, ...(speakerRouting&&binding.permissionProfile!=='unidentified'?{speakerRouting:true,phoneInputPolicy,speakerStats:speakerRouting.snapshot()}:{}),
         releaseReadiness: releaseReadiness(),

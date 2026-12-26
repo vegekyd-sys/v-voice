@@ -70,11 +70,11 @@ async function fixture(t,options={}) {
     assert.equal(method,'voice.feishu.resolve');
     return {accountId:'default',agentId:'makaron',kind,sessionKey:'agent:makaron:feishu:'+(kind==='group'?'group:'+chat:'direct:'+actor)};
   }};
-  const directVoice={cloudUltra:options.cloud,ultraRecording:true,models:()=>options.cloud?[{id:"ultra",available:true}]:[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
+  const directVoice={cloudUltra:options.cloud,cloudImages:()=>!!options.photos,ultraRecording:true,models:()=>options.cloud?(options.models??[{id:"ultra",available:true}]):[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
     reserve:async params=>{calls.push(params);return {voiceSessionId:'test-'+calls.length,provider:'seeduplex',relayTicket:'fixture'};},
     close:async()=>{},dispose:async()=>{}};
   const bridge=createLiveH5Server({web,basePath:'/voice',publicOrigin:web.origin,directVoice,gateway,defaultModel:'seeduplex',
-    callReportsDirectory:join(dir,'reports'),board:{available:true},boardAudience:'all',publicTools:true});
+    callReportsDirectory:join(dir,'reports'),board:{available:true,...options.board},boardPhotos:options.photos,enableGrok:!!options.cloud,boardAudience:'all',publicTools:true});
   await new Promise(r=>bridge.server.listen(0,'127.0.0.1',r));
   t.after(()=>bridge.dispose());
   const send=(url,body,host=new URL(web.origin).host)=>new Promise((resolve,reject)=>{
@@ -221,4 +221,28 @@ test('hosted Ultra without a camera is dialable only in the resolved Feishu sess
   assert.equal(f.calls[0].sessionBound,true);
   assert.equal(f.calls[0].toolIdentity.openId,owner);
   assert.equal(f.calls[0].sessionKey,'agent:makaron:feishu:direct:'+owner);
+});
+
+test('only the active verified phone may see images the director placed on the board',async t=>{
+  const seen=[];
+  const models=['ultra','seedrealtime','seeduplex','gemini-4-live','grok'].map(id=>
+    ({id,available:true,directVision:['seedrealtime','gemini-4-live'].includes(id)}));
+  const f=await fixture(t,{cloud:true,models,
+    board:{scene:()=>({blocks:[{t:'photo',query:'Paris'}]})},
+    photos:{find:async query=>{seen.push(query);return {type:'image/jpeg',bytes:Buffer.from('image'),url:'private-source'};}}});
+  const photo=(voiceSessionId,query)=>f.send('/api/page/board-image?phone='+phone,{voiceSessionId,query});
+  assert.notEqual((await photo('test-1','Paris')).status,200);
+  assert.equal((await f.login()).status,200);
+  const status=(await f.send('/api/status?phone='+phone)).json();
+  assert.deepEqual(status.models.filter(m=>m.available).map(m=>m.id),models.map(m=>m.id));
+  assert.equal(status.directVision,true);
+  assert.equal(status.models.find(m=>m.id==='ultra').directVision,false);
+  assert.equal(f.bridge.gatewayFeatures().voiceCloud.images,true);
+  assert.equal((await f.send('/api/session?phone='+phone,{model:'ultra'})).status,200);
+  assert.equal((await photo('wrong-call','Paris')).status,409);
+  assert.equal((await photo('test-1','unknown')).status,404);
+  const picture=await photo('test-1','Paris');
+  assert.equal(picture.status,200,picture.text);
+  assert.deepEqual(picture.json(),{type:'image/jpeg',data:Buffer.from('image').toString('base64')});
+  assert.deepEqual(seen,['Paris']);
 });

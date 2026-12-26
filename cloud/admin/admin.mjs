@@ -311,6 +311,7 @@ async function refresh(append=false){
       renderTenant();
       records=[];next=null;renderRows();
       $('totals').replaceChildren();
+      $('byService').replaceChildren();
       $('audit').replaceChildren();
     }
     const data=await api('statement',{...query(),before:append?next:undefined});
@@ -323,6 +324,10 @@ async function refresh(append=false){
     const totals=[['语音记录',sum(calls,'count')+' 笔'],['图片搜索',sum(spent,'count')-sum(calls,'count')+' 笔'],
       ['试算消耗',format(-sum(spent,'delta'))],['充值与调整',format(sum(data.summary,'delta')-sum(spent,'delta'))]];
     $('totals').replaceChildren(...totals.map(([k,v])=>{const node=el('span',k+' ');node.append(el('b',v));return node;}));
+    $('byService').replaceChildren(spent.length?grid(
+      ['服务','笔数','成本（积分）','已扣积分','未扣差额','待核对'],
+      spent.map(r=>[r.kind==='ultra'?'Ultra':title(r.kind),r.count,format(r.cost),format(-r.delta),format(r.shortfall),r.review])
+    ):hint('所选日期内没有语音或搜图记录。'));
     $('audit').replaceChildren(hint('最近 25 次配置变更，时间均为 UTC。'),grid(['时间','操作','版本','状态',''],data.audit.map(a=>[
       a.created,title(a.action),String(a.revision),a.profile.enabled?'已启用':'已停用',button('查看快照',()=>modal('配置版本 '+a.revision,
         facts([['租户',a.profile.name],['开通服务',a.profile.models.map(title).join('、')],['并发上限',a.profile.concurrency]]),rateTable(a.profile.rates)),'detail')])));

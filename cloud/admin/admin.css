@@ -56,6 +56,10 @@ h3{font-size:14px;font-weight:550}
 #csv{margin-left:auto}
 #totals{display:flex;flex-wrap:wrap;gap:5px 20px;color:var(--muted);font-size:13px;margin-bottom:15px}
 #totals b{color:var(--ink);font-weight:600}
+#breakdown{font-size:13px;margin:0 0 13px}
+#breakdown summary{color:var(--brand);cursor:pointer;max-width:max-content}
+#byService{margin-top:12px}
+#byService td:not(:first-child),#byService th:not(:first-child){text-align:right}
 .scroll{overflow:auto}
 table{border-collapse:collapse;text-align:left;width:100%;font-size:13px}
 th{background:var(--subtle);font-weight:500;color:var(--muted);padding:10px}
