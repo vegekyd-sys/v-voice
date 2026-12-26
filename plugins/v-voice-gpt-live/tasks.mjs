@@ -58,12 +58,21 @@ export function createVoiceTasks({resolveSessionModelRef,consult,control,agentRu
    const ownedRuntime=Object.create(agentRuntime);
    // The SDK has checked admission and model locks by this point. Pin one
    // snapshot per logical task; never apply it to a different session or child.
-   let profile;
-   Object.defineProperty(ownedRuntime,'runEmbeddedAgent',{value:run=>{
+   let selection;
+   Object.defineProperty(ownedRuntime,'runEmbeddedAgent',{value:async run=>{
     const target=run.sessionTarget;
     const bound=target?.sessionKey===row.sessionKey&&target.agentId===match[1]&&run.sessionKey===row.sessionKey;
-    if(bound)profile??=sessionRunOptions({agentRuntime,resolveSessionModelRef,cfg,agentId:match[1],sessionKey:row.sessionKey,run});
-    return agentRuntime.runEmbeddedAgent({...run,...(bound?profile:{}),toolAuthorityFingerprint:run.toolAuthorityFingerprint??authority});
+    if(bound){
+     // A reset can keep the same Feishu key. Never carry an earlier task's
+     // settings into a replacement session, even when the SDK retries.
+     if(!run.sessionId||target.sessionId!==run.sessionId||
+        (selection&&(selection.sessionId!==run.sessionId||selection.storePath!==target.storePath))){
+      throw Error('Voice task session changed after admission');
+     }
+     selection??={sessionId:run.sessionId,storePath:target.storePath,
+      options:sessionRunOptions({agentRuntime,resolveSessionModelRef,cfg,agentId:match[1],sessionKey:row.sessionKey,run})};
+    }
+    return agentRuntime.runEmbeddedAgent({...run,...(bound?selection.options:{}),toolAuthorityFingerprint:run.toolAuthorityFingerprint??authority});
    }});
 
    const toolResults=new Set(),unsubscribe=subscribe?.(event=>{if(event.stream==='tool'&&event.data?.phase==='result')toolResults.add(event.runId);});
