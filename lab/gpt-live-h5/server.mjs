@@ -1503,6 +1503,12 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (pathname === '/api/steer') {
           if(!['steer','cancel'].includes(params.mode)||typeof params.text!=='string'||!params.text.trim()||params.text.length>2000)return json(res,400,{error:'补充内容无效'});
           const result=await directVoice.steer(params.voiceSessionId,params);
+          // The web client reads error on HTTP conflicts. Keep the original
+          // receipt so callers can distinguish completion from cancellation.
+          if(result?.ok===false&&params.mode==='cancel'&&result.completed===true&&result.processCleanupFailures===0)
+            return json(res,409,{...result,error:result.message});
+          if(result?.ok===false&&params.mode==='steer'&&result.reason==='owner_changed')
+            return json(res,409,{...result,error:'原任务已结束，未能追加这条要求。'});
           return json(res,result?.ok===true?200:409,result);
         }
         return json(res,400,{error:'当前模型使用实时音频通道'});

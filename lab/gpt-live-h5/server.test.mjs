@@ -92,6 +92,24 @@ test("concurrent starts cannot leak a second provider reservation", async (t) =>
   assert.equal(f.calls.filter((item) => item.method === "talk.client.create").length, 1);
 });
 
+test('direct task conflicts carry the explanation the web client reads, without claiming success',async t=>{
+ const directVoice={models:()=>[],reserve:async()=>({voiceSessionId:'notice',transport:'gateway-relay'}),
+  close:async()=>{},dispose:async()=>{},steer:async(_id,{mode})=>mode==='cancel'
+   ? {ok:false,cancelled:false,completed:true,processCleanupFailures:0,message:'原后台任务在取消前已完成。'}
+   : {ok:false,active:false,queued:false,applied:false,reason:'owner_changed'}};
+ const f=await fixture(t,{directVoice});
+ assert.equal((await f.request('session',{model:'grok'})).status,200);
+ for(const [mode,error] of [['cancel','原后台任务在取消前已完成。'],['steer','原任务已结束，未能追加这条要求。']]){
+  const response=await f.request('steer',{voiceSessionId:'notice',mode,text:'测试'});
+  assert.equal(response.status,409);
+  const receipt=await response.json();
+  assert.equal(receipt.ok,false);
+  assert.equal(receipt.error,error);
+  if(mode==='cancel'){assert.equal(receipt.completed,true);assert.equal(receipt.cancelled,false);}
+  else assert.equal(receipt.queued,false);
+ }
+});
+
 test("failed cancellation or steering is never presented as successful delivery", async (t) => {
   const f = await fixture(t, { request: (method, params, reservation) => method === "talk.client.create" ? reservation : method === "talk.client.steer" ? { ok: false, reason: "abort_rejected", aborted: false } : { ok: true } });
   await f.request("session");
