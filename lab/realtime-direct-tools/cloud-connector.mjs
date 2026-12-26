@@ -18,7 +18,25 @@ export function cloudConnection(env) {
 export function cloudUltra(env) {
   const dial=cloudConnection(env);
   return {agentFloor:true,agentYield:true,
-    bridge:(request,options)=>new CloudBridge(request,options,dial)};
+    // Run TLS alongside the admitted site's context read and browser handshake.
+    // Send no instructions and start no provider before the browser actually joins.
+    preconnect(){
+      let ws=dial();
+      ws.on('error',()=>{}); // a failed warmup is discarded at take()
+      const close=()=>{ws?.close();ws=null;};
+      const timer=setTimeout(close,8000);
+      timer.unref();
+      return {
+        close(){clearTimeout(timer);close();},
+        take(){
+          clearTimeout(timer);
+          const socket=ws;
+          ws=null;
+          return socket && socket.readyState<=WebSocket.OPEN ? socket : undefined;
+        }
+      };
+    },
+    bridge:(request,options)=>new CloudBridge(request,options,()=>options.warm?.take()??dial())};
 }
 
 export class CloudBridge {
@@ -58,7 +76,9 @@ export class CloudBridge {
       this.reject=reject;
       this.timer=setTimeout(failure,18000);
       ws.on('error',failure).on('close',failure);
-      ws.once('open',()=>write(ws,this.start));
+      const begin=()=>{if(!this.closed) write(ws,this.start);};
+      if (ws.readyState===WebSocket.OPEN) begin();
+      else ws.once('open',begin);
       ws.on('ping',()=>this.ping=Date.now());
       ws.on('message',(data,binary)=>{
         if (this.closed) return;
@@ -86,10 +106,13 @@ export class CloudBridge {
           if (op==='onToolCall') {
             // Only provider arguments, never hostStarted, actor, routing or policy hints.
             const {name,callId,args:input}=args[0];
-            if (!this.names.has(name) || typeof callId!=='string' || !callId || callId.length>256 ||
-                !input || typeof input!=='object' || Array.isArray(input)) throw Error();
+            if (typeof callId!=='string' || !callId || callId.length>256) throw Error();
             if (this.seen.has(callId)) return;
             this.seen.add(callId);
+            if (!this.names.has(name) || !input || typeof input!=='object' || Array.isArray(input)) {
+              this.submitToolResult(callId,{error:'当前通话不可用的工具或参数'});
+              return;
+            }
             this.request.onToolCall({name,callId,args:input});
           } else {
             const result=this.request[op]?.(...args);

@@ -828,6 +828,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       // serve this call only when admission named the same conversation.
       const adopted=prefetched&&!prefetched.adopted&&prefetched.model===model&&prefetched.sessionKey===sessionKey&&prefetched.agentId===agentId&&performance.now()-prefetched.startedAt<PREFETCH_VALID_MS?prefetched:null;
       if(adopted){adopted.adopted=true;s.preconnect=adopted.preconnect;}
+      if(ultra?.preconnect)s.preconnect=ultra.preconnect();
       s.preparation=prepareConnectionEnvironment(s,adopted);
       if(adopted)recordConnectionStage(s,'admitted');
     }
@@ -1973,7 +1974,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         }};
       }
       // Only the server-admitted personal DM may select the alternate route.
-      const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,
+      const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,warm:s.preconnect,
         chat:s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if(ultra.bridge)return ultra.bridge(owned,voiceOptions);

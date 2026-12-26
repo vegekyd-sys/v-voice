@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
+import {once,EventEmitter} from 'node:events';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
@@ -100,5 +100,47 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
   assert.doesNotMatch(row.detail,/private fixture|memory_search/);
   assert.equal(JSON.parse(row.detail).usage.receipts,2);
   assert.ok(row.delta<0);
+
+  // Repeat through the actual customer session service. Neither the browser
+  // nor the hosted provider chooses a conversation or a task owner.
+  const sessionKey='agent:makaron:feishu:direct:ou_fixture';
+  const rpc=[],frames=[];
+  const gateway={async request(method,params){
+    rpc.push({method,params});
+    if(method==='tools.catalog')return {groups:[{tools:[{id:'memory_search'}]}]};
+    if(method==='tools.invoke')return {ok:true,output:{results:[{snippet:'sample'}]}};
+    if(method==='voice.product.task.start')return {taskId:'local-task',runId:'local-run'};
+    if(method==='voice.product.task.read')return {taskId:'local-task',runId:'local-run',runs:['local-run'],status:'ok',text:'完成了。'};
+    throw Error('Unexpected RPC '+method);
+  }};
+  let step=0;
+  providers.chat=async function*(){
+    if(++step===1)yield {type:'tools',calls:[{name:'memory_search',id:'m',arguments:'{"query":"test"}'}]};
+    else if(step===2)yield {type:'tools',calls:[{name:'delegate_to_v',id:'d',arguments:'{"question":"整理一份报告"}'}]};
+    else yield {type:'text',text:'收到。'};
+  };
+  class Relay {handleUpgrade(req,socket,head,accept){accept(socket);}close(){}}
+  const session=createDirectVoiceService({gateway,wsModule:{WebSocketServer:Relay},ultra:cloudUltra(env),
+    backendPollMs:1,contentAckTimeoutMs:50,loadContext:async()=>''});
+  t.after(()=>session.dispose());
+  const r=await session.reserve({model:'ultra',sessionKey,sessionBound:true,actorScoped:true,
+    toolIdentity:{openId:'ou_fixture'},gateway,inputPolicy:'native'});
+  const client=Object.assign(new EventEmitter(),{readyState:1,
+    send(raw){frames.push(JSON.parse(raw));},
+    close(){this.readyState=3;this.emit('close');}});
+  session.upgrade({},client,Buffer.alloc(0),r.voiceSessionId,r.relayTicket);
+  for(let i=0;i<150&&!frames.some(f=>f.type==='ready');i++)await wait(10);
+  assert.ok(frames.find(f=>f.type==='ready')?.tools.includes('memory_search'),JSON.stringify(frames).slice(0,220));
+  client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'查询并整理一份报告'})),false);
+  for(let i=0;i<250&&!rpc.some(x=>x.method==='voice.product.task.read');i++)await wait(10);
+  assert.equal(rpc.find(x=>x.method==='tools.invoke')?.params.sessionKey,sessionKey);
+  const starts=rpc.filter(x=>x.method==='voice.product.task.start');
+  assert.equal(starts.length,1);
+  assert.equal(starts[0].params.sessionKey,sessionKey);
+  assert.equal(starts[0].params.voiceSessionId,r.voiceSessionId);
+  assert.equal(rpc.find(x=>x.method==='voice.product.task.read')?.params.taskId,'local-task');
+  await session.close(r.voiceSessionId);
+  for(let i=0;i<50&&db.recent('test').length!==3;i++)await wait(10);
+  assert.equal(db.recent('test').length,3);
   db.close();
 });
