@@ -10,7 +10,7 @@ export function cloudConnection(env) {
       url.username || url.password || !/^[a-f0-9]{64}$/.test(token??'')) throw Error('Invalid Voice Cloud settings');
   const ca = env.VOICE_CLOUD_CA ? readFileSync(env.VOICE_CLOUD_CA) : undefined;
   return (probe=false)=>new WebSocket(probe ? new URL('/v1/probe',url) : url,{
-    ca, rejectUnauthorized:true, headers:{authorization:'Bearer '+token}, handshakeTimeout:6000,
+    ca, servername:env.VOICE_CLOUD_SERVER_NAME || undefined, rejectUnauthorized:true, headers:{authorization:'Bearer '+token}, handshakeTimeout:6000,
     maxPayload:limit, perMessageDeflate:false, followRedirects:false
   });
 }
