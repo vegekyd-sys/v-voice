@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-listen-through-20261225",
-  "version": "voice-ultra-listen-through.20261225.1",
-  "entryCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
-  "deviceEntryCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
-  "filesSha256": "3844eb76fa0a285fa4ca584d6b29fb6106f9f1da575949ffedc6f9dc85a4f3d5",
-  "registration": "voice-ultra-listen-through-20261225/release.json",
-  "previousEntryCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
+  "release": "voice-session-model-20261226",
+  "version": "voice-session-model.20261226.1",
+  "entryCommit": "04e758247a85943ea1aa3dfe2de1698d03896739",
+  "deviceEntryCommit": "04e758247a85943ea1aa3dfe2de1698d03896739",
+  "filesSha256": "664be2948af103ac48ea39da759bda921fcb34199d344e7f3099567bc1b26151",
+  "registration": "voice-session-model-20261226/release.json",
+  "previousEntryCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-25T23:38:55+08:00",
-  "runtimeDifference": "Ultra 网页电话由语义判断让话，不再因本地人声或转写开始直接暂停。流式判断可暂时停住当前回答，最终确认后清除或续播。"
+  "validatedAt": "2026-12-26T21:49:34+08:00",
+  "runtimeDifference": "电话中新派的后台任务跟随绑定会话的模型。群选择 Ultra 时使用 Fireworks Nexus 订阅。切换模型不影响在途任务和前台接听。停止前已完成的任务保留结果。"
 }
