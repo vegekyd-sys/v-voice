@@ -1,7 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {ledger} from './ledger.mjs';
 import {voiceService} from './service.mjs';
-import {ultraChatFromEnv,createUltraSpeech} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
+import {nexusRoute} from './nexus.mjs';
+import {createUltraSpeech} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {VolcAsrStream} from '../lab/volc-speaker/volc-asr.mjs';
 
 process.umask(0o077);
@@ -20,7 +21,7 @@ if (action==='credit'||action==='statement') {
   console.log(JSON.stringify({tenant,trial:true,balance:db.balance(tenant),entries:db.recent(tenant)}));
   db.close();
 } else if (action==='serve') {
-  const route=ultraChatFromEnv(env);
+  const route=nexusRoute(env);
   const speak=createUltraSpeech({apiKey:env.VOLCENGINE_REALTIME_API_KEY});
   if (!route||!speak||!env.VOLCENGINE_ASR_API_KEY) throw Error('Ultra credentials missing');
   voiceService({tls:{cert:readFileSync(config.cert),key:readFileSync(config.key)},ledger:db,accounts,

@@ -44,8 +44,8 @@ const request={
 let bridge;
 if(mode==='remote')bridge=cloudUltra(process.env).bridge(request,options);
 else {
-  const {UltraVoiceBridge,ultraChatFromEnv,createUltraSpeech}=await import('../lab/realtime-direct-tools/ultra-voice-provider.mjs');
-  const {chat}=ultraChatFromEnv(process.env);
+  const {UltraVoiceBridge,createUltraSpeech}=await import('../lab/realtime-direct-tools/ultra-voice-provider.mjs');
+  const {chat}=(await import('./nexus.mjs')).nexusRoute(process.env);
   bridge=new UltraVoiceBridge(request,{...options,chat,asrKey:process.env.VOLCENGINE_ASR_API_KEY,
     speak:createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY})});
 }
