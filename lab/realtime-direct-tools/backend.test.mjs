@@ -108,3 +108,54 @@ test('a task over its total runtime ceiling is stopped as a timeout even while a
  await assert.rejects(p,/运行超过 \d+ 分钟，已按超时停止/);clearInterval(keep);
  assert(f.audit.some(x=>x.type==='backend.timeout'&&x.reason==='max-runtime'));
 });
+
+test('Stop racing a completed task keeps the original delivery and cannot claim a cancellation',async()=>{
+ const calls=[], delivered=[];
+ const gateway={async request(method,args){
+  calls.push(method);
+  if(method==='voice.product.task.start')return {taskId:'t',runId:'r'};
+  assert.equal(args.taskId,'t');
+  if(method==='voice.product.task.cancel')return {taskId:'t',completed:true,cancelled:false};
+  if(method==='voice.product.task.read')return calls.includes('voice.product.task.cancel')
+   ?{taskId:'t',status:'ok',text:'已完成的结果'}:{taskId:'t',status:'running'};
+  throw Error(method);
+ }};
+ const backend=createBackendDelegation({gateway,ownerId:'call',sessionKey:'bound',pollMs:10,
+  taskDelivery:{started(){},async completed(id,text){delivered.push([id,text]);},async cancelled(){delivered.push('cancelled');}}});
+ const pending=backend.run({question:'查询',callId:'one'});
+ const retired=assert.rejects(pending,/已完成|已取消/);
+ await delay(5);
+ assert.deepEqual(await backend.cancel(),{runId:'r',completed:true,cancelled:false});
+ await retired;
+ assert.deepEqual(delivered,[['r','已完成的结果']]);
+ assert.equal(calls.filter(m=>m==='voice.product.task.start').length,1);
+ assert.equal(backend.snapshot(),null);
+});
+
+test('a late steer receipt cannot update another task on the same call',async()=>{
+ const f=fixture(), original=f.gateway.request, queued=Promise.withResolvers();
+ f.gateway.request=(method,args)=>method==='voice.product.task.control'?queued.promise:original(method,args);
+ const first=f.start();await delay(5);
+ const steer=f.backend.control({mode:'steer',text:'补充范围'});await delay(1);
+ f.set({status:'ok'});await first;
+ f.set({status:'running'});const second=f.start();await delay(5);
+ queued.resolve({taskId:'owned-task',ok:true,queued:true});
+ const receipt=await steer;
+ assert.equal(receipt.ok,false);assert.equal(receipt.queued,false);assert.equal(receipt.reason,'owner_changed');
+ assert(f.backend.snapshot());f.set({status:'ok'});await second;
+});
+
+test('ambiguous Stop receipts cannot retire the original owner or start a second task',async()=>{
+ for(const receipt of [{cancelled:true,completed:true},{cancelled:false},{cancelled:true,completed:'yes'},{completed:true,taskId:'other'}]){
+  const f=fixture(),original=f.gateway.request;
+  f.gateway.request=(method,args)=>method==='voice.product.task.cancel'?{taskId:'owned-task',...receipt}:original(method,args);
+  const pending=f.start();const retired=assert.rejects(pending,/已取消/);await delay(5);
+  await assert.rejects(f.backend.cancel(),/尚未确认/);
+  await retired;
+  assert.equal(f.backend.snapshot().taskId,'owned-task');
+  await assert.rejects(f.start(),/已有/);
+  f.gateway.request=original;
+  assert.equal((await f.backend.cancel()).cancelled,true);
+  assert.equal(f.backend.snapshot(),null);
+ }
+});

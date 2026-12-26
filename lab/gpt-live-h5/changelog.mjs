@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-session-model.20261226.1',date:'2026-12-26',
+    title:'电话里的后台任务跟随会话模型',status:'released',
+    items:[
+      '在飞书群里切换模型后，同一通电话里新交给 V 的任务就会用新模型。没有指定时，沿用默认模型。接电话的语音模型保持不变。',
+      '任务进行中，仍然可以问进度、补充条件或叫停。如果任务在叫停前已经完成，会保留结果，避免误报为已取消。',
+    ],
+  },
+  {
     version:'voice-ultra-listen-through.20261225.1',date:'2026-12-25',
     title:'Ultra｜边说边听',status:'released',
     items:[
