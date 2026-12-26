@@ -2,6 +2,7 @@
 // no Gateway, customer context, microphone, external actions or file writes.
 import {readFileSync} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
+import {write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {cloudUltra} from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
 
@@ -17,7 +18,7 @@ let end=0;
 for(let i=0;i<pcm.length;i+=960)if(voiced(pcm.subarray(i,i+960)))end=i+960;
 if(!end)throw Error('Missing speech');
 const options={speaker:SEEDUPLEX_VOICES.xiaohe};
-let first,heard,text='',answer='',failure=false,done=false,packet,turn;
+let first,heard,text='',answer='',failure=false,done=false,packet,turn,mark,engineMs;
 const now=()=>performance.now();
 const request={
   inputSampleRate:24000,wordless:'drop',instructions:'你是电话助手。请直接用一句简短的中文回答，不超过三十字。',tools:[],
@@ -26,7 +27,8 @@ const request={
     if(role==='user'){heard??=now();text=line;}
     if(role==='assistant')answer=line;
   },
-  onAudio(bytes){
+  onAudio(bytes,meta){
+    if (!packet)engineMs=meta?.engineMs;
     packet??=now();
     if(!first&&voiced(bytes))first=now();
   },
@@ -51,6 +53,10 @@ try {
   const start=now(),zero=start+end/48;
   for(let offset=0;!done&&!failure&&now()<zero+12000;offset+=960){
     await wait(Math.max(0,start+offset/48-now()));
+    if(offset===end && mode==='remote'){
+      mark=now();
+      write(bridge.ws,{op:'benchmark.speechEnd'});
+    }
     bridge.sendAudio(offset<end?pcm.subarray(offset,offset+960):Buffer.alloc(960));
   }
   await wait(120);
@@ -58,6 +64,7 @@ try {
   const success=!!(heard&&first&&!failure&&done);
   console.log(JSON.stringify({mode,success,setupMs:Math.round(start-setup),speechMs:end/48,
     asrMs:diff(heard),packetMs:diff(packet),firstVoiceMs:diff(first),
+    ...(Number.isFinite(engineMs)&&{engineMs:Math.round(engineMs),transportMs:Math.round(packet-mark-engineMs)}),
     questionRecognized:/天空|天是|蓝色/.test(text),answerOnTopic:/散射|蓝光/.test(answer),...turn}));
   if(!success)process.exitCode=1;
 } finally {bridge.close();}

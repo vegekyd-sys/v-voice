@@ -32,7 +32,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
         return;
       }
       active.add(tenant);
-      let bridge,call,alive=true,started=false;
+      let bridge,call,mark,alive=true,started=false;
       const heartbeat=setInterval(()=>{
         if (!alive) return ws.terminate();
         alive=false;
@@ -61,7 +61,14 @@ export function voiceService({tls,accounts,providers,ledger}) {
           boardHintRules:m.boardHintRules,agentYield:m.agentYield===true,
           pausedOnDevice:()=>state.paused,spokenSoFar:()=>state.position,scriptedPlaying:()=>state.scripted,
           awaitingFloorAnswer:()=>state.waiting,isPlaybackEcho:(text,opts)=>echo.echo(text,opts),
-          onAudio:(pcm,meta)=>write(ws,audioFrame(pcm,meta)),
+          onAudio(pcm,meta){
+            // Compare durations on the same reply, without syncing machine clocks.
+            if (mark!==undefined) {
+              meta={...meta,engineMs:performance.now()-mark};
+              mark=undefined;
+            }
+            write(ws,audioFrame(pcm,meta));
+          },
           onClose:()=>ws.close(),onError:()=>ws.close(1011)
         };
         for (const op of events) {
@@ -93,6 +100,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
           const m=JSON.parse(data);
           if (!bridge && m.op==='open') {void start(m).catch(()=>ws.terminate());return;}
           if (!started) throw Error();
+          if (m.op==='benchmark.speechEnd') {mark=performance.now();return;}
           if (m.op==='state') {
             const {paused,position,scripted,waiting}=m;
             Object.assign(state,{paused,position,scripted,waiting});

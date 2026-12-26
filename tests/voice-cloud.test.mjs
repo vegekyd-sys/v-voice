@@ -11,7 +11,7 @@ import {voiceService} from '../cloud/service.mjs';
 import {ledger} from '../cloud/ledger.mjs';
 import {cloudConnection,cloudUltra} from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
-import {readAudio} from '../lab/realtime-direct-tools/cloud-wire.mjs';
+import {readAudio,write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {createDirectVoiceService} from '../lab/realtime-direct-tools/session.mjs';
 
 const rates={asrSeconds:100,ttsChars:3,prompt:2,cached:1,completion:4};
@@ -73,18 +73,19 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
   assert.deepEqual(readAudio((await once(probe,'message'))[0])[0],Buffer.alloc(960,1));
   probe.close();
   assert.equal(db.recent('test').length,1);
-  const audio=[];
+  const audio=[],timings=[];
   const bridge=cloudUltra(env).bridge({
     instructions:'test',inputSampleRate:16000,providerConfig:{apiKey:'DO-NOT-SEND'},sessionKey:'LOCAL',
     tools:[{type:'function',name:'memory_search',description:'read'}],
     onToolCall(call){calls.push(call);bridge.submitToolResult(call.callId,{result:'private fixture'});},
-    onError:e=>failures.push(e.message),onAudio:pcm=>audio.push(pcm)
+    onError:e=>failures.push(e.message),onAudio:(pcm,meta)=>{audio.push(pcm);timings.push(meta.engineMs);}
   },{speaker:SEEDUPLEX_VOICES.xiaohe});
   t.after(()=>bridge.close());
   assert.doesNotMatch(JSON.stringify(bridge.start),/DO-NOT-SEND|LOCAL/);
   await bridge.connect();
   await assert.rejects(once(dial(),'open'));
   bridge.sendAudio(Buffer.alloc(3200,1));
+  write(bridge.ws,{op:'benchmark.speechEnd'});
   bridge.sendUserMessage('test');
   for(let i=0;i<100&&!audio.length&&!failures.length;i++)await wait(20);
   assert.deepEqual(failures,[]);
@@ -92,6 +93,7 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
   assert.deepEqual(calls,[{callId:'test-call',name:'memory_search',args:{query:'sample'}}]);
   assert.match(JSON.stringify(received.at(-1)),/private fixture/);
   assert.deepEqual(audio[0],Buffer.alloc(960,7));
+  assert.ok(timings[0]>=0);
   bridge.close();
   await once(bridge.ws,'close');
   for(let i=0;i<20&&db.recent('test').length<2;i++)await wait(10);
