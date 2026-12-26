@@ -166,7 +166,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     const to=code.indexOf('    const makeBridge=',from);
     if(from<0||to<0)throw Error('Review cloud bridge boundary');
     overrides.set(path,code.slice(0,from)+'      return ultra.bridge(owned,voiceOptions);\n    };\n'+code.slice(to));
-    names=names.filter(name=>!/^lab\/(?:pstn-bridge\/|realtime-direct-tools\/(?:ultra-|seed3-|qwen-))/u.test(name));
+    names=names.filter(name=>!/^lab\/(?:pstn-bridge\/|realtime-direct-tools\/(?:ultra-|seed3-(?:ogg|speech)|qwen-))/u.test(name));
   }
   // Mobile browsers use AEC3 for models with selfInterrupts. Include its
   // runtime and license independently of the excluded TV microphone array.
