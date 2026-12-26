@@ -63,11 +63,14 @@ export function voiceService({tls,accounts,providers,ledger}) {
           awaitingFloorAnswer:()=>state.waiting,isPlaybackEcho:(text,opts)=>echo.echo(text,opts),
           onAudio(pcm,meta){
             // Compare durations on the same reply, without syncing machine clocks.
-            if (mark!==undefined) {
-              meta={...meta,engineMs:performance.now()-mark};
-              mark=undefined;
+            const first=mark===undefined ? meta : {...meta,engineMs:performance.now()-mark,blockBytes:pcm.length};
+            mark=undefined;
+            // A large first TTS block can take multiple TCP windows. ws only
+            // delivers complete messages. Expose the first 40 ms immediately.
+            const chunk=1920;
+            for(let at=0;at<pcm.length;at+=chunk) {
+              if(!write(ws,audioFrame(pcm.subarray(at,at+chunk),at===0?first:meta)))break;
             }
-            write(ws,audioFrame(pcm,meta));
           },
           onClose:()=>ws.close(),onError:()=>ws.close(1011)
         };

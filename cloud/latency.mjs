@@ -18,7 +18,7 @@ let end=0;
 for(let i=0;i<pcm.length;i+=960)if(voiced(pcm.subarray(i,i+960)))end=i+960;
 if(!end)throw Error('Missing speech');
 const options={speaker:SEEDUPLEX_VOICES.xiaohe};
-let first,heard,text='',answer='',failure=false,done=false,packet,turn,mark,engineMs;
+let first,heard,text='',answer='',failure=false,done=false,packet,turn,mark,engineMs,blockBytes,blockComplete,received=0;
 const now=()=>performance.now();
 const request={
   inputSampleRate:24000,wordless:'drop',instructions:'你是电话助手。请直接用一句简短的中文回答，不超过三十字。',tools:[],
@@ -28,7 +28,9 @@ const request={
     if(role==='assistant')answer=line;
   },
   onAudio(bytes,meta){
-    if (!packet)engineMs=meta?.engineMs;
+    if (!packet){engineMs=meta?.engineMs;blockBytes=meta?.blockBytes;}
+    received+=bytes.length;
+    if (blockBytes && received>=blockBytes)blockComplete??=now();
     packet??=now();
     if(!first&&voiced(bytes))first=now();
   },
@@ -64,7 +66,7 @@ try {
   const success=!!(heard&&first&&!failure&&done);
   console.log(JSON.stringify({mode,success,setupMs:Math.round(start-setup),speechMs:end/48,
     asrMs:diff(heard),packetMs:diff(packet),firstVoiceMs:diff(first),
-    ...(Number.isFinite(engineMs)&&{engineMs:Math.round(engineMs),transportMs:Math.round(packet-mark-engineMs)}),
+    ...(Number.isFinite(engineMs)&&{engineMs:Math.round(engineMs),blockBytes,fullBlockMs:diff(blockComplete),transportMs:Math.round(packet-mark-engineMs)}),
     questionRecognized:/天空|天是|蓝色/.test(text),answerOnTopic:/散射|蓝光/.test(answer),...turn}));
   if(!success)process.exitCode=1;
 } finally {bridge.close();}

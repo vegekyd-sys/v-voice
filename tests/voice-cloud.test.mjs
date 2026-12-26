@@ -56,7 +56,7 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
       if (++turns===1) yield {type:'tools',calls:[{name:'memory_search',id:'test-call',arguments:'{"query":"sample"}'}]};
       else yield {type:'text',text:'查询到了。'};
     },
-    async speak(text,{onPcm}){onPcm(Buffer.alloc(960,7));}
+    async speak(text,{onPcm}){onPcm(Buffer.alloc(25000,7));}
   };
   const server=voiceService({ledger:db,providers,accounts,tls:{cert:readFileSync(join(dir,'cert')),key:readFileSync(join(dir,'key'))}});
   server.listen(0,'127.0.0.1');
@@ -87,12 +87,14 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
   bridge.sendAudio(Buffer.alloc(3200,1));
   write(bridge.ws,{op:'benchmark.speechEnd'});
   bridge.sendUserMessage('test');
-  for(let i=0;i<100&&!audio.length&&!failures.length;i++)await wait(20);
+  for(let i=0;i<100&&audio.length<14&&!failures.length;i++)await wait(20);
   assert.deepEqual(failures,[]);
   assert.equal(bytes,3200);
   assert.deepEqual(calls,[{callId:'test-call',name:'memory_search',args:{query:'sample'}}]);
   assert.match(JSON.stringify(received.at(-1)),/private fixture/);
-  assert.deepEqual(audio[0],Buffer.alloc(960,7));
+  assert.equal(audio[0].length,1920);
+  assert.deepEqual(Buffer.concat(audio),Buffer.alloc(25000,7));
+  assert.ok(timings.slice(1).every(ms=>ms===undefined));
   assert.ok(timings[0]>=0);
   bridge.close();
   await once(bridge.ws,'close');
