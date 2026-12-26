@@ -1953,11 +1953,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A Candidate's trait trials (capabilities.mjs TRAIT_TRIALS), for an A/B of a model's path, and its own traits for some
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
-    // Only Ultra uses OpenRouter. The independent script writer and live board keep their providers.
+    // Only Ultra uses the managed Nexus route. The independent script writer and live board keep their providers.
     const iphone=iphoneFromEnv();
     const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
-      const {ultraChatFromEnv,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
-      const route=ultraChatFromEnv(process.env);
+      const {ultraChatFromNexus,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
+      const route=await ultraChatFromNexus();
       const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
       const {ultraAsrFromEnv}=await import('../realtime-direct-tools/qwen-asr.mjs');
       const asr=await ultraAsrFromEnv(process.env);
@@ -1971,8 +1971,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         try { room=await roomTracker(process.env); }
         catch { console.warn('Room observer unavailable, using ordinary Ultra'); }
       }
-      const iphoneChat=iphone?.ultraStandard?ultraChatFromEnv(process.env,undefined,{standard:true})?.chat:null;
-      console.info('Ultra route',route.model,route.effort??'none','openrouter/fireworks/ultrafast',...(iphoneChat?['owner phone only: fireworks']:[]));
+      const iphoneChat=iphone?.ultraStandard?(await ultraChatFromNexus({standard:true})).chat:null;
+      console.info('Ultra route',route.model,route.effort??'none','fireworks-nexus/ultrafast',...(iphoneChat?['owner phone only: fireworks']:[]));
       console.info('Ultra ASR',process.env.VOICE_ULTRA_ASR||'volc',room?'room-single':'standard');
       if (asr.timing) console.info('Ultra ASR timing-active');
       let speech3;
