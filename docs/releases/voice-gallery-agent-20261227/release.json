@@ -1,0 +1,33 @@
+{
+  "version": "voice-gallery.20261227.3",
+  "verifiedAt": "2026-12-27T18:34:28+08:00",
+  "sourceCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
+  "mergePRs": [
+    495
+  ],
+  "previousRunningCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
+  "filesSha256": "6cc6dc7080535b1dae2b67f711f9594f6bc1f9e5a4ed03d85f2f6cf4b3356732",
+  "iosShellRevision": "608720fa880313f1e6ef58bf933a4d4e8689e75e365224b69c3dc20193a97fdf",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-27 18:33:39 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-27 18:33:45 CST"
+    }
+  },
+  "validation": [
+    "两节点运行提交、文件摘要、共用页面修订一致，已恢复接入。网页运行文件逐项与产物匹配，Gateway 身份和配置未变。",
+    "正式 HTTPS 首页打开、关闭更新日志，核对七项资源，并以固定讲稿检查公网客户端 6+6 跟页与零照片图示。Chrome 加载正式 UI，在手机与桌面视口展示 12 张预载鸟图，并点击回看首页。",
+    "上线后用实装模块离线注入普通讲解，列表、步骤、时间线均保留 15 张（6+6+3）；纯图集仅读图名。对照旧版普通列表第 9 张时只保留 6 张。",
+    "候选 Ultra 已试拨；SeedRealtime 与 GPT Live 1.1 模拟输入验证 12+3+3。"
+  ],
+  "notVerified": [
+    "未用正式环境付费实拨验证，未覆盖所有真机、固件和图片搜索命中率。"
+  ]
+}
