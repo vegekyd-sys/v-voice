@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-gallery.20261227.3',date:'2026-12-27',
+    title:'讲解按内容配图',status:'released',
+    items:[
+      '不用先说「多给几张图」。讲到不同的鸟、景点或步骤时，V 可以按内容选择配图，超过一页就翻页，也能翻回去看。',
+      '让 Ultra 看图只报名字时，即使只给出图集，也能读出图名。',
+    ],
+  },
+  {
     version:'voice-gallery.20261227.2',date:'2026-12-27',
     title:'多图讲解跟着话音翻页',status:'released',
     items:[

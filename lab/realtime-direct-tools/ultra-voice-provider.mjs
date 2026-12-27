@@ -19,6 +19,7 @@ import {observeRoom,roomUtterances,recognitionClock,tentativeSpeech,riseAcrossPa
 // and decides whether to take over from the playing line through conversation-floor.mjs.
 
 import {extractResultSummary, speakableResult} from '../gpt-live-h5/result-presentation.mjs';
+import {albumPicture} from '../gpt-live-h5/board-album.mjs';
 import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
@@ -74,9 +75,9 @@ export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
  */
 export const ULTRA_BOARD_HINT_RULES = `# 画面提示
 屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。
-- 用一句大白话写「用哪种图示、放什么」：照片 photo（真能拍到的东西，写最具体的名字：型号、人名、地名、角色名，说话时也叫这个名字）、图集（对方要看图、多来几张时：「图集：某某的四张图」）、方块阵列 tiles、式子 formula、时间线 timeline、逐项对比 versus、两圈重叠 overlap、分层 stack、示意图 draw（线、圆、方框、曲线自己画：构造、位置关系、坐标轴和曲线）、数轴 scale、关系图 flow、步骤 steps、带图列表 list、大数字 stats、柱状 bars、便签 sticky。
+- 用一句大白话写「用哪种图示、放什么」：照片 photo（真能拍到的东西，写最具体的名字：型号、人名、地名、角色名，说话时也叫这个名字）、图集（成组讲解时逐项写「图集：加一张 海豚（搜 海豚 实拍）」）、方块阵列 tiles、式子 formula、时间线 timeline、逐项对比 versus、两圈重叠 overlap、分层 stack、示意图 draw（线、圆、方框、曲线自己画：构造、位置关系、坐标轴和曲线）、数轴 scale、关系图 flow、步骤 steps、带图列表 list、大数字 stats、柱状 bars、便签 sticky。
 - 例子：「他是猎鹰9号的设计者。〔photo：猎鹰9号〕」「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」「钱是越滚越快的。〔draw：坐标轴，画单利直线和复利曲线〕」。
-- 第一句就配一张照片或第一个图示；整段配三四个不同种类的图示（照片、示意图、对比、数字搭配着用），不要全是步骤和列表，也不要全是同一种。单张 photo 一段最多两张；对方要看图时用一条「图集：…」，不要每句一张 photo。同一个图示可以跨几句一点点长出来（〔timeline：加一项 1969 登月〕）。
+- 第一句就配一张照片或第一个图示；按讲解内容决定配图数量，图示更清楚时不必配照片，多图自动分页。同一个图示可以跨几句一点点长出来（〔timeline：加一项 1969 登月〕）。
 - 一句一个，紧跟在那句话后面，不要攒到最后一起写。
 - 拍不到、搜不到的画面（想象的场景、故事里的情节），整段又没有照片时，可以有一句写「现画：要画的画面」，写清主体、动作和风格；一次回答最多一张。`;
 /**
@@ -86,7 +87,7 @@ export const ULTRA_BOARD_HINT_RULES = `# 画面提示
 /** Bound the report supplied as context, independently of the length of the answer. */
 const RESULT_CHARS = 8000;
 export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
-屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
+屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。只说名字也要先在括号外说出名字，如「海豚。〔图集：加一张 海豚（搜 海豚 实拍）〕」，不能只写提示。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
@@ -178,17 +179,30 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
  */
 export function createHintSplitter() {
   let speech = '', inside = false, hint = '', title = '';
-  const lines = [];
+  const lines = [], unspoken = [];
   const close = () => {
     const show = clean(hint).replace(/^画面提示\s*[：:]\s*/u, ''), say = clean(unmark(speech));
     if (!lines.length && !SPEAKABLE.test(say) && /^标题\s*[：:]/u.test(show)) title = show.replace(/^标题\s*[：:]\s*/u, '').slice(0, 40);
     else if (SPEAKABLE.test(say)) lines.push({say, show: show.slice(0, 200)});
     else if (lines.length && show) lines.at(-1).show = clean(`${lines.at(-1).show} ${show}`).slice(0, 200);
+    else if (show) unspoken.push(show);
     speech = ''; hint = '';
   };
   return {
     get inside() { return inside; },
     get title() { return title; },
+    // Only a complete, otherwise silent album can supply missing captions.
+    // A title, diagram, half-written hint or mixed reply is not a spoken line.
+    album() {
+      if (inside || speech.trim() || lines.length || !unspoken.length) return [];
+      const captions = [];
+      for (const show of unspoken) {
+        const name = albumPicture(show)?.h;
+        if (!name || !SPEAKABLE.test(name) || /[<>〔〕【】]|https?:/iu.test(name)) return [];
+        captions.push({say: name + '。', show});
+      }
+      return captions;
+    },
     get lines() { return lines.slice(); },
     push(text) {
       let said = '';
@@ -2522,8 +2536,15 @@ export class UltraVoiceBridge {
       pieces=[...fallback.push(rest),...fallback.flush()];
     }
     text += rest;
+    const album = this.boardNotes && !text.trim() && !failure && !dashed && !thought.leaked &&
+      !calls && !acknowledgement && !response.following && !response.behind ? hints.album() : [];
+    if (album.length) {
+      text = album.map(line => line.say).join('');
+      const speech = createSpeechChunker();
+      pieces = [...speech.push(text), ...speech.flush()];
+    }
     for (const piece of pieces) response.speech.add(piece);
-    const lines = dashed ? [] : hints.flush();
+    const lines = dashed ? [] : album.length ? album : hints.flush();
     if (!failure && !dashed) notes(lines, false);
     // A long answer written without hints was drawn a sentence at a time, as a list (a 12-12 probe: one answer in four).
     // Ultra is reminded once, for the answers after it.

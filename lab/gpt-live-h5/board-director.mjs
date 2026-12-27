@@ -3,6 +3,7 @@
 // audio path, and has no tools, permissions or say in what V does. Its output
 // is validated line by line (board-scene.mjs) before anything reaches a page.
 import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, quoteHead, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
+import {albumPicture} from './board-album.mjs';
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -13,8 +14,7 @@ export const BOARD_TRIGGERS = Object.freeze(['user', 'assistant_progress', 'assi
 // device calls and control tools are not evidence.
 const EVIDENCE_TOOLS = new Set(['web_search', 'web_fetch', 'memory_search', 'feishu_calendar', 'lark_read', 'delegate_to_v', 'current_time']);
 const MAX_EVIDENCE = 4, EVIDENCE_CHARS = 3000, MAX_OPS = 24, OWNER_TTL_MS = 30 * 60000;
-// The photographs of one page drawn from V's own words. Each is a search (about one a second, a
-// monthly allowance), and a phone's page has no room for more.
+// Layout only. The speaker decides how many photos an answer needs.
 export const PAGE_PICTURES = PHOTO_PAGE;
 
 export const BOARD_INSTRUCTIONS = `你是 V 的「画面导演」。V 正在和用户语音通话，用户的耳朵在听 V，眼睛看着通话屏幕上的一页手账：V 一边讲，一边在上面写字、贴便签、贴照片，用笔圈重点。你不说话，只负责决定这一页上此刻放什么，让用户比只听更快看懂，也看得有意思。
@@ -43,7 +43,7 @@ photo   {"id","t":"photo","query","caption"?} 一张真实照片，贴在页边
 
 条目是 {"id","h","d"?,"icon"?,"img"?,"mark"?,"q"?}。compare 的每个选项和 flow 的每个节点也可以带 img。
 
-img：这一条讲的那个东西的图。写它的通用名称（如「皮卡丘」「杰尼龟」「iPhone 17」「故宫」），系统会去找一张它的图贴在这一条旁边。讲的是看得见、叫得出名字的东西时就配：角色、动物、地点、人物（公众人物）、产品、食物、作品。一张画面里几个东西各配各的图，最多 6 张。有 img 就不用再写 icon。
+img：这一条讲的那个东西的图。写它的通用名称（如「皮卡丘」「杰尼龟」「iPhone 17」「故宫」），系统会去找一张它的图贴在这一条旁边。讲的是看得见、叫得出名字的东西时就配：角色、动物、地点、人物（公众人物）、产品、食物、作品。按讲解需要配图，系统负责分页。有 img 就不用再写 icon。
 
 icon：一个贴切的 emoji，放在条目前面。具体的事物、动作、类别适合配；配不出贴切的就不写，不要拿 ✅📌💡 这类万能符号凑数。
 mark：V 的笔在这一条上留下的记号。ring 圈出最关键的那一个（结论、最大的数字、推荐的选项）；underline 划重点；check 表示对的、推荐的、已完成的；cross 表示错的、不推荐的、没完成的；star 特别值得注意。一张画面里 mark 最多 3 个，圈得多就没有重点了。
@@ -93,12 +93,13 @@ function namedAlbum(notes, requested) {
     const before = prior;
     prior += loose(say);
     if (!show) continue;
-    const match = /^图集[：:]\s*加一张\s*(.{1,32}?)\s*[（(]搜\s*(.{1,40}?)[）)]$/u.exec(show);
-    if (!match || !match[2].trim() || !say.includes(match[1])) return null;
-    if (items.some(item => item.h === match[1] || item.img === match[2])) return null;
+    const picture = albumPicture(show);
+    if (!picture || !say.includes(picture.h)) return null;
+    const {h, img} = picture;
+    if (items.some(item => item.h === h || item.img === img)) return null;
     // “海豚” on page two can have occurred inside “白海豚” on page one.
     // Include the lead-in only for an ambiguous name, never an earlier match.
-    const [, h, img] = match, name = loose(h);
+    const name = loose(h);
     const at = prior.indexOf(name, before.length);
     const q = before.includes(name) ? prior.slice(Math.max(0, at - 2), at + name.length) : h;
     if (!name || (q !== h && before.includes(quoteHead(q)))) return null;
@@ -172,16 +173,15 @@ const itemsOf = block => block.t === 'compare' ? block.cols : block.t === 'flow'
 const growsFrom = (old, next) => old.t === next.t && (old.t !== 'photo' || old.query === next.query)
   && itemsOf(old).every((item, index) => itemsOf(next)[index]?.id === item.id);
 // `block` without pictures the page already shows (another block's, or its own twice); a second large print is dropped (null).
-// `most`: how many pictures the page may hold in all; an item past that keeps its words and loses its picture.
 // Only a list gives up a picture shown elsewhere on the page (the same thing again in a list of things). In a
 // diagram - a flow's nodes, steps, a comparison - the thing is one part of a whole whose other parts are
 // pictured, and a part left bare reads as broken: 哲尔尼亚斯 between 伊裴尔塔尔 and 基格尔德 with no picture,
 // because the list beside it had it (12-10, and often before). The same picture again is no new search.
-function picturedOnce(block, scene, most = Infinity) {
+function picturedOnce(block, scene) {
   const others = scene.blocks.filter(other => other.id !== block.id), used = new Set();
   for (const other of others) { if (other.t === 'photo') used.add(other.query); for (const item of [...itemsOf(other), ...(other.sides ?? [])]) if (item.img) used.add(item.img); }
   // (A made thing is the page's large print: no photograph is hung beside it.)
-  if (block.t === 'photo') return used.has(block.query) || used.size >= most || others.some(other => other.t === 'photo' || other.t === 'work') ? null : block;
+  if (block.t === 'photo') return used.has(block.query) || others.some(other => other.t === 'photo' || other.t === 'work') ? null : block;
   // (Made things may share a page: a set of pictures made one after another. Four at most.)
   if (block.t === 'work') return others.filter(other => other.t === 'work').length >= 4 ? null : block;
   // (A thing written twice in one list, its second picture the first one's or none: once is enough.
@@ -190,7 +190,7 @@ function picturedOnce(block, scene, most = Infinity) {
   const once = item => {
     if (block.t === 'list' && mine.has(item.h) && (!item.img || used.has(item.img))) return null;
     if (!item.img) return item;
-    if (used.has(item.img) ? block.t === 'list' : used.size >= most) { const {img, ...rest} = item; return rest; }
+    if (used.has(item.img) && block.t === 'list') { const {img, ...rest} = item; return rest; }
     used.add(item.img); mine.add(item.h);
     return item;
   };
@@ -226,7 +226,7 @@ function grownList(old, next) {
   if (old.t !== next.t || !['list', 'steps', 'timeline', 'versus'].includes(old.t)) return null;
   if (old.t === 'versus' && old.sides.map(side => side.h).join('|') !== next.sides.map(side => side.h).join('|')) return null;
   const again = new Map(next.items.map(item => [item.h, item]));
-  if (!old.items.some(item => again.has(item.h))) return null;
+  if (!old.items.some(item => again.has(item.h)) && !next.items.some(item => item.img)) return null;
   const taken = new Set(old.items.map(item => item.id)), names = new Set(old.items.map(item => item.h));
   const added = next.items.filter(item => !names.has(item.h)).map(item => {
     let id = item.id;
@@ -234,7 +234,7 @@ function grownList(old, next) {
     taken.add(id);
     return id === item.id ? item : {...item, id};
   });
-  return {...next, ...(old.look ? {look: old.look} : {}), items: [...old.items.map(item => again.has(item.h) ? {...item, ...again.get(item.h), id: item.id} : item), ...added].slice(0, BOARD_LIMITS.items)};
+  return {...next, ...(old.look ? {look: old.look} : {}), items: [...old.items.map(item => again.has(item.h) ? {...item, ...again.get(item.h), id: item.id} : item), ...added]};
 }
 /**
  * `block` (a list about to go on `scene`) without the pictures V has not come to, where the page
@@ -243,14 +243,29 @@ function grownList(old, next) {
  * (`heard`: what V has said, loosely) gives up its place rather than the thing V is telling.
  */
 function guessesYield(block, scene, most, heard) {
-  if (!Array.isArray(block.items) || !Number.isFinite(most)) return block;
+  if (block.look !== 'gallery' || !block.items) return block;
   const shown = new Set();
   for (const other of scene.blocks) if (other.id !== block.id) { if (other.t === 'photo') shown.add(other.query); for (const item of [...itemsOf(other), ...(other.sides ?? [])]) if (item.img) shown.add(item.img); }
   for (const item of block.items) if (item.img) shown.add(item.img);
   const over = shown.size - most;
   if (over <= 0) return block;
-  const untold = block.items.filter(item => item.img && !item.q && !(loose(item.h).length >= 2 && heard.includes(loose(item.h)))).slice(-over).map(item => item.id);
+  const opening = scene.blocks.find(b => b.id === block.id)?.items ?? [];
+  const untold = block.items.filter(item => item.img && opening.some(i => i.img === item.img && !i.q) && !item.q && !(loose(item.h).length >= 2 && heard.includes(loose(item.h)))).slice(-over).map(item => item.id);
   return untold.length ? {...block, items: block.items.filter(item => !untold.includes(item.id))} : block;
+}
+// The first item that needs a new page, or -1. Linked diagrams stay intact.
+const sequence = block => ['list', 'steps', 'timeline'].includes(block?.t) && Array.isArray(block.items);
+function pageBreak(scene, block) {
+  const others = scene.blocks.filter(b => b.id !== block.id);
+  const used = scenePictures({blocks: others});
+  if (!sequence(block)) {
+    const next = scenePictures({blocks:[...others, block]});
+    return used.size && next.size > used.size && next.size > PAGE_PICTURES ? 0 : -1;
+  }
+  return block.items.findIndex((item, index) => {
+    if (item.img) used.add(item.img);
+    return index >= BOARD_LIMITS.items || (item.img && used.size > PAGE_PICTURES);
+  });
 }
 // An answer worth a picture: a few sentences, or anything that follows a lookup.
 const worthDrawing = (said, looked) => { const length = Array.from(said.replace(/\s+/gu, /[A-Za-z]{4}/u.test(said) ? ' ' : '')).length, latin = /^[\x00-\x7f]*$/u.test(said.slice(0, 40)); return length >= (looked ? 16 : latin ? 150 : 56); };
@@ -351,7 +366,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         shelvePage(row);
         row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(z => z.serial)) + 1;
         row.scene = {...emptyScene(), serial: row.pages, rev: row.scene.rev, title: album.title,
-          ...(from ? {from: 'z' + from, more: true} : {}), ...(album.lesson ? {lesson: true, late: true, ...flags} : {})};
+          ...(from ? {from: 'z' + from, more: true} : {})};
         album.serial = row.pages;
       }
       const group = grow ? [...last.items] : [];
@@ -359,10 +374,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       const op = normalizeOp({op:'put', block:{id:'photos', t:'list', look:'gallery',
         items:group.map((item, index) => ({...item, id:'i' + (index + 1)}))}});
       row.scene = applyOp(row.scene, op);
-      if (album.lesson) fetchAhead(row.scene);
     }
   };
-  const newAlbum = (title, limit, lesson = false) => ({title, limit, lesson, names:new Set(), queries:new Set()});
+  const newAlbum = (title, limit) => ({title, limit, names:new Set(), queries:new Set()});
   const lessonPage = scene => ({...scene, lesson: true, late: true, ...(stream?.cue ? {cue: true} : {})});
   const api = {
     available: Boolean(complete),
@@ -751,42 +765,19 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       const requested = pictureQuantity(ask);
       const previous = row.turn?.scene ?? row.scene;
       const followUp = hasGallery(previous) && continuesGallery(ask);
-      const paged = requested > PAGE_PICTURES || followUp;
-      const putAlbum = items => {
-        if (!items.some(item => item.img)) return;
-        const turn = row.turnNo ?? 0;
-        if (row.album?.turn !== turn) {
-          row.album = {...newAlbum((scripted && row.notes.title) || row.scene.title || previous.title, requested || PAGE_PICTURES, true), turn};
-          if (followUp) for (const zone of canvasOf(row).zones) {
-            for (const query of scenePictures(zone)) row.album.queries.add(query);
-          }
-        }
-        const before = row.scene;
-        appendAlbum(row, row.album, items);
-        if (before === row.scene) return;
-        ops++; firstOpMs ??= now() - started;
-        drawn.push({op:'put', block:row.scene.blocks[0]});
-        onOp({op:'sync', ...stateOf(row)});
-      };
-      const parser = createLineParser(raw => {
+      // Ordinary speech, a lesson script and inline notes all enter the same layout.
+      // Refine long lists in chunks before normalization can truncate them.
+      const accept = (raw, prepared = false) => {
         if (controller.signal.aborted || ops >= MAX_OPS) return;
-        // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
-        if (raw?.op === 'put' && ['map', 'places'].includes(raw.block?.t)) { raw = placeShelf?.expand?.(id, raw) ?? null; if (!raw) return; }
-        // Only explicit albums and follow-ups bypass the ordinary six-picture
-        // budget. Refine each chunk separately so its original voice cues survive.
-        if (stream && !retired && paged && raw?.op === 'put' && raw.block?.t === 'list' &&
-            raw.block.look === 'gallery' && Array.isArray(raw.block.items) && raw.block.items.every(item => item?.img)) {
-          if (trigger === 'user') return; // don't shelve a second, guessed copy
-          const items = [];
-          for (let at = 0; at < Math.min(raw.block.items.length, PHOTO_BATCH); at += PAGE_PICTURES) {
-            const part = {...raw, block:{...raw.block, items:raw.block.items.slice(at, at + PAGE_PICTURES)}};
-            const refined = stream.refine(normalizeOp(part), {said, trigger, raw:part, unscripted});
-            if (refined?.block?.items) items.push(...refined.block.items);
-          }
-          putAlbum(items);
+        const list = raw?.op === 'put' && sequence(raw.block);
+        if (stream && list && trigger !== 'user' && raw.block.items.length > BOARD_LIMITS.items && raw.block.items.some(item => item?.img)) {
+          for (let at = 0; at < raw.block.items.length && ops < MAX_OPS; at += BOARD_LIMITS.items)
+            accept({...raw, block: {...raw.block, items: raw.block.items.slice(at, at + BOARD_LIMITS.items)}}, prepared);
           return;
         }
-        let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
+        // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
+        if (raw?.op === 'put' && ['map', 'places'].includes(raw.block?.t)) { raw = placeShelf?.expand?.(id, raw) ?? null; if (!raw) return; }
+        let op = stream && !prepared ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
         if (!op || retired) return;
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
         // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
@@ -822,7 +813,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           // The canvas: pages are kept, not replaced. `row.scene` is the page V is on;
           // `row.zones` the others. A new topic opens a page beside them, and V can go back to one.
           row.zones ??= [];
-          const shelve = () => { if (row.scene.blocks.length) { row.zones = [...row.zones.filter(zone => zone.serial !== row.scene.serial), row.scene].sort((a, b) => a.serial - b.serial).slice(-7); } };
+          const shelve = () => shelvePage(row);
           // The script goes on on a new page beside this one (titled as the script is, drawn from this page).
           // (`more`: the script's page goes on, and the screen turns when V's voice comes to it: board-client.mjs createPageFollower.)
           const spill = more => {
@@ -831,17 +822,39 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             shelve();
             row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(zone => zone.serial)) + 1;
             row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title, lesson: true, late: true, ...flags, from, ...(more ? {more: true} : {})};
-            row.openedAt = now(); row.spilled = {serial, turn: row.turnNo ?? 0};
+            row.openedAt = now();
+            const turn = row.turnNo ?? 0;
+            if (row.spilled?.turn !== turn) row.spilled = {turn, pages: new Set()};
+            row.spilled.pages.add(serial);
             drawn.push({op: 'scene', title, from});
           };
           if (op.op === 'put') {
             // (Armed when a result's notes came: its first block opens its page, unless the illustrator has gone to another.)
             if (row.freshFrom) { const armed = row.freshFrom; row.freshFrom = null; if (armed.turn === (row.turnNo ?? 0) && row.notes?.result && armed.serial === row.scene.serial && row.scene.blocks.length) spill(false); }
-            // A block of the page the script went on from is that page's: drawn again, it is not drawn a second time here.
-            // (Within the caller's turn it went on in: a later answer's page reuses ids such as b1 and l1.)
-            const left = row.spilled && row.spilled.turn === (row.turnNo ?? 0) && row.spilled.serial !== row.scene.serial ? row.zones.find(zone => zone.serial === row.spilled.serial) : null;
-            if (left?.blocks.some(block => block.id === op.block.id) && !row.scene.blocks.some(block => block.id === op.block.id)) return;
+            // A cumulative redraw can repeat any earlier page of this answer.
+            // Keep only the unseen tail, including text between photographs.
+            const turn = row.turnNo ?? 0;
+            const prior = row.spilled?.turn === turn ? row.zones.filter(z => row.spilled.pages.has(z.serial)) : [];
+            if (op.block.t === 'photo' && op.block.q) {
+              // Keep the opening print; following narrated photographs join the same illustrated list.
+              if (prior.some(z => scenePictures(z).has(op.block.query))) return;
+              if (row.scene.blocks.some(b => b.t === 'photo' && b.query !== op.block.query || b.id === 'photos' && b.t === 'list')) {
+                const {query, caption, q} = op.block;
+                return accept({op:'put',block:{id:'photos', t:'list', look:'gallery', items:[{h:caption || query, img:query, q}]}}, true);
+              }
+            } else if (list && op.block.items.some(item => item.img)) {
+              if (trigger === 'user' && followUp) return;
+              const more = followUp && raw.block.look === 'gallery';
+              const before = more ? [...(row.turn?.zones ?? []), previous] : [];
+              const images = new Set([...prior, ...before].flatMap(z => [...scenePictures(z)]));
+              const names = new Set(prior.flatMap(z => z.blocks.filter(b => b.id === op.block.id && b.t === op.block.t).flatMap(b => b.items.map(i => i.h))));
+              const items = op.block.items.filter(i => !names.has(i.h) && (!i.img || !images.has(i.img)));
+              if (!items.length) return;
+              op.block = {...op.block, items};
+              if (more && row.scene.serial === previous.serial && row.scene.blocks.length) spill(false);
+            } else if (prior.some(z => z.blocks.some(b => b.id === op.block.id)) && !row.scene.blocks.some(b => b.id === op.block.id)) return;
           }
+          let tail = null;
           if (op.op === 'zone') {
             const back = row.zones.find(zone => zoneId(zone) === op.id);
             if (!back || back.serial === row.scene.serial) return;
@@ -879,8 +892,6 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title: op.title, lesson: true, late: true, ...flags, ...origin};
             row.openedAt = now();
           } else {
-            // (The names a full page of pictures has no photograph for: see below.)
-            let rest = null;
             if (op.op === 'put' && op.block.t === 'work') {
               // A made thing on a page is one the call's shelf holds. Asked for anew (`make`), it is
               // made by the call's own executor, once per answer and only where the call has one;
@@ -927,44 +938,38 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               if (grown) op = {op: 'put', block: grown};
               if (old && !grown && !growsFrom(old, op.block)) op = {op: 'put', block: {...op.block, id: `${op.block.id}${row.scene.blocks.length + 1}`.slice(-24)}};
               else if (again) op = {op: 'put', block: samePictures(old, op.block)};
-              // Each thing is pictured once on a page, and a page has one large print. A page drawn
-              // from V's own words holds PAGE_PICTURES photographs at most (a script's page is its author's).
-              const most = scripted ? Infinity : PAGE_PICTURES, asked = guessesYield(op.block, row.scene, most, loose(said));
-              op = {op: 'put', block: picturedOnce(asked, row.scene, most)};
+              // A late opening shot must not turn away from the pictures already being explained.
+              if (op.block.t === 'photo' && raw.block.cue === 0 && row.scene.blocks.some(b => b.look === 'gallery' && b.items.some(i => i.q))) return;
+              const asked = scripted ? op.block : guessesYield(op.block, row.scene, PAGE_PICTURES, loose(said));
+              op = {op: 'put', block: picturedOnce(asked, row.scene)};
               if (!op.block) return;
-              // A page of pictures shows only what is pictured. The things V tells after its last
-              // photograph keep their names on the page, in a list beside the pictures.
-              if (op.block.look === 'gallery' && Number.isFinite(most)) {
-                const wanted = new Set(asked.items.filter(item => item.img).map(item => item.id)), past = op.block.items.filter(item => !item.img && wanted.has(item.id));
-                if (past.length) {
-                  rest = normalizeOp({op: 'put', block: {id: `${op.block.id}-rest`.slice(-24), t: 'list', items: past}});
-                  op = {op: 'put', block: {...op.block, items: op.block.items.filter(item => !past.includes(item))}};
-                }
+              const cut = pageBreak(row.scene, op.block);
+              if (cut === 0) { spill(true); if (list) return accept(op, true); }
+              if (cut > 0) {
+                tail = {op:'put', block:{...op.block, items:op.block.items.slice(cut)}};
+                op.block = {...op.block, items:op.block.items.slice(0, cut)};
               }
               // A script's list is drawn as a page of pictures only where its author asked for one:
               // the illustrator's own judgement of what an answer is about is for V's own words.
               if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
             }
             // One screen: a page holds PAGE_BLOCKS blocks. More would only shrink it further or make it scroll.
-            // A finished task's result is not cut short for want of room: it goes on on a page beside it
-            // (call 22fea285). A lesson is one page, as its author is asked to write it: a block past the
-            // last is left off, and V still says its line (12-10: a lesson of five blocks, after a guessed
-            // photograph, had its last two notes put on a second page of the same title).
-            if (op.op === 'put' && row.scene.blocks.length >= PAGE_BLOCKS && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!scripted || !row.notes?.result) { crowded++; return; } spill(true); }
+            // Keep the existing density for text. Pictures and task results can continue beside it.
+            if (op.op === 'put' && row.scene.blocks.length >= PAGE_BLOCKS && !row.scene.blocks.some(block => block.id === op.block.id)) { if (!row.notes?.result && !scenePictures({blocks:[op.block]}).size) { crowded++; return; } spill(true); }
             // A page that was never opened by name (the first thing drawn in a call) is opened by its first block.
             if (op.op === 'put' && row.scene.serial === 0) { row.pages = (row.pages ?? 0) + 1; row.scene = {...row.scene, serial: row.pages}; row.openedAt = now(); }
             let next = applyOp({...row.scene, pending: null}, op);
             if (next === row.scene) return;
-            if (rest && (next.blocks.length < PAGE_BLOCKS || next.blocks.some(block => block.id === rest.block.id))) next = applyOp(next, rest);
             // The page is a lesson's page whoever opened it: pieces wait for the voice.
             row.scene = {...next, lesson: true, late: true, ...flags};
-            if (op.op === 'put') { if (row.drawn?.no !== (row.turnNo ?? 0)) row.drawn = {no: row.turnNo ?? 0, keys: new Set()}; for (const put of [op, ...(rest ? [rest] : [])]) row.drawn.keys.add(`${row.scene.serial}:${put.block.id}`); }
+            if (op.op === 'put') { if (row.drawn?.no !== (row.turnNo ?? 0)) row.drawn = {no: row.turnNo ?? 0, keys: new Set()}; row.drawn.keys.add(`${row.scene.serial}:${op.block.id}`); }
           }
           // (The places pinned on a picture go when the picture does.)
           if (row.scene.pins?.length) { const shown = scenePictures(row.scene), kept = row.scene.pins.filter(item => shown.has(item.img)); if (kept.length !== row.scene.pins.length) row.scene = {...row.scene, pins: kept}; }
           ops++; firstOpMs ??= now() - started; drawn.push(op);
           fetchAhead(row.scene);
           onOp({op: 'sync', scene: row.scene, canvas: canvasOf(row)});
+          if (tail && ops < MAX_OPS && !controller.signal.aborted) { spill(true); accept(tail, true); }
           return;
         }
         if (op.op === 'none') { none = true; return; }
@@ -975,7 +980,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         if (next === row.scene) return;
         row.scene = next; ops++; firstOpMs ??= now() - started; drawn.push(op);
         onOp({...op, rev: next.rev});
-      });
+      };
+      const parser = createLineParser(raw => accept(raw));
       let finish = () => {};
       if (ahead) row.ahead = {listeners, done: new Promise(resolve => { finish = resolve; })};
       try {
@@ -989,8 +995,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
-        const album = paged && scripted && ahead && namedAlbum(row.notes, requested);
-        if (album) { if (!controller.signal.aborted) putAlbum(album); }
+        const album = scripted && ahead && namedAlbum(row.notes, requested);
+        if (album) {
+          if (row.notes.title && row.scene.title !== row.notes.title && !followUp) accept({op:'scene', title:row.notes.title}, true);
+          accept({op:'put', block:{id:'photos', t:'list', look:'gallery', items:album}}, true);
+        }
         else for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
